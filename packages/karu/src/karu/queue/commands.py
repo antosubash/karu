@@ -14,6 +14,7 @@ from karu.queue._failed_fmt import (
     format_failed_at,
     format_failed_records,
     format_failed_table_rows,
+    printable,
 )
 from karu.queue.contracts import Failer, QueueError, Sizer
 from karu.queue.worker import Worker
@@ -165,7 +166,7 @@ class QueueShowCommand:
         c.echo_raw(f"Connection: {record.get('connection', '')}")
         c.echo_raw(f"Queue:      {record.get('queue', '')}")
         c.echo_raw(f"Failed at:  {format_failed_at(record.get('failed_at'))}")
-        c.echo_raw(f"\n{record.get('exception', '')}")
+        c.echo_raw(f"\n{printable(str(record.get('exception', '')))}")
         return 0
 
 

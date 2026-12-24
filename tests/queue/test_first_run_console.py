@@ -11,6 +11,7 @@ from console_helpers import console_ctx
 from karu import App, Options
 from karu.config import read_testing_env
 from karu.queue import job
+from karu.queue._failed_fmt import format_failed_records
 from karu.queue.commands import QueueFailedCommand, QueueShowCommand, QueueWorkCommand
 from karu.schedule import Schedule
 from karu.schedule.commands import ScheduleListCommand, ScheduleRunCommand, ScheduleWorkCommand
@@ -151,3 +152,12 @@ async def test_workflows_on_the_sync_queue_warn_at_boot(
     env = read_testing_env({"QUEUE_DRIVER": driver, "APP_ENV": "local", "APP_DEBUG": "true"})
     App(Options(env=env, workflows=(Noop,)))
     assert ("can't sleep" in caplog.text) is warned
+
+
+def test_a_failed_job_is_summed_up_by_its_error_without_terminal_codes() -> None:
+    raw = (
+        'Traceback (most recent call last):\n  File "x.py", line 1, in f\n    f()\n'
+        "ValueError: first \x1b[2Jline\nsecond line\n  detail\n"
+    )
+    (row,) = format_failed_records([{"uuid": "u", "exception": raw}])
+    assert row["exception"] == "ValueError: first [2Jline"

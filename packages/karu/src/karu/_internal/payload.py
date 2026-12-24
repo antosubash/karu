@@ -214,8 +214,8 @@ def from_payload(cls: Any, payload: Mapping[str, Any]) -> Any:
 def check_payload(cls: Any, payload: Mapping[str, Any]) -> None:
     """Raise ``TypeError`` if the worker couldn't build ``cls`` from ``payload`` as declared.
 
-    A custom ``from_payload()`` decides for itself. The message never repeats a value, which may
-    be a secret.
+    A custom ``from_payload()`` decides for itself. The message names arguments and types, never
+    a value or Pydantic's message, which may repeat a secret.
     """
     if cls is dict or callable(getattr(cls, "from_payload", None)):
         return
@@ -225,40 +225,37 @@ def check_payload(cls: Any, payload: Mapping[str, Any]) -> None:
         try:
             cls.model_validate(data, by_alias=by_alias, by_name=True)
         except ValidationError as exc:
-            raise TypeError(_problems(exc)) from None
+            known = cls.model_fields
+            wrong = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]} & known.keys())
+            raise TypeError(f"invalid {', '.join(wrong) or 'arguments'}") from None
         return
-    target = getattr(cls, "__karu_job_fn__", cls)
+    function = getattr(cls, "__karu_job_fn__", None)
     if dataclasses.is_dataclass(cls):
         names = {f.name for f in dataclasses.fields(cls) if f.init}
         data = {name: value for name, value in data.items() if name in names}
-    signature = inspect.signature(target)
+    try:
+        signature = inspect.signature(function or cls)
+    except ValueError:
+        return  # a subclass of a builtin, which has none
     signature.bind(**data)  # a missing or unknown argument raises TypeError
-    hints = _type_hints(
-        cls if dataclasses.is_dataclass(cls) else getattr(cls, "__karu_job_fn__", cls.__init__)
-    )
+    hints = _type_hints(cls if dataclasses.is_dataclass(cls) else function or cls.__init__)
     problems = []
     for name, value in data.items():
         parameter = signature.parameters.get(name)
         if value is None and parameter is not None and parameter.default is None:
             continue
+        hint = hints.get(name, Any)
         try:
-            adapter = _adapter(hints.get(name, Any))
+            adapter = _adapter(hint)
             if adapter is not None:
                 adapter.validate_python(value, by_alias=False, by_name=True)
-        except ValidationError as exc:
-            problems.append(_problems(exc, name))
+        except ValidationError:
+            expected = hint.__name__ if isinstance(hint, type) else str(hint)
+            problems.append(f"{name}: expected {expected.replace('typing.', '')}")
         except (PydanticUserError, TypeError):
             pass  # a type that can't be checked
     if problems:
         raise TypeError("; ".join(problems))
-
-
-def _problems(error: ValidationError, name: str = "") -> str:
-    found = error.errors(include_url=False, include_input=False, include_context=False)
-    return "; ".join(
-        f"{'.'.join(map(str, (*([name] if name else []), *each['loc'])))}: {each['msg']}"
-        for each in found
-    )
 
 
 @lru_cache(maxsize=512)

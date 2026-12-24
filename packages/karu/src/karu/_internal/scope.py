@@ -347,6 +347,7 @@ def create_background_context(unit: UnitScope) -> contextvars.Context:
     snap.run(_clear_tx_maps)
     snap.run(_unit_scope.set, bg_unit)
     snap.run(_locale_override.set, None)
+    snap.run(_committed.set, False)
     snap.run(reset_computing_chain)
     return snap
 

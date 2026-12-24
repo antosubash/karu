@@ -237,7 +237,7 @@ async def test_a_stored_argument_that_does_not_fit_its_annotation_is_kept() -> N
     driver = MemoryDriver()
     mgr = manager(driver)
     value: Any = {"not": "a string"}
-    with pytest.raises(TypeError, match="name: Input should be a valid string"):
+    with pytest.raises(TypeError, match="name: expected str"):
         await mgr.dispatch(Step(value))
     # A job that an older version stored still arrives, as plain JSON.
     envelope, _ = mgr._build_envelope(Step("x"))

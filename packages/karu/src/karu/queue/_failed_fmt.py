@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +14,7 @@ __all__ = [
     "format_failed_at",
     "format_failed_records",
     "format_failed_table_rows",
+    "printable",
 ]
 
 
@@ -25,26 +27,25 @@ def extract_job_name(payload: Any) -> str:
         return "-"
 
 
-def _summarize_exception(raw: Any, max_len: int | None = 60) -> str:
-    text = str(raw or "").strip()
-    if not text:
-        return "-"
-    raw_lines = [line.rstrip() for line in text.splitlines() if line.strip()]
-    if not raw_lines:
-        return "-"
-    if raw_lines[0].lstrip().startswith("Traceback ("):
-        last_frame = max(
-            (i for i, line in enumerate(raw_lines) if line.startswith((" ", "\t"))),
-            default=-1,
-        )
-        summary = (
-            raw_lines[last_frame + 1].strip()
-            if last_frame + 1 < len(raw_lines)
-            else raw_lines[-1].strip()
-        )
-    else:
-        summary = raw_lines[0].strip()
-    if max_len is not None and len(summary) > max_len:
+def printable(text: str) -> str:
+    """``text`` without control characters, which could rewrite what a terminal shows."""
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
+
+
+def _message(raw: Any) -> str:
+    """The error of a stored exception: what follows the frames of its last traceback."""
+    lines = [line.rstrip() for line in printable(str(raw or "")).strip().splitlines()]
+    starts = [i for i, line in enumerate(lines) if line.startswith("Traceback (")]
+    if starts:
+        after = lines[starts[-1] + 1 :]
+        first = next((i for i, line in enumerate(after) if line[:1].strip()), None)
+        lines = after[first:] if first is not None else lines[-1:]
+    return "\n".join(lines).strip() or "-"
+
+
+def _summarize_exception(raw: Any, max_len: int = 60) -> str:
+    summary = _message(raw).splitlines()[0]
+    if len(summary) > max_len:
         return summary[: max_len - 1] + "…"
     return summary
 
@@ -80,7 +81,7 @@ def format_failed_records(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
             "job": extract_job_name(r.get("payload")),
             "connection": str(r.get("connection", "")),
             "queue": str(r.get("queue", "")),
-            "exception": _summarize_exception(r.get("exception"), max_len=None),
+            "exception": _message(r.get("exception")).splitlines()[0],
             "failed_at": format_failed_at(r.get("failed_at")),
         }
         for r in rows

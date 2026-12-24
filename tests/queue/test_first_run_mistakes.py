@@ -11,6 +11,7 @@ import pytest
 
 from karu import App, Options
 from karu._boot_runtime import AppErrorReporter
+from karu._internal.payload import check_payload
 from karu.config import read_testing_env
 from karu.event import ListenerRegistration
 from karu.queue import job
@@ -125,6 +126,29 @@ async def test_a_job_queued_after_a_commit_sees_the_failures_of_its_own_jobs(app
     assert _errors(app) == ["bad is down"]
 
 
+async def test_a_new_transaction_after_a_commit_still_gets_the_error(app: App) -> None:
+    async def save_more() -> None:
+        async with app.db.transaction():
+            await app.queue.dispatch(Deliver("bad"), after_commit=False)
+
+    with pytest.raises(RuntimeError, match="bad is down"):
+        async with app.db.transaction() as tx:
+            tx.after_commit(save_more)
+    assert _errors(app) == []
+
+
+async def test_a_queued_event_with_a_wrong_field_does_not_fail_a_committed_write(
+    app: App,
+) -> None:
+    async def keep(event: Saved) -> None:
+        ran.append(repr(event.name))
+
+    app.events.add(ListenerRegistration(Saved, keep, after_commit=True, queued=True, name="keep"))
+    async with app.db.transaction():
+        await app.events.dispatch(Saved(7))  # ty: ignore[invalid-argument-type]
+    assert ran == ["7"]
+
+
 # --- job arguments ---------------------------------------------------------------------------
 
 
@@ -156,3 +180,21 @@ async def test_a_secret_argument_is_not_repeated_in_the_error(app: App) -> None:
     with pytest.raises(TypeError) as caught:
         await app.queue.dispatch(remind("hunter2"))  # ty: ignore[invalid-argument-type]
     assert "hunter2" not in str(caught.value)
+
+
+def test_a_dict_job_without_a_signature_is_not_checked() -> None:
+    class Payload(dict[str, int]):
+        pass
+
+    check_payload(Payload, {"a": 1})
+
+
+@job
+async def keyed(counts: dict[str, int]) -> None:
+    return None
+
+
+def test_the_error_names_the_argument_and_nothing_from_its_value() -> None:
+    with pytest.raises(TypeError) as caught:
+        check_payload(keyed, {"counts": {"ada@example.com": "sk-live-1"}})
+    assert str(caught.value) == "counts: expected dict[str, int]"

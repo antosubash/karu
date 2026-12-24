@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import MISSING, TypeAdapter
@@ -21,14 +21,14 @@ from karu.validation._format import (
     run_phase_0,
     to_plain_mapping,
 )
-from karu.validation._typed import UNRESOLVED, locate, read_validated
+from karu.validation._typed import UNRESOLVED, adapter_for, locate, read_validated
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
+    FieldSelection,
     PrecognitionShortCircuit,
     filter_precognition_errors,
     is_precognition_request,
     parse_validate_only,
-    precognition_field_selected,
 )
 from karu.validation.rule import (
     FieldRule,
@@ -64,23 +64,6 @@ def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     return not transforms or _MAY_NEED_TRIMMING_RE.search(raw_bytes) is None
 
 
-def _merge_validated_defaults(raw: Mapping[str, Any], validated: Any) -> Mapping[str, Any]:
-    """Fill omitted top-level keys in raw from Phase 1 validated defaults (skipping MISSING)."""
-    defaults = to_plain_mapping(validated)
-    if not defaults:
-        return raw
-    merged = dict(raw)
-    changed = False
-    for key, val in defaults.items():
-        if key in merged:
-            continue
-        if val is MISSING:
-            continue
-        merged[key] = val
-        changed = True
-    return merged if changed else raw
-
-
 async def _run_phase_2(
     rules: Sequence[FieldRule],
     submitted: Any,
@@ -90,11 +73,12 @@ async def _run_phase_2(
     validate_only: Sequence[str] | None,
 ) -> None:
     failed_paths = frozenset(errors)
+    selection = None if validate_only is None else FieldSelection(validate_only)
     for entry in rules:
         values: list[Any] = []
         contexts: list[ValidationContext] = []
         for target in locate(base.model, submitted, entry.name):
-            if not precognition_field_selected(target.path, validate_only):
+            if selection is not None and not selection.includes(target.path):
                 continue
             if path_has_failed(target.path, failed_paths):
                 continue
@@ -123,32 +107,52 @@ def _decode_or_none(data: bytes | bytearray | str) -> Any:
         return None
 
 
-def _run_phase_1(adapter: TypeAdapter[Any], data: Any, from_json: bool) -> Any:
-    if isinstance(data, (bytes, bytearray, str)):
-        return adapter.validate_json(data)
-    if from_json:  # strict models accept more from JSON than from Python objects
-        return adapter.validate_json(to_json(data, inf_nan_mode="constants"))
-    return adapter.validate_python(data)
+@dataclass(frozen=True, slots=True)
+class _RequestData:
+    """A request's input, with what decides how Pydantic should read it."""
+
+    content: Any
+    from_json: bool
+    repeatable: Collection[str]
+    """The keys that came from a query string or form, where a key is repeated for each item."""
+
+    def validated_by(self, adapter: TypeAdapter[Any]) -> Any:
+        if isinstance(self.content, bytes):
+            return adapter.validate_json(self.content)
+        if self.from_json:  # strict models accept more from JSON than from Python objects
+            return adapter.validate_json(to_json(self.content, inf_nan_mode="constants"))
+        return adapter.validate_python(self.content)
+
+    def with_lists(self, exc: PydanticValidationError) -> _RequestData | None:
+        """Put a list around each plain value that Pydantic wanted a list for.
+
+        Such a value is the only item that the client sent for the key.
+        """
+        keys = {err["loc"][0] for err in exc.errors() if err["type"] in _LIST_ERRORS}
+        lone = {
+            key: [self.content[key]]
+            for key in keys.intersection(self.repeatable)
+            if self.content[key] is not None and not isinstance(self.content[key], list)
+        }
+        return replace(self, content={**self.content, **lone}) if lone else None
 
 
-def _wrap_lone_values(
-    exc: PydanticValidationError, data: Mapping[str, Any], repeatable: Collection[str]
-) -> dict[str, Any] | None:
-    """Return data with a list around each plain value that Pydantic wanted a list for.
-
-    Query strings and forms repeat a key for each item, so one item looks like a plain value.
-    """
-    keys = {err["loc"][0] for err in exc.errors() if err["type"] in _LIST_ERRORS} & {*repeatable}
-    lone = {
-        key: [data[key]]
-        for key in map(str, keys)
-        if data[key] is not None and not isinstance(data[key], list)
-    }
-    return {**data, **lone} if lone else None
-
-
-def _app_service(app: Any, name: str) -> Any:
-    return get_attr_without_masking(app, name) if app is not None else None
+def _run_phase_1(
+    adapter: TypeAdapter[Any], data: Any
+) -> tuple[Any, Any, PydanticValidationError | None]:
+    """Return the input as Pydantic read it, and the validated model or the error."""
+    try:
+        if isinstance(data, _RequestData):
+            return data.content, data.validated_by(adapter), None
+        if isinstance(data, (bytes, bytearray, str)):
+            return data, adapter.validate_json(data), None
+        return data, adapter.validate_python(data), None
+    except PydanticValidationError as exc:
+        if not isinstance(data, _RequestData):
+            return data, UNRESOLVED, exc
+        if (with_lists := data.with_lists(exc)) is not None:
+            return _run_phase_1(adapter, with_lists)
+        return data.content, UNRESOLVED, exc
 
 
 async def validate[T](
@@ -164,8 +168,6 @@ async def validate[T](
     validate_only: Sequence[str] | None = None,
     precognitive: bool = False,
     final: bool = True,
-    _from_json: bool = False,
-    _repeatable: Collection[str] = (),
 ) -> T:
     """Run two-phase Pydantic v2 + async rules validation and return the validated model.
 
@@ -180,21 +182,8 @@ async def validate[T](
         if validate_only is None:
             validate_only = parse_validate_only(active_request)
 
-    adapter: TypeAdapter[T] = TypeAdapter(cls)
-    errors: dict[str, list[str]] = {}
-    unchecked: set[str] = set()
-    validated: Any = UNRESOLVED
-    try:
-        try:
-            validated = _run_phase_1(adapter, data, _from_json)
-        except PydanticValidationError as exc:
-            wrapped = _wrap_lone_values(exc, data, _repeatable) if _repeatable else None
-            if wrapped is None:
-                raise
-            data = wrapped
-            validated = _run_phase_1(adapter, data, _from_json)
-    except PydanticValidationError as exc:
-        errors, unchecked = extract_pydantic_errors(exc, cls)
+    data, validated, failure = _run_phase_1(adapter_for(cls), data)
+    errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
     rules = [*model_rules(cls), *inline_rules]
     submitted = data
@@ -209,13 +198,19 @@ async def validate[T](
         base = ValidationContext(
             request=request,
             app=resolved_app,
-            db=db if db is not None else _app_service(resolved_app, "db"),
-            hasher=hasher if hasher is not None else _app_service(resolved_app, "hasher"),
+            db=db if db is not None else get_attr_without_masking(resolved_app, "db"),
+            hasher=(
+                hasher if hasher is not None else get_attr_without_masking(resolved_app, "hasher")
+            ),
             user=user if user is not None else request_user(request),
-            data=_merge_validated_defaults(old_input, validated),
             model=cls,
             validated=validated,
         )
+        defaults = to_plain_mapping(validated)
+        base.data = {
+            **{name: value for name, value in defaults.items() if value is not MISSING},
+            **old_input,
+        }
         await _run_phase_2(rules, submitted, errors, base=base, validate_only=validate_only)
 
     if precognitive:
@@ -280,11 +275,9 @@ async def validate_request[T](
 
     return await validate(
         cls,
-        payload,
+        _RequestData(payload, is_json, repeatable),
         *inline_rules,
         bag=bag,
         request=request,
         final=final,
-        _from_json=is_json,
-        _repeatable=repeatable,
     )

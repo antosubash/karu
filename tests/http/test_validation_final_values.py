@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
 
 import pytest
 from pydantic import BaseModel, BeforeValidator, Field, Json, field_validator
@@ -90,6 +90,53 @@ async def test_other_returns_the_submitted_and_the_final_value() -> None:
 
     await validate(_Form, {"flag": "on", "name": "x"}, field("name", _look))
     assert seen == [("on", True), (3, 3), (None, None)]
+
+
+async def test_typed_dict_fields_that_may_be_absent_keep_their_type() -> None:
+    class _Filters(TypedDict):
+        levels: NotRequired[list[int]]
+
+    assert await _errors(_Filters, {"levels": ["1", "9"]}, field("levels.*", NotIn([9]))) == [
+        "levels.1"
+    ]
+
+
+async def test_an_item_is_parsed_once_however_many_rules_look_at_it() -> None:
+    parsed: list[int] = []
+
+    class _Order(BaseModel):
+        kind: str
+        lines: list[_Line]
+
+        @field_validator("kind")
+        @classmethod
+        def _count(cls, value: str) -> str:
+            parsed.append(1)
+            return value
+
+    class _Orders(BaseModel):
+        orders: list[_Order]
+
+    data = {"orders": [{"kind": "a", "lines": [{}] * 50}]}
+    rule = field("orders.*.lines.*.note", RequiredIf("orders.*.kind", "b"))
+    await validate(_Orders, data, rule)
+    assert len(parsed) == 2  # by Pydantic, then once for the 50 rules
+
+
+async def test_live_validation_reports_a_parent_that_hides_the_requested_field() -> None:
+    class _Card(BaseModel):
+        type: Literal["card"]
+        number: str
+
+    class _Cash(BaseModel):
+        type: Literal["cash"]
+
+    class _Payment(BaseModel):
+        method: Annotated[_Card | _Cash, Field(discriminator="type")]
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Payment, {"method": {}}, validate_only=["method.number"], precognitive=True)
+    assert list(caught.value.errors) == ["method"]
 
 
 async def test_distinct_accepts_models() -> None:

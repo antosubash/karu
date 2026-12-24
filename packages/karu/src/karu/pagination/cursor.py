@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import base64
-import binascii
 from collections.abc import Callable
-from dataclasses import dataclass, is_dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -95,15 +94,13 @@ class Cursor:
     def decode(cls, raw: str) -> Cursor:
         if not isinstance(raw, str) or not raw:
             raise InvalidCursorError("Cursor must be a non-empty string.")
-        if len(raw) % 4 == 1:
-            raise InvalidCursorError("Invalid cursor encoding.")
         padded = raw + "=" * (-len(raw) % 4)
         try:
             decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
             if base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii") != raw.rstrip("="):
                 raise ValueError("Invalid cursor encoding.")
             payload = decode_json(decoded)
-        except (ValueError, TypeError, binascii.Error, UnicodeError) as exc:
+        except (ValueError, TypeError) as exc:
             raise InvalidCursorError("Invalid cursor encoding.") from exc
         if not isinstance(payload, dict) or set(payload.keys()) != {"v", "n"}:
             raise InvalidCursorError("Malformed cursor payload.")
@@ -172,21 +169,13 @@ class CursorPaginator[T]:
         }
 
 
-def _clear_orders(query: Any) -> Any:
-    """Clear existing ORDER BY clauses for deterministic cursor pagination order."""
-    orders = getattr(query, "orders", None)
-    if not isinstance(orders, tuple) or not is_dataclass(query) or not orders:
-        return query
-    return replace(query, orders=())
-
-
 def _rows_after(
-    order_column: str, tie_breaker: str | None, values: tuple[Any, ...], sort_dir: str
+    columns: tuple[str, ...], values: tuple[Any, ...], sort_dir: str, *, last_is_unique: bool
 ) -> Callable[[Callable[[str], Any], Any], Any]:
     """Build the condition for the rows that come after ``values`` in the sort order.
 
     NULLs need their own branches: SQLite sorts them before every value and PostgreSQL after,
-    and no row compares as greater or smaller than NULL.
+    and no row compares as greater or smaller than NULL. A unique column has none.
     """
 
     def _build(column: Callable[[str], Any], dialect: Any) -> Any:
@@ -201,21 +190,30 @@ def _rows_after(
             bound = coerce_dialect_value(value, dialect.name)
             return sa.literal(bound, sa.types.NullType() if isinstance(bound, str) else None)
 
-        def _beyond(name: str, value: Any) -> Any:
-            col = column(name)
+        def _beyond(col: Any, value: Any, *, nullable: bool) -> Any:
             if value is None:
                 return sa.false() if nulls_last else col.is_not(None)
             later = col > _bind(value) if sort_dir == "asc" else col < _bind(value)
-            return sa.or_(later, col.is_(None)) if nulls_last else later
+            return sa.or_(later, col.is_(None)) if nullable and nulls_last else later
 
-        after = _beyond(order_column, values[0])
-        if tie_breaker is None:
+        first, *rest = (column(name) for name in columns)
+        after = _beyond(first, values[0], nullable=bool(rest) or not last_is_unique)
+        if not rest:
             return after
-        col = column(order_column)
-        same = col.is_(None) if values[0] is None else col == _bind(values[0])
-        return sa.or_(after, sa.and_(same, _beyond(tie_breaker, values[1])))
+        same = first.is_(None) if values[0] is None else first == _bind(values[0])
+        after = sa.or_(after, sa.and_(same, _beyond(rest[0], values[1], nullable=False)))
+        if values[0] is None or nulls_last:
+            return after
+        # Follows from the rest, but without it the database can't seek in an index.
+        start = first >= _bind(values[0]) if sort_dir == "asc" else first <= _bind(values[0])
+        return sa.and_(start, after)
 
     return _build
+
+
+def _row_key(column: str) -> str:
+    """Return the key of a possibly qualified column in a result row."""
+    return column.split(".")[-1]
 
 
 async def cursor_paginate_query[T](
@@ -235,36 +233,22 @@ async def cursor_paginate_query[T](
     if norm_dir not in {"asc", "desc"}:
         raise ValueError(f"Invalid cursor sort direction: {direction!r}.")
 
-    from karu.db.dialect import validate_identifier
+    columns = (order_column,)
+    if tie_breaker is not None and _row_key(tie_breaker) != _row_key(order_column):
+        columns += (tie_breaker,)
 
-    validate_identifier(order_column)
-    col_key = order_column.split(".")[-1]
-    tie_key = tie_breaker.split(".")[-1] if tie_breaker is not None else None
-    if tie_key == col_key:
-        tie_breaker = tie_key = None
-    if tie_breaker is not None:
-        validate_identifier(tie_breaker)
-
-    parsed: Cursor | None
-    if cursor is None:
-        parsed = None
-    elif isinstance(cursor, str):
-        parsed = Cursor.decode(cursor)
-    else:
-        parsed = cursor
-
-    if parsed is not None and len(parsed.values) != (1 if tie_breaker is None else 2):
+    parsed = Cursor.decode(cursor) if isinstance(cursor, str) else cursor
+    if parsed is not None and len(parsed.values) != len(columns):
         raise InvalidCursorError("The cursor doesn't fit this list's sort column and tie-breaker.")
 
     is_prev = parsed is not None and not parsed.points_to_next
     sort_dir = ("desc" if norm_dir == "asc" else "asc") if is_prev else norm_dir
-    q = _clear_orders(query)
+    q = replace(query, orders=())
+    for column in columns:
+        q = q.order_by(column, sort_dir)
     if parsed is not None:
-        after = _rows_after(order_column, tie_breaker, parsed.values, sort_dir)
-        q = q.where_expr(after)
-    q = q.order_by(order_column, sort_dir)
-    if tie_breaker is not None:
-        q = q.order_by(tie_breaker, sort_dir)
+        unique = tie_breaker is not None
+        q = q.where_expr(_rows_after(columns, parsed.values, sort_dir, last_is_unique=unique))
     rows = await q.limit(per_page + 1).get()
 
     extra = len(rows) > per_page
@@ -289,9 +273,7 @@ async def cursor_paginate_query[T](
         has_next = extra
 
     def _vals(row: dict[str, Any]) -> tuple[Any, ...]:
-        if tie_key is not None:
-            return (row[col_key], row[tie_key])
-        return (row[col_key],)
+        return tuple(row[_row_key(column)] for column in columns)
 
     prev_cursor = (
         Cursor(values=_vals(page_rows[0]), points_to_next=False).encode() if has_prev else None

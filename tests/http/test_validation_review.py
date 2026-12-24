@@ -31,7 +31,7 @@ from karu.validation import (
     validate,
     validate_request,
 )
-from karu.validation.precognition import precognition_field_selected
+from karu.validation.precognition import FieldSelection
 from karu.web import Request, Response, json_response
 
 type SecretPin = pydantic.SecretStr
@@ -417,12 +417,15 @@ async def test_precognition_reports_a_missing_parent_of_the_requested_field() ->
 
 
 def test_precognition_patterns_match_whole_segments_without_backtracking() -> None:
-    assert precognition_field_selected("items.0.code", ["items.*.code"])
-    assert precognition_field_selected("items.0.code", ["items"])
-    assert not precognition_field_selected("items", ["items.*.code"])
-    assert not precognition_field_selected("items.0.name", ["items.*.code"])
+    assert FieldSelection(["items.*.code"]).includes("items.0.code")
+    assert FieldSelection(["items"]).includes("items.0.code")
+    assert not FieldSelection(["items.*.code"]).includes("items")
+    assert not FieldSelection(["items.*.code"]).includes("items.0.name")
+    assert FieldSelection(["items.*.code"]).has_inside("items.3")
+    assert not FieldSelection(["items.*.code"]).has_inside("other")
     started = time.perf_counter()
-    assert not precognition_field_selected("password_confirmation", ["*" * 40 + "x"])
+    many = FieldSelection([f"items.*.f{idx}" for idx in range(8000)])
+    assert not any(many.includes(f"items.{idx}.name") for idx in range(1000))
     assert time.perf_counter() - started < 1
 
 

@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import contextlib
-import types
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import MISSING, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Any, get_origin
 from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic import SecretStr as PydanticSecretStr
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
 
-from karu._internal.json import SecretStr
+from karu._internal.annotations import (
+    declared_fields,
+    field_input_keys,
+    union_choices,
+    unwrap,
+)
+from karu._internal.json import SecretStr, is_secret_type
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
-from karu.validation._typed import declared_fields, field_input_keys
+from karu.validation._typed import adapter_for
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
 
@@ -35,6 +40,17 @@ _PATH_TYPE_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
+_ANNOTATION_SCHEMAS: dict[Any, dict[str, Any]] = {
+    int: _PATH_TYPE_SCHEMAS["int"],
+    float: _PATH_TYPE_SCHEMAS["float"],
+    Decimal: _PATH_TYPE_SCHEMAS["float"],
+    bool: _PATH_TYPE_SCHEMAS["bool"],
+    UUID: _PATH_TYPE_SCHEMAS["uuid"],
+    datetime: {"type": "string", "format": "date-time"},
+    date: {"type": "string", "format": "date"},
+}
+
+
 class _KaruJsonSchemaGenerator(GenerateJsonSchema):
     """Fail-safe JSON Schema generator handling Karu SecretStr/Encrypted/Hidden types."""
 
@@ -45,40 +61,25 @@ class _KaruJsonSchemaGenerator(GenerateJsonSchema):
         return super()._get_alias_name(field, name)
 
     def handle_invalid_for_json_schema(self, schema: Any, error_info: str) -> JsonSchemaValue:
-        return _is_secret_or_redacted(schema.get("cls")) or {}
+        return _redacted_schema(schema.get("cls")) or {}
 
 
-def _is_secret_or_redacted(tp: Any) -> dict[str, Any] | None:
+def _redacted_schema(tp: Any) -> dict[str, Any] | None:
+    """Return the schema that stands for a secret type, or None for any other type."""
     origin = get_origin(tp) or tp
     if origin in (SecretStr, PydanticSecretStr):
         return dict(_PASSWORD_SCHEMA)
-    if isinstance(origin, type) and (
-        bool(getattr(origin, "__karu_refuse_json__", False))
-        or bool(getattr(origin, "__karu_hidden__", False))
-    ):
-        return dict(_WRITE_ONLY_STRING_SCHEMA)
-    return None
-
-
-def _unwrap_annotation(tp: Any) -> Any:
-    while get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
-    return tp
+    return dict(_WRITE_ONLY_STRING_SCHEMA) if is_secret_type(origin) else None
 
 
 def is_schema_candidate(tp: Any) -> bool:
     """Return True if a type annotation represents a structured API payload/response."""
-    if tp is None or tp is Any or tp is type(None):
-        return False
-    unwrapped = _unwrap_annotation(tp)
-    if isinstance(unwrapped, type) and issubclass(unwrapped, BaseModel):
-        return True
-    origin = get_origin(unwrapped)
-    if origin in (list, tuple, set, frozenset, dict):
-        return True
-    if origin in (Union, types.UnionType):
-        return any(is_schema_candidate(arg) for arg in get_args(unwrapped))
-    return False
+    tp = unwrap(tp)
+    if choices := union_choices(tp):
+        return any(is_schema_candidate(choice) for choice in choices)
+    if (get_origin(tp) or tp) in (list, tuple, set, frozenset, dict):
+        return get_origin(tp) is not None
+    return bool(declared_fields(tp)) or (isinstance(tp, type) and issubclass(tp, BaseModel))
 
 
 def path_param_schema(
@@ -89,25 +90,8 @@ def path_param_schema(
     """Infer an OpenAPI 3.1 schema for a route path parameter."""
     if param_type and param_type in _PATH_TYPE_SCHEMAS:
         return dict(_PATH_TYPE_SCHEMAS[param_type])
-    if handler_annotations and param_name in handler_annotations:
-        ann = _unwrap_annotation(handler_annotations[param_name])
-        if get_origin(ann) in (Union, types.UnionType):
-            non_none = [arg for arg in get_args(ann) if arg is not type(None)]
-            if len(non_none) == 1:
-                ann = _unwrap_annotation(non_none[0])
-        if ann is int:
-            return {"type": "integer"}
-        if ann is float or ann is Decimal:
-            return {"type": "number"}
-        if ann is bool:
-            return {"type": "boolean"}
-        if ann is UUID:
-            return {"type": "string", "format": "uuid"}
-        if ann is datetime:
-            return {"type": "string", "format": "date-time"}
-        if ann is date:
-            return {"type": "string", "format": "date"}
-    return {"type": "string"}
+    annotation = unwrap((handler_annotations or {}).get(param_name))
+    return dict(_ANNOTATION_SCHEMAS.get(annotation, _PATH_TYPE_SCHEMAS["str"]))
 
 
 def _is_required(owner: Any, name: str) -> bool:
@@ -161,18 +145,17 @@ class SchemaRegistry:
             return dict(tp)
         if tp is None:
             return {"type": "null"}
-        redacted = _is_secret_or_redacted(_unwrap_annotation(tp))
+        redacted = _redacted_schema(unwrap(tp))
         if redacted is not None:
             return redacted
-        try:
-            known = self._known.setdefault((mode, tp), {})
-        except TypeError:  # unhashable annotation metadata
-            known = {}
-        if not any(schema is known for _, _, schema in self._pending):
-            # A type that Pydantic can't describe keeps the empty schema, which allows anything.
-            with contextlib.suppress(Exception):
-                self._pending.append((mode, TypeAdapter(tp), known))
-        return known
+        schema: dict[str, Any] = {}
+        with contextlib.suppress(TypeError):  # unhashable annotation metadata
+            if (known := self._known.setdefault((mode, tp), schema)) is not schema:
+                return known
+        # A type that Pydantic can't describe keeps the empty schema, which allows anything.
+        with contextlib.suppress(Exception):
+            self._pending.append((mode, adapter_for(tp), schema))
+        return schema
 
     def resolve(self) -> dict[str, dict[str, Any]]:
         """Fill in every schema handed out by ``schema_for`` and return the shared components."""

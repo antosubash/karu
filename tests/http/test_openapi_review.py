@@ -70,6 +70,10 @@ async def upload(request: Request) -> Response:
     return json_response((await request.validate(Upload)).title)
 
 
+async def as_dataclass(request: Request) -> Form:
+    raise NotImplementedError
+
+
 async def paged(request: Request) -> Page[Note]:
     raise NotImplementedError
 
@@ -93,6 +97,7 @@ async def test_bodies_queries_and_responses_match_the_handlers() -> None:
         router.post("/form", form)
         router.post("/upload", upload)
         router.get("/paged", paged)
+        router.get("/form", as_dataclass)
         router.post("/person", person).openapi(response=Person)
 
     spec = await _document(_api)
@@ -104,6 +109,9 @@ async def test_bodies_queries_and_responses_match_the_handlers() -> None:
     query = {param["name"]: param["required"] for param in paths["/api/notes"]["get"]["parameters"]}
     assert query == {"q": False, "tag": False, "page": True}
     assert "requestBody" in paths["/api/form"]["post"]
+
+    returned = paths["/api/form"]["get"]["responses"]["200"]["content"]["application/json"]
+    assert returned["schema"] == {"$ref": "#/components/schemas/Form"}
 
     content = paths["/api/upload"]["post"]["requestBody"]["content"]
     assert list(content) == ["multipart/form-data"]

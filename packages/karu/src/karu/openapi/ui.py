@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_lib
+from functools import partial
 from typing import TYPE_CHECKING
 
 from karu._internal.json import encode_json, html_safe_json_dumps
@@ -119,25 +120,20 @@ def mount_openapi_routes(
             document = encode_json(generate_openapi(request.app, config=config))
         return Response(body=document, media_type="application/json")
 
+    async def _serve_page(page: str, _request: Request) -> Response:
+        return html(page)
+
     def _register(r: Router) -> None:
         r.get(spec_path, _serve_spec).openapi(include_in_schema=False)
 
-        if config.swagger_path and config.swagger_path.strip():
-            swagger_path = normalize_uri(config.swagger_path)
-            swagger_html = render_swagger_ui(title=page_title, spec_url=spec_path)
-
-            async def _serve_swagger(_req: Request) -> Response:
-                return html(swagger_html, status=200)
-
-            r.get(swagger_path, _serve_swagger).openapi(include_in_schema=False)
-
-        if config.scalar_path and config.scalar_path.strip():
-            scalar_path = normalize_uri(config.scalar_path)
-            scalar_html = render_scalar_ui(title=page_title, spec_url=spec_path)
-
-            async def _serve_scalar(_req: Request) -> Response:
-                return html(scalar_html, status=200)
-
-            r.get(scalar_path, _serve_scalar).openapi(include_in_schema=False)
+        for path, render in (
+            (config.swagger_path, render_swagger_ui),
+            (config.scalar_path, render_scalar_ui),
+        ):
+            if path and path.strip():
+                page = render(title=page_title, spec_url=spec_path)
+                r.get(normalize_uri(path), partial(_serve_page, page)).openapi(
+                    include_in_schema=False
+                )
 
     router.stack("bare").group(_register)

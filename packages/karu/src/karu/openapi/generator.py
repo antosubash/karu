@@ -10,6 +10,7 @@ from typing import Any, get_type_hints
 
 from starlette.datastructures import UploadFile
 
+from karu._internal.annotations import declared_fields, iter_types
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, configured_openapi, merge_meta
 from karu.openapi.decorator import get_handler_openapi
@@ -20,7 +21,6 @@ from karu.openapi.introspect import (
     inspect_route_middleware,
 )
 from karu.openapi.schema import SchemaRegistry, is_schema_candidate, path_param_schema
-from karu.validation._typed import declared_fields, iter_types
 from karu.web.request import Request
 from karu.web.response import Response, status_phrase
 
@@ -29,15 +29,12 @@ __all__ = ["generate_openapi"]
 _IGNORED_METHODS = frozenset({"HEAD", "OPTIONS", WEBSOCKET_METHOD})
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _METHOD_ORDER: tuple[str, ...] = ("get", "post", "put", "patch", "delete", "trace")
+_RESPONSE_KEYS = frozenset({"description", "content", "headers", "$ref"})
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_]+")
 
 
 def _safe_type_hints(handler: Any) -> dict[str, Any]:
-    target = handler
-    try:
-        target = inspect.unwrap(handler)
-    except Exception:
-        target = handler
+    target = inspect.unwrap(handler)
     try:
         return dict(get_type_hints(target, include_extras=True))
     except Exception:
@@ -129,60 +126,39 @@ def _build_operation_id(
     return candidate
 
 
+def _describe_response(code: str, model: Any, registry: SchemaRegistry) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "description": status_phrase(int(code)) if code.isdigit() else "Response"
+    }
+    if model is not None:
+        schema = registry.schema_for(model, "serialization")
+        out["content"] = {"application/json": {"schema": schema}}
+    return out
+
+
 def _build_responses(
     meta: OpenAPIMeta,
     inferred_return: Any,
     registry: SchemaRegistry,
 ) -> dict[str, dict[str, Any]]:
     responses: dict[str, dict[str, Any]] = {}
-    if meta.responses:
-        for raw_code, spec in meta.responses.items():
-            code = str(raw_code)
-            desc = status_phrase(int(code)) if code.isdigit() else "Response"
-            if isinstance(spec, Mapping) and (
-                "description" in spec or "content" in spec or "headers" in spec or "$ref" in spec
-            ):
-                entry = dict(spec)
-                entry.setdefault("description", desc)
-                responses[code] = entry
-            elif spec is None:
-                responses[code] = {"description": desc}
-            else:
-                responses[code] = {
-                    "description": desc,
-                    "content": {
-                        "application/json": {"schema": registry.schema_for(spec, "serialization")}
-                    },
-                }
+    for raw_code, spec in (meta.responses or {}).items():
+        code = str(raw_code)
+        if isinstance(spec, Mapping) and not _RESPONSE_KEYS.isdisjoint(spec):
+            responses[code] = {**_describe_response(code, None, registry), **spec}
+        else:
+            responses[code] = _describe_response(code, spec, registry)
 
-    primary_model = meta.response if meta.response is not None else inferred_return
-    primary_code = str(meta.response_status or 200)
-    if primary_model is not None and primary_code not in responses:
-        desc = status_phrase(int(primary_code)) if primary_code.isdigit() else "Successful Response"
-        responses[primary_code] = {
-            "description": desc,
-            "content": {
-                "application/json": {"schema": registry.schema_for(primary_model, "serialization")}
-            },
-        }
-    elif meta.response_status is not None and primary_code not in responses:
-        desc = status_phrase(int(primary_code)) if primary_code.isdigit() else "Successful Response"
-        responses[primary_code] = {"description": desc}
-    if not responses:
-        responses["200"] = {"description": "Successful Response"}
-    return {code: responses[code] for code in sorted(responses)}
+    model = meta.response if meta.response is not None else inferred_return
+    code = str(meta.response_status or 200)
+    if code not in responses and (model is not None or meta.response_status is not None):
+        responses[code] = _describe_response(code, model, registry)
+    return responses or {"200": {"description": "Successful Response"}}
 
 
 def _excluded_paths(app: Any) -> set[str]:
-    excluded: set[str] = set()
-    routes_opts = getattr(getattr(app, "options", None), "routes", None)
-    for raw in (
-        getattr(routes_opts, "health", None),
-        getattr(routes_opts, "ready", None),
-    ):
-        if isinstance(raw, str) and raw.strip():
-            excluded.add(normalize_uri(raw))
-    return excluded
+    routes = app.options.routes
+    return {normalize_uri(path) for path in (routes.health, routes.ready) if path and path.strip()}
 
 
 def _is_multipart(body: Any) -> bool:
@@ -218,12 +194,9 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     used_schemes: set[str] = set()
     paths_map: dict[str, dict[str, dict[str, Any]]] = {}
 
-    router = getattr(app, "_router", None)
-    routes = getattr(router, "routes", ()) if router is not None else ()
-
-    for route in routes:
+    for route in app._router.routes:
         handler_meta = get_handler_openapi(route.handler)
-        route_meta = getattr(route, "openapi", None)
+        route_meta = route.openapi
         has_explicit_meta = handler_meta is not None or route_meta is not None
         meta = merge_meta(handler_meta, route_meta)
 
@@ -236,15 +209,11 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         if not methods:
             continue
 
-        variants: tuple[tuple[Segment, ...], ...] = getattr(route, "variants", ()) or (
-            route.pattern.segments,
-        )
         hints = _safe_type_hints(route.handler)
         if meta.summary is None or meta.description is None:
             doc_summary, doc_desc = _docstring_summary_and_desc(route.handler)
         else:
             doc_summary, doc_desc = None, None
-        param_types: Mapping[str, str] = getattr(route, "param_types", {})
         path_param_names = frozenset(route.pattern.param_names)
         mw_hints = inspect_route_middleware(app, route)
 
@@ -272,9 +241,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             responses["429"] = {"description": status_phrase(429)}
         if (mw_hints.precognitive or ast_validation.query is not None) and "422" not in responses:
             responses["422"] = {"description": status_phrase(422)}
-        responses = {code: responses[code] for code in sorted(responses)}
 
-        for variant_segments in variants:
+        for variant_segments in route.variants or (route.pattern.segments,):
             oa_path = _openapi_path(variant_segments)
             if oa_path in excluded:
                 continue
@@ -283,7 +251,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             for seg in variant_segments:
                 if seg.kind == "static":
                     continue
-                ptype = param_types.get(seg.value) or getattr(seg, "param_type", None)
+                ptype = route.param_types.get(seg.value)
                 path_params.append(
                     {
                         "name": seg.value,
@@ -354,8 +322,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     and "422" not in op_responses
                 ):
                     op_responses["422"] = {"description": status_phrase(422)}
-                    op_responses = {code: op_responses[code] for code in sorted(op_responses)}
-                op["responses"] = op_responses
+                op["responses"] = dict(sorted(op_responses.items()))
                 path_item[m_lower] = op
 
     sorted_paths: dict[str, dict[str, dict[str, Any]]] = {}
@@ -366,9 +333,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         )
         sorted_paths[path] = {m: item[m] for m in ordered_methods}
 
-    app_name = getattr(getattr(getattr(app, "config", None), "app", None), "name", "")
     info: dict[str, Any] = {
-        "title": cfg.title or app_name or "Karu API",
+        "title": cfg.title or app.config.app.name or "Karu API",
         "version": cfg.version or "1.0.0",
     }
     if cfg.description:

@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Collection, Mapping, MutableMapping
 from typing import Any
 
-from karu._internal.json import SecretStr
+from karu._internal.json import is_secret_type
 
 REDACTED = "[REDACTED]"
 _MAX_DEPTH = 16
@@ -107,13 +107,7 @@ def is_secret_key(key: str, *, extra_secret_keys: Collection[str] = ()) -> bool:
 
 def is_refused_secret(value: Any) -> bool:
     """Return True for SecretStr, JsonSecretRefusal, or Hidden wrappers."""
-    if isinstance(value, SecretStr):
-        return True
-    value_type = type(value)
-    return bool(
-        getattr(value_type, "__karu_refuse_json__", False)
-        or getattr(value_type, "__karu_hidden__", False)
-    )
+    return is_secret_type(type(value))
 
 
 def _scrub_recursive(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -26,7 +26,7 @@ from karu.db.query_clauses import (
     col_ref,
     validate_operator,
 )
-from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, query_has_raw_expr
+from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, exec_row, query_has_raw_expr
 from karu.db.query_write import QueryWriteMixin, exec_chunk
 from karu.db.types import RawExpr, Vector, raw
 
@@ -279,6 +279,23 @@ class Query(QueryWriteMixin):
         return await exec_exists(
             self, replace(self, _limit=1).to_select(override_select=(sa.literal(1),))
         )
+
+    async def exists_each(self, col: str, values: Sequence[Any]) -> list[bool]:
+        """Return, for each hashable value, whether a matching row has it in ``col``."""
+        rows: list[Any] = []
+        if given := [value for value in values if value is not None]:
+            rows = await self.where_in(col, given).distinct().pluck(col)
+        seen = {row for row in rows if isinstance(row, Hashable)}
+        # The database may call values equal that Python doesn't, such as "A" and "a", so it is
+        # asked about each value that seems to be absent, unless it found none of them.
+        unsure = [val for val in values if val is None or (rows and val not in seen)]
+        found = dict.fromkeys(seen, True)
+        if unsure:
+            matches = (replace(self.where(col, value), _limit=1) for value in unsure)
+            checks = [match.to_select(override_select=(sa.literal(1),)) for match in matches]
+            labelled = [check.exists().label(f"v{idx}") for idx, check in enumerate(checks)]
+            found.update(zip(unsure, await exec_row(self, sa.select(*labelled)), strict=True))
+        return [bool(found.get(value)) for value in values]
 
     async def _aggregate(self, expr: Any) -> Any:
         agg_q = replace(

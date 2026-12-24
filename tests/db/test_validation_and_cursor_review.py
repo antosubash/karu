@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncGenerator
 from datetime import date, time, timedelta
 from typing import Annotated, Any
@@ -123,9 +124,23 @@ async def test_wildcard_rules_agree_with_a_check_per_item(db: DB) -> None:
     await db.table("tags_t").insert({"name": "Red"})
     rule = field("names.*", Exists("tags_t", "name"))
     assert (await validate(_Names, {"names": ["red", "Red", "RED"]}, rule, db=db)).names
+    calls: list[str] = []
+    db.on_query(lambda event: calls.append(event.sql))
+    names = ["red", *(f"other{idx}" for idx in range(300)), "RED"]
     with pytest.raises(ValidationError) as caught:
-        await validate(_Names, {"names": ["red", "blue"]}, rule, db=db)
-    assert list(caught.value.errors) == ["names.1"]
+        await validate(_Names, {"names": names}, rule, db=db)
+    assert list(caught.value.errors) == [f"names.{idx}" for idx in range(1, 301)]
+    assert len(calls) == 2
+
+
+async def test_exists_each_answers_for_every_value(db: DB) -> None:
+    await _people(db)
+    assert await db.table("people").exists_each("id", [5, 6, 5]) == [True, False, True]
+    assert await db.table("people").where("email", "no").exists_each("id", [5]) == [False]
+    assert await db.table("people").exists_each("id", []) == []
+    assert await db.table("people").exists_each("id", [None, 9]) == [False, False]
+    await db.table("people").insert({"email": "no-id@x.test"})
+    assert await db.table("people").exists_each("id", [None, 9]) == [True, False]
 
 
 async def test_wildcard_rules_use_the_check_of_a_subclass(db: DB) -> None:
@@ -179,6 +194,24 @@ async def test_cursor_pages_include_rows_without_a_value(db: DB, direction: str)
     forward, backward = await _walk(db, "rank", direction)
     ordered = db.table("rows_t").order_by("rank", direction).order_by("id", direction)
     assert forward == backward == await ordered.pluck("id")
+
+
+@pytest.mark.parametrize(("column", "direction"), [("id", "desc"), ("rank", "asc")])
+async def test_later_pages_seek_in_an_index(column: str, direction: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await db.exec("CREATE TABLE rows_t (id INTEGER PRIMARY KEY, rank INTEGER)")
+        await db.exec("CREATE INDEX by_rank ON rows_t (rank, id)")
+        for idx in range(1, 5):
+            await db.table("rows_t").insert({"id": idx, "rank": idx})
+        calls: list[str] = []
+        db.on_query(lambda event: calls.append(event.sql))
+        await _walk(db, column, direction)
+        sql = re.sub(r"\?|:\w+", "2", next(call for call in calls if "WHERE" in call))
+        plan = await db.select(f"EXPLAIN QUERY PLAN {sql}")
+    finally:
+        await db.close()
+    assert "SEARCH" in plan[0]["detail"]
 
 
 async def test_cursor_orders_by_a_boolean_column(db: DB) -> None:

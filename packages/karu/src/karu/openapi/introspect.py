@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from karu.validation._typed import declared_fields
+from karu._internal.annotations import declared_fields
 from karu.validation.validator import validate_request
 
 __all__ = [
@@ -96,12 +96,7 @@ def _walk_own_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.
 
 def infer_handler_validation(handler: Any) -> InferredValidation:
     """Find the models a handler validates: ``await request.validate(Model)`` and its variants."""
-    target = handler
-    try:
-        target = inspect.unwrap(handler)
-    except Exception:
-        target = handler
-
+    target = inspect.unwrap(handler)
     try:
         source = textwrap.dedent(inspect.getsource(target))
         tree = ast.parse(source)
@@ -141,16 +136,9 @@ def infer_handler_validation(handler: Any) -> InferredValidation:
 
 def resolve_route_middleware(app: Any, route: Any) -> tuple[Any, ...]:
     """Resolve the full middleware tuple (global + stack - without + route) for a route."""
-    mw_stacks = getattr(app, "_middleware", None)
-    global_items: tuple[Any, ...] = ()
-    stack_items: tuple[Any, ...] = ()
-    if mw_stacks is not None:
-        global_items = mw_stacks.global_.items()
-        stack_items = mw_stacks.for_name(route.stack).without(
-            getattr(route, "without_middleware", ())
-        )
-    route_items = tuple(getattr(route, "middleware", ()))
-    return (*global_items, *stack_items, *route_items)
+    stacks = app._middleware
+    stack_items = stacks.for_name(route.stack).without(route.without_middleware)
+    return (*stacks.global_.items(), *stack_items, *route.middleware)
 
 
 def _uses_session(authenticate: Any) -> bool:
@@ -170,7 +158,7 @@ def inspect_route_middleware(app: Any, route: Any) -> RouteMiddlewareHints:
     accepted: list[str] = []
     requires_auth = False
     throttled = False
-    precognitive = bool(getattr(route, "precognitive", False))
+    precognitive = route.precognitive
 
     for mw in resolve_route_middleware(app, route):
         if mw is Authenticate or isinstance(mw, Authenticate):

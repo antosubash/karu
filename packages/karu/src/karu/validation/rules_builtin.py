@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from typing import Any
 
-from karu._internal.scope import get_attr_without_masking
+from karu._internal.scope import current_app, get_attr_without_masking
 from karu.hash.password_rule import PasswordRule
-from karu.validation._rules_db import Exists, Unique, _current_app
+from karu.validation._rules_db import Exists, Unique
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
-from karu.validation.rule import (
-    ValidationContext,
-    call_rule_fn,
-    normalize_rule_result,
-    request_user,
-)
+from karu.validation.rule import ValidationContext, request_user, run_rule
 
 __all__ = [
     "Confirmed",
@@ -78,10 +72,9 @@ class CurrentPassword:
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if not isinstance(value, str):
             return self._message or "The password is incorrect."
-        app = ctx.app if ctx.app is not None else _current_app()
         hasher = ctx.hasher
-        if hasher is None and app is not None:
-            hasher = get_attr_without_masking(app, "hasher")
+        if hasher is None:
+            hasher = get_attr_without_masking(ctx.app or current_app(), "hasher")
         if hasher is None:
             raise RuntimeError("CurrentPassword rule requires an active app.hasher.")
         user = ctx.user
@@ -204,7 +197,4 @@ class Custom:
         self._fn = fn
 
     async def check(self, value: Any, ctx: ValidationContext) -> list[str]:
-        outcome = call_rule_fn(self._fn, value, ctx)
-        if inspect.isawaitable(outcome):
-            outcome = await outcome
-        return normalize_rule_result(outcome)
+        return await run_rule(self._fn, value, ctx)

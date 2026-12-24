@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any
 
 from karu.middleware.base import Next
 from karu.validation.errors import ValidationError
@@ -10,12 +11,12 @@ from karu.web.request import Request
 from karu.web.response import Response, json_response, no_content
 
 __all__ = [
+    "FieldSelection",
     "HandlePrecognition",
     "PrecognitionShortCircuit",
     "filter_precognition_errors",
     "is_precognition_request",
     "parse_validate_only",
-    "precognition_field_selected",
     "precognition_success_response",
 ]
 
@@ -51,20 +52,40 @@ def parse_validate_only(request: Request) -> tuple[str, ...] | None:
     return fields or None
 
 
-def _matches_segments(path: str, pattern: str) -> bool:
-    """Compare as many dotted segments as both have; ``*`` in the pattern matches any one."""
-    pairs = zip(path.split("."), pattern.split("."), strict=False)
-    return all(expected in ("*", actual) for actual, expected in pairs)
+_END: Any = object()  # marks the end of a requested path
 
 
-def precognition_field_selected(path: str, validate_only: Sequence[str] | None) -> bool:
-    """Return True if path is, or is inside, a field that the client asked to validate."""
-    if validate_only is None:
-        return True
-    return any(
-        path.count(".") >= pattern.count(".") and _matches_segments(path, pattern)
-        for pattern in validate_only
-    )
+class FieldSelection:
+    """The fields that a client asked to validate: dotted paths, with ``*`` for any one segment.
+
+    The header is the client's to choose, so the paths are kept as a tree. Looking up a field
+    then takes as long as the field is deep, however many paths there are.
+    """
+
+    def __init__(self, patterns: Iterable[str]) -> None:
+        self._tree: dict[Any, Any] = {}
+        for pattern in patterns:
+            node = self._tree
+            for segment in pattern.split("."):
+                node = node.setdefault(segment, {})
+            node[_END] = {}
+
+    def _find(self, path: str) -> tuple[bool, bool]:
+        """Return whether a requested field is at or above ``path``, and whether one is below."""
+        nodes = [self._tree]
+        for segment in path.split("."):
+            nodes = [node[key] for node in nodes for key in {segment, "*"} if key in node]
+            if any(_END in node for node in nodes):
+                return True, False
+        return False, bool(nodes)
+
+    def includes(self, path: str) -> bool:
+        """Return True if ``path`` is, or is inside, a requested field."""
+        return self._find(path)[0]
+
+    def has_inside(self, path: str) -> bool:
+        """Return True if a requested field is inside ``path``."""
+        return path == "__root__" or self._find(path)[1]
 
 
 def filter_precognition_errors(
@@ -75,19 +96,16 @@ def filter_precognition_errors(
 ) -> dict[str, list[str]]:
     """Filter validation errors to fields requested by Precognition-Validate-Only.
 
-    ``unchecked`` names the failed paths whose nested fields could not be checked. Their errors
-    are kept when a requested field is inside them, because that field was never validated.
+    ``unchecked`` names the failed paths whose nested fields may not have been checked. Their
+    errors are kept when a requested field is inside them.
     """
-
-    def _hides_requested(path: str) -> bool:
-        return path in unchecked and (
-            path == "__root__" or any(_matches_segments(path, pat) for pat in validate_only or ())
-        )
-
+    if validate_only is None:
+        return {path: list(messages) for path, messages in errors.items()}
+    selection = FieldSelection(validate_only)
     return {
         path: list(messages)
         for path, messages in errors.items()
-        if precognition_field_selected(path, validate_only) or _hides_requested(path)
+        if selection.includes(path) or (path in unchecked and selection.has_inside(path))
     }
 
 

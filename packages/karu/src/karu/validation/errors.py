@@ -8,10 +8,10 @@ from typing import Any
 from pydantic import Secret, SecretBytes
 from pydantic import SecretStr as PydanticSecretStr
 
+from karu._internal.annotations import declared_fields, field_input_keys, iter_types
 from karu._internal.errors import ValidationError as _BaseValidationError
+from karu._internal.json import is_secret_type
 from karu._internal.passwords import PASSWORD_FIELDS
-from karu.crypt.types import Encrypted, Hidden
-from karu.validation._typed import declared_fields, field_input_keys, iter_types
 
 __all__ = [
     "DEFAULT_DONT_FLASH",
@@ -63,13 +63,9 @@ class ValidationError(_BaseValidationError):
         self.headers = merged_headers
 
 
-_SECRET_TYPES = (PydanticSecretStr, SecretBytes, Secret, Hidden, Encrypted)
-
-
-def _is_secret_type(tp: Any) -> bool:
-    if isinstance(tp, type) and issubclass(tp, _SECRET_TYPES):
-        return True
-    return bool(getattr(tp, "__karu_hidden__", False) or getattr(tp, "__karu_refuse_json__", False))
+def _is_secret(tp: Any) -> bool:
+    pydantic_secrets = (PydanticSecretStr, SecretBytes, Secret)
+    return is_secret_type(tp) or (isinstance(tp, type) and issubclass(tp, pydantic_secrets))
 
 
 def _collect_model_secrets(model_cls: Any, excluded: set[str], seen: set[Any]) -> None:
@@ -77,7 +73,7 @@ def _collect_model_secrets(model_cls: Any, excluded: set[str], seen: set[Any]) -
     excluded |= _excluded_names(getattr(model_cls, "dont_flash", None) or ())
     for name, annotation in declared_fields(model_cls).items():
         parts = list(iter_types(annotation))
-        if name.lower() in excluded or any(_is_secret_type(part) for part in parts):
+        if name.lower() in excluded or any(_is_secret(part) for part in parts):
             excluded.add(name.lower())
             for keys in field_input_keys(model_cls, name):
                 excluded.add(next(k for k in reversed(keys) if isinstance(k, str)).lower())
@@ -96,35 +92,23 @@ def model_dont_flash(model_cls: type[Any] | None) -> frozenset[str]:
     return _excluded_names(excluded)
 
 
+_SKIP: Any = object()
+
+
 def _scrub_value(value: Any, excluded: frozenset[str]) -> Any:
-    if _is_secret_type(type(value)):
-        return None
-    if isinstance(value, Mapping):
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            k_str = str(key)
-            if k_str.lower() in excluded or _is_secret_type(type(item)):
-                continue
-            cleaned = _scrub_value(item, excluded)
-            if cleaned is not _SKIP:
-                out[k_str] = cleaned
-        return out
-    if isinstance(value, list):
-        items: list[Any] = []
-        for item in value:
-            if _is_secret_type(type(item)):
-                continue
-            cleaned = _scrub_value(item, excluded)
-            if cleaned is not _SKIP:
-                items.append(cleaned)
-        return items
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    # Drop non-JSON primitives such as UploadFile / bytes from flashed old input.
-    return _SKIP
-
-
-_SKIP = object()
+    if isinstance(value, Mapping):
+        kept = {
+            str(key): _scrub_value(item, excluded)
+            for key, item in value.items()
+            if str(key).lower() not in excluded
+        }
+        return {key: item for key, item in kept.items() if item is not _SKIP}
+    if isinstance(value, list):
+        items = (_scrub_value(item, excluded) for item in value)
+        return [item for item in items if item is not _SKIP]
+    return _SKIP  # secrets, and what JSON has no type for, such as files and bytes
 
 
 def scrub_old_input(
@@ -134,5 +118,4 @@ def scrub_old_input(
     model_cls: type[Any] | None = None,
 ) -> dict[str, Any]:
     """Return a JSON-safe copy of input stripped of passwords, secrets, and dont_flash keys."""
-    cleaned = _scrub_value(data, model_dont_flash(model_cls) | _excluded_names(dont_flash or ()))
-    return cleaned if isinstance(cleaned, dict) else {}
+    return _scrub_value(data, model_dont_flash(model_cls) | _excluded_names(dont_flash or ()))

@@ -9,7 +9,7 @@ from itertools import batched
 from typing import Any
 from uuid import UUID
 
-from karu._internal.scope import current_unit, get_attr_without_masking
+from karu._internal.scope import current_app, get_attr_without_masking
 from karu.validation.rule import ValidationContext
 
 __all__ = ["Exists", "Unique"]
@@ -25,16 +25,10 @@ def _validate_identifier(name: str) -> str:
     return validate_identifier(name)
 
 
-def _current_app() -> Any:
-    unit = current_unit()
-    return unit.app if unit is not None else None
-
-
 def _resolve_db(ctx: ValidationContext) -> Any:
     if ctx.db is not None:
         return ctx.db
-    app = ctx.app if ctx.app is not None else _current_app()
-    db = get_attr_without_masking(app, "db") if app is not None else None
+    db = get_attr_without_masking(ctx.app or current_app(), "db")
     if db is None:
         raise RuntimeError("DB rule needs a DB: use `app.scope()` or ValidationContext(db=...).")
     return db
@@ -113,35 +107,25 @@ class _RowRule:
         self, values: Sequence[Any], contexts: Sequence[ValidationContext]
     ) -> list[str | None]:
         """Check every item of a wildcard path with one query per batch, not one per item."""
-        if type(self).check is not _RowRule.check:  # a subclass decides item by item
-            pairs = zip(values, contexts, strict=True)
+        dialect = _resolve_db(contexts[0]).dialect.name
+        pairs = list(zip(values, contexts, strict=True))
+        bound = [
+            None if value is None else _bind_value(value, ctx, dialect) for value, ctx in pairs
+        ]
+        overridden = type(self).check is not _RowRule.check  # so a subclass decides item by item
+        if overridden or not all(isinstance(bind, Hashable) for bind in bound):
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
-        dialect = _resolve_db(contexts[0]).dialect.name
-        bound = [
-            None if value is None else _bind_value(value, ctx, dialect)
-            for value, ctx in zip(values, contexts, strict=True)
+        found: dict[Any, bool] = {}
+        wanted = dict.fromkeys(
+            bind for value, bind in zip(values, bound, strict=True) if value is not None
+        )
+        for batch in batched(wanted, _BATCH_SIZE):
+            found.update(zip(batch, await query.exists_each(col, batch), strict=True))
+        return [
+            None if value is None else self._outcome(found[bind], ctx)
+            for (value, ctx), bind in zip(pairs, bound, strict=True)
         ]
-        distinct = {bind for bind in bound if bind is not None and isinstance(bind, Hashable)}
-        rows: set[Any] = set()
-        for batch in batched(distinct, _BATCH_SIZE):
-            rows.update(await query.where_in(col, batch).distinct().pluck(col))
-
-        # The database may call values equal that Python doesn't, such as "A" and "a". Ask it
-        # about each value that seems to be absent, unless no row could be such a match.
-        exact = rows <= distinct
-        folded = {str(row).casefold() for row in rows}
-        outcomes: list[str | None] = []
-        for value, bind, ctx in zip(values, bound, contexts, strict=True):
-            if value is None:
-                outcomes.append(None)
-            elif isinstance(bind, Hashable) and bind in rows:
-                outcomes.append(self._outcome(True, ctx))
-            elif exact and str(bind).casefold() not in folded:
-                outcomes.append(self._outcome(False, ctx))
-            else:
-                outcomes.append(await self.check(value, ctx))
-        return outcomes
 
 
 class Unique(_RowRule):

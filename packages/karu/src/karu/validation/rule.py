@@ -15,7 +15,6 @@ __all__ = [
     "FieldRule",
     "Rule",
     "ValidationContext",
-    "call_rule_fn",
     "field",
     "normalize_rule_result",
     "request_user",
@@ -37,6 +36,7 @@ class ValidationContext:
     model: Any = None
     target: FieldTarget | None = _dc_field(default=None, repr=False)
     validated: Any = _dc_field(default=UNRESOLVED, repr=False)
+    parsed_items: dict[tuple[str, ...], Any] = _dc_field(default_factory=dict, repr=False)
 
     def _own_target(self) -> FieldTarget:
         return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
@@ -66,7 +66,7 @@ class ValidationContext:
         """
         if self.target is None or value is not self.target.value:
             return self.parsed(value)
-        out = self.target.final_value(self.validated)
+        out = self.target.final_value(self.validated, self.parsed_items)
         return value if out is UNRESOLVED else out
 
     def other(self, path: str | Sequence[str]) -> tuple[Any, Any]:
@@ -82,7 +82,7 @@ class ValidationContext:
                 for idx, segment in enumerate(path.split("."))
             ]
         target = locate_one(self.model, self.data, path)
-        final = target.final_value(self.validated)
+        final = target.final_value(self.validated, self.parsed_items)
         submitted = final if target.value is UNRESOLVED else target.value
         if submitted is UNRESOLVED:
             return None, None
@@ -154,11 +154,6 @@ def _accepts_ctx(fn: Any) -> bool:
     return positional >= 2
 
 
-def call_rule_fn(fn: Any, value: Any, ctx: ValidationContext) -> Any:
-    """Call a plain rule callable as fn(value, ctx) or fn(value), chosen by its signature."""
-    return fn(value, ctx) if _accepts_ctx(fn) else fn(value)
-
-
 def request_user(request: Any) -> Any:
     """Return the user signed in on a request, if any."""
     user = getattr(request, "user", None)
@@ -170,7 +165,7 @@ async def run_rule(rule: Any, value: Any, ctx: ValidationContext) -> list[str]:
     if hasattr(rule, "check") and callable(rule.check):
         outcome = rule.check(value, ctx)
     elif callable(rule):
-        outcome = call_rule_fn(rule, value, ctx)
+        outcome = rule(value, ctx) if _accepts_ctx(rule) else rule(value)
     else:
         raise TypeError(f"Expected Rule or callable, got {type(rule).__name__}.")
     if inspect.isawaitable(outcome):

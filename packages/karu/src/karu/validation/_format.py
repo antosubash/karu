@@ -10,7 +10,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from karu._internal.errors import ForbiddenError
 from karu.validation._typed import strip_union_labels
-from karu.validation.rule import FieldRule
+from karu.validation.rule import FieldError, FieldRule
 
 __all__ = [
     "call_hook",
@@ -20,6 +20,10 @@ __all__ = [
     "run_phase_0",
     "to_plain_mapping",
 ]
+
+
+# The errors that a parent usually gets once its own fields have passed.
+_RAISED_AFTER_FIELDS = frozenset({"value_error", "assertion_error", "too_short"})
 
 
 def format_loc(cls: Any, loc: Sequence[int | str]) -> str:
@@ -69,7 +73,7 @@ def extract_pydantic_errors(
     exc: PydanticValidationError,
     cls: type[Any],
 ) -> tuple[dict[str, list[str]], set[str]]:
-    """Return messages by path, and the paths whose nested fields could not be checked."""
+    """Return messages by path, and the paths whose nested fields may not have been checked."""
     raw_messages = call_hook(cls, "messages")
     raw_labels = call_hook(cls, "labels")
     messages = raw_messages if isinstance(raw_messages, Mapping) else {}
@@ -80,11 +84,10 @@ def extract_pydantic_errors(
         raw_loc = err.get("loc", ())
         path = format_loc(cls, raw_loc)
         field_err = (err.get("ctx") or {}).get("error")
-        if isinstance(getattr(field_err, "field", None), str) and isinstance(field_err, ValueError):
-            target = str(getattr(field_err, "field", ""))
-            path = target if path == "__root__" else f"{path}.{target}"
-        if err["type"] == "missing" or err["type"].endswith("_type"):
+        if err["type"] not in _RAISED_AFTER_FIELDS:
             unchecked.add(path)
+        if isinstance(field_err, FieldError):
+            path = field_err.field if path == "__root__" else f"{path}.{field_err.field}"
         raw_msg = str(err.get("msg", "Invalid value."))
         for prefix in ("Value error, ", "Assertion failed, "):
             if raw_msg.startswith(prefix):

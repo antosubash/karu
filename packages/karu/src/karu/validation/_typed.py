@@ -3,30 +3,25 @@
 from __future__ import annotations
 
 import dataclasses
-import types
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from functools import lru_cache
-from typing import (
-    Annotated,
-    Any,
-    Literal,
-    TypeAliasType,
-    Union,
-    get_args,
-    get_origin,
-    get_type_hints,
-    is_typeddict,
-)
+from typing import Any, Literal, get_args, get_origin
 
-from pydantic import MISSING, AliasChoices, AliasPath, TypeAdapter
+from pydantic import MISSING, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
+
+from karu._internal.annotations import (
+    InputKeys,
+    declared_fields,
+    field_input_keys,
+    union_choices,
+    unwrap,
+)
 
 __all__ = [
     "UNRESOLVED",
     "FieldTarget",
-    "declared_fields",
-    "field_input_keys",
-    "iter_types",
+    "adapter_for",
     "locate",
     "locate_one",
     "parse_as",
@@ -36,7 +31,6 @@ __all__ = [
 
 UNRESOLVED: Any = object()
 _EVERY: Any = object()  # what ``*`` in a pattern becomes
-type _Keys = tuple[str | int, ...]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -62,101 +56,20 @@ class FieldTarget:
     item: _Item | None = None
     """The innermost list or mapping item that holds the field, when there is one."""
 
-    def final_value(self, validated: Any) -> Any:
+    def final_value(self, validated: Any, parsed_items: dict[tuple[str, ...], Any]) -> Any:
         """Return the value the handler receives, else ``UNRESOLVED``.
 
         A validator may sort or filter a list, so an item is parsed again rather than looked up
-        by its position in the validated model.
+        by its position in the validated model. ``parsed_items`` keeps each one for the next rule.
         """
         if self.item is None:
             out = read_validated(validated, self.names)
         else:
-            parsed = parse_as(self.item.annotation, self.item.value)
-            out = read_validated(parsed, self.names[self.item.depth :])
+            key = self.names[: self.item.depth]
+            if key not in parsed_items:
+                parsed_items[key] = parse_as(self.item.annotation, self.item.value)
+            out = read_validated(parsed_items[key], self.names[self.item.depth :])
         return parse_as(self.annotation, self.value) if out is UNRESOLVED else out
-
-
-def _expand_alias(tp: Any) -> Any:
-    """Return what a ``type X = ...`` alias stands for, or ``tp`` itself."""
-    while True:
-        if isinstance(tp, TypeAliasType):
-            tp = tp.__value__
-        elif isinstance(origin := get_origin(tp), TypeAliasType):
-            tp = origin.__value__[get_args(tp)]
-        else:
-            return tp
-
-
-def _union_choices(tp: Any) -> list[Any]:
-    if get_origin(tp) not in (Union, types.UnionType):
-        return []
-    return [arg for arg in get_args(tp) if arg is not type(None) and arg is not MISSING]
-
-
-def _unwrap(tp: Any) -> Any:
-    """Strip aliases and Annotated / Optional / MISSING wrappers to the effective declared type."""
-    while True:
-        tp = _expand_alias(tp)
-        if get_origin(tp) is Annotated:
-            tp = get_args(tp)[0]
-        elif len(choices := _union_choices(tp)) == 1:
-            tp = choices[0]
-        else:
-            return tp
-
-
-def iter_types(annotation: Any) -> Iterator[Any]:
-    """Yield every type and ``Annotated`` marker that an annotation is made of."""
-    pending, seen = [annotation], []
-    while pending:
-        tp = _expand_alias(pending.pop())
-        if any(tp is known for known in seen):
-            continue
-        seen.append(tp)
-        origin = get_origin(tp)
-        if origin is None:
-            yield tp
-            continue
-        if origin is not Annotated:
-            yield origin
-        if origin is not Literal:
-            pending.extend(get_args(tp))
-
-
-def _pydantic_fields(tp: Any) -> Mapping[str, Any]:
-    fields = getattr(tp, "__pydantic_fields__", None) if isinstance(tp, type) else None
-    return fields if isinstance(fields, Mapping) else {}
-
-
-def declared_fields(tp: Any) -> dict[str, Any]:
-    """Return the field annotations of a Pydantic model, dataclass or TypedDict, else ``{}``."""
-    if fields := _pydantic_fields(tp):
-        return {
-            name: Annotated[(info.annotation, *info.metadata)] if info.metadata else info.annotation
-            for name, info in fields.items()
-        }
-    if not isinstance(tp, type) or not (dataclasses.is_dataclass(tp) or is_typeddict(tp)):
-        return {}
-    try:
-        return get_type_hints(tp, include_extras=True)
-    except (NameError, TypeError):  # a forward reference that can't be resolved here
-        return dict(getattr(tp, "__annotations__", {}))
-
-
-def field_input_keys(owner: Any, name: str) -> list[_Keys]:
-    """Return the input locations Pydantic reads a field from, in the order it tries them."""
-    info = _pydantic_fields(owner).get(name)
-    alias = getattr(info, "validation_alias", None)
-    if alias is None:
-        return [(name,)]
-    config = getattr(owner, "model_config", None) or getattr(owner, "__pydantic_config__", {})
-    keys: list[_Keys] = []
-    if config.get("validate_by_alias") is not False:
-        for choice in alias.choices if isinstance(alias, AliasChoices) else [alias]:
-            keys.append(tuple(choice.path) if isinstance(choice, AliasPath) else (choice,))
-    if not keys or config.get("validate_by_name") or config.get("populate_by_name"):
-        keys.append((name,))
-    return keys
 
 
 def _find_field(owner: Any, segment: str) -> str | None:
@@ -185,7 +98,7 @@ def _is_list(node: Any) -> bool:
     return isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray))
 
 
-def _read(node: Any, keys: _Keys) -> Any:
+def _read(node: Any, keys: InputKeys) -> Any:
     for key in keys:
         if isinstance(node, Mapping) and key in node:
             node = node[key]
@@ -209,14 +122,14 @@ def locate(cls: Any, data: Any, pattern: str | Sequence[str]) -> Iterator[FieldT
         node: Any,
         tp: Any,
         segments: list[Any],
-        path: _Keys,
+        path: InputKeys,
         names: tuple[str, ...],
         item: _Item | None,
     ) -> Iterator[FieldTarget]:
         if not segments:
             yield FieldTarget(".".join(map(str, path)), names, tp, node, item)
             return
-        tp = _unwrap(tp)
+        tp = unwrap(tp)
         segment, rest = segments[0], segments[1:]
         if segment is _EVERY:
             items = (
@@ -279,15 +192,20 @@ def _cached_adapter(tp: Any) -> TypeAdapter[Any]:
     return TypeAdapter(tp)
 
 
+def adapter_for(tp: Any) -> TypeAdapter[Any]:
+    """Return the type's adapter, which takes Pydantic long to build for some types."""
+    try:
+        return _cached_adapter(tp)
+    except TypeError:  # unhashable annotation metadata
+        return TypeAdapter(tp)
+
+
 def parse_as(annotation: Any, value: Any) -> Any:
     """Validate value against a declared type; return UNRESOLVED if impossible or invalid."""
     if annotation is UNRESOLVED:
         return UNRESOLVED
     try:
-        try:
-            adapter = _cached_adapter(annotation)
-        except TypeError:  # unhashable annotation metadata: build uncached
-            adapter = TypeAdapter(annotation)
+        adapter = adapter_for(annotation)
     except Exception:
         return UNRESOLVED
     try:
@@ -299,10 +217,10 @@ def parse_as(annotation: Any, value: Any) -> Any:
 def _choose_branch(choices: list[Any], label: str) -> Any:
     """Return the union member that Pydantic's error label names, else UNRESOLVED."""
     for choice in choices:
-        tp = _unwrap(choice)
+        tp = unwrap(choice)
         if getattr(tp, "__name__", None) == label:
             return tp
-        tags = (_unwrap(field) for field in declared_fields(tp).values())
+        tags = (unwrap(field) for field in declared_fields(tp).values())
         if any(get_origin(tag) is Literal and label in map(str, get_args(tag)) for tag in tags):
             return tp
     return UNRESOLVED
@@ -315,8 +233,8 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
     """
     tp, out = cls, []
     for segment in loc:
-        tp = _unwrap(tp)
-        choices = _union_choices(tp)
+        tp = unwrap(tp)
+        choices = union_choices(tp)
         if choices and isinstance(segment, str):
             tp = _choose_branch(choices, segment)
             continue

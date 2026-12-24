@@ -42,18 +42,20 @@ async def exec_get(query: Any) -> list[dict[str, Any]]:
     )
 
 
-async def exec_exists(query: Any, stmt: Any) -> bool:
+async def exec_row(query: Any, stmt: Any) -> Any:
     async def _run(conn: Any) -> Any:
         return (await conn.execute(stmt)).first()
 
-    return (
-        await query.db._run_read(
-            _run,
-            sql_hint=str(stmt),
-            force_writer=query._force_writer,
-            retry_safe=not query_has_raw_expr(query),
-        )
-    ) is not None
+    return await query.db._run_read(
+        _run,
+        sql_hint=str(stmt),
+        force_writer=query._force_writer,
+        retry_safe=not query_has_raw_expr(query),
+    )
+
+
+async def exec_exists(query: Any, stmt: Any) -> bool:
+    return await exec_row(query, stmt) is not None
 
 
 async def exec_aggregate(query: Any, stmt: Any) -> Any:

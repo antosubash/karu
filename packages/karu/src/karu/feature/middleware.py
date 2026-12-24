@@ -76,13 +76,14 @@ class RequireFeature:
                 else handler(request)
             )
             return await await_if_needed(res)
+        from karu.i18n._translate import tr
         from karu.web.response import json_response
 
         try:
             message = HTTPStatus(self._status).phrase
         except ValueError:
             message = "Feature Not Available"
-        return json_response({"message": message}, status=self._status)
+        return json_response({"message": tr(message)}, status=self._status)
 
     async def handle(self, request: Request, next: Next) -> Response:
         scope_val = await self._resolve_scope(request)

@@ -890,6 +890,16 @@ async def test_fake_returns_the_stored_form_too() -> None:
             assert await client.app.features.value("limits") == {"1": "a"}
 
 
+async def test_entering_a_fake_twice_restores_the_real_manager() -> None:
+    app = App(Options())
+    real = app.features
+    fake = FeatureFake(app)
+    with fake, fake:
+        assert app.features is fake.manager
+    assert app.features is real
+    await app.close()
+
+
 async def test_optional_callback_parameters_keep_their_defaults() -> None:
     manager = FeatureManager(definitions={"on": True})
 

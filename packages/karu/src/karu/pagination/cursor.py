@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -29,6 +29,11 @@ class InvalidCursorError(BadRequestError, ValueError):
     """The cursor in the request is damaged, made up, or belongs to another list (400)."""
 
 
+def check_per_page(per_page: int) -> None:
+    if isinstance(per_page, bool) or per_page < 1:
+        raise ValueError(f"per_page must be an integer >= 1, got {per_page!r}.")
+
+
 def _plain_decimal(text: str) -> Decimal:
     """Read what ``encode`` writes. An exponent could stand for gigabytes of digits."""
     if "e" in text.lower():
@@ -36,7 +41,7 @@ def _plain_decimal(text: str) -> Decimal:
     return Decimal(text)
 
 
-def _is_type_mismatch(exc: Any) -> bool:
+def is_type_mismatch(exc: Any) -> bool:
     """Return True if the database refused a cursor's value because of the column's type."""
     from karu.db.errors import is_unusable_value
 
@@ -195,50 +200,54 @@ def _rows_after(
     aliases: Mapping[str, SelectAlias],
     last_is_unique: bool,
 ) -> Callable[[Callable[[str], Any], Any], Any]:
-    """Build the condition for the rows that come after ``values`` in the sort order.
-
-    NULLs need their own branches: SQLite sorts them before every value and PostgreSQL after,
-    and no row compares as greater or smaller than NULL. A unique column has none.
-    """
+    """Build the condition for the rows that come after ``values`` in the sort order."""
 
     def _build(column: Callable[[str], Any], dialect: Any) -> Any:
-        import sqlalchemy as sa
-
         from karu.db.query_clauses import bind_value, raw_condition
-
-        nulls_last = (dialect.name == "sqlite") == (sort_dir == "desc")
-
-        def _left(name: str) -> Any:  # an alias can't be used in WHERE, only what it stands for
-            return raw_condition(aliases[name].expr) if name in aliases else column(name)
 
         def _bind(name: str, value: Any) -> Any:
             if dialect.name == "sqlite" and isinstance(value, timedelta):
                 raise InvalidCursorError("SQLite has no columns for a time interval.")
             return bind_value(value, raw=name in aliases)
 
-        def _beyond(name: str, value: Any, *, nullable: bool) -> Any:
-            col = _left(name)
-            if value is None:
-                return sa.false() if nulls_last else col.is_not(None)
-            bound = _bind(name, value)
-            later = col > bound if sort_dir == "asc" else col < bound
-            return sa.or_(later, col.is_(None)) if nullable and nulls_last else later
+        def _left(name: str) -> Any:  # an alias can't be used in WHERE, only what it stands for
+            return raw_condition(aliases[name].expr) if name in aliases else column(name)
 
-        first, *rest = columns
-        after = _beyond(first, values[0], nullable=bool(rest) or not last_is_unique)
-        if not rest:
-            return after
-        col = _left(first)
-        same = col.is_(None) if values[0] is None else col == _bind(first, values[0])
-        after = sa.or_(after, sa.and_(same, _beyond(rest[0], values[1], nullable=False)))
-        if values[0] is None or nulls_last:
-            return after
-        # Follows from the rest, but without it the database can't seek in an index.
-        bound = _bind(first, values[0])
-        start = col >= bound if sort_dir == "asc" else col <= bound
-        return sa.and_(start, after)
+        keys = [(_left(n), _bind(n, value)) for n, value in zip(columns, values, strict=True)]
+        return keyset_condition(keys, sort_dir, dialect.name, last_is_unique=last_is_unique)
 
     return _build
+
+
+def keyset_condition(
+    keys: Sequence[tuple[Any, Any]], sort_dir: str, dialect_name: str, *, last_is_unique: bool
+) -> Any:
+    """Match the rows after the one that has the given values, as ``(column, bound value)`` pairs.
+
+    NULLs need their own branches: SQLite sorts them before every value and PostgreSQL after,
+    and no row compares as greater or smaller than NULL. Only the first column may have them, or
+    the last one if it isn't unique.
+    """
+    import sqlalchemy as sa
+
+    nulls_last = (dialect_name == "sqlite") == (sort_dir == "desc")
+    (col, bound), rest = keys[0], keys[1:]
+    if bound is None:
+        later: Any = sa.false() if nulls_last else col.is_not(None)
+    else:
+        later = col > bound if sort_dir == "asc" else col < bound
+        if nulls_last and (rest or not last_is_unique):
+            later = sa.or_(later, col.is_(None))
+    if not rest:
+        return later
+    same = col.is_(None) if bound is None else col == bound
+    tail = keyset_condition(rest, sort_dir, dialect_name, last_is_unique=True)
+    after = sa.or_(later, sa.and_(same, tail))
+    if bound is None or nulls_last:
+        return after
+    # Follows from the rest, but without it the database can't seek in an index.
+    start = col >= bound if sort_dir == "asc" else col <= bound
+    return sa.and_(start, after)
 
 
 def _select_keys(
@@ -290,23 +299,14 @@ async def cursor_paginate_query[T](
     from karu.db.errors import DBError
     from karu.db.query_clauses import select_aliases
 
-    if isinstance(per_page, bool) or per_page < 1:
-        raise ValueError(f"per_page must be an integer >= 1, got {per_page!r}.")
-    norm_dir = direction.strip().lower()
-    if norm_dir not in {"asc", "desc"}:
-        raise ValueError(f"Invalid cursor sort direction: {direction!r}.")
-
+    check_per_page(per_page)
     columns = (order_column,)
     if tie_breaker is not None and _row_key(tie_breaker) != _row_key(order_column):
         columns += (tie_breaker,)
 
-    parsed = Cursor.decode(cursor) if isinstance(cursor, str) else cursor
-    if parsed is not None and len(parsed.values) != len(columns):
-        raise InvalidCursorError("The cursor doesn't fit this list's sort column and tie-breaker.")
-
+    parsed = read_cursor(cursor, len(columns))
+    sort_dir = cursor_direction(direction, parsed)
     aliases = select_aliases(query)
-    is_prev = parsed is not None and not parsed.points_to_next
-    sort_dir = ("desc" if norm_dir == "asc" else "asc") if is_prev else norm_dir
     q, keys = _select_keys(replace(query, orders=()), columns, aliases)
     for column in columns:
         q = q.order_by(column, sort_dir)
@@ -318,45 +318,58 @@ async def cursor_paginate_query[T](
     try:
         rows = await q.limit(per_page + 1).get()
     except (DBError, OverflowError) as exc:
-        if parsed is not None and _is_type_mismatch(exc):
+        if parsed is not None and is_type_mismatch(exc):
             raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
         raise
 
-    extra = len(rows) > per_page
-    page_rows = list(rows[:per_page])
-    if is_prev:
-        page_rows.reverse()
-
-    if not page_rows:
-        return CursorPaginator(
-            items=[],
-            per_page=per_page,
-            next_cursor=None,
-            prev_cursor=None,
-            has_more=False,
-        )
-
-    if is_prev:
-        has_prev = extra
-        has_next = True
-    else:
-        has_prev = parsed is not None
-        has_next = extra
-
-    def _cursor(row: dict[str, Any], *, forward: bool) -> str:
-        return Cursor(values=tuple(row[key] for key in keys), points_to_next=forward).encode()
-
-    prev_cursor = _cursor(page_rows[0], forward=False) if has_prev else None
-    next_cursor = _cursor(page_rows[-1], forward=True) if has_next else None
+    page = cursor_page(rows, per_page, parsed, lambda row: tuple(row[key] for key in keys))
     if q.columns != query.columns:
-        page_rows = [
-            {k: v for k, v in row.items() if not k.startswith("_cursor_")} for row in page_rows
+        page.items = [
+            {k: v for k, v in row.items() if not k.startswith("_cursor_")} for row in page.items
         ]
-    items = [mapper(row) for row in page_rows] if mapper is not None else page_rows
+    return page if mapper is None else page.map(mapper)
+
+
+def cursor_page[T](
+    rows: Sequence[T],
+    per_page: int,
+    cursor: Cursor | None,
+    sort_values: Callable[[T], tuple[Any, ...]],
+) -> CursorPaginator[T]:
+    """Build a page from up to ``per_page + 1`` rows, read in the direction of ``cursor``."""
+    extra = len(rows) > per_page
+    items = list(rows[:per_page])
+    backwards = cursor is not None and not cursor.points_to_next
+    if backwards:
+        items.reverse()
+    has_next = bool(items) and (backwards or extra)
+    has_prev = bool(items) and (extra if backwards else cursor is not None)
+
+    def _cursor(row: T, *, forward: bool) -> str:
+        return Cursor(values=sort_values(row), points_to_next=forward).encode()
+
     return CursorPaginator(
         items=items,
         per_page=per_page,
-        next_cursor=next_cursor,
-        prev_cursor=prev_cursor,
+        next_cursor=_cursor(items[-1], forward=True) if has_next else None,
+        prev_cursor=_cursor(items[0], forward=False) if has_prev else None,
         has_more=has_next,
     )
+
+
+def cursor_direction(direction: str, cursor: Cursor | None) -> str:
+    """Return the sort direction to read rows in: the opposite one for the page before."""
+    wanted = direction.strip().lower()
+    if wanted not in {"asc", "desc"}:
+        raise ValueError(f"Invalid cursor sort direction: {direction!r}.")
+    if cursor is None or cursor.points_to_next:
+        return wanted
+    return "desc" if wanted == "asc" else "asc"
+
+
+def read_cursor(cursor: str | Cursor | None, columns: int) -> Cursor | None:
+    """Decode a cursor and check that it holds a value for each sort column."""
+    parsed = Cursor.decode(cursor) if isinstance(cursor, str) else cursor
+    if parsed is not None and len(parsed.values) != columns:
+        raise InvalidCursorError("The cursor doesn't fit this list's sort column and tie-breaker.")
+    return parsed

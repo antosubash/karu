@@ -1,0 +1,186 @@
+"""Pages of a ``select()``, and the model that a route names."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any, cast
+
+import sqlalchemy as sa
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute, Mapper
+
+from karu._internal.errors import model_not_found
+from karu.db.errors import DBError, is_unusable_value
+from karu.orm._output import hidden_names
+from karu.pagination.cursor import (
+    Cursor,
+    CursorPaginator,
+    InvalidCursorError,
+    check_per_page,
+    cursor_direction,
+    cursor_page,
+    is_type_mismatch,
+    keyset_condition,
+    read_cursor,
+)
+from karu.pagination.paginator import MAX_OFFSET, Paginator, SimplePaginator, check_page_args
+from karu.strings import snake
+
+__all__ = ["cursor_paginate", "from_route", "paginate", "simple_paginate"]
+
+
+async def paginate[T](
+    session: AsyncSession, query: sa.Select[T], *, page: int = 1, per_page: int = 15
+) -> Paginator[T]:
+    """Return one page of ``query`` and the number of all its rows."""
+    check_page_args(page, per_page)
+    counted = sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
+    options = query.get_execution_options()
+    total = await session.scalar(counted, execution_options=options)
+    items = await _offset_page(session, query, page, per_page, per_page)
+    return Paginator(items=items, total=total or 0, per_page=per_page, current_page=page)
+
+
+async def simple_paginate[T](
+    session: AsyncSession, query: sa.Select[T], *, page: int = 1, per_page: int = 15
+) -> SimplePaginator[T]:
+    """Return one page of ``query``, and whether more rows follow, without counting them."""
+    check_page_args(page, per_page)
+    items = await _offset_page(session, query, page, per_page, per_page + 1)
+    return SimplePaginator(
+        items=items[:per_page],
+        per_page=per_page,
+        current_page=page,
+        has_more=len(items) > per_page,
+    )
+
+
+async def cursor_paginate[T](
+    session: AsyncSession,
+    query: sa.Select[T],
+    *,
+    order_by: InstrumentedAttribute[Any] | None = None,
+    direction: str = "asc",
+    cursor: str | Cursor | None = None,
+    per_page: int = 15,
+) -> CursorPaginator[T]:
+    """Return the rows after or before ``cursor``, without skipping any when rows are added.
+
+    They are sorted by ``order_by``, and by the primary key where its values are equal.
+    """
+    check_per_page(per_page)
+    columns = _sort_columns(query, order_by)
+    parsed = read_cursor(cursor, len(columns))
+    sort_dir = cursor_direction(direction, parsed)
+    rows_query: Any = query.order_by(None).add_columns(*columns)
+    rows_query = rows_query.order_by(*(getattr(column, sort_dir)() for column in columns))
+    if parsed is not None:
+        keys = [
+            (column, None if value is None else sa.literal(_checked(column, value), column.type))
+            for column, value in zip(columns, parsed.values, strict=True)
+        ]
+        dialect = session.get_bind().dialect.name
+        rows_query = rows_query.where(
+            keyset_condition(keys, sort_dir, dialect, last_is_unique=True)
+        )
+    try:
+        rows = await _fetch(session, rows_query.limit(per_page + 1))
+    except (DBError, SQLAlchemyError, OverflowError) as exc:
+        if parsed is not None and (is_type_mismatch(exc) or _refused_by_type(exc)):
+            raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
+        raise
+    page = cursor_page(rows, per_page, parsed, lambda row: tuple(row[-len(columns) :]))
+    return page.map(lambda row: row[0])
+
+
+async def from_route[M](
+    session: AsyncSession,
+    model: type[M] | sa.Select[M],
+    request: Any,
+    param: str | None = None,
+) -> M:
+    """Return the model whose key is in a route parameter, or answer with a 404.
+
+    The parameter is ``param``, or the model's name, such as ``{blog_post}`` for ``BlogPost``.
+
+    The key is the primary key, or the attribute that ``__route_key__`` names. Pass a ``select()``
+    to load relations or to narrow down what can be found.
+    """
+    query = model if isinstance(model, sa.Select) else sa.select(model)
+    entity, mapper = _entity(query)
+    kind = mapper.class_
+    route_key = getattr(kind, "__route_key__", None)
+    column = getattr(entity, route_key) if route_key else _primary_key(query)[0]
+    value = request.path_value(param or snake(kind.__name__))
+    try:
+        key = TypeAdapter(column.type.python_type).validate_python(value)
+        found = await _fetch(session, query.where(column == key))
+    except ValidationError as exc:
+        raise model_not_found(kind) from exc
+    except (DBError, SQLAlchemyError, OverflowError) as exc:
+        if is_unusable_value(exc):
+            raise model_not_found(kind) from exc
+        raise
+    if not found:
+        raise model_not_found(kind)
+    return found[0][0]
+
+
+async def _offset_page[T](
+    session: AsyncSession, query: sa.Select[T], page: int, per_page: int, limit: int
+) -> list[T]:
+    offset = (page - 1) * per_page
+    if offset > MAX_OFFSET:
+        return []
+    return [row[0] for row in await _fetch(session, query.limit(limit).offset(offset))]
+
+
+async def _fetch(session: AsyncSession, query: sa.Select[Any]) -> Sequence[Any]:
+    try:
+        return (await session.execute(query)).all()
+    except InvalidRequestError:
+        # A list that is loaded with a join repeats its row. SQLAlchemy asks for unique() then, but
+        # doesn't say so before it has read the rows.
+        return (await session.execute(query)).unique().all()
+
+
+def _entity(query: sa.Select[Any]) -> tuple[Any, Mapper[Any]]:
+    """Return the model, or alias of one, that the query selects."""
+    entity = query.column_descriptions[0]["entity"]
+    if entity is None:
+        raise ValueError("The query must select a model.")
+    return entity, cast("Mapper[Any]", sa.inspect(entity).mapper)
+
+
+def _primary_key(query: sa.Select[Any]) -> list[InstrumentedAttribute[Any]]:
+    entity, mapper = _entity(query)
+    keys = (mapper.get_property_by_column(column).key for column in mapper.primary_key)
+    return [getattr(entity, key) for key in keys]
+
+
+def _sort_columns(
+    query: sa.Select[Any], order_by: InstrumentedAttribute[Any] | None
+) -> list[InstrumentedAttribute[Any]]:
+    keys = _primary_key(query)
+    if order_by is None:
+        return keys
+    if order_by.key in hidden_names(order_by.parent.mapper):
+        raise ValueError(f"A cursor would show the values of the hidden column {order_by.key!r}.")
+    return [order_by, *(key for key in keys if key.key != order_by.key)]
+
+
+def _checked(column: InstrumentedAttribute[Any], value: Any) -> Any:
+    """Refuse a value that the column's type can't take. The cursor comes from the client."""
+    expected = column.type.python_type
+    if isinstance(value, bool) != (expected is bool) or not isinstance(
+        value, (int, float) if expected is float else expected
+    ):
+        raise InvalidCursorError("The cursor doesn't fit this list's sort column.")
+    return value
+
+
+def _refused_by_type(exc: Exception) -> bool:
+    """Return True if a column's type refused a value before it was sent to the database."""
+    return isinstance(exc.__cause__, (ValueError, TypeError))

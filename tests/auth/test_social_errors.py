@@ -347,6 +347,12 @@ async def test_signing_keys_are_kept_until_the_provider_replaces_them() -> None:
             await keys.decode(client, new, 3600)
 
 
+async def test_a_signing_key_on_an_unknown_curve_is_ignored() -> None:
+    published = _published(SIGNING_KEY)
+    published["keys"].append({"kty": "EC", "crv": "BP-256", "kid": "x", "x": "AA", "y": "AA"})
+    assert (await _login(id_token=_signed, keys=published)).status_code == 200
+
+
 async def test_id_token_from_a_provider_without_signing_keys() -> None:
     class _Plain(GoogleProvider):
         jwks_url = ""

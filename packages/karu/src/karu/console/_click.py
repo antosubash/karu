@@ -55,13 +55,17 @@ class Duration(click.ParamType):
 
 
 class ValueOption(click.Option):
-    """An option with a value; an empty one, as from an unset shell variable, is not given."""
+    """An option that refuses an empty value, which mostly comes from an unset shell variable.
+
+    Taking the default instead would let ``--hours="$KEEP_HOURS"`` delete more than was meant.
+    """
 
     def handle_parse_result(
         self, ctx: click.Context, opts: Mapping[str, Any], args: list[str]
     ) -> tuple[Any, list[str]]:
-        given = {name: value for name, value in opts.items() if value != ""}
-        return super().handle_parse_result(ctx, given, args)
+        if opts.get(self.name or "") == "":
+            raise click.BadParameter("The value is empty.", ctx=ctx, param=self)
+        return super().handle_parse_result(ctx, opts, args)
 
 
 _COMMON_OPTIONS = frozenset({"force", "isolated", "--force", "--isolated", "-h", "--help"})

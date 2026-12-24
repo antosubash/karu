@@ -175,17 +175,17 @@ async def chat(
         async for chunk in chunks:
             yield chunk
 
-    async def answer() -> AsyncIterator[str]:
+    async def run_in_turn() -> AsyncIterator[BaseChunk]:
         # A message sent while another one is answered waits, so that both are kept. This matters
-        # most right after a stop, while the partial answer is still being saved.
+        # most right after a stop, while the partial answer is still being saved. The wait is
+        # part of the encoded stream, whose keepalives stop a proxy from closing it.
         async with request.app.ai.conversation_lock(conversation_id):
-            if token.cancelled:
-                return  # the client left before its turn came
-            async for chunk in adapter.encode_stream(run()):
-                yield chunk
+            if not token.cancelled:  # else the client left before its turn came
+                async for chunk in run():
+                    yield chunk
 
     return stream_response(
-        _until_client_leaves(answer(), token),
+        _until_client_leaves(adapter.encode_stream(run_in_turn()), token),
         media_type="text/event-stream",
         headers={**SSE_HEADERS, **(adapter.build_event_stream().response_headers or {})},
     )

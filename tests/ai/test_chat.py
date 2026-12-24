@@ -19,6 +19,7 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from karu import App, Options, Routes, ai, web
+from karu.ai import streaming
 from karu.auth import set_current_user
 from karu.config.env import read_testing_env
 from karu.testing import TestClient
@@ -327,7 +328,14 @@ async def test_messages_leave_out_validation_feedback(start: ClientFactory) -> N
     assert "ticket 7" in saved[-1][1]
 
 
-async def test_a_message_waits_for_the_answer_before_it(client: TestClient) -> None:
+async def test_a_message_waits_for_the_answer_before_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class QuickKeepalive(streaming._Adapter):
+        def __init__(self, **options: Any) -> None:
+            super().__init__(**options, keepalive_interval=0.01)
+
+    monkeypatch.setattr(streaming, "_Adapter", QuickKeepalive)
     gate = asyncio.Event()
 
     async def answer(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
@@ -340,10 +348,12 @@ async def test_a_message_waits_for_the_answer_before_it(client: TestClient) -> N
             while not fake.prompts:
                 await asyncio.sleep(0.01)
         second = asyncio.create_task(client.post("/chat", json=_body("tab 2"), headers=ADA))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.1)
         assert len(fake.prompts) == 1
         gate.set()
-        await asyncio.gather(first, second)
+        await first
+        waited, _, _ = (await second).text.partition("data: ")
+    assert ": keepalive" in waited  # or a proxy would close the waiting response
     assert [text for _, text in await _saved(client)] == ["tab 1", "answer 1", "tab 2", "answer 3"]
 
 

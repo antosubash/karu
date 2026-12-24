@@ -10,39 +10,34 @@ from collections.abc import Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from karu.storage._fs_ops import (
-    copy_file_safe,
-    delete_file_safe,
-    list_files_safe,
-    move_file_safe,
-    read_bytes_safe,
-    stat_file_safe,
-    write_bytes_atomic_safe,
+from karu.storage.contracts import (
+    FileNotFoundOnDiskError,
+    PathConflictError,
+    PathTraversalError,
 )
-from karu.storage.contracts import FileNotFoundOnDiskError, PathTraversalError
 
 __all__ = [
-    "copy_file_safe",
-    "delete_file_safe",
+    "DIR_FLAGS",
+    "TMP_PREFIX",
+    "check_target",
     "filter_listed_keys",
-    "list_files_safe",
-    "move_file_safe",
     "normalize_prefix",
     "normalize_storage_path",
     "open_read_fd_safe",
     "open_root_fd",
     "open_temp_write_safe",
-    "read_bytes_safe",
     "replace_temp_safe",
-    "stat_file_safe",
+    "root_and_parent",
+    "step_dir_fd",
+    "translate_oserror",
     "unlink_temp_safe",
     "walk_parent_dir_fd",
-    "write_bytes_atomic_safe",
 ]
 
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | _O_CLOEXEC
 FILE_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | _O_CLOEXEC
+TMP_PREFIX = ".karu-tmp-"
 TMP_WRITE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _O_CLOEXEC
 
 
@@ -112,10 +107,16 @@ def filter_listed_keys(keys: Iterable[str], prefix: str) -> list[str]:
     return sorted(exact_or_dir if exact_or_dir else leaf)
 
 
-def translate_oserror(exc: OSError, path: str) -> Exception:
+def translate_oserror(exc: OSError, path: str, *, writing: bool = False) -> Exception:
+    """Map an ``OSError`` for ``path`` to a storage error, or return it unchanged."""
     if exc.errno == errno.ELOOP:
         return PathTraversalError(f"Symlink traversal rejected: {path!r}.")
-    if exc.errno == errno.ENOENT:
+    if exc.errno == errno.ENAMETOOLONG and writing:
+        return PathTraversalError(f"Storage path is too long: {path!r}.")
+    if exc.errno == errno.EISDIR or (exc.errno == errno.ENOENT and writing):
+        # Something else took the name, or removed the folder, while this write was running.
+        return PathConflictError(f"Another write got in the way of {path!r}.")
+    if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
         return FileNotFoundOnDiskError(f"File not found: {path!r}.")
     if exc.errno == errno.ENOTDIR:
         return PathTraversalError(f"Non-directory encountered while traversing {path!r}.")
@@ -133,17 +134,32 @@ def open_root_fd(root: Path, *, create: bool = True) -> int:
 
 
 def step_dir_fd(dir_fd: int, name: str, rel_path: str, *, create: bool) -> int:
+    """Open the folder ``name`` below ``dir_fd`` without following a symlink."""
     try:
-        return os.open(name, DIR_FLAGS, dir_fd=dir_fd)
-    except OSError as exc:
-        if exc.errno == errno.ENOENT and create:
+        try:
+            return os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+        except FileNotFoundError:
+            if not create:
+                raise
             with suppress(FileExistsError):
                 os.mkdir(name, mode=0o755, dir_fd=dir_fd)
-            try:
-                return os.open(name, DIR_FLAGS, dir_fd=dir_fd)
-            except OSError as retry_exc:
-                raise translate_oserror(retry_exc, rel_path) from retry_exc
+            return os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    except NotADirectoryError as exc:
+        # Linux reports a symlink opened with O_DIRECTORY | O_NOFOLLOW as ENOTDIR as well.
+        if _is_regular_file(dir_fd, name):
+            if create:
+                raise PathConflictError(f"A file is in the way of {rel_path!r}.") from exc
+            raise FileNotFoundOnDiskError(f"File not found: {rel_path!r}.") from exc
         raise translate_oserror(exc, rel_path) from exc
+    except OSError as exc:
+        raise translate_oserror(exc, rel_path, writing=create) from exc
+
+
+def _is_regular_file(dir_fd: int, name: str) -> bool:
+    try:
+        return stat.S_ISREG(os.lstat(name, dir_fd=dir_fd).st_mode)
+    except OSError:
+        return False
 
 
 def walk_parent_dir_fd(root_fd: int, rel_path: str, *, create: bool = False) -> tuple[int, str]:
@@ -181,15 +197,18 @@ def root_and_parent(
         os.close(parent_fd)
 
 
-def assert_not_symlink_or_dir(parent_fd: int, leaf: str, rel_path: str) -> None:
+def check_target(parent_fd: int, leaf: str, rel_path: str) -> None:
+    """Refuse a write that would replace a symlink or a folder."""
     try:
         st = os.lstat(leaf, dir_fd=parent_fd)
     except FileNotFoundError:
         return
+    except OSError as exc:
+        raise translate_oserror(exc, rel_path, writing=True) from exc
     if stat.S_ISLNK(st.st_mode):
         raise PathTraversalError(f"Refusing to operate on symlink: {rel_path!r}.")
     if stat.S_ISDIR(st.st_mode):
-        raise IsADirectoryError(errno.EISDIR, f"Target is a directory: {rel_path!r}")
+        raise PathConflictError(f"A folder is in the way of {rel_path!r}.")
 
 
 def open_read_fd_safe(root: Path, rel_path: str) -> int:
@@ -216,9 +235,12 @@ def open_temp_write_safe(root: Path, rel_path: str) -> tuple[int, str, int, str]
     finally:
         os.close(root_fd)
     try:
-        assert_not_symlink_or_dir(parent_fd, leaf, norm)
-        tmp_name = f".karu-tmp-{secrets.token_hex(12)}"
-        tmp_fd = os.open(tmp_name, TMP_WRITE_FLAGS, mode=0o644, dir_fd=parent_fd)
+        check_target(parent_fd, leaf, norm)
+        tmp_name = f"{TMP_PREFIX}{secrets.token_hex(12)}"
+        try:
+            tmp_fd = os.open(tmp_name, TMP_WRITE_FLAGS, mode=0o644, dir_fd=parent_fd)
+        except OSError as exc:
+            raise translate_oserror(exc, norm, writing=True) from exc
     except BaseException:
         os.close(parent_fd)
         raise
@@ -228,8 +250,11 @@ def open_temp_write_safe(root: Path, rel_path: str) -> tuple[int, str, int, str]
 def replace_temp_safe(parent_fd: int, leaf: str, tmp_name: str, rel_path: str) -> None:
     """Atomically replace target leaf with sibling temp file if leaf is not a symlink."""
     try:
-        assert_not_symlink_or_dir(parent_fd, leaf, rel_path)
-        os.replace(tmp_name, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        check_target(parent_fd, leaf, rel_path)
+        try:
+            os.replace(tmp_name, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        except OSError as exc:
+            raise translate_oserror(exc, rel_path, writing=True) from exc
     except BaseException:
         unlink_temp_safe(parent_fd, tmp_name)
         raise

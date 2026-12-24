@@ -184,16 +184,12 @@ def resolve_expires_ms(
 def preserve_big_integers(obj: Any) -> Any:
     """Return ``obj`` as plain JSON data with ints beyond JS_MAX_SAFE_INT as strings.
 
-    Models, dataclasses and paginators are converted first, so their ints are covered too.
+    Models, dataclasses and paginators are converted too, so their ints are covered.
     """
-    return _stringify_big_ints(prepare_for_json(obj))
+    return prepare_for_json(obj, convert=_stringify_big_int)
 
 
-def _stringify_big_ints(data: Any) -> Any:
-    if type(data) is int:  # not bool
-        return str(data) if abs(data) > JS_MAX_SAFE_INT else data
-    if isinstance(data, dict):
-        return {key: _stringify_big_ints(val) for key, val in data.items()}
-    if isinstance(data, list):
-        return [_stringify_big_ints(item) for item in data]
-    return data
+def _stringify_big_int(value: Any) -> Any:
+    if type(value) is int and abs(value) > JS_MAX_SAFE_INT:  # not bool
+        return str(value)
+    return value

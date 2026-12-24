@@ -18,7 +18,7 @@ Response builders exported by `karu.web`:
 - `redirect(url, *, status=302, headers=None)` / `redirect_route(...)` / `back(...)`
 - `is_safe_redirect(target, *, allowed_host=None, allowed_scheme=None)`
 - `stream(...)` / `json_stream(...)`
-- `event_stream(gen, *, status=200, headers=None)` with `SSEEvent(data="", event=None, id=None, retry=None, comment=None)` (sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`). An event with only a `comment`, `id` or `retry` is sent without `data`, so a keep-alive `SSEEvent(comment="ping")` doesn't reach the browser's `onmessage`.
+- `event_stream(gen, *, status=200, headers=None)` with `SSEEvent(data=..., event=None, id=None, retry=None, comment=None)` (sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`). An event with only a `comment`, `id` or `retry` is sent without `data`, so a keep-alive `SSEEvent(comment="ping")` doesn't reach the browser's `onmessage`.
 
 Error helpers:
 
@@ -241,7 +241,7 @@ Default global stack configured during `App` boot:
 
 Other exports in `karu.middleware`:
 
-- `CacheHeaders(cache_control="", etag=False)` (a value that allows storing is only added to successful `GET` and `HEAD` responses; `no-store` and `no-cache` go on every response). A response that sets a cookie, such as the session cookie, is never shared: Karu changes `public` to `private` on it. Serve files for a CDN from a route without the session, e.g. in the `bare` hook.
+- `CacheHeaders(cache_control="", etag=False)` (a value that allows reuse is only added to successful `GET` and `HEAD` responses; a restrictive one such as `no-store`, `private` or `max-age=0` goes on every response the handler returns, but not on errors it raises). A response that sets a cookie, such as the session cookie, is never shared: Karu changes `public` to `private` on it. Serve files for a CDN from a route without the session, e.g. in the `bare` hook.
 - `PreventStaleDatabaseReads` (pins subsequent client reads to the primary DB for a short cookie-tracked window after a write)
 - `ValidateSignature`
 - `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `Next`, `compose`, `middleware_func`, `PEEK_LIMIT`
@@ -250,7 +250,7 @@ Other exports in `karu.middleware`:
 >
 > **`TrustHosts` environment behavior:** `TrustHosts` skips `Host` header checks when `APP_ENV` is `local` or `testing`. To verify `400 Bad Request` enforcement for untrusted hosts locally or in tests, test with `APP_ENV=production` or register `TrustHosts(hosts=..., env="production")` explicitly.
 >
-> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `()` (fail-closed), so untrusted `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are stripped by default. Behind a reverse proxy, set `TRUSTED_PROXIES` explicitly to your proxy IPs/CIDRs (e.g. `127.0.0.1,::1`). Wildcard `*` logs a `security.trusted_proxies_wildcard` warning to the app logger in `production`. The standard `Forwarded` header is read only when the proxy sends no `X-Forwarded-*` header, and only the entry that your outermost trusted proxy added is believed.
+> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `()` (fail-closed), so untrusted `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are stripped by default. Behind a reverse proxy, set `TRUSTED_PROXIES` explicitly to your proxy IPs/CIDRs (e.g. `127.0.0.1,::1`). Wildcard `*` logs a `security.trusted_proxies_wildcard` warning to the app logger in `production`. The standard `Forwarded` header is read only when the proxy sends no `X-Forwarded-For`, `-Proto` or `-Host` header. In both families only the values that your outermost trusted proxy added are believed. Let your proxy remove the forwarded headers it does not set itself, because a client could send those.
 >
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 

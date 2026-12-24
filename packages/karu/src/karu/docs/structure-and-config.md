@@ -128,7 +128,7 @@ WEB_CONCURRENCY=4 uv run uvicorn app.bootstrap:create_app --factory --no-proxy-h
     --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30
 ```
 
-Set `BROADCAST_DRIVER=redis` and `REDIS_URL` too: the default `local` driver only reaches sockets in its own process, so startup stops when there is more than one worker. Apps that don't broadcast can use `BROADCAST_DRIVER=null`.
+Set `BROADCAST_DRIVER=redis` and `REDIS_URL` too: the default `local` driver only reaches sockets in its own process, so startup stops when there is more than one worker. Apps that don't broadcast can use `BROADCAST_DRIVER=null`. Set `CACHE_DRIVER=redis` or `database` as well: rate limits, login throttling included, are counted in the cache, and with the default `memory` driver each worker counts on its own, so the real limit is multiplied by the number of workers.
 
 uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
 

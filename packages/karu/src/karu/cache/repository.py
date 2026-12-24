@@ -162,10 +162,10 @@ class Repository:
         try:
             value = await _invoke_factory(factory)
             await self._write_flexible(key, value, fresh_ttl, stale_ttl)
-        except asyncio.CancelledError:
-            fut.cancel()
-            raise
         except BaseException as exc:
+            task = asyncio.current_task()
+            if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
+                fut.cancel()  # this caller went away; a cancellation inside the factory is a result
             if not fut.done():
                 fut.set_exception(exc)
                 fut.exception()

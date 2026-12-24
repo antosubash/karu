@@ -288,9 +288,18 @@ class App(
         """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
         if self._undo_log_forwarding is None:
             self._undo_log_forwarding = forward_stdlib_logs(self)
-        await self._startup()
-        _boot_lifecycle.warn_wildcard_proxies(self)
-        self.start_ticks("serve")
+        try:
+            await self._startup()
+            _boot_lifecycle.warn_wildcard_proxies(self)
+            self.start_ticks("serve")
+        except BaseException:  # also a cancelled startup, which never reaches _shutdown
+            self._stop_log_forwarding()
+            raise
+
+    def _stop_log_forwarding(self) -> None:
+        undo, self._undo_log_forwarding = self._undo_log_forwarding, None
+        if undo is not None:
+            undo()
 
     async def _shutdown(self) -> None:
         self.stop_event.set()
@@ -305,9 +314,7 @@ class App(
             await _boot_runtime.shutdown_runtime(self)
             self._shutdown_tracer()
             self._started = False
-            undo, self._undo_log_forwarding = self._undo_log_forwarding, None
-            if undo is not None:
-                undo()
+            self._stop_log_forwarding()
             self._close_logger_sink()
 
     def _shutdown_tracer(self) -> None:

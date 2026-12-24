@@ -571,6 +571,23 @@ async def test_flexible_waiters_survive_a_cancelled_caller() -> None:
     assert calls == 2
 
 
+async def test_flexible_shares_a_cancellation_that_comes_from_the_factory() -> None:
+    repo = CacheManager()
+    calls = 0
+
+    async def upstream_cancelled() -> int:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    done = await asyncio.gather(
+        *(repo.flexible("k", 10, 10, upstream_cancelled) for _ in range(5)), return_exceptions=True
+    )
+    assert all(isinstance(x, asyncio.CancelledError) for x in done)
+    assert calls == 1
+
+
 async def test_flexible_takes_over_from_a_refresh_that_is_still_cleaning_up() -> None:
     repo = CacheManager().register("other", MemoryStore())
     abandoned: asyncio.Future[object] = asyncio.get_running_loop().create_future()

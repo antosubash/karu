@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -126,6 +127,34 @@ async def test_apps_in_one_process_share_forwarding_until_the_last_stops() -> No
         assert logging.getLogger().handlers == []
     assert "both" in first_out.getvalue()
     assert "one left" in second_out.getvalue()
+
+
+async def test_records_of_an_app_with_its_own_logger_do_not_break_forwarding(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stream = io.StringIO()
+    own = App(Options(env=read_testing_env(), logger=logging.getLogger("mine")))
+    with _bare_root_logger():
+        async with run_lifespan(_app_logging_to(stream)), own.scope():
+            logging.getLogger("some_library").warning("careful")
+    assert "careful" in stream.getvalue()
+    assert "Logging error" not in capsys.readouterr().err
+
+
+async def test_cancelled_startup_stops_forwarding() -> None:
+    async def hang() -> None:
+        await asyncio.sleep(60)
+
+    app = App(Options(env=read_testing_env(), register=lambda r: r.on_startup(hang)))
+    with _bare_root_logger():
+        task = asyncio.create_task(app._serve_startup())
+        await asyncio.sleep(0.01)
+        assert logging.getLogger().handlers
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert logging.getLogger().handlers == []
+    await app.close()
 
 
 def test_logging_configured_by_the_process_is_left_alone() -> None:

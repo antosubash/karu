@@ -25,7 +25,7 @@ _LEVEL_METHODS = (
 
 
 class StdlibLogHandler(logging.Handler):
-    """Emit records through the current unit's App logger, or the newest App's outside a unit."""
+    """Emit records through the logger of the current unit's App, else of the newest App."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -40,7 +40,9 @@ class StdlibLogHandler(logging.Handler):
         self._active.on = True
         try:
             unit = current_unit()
-            target = (unit.app if unit is not None else self.apps[-1]).logger
+            # An App with its own logger never joins ``apps``: its records go to the newest one.
+            in_unit = unit is not None and unit.app in self.apps
+            target = (unit.app if in_unit else self.apps[-1]).logger
             method = next((m for lvl, m in _LEVEL_METHODS if record.levelno >= lvl), "debug")
             fields: dict[str, Any] = {"logger": record.name}
             if record.exc_info:

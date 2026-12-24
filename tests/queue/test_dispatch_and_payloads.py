@@ -344,6 +344,11 @@ class HoldsNested:
         ran.append((self.items, self.counts))
 
 
+@job
+def takes_nested(nested: Nested) -> None:
+    ran.append(nested)
+
+
 async def test_pydantic_models_and_enum_keys_are_rebuilt_as_they_were() -> None:
     nested = Nested(
         kind="a",
@@ -356,9 +361,11 @@ async def test_pydantic_models_and_enum_keys_are_rebuilt_as_they_were() -> None:
     )
     mgr = manager(MemoryDriver())
     mgr.register_job(HoldsNested)
+    mgr.register_job(takes_nested)
     await mgr.dispatch(HoldsNested([nested], {Color.RED: 2}))
-    await Worker(mgr, once=True).run()
-    assert ran == [([nested], {Color.RED: 2})]
+    await mgr.dispatch(takes_nested(nested))
+    await Worker(mgr, stop_when_empty=True).run()
+    assert ran == [([nested], {Color.RED: 2}), nested]
     # A queued event leaves out excluded fields, so a secret in one of them does no harm.
     with_card = nested.model_copy(update={"card": SecretStr("s3cret")})
     assert from_payload(Nested, to_payload(with_card)) == nested.model_copy(update={"note": ""})

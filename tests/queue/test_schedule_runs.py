@@ -70,7 +70,10 @@ async def test_a_task_that_cancels_its_own_work_fails_without_stopping_the_other
         s.call(ran.append, "never").every_minute().when(cancelled).name("filter")
         s.call(ran.append, "next").every_minute().name("next")
 
-    app = _app(configure)
+    async def listener(_event: ScheduledTaskStarting) -> None:
+        await cancelled()
+
+    app = _app(configure, register=lambda r: r.listen(ScheduledTaskStarting, listener))
     async with app:
         report = await app.schedule.run_due_report(app, now=NOW)
     assert ran == ["next"]

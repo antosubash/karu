@@ -62,19 +62,20 @@ async def invoke_task(app: Any, task: ScheduledTask) -> None:
 
 @contextlib.contextmanager
 def _own_cancellation_fails() -> Generator[None]:
-    """Turn a ``CancelledError`` that the task itself caused into an ordinary error."""
+    """Turn a ``CancelledError`` that app code caused itself into an ordinary error."""
     try:
         yield
     except asyncio.CancelledError as exc:
         if being_cancelled():
             raise
-        raise RuntimeError("The scheduled task was cancelled by its own code.") from exc
+        raise RuntimeError("Cancelled by its own code.") from exc
 
 
 async def _emit(app: Any, label: str, event: Any) -> None:
     """Dispatch a lifecycle event; a listener's error must not affect the task."""
     try:
-        await app.events.dispatch(event)
+        with _own_cancellation_fails():
+            await app.events.dispatch(event)
     except Exception as exc:
         await app.error_reporter.report(exc, phase="schedule.listener", task=label)
 
@@ -116,7 +117,7 @@ async def _run_if_due(
             async with app.scope():
                 if not await task.is_due(current):
                     return None
-        lock, reason = await acquire_schedule_guards(app, task, key, current)
+            lock, reason = await acquire_schedule_guards(app, task, key, current)
     except Exception as exc:  # a filter or the cache; the other tasks must still run
         return await _failed(app, task, label, exc, t0)
     if reason:
@@ -130,7 +131,8 @@ async def _run_if_due(
         task._running = False
         if lock is not None:
             try:
-                await lock.release()
+                with _own_cancellation_fails():
+                    await lock.release()
             except Exception as exc:
                 await app.error_reporter.report(exc, phase="schedule.unlock", task=label)
 

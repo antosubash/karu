@@ -117,11 +117,11 @@ def _is_json(value: Any) -> bool:
 def from_payload(cls: Any, payload: Mapping[str, Any]) -> Any:
     """Rebuild an instance of ``cls``, converting each value to the type its parameter declares."""
     data = dict(payload)
-    # Models are stored by field name; only a custom to_payload() may have used their aliases.
-    by_alias = callable(getattr(cls, "to_payload", None))
     if callable(getattr(cls, "from_payload", None)):
         return cls.from_payload(data)
     if inspect.isclass(cls) and issubclass(cls, BaseModel):
+        # Stored by field name; only a custom to_payload() may have used the aliases.
+        by_alias = callable(getattr(cls, "to_payload", None))
         return cls.model_validate(data, by_alias=by_alias, by_name=True)
     if cls is dict:
         return data
@@ -131,7 +131,7 @@ def from_payload(cls: Any, payload: Mapping[str, Any]) -> Any:
         data = {name: value for name, value in data.items() if name in names}
     else:
         hints = _type_hints(getattr(cls, "__karu_job_fn__", cls.__init__))
-    return cls(**{n: _convert(v, hints.get(n, Any), by_alias=by_alias) for n, v in data.items()})
+    return cls(**{n: _convert(v, hints.get(n, Any)) for n, v in data.items()})
 
 
 @lru_cache(maxsize=512)
@@ -161,7 +161,7 @@ def _annotations(obj: Any) -> dict[str, Any]:
     return inspect.get_annotations(obj)
 
 
-def _convert(value: Any, hint: Any, *, by_alias: bool) -> Any:
+def _convert(value: Any, hint: Any) -> Any:
     """Turn a JSON value back into ``hint``, or return it as it is when it doesn't fit.
 
     Annotations aren't enforced when a job is created either, so a mismatch is no error.
@@ -172,7 +172,7 @@ def _convert(value: Any, hint: Any, *, by_alias: bool) -> Any:
         adapter = _adapter(hint)
         if adapter is None:
             return value
-        converted = adapter.validate_python(value, by_alias=by_alias, by_name=True)
+        converted = adapter.validate_python(value, by_alias=False, by_name=True)
         # Pydantic validates an Iterable only while it is read, and only once.
         return list(converted) if isinstance(converted, Iterator) else converted
     except (ValidationError, PydanticUserError, TypeError):

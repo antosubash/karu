@@ -128,18 +128,28 @@ async def send_file(
         return await send_buffered(send, not_modified, head_request=False)
 
     status = resp.status
+    left: int | None = None
     sent = False
 
     async def _send(message: MutableMapping[str, Any]) -> None:
-        nonlocal status, sent
+        nonlocal status, left, sent
+        if sent:
+            return
         out = dict(message)
         if out["type"] == "http.response.start":
             status = int(out["status"])
+            length = Headers(raw=out["headers"]).get("content-length")
+            left = None if length is None else int(length)
             if status in (400, 416) and status != resp.status:
                 # FileResponse built this error without the headers set above.
                 out["headers"] = [*out["headers"], *build_range_error_headers(extra).raw]
-        elif not out.get("more_body", False):
-            sent = True
+        else:
+            if left is not None and out["type"] == "http.response.body":
+                # A file that grows during the transfer yields more than the length sent above.
+                body = out.get("body", b"")[:left]
+                left -= len(body)
+                out |= {"body": body, "more_body": left > 0 and out.get("more_body", False)}
+            sent = not out.get("more_body", False)
         await send(out)
 
     async def _receive() -> MutableMapping[str, Any]:

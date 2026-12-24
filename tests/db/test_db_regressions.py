@@ -6,11 +6,13 @@ import asyncio
 import importlib
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import pytest
 import sqlalchemy as sa
+from pydantic import MISSING
 from sqlalchemy.exc import DBAPIError
 
 from karu._internal.json import SecretStr, encode_json_str
@@ -563,3 +565,42 @@ async def test_a_dropped_new_connection_is_retried_once() -> None:
     with pytest.raises(ConnectionLostError):
         await open_connection(cast(Any, _Engine(9)), "postgresql")
     assert len(attempts) == 2
+
+
+async def test_enum_members_as_column_defaults(tmp_path: Path) -> None:
+    class Status(IntEnum):
+        DRAFT = 1
+
+    class Kind(StrEnum):
+        POST = "post"
+
+    db = await _sqlite_file_db(tmp_path / "defaults.db")
+    try:
+        await Schema(db).create(
+            "posts",
+            lambda t: (
+                t.id(),
+                t.integer("status").default(Status.DRAFT),
+                t.string("kind").default(Kind.POST),
+            ),
+        )
+        await db.exec("INSERT INTO posts (id) VALUES (1)")
+        row = await db.table("posts").first()
+        assert (row["status"], row["kind"]) == (1, "post")
+    finally:
+        await db.close()
+
+
+async def test_optional_filters_skip_a_field_left_out_of_the_form(tmp_path: Path) -> None:
+    db = await _sqlite_file_db(tmp_path / "filters.db")
+    try:
+        await Schema(db).create("posts", lambda t: (t.id(), t.string("title")))
+        await db.table("posts").insert({"title": "a"})
+        query = db.table("posts")
+        for skipped in (
+            query.where_contains_if("title", MISSING),
+            query.where_eq_if("title", MISSING),
+        ):
+            assert len(await skipped.get()) == 1
+    finally:
+        await db.close()

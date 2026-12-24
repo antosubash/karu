@@ -331,6 +331,8 @@ class OAuthProvider:
             raise OAuthError(f"OAuth token exchange failed with status {status}.") from exc
         except (TypeError, ValueError) as exc:
             raise OAuthError("OAuth token endpoint returned an invalid token.") from exc
+        if not isinstance(token.get("token_type", ""), str):
+            token["token_type"] = "bearer"  # noqa: S105  # the only type there is in practice
         if not token.get("access_token"):
             raise OAuthError("OAuth token response missing access_token.")
         return token

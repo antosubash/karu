@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -11,6 +13,7 @@ from karu import Options, Routes
 from karu.routing import Router
 from karu.testing import TestClient, live_server
 from karu.web import Request, Response, file, json_response
+from karu.web.send import send_file
 
 pytestmark = pytest.mark.integration
 
@@ -86,3 +89,24 @@ async def test_a_file_sent_as_an_error_page_keeps_one_copy_of_its_headers(tmp_pa
         response = await client.get("/api/page")
     assert response.status_code == 400
     assert response.headers.get_list("x-page") == ["1"]
+
+
+async def test_a_file_that_grows_while_it_is_sent_stops_at_its_first_size(tmp_path: Path) -> None:
+    path = tmp_path / "app.log"
+    path.write_bytes(b"x" * 100_000)
+    messages: list[Any] = []
+
+    async def receive() -> dict[str, Any]:
+        await asyncio.sleep(3600)
+        raise AssertionError("unreachable")
+
+    async def send(message: Any) -> None:
+        if message["type"] == "http.response.start":
+            with path.open("ab") as log:
+                log.write(b"y" * 100_000)
+        messages.append(message)
+
+    scope = {"type": "http", "method": "GET", "headers": [], "asgi": {"spec_version": "2.4"}}
+    await send_file(scope, receive, send, file(path))
+    assert b"".join(m["body"] for m in messages[1:]) == b"x" * 100_000
+    assert [m["more_body"] for m in messages[1:]][-1] is False

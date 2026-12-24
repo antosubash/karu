@@ -8,6 +8,8 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from dataclasses import dataclass, replace
 from typing import Any
 
+from pydantic import MISSING
+
 from karu._internal.errors import NotFoundError
 from karu.db import DB, MultipleRowsError, Query, RawExpr
 from karu.db._where_in import in_values
@@ -105,7 +107,7 @@ class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
     def where_contains(self, col: str, needle: str) -> ModelQuery[M]:
         return self._with_base(self.base.where_contains(col, needle))
 
-    def where_contains_if(self, col: str, needle: str | None) -> ModelQuery[M]:
+    def where_contains_if(self, col: str, needle: str | MISSING | None) -> ModelQuery[M]:
         return self._with_base(self.base.where_contains_if(col, needle))
 
     def where_in(self, col: str, vals: Sequence[Any] | Query | ModelQuery[Any]) -> ModelQuery[M]:

@@ -10,7 +10,7 @@ from authlib.integrations.httpx_client import AsyncOAuth2Client, OAuthError
 from authlib.oauth2 import OAuth2Client
 from authlib.oidc.core import CodeIDToken
 from joserfc import jwt
-from joserfc.errors import InvalidKeyIdError, JoseError
+from joserfc.errors import BadSignatureError, InvalidKeyIdError, JoseError
 from joserfc.jwk import KeySet
 from joserfc.jws import JWSRegistry
 
@@ -52,7 +52,7 @@ def authorization_url(
 
 
 class SigningKeys:
-    """The keys a provider signs id_tokens with, kept until a token names a key it lacks."""
+    """The keys a provider signs id_tokens with, kept until they fail to check a token."""
 
     def __init__(self, url: str) -> None:
         self._url = url
@@ -63,8 +63,8 @@ class SigningKeys:
         if self._keys is not None:
             try:
                 return self._decode(id_token, self._keys)
-            except InvalidKeyIdError:
-                pass  # Providers replace their keys every few weeks.
+            except (InvalidKeyIdError, BadSignatureError):
+                pass  # Providers replace their keys every few weeks, not all under a new id.
         self._keys = await self._fetch(client)
         return self._decode(id_token, self._keys)
 
@@ -88,7 +88,7 @@ def check_claims(
     nonce: str,
     access_token: str,
     now: float,
-) -> Mapping[str, Any]:
+) -> dict[str, Any]:
     """Return the claims if the provider made the token for this app and this login."""
 
     def _known_issuer(claims: Mapping[str, Any], issuer: Any) -> bool:
@@ -102,4 +102,4 @@ def check_claims(
         {"client_id": client_id, "nonce": nonce, "access_token": access_token},
     )
     claims.validate(now=int(now), leeway=_CLOCK_SKEW)
-    return claims
+    return dict(claims)

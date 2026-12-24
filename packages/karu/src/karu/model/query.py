@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import MISSING
 
-from karu._internal.errors import NotFoundError
+from karu._internal.errors import model_not_found
 from karu.db import DB, MultipleRowsError, Query, RawExpr
 from karu.db._where_in import in_values
 from karu.model._helpers import apply_soft_delete, resolve_db
@@ -177,13 +177,13 @@ class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
     async def first_or_fail(self) -> M:
         item = await self.first()
         if item is None:
-            raise NotFoundError(f"{self.model_cls.__name__} not found.")
+            raise model_not_found(self.model_cls)
         return item
 
     async def sole(self) -> M:
         items = await self.limit(2).get()
         if not items:
-            raise NotFoundError(f"{self.model_cls.__name__} not found.")
+            raise model_not_found(self.model_cls)
         if len(items) > 1:
             raise MultipleRowsError(f"Expected 1 {self.model_cls.__name__} row, found multiple.")
         return items[0]
@@ -194,7 +194,7 @@ class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
     async def find_or_fail(self, pk: Any) -> M:
         item = await self.find(pk)
         if item is None:
-            raise NotFoundError(f"{self.model_cls.__name__} not found.")
+            raise model_not_found(self.model_cls)
         return item
 
     async def count(self, col: str = "*") -> int:

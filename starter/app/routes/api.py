@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.handlers import api_notes, auth, welcome
 from karu.auth import Authenticate
 from karu.config import Config
+from karu.i18n import SetLocale
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
@@ -17,7 +18,7 @@ def register(router: Router, cfg: Config) -> None:
     router.get("/notes/{note}", api_notes.show).name("api.notes.show")
     router.post("/notes", api_notes.store).name("api.notes.store")
 
-    auth_mw = (EncryptCookies(), StartSession(), ValidateCSRFToken())
+    auth_mw = (EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())
     router.prefix("/auth").middleware(*auth_mw).group(_auth_routes)
 
 

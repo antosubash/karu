@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
+from karu.i18n._translate import tr
+
 __all__ = [
     "FieldError",
     "FieldRule",
@@ -36,6 +38,17 @@ class ValidationContext:
     data: Mapping[str, Any] = _dc_field(default_factory=dict)
     field_path: str = ""
     model: Any = None
+
+    @property
+    def label(self) -> str:
+        """The field's name for messages: its entry in the model's ``labels()``, or its path."""
+        return self.label_for(self.field_path)
+
+    def label_for(self, path: str) -> str:
+        """Return the model's label for another field, or its path."""
+        from karu.validation._format import field_label, model_labels
+
+        return field_label(model_labels(self.model), path)
 
     def parsed(self, value: Any, default: Any = _MISSING) -> Any:
         """Return value parsed against the validated model's declared type at field_path.
@@ -148,7 +161,7 @@ def normalize_rule_result(result: Any) -> list[str]:
     if result is None or result is True:
         return []
     if result is False:
-        return ["The field is invalid."]
+        return [tr("The field is invalid.")]
     if isinstance(result, str):
         return [result]
     if isinstance(result, Sequence):

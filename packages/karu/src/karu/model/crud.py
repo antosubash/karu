@@ -6,7 +6,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from karu._internal.errors import NotFoundError
+from karu._internal.errors import model_not_found
 from karu.dates import now as date_now
 from karu.db import DB
 from karu.model._crud_bulk import (
@@ -75,7 +75,7 @@ def _coerce_route_key(raw: str, spec: ModelSpec, key_field: str) -> str | int:
         try:
             return int(raw)
         except ValueError as exc:
-            raise NotFoundError(f"{spec.model_cls.__name__} not found.") from exc
+            raise model_not_found(spec.model_cls) from exc
     return raw
 
 
@@ -124,7 +124,7 @@ async def find_or_fail[M](
     """Find a model by primary key or raise HTTP 404 NotFoundError."""
     record = await find(cls, pk, db=db, encrypter=encrypter)
     if record is None:
-        raise NotFoundError(f"{cls.__name__} not found.")
+        raise model_not_found(cls)
     return record
 
 
@@ -139,13 +139,13 @@ async def from_route[M](
     spec = model_spec(cls)
     raw_value = req.path_value(param or snake(cls.__name__))
     if raw_value is None or raw_value == "":
-        raise NotFoundError(f"{cls.__name__} not found.")
+        raise model_not_found(cls)
     route_key_col = getattr(cls, "__route_key__", None) or spec.pk_column
     lookup_val = _coerce_route_key(str(raw_value), spec, _find_route_key_field(spec))
     resolved_db = resolve_db(db)
     row = await base_table_query(spec, resolved_db).where(route_key_col, lookup_val).first()
     if row is None:
-        raise NotFoundError(f"{cls.__name__} not found.")
+        raise model_not_found(cls)
     return hydrate_row(cls, row, db=resolved_db)
 
 
@@ -190,7 +190,7 @@ async def update[M](instance: M, data: Any, *, db: DB | None = None) -> M:
 
     refreshed = await _fetch_by_pk_writer(cls, spec, pk_val, resolved_db)
     if refreshed is None:
-        raise NotFoundError(f"{cls.__name__} not found.")
+        raise model_not_found(cls)
     await fire_hook(refreshed, "after_update", Updated(refreshed))
     await fire_hook(refreshed, "after_save", Saved(refreshed))
     return refreshed
@@ -243,7 +243,7 @@ async def restore[M](instance: M, *, db: DB | None = None) -> M:
 
     restored = await _fetch_by_pk_writer(cls, spec, pk_val, resolved_db)
     if restored is None:
-        raise NotFoundError(f"{cls.__name__} not found.")
+        raise model_not_found(cls)
     await fire_hook(restored, "after_restore", Restored(restored))
     return restored
 
@@ -259,7 +259,7 @@ async def refresh[M](instance: M, *, db: DB | None = None) -> M:
     """Reload instance from the primary (writer) database or raise HTTP 404."""
     reloaded = await fresh(instance, db=db)
     if reloaded is None:
-        raise NotFoundError(f"{type(instance).__name__} not found.")
+        raise model_not_found(type(instance))
     return reloaded
 
 

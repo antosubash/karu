@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -35,12 +36,22 @@ class Connections:
                 self.add(name, url, decode_responses=decode_responses)
 
     def add(self, name: str, url: str, *, decode_responses: bool = False) -> None:
-        """Register or replace the URL configuration for a named Redis connection."""
+        """Register a named Redis connection, or replace one that hasn't been used yet.
+
+        Raises ``ValueError`` when the connection is open with other settings: ``remove()`` it
+        first, because its client would keep talking to the old URL.
+        """
         if not name:
             raise ValueError("Redis connection name must be non-empty.")
         if not url:
             raise ValueError(f"Redis URL for connection {name!r} must be non-empty.")
-        self._urls[name] = (url, decode_responses)
+        entry = (url, decode_responses)
+        if name in self._clients and self._urls[name] != entry:
+            raise ValueError(
+                f"Redis connection {name!r} is already open; "
+                f"call `await connections.remove({name!r})` before you change it."
+            )
+        self._urls[name] = entry
 
     def names(self) -> tuple[str, ...]:
         """Return all registered Redis connection names."""
@@ -79,8 +90,12 @@ class Connections:
         return existed
 
     async def close(self) -> None:
-        """Close all open async Redis clients owned by this Connections instance."""
+        """Close all open async Redis clients, then raise the errors of any that failed."""
         clients = list(self._clients.values())
         self._clients.clear()
-        for client in clients:
-            await client.aclose()
+        results = await asyncio.gather(
+            *(client.aclose() for client in clients), return_exceptions=True
+        )
+        errors = [result for result in results if isinstance(result, Exception)]
+        if errors:
+            raise ExceptionGroup("Could not close every Redis connection.", errors)

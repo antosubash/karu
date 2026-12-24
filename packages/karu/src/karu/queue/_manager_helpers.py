@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Any
 
 from karu._internal.protocols import Clock
-from karu._internal.scope import get_hidden_log_attrs
+from karu._internal.scope import chosen_locale, get_hidden_log_attrs
 from karu.cache.stores_local import MemoryStore
 from karu.queue._debounce import debounce_key_for
 from karu.queue.chains import MemoryBatchStore
@@ -112,6 +112,7 @@ def build_envelope(
         batch_id=batch_id,
         hidden_log_attrs=get_hidden_log_attrs(),
         debounce_key=debounce_key_for(job_obj, job_name) if debounced else None,
+        locale=chosen_locale(),
     )
     return env, unique, unique_for, bool(opts["after_commit"])
 

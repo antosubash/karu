@@ -129,5 +129,5 @@ class SocialManager:
     def driver(self, name: str) -> OAuthProvider:
         provider = self._providers.get(name)
         if provider is None:
-            raise OAuthError(f"Unknown social OAuth provider: {name!r}.")
+            raise OAuthError("Unknown social OAuth provider: '{name}'.", values={"name": name})
         return provider

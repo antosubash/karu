@@ -100,7 +100,9 @@ def decode_provider_json(resp: httpx2.Response, endpoint: str) -> Any:
     try:
         return resp.json()
     except ValueError as exc:
-        raise OAuthError(f"OAuth {endpoint} endpoint returned invalid JSON.") from exc
+        raise OAuthError(
+            "OAuth {endpoint} endpoint returned invalid JSON.", values={"endpoint": endpoint}
+        ) from exc
 
 
 def _error_code(value: object) -> str:
@@ -161,7 +163,9 @@ class OAuthProvider:
 
     def _require_config(self) -> OAuthConfig:
         if self._config is None:
-            raise OAuthError(f"OAuth provider {self.name!r} has no default OAuthConfig.")
+            raise OAuthError(
+                "OAuth provider '{name}' has no default OAuthConfig.", values={"name": self.name}
+            )
         return self._config
 
     def _client(self, cfg: OAuthConfig) -> AsyncOAuth2Client:
@@ -277,7 +281,10 @@ class OAuthProvider:
         denied = request.query_params.get("error", "")
         if denied:
             # Such as "access_denied" when the person presses Cancel.
-            raise OAuthError(f"The OAuth provider refused the login: {_error_code(denied)}.")
+            raise OAuthError(
+                "The OAuth provider refused the login: {reason}.",
+                values={"reason": _error_code(denied)},
+            )
         code = request.query_params.get("code", "")
         if not code:
             raise OAuthError("Missing OAuth authorization code.")
@@ -286,7 +293,9 @@ class OAuthProvider:
             async with self._client(cfg) as client:
                 return await self._exchange(client, code, cfg, pending)
         except httpx2.HTTPError as exc:
-            raise OAuthError(f"Could not reach the OAuth provider {self.name!r}.") from exc
+            raise OAuthError(
+                "Could not reach the OAuth provider '{name}'.", values={"name": self.name}
+            ) from exc
 
     async def _exchange(
         self, client: AsyncOAuth2Client, code: str, cfg: OAuthConfig, pending: Mapping[str, Any]
@@ -325,10 +334,14 @@ class OAuthProvider:
                 **params,
             )
         except self._authlib.OAuthError as exc:
-            raise OAuthError(f"OAuth token exchange failed: {_error_code(exc.error)}.") from exc
+            raise OAuthError(
+                "OAuth token exchange failed: {reason}.", values={"reason": _error_code(exc.error)}
+            ) from exc
         except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
-            raise OAuthError(f"OAuth token exchange failed with status {status}.") from exc
+            raise OAuthError(
+                "OAuth token exchange failed with status {status}.", values={"status": status}
+            ) from exc
         except (TypeError, ValueError) as exc:
             raise OAuthError("OAuth token endpoint returned an invalid token.") from exc
         if not isinstance(token.get("token_type", ""), str):
@@ -347,7 +360,8 @@ class OAuthProvider:
         """Return the id_token's claims once its signature, issuer, audience and nonce hold."""
         if self._keys is None:
             raise OAuthError(
-                f"OAuth provider {self.name!r} returned an id_token: set its jwks_url and issuers."
+                "OAuth provider '{name}' returned an id_token: set its jwks_url and issuers.",
+                values={"name": self.name},
             )
         nonce = pending.get("nonce")
         if not nonce:
@@ -364,10 +378,14 @@ class OAuthProvider:
                 now=now,
             )
         except self._authlib.JoseError as exc:
-            raise OAuthError(f"OAuth id_token is not valid: {exc.error}.") from exc
+            raise OAuthError(
+                "OAuth id_token is not valid: {reason}.", values={"reason": exc.error}
+            ) from exc
         except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
-            raise OAuthError(f"OAuth signing keys request failed with status {status}.") from exc
+            raise OAuthError(
+                "OAuth signing keys request failed with status {status}.", values={"status": status}
+            ) from exc
         except (KeyError, TypeError, ValueError) as exc:
             raise OAuthError("OAuth id_token or signing keys could not be read.") from exc
 
@@ -375,7 +393,10 @@ class OAuthProvider:
         """Fetch the profile; the client adds the access token to its requests."""
         resp = await client.get(self.userinfo_url, headers={"Accept": "application/json"})
         if resp.status_code != 200:
-            raise OAuthError(f"OAuth userinfo request failed with status {resp.status_code}.")
+            raise OAuthError(
+                "OAuth userinfo request failed with status {status}.",
+                values={"status": resp.status_code},
+            )
         payload = decode_provider_json(resp, "userinfo")
         if not isinstance(payload, dict):
             raise OAuthError("OAuth userinfo endpoint returned a non-object payload.")

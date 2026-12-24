@@ -7,7 +7,7 @@ import dataclasses
 import inspect
 import sys
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from enum import Enum
 from functools import lru_cache
 from typing import Any, Optional, get_args, get_type_hints, is_typeddict
@@ -45,7 +45,8 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     """
     raw: Any
     if callable(getattr(obj, "to_payload", None)):
-        raw = obj.to_payload()
+        with contextlib.nullcontext() if computed else _refusing_lost_columns():
+            raw = obj.to_payload()
     elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         if not computed:
             _refuse_hidden_columns(obj)
@@ -115,13 +116,18 @@ def _hidden_columns_error(model: type[Any]) -> TypeError:
     )
 
 
-def _dump(model: BaseModel, **options: Any) -> dict[str, Any]:
-    """Dump the fields by name, and refuse a dump that leaves out a model's hidden columns."""
+@contextlib.contextmanager
+def _refusing_lost_columns() -> Generator[None]:
+    """Refuse a Pydantic dump of a model with hidden columns, whatever becomes of the dump."""
     with dropped_fields() as dropped:
-        dumped = model.model_dump(by_alias=False, round_trip=True, **options)
+        yield
     if dropped:
         raise _hidden_columns_error(dropped[0])
-    return dumped
+
+
+def _dump(model: BaseModel, **options: Any) -> dict[str, Any]:
+    with _refusing_lost_columns():
+        return model.model_dump(by_alias=False, round_trip=True, **options)
 
 
 def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:

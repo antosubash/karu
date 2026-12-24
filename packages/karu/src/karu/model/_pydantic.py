@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from copy import copy
 from functools import partial
 from typing import Annotated, Any
 
@@ -36,6 +37,8 @@ def hide_from_pydantic(cls: type[Any], hidden: frozenset[str]) -> None:
         return
     target: Any = cls
     exclude = partial(drop_hidden, cls)
+    # Copied, as a subclass may share the fields of its parent, which can show them.
+    target.__dataclass_fields__ = {n: copy(f) for n, f in target.__dataclass_fields__.items()}
     for field in dataclasses.fields(cls):
         if field.name in hidden:
             declared: Any = field.type

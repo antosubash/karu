@@ -6,7 +6,14 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Generic, TypeVar
 
 import pytest
-from pydantic import BaseModel, RootModel, field_serializer, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    RootModel,
+    TypeAdapter,
+    field_serializer,
+    model_serializer,
+    model_validator,
+)
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import model
@@ -141,6 +148,12 @@ def test_queued_events_refuse_a_custom_dump_without_the_hidden_fields() -> None:
         def _dump(self, dump: Any) -> Any:
             return {"data": dump(self)}
 
+    class Stored(BaseModel):
+        member: Member
+
+        def to_payload(self) -> dict[str, Any]:
+            return self.model_dump(mode="json")
+
     class Mapped(BaseModel):
         anything: Any
 
@@ -153,6 +166,7 @@ def test_queued_events_refuse_a_custom_dump_without_the_hidden_fields() -> None:
     for event in (
         Whole(member=Member()),
         Custom(members=[Member()]),
+        Stored(member=Member()),
         Mapped(anything=Wrapper(Member())),
         Mapped(anything=RootModel[list[Member]]([Member()])),
     ):
@@ -182,3 +196,18 @@ def test_pydantic_dataclasses_that_name_a_later_class() -> None:
         early: Early
 
     assert "secret" not in Holder(early=Early()).model_dump_json()
+
+
+def test_a_subclass_that_hides_a_field_leaves_its_parent_alone() -> None:
+    @model.dataclass
+    class Person(model.Model):
+        id: int = 0
+        email: str = "a@example.com"
+
+    @model.dataclass
+    class Private(Person):
+        email: Annotated[str, model.hidden()] = "b@example.com"
+
+    assert Private._karu_hidden_fields == {"email"}
+    assert TypeAdapter(Person).dump_python(Person()) == {"id": 0, "email": "a@example.com"}
+    assert TypeAdapter(Private).dump_python(Private()) == {"id": 0}

@@ -74,6 +74,7 @@ async def contract_cache_store(store: Any, *, prefix: str = "contract:cache:") -
         check(await store.get(k_val) == [1, 2], "compare_and_swap() must store the new value")
 
         # Touch changes the expiry and nothing else
+        # A TTL that must outlive the next call is at least a second, to allow for slow machines.
         exact = {
             "items": [],
             "map": {},
@@ -81,15 +82,17 @@ async def contract_cache_store(store: Any, *, prefix: str = "contract:cache:") -
             "ratio": 0.1,
             "text": 'a,"e":1,"s":2}',
         }
-        await store.put(k_val, exact, ttl=0.06)
+        await store.put(k_val, exact, ttl=1.0)
         check(await store.touch(k_val, 30.0) is True, "touch() on existing key must return True")
         check(await store.touch(k_missing, 30.0) is False, "touch() on missing key must be False")
-        await asyncio.sleep(0.11)
+        await asyncio.sleep(1.1)
         check(await store.get(k_val) == exact, "touch() must extend the TTL and keep the value")
 
         # TTL expiration
-        check(await store.put(k_ttl, "ephemeral", ttl=0.06) is True, "put(ttl) must return True")
+        check(await store.put(k_ttl, "ephemeral", ttl=30.0) is True, "put(ttl) must return True")
         check(await store.get(k_ttl) == "ephemeral", "TTL key must be readable before expiry")
+        await store.forget(k_ttl)
+        check(await store.put(k_ttl, "ephemeral", ttl=0.06) is True, "put(ttl) must return True")
         await asyncio.sleep(0.11)
         check(await store.get(k_ttl) is None, "TTL key must expire after ttl seconds")
         check(

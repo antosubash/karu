@@ -44,7 +44,13 @@ data = await validate_request(request, CreateUser, field("email", Unique("users"
 Wire `StartSession()` on your `web` stack middleware. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Typical order:
 
 ```python
-(EncryptCookies(), StartSession(), InertiaMiddleware(render_errors=True), ValidateCSRFToken())
+(
+    EncryptCookies(),
+    StartSession(),
+    InertiaMiddleware(render_errors=True),
+    SetLocale(),  # karu.i18n; after a middleware that signs the user in
+    ValidateCSRFToken(),
+)
 ```
 
 - Session helpers: `Session` (`session.get(key)`, `session.token()`), `current_session`, `generate_session_id`, `is_valid_session_id`.

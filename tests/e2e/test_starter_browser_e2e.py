@@ -319,6 +319,33 @@ async def test_e2e_guards_fail_in_ci_and_preserve_unexpected_errors(
 
 
 @pytest.mark.e2e
+async def test_starter_language_switcher_translates_and_remembers(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, page_errors = browser_page
+
+    await page.goto(base_url, wait_until="networkidle")
+    assert await page.evaluate("document.documentElement.lang") == "en"
+    await page.get_by_label("Language").select_option("es")
+    await page.get_by_label("Idioma").wait_for()
+    assert await page.evaluate("document.documentElement.lang") == "es"
+
+    # The choice survives navigation, and covers page text, plurals and server messages.
+    await page.get_by_role("link", name="Notas").click()
+    await page.get_by_role("heading", name="Notas", exact=True).wait_for()
+    await page.get_by_text("0 notas", exact=True).wait_for()
+    await page.get_by_role("button", name="Guardar nota").click()
+    await page.get_by_text("El título es obligatorio.").wait_for()
+    await page.locator("#note-title").fill("Nota de prueba")
+    await page.get_by_role("button", name="Guardar nota").click()
+    await page.get_by_text("1 nota", exact=True).wait_for()
+    assert "Nota guardada." in await page.get_by_role("status").inner_text()
+    assert page_errors == []
+
+
+@pytest.mark.e2e
 async def test_starter_chat_streams_stops_and_survives_a_reload(
     starter_server: tuple[str, App],
     browser_page: tuple[Any, list[str], list[str]],

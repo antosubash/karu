@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import { Head, Link, useForm, usePage } from "@inertiajs/react";
+import { useI18n } from "../hooks/useI18n";
 
 type NoteItem = {
   id: number;
@@ -25,6 +26,7 @@ function firstError(value: unknown): string | null {
 }
 
 export default function Notes({ notes, csrf_token, flash }: NotesProps) {
+  const { _, ngettext } = useI18n();
   const page = usePage<NotesProps>();
   const form = useForm({ title: "", body: "" });
 
@@ -49,7 +51,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
 
   return (
     <>
-      <Head title="Notes — Karu" />
+      <Head title={`${_("Notes")} — Karu`} />
       <main className="mx-auto min-h-screen max-w-3xl px-6 py-12">
         <div className="mb-8 flex items-center justify-between gap-4">
           <div>
@@ -57,14 +59,14 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
               href="/"
               className="text-xs font-medium tracking-wide text-emerald-400 hover:text-emerald-300"
             >
-              ← Back to Welcome
+              ← {_("Back to Welcome")}
             </Link>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">
-              Notes
+              {_("Notes")}
             </h1>
           </div>
           <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300">
-            {notes.length} {notes.length === 1 ? "note" : "notes"}
+            {ngettext("{n} note", "{n} notes", notes.length)}
           </span>
         </div>
 
@@ -78,7 +80,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
         ) : null}
 
         <section className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
-          <h2 className="text-base font-semibold text-white">Create a note</h2>
+          <h2 className="text-base font-semibold text-white">{_("Create a note")}</h2>
           <form onSubmit={handleSubmit} className="mt-4 space-y-4">
             <input type="hidden" name="_token" value={csrf_token} />
 
@@ -87,7 +89,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
                 htmlFor="note-title"
                 className="block text-sm font-medium text-slate-300"
               >
-                Title
+                {_("Title")}
               </label>
               <input
                 id="note-title"
@@ -95,7 +97,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
                 type="text"
                 value={form.data.title}
                 onChange={(e) => form.setData("title", e.target.value)}
-                placeholder="Ship Karu Inertia v3 starter"
+                placeholder={_("Ship Karu Inertia v3 starter")}
                 className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
               {titleError ? (
@@ -110,7 +112,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
                 htmlFor="note-body"
                 className="block text-sm font-medium text-slate-300"
               >
-                Body
+                {_("Body")}
               </label>
               <textarea
                 id="note-body"
@@ -118,7 +120,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
                 rows={3}
                 value={form.data.body}
                 onChange={(e) => form.setData("body", e.target.value)}
-                placeholder="Optional details..."
+                placeholder={_("Optional details...")}
                 className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
               {bodyError ? (
@@ -134,7 +136,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
                 disabled={form.processing}
                 className="inline-flex items-center rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {form.processing ? "Saving..." : "Save note"}
+                {form.processing ? _("Saving...") : _("Save note")}
               </button>
             </div>
           </form>
@@ -143,7 +145,7 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
         <section className="mt-8 space-y-3">
           {notes.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
-              No notes yet. Create your first note above.
+              {_("No notes yet. Create your first note above.")}
             </div>
           ) : (
             notes.map((note) => (

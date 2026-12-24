@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from karu._internal.scope import require_app
+from karu._internal.scope import require_app, require_unit
 from karu.queue.contracts import JobReleasedError
 
 __all__ = ["QUEUE_TIMER_FIRST", "RunWorkflowJob"]
@@ -39,6 +39,8 @@ class RunWorkflowJob:
 
     async def handle(self) -> None:
         app = require_app("karu.workflow.run")
+        # Whoever woke the run up, such as the approver of a request, doesn't choose its language.
+        require_unit("karu.workflow.run").locale = None
         if await self._has_nothing_to_do(app.workflows):
             return
         run = await app.workflows.run_once(self.run_id)

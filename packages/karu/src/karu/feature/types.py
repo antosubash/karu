@@ -85,6 +85,10 @@ class FeatureStore(Protocol):
 
     async def set(self, name: str, scope_key: str, value: Any) -> None: ...
 
+    async def add(self, name: str, scope_key: str, value: Any) -> bool:
+        """Store ``value`` only if nothing is stored yet; return whether it was stored."""
+        ...
+
     async def update_all(self, name: str, value: Any) -> int:
         """Set ``value`` on every scope already stored for ``name``; return how many."""
         ...

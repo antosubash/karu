@@ -326,6 +326,7 @@ def test_objects_that_point_back_are_written_once() -> None:
         "&a" * 30_000,
         "password=(" * 6000,
         "password=\\'" * 6000,
+        "password=\\'" + "\\" * 60_000,
         "a='\\" * 20_000,
     ],
 )
@@ -662,6 +663,11 @@ def test_camel_case_names_and_pairs_are_redacted() -> None:
     assert scrub_value(headers.items()) == list(scrub_value(headers).items())
     raw = [(b"cookie", b"sess=abc"), (b"host", b"h")]
     assert "sess" not in str(scrub_value([raw, dict(raw)]))
+
+    class Field(str, enum.Enum):  # noqa: UP042 - str() of a StrEnum member is its value
+        PASSWORD = "password"
+
+    assert "hunter2" not in str(scrub_value({Field.PASSWORD: "hunter2"}))
 
 
 @pytest.mark.parametrize("password", ["pa/ss", "p@ss", "p?s#s"])

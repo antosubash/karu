@@ -81,7 +81,7 @@ _REPR_NAME_RE = re.compile(r"(?:\b(\w{1,64})=|'([\w-]{1,64})': )")
 # A string that was cut off runs to the end of the text, and so does a nested collection.
 _REPR_VALUE_RE = re.compile(
     r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))"""
-    r"""|b?\\+(['"]).*?(?:\\+\1|\Z)"""
+    r"""|b?\\++(['"]).*?(?:(?<!\\)\\++\1|\Z)"""
     r"""|[\w.]*[(\[{](?:[^()\[\]{}]*[)\]}]|.*)"""
     r"""|[^\s,)\]}&'"]+""",
     re.DOTALL,
@@ -110,6 +110,8 @@ def _normalize_key(key: str) -> str:
 
 
 def _key_text(key: Any) -> str:
+    if isinstance(key, Enum):
+        key = key.value
     return key.decode("latin-1") if isinstance(key, bytes) else str(key)
 
 

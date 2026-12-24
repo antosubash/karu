@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import re
 from collections.abc import Generator, Sequence
 from typing import Any, NamedTuple
 
@@ -12,14 +11,24 @@ from alembic.operations import BatchOperations, Operations
 from sqlalchemy.exc import OperationalError
 
 from karu.db.errors import DialectCapabilityError
+from karu.schema._sqlite_sql import (
+    columns_in,
+    generated_expression,
+    has_keyword,
+    quote,
+    table_sql,
+    unique_constraints,
+)
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import ColumnDef, escape_colons, sql_text
 from karu.schema.ops import (
     add_constraints,
     alter_kwargs,
+    check_alter,
     column_uniques,
     create_indexes,
     dropped_fk_names,
+    dropped_unique_names,
     idx_name,
     operations,
     replaced_fk_names,
@@ -60,9 +69,12 @@ def _rebuilds_to_add(bp: Blueprint) -> bool:
     )
 
 
-def sqlite_needs_rebuild(bp: Blueprint) -> bool:
+def sqlite_needs_rebuild(conn: Any, bp: Blueprint) -> bool:
     """Return True if a Blueprint requires SQLite batch table recreation."""
-    return _rebuilds_to_drop(bp) or _rebuilds_to_add(bp)
+    if _rebuilds_to_drop(bp) or _rebuilds_to_add(bp):
+        return True
+    constraints, _ = dropped_unique_names(conn, bp)
+    return bool(constraints)
 
 
 def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
@@ -80,7 +92,7 @@ def sqlite_foreign_key_violations(conn: Any) -> list[str]:
     found: list[str] = []
     for table in sa.inspect(conn).get_table_names():
         try:
-            broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({_quote(table)})").fetchall()
+            broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({quote(table)})").fetchall()
         except OperationalError as exc:  # the parent has no unique index on the key's columns
             found.append(str(exc.orig))
         else:
@@ -96,111 +108,11 @@ class _StoredKey(NamedTuple):
 
 def _foreign_keys(conn: Any, table: str) -> dict[int, _StoredKey]:
     keys: dict[int, _StoredKey] = {}
-    for row in conn.exec_driver_sql(f"PRAGMA foreign_key_list({_quote(table)})").mappings():
+    for row in conn.exec_driver_sql(f"PRAGMA foreign_key_list({quote(table)})").mappings():
         before = keys[row["id"]].columns if row["id"] in keys else ()
         actions = (None if row[a] == "NO ACTION" else row[a] for a in ("on_delete", "on_update"))
         keys[row["id"]] = _StoredKey((*before, row["from"]), *actions)
     return keys
-
-
-def _quote(name: str) -> str:
-    escaped = name.replace('"', '""')
-    return f'"{escaped}"'
-
-
-#: Text and comments, in which words mean nothing.
-_TEXT = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*[\s\S]*?\*/")
-
-
-#: Keywords of expressions and indexes. SQLite refuses most of them as column names.
-_KEYWORDS = frozenset(
-    {
-        "and",
-        "as",
-        "asc",
-        "between",
-        "case",
-        "collate",
-        "desc",
-        "else",
-        "end",
-        "escape",
-        "glob",
-        "in",
-        "is",
-        "isnull",
-        "like",
-        "not",
-        "notnull",
-        "null",
-        "or",
-        "then",
-        "when",
-        "where",
-    }
-)
-_QUOTED = re.compile(r'"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]')
-_TOKEN = re.compile(rf"{_QUOTED.pattern}|{_TEXT.pattern}")
-_COLUMN = re.compile(rf"{_QUOTED.pattern}|(\w+)(?!\w)(?!\s*\()")
-
-
-def _columns_in(sql: str) -> set[str]:
-    """Return the names in ``sql`` that can be columns, in lower case."""
-    found: set[str] = set()
-    for *quoted, bare in _COLUMN.findall(_TEXT.sub(" ", sql)):
-        found.add("".join(quoted).replace('""', '"').lower())
-        if bare.lower() not in _KEYWORDS:
-            found.add(bare.lower())
-    return found
-
-
-def _has_keyword(sql: str, keyword: str) -> bool:
-    bare = _QUOTED.sub(" ", _TEXT.sub(" ", sql))
-    return re.search(rf"\b{keyword}\b", bare, re.IGNORECASE) is not None
-
-
-def _to_closing_parenthesis(sql: str) -> str:
-    """Cut ``sql`` where a parenthesis closes that it didn't open."""
-    depth = 0
-    for match in re.finditer(rf"{_TEXT.pattern}|[()]", sql):
-        depth += {"(": 1, ")": -1}.get(match[0], 0)
-        if depth < 0:
-            return sql[: match.start()]
-    return sql
-
-
-def _definitions(sql: str) -> Generator[str]:
-    """Split the SQL of a table into its columns and constraints, without comments."""
-    sql = _TOKEN.sub(lambda m: " " if m[0].startswith(("--", "/*")) else m[0], sql)
-    depth = start = 0
-    for match in re.finditer(rf"{_TOKEN.pattern}|[(),]", sql):
-        depth += {"(": 1, ")": -1}.get(match[0], 0)
-        if match[0] == "(" and depth == 1:
-            start = match.end()
-        elif (match[0] == "," and depth == 1) or (match[0] == ")" and depth == 0):
-            yield sql[start : match.start()]
-            start = match.end()
-
-
-_DEFINED_NAME = re.compile(rf"\s*({_TOKEN.pattern}|[\w$]+)")
-
-
-def _unquoted(name: str) -> str:
-    quote = name[0]
-    if quote in "\"'`":
-        return name[1:-1].replace(quote * 2, quote)
-    return name[1:-1] if quote == "[" else name
-
-
-def _generated_expression(sql: str, column: str) -> str:
-    """Return the expression of a generated column. SQLAlchemy confuses similar names."""
-    for definition in _definitions(sql):
-        name = _DEFINED_NAME.match(definition)
-        if name and _unquoted(name[1]).lower() == column.lower():
-            for match in re.finditer(rf"{_TOKEN.pattern}|\bas\s*\(", definition, re.IGNORECASE):
-                if match[0].endswith("(") and match[0][:2].lower() == "as":
-                    return _to_closing_parenthesis(definition[match.end() :])
-    raise DialectCapabilityError(f"Cannot read the expression of generated column {column!r}.")
 
 
 def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
@@ -208,15 +120,13 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
 
     Constraints that use a ``dropped`` column are left out, as PostgreSQL drops them too.
     """
-    sql = conn.exec_driver_sql(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
-    ).scalar()
-    if _has_keyword(sql or "", "collate"):
+    sql = table_sql(conn, table)
+    if has_keyword(sql, "collate"):
         raise DialectCapabilityError(
             f"Cannot rebuild SQLite table {table!r}: it has a COLLATE clause, which would be "
             "lost. Recreate the table with raw SQL instead."
         )
-    info = conn.exec_driver_sql(f"PRAGMA table_xinfo({_quote(table)})").mappings()
+    info = conn.exec_driver_sql(f"PRAGMA table_xinfo({quote(table)})").mappings()
     stored = {row["name"]: row["hidden"] == 3 for row in info}
 
     def fix_column(_inspector: Any, _table: Any, column: Any) -> None:
@@ -224,7 +134,7 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         if isinstance(column.get("default"), str):
             column["default"] = escape_colons(column["default"])
         if computed := column.get("computed"):
-            computed["sqltext"] = sql_text(_generated_expression(sql or "", column["name"]))
+            computed["sqltext"] = sql_text(generated_expression(sql, column["name"]))
             computed["persisted"] = stored[column["name"]]
 
     found = sa.Table(
@@ -233,14 +143,20 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         autoload_with=conn,
         resolve_fks=False,
         listeners=[("column_reflect", fix_column)],
-        sqlite_autoincrement=_has_keyword(sql or "", "autoincrement"),
+        sqlite_autoincrement=has_keyword(sql, "autoincrement"),
     )
+    for const in list(found.constraints):
+        if isinstance(const, sa.UniqueConstraint):
+            found.constraints.remove(const)
+    for rule in unique_constraints(conn, table):
+        on = [found.c[name] for name in rule["column_names"]]
+        found.append_constraint(sa.UniqueConstraint(*on, name=rule["name"]))
     for const in list(found.constraints):
         used = {col.name.lower() for col in getattr(const, "columns", ())}
         if isinstance(const, sa.CheckConstraint) or used & dropped:
             found.constraints.remove(const)
     for chk in sa.inspect(conn).get_check_constraints(table):
-        if not _columns_in(chk["sqltext"]) & dropped:
+        if not columns_in(chk["sqltext"]) & dropped:
             check = sa.CheckConstraint(sql_text(chk["sqltext"]), name=chk["name"])
             found.append_constraint(check)
     actions = {key.columns: key for key in _foreign_keys(conn, table).values()}
@@ -264,10 +180,10 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
     ).fetchall()
     replay: list[str] = []
     for kind, name, sql in objects:
-        columns = _columns_in(sql.partition("(")[2]) if kind == "index" else set()
+        columns = columns_in(sql.partition("(")[2]) if kind == "index" else set()
         if not columns & dropped:
             replay.append(sql)
-        conn.exec_driver_sql(f"DROP {kind} {_quote(name)}")
+        conn.exec_driver_sql(f"DROP {kind} {quote(name)}")
     return replay
 
 
@@ -307,18 +223,24 @@ def _rebuild(
 
 def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
     """Alter a table in the order the PostgreSQL version does."""
+    check_alter(sync_conn, bp)
     sync_conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
     ops = operations(sync_conn)
+    dropped_uniques, unique_indexes = dropped_unique_names(sync_conn, bp)
+    for name in unique_indexes:
+        ops.drop_index(name, table_name=bp.table)
     for name in bp.dropped_indexes:
         exists = sync_conn.exec_driver_sql(
             "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)
         ).scalar()
         ops.drop_index(name if exists else short_name(name), table_name=bp.table)
     dropped_keys = dropped_fk_names(sync_conn, bp)
-    if _rebuilds_to_drop(bp):
+    if _rebuilds_to_drop(bp) or dropped_uniques:
         with _rebuild(ops, sync_conn, bp, dropped=bp.dropped_columns) as (batch, _):
             for name in dropped_keys:
                 batch.drop_constraint(name, type_="foreignkey")
+            for name in dropped_uniques:
+                batch.drop_constraint(name, type_="unique")
     for old, new in bp.renamed_columns:
         # Unlike a rebuild, this also updates checks, indexes, triggers and other tables' keys.
         ops.alter_column(bp.table, old, new_column_name=new)

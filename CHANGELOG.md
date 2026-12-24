@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
+- **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
+
+### Changed
+
+- **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
+- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
+
+### Fixed
+
+- **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
+- `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
 
 ### Fixed
 

@@ -60,7 +60,8 @@ def test_domain_of_a_signed_link_cannot_be_moved_into_the_path() -> None:
 
 def test_signed_path_works_on_a_route_with_the_apps_own_domain() -> None:
     gen = _generator()
-    _verify(gen, gen.temporary_signed_url("/verify/1", 60), domain="example.com")
+    for domain in ("example.com", "Example.com."):
+        _verify(gen, gen.temporary_signed_url("/verify/1", 60), domain=domain)
 
 
 async def test_middleware_checks_the_domain_of_the_matched_route() -> None:

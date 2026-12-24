@@ -52,15 +52,18 @@ class ModelUsers[U]:
         db: DB = require_app("karu.auth.ModelUsers").db
         return db
 
-    def _coerce_id(self, user_id: int | str) -> int | str:
-        if isinstance(user_id, str) and user_id.isdecimal():
-            pk_type = self._spec.field_types.get(self._spec.pk_field)
-            if pk_type is int or int in get_args(pk_type):
-                return int(user_id)
-        return user_id
+    def _coerce_id(self, user_id: int | str) -> int | str | None:
+        """Convert an id to the key's type; None if it can't be one, such as another table's."""
+        pk_type = self._spec.field_types.get(self._spec.pk_field)
+        types = get_args(pk_type) or (pk_type,)
+        if int in types:
+            return int(user_id) if str(user_id).isdecimal() else None
+        return str(user_id) if str in types else user_id
 
     async def find_by_id(self, user_id: int | str) -> U | None:
         pk = self._coerce_id(user_id)
+        if pk is None:
+            return None
         found: U | None = await model.find(self._model_cls, pk, db=self._resolve_db())
         return found
 

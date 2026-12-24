@@ -598,6 +598,61 @@ async def test_default_guard_hashes_without_a_request() -> None:
         assert await guard.validate("ada@example.com", "brand-new-password")
 
 
+async def test_other_devices_are_not_logged_out_with_a_password_that_was_replaced() -> None:
+    async def logout_others(request: Request) -> Response:
+        guard = request.app.session_guard
+        assert await guard.authenticate_request(request) is not None
+        other = await request.app.users.find_by_id(1)
+        new_hash = await request.app.hasher.make("brand-new-password")
+        await request.app.users.update_password(other, new_hash)
+        await guard.logout_other_devices(request, PASSWORD)
+        return no_content()
+
+    async with _site(handlers={"/others": logout_others}) as site:
+        await site.login()
+        assert await site.status("/others") == 401
+        stored = (await site.customer()).password
+        assert await site.app.hasher.check("brand-new-password", stored)
+
+
+@pytest.mark.parametrize("remember", [True, False])
+async def test_password_update_right_after_login_respects_remember_me(remember: bool) -> None:
+    async def login_and_rehash(request: Request) -> Response:
+        guard = request.app.session_guard
+        found = await guard.attempt(request, "ada@example.com", PASSWORD, remember=remember)
+        await guard.update_password(found, PASSWORD)
+        return no_content()
+
+    async with _site(handlers={"/login-rehash": login_and_rehash}) as site:
+        await site.login(remember=not remember)
+        assert await site.status("/login-rehash") == 204
+        assert await site.status("/me") == 200
+        cookie = site.cookies("remember")
+        assert bool(cookie) is remember
+        assert await site.status("/me", cookie) == (200 if remember else 401)
+
+
+async def test_login_with_a_subclass_of_the_provider_class_lasts() -> None:
+    @model.dataclass(kw_only=True, table="customers")
+    class Staff(Customer):
+        pass
+
+    async def login_staff(request: Request) -> Response:
+        staff = await model.find_or_fail(Staff, 1, db=request.app.db)
+        await request.app.session_guard.login(request, staff, remember=True)
+        return no_content()
+
+    async with _site(handlers={"/login-staff": login_staff}) as site:
+        assert await site.status("/login-staff") == 204
+        assert await site.status("/me") == 200
+        assert await site.status("/me", site.cookies("remember")) == 200
+
+
+async def test_id_of_another_key_type_is_not_found() -> None:
+    async with _site() as site:
+        assert await site.users.find_by_id("0b9e5c1e-uuid") is None
+
+
 async def test_provider_refuses_a_subclass_with_its_own_table() -> None:
     async with _site() as site:
         admin = await ModelUsers(Admin, db=site.app.db).find_by_id(1)

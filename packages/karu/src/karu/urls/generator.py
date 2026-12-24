@@ -166,7 +166,7 @@ class Generator:
     @staticmethod
     def _fixed_domain(domain: str | None) -> str:
         """Return the one host ``domain`` stands for, or "" for any host or a wildcard."""
-        return domain if domain and "*" not in domain else ""
+        return domain.strip().lower().rstrip(".") if domain and "*" not in domain else ""
 
     def _signed_domain(self, domain: str | None) -> str:
         """Return the domain a signature covers; links on the app's own host need none."""

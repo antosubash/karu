@@ -327,7 +327,13 @@ class SessionGuard[U: Authenticatable]:
             return None
         if not isinstance(candidate, Authenticatable):
             raise authenticatable_type_error(candidate)
-        if not await hasher.check(password, candidate.auth_password()):
+        verified = await hasher.check(password, candidate.auth_password())
+        if verified:
+            checked = candidate.auth_password()
+            candidate = await self._load_current(candidate)
+            if candidate.auth_password() != checked:  # replaced during the slow check
+                verified = await hasher.check(password, candidate.auth_password())
+        if not verified:
             await self._dispatch(request, LoginFailed(email=email, user=candidate))
             return None
         return candidate
@@ -337,19 +343,11 @@ class SessionGuard[U: Authenticatable]:
     ) -> U | None:
         """Verify credentials, run dummy Argon2 check when missing, and log in on success."""
         await self._dispatch(request, Attempting(email=email, remember=remember))
-        hasher = self._get_hasher()
-        found = await self._verify_credentials(request, email, password, hasher)
+        found = await self._verify_credentials(request, email, password, self._get_hasher())
         if found is None:
             return None
-        current = await self._load_current(found)
-        # The password can have been replaced during the slow check.
-        if current.auth_password() != found.auth_password() and not await hasher.check(
-            password, current.auth_password()
-        ):
-            await self._dispatch(request, LoginFailed(email=email, user=current))
-            return None
-        await self._start_login(request, current, current, remember=remember)
-        return current
+        await self._start_login(request, found, found, remember=remember)
+        return found
 
     async def attempt_throttled(
         self,
@@ -395,7 +393,14 @@ class SessionGuard[U: Authenticatable]:
         if request.session is not None:
             request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         set_current_user(u, remember=False)
-        await self._dispatch(request, LoggedIn(user=u, remember=remember))
+        try:
+            await self._dispatch(request, LoggedIn(user=u, remember=remember))
+        except Exception:  # a listener refused the login: an error response still saves the session
+            if request.session is not None:
+                request.session.invalidate()
+            set_current_user(None)
+            self._queue_forget_cookie(request)
+            raise
         return cookie
 
     async def logout(self, request: Request) -> Cookie:

@@ -221,7 +221,7 @@ Guards and helpers:
 - **Several kinds of users.** A login belongs to the class of the user that logged in. With `customers` and `admins` tables, give each its own `SessionGuard(ModelUsers(...))`: customer 1 is never accepted where `Authenticate(admin_guard)` asks for an admin. `login()` and `update_password()` raise `TypeError` for a user of another class than the guard's provider loads. A session holds one login at a time, and renaming or moving the user class logs its users out.
 - **Setting `session.user_id` logs nobody in.** Use `guard.login(request, user)` or `attempt_throttled()`. Your own session keys, such as `user_id` while waiting for a second factor, have no meaning for the guard.
 - Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
-- Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.
+- Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`. A `LoggedIn` listener that raises refuses the login.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `await check_ability()`, `await authorize()`, `await allows()`, `await denies()`.
 - Password reset: `PasswordBroker`, `create_password_reset_tokens_table`, `hash_reset_token`.
 

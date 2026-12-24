@@ -15,6 +15,7 @@ from argon2.exceptions import VerificationError
 from karu import App, Options, Routes, model
 from karu.auth import (
     Authenticate,
+    LoggedIn,
     LoggedOut,
     ModelUsers,
     PasswordBroker,
@@ -549,9 +550,10 @@ async def test_login_uses_the_stored_password_after_a_rolled_back_change() -> No
         assert await site.status("/me", site.cookies("remember")) == 200
 
 
+@pytest.mark.parametrize("method", ["attempt", "validate"])
 @pytest.mark.parametrize(("new_password", "logged_in"), [("new-password", False), (PASSWORD, True)])
 async def test_password_replaced_during_a_login_is_checked_again(
-    monkeypatch: pytest.MonkeyPatch, new_password: str, logged_in: bool
+    monkeypatch: pytest.MonkeyPatch, new_password: str, logged_in: bool, method: str
 ) -> None:
     async def log_in(request: Request) -> Response:
         guard = request.app.session_guard
@@ -565,13 +567,17 @@ async def test_password_replaced_during_a_login_is_checked_again(
             return matches
 
         monkeypatch.setattr(request.app.hasher, "check", reset_meanwhile)
-        found = await guard.attempt(request, "ada@example.com", PASSWORD, remember=True)
-        assert found is user()
+        found = None
+        if request.query_params["method"] == "attempt":
+            found = await guard.attempt(request, "ada@example.com", PASSWORD, remember=True)
+            assert found is user()
+        elif await guard.validate("ada@example.com", PASSWORD):
+            found = True
         return json_response(found is not None)
 
     async with _site(handlers={"/slow-login": log_in}) as site:
-        assert (await site.client.get("/slow-login")).json() is logged_in
-        assert await site.status("/me") == (200 if logged_in else 401)
+        assert (await site.client.get(f"/slow-login?method={method}")).json() is logged_in
+        assert await site.status("/me") == (200 if logged_in and method == "attempt" else 401)
 
 
 async def test_replica_does_not_accept_a_replaced_password(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -634,6 +640,17 @@ async def test_failing_logout_listener_is_reported_and_the_user_is_logged_out(
         (await site.client.post("/logout")).assert_status(204)
         assert await site.status("/me") == 401
         assert [str(exc) for exc in reported] == ["audit log is down"]
+
+
+async def test_listener_can_refuse_a_login() -> None:
+    def suspended(_event: LoggedIn) -> None:
+        abort(403, "Suspended.")
+
+    async with _site(listeners=[(LoggedIn, suspended)]) as site:
+        body = {"email": "ada@example.com", "password": PASSWORD, "remember": True}
+        (await site.client.post("/login", json=body)).assert_status(403)
+        assert await site.status("/me") == 401
+        assert await site.status("/me", site.cookies("remember")) == 401
 
 
 async def test_logout_cancels_remember_cookies_but_logout_here_keeps_other_devices() -> None:

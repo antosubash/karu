@@ -379,6 +379,7 @@ _CHILD = textwrap.dedent(
 )
 
 
+@pytest.mark.timeout(600)  # longer than the limit of the program it starts
 async def test_subprocess_worker_runs_callbacks_dispatched_by_parent(tmp_path: Path) -> None:
     token = f"os-{uuid.uuid4().hex}"
     url = f"sqlite+aiosqlite:///{tmp_path / 'os.sqlite'}"

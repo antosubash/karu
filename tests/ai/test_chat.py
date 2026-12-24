@@ -244,6 +244,30 @@ async def test_a_broken_error_reporter_does_not_hide_the_failure(
     assert events[-1] == "finish"
 
 
+async def test_a_store_failure_before_the_run_is_an_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = client.app.ai.conversations
+    read, reads = store.read_record, 0
+
+    async def fails_the_second_time(conversation_id: str) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise OSError("database gone")
+        return await read(conversation_id)
+
+    reported = _record_reports(client, monkeypatch)
+    monkeypatch.setattr(store, "read_record", fails_the_second_time)
+    with client.fake_ai() as fake:
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    events = [e["type"] for e in _events(failed.text)]
+    assert "error" in events
+    assert events[-1] == "finish"
+    assert [str(exc) for exc in reported] == ["database gone"]
+    fake.assert_nothing_prompted()
+
+
 async def test_a_refused_answer_is_an_error_but_not_reported(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -369,7 +369,7 @@ async def test_starter_chat_streams_stops_and_survives_a_reload(
     console_errors.clear()  # the browser logs the request that failed on purpose
     await page.unroute("**/chat")
 
-    cut_off = 'data: {"type":"text-start"}\n\ndata: {"type":"abort"}\n\n'
+    cut_off = 'data: {"type":"text-start"}\n\n'  # as when the server restarts
     await page.route(
         "**/chat", lambda route: route.fulfill(content_type="text/event-stream", body=cut_off)
     )

@@ -150,13 +150,12 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
         if (!response.ok || !response.body || !streams) {
           return fail(failureText(response.status));
         }
+        let finished = false;
         for await (const event of readEvents(response.body)) {
           if (event.type === "error") {
             return fail(event.errorText ?? failureText(500));
           }
-          if (event.type === "abort") {
-            setError("The answer was cut off.");
-          }
+          finished ||= event.type === "finish";
           setMessages((all) =>
             all.map((message) =>
               message.id === answerId
@@ -164,6 +163,9 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
                 : message,
             ),
           );
+        }
+        if (!finished) {
+          setError("The answer was cut off.");
         }
         return true;
       } catch {

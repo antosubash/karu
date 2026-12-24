@@ -159,25 +159,29 @@ async def chat(
             if not isinstance(exc, ConversationConflict):
                 await request.report(exc, phase="ai.chat")
 
+    async def run() -> AsyncIterator[BaseChunk]:
+        limits = usage_limits or UsageLimits(request_limit=REQUESTS_PER_MESSAGE)
+        try:
+            limits = await _limit_message(store, conversation_id, limits)
+        except Exception as exc:
+            chunks = adapter.transform_stream(_failing(exc))
+        else:
+            chunks = adapter.run_stream(
+                cancellation_token=token,
+                usage_limits=limits,
+                on_cancel=save_interrupted,
+                **run_options,
+            )
+        async for chunk in chunks:
+            yield chunk
+
     async def answer() -> AsyncIterator[str]:
         # A message sent while another one is answered waits, so that both are kept. This matters
         # most right after a stop, while the partial answer is still being saved.
         async with request.app.ai.conversation_lock(conversation_id):
             if token.cancelled:
                 return  # the client left before its turn came
-            chunks = adapter.encode_stream(
-                adapter.run_stream(
-                    cancellation_token=token,
-                    usage_limits=await _limit_message(
-                        store,
-                        conversation_id,
-                        usage_limits or UsageLimits(request_limit=REQUESTS_PER_MESSAGE),
-                    ),
-                    on_cancel=save_interrupted,
-                    **run_options,
-                )
-            )
-            async for chunk in chunks:
+            async for chunk in adapter.encode_stream(run()):
                 yield chunk
 
     return stream_response(
@@ -185,6 +189,12 @@ async def chat(
         media_type="text/event-stream",
         headers={**SSE_HEADERS, **(adapter.build_event_stream().response_headers or {})},
     )
+
+
+async def _failing(error: Exception) -> AsyncIterator[Any]:
+    """The events of a run that failed before it could start."""
+    raise error
+    yield
 
 
 async def _limit_message(

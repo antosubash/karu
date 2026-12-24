@@ -109,6 +109,24 @@ def key_generate_cmd(show: bool, env_file: str | None) -> None:
     raise SystemExit(_run_console(argv))
 
 
+@main.command("docs:search")
+@click.argument("query", nargs=-1)
+@click.option(
+    "--limit",
+    type=str,
+    default=None,
+    help="Maximum number of documentation matches to display.",
+)
+def docs_search_cmd(query: tuple[str, ...], limit: str | None) -> None:
+    """Search bundled Karu documentation by keyword or phrase."""
+    argv = ["docs:search"]
+    if limit is not None:
+        argv.append(f"--limit={limit}")
+    if query:
+        argv.extend(["--", *query])
+    raise SystemExit(_run_console(argv))
+
+
 @main.command("new")
 @click.argument("name")
 @click.option(

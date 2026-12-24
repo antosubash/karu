@@ -91,6 +91,7 @@ def _build_sqs_driver_from_config(qcfg: Any, *, clock: Any = None) -> Any:
         "endpoint_url": qcfg.sqs_endpoint.strip() or None,
         "wait_time_seconds": qcfg.sqs_wait_time_seconds,
         "visibility_timeout": qcfg.sqs_visibility_timeout,
+        "allow_http_for_testing": qcfg.sqs_allow_http,
     }
     if clock is not None:
         kwargs["clock"] = clock

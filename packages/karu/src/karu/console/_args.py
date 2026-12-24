@@ -11,6 +11,8 @@ def flag_value(args: Sequence[str], name: str, default: str | None = None) -> st
     """Return the value for ``--name=val`` or ``--name val``, else ``default``."""
     prefix = f"{name}="
     for idx, arg in enumerate(args):
+        if arg == "--":
+            break
         if arg == name and idx + 1 < len(args):
             return args[idx + 1]
         if arg.startswith(prefix):
@@ -19,8 +21,13 @@ def flag_value(args: Sequence[str], name: str, default: str | None = None) -> st
 
 
 def has_flag(args: Sequence[str], name: str) -> bool:
-    """Return True when the exact flag token ``name`` appears in ``args``."""
-    return name in args
+    """Return True when the exact flag token ``name`` appears in ``args`` before ``--``."""
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == name:
+            return True
+    return False
 
 
 def positional_args(args: Sequence[str], *, value_flags: Collection[str] = ()) -> list[str]:
@@ -28,10 +35,13 @@ def positional_args(args: Sequence[str], *, value_flags: Collection[str] = ()) -
     result: list[str] = []
     skip_next = False
     value_flag_set = frozenset(value_flags)
-    for arg in args:
+    for idx, arg in enumerate(args):
         if skip_next:
             skip_next = False
             continue
+        if arg == "--":
+            result.extend(args[idx + 1 :])
+            break
         if arg in value_flag_set:
             skip_next = True
             continue

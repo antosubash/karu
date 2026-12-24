@@ -13,6 +13,7 @@ from karu.str.inflect import plural
 
 __all__ = [
     "CLASS_NAME_RE",
+    "SimpleMake",
     "class_name",
     "display_path",
     "ensure_package",
@@ -88,3 +89,37 @@ def write_new_file(c: ConsoleContext, path: Path, content: str, *, package: bool
     path.write_text(content, encoding="utf-8")
     c.info(f"Created {display_path(path, c)}")
     return True
+
+
+class SimpleMake:
+    """Base for one-file generators: ``<Name>`` -> ``<dir>/<snake>.py``."""
+
+    name = ""
+    with_startup_hooks = False
+    description = ""
+    usage = ""
+    directory = ""
+    package = True
+
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        raise NotImplementedError
+
+    def filename(self, snake: str) -> str:
+        return f"{snake}.py"
+
+    def hint(self, name: str, snake: str) -> str | None:
+        del name, snake
+        return None
+
+    async def handle(self, c: ConsoleContext) -> int:
+        name = class_name(c, self.usage)
+        if name is None:
+            return 1
+        snake = snake_case(name)
+        path = target_dir(c, self.directory) / self.filename(snake)
+        if not write_new_file(c, path, self.render(c, name, snake), package=self.package):
+            return 1
+        hint = self.hint(name, snake)
+        if hint:
+            c.info(hint)
+        return 0

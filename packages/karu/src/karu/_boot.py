@@ -161,15 +161,27 @@ def register_and_validate_routes(
 
         router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path...}", _serve_vendor_asset))
 
-    if options.openapi is not None and options.openapi.enabled:
+    from karu._boot_v020 import resolve_metrics_config, resolve_openapi_config
+
+    try:
+        openapi_cfg = resolve_openapi_config(options, cfg)
+    except ValueError as exc:
+        errors.append(exc)
+        openapi_cfg = None
+    if openapi_cfg is not None:
         from karu.openapi.ui import mount_openapi_routes
 
-        mount_openapi_routes(router, options.openapi, app_name=cfg.app.name)
+        mount_openapi_routes(router, openapi_cfg, app_name=cfg.app.name)
 
-    if options.metrics is not None and options.metrics.enabled:
+    try:
+        metrics_cfg = resolve_metrics_config(options, cfg)
+    except ValueError as exc:
+        errors.append(exc)
+        metrics_cfg = None
+    if metrics_cfg is not None:
         from karu.metrics.collectors import mount_metrics_route
 
-        mount_metrics_route(router, options.metrics)
+        mount_metrics_route(router, metrics_cfg)
 
     compiled, route_errors = validate_routes(
         router.routes, health_path=options.routes.health, ready_path=options.routes.ready

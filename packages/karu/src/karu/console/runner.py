@@ -47,7 +47,15 @@ def _split_common_flags(
     force = False
     show = False
     isolated_code: int | None = None
+    past_separator = False
     for arg in argv:
+        if past_separator:
+            remaining.append(arg)
+            continue
+        if arg == "--":
+            past_separator = True
+            remaining.append(arg)
+            continue
         if arg == "--force":
             force = True
         elif arg == "--show":
@@ -199,9 +207,12 @@ class Console:
             _print_error(self._console, unknown_command_message(cmd_name, self.commands))
             return 1
 
-        if any(flag in _HELP_FLAGS for flag in args[1:]):
-            _print_command_help(self._console, command)
-            return 0
+        for flag in args[1:]:
+            if flag == "--":
+                break
+            if flag in _HELP_FLAGS:
+                _print_command_help(self._console, command)
+                return 0
         bad_option = unknown_option(command, args[1:])
         if bad_option is not None:
             _print_error(self._console, bad_option)

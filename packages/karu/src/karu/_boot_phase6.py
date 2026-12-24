@@ -87,7 +87,7 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
             _resolve_ses_endpoint(
                 cfg.mail.ses_region,
                 cfg.mail.ses_endpoint_url.strip() or None,
-                allow_http=False,
+                allow_http=cfg.mail.ses_allow_http,
             )
         except ValueError as exc:
             errors.append(exc)
@@ -140,17 +140,15 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
 
 
 def ensure_phase6_jobs_registered(registry: Any) -> None:
-    """Register allowlisted JSON mail, notification, and search sync jobs once."""
+    """Register allowlisted JSON mail, notification, search sync, and Slack jobs once."""
     from karu.mail.manager import SendMailJob
     from karu.notification.manager import SendNotificationJob
     from karu.search.sync import SearchSyncJob
+    from karu.slack.interactions import SlackInteractionJob
 
-    if not registry.is_registered(SendMailJob.__karu_job_name__):
-        registry.register(SendMailJob)
-    if not registry.is_registered(SendNotificationJob.__karu_job_name__):
-        registry.register(SendNotificationJob)
-    if not registry.is_registered(SearchSyncJob.__karu_job_name__):
-        registry.register(SearchSyncJob)
+    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob, SlackInteractionJob):
+        if not registry.is_registered(job_cls.__karu_job_name__):
+            registry.register(job_cls)
 
 
 def build_storage(app: Any) -> Any:
@@ -259,6 +257,7 @@ def build_mail(app: Any) -> Any:
             secret_access_key=cfg.ses_secret_access_key,
             session_token=cfg.ses_session_token.get_secret_value().strip() or None,
             endpoint_url=cfg.ses_endpoint_url.strip() or None,
+            allow_http_for_testing=cfg.ses_allow_http,
         )
     transports.update(app._mailers)
 

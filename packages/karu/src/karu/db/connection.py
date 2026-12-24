@@ -141,7 +141,11 @@ class DB:
 
         async def release() -> None:
             try:
+                if driver.in_transaction:  # the commit failed, and the pragma needs none
+                    await driver.rollback()
                 await driver.execute("PRAGMA foreign_keys = ON")
+            except Exception as exc:  # closed, as after a cancelled statement
+                await conn.invalidate(exc)
             finally:
                 await conn.close()
 

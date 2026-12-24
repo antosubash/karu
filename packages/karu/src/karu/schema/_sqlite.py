@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import re
+from collections import Counter, defaultdict
 from collections.abc import Generator, Sequence
 from typing import Any, NamedTuple
 
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import BatchOperations, Operations
-from sqlalchemy.dialects.sqlite.base import SQLiteIdentifierPreparer
 from sqlalchemy.exc import OperationalError
 
 from karu.db.errors import DialectCapabilityError
@@ -77,30 +77,30 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
 
 
 def sqlite_foreign_key_violations(conn: Any) -> dict[tuple[Any, ...], list[str]]:
-    """Map each missing key to a "child -> parent" line for every row that refers to it.
+    """Return a "child -> parent" line for each row whose parent is missing.
 
-    Unlike the names of tables and the numbers of rows, the keys survive renames and rebuilds.
+    They are grouped by columns and values, which stay the same when a table is renamed or a
+    rebuild renumbers its rows.
     """
-    found: dict[tuple[Any, ...], list[str]] = {}
+    found: defaultdict[tuple[Any, ...], list[str]] = defaultdict(list)
     for table in sa.inspect(conn).get_table_names():
         name = _quote(table)
         try:
             broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({name})").fetchall()
         except OperationalError as exc:  # the parent has no unique index on the key's columns
-            found.setdefault(("mismatch",), []).append(str(exc.orig))
+            found[("mismatch",)].append(str(exc.orig))
             continue
         keys = _foreign_keys(conn, table) if broken else {}
         check = sa.func.pragma_foreign_key_check(table).table_valued("rowid", "fkid")
-        for key_id, parent in {(row[3], row[2]) for row in broken}:
-            label = f"{table} -> {parent}"
-            if any(row[1] is None for row in broken):  # a table without row ids
-                found[table, parent] = [label for row in broken if row[3] == key_id]
+        for (key_id, parent), count in Counter((row[3], row[2]) for row in broken).items():
+            columns, label = keys[key_id].columns, f"{table} -> {parent}"
+            if broken[0][1] is None:  # a table without row ids
+                found[columns] += [label] * count
                 continue
-            columns = [sa.column(name) for name in keys[key_id].columns]
             rows = sa.select(check.c.rowid).where(check.c.fkid == key_id)
-            stmt = sa.select(*columns).select_from(sa.table(table))
+            stmt = sa.select(*map(sa.column, columns)).select_from(sa.table(table))
             for row in conn.execute(stmt.where(sa.literal_column("rowid").in_(rows))):
-                found.setdefault(tuple(row), []).append(label)
+                found[*columns, *row].append(label)
     return found
 
 
@@ -132,6 +132,33 @@ def _words(sql: str) -> set[str]:
     return {word.lower() for word in re.findall(r"\w+", _TEXT.sub(" ", sql))}
 
 
+#: Keywords of expressions and indexes. SQLite refuses most of them as column names.
+_KEYWORDS = frozenset(
+    {
+        "and",
+        "as",
+        "asc",
+        "between",
+        "case",
+        "collate",
+        "desc",
+        "else",
+        "end",
+        "escape",
+        "glob",
+        "in",
+        "is",
+        "isnull",
+        "like",
+        "not",
+        "notnull",
+        "null",
+        "or",
+        "then",
+        "when",
+        "where",
+    }
+)
 _COLUMN = re.compile(r'"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]|(\w+)(?!\w)(?!\s*\()')
 
 
@@ -140,7 +167,7 @@ def _columns_in(sql: str) -> set[str]:
     found: set[str] = set()
     for *quoted, bare in _COLUMN.findall(_TEXT.sub(" ", sql)):
         found.add("".join(quoted).replace('""', '"').lower())
-        if bare.lower() not in SQLiteIdentifierPreparer.reserved_words:
+        if bare.lower() not in _KEYWORDS:
             found.add(bare.lower())
     return found
 

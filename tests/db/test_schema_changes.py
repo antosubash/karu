@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import contextvars
+import sqlite3
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime
@@ -410,7 +414,7 @@ async def test_a_migration_that_breaks_foreign_keys_is_undone(sqlite_db: DB) -> 
         await schema.db.table("teams").delete()
 
     migrator = Migrator(sqlite_db, [Migration("break", up)])
-    with pytest.raises(ForeignKeyViolationError, match="members -> teams \\(1,\\)"):
+    with pytest.raises(ForeignKeyViolationError, match="members -> teams"):
         await migrator.run()
     assert await s.has_column("teams", "name")
     assert await sqlite_db.table("teams").count() == 1
@@ -726,3 +730,57 @@ async def test_dumps_keep_comments(sqlite_db: DB, tmp_path: Path) -> None:
         assert len(await Schema(copy).indexes("d")) == 2
     finally:
         await copy.close()
+
+
+async def test_orphans_of_different_keys_are_not_mixed_up(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    await s.create("tags", lambda t: t.id())
+    await s.create("tagged", lambda t: (t.id(), t.foreign_id("tag_id").constrained()))
+    await sqlite_db.table("tags").insert({"id": 9})
+    await sqlite_db.table("tagged").insert({"tag_id": 9})
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
+    with pytest.raises(ForeignKeyViolationError, match="tagged -> tags"):
+        async with s.transaction():
+            await sqlite_db.table("members").where("id", 3).delete()
+            await sqlite_db.table("tags").delete()
+
+
+async def test_columns_named_like_keywords_are_dropped_with_their_checks(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("t", lambda t: (t.id(), t.string("key"), t.check("key <> ''")))
+    await s.alter("t", lambda t: t.drop_column("key"))
+    assert not await s.has_column("t", "key")
+
+
+async def test_foreign_keys_are_on_again_after_a_failed_commit(
+    sqlite_db: DB, tmp_path: Path
+) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    await _autocommit(sqlite_db, "PRAGMA journal_mode = DELETE")
+    await _autocommit(sqlite_db, "PRAGMA busy_timeout = 10")
+    reader = sqlite3.connect(tmp_path / "s.db")
+    with contextlib.closing(reader), pytest.raises(DBError, match="locked"):
+        async with s.transaction():
+            await sqlite_db.table("teams").insert({"id": 2, "name": "b"})
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM teams").fetchall()
+    assert await sqlite_db.scalar("PRAGMA foreign_keys") == 1
+    assert await sqlite_db.table("teams").count() == 1
+
+
+async def test_a_cancelled_schema_transaction_reports_the_timeout(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("t", lambda t: t.id())
+
+    async def wait_for_lock() -> None:
+        async with s.transaction():
+            raise AssertionError("got the lock")
+
+    async with sqlite_db.transaction():
+        waiting = asyncio.create_task(wait_for_lock(), context=contextvars.Context())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(waiting, 0.2)
+    assert await sqlite_db.scalar("PRAGMA foreign_keys") == 1

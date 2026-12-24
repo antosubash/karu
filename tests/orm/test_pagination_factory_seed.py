@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import base64
-import sys
-import types
-from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
 import pytest
 
+from karu import orm
 from karu._internal.errors import StartupError
 from karu._internal.json import SecretStr
 from karu.app import App
@@ -417,21 +415,14 @@ async def test_seeder_order_filter_mute_and_db_seed_command() -> None:
     db = await _make_notes_db()
     await db.exec("CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT, msg TEXT NOT NULL)")
     seen_events: list[str] = []
-    model_muted_calls: list[bool] = []
-
-    @contextmanager
-    def _fake_model_muted() -> Any:
-        model_muted_calls.append(True)
-        yield
-
-    fake_model_mod = types.ModuleType("karu.model")
-    setattr(fake_model_mod, "muted", _fake_model_muted)  # noqa: B010
+    models_muted: list[bool] = []
 
     try:
         app_seed = seeder("app_seed", lambda d: d.table("log").insert({"msg": "app"}))
 
         async def _emitting_seed(d: DB) -> None:
             await app.events.dispatch(_PingEvent("boom"))
+            models_muted.append(orm.is_muted(object))
             await d.table("log").insert({"msg": "ev"})
 
         app = App(
@@ -455,21 +446,11 @@ async def test_seeder_order_filter_mute_and_db_seed_command() -> None:
         ]
         assert seen_events == ["boom"]
 
-        # mute_events mutes app.events and karu.model.muted() when loaded.
+        # mute_events mutes app.events and model events.
         seen_events.clear()
-        prev_mod = sys.modules.get("karu.model")
-        sys.modules["karu.model"] = fake_model_mod
-        try:
-            await SeedRunner(db, app.seeders, mute_events=True, events=app.events).run(
-                only="ev_seed"
-            )
-        finally:
-            if prev_mod is None:
-                sys.modules.pop("karu.model", None)
-            else:
-                sys.modules["karu.model"] = prev_mod
+        await SeedRunner(db, app.seeders, mute_events=True, events=app.events).run(only="ev_seed")
         assert seen_events == []
-        assert model_muted_calls == [True]
+        assert models_muted == [False, True]
 
         with pytest.raises(KeyError):
             await app.seeder().run(only="does_not_exist")

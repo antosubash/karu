@@ -14,14 +14,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, StatementError
 
-__all__ = ["ModelRows", "ignored_key", "is_mapped", "refused_by_type"]
+from karu._internal.models import is_mapped
+
+__all__ = ["ModelRows", "ignored_key", "refused_by_type"]
 
 
 _PLAIN = (str, int, float)
-
-
-def is_mapped(target: Any) -> bool:
-    return isinstance(target, type) and getattr(target, "__mapper__", None) is not None
 
 
 def ignored_key(row: Any) -> tuple[str, Any]:

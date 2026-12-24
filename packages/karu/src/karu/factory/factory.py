@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from typing import Any, Self, cast
 
 from karu._internal.hashable import hashable_key
+from karu._internal.models import is_mapped
 from karu.factory._faker import make_fake
 from karu.factory._helpers import (
     StateItem,
     _apply_state,
     _extract_pk,
+    _new_model,
     _resolve_pk_name,
     _warn_counted,
 )
@@ -190,7 +192,7 @@ class Factory[M]:
 
     def _instantiate(self, attrs: dict[str, Any]) -> M:
         if self._model is not None:
-            return cast(M, self._model(**attrs))
+            return cast(M, _new_model(self._model, attrs))
         if self._table is not None:
             return cast(M, dict(attrs))
         raise TypeError("Factory must specify a model or table.")
@@ -243,7 +245,7 @@ class Factory[M]:
                 return dict(row) if row is not None else {**attrs, pk: row_id}
             return dict(attrs)
         raise TypeError(
-            f"Factory for {self._model!r} requires a @model.dataclass model or Factory.for_table()."
+            f"Factory for {self._model!r} requires a model class or Factory.for_table()."
         )
 
     def _require_pk_name(self, context: str) -> str:
@@ -317,13 +319,25 @@ class Factory[M]:
             fk_name = p.foreign_key or _infer_fk(p.target, p.relation)
             parent_fks[fk_name] = _extract_pk(parent_obj, pk_name, explicit=p.parent_pk is not None)
         total = 1 if self._count is None else self._count
-        created: list[M] = []
-        for i in range(total):
-            attrs = self._build_attrs(i, fake, seen_unique, parent_fks, overrides)
+        rows = (
+            self._build_attrs(i, fake, seen_unique, parent_fks, overrides) for i in range(total)
+        )
+        if is_mapped(self._model):
+            created = [self._instantiate(attrs) for attrs in rows]
+            async with db.session() as session:
+                session.add_all(created)
+            for record in created:
+                await self._create_children(db, record)
+            return created
+        created = []
+        for attrs in rows:
             record = await self._persist_one(db, attrs)
-            for child in self._children:
-                fk = child.foreign_key or _infer_fk(self, child.relation)
-                pk_val = _extract_pk(record, self._pk or "id")
-                await child.factory.count(child.count).create_many(db=db, **{fk: pk_val})
+            await self._create_children(db, record)
             created.append(record)
         return created
+
+    async def _create_children(self, db: Any, record: Any) -> None:
+        for child in self._children:
+            fk = child.foreign_key or _infer_fk(self, child.relation)
+            pk_val = _extract_pk(record, self._pk or "id")
+            await child.factory.count(child.count).create_many(db=db, **{fk: pk_val})

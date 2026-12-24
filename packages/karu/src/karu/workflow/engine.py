@@ -7,7 +7,7 @@ import contextlib
 import inspect
 import math
 import uuid
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -72,11 +72,11 @@ class _NameScope:
     """The names used by one step attempt or parallel group, and who that is (``owner``)."""
 
     ctx: WorkflowContext
-    owner: tuple[str, ...]
+    owner: tuple[Hashable, ...]
     outer: _NameScope | None
     names: set[tuple[str, str]] = field(default_factory=set)
 
-    def is_within(self, owner: tuple[str, ...]) -> bool:
+    def is_within(self, owner: tuple[Hashable, ...]) -> bool:
         return self.owner == owner or (self.outer is not None and self.outer.is_within(owner))
 
 
@@ -99,7 +99,7 @@ class WorkflowContext:
         }
         self._counters: dict[str, int] = {}
         self._used: set[tuple[str, str]] = set()
-        self._freed: dict[tuple[str, str], tuple[str, ...]] = {}
+        self._freed: dict[tuple[str, str], tuple[Hashable, ...]] = {}
         self._write_lock = asyncio.Lock()
 
     @property
@@ -133,7 +133,7 @@ class WorkflowContext:
             scope.names.add((kind, key))
 
     @contextlib.contextmanager
-    def _freeing_names_on_failure(self, *owner: str) -> Generator[None]:
+    def _freeing_names_on_failure(self, *owner: Hashable) -> Generator[None]:
         """When the block raises, let another try by the same ``owner`` use its names again."""
         scope = _NameScope(self, owner, self._scope())
         token = _name_scope.set(scope)
@@ -346,7 +346,10 @@ class WorkflowContext:
             event = await self._record("step", branch_key, value)
             return event.decode_payload()
 
-        group = (key.removeprefix(group_key) for key, _ in resolved)
+        # The same branches tried again have the same code; another group does not.
+        group = (
+            (key.removeprefix(group_key), getattr(fn, "__code__", id(fn))) for key, fn in resolved
+        )
         with self._freeing_names_on_failure("parallel", *group):
             for branch_key, _ in resolved:
                 self._use_once("step", branch_key)

@@ -502,7 +502,8 @@ async def test_retried_attempt_replays_the_signals_it_already_read(kind: str) ->
     assert attempts == ([[1, 2], [1, 2]] if kind == "drain" else [1, 1])
 
 
-async def test_another_step_cannot_pick_up_a_failed_steps_inner_result() -> None:
+@pytest.mark.parametrize("nesting", ["step", "parallel"])
+async def test_failed_work_does_not_share_inner_results(nesting: str) -> None:
     class Fallback(Workflow):
         name = "retry.fallback"
 
@@ -514,9 +515,12 @@ async def test_another_step_cannot_pick_up_a_failed_steps_inner_result() -> None
             async def fallback() -> Any:
                 return await ctx.step("fetch", lambda: "fallback")
 
+            async def run(name: str, fn: Callable[[], Any]) -> Any:
+                return await (ctx.step(name, fn) if nesting == "step" else ctx.parallel(fn))
+
             with contextlib.suppress(ConnectionError):
-                await ctx.step("primary", primary)
-            return await ctx.step("fallback", fallback)
+                await run("primary", primary)
+            return await run("fallback", fallback)
 
     manager = WorkflowManager(workflows=(Fallback,))
     run_id = await manager.start(Fallback)

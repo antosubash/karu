@@ -6,12 +6,21 @@ from collections import defaultdict, deque
 from collections.abc import Hashable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any, get_args, get_origin
 
 from pydantic import RootModel
 
-from karu._internal.annotations import adapter_for, field_infos, input_keys, type_key, unwrap
+from karu._internal.annotations import (
+    adapter_for,
+    expand_alias,
+    field_infos,
+    input_keys,
+    type_key,
+    union_choices,
+    unwrap,
+)
 from karu._internal.hashable import hashable_key
+from karu.i18n._translate import tr
 from karu.validation._typed import (
     UNRESOLVED,
     FieldTarget,
@@ -19,11 +28,15 @@ from karu.validation._typed import (
     as_plain,
     locate,
     locate_one,
+    plain_fields,
     read_validated,
 )
 from karu.validation.rule import ValidationContext
 
-__all__ = ["ReceivedItems", "may_change_input"]
+__all__ = ["MAX_ITEMS", "ReceivedItems", "may_change_input", "too_many_items"]
+
+MAX_ITEMS = 1000
+"""How many items a rule checks, unless each list on its path declares a ``max_length``."""
 
 type Names = tuple[str, ...]
 
@@ -100,6 +113,46 @@ class _Match:
     """False when only the fields that the client sent are the same."""
 
 
+def _declared_max(tp: Any) -> int | None:
+    """Return the ``max_length`` that Pydantic enforces for a list."""
+    tp = expand_alias(tp)
+    if get_origin(tp) is Annotated:
+        inner, *markers = get_args(tp)
+        nested = (item for marker in markers for item in getattr(marker, "metadata", ()))
+        found = (getattr(marker, "max_length", None) for marker in (*markers, *nested))
+        return next((limit for limit in found if limit is not None), _declared_max(inner))
+    choices = union_choices(tp)
+    return _declared_max(choices[0]) if len(choices) == 1 else None
+
+
+def too_many_items(
+    ctx: ValidationContext, pattern: str, received: ReceivedItems | None
+) -> tuple[str, str] | None:
+    """Return a path and an error if ``pattern`` names more items than a rule may check.
+
+    Rules run in Python for each item, so a small request could keep the server busy.
+    """
+    segments = pattern.split(".")
+    for source in (ctx, received.context) if received else (ctx,):
+        is_declared = True
+        # A list is only looked into once it is known to have few enough items.
+        for depth in (index for index, segment in enumerate(segments) if segment == "*"):
+            names = ".".join(segments[:depth]) or ()
+            lists = list(locate(ctx.model, source.submitted, names, source.branches))
+            limits = [_declared_max(target.annotation) for target in lists]
+            is_declared = is_declared and None not in limits
+            allowed = max(MAX_ITEMS, sum(filter(None, limits))) if is_declared else MAX_ITEMS
+            if sum(len(t.value) for t in lists if _has_items(t.value)) > allowed:
+                outermost = segments[: segments.index("*")]
+                target = locate_one(ctx.model, ctx.submitted, outermost, ctx.branches)
+                path = target.path or "__root__"
+                label = replace(ctx, field_path=path, target=target).label
+                return path, tr(
+                    "The {field} must not have more than {max} items.", field=label, max=allowed
+                )
+    return None
+
+
 class ReceivedItems:
     """The items in a validated model, each with the item that the client sent for it.
 
@@ -110,8 +163,8 @@ class ReceivedItems:
 
     def __init__(self, sent: ValidationContext) -> None:
         self._sent = sent
-        dumped = Source(as_plain(sent.validated), by_name=True)
-        self._received = replace(sent, submitted=dumped, branches={})
+        dumped = Source(plain_fields(sent.validated), by_name=True)
+        self.context = replace(sent, submitted=dumped, branches={})
         self._matches: dict[str, dict[tuple[str, ...], _Match]] = {}
 
     def _locate(self, ctx: ValidationContext, pattern: str | Names) -> Iterator[FieldTarget]:
@@ -128,7 +181,7 @@ class ReceivedItems:
             if item is not UNRESOLVED:
                 same[_content(item)].append(target)
         matches: dict[tuple[str, ...], _Match] = {}
-        received = list(self._locate(self._received, pattern))
+        received = list(self._locate(self.context, pattern))
         for target in received:
             item = self._value(target)
             if queue := same.get(_content(item)):
@@ -164,7 +217,7 @@ class ReceivedItems:
         for depth in [index for index, segment in enumerate(segments) if segment == "*"]:
             path = ".".join(segments[:depth]) or ()
             given = {t.names for t in self._locate(self._sent, path) if _has_items(t.value)}
-            for target in self._locate(self._received, path):
+            for target in self._locate(self.context, path):
                 match = matches.get(target.names[: first + 1])
                 names = (*match.sent.names, *target.names[first + 1 :]) if match else target.names
                 value = self._value(target)
@@ -186,23 +239,23 @@ class ReceivedItems:
         for target in sent.values() if unread else ():  # there is only the input to check
             if _is_inside(target.names, unread):
                 yield self._sent, target
-        for target in self._locate(self._received, pattern):
+        for target in self._locate(self.context, pattern):
             if replaced and _is_inside(target.names, replaced):
                 continue
             match = self._matches[items].get(target.names[: first + 1])
             if match is None:
                 path = self._list_path(target.names[:first])
-                yield self._received, replace(target, path=path)
+                yield self.context, replace(target, path=path)
                 continue
             inside = target.names[first + 1 :]
             own = sent.get((*match.sent.names, *inside))
             path = own.path if own else ".".join((match.sent.path, *inside))
             if own is None or not match.is_same:  # sent in another form, or changed since
-                yield self._received, replace(target, path=path)
+                yield self.context, replace(target, path=path)
             elif own.value is UNRESOLVED or (
                 _content(self._final(own)) == _content(self._value(target))
             ):
                 yield self._sent, own
             else:  # a list inside the item was sorted or filtered
                 path = self._list_path((*match.sent.names, *inside)[:last])
-                yield self._received, replace(target, path=path)
+                yield self.context, replace(target, path=path)

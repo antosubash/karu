@@ -660,6 +660,10 @@ msgid "The {field} must not be greater than {max}."
 msgstr "{field} no debe ser mayor que {max}."
 
 #, python-brace-format
+msgid "The {field} must not have more than {max} items."
+msgstr "{field} no debe tener más de {max} elementos."
+
+#, python-brace-format
 msgid "The {field} must not exceed {n} byte."
 msgid_plural "The {field} must not exceed {n} bytes."
 msgstr[0] "{field} no debe superar {n} byte."

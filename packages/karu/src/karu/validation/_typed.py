@@ -35,6 +35,7 @@ __all__ = [
     "locate",
     "locate_one",
     "parse_as",
+    "plain_fields",
     "read_validated",
     "strip_union_labels",
 ]
@@ -54,6 +55,49 @@ class Source:
     """Whether ``as_plain`` made it, so that the keys are field names and never aliases."""
 
 
+def _field_values(value: Any, *, only_set: bool = False) -> dict[str, Any]:
+    """Return the fields and extra values of a model, dataclass or NamedTuple."""
+    names = field_infos(type(value))
+    found = dict(getattr(value, "__pydantic_extra__", None) or {})
+    if only_set and isinstance(value, BaseModel):
+        names = [name for name in names if name in value.model_fields_set]
+    found |= {name: getattr(value, name, MISSING) for name in names}
+    return {name: item for name, item in found.items() if item is not MISSING}
+
+
+class PlainFields(Mapping[Any, Any]):
+    """What ``as_plain`` returns for a model, with each field converted when it is first read.
+
+    A long list that no rule looks at then costs nothing.
+    """
+
+    def __init__(self, value: Any) -> None:
+        self._values = value if isinstance(value, Mapping) else _field_values(value)
+        self._plain: dict[Any, Any] = {}
+
+    def __getitem__(self, key: Any) -> Any:
+        if key not in self._plain:
+            self._plain[key] = as_plain(self._values[key])
+        return self._plain[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._values
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+def plain_fields(value: Any) -> Any:
+    """Return ``PlainFields`` for a value that has fields or keys, else ``as_plain(value)``."""
+    while isinstance(value, RootModel):
+        value = value.root
+    has_fields = isinstance(value, Mapping) or field_infos(type(value))
+    return PlainFields(value) if has_fields else as_plain(value)
+
+
 def as_plain(value: Any, *, only_set: bool = False) -> Any:
     """Return a validated value as input has it: no models, enum members or secret wrappers.
 
@@ -64,13 +108,9 @@ def as_plain(value: Any, *, only_set: bool = False) -> Any:
         return as_plain(value.root, only_set=only_set)
     if isinstance(value, Mapping):
         return {key: as_plain(item, only_set=only_set) for key, item in value.items()}
-    if names := field_infos(type(value)):
-        found = dict(getattr(value, "__pydantic_extra__", None) or {})
-        if only_set and isinstance(value, BaseModel):
-            names = [name for name in names if name in value.model_fields_set]
-        found |= {name: getattr(value, name, MISSING) for name in names}
-        kept = {name: item for name, item in found.items() if item is not MISSING}
-        return {name: as_plain(item, only_set=only_set) for name, item in kept.items()}
+    if field_infos(type(value)):
+        fields = _field_values(value, only_set=only_set)
+        return {name: as_plain(item, only_set=only_set) for name, item in fields.items()}
     if _is_list(value) or isinstance(value, (set, frozenset)):
         return [as_plain(item, only_set=only_set) for item in value]
     if isinstance(value, Enum):

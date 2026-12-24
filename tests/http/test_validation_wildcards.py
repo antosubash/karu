@@ -17,6 +17,7 @@ from pydantic import (
     BaseModel,
     Field,
     Json,
+    RootModel,
     SecretStr,
     field_serializer,
     field_validator,
@@ -458,3 +459,67 @@ async def test_a_long_list_without_validators_is_not_matched_item_by_item(
     monkeypatch.setattr("karu.validation.validator.ReceivedItems", None)
     data = {"prices": [{"amount": 1}, {"amount": 2}]}
     assert await _paths(_Plain, data, field("prices.*.amount", NotIn([2]))) == ["prices.1.amount"]
+
+
+def _checks(rule_path: str) -> tuple[list[Any], Any]:
+    seen: list[Any] = []
+    return seen, field(rule_path, seen.append)
+
+
+async def test_rules_refuse_a_list_that_is_too_long_to_check() -> None:
+    class _Tags(BaseModel):
+        tags: list[str] = Field(default=[], alias="labels")
+        others: list[str] = []
+
+    seen, rule = _checks("tags.*")
+    await validate(_Tags, {"labels": ["a"] * 1000, "others": ["b"] * 1001}, rule)
+    assert len(seen) == 1000
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Tags, {"labels": ["a"] * 1001}, rule, field("tags.*", In(["b"])))
+    assert caught.value.errors == {"labels": ["The labels must not have more than 1000 items."]}
+    assert len(seen) == 1000
+    # Live validation of one item says so too.
+    with pytest.raises(ValidationError):
+        await validate(
+            _Tags, {"labels": ["a"] * 1001}, rule, precognitive=True, validate_only=["labels.0"]
+        )
+
+
+async def test_a_declared_maximum_replaces_the_limit() -> None:
+    class _Row(BaseModel):
+        cells: Annotated[list[int], Field(max_length=2)] | None
+
+    class _Sheet(BaseModel):
+        rows: list[_Row] = Field(max_length=1500)
+        free: list[list[int]] = Field(default=[], max_length=1500)
+
+    seen, rule = _checks("rows.*.cells.*")
+    await validate(_Sheet, {"rows": [{"cells": [1, 2]}] * 1500}, rule)
+    assert len(seen) == 3000
+    too_many = {"rows": [], "free": [[1] * 501] * 2}  # the inner lists have no maximum
+    assert await _paths(_Sheet, too_many, field("free.*.*", In([1]))) == ["free"]
+    # Pydantic's own error is enough.
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Sheet, {"rows": [{"cells": []}] * 1501}, rule)
+    assert len(caught.value.errors["rows"]) == 1
+
+
+async def test_a_list_that_a_validator_made_is_limited_too() -> None:
+    class _Codes(BaseModel):
+        codes: list[str] = Field(validation_alias="c")
+
+        @field_validator("codes", mode="before")
+        @classmethod
+        def _split(cls, value: Any) -> Any:
+            return value.split(",") if isinstance(value, str) else value
+
+    rule = field("codes.*", In([""]))
+    assert await _paths(_Codes, {"c": "," * 999}, rule) == []
+    assert await _paths(_Codes, {"c": "," * 1000}, rule) == ["c"]
+
+
+async def test_a_root_list_is_limited() -> None:
+    class _Numbers(RootModel[list[int]]):
+        pass
+
+    assert await _paths(_Numbers, [1] * 1001, field("*", In([1]))) == ["__root__"]

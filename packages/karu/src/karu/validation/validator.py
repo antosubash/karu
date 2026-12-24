@@ -25,8 +25,16 @@ from karu.validation._format import (
     path_has_failed,
     run_phase_0,
 )
-from karu.validation._items import ReceivedItems, may_change_input
-from karu.validation._typed import UNRESOLVED, FieldTarget, Source, as_plain, locate, locate_one
+from karu.validation._items import ReceivedItems, may_change_input, too_many_items
+from karu.validation._typed import (
+    UNRESOLVED,
+    FieldTarget,
+    Source,
+    as_plain,
+    locate,
+    locate_one,
+    plain_fields,
+)
 from karu.validation.errors import ValidationError, has_secret_values, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
@@ -126,7 +134,16 @@ async def _run_phase_2(
     has_wildcard = any("*" in entry.name.split(".") for entry in rules)
     if has_wildcard and base.validated is not UNRESOLVED and may_change_input(base.model):
         received = ReceivedItems(base)
-    groups = (group for entry in rules for group in _rule_targets(entry, base, received))
+    checked: list[FieldRule] = []
+    for entry in rules:
+        if excess := too_many_items(base, entry.name, received):
+            path, message = excess
+            unchecked.add(path)
+            if not path_has_failed(path, frozenset(errors)):
+                errors[path] = [message]
+        else:
+            checked.append(entry)
+    groups = (group for entry in checked for group in _rule_targets(entry, base, received))
     for group_rules, targets in groups:
         values: list[Any] = []
         contexts: list[ValidationContext] = []
@@ -226,10 +243,10 @@ def _rule_data(cls: Any, submitted: Any, validated: Any) -> dict[str, Any]:
     """Return the submitted input, with the model's values for the fields left out of it."""
     if not isinstance(submitted, Mapping):
         submitted = {}
-    defaults = as_plain(validated)
-    if not isinstance(defaults, dict):
+    defaults = plain_fields(validated)
+    if not isinstance(defaults, Mapping):
         defaults = {}
-    data = {**defaults, **submitted}
+    data = {**{name: defaults[name] for name in defaults if name not in submitted}, **submitted}
     for name in field_infos(cls).keys() & submitted.keys():
         used = locate_one(cls, submitted, (name,)).value
         if used is UNRESOLVED:  # the model reads the field from an alias only

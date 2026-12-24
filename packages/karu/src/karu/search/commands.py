@@ -11,7 +11,7 @@ import click
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.search._models import is_model, model_batches
-from karu.search.types import Searchable, SearchError, without_private_fields
+from karu.search.types import Searchable, SearchError, extract_document, without_private_fields
 
 __all__ = [
     "SearchFlushCommand",
@@ -72,7 +72,7 @@ async def _records(
     elif is_model(model_cls):
         async for batch in model_batches(app, model_cls, batch_size):
             for record in batch:
-                yield record
+                yield extract_document(record, model_cls=model_cls)
     else:
         table = getattr(model_cls, "__table__", None) or index_name
         for row in await app.db.table(table).get():

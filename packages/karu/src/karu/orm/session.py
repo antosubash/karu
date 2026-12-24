@@ -68,12 +68,6 @@ class ModelSession(Session):
             self.removing_rows = False
 
 
-def database_of(instance: object) -> Any:
-    """Return the ``DB`` whose session an object is in, or ``None``."""
-    session: Any = object_session(instance)
-    return None if session is None else session.scope.db
-
-
 async def force_delete(session: AsyncSession, instance: object) -> None:
     """Delete a row for good, also of a ``SoftDeletes`` model. This sends all changes so far.
 

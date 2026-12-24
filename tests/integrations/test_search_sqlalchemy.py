@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, load_only, mapped_column, relationship
 
 from karu import App, Options, SecretStr, orm
 from karu.config.env import read_testing_env
@@ -42,6 +43,7 @@ class Note(orm.Uuid7Key, orm.SoftDeletes, Base):
     pin: Mapped[str] = mapped_column("pin_code", info=orm.HIDDEN, default="1234")
     key: Mapped[str | None] = mapped_column(orm.EncryptedText, default=None)
     writer_id: Mapped[int] = mapped_column(sa.ForeignKey("found_writers.id"), default=1)
+    body: Mapped[str] = mapped_column(deferred=True, default="text")
     writer: Mapped[Writer] = relationship(init=False, lazy="selectin")
 
     @classmethod
@@ -55,6 +57,7 @@ class Note(orm.Uuid7Key, orm.SoftDeletes, Base):
         return {
             "title": self.title,
             "writer": self.writer.name,
+            "body": self.body,
             "pin": self.pin,
             "pin_code": self.pin,
             "key": self.key,
@@ -64,15 +67,32 @@ class Note(orm.Uuid7Key, orm.SoftDeletes, Base):
 class Memo(Note):
     __mapper_args__ = {"polymorphic_identity": "memo"}  # noqa: RUF012
 
+    @classmethod
+    def searchable_as(cls) -> str:
+        return "memos"
+
     def to_searchable_array(self) -> dict[str, Any]:
         return {"title": "from the subclass"}
+
+
+class Line(Base):
+    __tablename__ = "found_lines"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(["book", "day"], ["found_pages.book", "found_pages.day"]),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    book: Mapped[UUID]
+    day: Mapped[date]
 
 
 class Page(Base):
     __tablename__ = "found_pages"
 
     book: Mapped[UUID] = mapped_column(primary_key=True)
-    number: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True, info=orm.HIDDEN)
+    number: Mapped[int]
+    lines: Mapped[list[Line]] = relationship(init=False, lazy="joined")
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -96,13 +116,15 @@ async def _create_tables(schema: Schema) -> None:
             t.string("pin_code"),
             t.text("key").nullable(),
             t.big_integer("writer_id"),
+            t.string("body"),
             t.timestamp_tz("deleted_at").nullable(),
         ),
     )
     await schema.create(
         "found_pages",
-        lambda t: (t.uuid("book"), t.integer("number"), t.primary(["book", "number"])),
+        lambda t: (t.uuid("book"), t.date("day"), t.integer("number"), t.primary(["book", "day"])),
     )
+    await schema.create("found_lines", lambda t: (t.id(), t.uuid("book"), t.date("day")))
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -123,7 +145,7 @@ async def app(db_url: str, queue: str) -> AsyncIterator[App]:
     app = App(
         Options(
             env=read_testing_env(env),
-            searchable_models=(Note, Page),
+            searchable_models=(Note, Memo, Page),
             migrations=(Migration("0001_create_notes", up=_create_tables),),
             search_engine=MemorySearchEngine(),
             queue_connections={"memory": MemoryDriver()},
@@ -155,7 +177,7 @@ async def test_saving_a_model_updates_its_index_after_the_commit(app: App) -> No
         note.title = "Two"
     key = f"note-{note.id}"
     # Hidden and encrypted columns are left out, also under the column's own name.
-    assert await _found(app) == {key: {"title": "Two", "writer": "Ann"}}
+    assert await _found(app) == {key: {"title": "Two", "writer": "Ann", "body": "text"}}
 
     with pytest.raises(LookupError):
         async with app.db.session() as s:
@@ -190,11 +212,30 @@ async def test_deleted_models_leave_the_index_until_they_are_restored(app: App) 
 async def test_subclasses_and_composite_keys(app: App) -> None:
     book = UUID(int=5)
     async with app.db.session() as s:
-        s.add(Memo(title="Memo"))
-        s.add_all([Page(book=book, number=n) for n in range(3)])
+        s.add(memo := Memo(title="Memo"))
+        s.add_all([Page(book=book, day=date(2026, 1, 1 + n), number=n) for n in range(3)])
+        s.add_all([Line(book=book, day=date(2026, 1, 1)) for _ in range(2)])
     assert [doc["title"] for doc in (await _found(app)).values()] == ["Memo"]
+    async with app.db.session() as s:
+        s.add(memo)
+        memo.title = "Changed"
+    assert [doc["title"] for doc in (await _found(app)).values()] == ["Changed"]
+    assert [doc["title"] for doc in (await _found(app, Memo)).values()] == ["from the subclass"]
+    async with app.db.session() as s:
+        s.add(memo)
+        await s.delete(memo)
+    assert await _found(app) == await _found(app, Memo) == {}
     pages = {f"{book}-{n}": {"number": n} for n in range(3)}
     assert await _found(app, Page) == pages
+
+
+async def test_a_column_that_is_not_loaded_does_not_undo_the_change(app: App) -> None:
+    async with app.db.session() as s:
+        s.add(Note(title="One"))
+    async with app.db.session() as s:
+        note = (await s.scalars(sa.select(Note).options(load_only(Note.title)))).one()
+        note.title = "Two"
+    assert [doc["title"] for doc in (await _found(app)).values()] == ["Two"]
 
 
 async def test_import_reads_models_in_batches(app: App) -> None:
@@ -202,7 +243,9 @@ async def test_import_reads_models_in_batches(app: App) -> None:
         with orm.muted():
             notes = [Note(title=f"N{n}") for n in range(5)]
             s.add_all([*notes, Memo(title="Memo")])
-            s.add_all([Page(book=UUID(int=n % 2), number=n) for n in range(5)])
+            s.add_all(
+                [Page(book=UUID(int=n % 2), day=date(2026, 1, 1 + n), number=n) for n in range(5)]
+            )
             await s.flush()
             await s.delete(notes[0])
             await s.flush()
@@ -212,7 +255,7 @@ async def test_import_reads_models_in_batches(app: App) -> None:
     titles = {doc["title"] for doc in (await _found(app)).values()}
     assert titles == {"N1", "N2", "N3", "N4", "Memo"}
     assert len(await _found(app, Page)) == 5
-    assert all(doc.keys() == {"title", "writer"} for doc in (await _found(app)).values())
+    assert all(doc.keys() == {"title", "writer", "body"} for doc in (await _found(app)).values())
 
 
 async def test_models_of_another_database_are_indexed_at_once(app: App, tmp_path: Path) -> None:
@@ -220,11 +263,12 @@ async def test_models_of_another_database_are_indexed_at_once(app: App, tmp_path
     try:
         await _create_tables(Schema(other))
         async with other.session() as s:
-            s.add(page := Page(book=UUID(int=1), number=1))
-        assert len((await app.search.search(Page)).hits) == 1
+            s.add_all([Writer(id=1, name="Bo"), note := Note(title="Elsewhere")])
+        [hit] = (await app.search.search(Note)).hits
+        assert hit.document["writer"] == "Bo"
         async with other.session() as s:
-            s.add(page)
-            await s.delete(page)
-        assert len((await app.search.search(Page)).hits) == 0
+            s.add(note)
+            await s.delete(note)
+        assert (await app.search.search(Note)).hits == ()
     finally:
         await other.close()

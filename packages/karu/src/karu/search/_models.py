@@ -9,14 +9,13 @@ from uuid import UUID
 from karu._internal.models import is_mapped
 
 __all__ = [
+    "database_of",
     "find_record",
-    "is_in_default_db",
     "is_model",
-    "is_trashed",
     "model_batches",
     "private_names",
     "record_key",
-    "registered_class",
+    "registered_classes",
 ]
 
 
@@ -43,25 +42,17 @@ def private_names(model_cls: type[Any]) -> frozenset[str]:
     return fields | {spec.field_to_column[name] for name in fields}
 
 
-def registered_class(app: Any, record: Any) -> type[Any] | None:
-    """Return the searchable model that ``record`` is an instance of, if one is registered.
+def registered_classes(app: Any, record: Any) -> list[type[Any]]:
+    """Return the searchable models whose rows include ``record``'s.
 
-    A ``karu.model`` subclass with a table of its own is another model, and counts only when it is
-    registered.
+    SQLAlchemy reads the rows of a subclass with those of its parents, so each registered one has
+    the record in its index. A ``karu.model`` class is another model if its table is another one.
     """
     own = type(record)
-    for cls in own.__mro__:
-        if cls not in app._searchable_models or not is_model(cls):
-            continue
-        # SQLAlchemy reads the rows of a subclass with the parent's, unless they have no table
-        # in common.
-        if is_mapped(own):
-            same = not own.__mapper__.concrete or cls is own
-        else:
-            same = _spec(cls).table == _spec(own).table
-        if same:
-            return cls
-    return None
+    found = [cls for cls in own.__mro__ if cls in app._searchable_models and is_model(cls)]
+    if is_mapped(own):
+        return [cls for cls in found if cls is own or not own.__mapper__.concrete]
+    return [cls for cls in found if _spec(cls).table == _spec(own).table][:1]
 
 
 def _records(app: Any, model_cls: type[Any]) -> Any:
@@ -73,58 +64,43 @@ def _records(app: Any, model_cls: type[Any]) -> Any:
 def record_key(record: Any) -> Any:
     """Return a record's primary key as JSON that keeps apart a ``UUID`` and its text."""
     if is_mapped(type(record)):
-        parts = [
-            _as_json(part) for part in type(record).__mapper__.primary_key_from_instance(record)
-        ]
-        return parts[0] if len(parts) == 1 else parts
-    return _as_json(getattr(record, _spec(type(record)).pk_field))
+        from karu.orm._records import key_of
 
-
-def _as_json(key: Any) -> Any:
+        return key_of(record)
+    key = getattr(record, _spec(type(record)).pk_field)
     return {"uuid": str(key)} if isinstance(key, UUID) else key
 
 
-def _from_json(key: Any) -> Any:
-    if isinstance(key, list):
-        return tuple(_from_json(part) for part in key)
-    return UUID(key["uuid"]) if isinstance(key, dict) else key
-
-
-def is_in_default_db(app: Any, record: Any) -> bool:
-    """Return whether ``find_record()`` looks in the database that ``record`` came from."""
+def database_of(app: Any, record: Any) -> Any:
+    """Return the database that ``record`` came from, or ``None`` if only its identity is known."""
     if is_mapped(type(record)):
-        from karu.orm.session import database_of
+        from karu.orm import _records as rows
 
-        db = database_of(record)
-        return db is None or db.identity == app.db.identity
-    return getattr(record, "_karu_db_id", None) in (None, app.db.identity)
-
-
-def is_trashed(record: Any) -> bool:
-    """Return whether a SQLAlchemy model is soft-deleted, so an update must not index it again."""
-    if not is_mapped(type(record)):
-        return False
-    from karu.orm import SoftDeletes
-
-    return isinstance(record, SoftDeletes) and record.deleted_at is not None
+        return rows.database_of(record) or app.db
+    known = getattr(record, "_karu_db_id", None) in (None, app.db.identity)
+    return app.db if known else None
 
 
-async def find_record(app: Any, model_cls: type[Any], key: Any) -> Any:
+async def find_record(app: Any, db: Any, model_cls: type[Any], key: Any) -> Any:
     """Return the current record for a ``record_key()``, or ``None``."""
     from karu.db import writer
 
-    key = _from_json(key)
-    with writer(app.db):  # a replica may not have the write yet
+    with writer(db):  # a replica may not have the write yet
         if is_mapped(model_cls):
-            async with app.db.session(read_only=True) as session:
-                return await session.get(model_cls, key)
+            from karu.orm._records import find_by_key
+
+            return await find_by_key(db, model_cls, key)
+        if isinstance(key, dict):
+            key = UUID(key["uuid"])
         return await _records(app, model_cls).find(key)
 
 
 async def model_batches(app: Any, model_cls: type[Any], size: int) -> AsyncIterator[list[Any]]:
     """Read all records that aren't soft-deleted, ``size`` at a time in key order."""
     if is_mapped(model_cls):
-        async for found in _mapped_batches(app, model_cls, size):
+        from karu.orm._records import read_in_batches
+
+        async for found in read_in_batches(app.db, model_cls, size):
             yield found
         return
     key_field, key_column = _spec(model_cls).pk_field, _spec(model_cls).pk_column
@@ -135,23 +111,3 @@ async def model_batches(app: Any, model_cls: type[Any], size: int) -> AsyncItera
         if len(batch) < size:
             return
         batch = await page.where(key_column, ">", getattr(batch[-1], key_field)).get()
-
-
-async def _mapped_batches(app: Any, model_cls: type[Any], size: int) -> AsyncIterator[list[Any]]:
-    import sqlalchemy as sa
-
-    from karu import orm
-
-    mapper: Any = model_cls.__mapper__
-    key = getattr(model_cls, mapper.get_property_by_column(mapper.primary_key[0]).key)
-    cursor: str | None = None
-    while True:
-        async with app.db.session(read_only=True) as session:
-            page = await orm.cursor_paginate(
-                session, sa.select(model_cls), order_by=key, cursor=cursor, per_page=size
-            )
-        if page.items:
-            yield list(page.items)
-        if page.next_cursor is None:
-            return
-        cursor = page.next_cursor

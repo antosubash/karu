@@ -177,9 +177,7 @@ class SearchManager:
             return 0
         grouped: dict[str, list[dict[str, Any]]] = {}
         for item, target in _with_index(items, index, single=(Searchable, Mapping)):
-            registered = self._models.get(target)
-            model_cls = registered if registered and isinstance(item, registered) else None
-            grouped.setdefault(target, []).append(extract_document(item, model_cls=model_cls))
+            grouped.setdefault(target, []).append(extract_document(item))
         for target, docs in grouped.items():
             await self._engine.upsert(target, docs)
         return sum(map(len, grouped.values()))

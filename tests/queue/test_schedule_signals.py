@@ -53,8 +53,7 @@ async def test_schedule_work_handles_sigterm() -> None:
         schedule = _Sched()
 
     class _Ctx:
-        args: ClassVar[list[str]] = ["--interval=30"]
-        options: ClassVar[dict[str, str]] = {}
+        params: ClassVar[dict[str, object]] = {"interval": 30.0, "quiet": False}
         app = _App()
 
         def info(self, *_a: object) -> None: ...

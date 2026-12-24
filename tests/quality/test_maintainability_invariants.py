@@ -171,13 +171,13 @@ def test_no_duplicate_top_level_helper_functions() -> None:
     assert not duplicates, "Duplicate top-level functions found:\n" + "\n".join(sorted(duplicates))
 
 
-def test_all_registered_cli_commands_define_metadata_and_usage() -> None:
+def test_all_registered_cli_commands_define_metadata() -> None:
     seen: dict[str, object] = {}
     for cmd in (*standalone_commands(), *default_commands()):
         seen[cmd.name] = cmd
     missing: list[str] = []
     for name, cmd in sorted(seen.items()):
-        for field_name in ("name", "description", "usage"):
+        for field_name in ("name", "description"):
             value = getattr(cmd, field_name, None)
             if not isinstance(value, str) or not value.strip():
                 missing.append(f"{type(cmd).__name__} ({name!r}) missing non-empty {field_name!r}")
@@ -190,7 +190,7 @@ _HTTP_CLIENT_EXEMPT = frozenset({"testing/client.py", "httpclient/client.py"})
 def _imports_httpx_async_client(tree: ast.AST) -> set[str]:
     names: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "httpx":
+        if isinstance(node, ast.ImportFrom) and node.module == "httpx2":
             for alias in node.names:
                 if alias.name == "AsyncClient":
                     names.add(alias.asname or alias.name)
@@ -200,7 +200,7 @@ def _imports_httpx_async_client(tree: ast.AST) -> set[str]:
 def _is_async_client_call(node: ast.Call, direct_names: set[str]) -> bool:
     func = node.func
     if isinstance(func, ast.Attribute) and func.attr == "AsyncClient":
-        return isinstance(func.value, ast.Name) and func.value.id == "httpx"
+        return isinstance(func.value, ast.Name) and func.value.id == "httpx2"
     return isinstance(func, ast.Name) and func.id in direct_names
 
 
@@ -256,6 +256,6 @@ def test_outbound_async_clients_check_active_http_fake() -> None:
             if has_call and not _calls_http_fake_helper(node, helper_names):
                 violations.append(f"{rel}:{node.lineno}: {name}")
     assert not violations, (
-        "Functions constructing httpx.AsyncClient without calling active_http_fake/"
+        "Functions constructing httpx2.AsyncClient without calling active_http_fake/"
         "resolve_http_transport:\n" + "\n".join(violations)
     )

@@ -158,6 +158,7 @@ def register_and_validate_routes(
             return request.app.vendor_assets.serve_response(
                 request.path_value("ns"),
                 request.path_value("path"),
+                version=request.query_params.get("v", ""),
             )
 
         router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path:path}", _serve_vendor_asset))
@@ -216,8 +217,15 @@ def _check_unique_names(items: Sequence[Any], label: str, errors: list[Exception
 def validate_commands_and_services(
     options: Options, registrar: Registrar, errors: list[Exception]
 ) -> tuple[tuple[Any, ...], dict[type[Any], Any]]:
+    from karu.console._click import check_params
+
     all_commands = (*registrar.command_items, *options.commands)
     _check_unique_names(all_commands, "CLI command", errors)
+    for command in all_commands:
+        try:
+            check_params(command)
+        except ValueError as exc:
+            errors.append(exc)
     services_map: dict[type[Any], Any] = {}
     for svc in (*registrar.service_items, *options.services):
         svc_type = type(svc)

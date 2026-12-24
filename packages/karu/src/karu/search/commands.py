@@ -6,8 +6,10 @@ import inspect
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from typing import Any
 
+import click
+
 from karu._internal.scope import get_attr_without_masking
-from karu.console._args import flag_value, positional_args
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.search._models import is_model, model_batches
 from karu.search.types import Searchable, SearchError, without_private_fields
@@ -101,27 +103,25 @@ class SearchImportCommand:
 
     name = "search:import"
     description = "Import registered searchable models into the configured search engine."
-    usage = "search:import [index] [--chunk=<size>]"
+    params = (
+        click.Argument(["index"], required=False),
+        ValueOption(
+            ["--chunk"],
+            type=click.IntRange(min=1),
+            default=500,
+            show_default=True,
+            help="Records sent to the engine at once.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         search_mgr = _get_manager(c)
         if search_mgr is None:
             return 1
-        chunk_raw = flag_value(c.args, "--chunk")
-        chunk_size = 500
-        if chunk_raw is not None:
-            try:
-                chunk_size = int(chunk_raw)
-                if chunk_size < 1:
-                    raise ValueError
-            except ValueError:
-                c.error(f"Invalid --chunk size: {chunk_raw!r}.")
-                return 1
-
+        chunk_size: int = c.params["chunk"]
         registered = search_mgr.registered_indexes()
-        pos = positional_args(c.args)
-        if pos:
-            target = pos[0]
+        target: str | None = c.params["index"]
+        if target is not None:
             if target not in registered:
                 c.error(f"No searchable model registered for index {target!r}.")
                 return 1
@@ -165,15 +165,14 @@ class SearchFlushCommand:
 
     name = "search:flush"
     description = "Flush all documents from one or all registered search indexes."
-    usage = "search:flush [index]"
+    params = (click.Argument(["index"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
         search_mgr = _get_manager(c)
         if search_mgr is None:
             return 1
-        pos = positional_args(c.args)
-        if pos:
-            target = pos[0]
+        target: str | None = c.params["index"]
+        if target is not None:
             await search_mgr.flush(target)
             c.info(f"Flushed search index {target!r}.")
             return 0
@@ -192,7 +191,6 @@ class SearchStatusCommand:
 
     name = "search:status"
     description = "Display active search engine status and registered searchable models."
-    usage = "search:status"
 
     async def handle(self, c: ConsoleContext) -> int:
         search_mgr = _get_manager(c)

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import assert_type
 
-from karu._internal.json import UNSET, Sometimes
+from pydantic import MISSING
+
 from karu._internal.protocols import Clock, NoOpTracer, RouteKeyable, TelemetryTracer
 from karu._internal.scope import FrozenClock
 from karu.queue import job
@@ -22,8 +23,8 @@ class _SampleModel:
         return "sample"
 
 
-def _unwrap_sometimes[T](value: Sometimes[T], default: T) -> T:
-    return value.value_or(default)
+def _value_or[T](value: T | MISSING, default: T) -> T:
+    return default if value is MISSING else value
 
 
 def _accept_clock(clock: Clock) -> int:
@@ -39,10 +40,8 @@ def _accept_tracer(tracer: TelemetryTracer) -> TelemetryTracer:
 
 
 def test_generic_and_protocol_contracts() -> None:
-    s_unset: Sometimes[str] = Sometimes(UNSET)
-    s_set: Sometimes[str] = Sometimes("hello")
-    assert _unwrap_sometimes(s_unset, "fallback") == "fallback"
-    assert _unwrap_sometimes(s_set, "fallback") == "hello"
+    assert _value_or(MISSING, "fallback") == "fallback"
+    assert _value_or("hello", "fallback") == "hello"
 
     clock = FrozenClock()
     assert _accept_clock(clock) >= 2026

@@ -21,6 +21,7 @@ from karu._internal.scope import enter_unit
 from karu.cache import CacheManager, MemoryStore
 from karu.cache.commands import CacheClearCommand, CachePruneCommand
 from karu.config.env import Env, read_testing_env
+from karu.console import help_text, parse_params
 from karu.console.builtin import RouteListCommand
 from karu.console.command import ConsoleContext
 from karu.console.runner import Console
@@ -56,12 +57,12 @@ from karu.web.response import json_response
 
 
 def _console_ctx(
-    app: Any, args: tuple[str, ...] = (), *, width: int = 120
+    app: Any, args: tuple[str, ...] = (), *, width: int = 120, command: Any
 ) -> tuple[ConsoleContext, io.StringIO]:
     buf = io.StringIO()
     ctx = ConsoleContext(
         app=app,
-        args=args,
+        params=parse_params(command, args),
         console=RichConsole(file=buf, width=width, force_terminal=False, no_color=True),
     )
     return ctx, buf
@@ -73,7 +74,9 @@ def _console_ctx(
 
 
 async def test_make_job_template_clean_and_no_queue_field(tmp_path: Path) -> None:
-    ctx, _ = _console_ctx(None, ("SampleTranscodeJob", "--dir", str(tmp_path)))
+    ctx, _ = _console_ctx(
+        None, ("SampleTranscodeJob", "--dir", str(tmp_path)), command=MakeJobCommand()
+    )
     assert await MakeJobCommand().handle(ctx) == 0
 
     generated = tmp_path / "sample_transcode_job.py"
@@ -111,13 +114,13 @@ async def test_make_job_template_clean_and_no_queue_field(tmp_path: Path) -> Non
 
 async def test_make_job_checks_the_name_and_overwrites_only_with_force(tmp_path: Path) -> None:
     for bad in ("class", "Import", "Foo\n", "A" * 65, "../Evil"):
-        ctx, _ = _console_ctx(None, (bad, "--dir", str(tmp_path)))
+        ctx, _ = _console_ctx(None, (bad, "--dir", str(tmp_path)), command=MakeJobCommand())
         assert await MakeJobCommand().handle(ctx) == 1
     assert not list(tmp_path.iterdir())
 
     path = tmp_path / "digest.py"
     path.write_text("mine", encoding="utf-8")
-    ctx, _ = _console_ctx(None, ("Digest", "--dir", str(tmp_path)))
+    ctx, _ = _console_ctx(None, ("Digest", "--dir", str(tmp_path)), command=MakeJobCommand())
     assert await MakeJobCommand().handle(ctx) == 1
     assert path.read_text(encoding="utf-8") == "mine"
     ctx.force = True
@@ -151,7 +154,7 @@ async def test_builtin_commands_expose_usage_in_help() -> None:
         ScheduleListCommand(),
     )
     for cmd in commands:
-        assert isinstance(cmd.usage, str) and cmd.usage.startswith(cmd.name)
+        assert help_text(cmd).startswith(f"Usage: {cmd.name} ")
 
     buf = io.StringIO()
     cli = Console(
@@ -169,10 +172,10 @@ async def test_builtin_commands_expose_usage_in_help() -> None:
             "--stop-when-empty",
         ),
         "queue:failed": ("--connection", "--json"),
-        "queue:retry": ("<uuid|all>", "--connection"),
+        "queue:retry": ("UUID|all", "--connection"),
         "queue:clear": ("--queue", "--force"),
-        "make:job": ("<Name>", "--dir"),
-        "cache:prune": ("[store]",),
+        "make:job": ("NAME", "--dir"),
+        "cache:prune": ("[STORE]",),
         "migrate:status": ("--json",),
         "migrate:fresh": ("--force",),
         "schedule:work": ("--interval",),
@@ -229,7 +232,7 @@ async def test_queue_work_released_count_and_logging() -> None:
     # 1 succeeded, 1 released (no failures -> INFO with released count)
     await mgr.dispatch(FlakyJob("ok"))
     await mgr.dispatch(FlakyJob("release"))
-    ctx1, buf1 = _console_ctx(app, ("--max-jobs=2",))
+    ctx1, buf1 = _console_ctx(app, ("--max-jobs=2",), command=QueueWorkCommand())
     assert await QueueWorkCommand().handle(ctx1) == 0
     assert "INFO" in buf1.getvalue()
     assert "Processed 1 job(s), 1 released." in buf1.getvalue()
@@ -239,7 +242,7 @@ async def test_queue_work_released_count_and_logging() -> None:
     await drv.clear("default")
     logged.clear()
     await mgr.dispatch(FlakyJob("fail"))
-    ctx2, buf2 = _console_ctx(app, ("--once",))
+    ctx2, buf2 = _console_ctx(app, ("--once",), command=QueueWorkCommand())
     assert await QueueWorkCommand().handle(ctx2) == 0
     assert "INFO Processed 0 job(s), 1 released." in buf2.getvalue()
     assert any(
@@ -251,7 +254,7 @@ async def test_queue_work_released_count_and_logging() -> None:
     logged.clear()
     await mgr.dispatch(FlakyJob("ok"))
     await mgr.dispatch(FlakyJob("release"))
-    ctx3, buf3 = _console_ctx(app, ("--max-jobs=3",))
+    ctx3, buf3 = _console_ctx(app, ("--max-jobs=3",), command=QueueWorkCommand())
     assert await QueueWorkCommand().handle(ctx3) == 0
     out3 = buf3.getvalue()
     assert "WARN" in out3
@@ -280,11 +283,11 @@ async def test_migrate_status_no_wrap_and_json(tmp_path: Path) -> None:
     opts = Options(env=env, migrations=(Migration(name=long_name, up=_up),))
 
     async with TestClient(opts) as client:
-        ctx_tbl, buf_tbl = _console_ctx(client.app, width=80)
+        ctx_tbl, buf_tbl = _console_ctx(client.app, width=80, command=MigrateStatusCommand())
         assert await MigrateStatusCommand().handle(ctx_tbl) == 0
         assert long_name in buf_tbl.getvalue()
 
-        ctx_j1, buf_j1 = _console_ctx(client.app, ("--json",))
+        ctx_j1, buf_j1 = _console_ctx(client.app, ("--json",), command=MigrateStatusCommand())
         assert await MigrateStatusCommand().handle(ctx_j1) == 0
         pending = json.loads(buf_j1.getvalue())
         assert pending == [
@@ -297,10 +300,10 @@ async def test_migrate_status_no_wrap_and_json(tmp_path: Path) -> None:
             }
         ]
 
-        ctx_mig, _ = _console_ctx(client.app)
+        ctx_mig, _ = _console_ctx(client.app, command=MigrateCommand())
         assert await MigrateCommand().handle(ctx_mig) == 0
 
-        ctx_j2, buf_j2 = _console_ctx(client.app, ("--json",))
+        ctx_j2, buf_j2 = _console_ctx(client.app, ("--json",), command=MigrateStatusCommand())
         assert await MigrateStatusCommand().handle(ctx_j2) == 0
         ran = json.loads(buf_j2.getvalue())
         assert len(ran) == 1
@@ -326,7 +329,7 @@ async def test_route_list_json_middleware_count_int() -> None:
 
     opts = Options(routes=Routes(api=_api))
     async with TestClient(opts) as client:
-        ctx, buf = _console_ctx(client.app, ("--json",))
+        ctx, buf = _console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx) == 0
         data: list[dict[str, Any]] = json.loads(buf.getvalue())
         assert data

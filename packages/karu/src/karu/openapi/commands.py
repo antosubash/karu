@@ -6,8 +6,10 @@ import json as stdlib_json
 from dataclasses import replace
 from pathlib import Path
 
+import click
+
 from karu._internal.json import decode_json, encode_json_str
-from karu.console._args import flag_value
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.openapi.config import OpenAPIConfig
 from karu.openapi.generator import generate_openapi
@@ -21,7 +23,15 @@ class OpenAPIExportCommand:
     name = "openapi:export"
     with_startup_hooks = False
     description = "Export the application's OpenAPI 3.1 schema as JSON."
-    usage = "openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]"
+    params = (
+        ValueOption(
+            ["-o", "--output"],
+            type=click.Path(dir_okay=False, path_type=Path),
+            help="File to write, instead of printing the schema.",
+        ),
+        ValueOption(["--title"], help="Title of the API, instead of the configured one."),
+        ValueOption(["--version"], help="Version of the API, instead of the configured one."),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -31,8 +41,8 @@ class OpenAPIExportCommand:
         base_cfg = getattr(getattr(c.app, "options", None), "openapi", None)
         cfg = base_cfg if isinstance(base_cfg, OpenAPIConfig) else OpenAPIConfig()
 
-        title = flag_value(c.args, "--title")
-        version = flag_value(c.args, "--version")
+        title = c.params["title"]
+        version = c.params["version"]
         if title is not None:
             cfg = replace(cfg, title=title)
         if version is not None:
@@ -44,9 +54,8 @@ class OpenAPIExportCommand:
         normalized = decode_json(encode_json_str(spec))
         rendered = stdlib_json.dumps(normalized, indent=2) + "\n"
 
-        output = flag_value(c.args, "--output") or flag_value(c.args, "-o")
-        if output:
-            out_path = Path(output)
+        out_path: Path | None = c.params["output"]
+        if out_path is not None:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(rendered, encoding="utf-8")
             c.info(f"OpenAPI schema written to {out_path}")

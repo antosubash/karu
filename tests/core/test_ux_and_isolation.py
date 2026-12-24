@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
-import inspect
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any
 
-import httpx
+import httpx2
 import pytest
 from starlette.datastructures import Headers, MutableHeaders
 
@@ -34,10 +32,9 @@ from karu.view import assets as view_assets
 from karu.vite import assets as vite_assets
 from karu.web import Request, Response, file, public_asset_handler, text
 from karu.web import static as web_static
-from karu.web._file_send import FileSendContext, open_regular_file, send_opened_file
 from karu.web._mime import STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
 from karu.web.body import BoundedReceive
-from karu.web.send import send_buffered, send_file
+from karu.web.send import send_file
 
 
 @pytest.mark.asyncio
@@ -52,7 +49,7 @@ async def test_storage_upload_reuses_bounded_receive_for_chunked_and_kernel_cap(
     app = App(Options(routes=Routes(api=_routes, api_prefix="")))
     signed = disk.temporary_upload_url("up.bin", timedelta(minutes=5), content_type="text/plain")
 
-    class _ChunkedStream(httpx.AsyncByteStream):
+    class _ChunkedStream(httpx2.AsyncByteStream):
         def __init__(self, chunks: list[bytes]) -> None:
             self._chunks = chunks
 
@@ -117,8 +114,6 @@ async def test_shared_immutable_mime_map_between_static_view_and_vite(tmp_path: 
     assert storage_routes.SANDBOX_CSP is SANDBOX_CSP
     assert web_static.STATIC_MIME_TYPES is STATIC_MIME_TYPES
     assert web_static.UNSANDBOXED_STATIC_EXTS is UNSANDBOXED_STATIC_EXTS
-    assert view_assets.STATIC_MIME_TYPES is STATIC_MIME_TYPES
-    assert view_assets.UNSANDBOXED_STATIC_EXTS is UNSANDBOXED_STATIC_EXTS
     assert not hasattr(vite_assets, "_MIME_TYPES")
     assert not hasattr(vite_assets, "_UNSANDBOXED_EXTS")
     with pytest.raises(TypeError):
@@ -248,58 +243,44 @@ async def test_model_soft_delete_and_annotation_helpers_consolidated() -> None:
         await db.close()
 
 
-async def test_file_send_context_and_five_parameter_signature(tmp_path: Path) -> None:
-    params = list(inspect.signature(send_opened_file).parameters)
-    assert params == ["ctx", "fh", "st", "resp", "file_path"]
-    assert dataclasses.is_dataclass(FileSendContext)
-    assert FileSendContext.__dataclass_params__.frozen is True  # type: ignore[attr-defined]
-    assert "__slots__" in FileSendContext.__dict__
-
-    asset = tmp_path / "hello.txt"
-    asset.write_text("0123456789", encoding="utf-8")
+async def _send_asset(resp: Response, method: str = "GET", **headers: str) -> list[dict[str, Any]]:
     sent: list[dict[str, Any]] = []
 
     async def _send(msg: dict[str, Any]) -> None:
         sent.append(msg)
 
     async def _recv() -> dict[str, Any]:
+        await asyncio.sleep(0)
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    async def _noop_watch(_recv_fn: Any, _ev: asyncio.Event) -> None:
-        return None
+    raw = [(k.replace("_", "-").encode(), v.encode()) for k, v in headers.items()]
+    scope = {"type": "http", "method": method, "asgi": {"spec_version": "2.4"}, "headers": raw}
+    assert await send_file(scope, _recv, _send, resp) == sent[0]["status"]
+    return sent
 
-    async def _noop_cancel(_task: asyncio.Task[Any]) -> None:
-        return None
 
-    opened = open_regular_file(asset)
-    assert opened is not None
-    fh, st = opened
-    ctx = FileSendContext(
-        send=_send,
-        receive=_recv,
-        send_buffered=send_buffered,
-        method="GET",
-        req_headers=Headers({"range": "bytes=2-5"}),
-        cookies=(),
-        spec_version=(2, 4),
-        watch_fn=_noop_watch,
-        cancel_fn=_noop_cancel,
-    )
-    status = await send_opened_file(ctx, fh, st, file(asset, media_type="text/plain"), asset)
-    assert status == 206
-    assert b"".join(m["body"] for m in sent[1:]) == b"2345"
+async def test_send_file_range_head_and_header_overrides(tmp_path: Path) -> None:
+    asset = tmp_path / "hello.txt"
+    asset.write_text("0123456789", encoding="utf-8")
 
-    sent.clear()
-    assert (
-        await send_file(
-            {"type": "http", "method": "HEAD", "headers": []},
-            _recv,
-            _send,
-            file(asset, media_type="text/plain"),
-        )
-        == 200
-    )
-    assert b"".join(m["body"] for m in sent[1:]) == b""
+    ranged = await _send_asset(file(asset), range="bytes=2-5")
+    assert ranged[0]["status"] == 206
+    assert b"".join(m["body"] for m in ranged[1:]) == b"2345"
+
+    head = await _send_asset(file(asset), "HEAD")
+    assert head[0]["status"] == 200
+    assert b"".join(m["body"] for m in head[1:]) == b""
+
+    # Headers set on the response win over the ones FileResponse computes.
+    own = file(asset, headers={"Content-Type": "text/x-own", "ETag": '"mine"'})
+    first = await _send_asset(own)
+    sent_headers = [(k.lower(), v) for k, v in first[0]["headers"]]
+    assert [v for k, v in sent_headers if k == b"content-type"] == [b"text/x-own"]
+    assert [v for k, v in sent_headers if k == b"etag"] == [b'"mine"']
+    cached = await _send_asset(own, if_none_match='W/"mine"')
+    assert cached[0]["status"] == 304
+    assert b"last-modified" in dict(cached[0]["headers"])
+    assert (await _send_asset(own, if_none_match='"other"'))[0]["status"] == 200
 
 
 @pytest.mark.parametrize("bad_title", ["", "   ", None])
@@ -317,14 +298,11 @@ async def test_starter_notes_empty_title_message(tmp_path: Path, bad_title: str 
     async with TestClient(opts) as client:
         assert (await client.command().run("migrate")).exit_code == 0
         version = client.app.inertia.version()
-        page = await client.get(
-            "/notes", headers={"X-Inertia": "true", "X-Inertia-Version": version}
-        )
-        csrf = page.assert_inertia("Notes").page["props"]["csrf_token"]
+        (await client.get("/notes")).assert_inertia("Notes")
         post = await client.post(
             "/notes",
             headers={
-                "X-CSRF-TOKEN": csrf,
+                "X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"],
                 "X-Inertia": "true",
                 "X-Inertia-Version": version,
                 "Referer": "http://localhost/notes",

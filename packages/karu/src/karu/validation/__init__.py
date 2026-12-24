@@ -1,6 +1,5 @@
 """Karu validation package: two-phase Pydantic v2 rules, file magic checks, and Precognition."""
 
-from karu._internal.json import UNSET, Sometimes
 from karu.validation._rules_file import UploadedFile, UploadFile
 from karu.validation.errors import (
     DEFAULT_DONT_FLASH,
@@ -40,7 +39,6 @@ from karu.validation.validator import can_use_raw_json_fast_path, validate, vali
 
 __all__ = [
     "DEFAULT_DONT_FLASH",
-    "UNSET",
     "Confirmed",
     "Contains",
     "CurrentPassword",
@@ -61,7 +59,6 @@ __all__ = [
     "RequiredIf",
     "RequiredWithout",
     "Rule",
-    "Sometimes",
     "Unique",
     "UploadFile",
     "UploadedFile",

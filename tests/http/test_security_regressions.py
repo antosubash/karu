@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import json
 import sys
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,7 +11,7 @@ from typing import Annotated, Any, ClassVar, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
@@ -67,12 +64,6 @@ def _fast_env(**extra: str) -> dict[str, str]:
     return base
 
 
-def _fake_jwt(claims: dict[str, Any]) -> str:
-    hdr = base64.urlsafe_b64encode(b'{"alg":"RS256","typ":"JWT"}').rstrip(b"=").decode()
-    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
-    return f"{hdr}.{body}.fakesig"
-
-
 def _make_pg_schema_url(pg_url: str, schema_name: str) -> str:
     return f"{pg_url}?options=-csearch_path%3D{schema_name}"
 
@@ -107,39 +98,27 @@ class _StubOAuth(OAuthProvider):
 
 
 # ---------------------------------------------------------------------------
-# 1 & 2. OAuth id_token nonce/aud/exp validation + atomic single-use state
+# 1 & 2. OAuth atomic single-use state
 # ---------------------------------------------------------------------------
 
 
-async def test_oauth_id_token_validation_and_atomic_single_use_state() -> None:
+async def test_oauth_state_is_single_use_under_concurrency() -> None:
     cfg = OAuthConfig(
         client_id="cid-123",
         client_secret=SecretStr("csec"),
         redirect_uri="https://app.example.test/cb",
     )
-    token_payload: dict[str, Any] = {}
     exchange_calls = 0
 
-    async def _handler(req: httpx.Request) -> httpx.Response:
+    async def _handler(req: httpx2.Request) -> httpx2.Response:
         nonlocal exchange_calls
         if req.url.path == "/token":
             exchange_calls += 1
             await asyncio.sleep(0.05)
-            return httpx.Response(200, json=token_payload)
-        return httpx.Response(200, json={"sub": "u1", "email": "a@example.test"})
+            return httpx2.Response(200, json={"access_token": "tok"})
+        return httpx2.Response(200, json={"sub": "u1", "email": "a@example.test"})
 
-    transport = httpx.MockTransport(_handler)
-    verifier_calls: list[str] = []
-
-    def _verifier(tok: str, _c: Any) -> dict[str, Any]:
-        verifier_calls.append(tok)
-        return {
-            "aud": "cid-123",
-            "exp": time.time() + 300,
-            "nonce": expected_nonce_box["nonce"],
-        }
-
-    expected_nonce_box: dict[str, str] = {"nonce": ""}
+    transport = httpx2.MockTransport(_handler)
     store = MemorySessionStore()
 
     def api(router: Router) -> None:
@@ -147,79 +126,24 @@ async def test_oauth_id_token_validation_and_atomic_single_use_state() -> None:
 
         async def start(request: Request) -> Response:
             prov = _StubOAuth(cfg, transport=transport)
-            resp = prov.redirect(request)
-            q = parse_qs(urlsplit(resp.headers["location"]).query)
-            expected_nonce_box["nonce"] = q["nonce"][0]
-            return resp
+            return prov.redirect(request)
 
         async def cb_concurrent(request: Request) -> Response:
-            prov = _StubOAuth(cfg, transport=transport, allow_unverified_id_token=True)
-            u = await prov.user(request)
-            return json_response({"id": u.id})
-
-        async def cb_verified(request: Request) -> Response:
-            prov = _StubOAuth(cfg, transport=transport, id_token_verifier=_verifier)
+            prov = _StubOAuth(cfg, transport=transport)
             u = await prov.user(request)
             return json_response({"id": u.id})
 
         def _grp(g: Router) -> None:
             g.get("/start", start)
             g.get("/cb", cb_concurrent)
-            g.get("/cb-verified", cb_verified)
 
         router.middleware(*mw).group(_grp)
 
     opts = Options(env=read_testing_env(_fast_env()), routes=Routes(api=api))
     async with TestClient(opts) as client:
-        # Bad nonce rejected
-        start = await client.get("/api/start")
-        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        token_payload.clear()
-        token_payload.update(
-            {
-                "access_token": "tok",
-                "id_token": _fake_jwt(
-                    {"aud": "cid-123", "exp": time.time() + 300, "nonce": "wrong"}
-                ),
-            }
-        )
-        res = await client.get(f"/api/cb?code=c1&state={state}")
-        assert res.status_code == 400
-
-        # Expired id_token rejected
-        start = await client.get("/api/start")
-        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        token_payload["id_token"] = _fake_jwt(
-            {"aud": "cid-123", "exp": time.time() - 10, "nonce": expected_nonce_box["nonce"]}
-        )
-        res = await client.get(f"/api/cb?code=c1&state={state}")
-        assert res.status_code == 400
-
-        # Wrong aud rejected
-        start = await client.get("/api/start")
-        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        token_payload["id_token"] = _fake_jwt(
-            {"aud": "other-app", "exp": time.time() + 300, "nonce": expected_nonce_box["nonce"]}
-        )
-        res = await client.get(f"/api/cb?code=c1&state={state}")
-        assert res.status_code == 400
-
-        # Valid id_token with custom verifier succeeds
-        start = await client.get("/api/start")
-        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        token_payload["id_token"] = _fake_jwt(
-            {"aud": "cid-123", "exp": time.time() + 300, "nonce": expected_nonce_box["nonce"]}
-        )
-        res = await client.get(f"/api/cb-verified?code=c1&state={state}")
-        assert res.status_code == 200 and len(verifier_calls) == 1
-
         # Concurrent callbacks sharing same session/state: exactly one succeeds
-        exchange_calls = 0
         start = await client.get("/api/start")
         state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-        token_payload["id_token"] = _fake_jwt(
-            {"aud": "cid-123", "exp": time.time() + 300, "nonce": expected_nonce_box["nonce"]}
-        )
         r1, r2 = await asyncio.gather(
             client.get(f"/api/cb?code=c1&state={state}"),
             client.get(f"/api/cb?code=c1&state={state}"),

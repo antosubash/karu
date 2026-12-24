@@ -11,6 +11,7 @@ from pydantic import AliasChoices, AliasPath
 
 from karu._internal.errors import ValidationError as _BaseValidationError
 from karu._internal.json import SecretStr
+from karu._internal.password_fields import PASSWORD_FIELDS
 from karu.crypt.types import Encrypted, Hidden
 
 __all__ = [
@@ -20,17 +21,7 @@ __all__ = [
     "scrub_old_input",
 ]
 
-DEFAULT_DONT_FLASH: frozenset[str] = frozenset(
-    {
-        "_method",
-        "_token",
-        "password",
-        "password_confirmation",
-        "current_password",
-        "secret",
-        "token",
-    }
-)
+DEFAULT_DONT_FLASH: frozenset[str] = PASSWORD_FIELDS | {"_method", "_token", "secret", "token"}
 
 
 class ValidationError(_BaseValidationError):

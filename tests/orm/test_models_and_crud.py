@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import warnings
+from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar
 
 import pytest
+from pydantic import MISSING
 
 from karu import model
 from karu._internal.errors import NotFoundError
-from karu._internal.json import SecretStr, Sometimes, decode_json, encode_json_str
+from karu._internal.json import SecretStr, decode_json, encode_json_str
 from karu._internal.protocols import RouteKeyable
 from karu.app import App
 from karu.config.models import AppConfig, Config, DatabaseConfig
@@ -248,10 +250,10 @@ async def test_crud_roundtrip_datetime_decimal_bool_json_werror() -> None:
             assert user.is_active is False
             assert user.meta == {"role": "admin", "tags": ["py", "db"]}
 
-            # update with Sometimes[T] skipping UNSET fields
+            # update skips MISSING values
             updated = await model.update(
                 user,
-                {"name": "Ada Lovelace", "email": Sometimes(), "balance": Decimal("200.00")},
+                {"name": "Ada Lovelace", "email": MISSING, "balance": Decimal("200.00")},
             )
             assert updated.name == "Ada Lovelace"
             assert updated.email == "ada@example.com"
@@ -507,6 +509,8 @@ async def test_hidden_and_encrypted_fields_security() -> None:
         encoded = decode_json(encode_json_str(plain_u))
         assert "password_hash" not in encoded
         assert encoded["name"] == "Pub"
+        for rows in (iter([plain_u]), reversed([plain_u]), deque([plain_u])):
+            assert decode_json(encode_json_str(rows)) == [encoded]
     await db.close()
 
 

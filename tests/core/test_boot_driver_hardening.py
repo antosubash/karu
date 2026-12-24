@@ -6,7 +6,7 @@ import io
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from rich.console import Console as RichConsole
 from starlette.datastructures import Headers
@@ -25,7 +25,6 @@ from karu.console.command import ConsoleContext
 from karu.crypt import generate_key
 from karu.db import current as current_db
 from karu.inertia import InertiaMiddleware
-from karu.inertia import location as inertia_location
 from karu.inertia import render as inertia_render
 from karu.inertia import share as inertia_share
 from karu.mail import Address, Message
@@ -69,6 +68,7 @@ def _console_ctx(app: Any) -> ConsoleContext:
     buf = io.StringIO()
     return ConsoleContext(
         app=app,
+        params={"namespace": None, "store": None},
         console=RichConsole(file=buf, force_terminal=False, no_color=True),
     )
 
@@ -184,8 +184,6 @@ async def test_lazy_app_property_attribute_errors_propagate_unmasked(
             await inertia_render("Home", request=req)
         with pytest.raises(AttributeError, match="inner boom in inertia"):
             inertia_share("k", "v")
-        with pytest.raises(AttributeError, match="inner boom in inertia"):
-            inertia_location("/next", request=req)
 
         async def _next_http(_r: Request) -> Response:
             return Response(status=200, body=b"ok")
@@ -443,12 +441,12 @@ def test_s3_force_path_style_invalid_bool_fails_boot() -> None:
 async def test_http_fake_include_errors_preserves_status_and_transport_errors() -> None:
     with HttpFake() as fake:
 
-        def _timeout(request: httpx.Request) -> httpx.Response:
-            raise httpx.ReadTimeout("timed out", request=request)
+        def _timeout(request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ReadTimeout("timed out", request=request)
 
         fake.fake("https://slow.test/*", _timeout)
-        async with httpx.AsyncClient(transport=fake.transport()) as client:
-            with pytest.raises(httpx.ReadTimeout):
+        async with httpx2.AsyncClient(transport=fake.transport()) as client:
+            with pytest.raises(httpx2.ReadTimeout):
                 await client.get("https://slow.test/hook")
 
         # Default include_errors=False skips None responses safely (GW-002).

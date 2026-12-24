@@ -123,7 +123,7 @@ async def test_new_with_pypi_source_reports_pypi_install(tmp_path: Path) -> None
 
 async def test_new_rejects_unknown_options(tmp_path: Path) -> None:
     code, out = await _new(["demo", f"--dir={tmp_path}", "--apii"])
-    assert code == 1
+    assert code == 2
     assert "--api" in out
 
 
@@ -233,10 +233,10 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 @pytest.mark.parametrize("kind", KINDS)
 def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) -> None:
     target = _scaffold(kind, tmp_path)
-    tests = _run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:randomly", "-p", "no:cacheprovider"],
-        target,
-    )
+    # Started from another folder: an app must find its own files wherever it is run from.
+    pytest_cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:randomly"]
+    pytest_cmd += ["-p", "no:cacheprovider", "-c", str(target / "pyproject.toml")]
+    tests = _run([*pytest_cmd, str(target / "tests")], tmp_path)
     assert tests.returncode == 0, tests.stdout[-3000:] + tests.stderr[-2000:]
     lint = _run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
     assert lint.returncode == 0, lint.stdout[-3000:]

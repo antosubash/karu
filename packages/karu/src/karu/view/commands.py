@@ -6,9 +6,8 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
-from karu._internal.fs import resolve_app_root
 from karu._internal.scope import get_attr_without_masking
-from karu.console._args import flag_value, has_flag
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.view.engine import validate_namespace
 
@@ -45,51 +44,40 @@ class VendorPublishCommand:
     name = "vendor:publish"
     with_startup_hooks = False
     description = "Publish package views and vendor assets to the application."
-    usage = "vendor:publish [--namespace=<ns>] [--force]"
+    params = (ValueOption(["--namespace"], help="Publish only this package's files."),)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("vendor:publish requires an application instance.")
             return 1
 
-        raw_ns = flag_value(c.args, "--namespace") or c.options.get("namespace")
+        raw_ns = c.params["namespace"]
         filter_ns: str | None = None
         if raw_ns is not None:
             try:
-                filter_ns = validate_namespace(str(raw_ns))
+                filter_ns = validate_namespace(raw_ns)
             except ValueError as exc:
                 c.error(str(exc))
                 return 1
 
-        force = bool(c.force or c.options.get("force") or has_flag(c.args, "--force"))
-        app_root = resolve_app_root(c.app)
+        views = get_attr_without_masking(c.app, "views")
+        assets = get_attr_without_masking(c.app, "vendor_assets")
+        # Published files go where the app looks for them first, wherever it keeps its folders.
+        targets: list[tuple[str, Mapping[str, Path], Path]] = []
+        if views is not None:
+            targets.append(("views", views.namespaces(), views.views_dir / "vendor"))
+        if assets is not None and assets.published_dir is not None:
+            targets.append(("assets", assets.namespaces(), assets.published_dir))
 
-        total_copied = 0
-        total_skipped = 0
-
-        views_engine = get_attr_without_masking(c.app, "views")
-        if views_engine is not None and hasattr(views_engine, "namespaces"):
-            view_ns: Mapping[str, Path] = views_engine.namespaces()
-            for ns, src in sorted(view_ns.items()):
+        total_copied = total_skipped = 0
+        for kind, namespaces, destination in targets:
+            for ns, source in sorted(namespaces.items()):
                 if filter_ns is not None and ns != filter_ns:
                     continue
-                dst = app_root / "resources" / "views" / "vendor" / ns
-                copied, skipped = _copy_tree(Path(src), dst, force=force)
+                copied, skipped = _copy_tree(source, destination / ns, force=c.force)
                 total_copied += copied
                 total_skipped += skipped
-                c.info(f"views/{ns}: copied {copied}, skipped {skipped}")
-
-        vendor_assets = get_attr_without_masking(c.app, "vendor_assets")
-        if vendor_assets is not None and hasattr(vendor_assets, "namespaces"):
-            asset_ns: Mapping[str, Path] = vendor_assets.namespaces()
-            for ns, src in sorted(asset_ns.items()):
-                if filter_ns is not None and ns != filter_ns:
-                    continue
-                dst = app_root / "public" / "vendor" / ns
-                copied, skipped = _copy_tree(Path(src), dst, force=force)
-                total_copied += copied
-                total_skipped += skipped
-                c.info(f"assets/{ns}: copied {copied}, skipped {skipped}")
+                c.info(f"{kind}/{ns}: copied {copied}, skipped {skipped}")
 
         c.info(f"Published {total_copied} file(s), skipped {total_skipped}.")
         return 0

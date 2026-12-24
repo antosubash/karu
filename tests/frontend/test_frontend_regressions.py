@@ -7,7 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import karu.inertia as inertia_mod
@@ -118,7 +118,7 @@ async def test_scroll_prop_emits_merge_and_prepend_props_and_honors_reset(tmp_pa
             "Feed",
             {
                 "items": scroll(paginator, wrapper="data"),
-                "raw_items": scroll([{"id": 9}], wrapper=""),
+                "raw_items": scroll(paginator, wrapper=""),
             },
         )
 
@@ -159,8 +159,8 @@ async def test_scroll_prop_emits_merge_and_prepend_props_and_honors_reset(tmp_pa
 
 
 async def test_ssr_full_inertia_body_emits_single_root(tmp_path: Path) -> None:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "head": ["<title>SSR</title>"],
@@ -172,7 +172,7 @@ async def test_ssr_full_inertia_body_emits_single_root(tmp_path: Path) -> None:
             },
         )
 
-    ssr = SSRClient("http://ssr.local/render", transport=httpx.MockTransport(handler))
+    ssr = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(handler))
     app = _make_app(
         tmp_path,
         lambda router: router.inertia("/", "Home", {"ok": True}),

@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu._internal.json import decode_json
 from karu.testing._json_paths import JsonPath, resolve_path
@@ -35,7 +35,12 @@ def _has_path(data: Any, path: JsonPath) -> bool:
         return False
 
 
-def extract_inertia_page(response: httpx.Response) -> dict[str, Any]:
+def _live_channel_name(channel: Mapping[str, str]) -> str:
+    kind, name = channel["type"], channel["name"]
+    return name if kind == "public" else f"{kind}-{name}"
+
+
+def extract_inertia_page(response: httpx2.Response) -> dict[str, Any]:
     """Extract the Inertia page dict from either an X-Inertia JSON or initial HTML response."""
     ctype = response.headers.get("content-type", "").lower()
     if response.headers.get("x-inertia", "").lower() == "true" and "json" in ctype:
@@ -66,7 +71,7 @@ def extract_inertia_page(response: httpx.Response) -> dict[str, Any]:
     )
 
 
-def _response_context(response: httpx.Response) -> str:
+def _response_context(response: httpx2.Response) -> str:
     hdrs = response.headers
     parts = [
         f"{name}: {hdrs[name]}"
@@ -111,12 +116,8 @@ class AssertableInertia:
         return self
 
     def has(self, path: JsonPath, count: int | None = None) -> Self:
-        value = _resolve_path(self.props, path)
-        if count is not None:
-            self.count(path, count)
-        elif value is _MISSING:
-            raise AssertionError(f"Inertia prop {path!r} is missing.")
-        return self
+        _resolve_path(self.props, path)  # raises when it is missing
+        return self if count is None else self.count(path, count)
 
     def missing(self, path: JsonPath) -> Self:
         if _has_path(self.props, path):
@@ -187,25 +188,19 @@ class AssertableInertia:
         channel: str | None = None,
         event: str | None = None,
     ) -> Self:
-        live = self._page.get("liveProps")
-        if not isinstance(live, Mapping) or key not in live:
+        """Assert that ``key`` is a live prop, listening on ``channel`` (wire name)."""
+        live = self._page.get("liveProps", {})
+        if key not in live:
             raise AssertionError(f"Expected live prop {key!r} in liveProps; got {live!r}.")
-        entry = live[key]
-        if not isinstance(entry, Mapping):
-            raise AssertionError(f"Expected mapping for liveProps[{key!r}]; got {entry!r}.")
-        if channel is not None:
-            channels = entry.get("channels", ())
-            if (
-                isinstance(channels, (str, bytes, bytearray))
-                or not isinstance(channels, Sequence)
-                or channel not in channels
-            ):
-                raise AssertionError(
-                    f"Expected live prop {key!r} on channel {channel!r}; got {channels!r}."
-                )
-        if event is not None and entry.get("event") != event:
+        heard = {
+            (_live_channel_name(listener["channel"]), name)
+            for listener in live[key]["listeners"]
+            for name in listener["events"]
+        }
+        if not any(channel in (None, ch) and event in (None, name) for ch, name in heard):
             raise AssertionError(
-                f"Expected live prop {key!r} event {event!r}; got {entry.get('event')!r}."
+                f"Expected live prop {key!r} on channel {channel!r} for event {event!r}; "
+                f"it listens for {sorted(heard)!r}."
             )
         return self
 

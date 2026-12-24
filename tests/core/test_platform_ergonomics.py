@@ -685,7 +685,7 @@ async def test_inertia_preserves_named_error_bags() -> None:
     class FakeReq:
         headers: dict[str, str]
         session: Session
-        path: str = "/login"
+        raw_path: bytes = b"/login"
         query_string: str = ""
 
     from karu.inertia import Page

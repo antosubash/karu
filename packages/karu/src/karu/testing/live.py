@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import socket
 from collections.abc import AsyncGenerator, Generator, Mapping
 from dataclasses import dataclass
@@ -12,8 +11,8 @@ from dataclasses import dataclass
 import uvicorn
 
 from karu.app import App
-from karu.config.env import Env, read_testing_env
 from karu.options import Options
+from karu.testing._app import build_test_app
 
 __all__ = ["LiveServer", "live_server"]
 
@@ -47,21 +46,6 @@ class _TestServer(uvicorn.Server):
         yield
 
 
-def _build_app(options_or_app: Options | App, env: Mapping[str, str] | None) -> App:
-    if isinstance(options_or_app, App):
-        if env is not None:
-            raise TypeError("env overrides cannot be passed alongside an existing App.")
-        return options_or_app
-    opts = options_or_app
-    if opts.env is None:
-        opts = dataclasses.replace(opts, env=read_testing_env(env))
-    elif env:
-        merged = opts.env.as_dict()
-        merged.update(env)
-        opts = dataclasses.replace(opts, env=Env(merged, root=opts.env.root))
-    return App(opts)
-
-
 @contextlib.asynccontextmanager
 async def live_server(
     options_or_app: Options | App,
@@ -75,13 +59,13 @@ async def live_server(
 
     ``Options`` get the same testing env as ``TestClient`` (``read_testing_env(env)``); the
     ASGI lifespan runs, readiness is awaited, and shutdown is graceful. ``port=0`` picks a free
-    port. Use ``httpx.AsyncClient(base_url=server.url)``, ``websockets`` or Playwright against it::
+    port. Use ``httpx2.AsyncClient(base_url=server.url)``, ``websockets`` or Playwright against it::
 
         async with live_server(create_options()) as server:
-            async with httpx.AsyncClient(base_url=server.url) as http:
+            async with httpx2.AsyncClient(base_url=server.url) as http:
                 assert (await http.get("/up")).status_code == 200
     """
-    app = _build_app(options_or_app, env)
+    app = build_test_app(options_or_app, env)
     sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((host, port))

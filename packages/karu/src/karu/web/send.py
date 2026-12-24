@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from collections.abc import AsyncGenerator, Awaitable, Callable, MutableMapping, Sequence
 from typing import Any
 
@@ -12,8 +13,9 @@ from starlette.responses import FileResponse
 
 from karu._internal.asyncfn import cancel_task
 from karu.cookie import Cookie
-from karu.web._file_send import FileSendContext, open_regular_file, send_opened_file
+from karu.web._file_ranges import build_range_error_headers
 from karu.web.body import ASGIReceive, BoundedReceive
+from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.response import Response
 
 type ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
@@ -71,6 +73,29 @@ async def send_buffered(
     return resp.status
 
 
+async def _not_modified(
+    scope: MutableMapping[str, Any], resp: Response, file_resp: FileResponse
+) -> Response | None:
+    """Return a 304 for a matching ``If-None-Match``, which ``FileResponse`` doesn't check."""
+    if resp.status != 200 or str(scope.get("method", "GET")).upper() not in ("GET", "HEAD"):
+        return None
+    tags = Headers(scope=scope).getlist("if-none-match")
+    if not tags:
+        return None
+    try:
+        st = await asyncio.to_thread(os.stat, file_resp.path)
+    except FileNotFoundError:
+        return None
+    # A second FileResponse, so the one that sends the file keeps the stat of the file it opens.
+    probe = FileResponse(file_resp.path, headers=file_resp.headers, stat_result=st)
+    if not if_none_match_hits(tags, probe.headers["etag"]):
+        return None
+    headers = file_resp.headers.mutablecopy()
+    for name in ("etag", "last-modified"):
+        headers.setdefault(name, probe.headers[name])
+    return build_not_modified_response(headers)
+
+
 async def send_file(
     scope: MutableMapping[str, Any],
     receive: ASGIReceive,
@@ -79,72 +104,72 @@ async def send_file(
     *,
     disconnect_event: asyncio.Event | None = None,
 ) -> int:
-    """Delegate file serving to Starlette FileResponse while preserving Karu headers/cookies."""
-    file_path = resp.file_path
-    if file_path is None:
+    """Send a file with Starlette's ``FileResponse``, keeping Karu's headers, cookies and 304s."""
+    if resp.file_path is None:
         raise ValueError("send_file requires response.file_path to be set.")
 
-    extra_headers = resp.headers.mutablecopy()
-    cookies = list(resp.cookies)
-    status_seen = resp.status
-
-    async def _wrapped_send(message: MutableMapping[str, Any]) -> None:
-        nonlocal status_seen
-        out: dict[str, Any] = dict(message)
-        if out.get("type") == "http.response.start":
-            status_seen = int(out.get("status", resp.status))
-            raw: list[tuple[bytes, bytes]] = list(out.get("headers", []))
-            existing_names = {k.lower() for k, _ in raw}
-            for k_bytes, v_bytes in extra_headers.raw:
-                k_low = k_bytes.lower()
-                if k_low == b"vary" and b"vary" in existing_names:
-                    raw.append((k_bytes, v_bytes))
-                elif k_low not in existing_names:
-                    raw.append((k_bytes, v_bytes))
-                    existing_names.add(k_low)
-            for cookie in cookies:
-                raw.append((b"set-cookie", cookie.to_header_value().encode("latin-1")))
-            out["headers"] = raw
-        await send(out)
-
-    method = str(scope.get("method", "GET")).upper()
-    req_headers = Headers(scope=scope)
-    if method in ("GET", "HEAD") and resp.status == 200:
-        opened = await asyncio.to_thread(open_regular_file, file_path)
-        if opened is not None:
-            fh, st = opened
-            raw_ver = str(scope.get("asgi", {}).get("spec_version", "2.0")).split(".")[:2]
-            spec_ver = (
-                int(raw_ver[0]) if raw_ver and raw_ver[0].isdigit() else 2,
-                int(raw_ver[1]) if len(raw_ver) > 1 and raw_ver[1].isdigit() else 0,
-            )
-            ctx = FileSendContext(
-                send=send,
-                receive=receive,
-                send_buffered=send_buffered,
-                method=method,
-                req_headers=req_headers,
-                cookies=cookies,
-                spec_version=spec_ver,
-                watch_fn=_watch_disconnect,
-                cancel_fn=cancel_task,
-                disconnect_event=disconnect_event,
-            )
-            return await send_opened_file(ctx, fh, st, resp, file_path)
-
-    init_headers = {
-        k: resp.headers[k] for k in ("etag", "last-modified") if k in resp.headers
-    } or None
     file_resp = FileResponse(
-        path=file_path,
+        path=resp.file_path,
         status_code=resp.status,
-        headers=init_headers,
         media_type=resp.media_type,
         filename=resp.filename,
         content_disposition_type=resp.content_disposition_type,
     )
-    await file_resp(scope, receive, _wrapped_send)
-    return status_seen
+    extra = resp.headers.mutablecopy()
+    for cookie in resp.cookies:
+        extra.append("set-cookie", cookie.to_header_value())
+    for name in set(extra.keys()):
+        del file_resp.headers[name]
+    for name, value in extra.items():
+        if name != "content-length":
+            file_resp.headers.append(name, value)
+
+    not_modified = await _not_modified(scope, resp, file_resp)
+    if not_modified is not None:
+        return await send_buffered(send, not_modified, head_request=False)
+
+    status = resp.status
+    left: int | None = None
+    sent = False
+    body_ended = False
+
+    async def _send(message: MutableMapping[str, Any]) -> None:
+        nonlocal status, left, sent
+        if sent:
+            return
+        out = dict(message)
+        if out["type"] == "http.response.start":
+            status = int(out["status"])
+            length = Headers(raw=out["headers"]).get("content-length")
+            left = None if length is None else int(length)
+            if status in (400, 416) and status != resp.status:
+                # FileResponse built this error without the headers set above.
+                out["headers"] = [*out["headers"], *build_range_error_headers(extra).raw]
+        else:
+            if left is not None and out["type"] == "http.response.body":
+                # A file that grows during the transfer yields more than the length sent above.
+                body = out.get("body", b"")[:left]
+                left -= len(body)
+                out |= {"body": body, "more_body": left > 0 and out.get("more_body", False)}
+            sent = not out.get("more_body", False)
+        await send(out)
+
+    async def _receive() -> MutableMapping[str, Any]:
+        nonlocal body_ended
+        message = await receive()
+        if message["type"] == "http.request" and not message.get("more_body", False):
+            if body_ended:
+                # Middleware that replays the body never reports a disconnect. FileResponse asks
+                # again without a pause, so wait here; it cancels this once the file is out.
+                await asyncio.Event().wait()
+            body_ended = True
+        # Servers also report a disconnect once the whole response is out: that one is no abort.
+        if disconnect_event is not None and message["type"] == "http.disconnect" and not sent:
+            disconnect_event.set()
+        return message
+
+    await file_resp(scope, _receive, _send)
+    return status
 
 
 async def _produce_stream(
@@ -155,25 +180,6 @@ async def _produce_stream(
     async with aclosing_if_supported(stream_iter) as it:
         async for chunk in it:
             await queue.put(chunk)
-
-
-async def _watch_disconnect(raw_receive: ASGIReceive, disconnect_event: asyncio.Event) -> None:
-    seen_body_end = False
-    while not disconnect_event.is_set():
-        try:
-            msg = await raw_receive()
-        except Exception:
-            disconnect_event.set()
-            return
-        msg_type = msg.get("type")
-        if msg_type == "http.disconnect":
-            disconnect_event.set()
-            return
-        if msg_type == "http.request" and not msg.get("more_body", False):
-            if seen_body_end:
-                return
-            seen_body_end = True
-        await asyncio.sleep(0)
 
 
 async def send_stream(

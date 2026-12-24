@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import click
+
 from karu._internal.scope import get_attr_without_masking
 from karu.cache.repository import Repository
 from karu.console.command import ConsoleContext
@@ -15,7 +17,7 @@ def _selected_store(c: ConsoleContext) -> tuple[str, Repository] | None:
     if cache is None:
         c.error("Cache manager is not configured on this app.")
         return None
-    name = c.args[0] if c.args else None
+    name = c.params["store"]
     if name is not None and name not in cache.stores():
         c.error(f"Unknown cache store: {name!r}. Available: {', '.join(cache.stores())}.")
         return None
@@ -27,7 +29,7 @@ class CacheClearCommand:
 
     name = "cache:clear"
     description = "Flush the application cache."
-    usage = "cache:clear [store]"
+    params = (click.Argument(["store"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
         selected = _selected_store(c)
@@ -43,7 +45,7 @@ class CachePruneCommand:
 
     name = "cache:prune"
     description = "Prune expired entries from the application cache."
-    usage = "cache:prune [store]"
+    params = (click.Argument(["store"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
         selected = _selected_store(c)

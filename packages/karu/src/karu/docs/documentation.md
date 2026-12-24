@@ -10,7 +10,7 @@
 2. [HTTP and Routing](http-and-routing.md) — `web`, `routing.Router`, `openapi`, groups, named routes, `urls` & signed URLs, `cookie`, `middleware`, and realtime (`reverb`, `reverb:start`, `broadcast`).
 3. [Database and Migrations](database-and-migrations.md) — `db` (`open_db`, query builder, transactions, sticky replicas, raw SQL), `schema` (`Schema`, `Blueprint`), and forward-only `migrate`.
 4. [Models and Factories](models-and-factories.md) — `model` (`@model.dataclass`, `Model`, `ModelQuery`, soft deletes, 10 relationship types, eager loading, `morphs`), `pagination`, `factory`, `seed`, and `RefreshDatabase`.
-5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `Sometimes[T]`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
+5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `MISSING`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
 6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
 7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
 8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`, `search:*` CLI).
@@ -30,7 +30,7 @@
 
 ## Installation Extras
 
-Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `pydantic`, `jinja2`, `httpx`, `cryptography`, `argon2-cffi`, `python-dotenv`, `python-multipart`, `structlog`, `click`, and `rich`.
+Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `pydantic`, `jinja2`, `httpx2`, `cryptography`, `argon2-cffi`, `python-dotenv`, `python-multipart`, `structlog`, `click`, and `rich`.
 
 | Extra | Packages | Enables |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `py
 | `karu[mail]` | `aiosmtplib>=3.0` | `SmtpTransport` |
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |
+| `karu[social]` | `authlib>=1.10`, `joserfc>=1.6.8` | `karu.auth.social` providers |
 | `karu[i18n]` | `babel>=2.16` | Reading and writing the `.po` files of `karu.i18n` |
 | `karu[testing]` | `faker>=33.0` | Faker helpers in `karu.factory` |
 | `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |

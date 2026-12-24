@@ -56,8 +56,11 @@ class _Users:
         del email
         return None
 
-    async def update_password(self, user: _User, hashed_password: str) -> None:
-        del user, hashed_password
+    async def update_password(
+        self, user: _User, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        del user, hashed_password, verified
+        return True
 
     async def update_remember_token(self, user: _User, token: str | None) -> None:
         del user, token

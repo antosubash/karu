@@ -90,8 +90,6 @@ class Dialect:
     """Base dialect strategy describing capabilities and SQL generation helpers."""
 
     name: str
-    in_chunk_size: int | None
-    supports_any_array: bool
     supports_concurrent_index: bool
     supports_vector: bool
     supports_returning: bool
@@ -128,8 +126,6 @@ class SQLiteDialect(Dialect):
     """SQLite (aiosqlite) dialect implementation."""
 
     name: str = "sqlite"
-    in_chunk_size: int | None = 500
-    supports_any_array: bool = False
     supports_concurrent_index: bool = False
     supports_vector: bool = False
     supports_returning: bool = True
@@ -141,18 +137,7 @@ class SQLiteDialect(Dialect):
         *,
         negate: bool = False,
     ) -> ColumnElement[bool]:
-        items = list(vals)
-        if not items:
-            return sa.true() if negate else sa.false()
-        size = self.in_chunk_size or 500
-        chunks = [items[i : i + size] for i in range(0, len(items), size)]
-        if negate:
-            if len(chunks) == 1:
-                return col_expr.not_in(chunks[0])
-            return sa.and_(*(col_expr.not_in(chunk) for chunk in chunks))
-        if len(chunks) == 1:
-            return col_expr.in_(chunks[0])
-        return sa.or_(*(col_expr.in_(chunk) for chunk in chunks))
+        return col_expr.not_in(vals) if negate else col_expr.in_(vals)
 
     def build_json_extract(
         self,
@@ -189,8 +174,6 @@ class PostgresDialect(Dialect):
     """PostgreSQL (psycopg3) dialect implementation."""
 
     name: str = "postgresql"
-    in_chunk_size: int | None = None
-    supports_any_array: bool = True
     supports_concurrent_index: bool = True
     supports_vector: bool = True
     supports_returning: bool = True

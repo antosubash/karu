@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import karu.inertia as inertia_mod
@@ -142,7 +142,7 @@ async def test_initial_html_xss_escaping_and_xhr_visit(tmp_path: Path) -> None:
         assert "\\u0026" in html_resp.text
         assert "\\u2028" in html_resp.text
         assert "\\u2029" in html_resp.text
-        assert "<title>Welcome — Karu</title>" in html_resp.text
+        assert ">Welcome — Karu</title>" in html_resp.text
         (
             html_resp.assert_inertia("Home")
             .where("evil", evil)
@@ -425,14 +425,14 @@ async def test_all_prop_types_partial_reload_errors_and_big_ints(tmp_path: Path)
 async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) -> None:
     seen_calls = 0
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal seen_calls
         seen_calls += 1
         data = json.loads(request.content)
         if data["component"] == "Fail":
-            return httpx.Response(500, text="boom")
+            return httpx2.Response(500, text="boom")
         if data["component"] == "FullRoot":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "head": ["<title>Full SSR</title>"],
@@ -443,7 +443,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
                     ),
                 },
             )
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "head": ["<TITLE>SSR Title</TITLE>", '<meta name="x-ssr" content="1">'],
@@ -451,7 +451,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
             },
         )
 
-    ssr = SSRClient("http://ssr.local/render", transport=httpx.MockTransport(handler))
+    ssr = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(handler))
 
     def routes(router: Any) -> None:
         router.inertia("/ok", "Ok", {"a": 1})
@@ -486,7 +486,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
         r_head = await client.get("/head")
         r_head.assert_ok()
         assert "<TITLE>SSR Title</TITLE>" in r_head.text
-        assert "<title>Server</title>" not in r_head.text
+        assert ">Server — Karu</title>" not in r_head.text
         assert "<main>SSR</main>" in r_head.text
 
         r_full = await client.get("/full-root")
@@ -497,26 +497,26 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
 
         r_fail = await client.get("/fail")
         r_fail.assert_ok()
-        assert "<title>Fallback — Karu</title>" in r_fail.text
+        assert ">Fallback — Karu</title>" in r_fail.text
         assert '<div id="app"></div>' in r_fail.text
 
         before = seen_calls
         r_no_ssr = await client.get("/no-ssr")
         r_no_ssr.assert_ok()
         assert seen_calls == before
-        assert "<title>Client — Karu</title>" in r_no_ssr.text
+        assert ">Client — Karu</title>" in r_no_ssr.text
 
 
 async def test_ssr_network_error_and_bad_json_fallback() -> None:
-    def boom(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("timed out")
+    def boom(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectTimeout("timed out")
 
-    c1 = SSRClient("http://ssr.local/render", transport=httpx.MockTransport(boom))
+    c1 = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(boom))
     assert await c1.render({"component": "X", "props": {}}) is None
 
     c2 = SSRClient(
         "http://ssr.local/render",
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, text="not-json")),
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(200, text="not-json")),
     )
     assert await c2.render({"component": "X", "props": {}}) is None
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import shlex
@@ -10,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, cast
 
-import httpx
+import httpx2
 import pytest
 from redis.exceptions import RedisError
 from rich.console import Console as RichConsole
@@ -63,29 +64,20 @@ def test_view_html_first_lookup_and_reject_text_html_response(tmp_path: Path) ->
             views.view(f"only{ext}", {"name": "x"})
 
 
-async def test_send_file_atomic_single_open_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from karu.web import send as send_mod
-
+async def test_send_file_atomic_single_open_snapshot(tmp_path: Path) -> None:
     asset = tmp_path / "data.txt"
     asset.write_text("v1", encoding="utf-8")
-    real_open = send_mod.open_regular_file
-
-    def open_then_replace(path: os.PathLike[str] | str) -> Any:
-        opened = real_open(path)
-        replacement = tmp_path / "data.txt.new"
-        replacement.write_text("version-two-much-longer", encoding="utf-8")
-        replacement.replace(path)
-        return opened
-
-    monkeypatch.setattr(send_mod, "open_regular_file", open_then_replace)
     sent: list[dict[str, Any]] = []
 
     async def capture_send(msg: dict[str, Any]) -> None:
+        if msg["type"] == "http.response.start":
+            replacement = tmp_path / "data.txt.new"
+            replacement.write_text("version-two-much-longer", encoding="utf-8")
+            replacement.replace(asset)
         sent.append(msg)
 
     async def dummy_recv() -> dict[str, Any]:
+        await asyncio.sleep(0)
         return {"type": "http.request", "body": b"", "more_body": False}
 
     status = await send_file(
@@ -429,7 +421,7 @@ async def test_inertia_preserves_default_and_named_bags_including_collision() ->
     class FakeReq:
         headers: dict[str, str]
         session: Session
-        path: str = "/"
+        raw_path: bytes = b"/"
         query_string: str = ""
 
     sess = Session()
@@ -465,14 +457,14 @@ async def test_inertia_preserves_default_and_named_bags_including_collision() ->
 
 
 async def test_redirect_matching_fragments_ports_and_requestless_response() -> None:
-    raw_resp = httpx.Response(302, headers={"Location": "/standalone"})
+    raw_resp = httpx2.Response(302, headers={"Location": "/standalone"})
     TestResponse(raw_resp).assert_redirect("/standalone")
     with pytest.raises(AssertionError):
         TestResponse(raw_resp).assert_redirect("/other")
     with pytest.raises(AssertionError):
-        TestResponse(httpx.Response(302)).assert_redirect("/x")
+        TestResponse(httpx2.Response(302)).assert_redirect("/x")
     with pytest.raises(AssertionError):
-        TestResponse(httpx.Response(302, headers={"Location": "http://a/x"})).assert_redirect("/x")
+        TestResponse(httpx2.Response(302, headers={"Location": "http://a/x"})).assert_redirect("/x")
 
     def routes(r: Router) -> None:
         async def go_frag(_req: Request) -> Response:
@@ -580,7 +572,7 @@ async def test_file_send_ranges_head_fifo_conditional_and_charset(tmp_path: Path
     assert if_none_match_hits(['"other"', 'W/"a,b"'], '"a,b"')
     assert not if_none_match_hits(['"a"'], '"a,b"')
 
-    meta_hdrs = httpx.Headers(
+    meta_hdrs = httpx2.Headers(
         [
             ("ETag", '"e1"'),
             ("Content-Location", "/real.txt"),
@@ -616,8 +608,7 @@ async def test_file_send_ranges_head_fifo_conditional_and_charset(tmp_path: Path
         assert full.headers["content-type"] == "text/plain; charset=utf-8"
 
         mixed = await client.get("/ten", headers={"Range": "bytes=0-2,100-101"})
-        mixed.assert_status(206)
-        assert mixed.content == b"012"
+        mixed.assert_status(416)
 
         unsat = await client.get("/ten", headers={"Range": "bytes=100-101"})
         unsat.assert_status(416)
@@ -631,16 +622,23 @@ async def test_file_send_ranges_head_fifo_conditional_and_charset(tmp_path: Path
         assert "c=v" in bad.headers["set-cookie"]
 
         head_ranged = await client.head("/ten", headers={"Range": "bytes=100-101"})
-        head_ranged.assert_status(200)
-        assert head_ranged.headers["content-length"] == "10"
+        head_ranged.assert_status(416)
+        head = await client.head("/ten")
+        assert head.headers["content-length"] == "10"
 
     if hasattr(os, "mkfifo"):
-        from karu.web._file_send import open_regular_file
-
         fifo = tmp_path / "pipe"
         os.mkfifo(fifo)
-        res = await asyncio.wait_for(asyncio.to_thread(open_regular_file, fifo), timeout=1.0)
-        assert res is None
+
+        async def no_recv() -> dict[str, Any]:
+            return {"type": "http.disconnect"}
+
+        async def no_send(_msg: dict[str, Any]) -> None:
+            raise AssertionError("a FIFO must not be served")
+
+        scope: dict[str, Any] = {"type": "http", "method": "GET", "headers": []}
+        with pytest.raises(RuntimeError, match="not a file"):
+            await asyncio.wait_for(send_file(scope, no_recv, no_send, file(fifo)), timeout=1.0)
 
     big = tmp_path / "big.bin"
     big.write_bytes(b"x" * (64 * 1024 * 3))
@@ -765,7 +763,7 @@ async def test_cookie_domain_isolation_range_digits_etag_disconnect_and_factory_
     assert ("sid", "localhost", "/", True) in expiries
     assert (
         parse_cookie_expiry_updates(
-            "x=1; Domain=0.1; Max-Age=5", now, httpx.URL("http://127.0.0.1/")
+            "x=1; Domain=0.1; Max-Age=5", now, httpx2.URL("http://127.0.0.1/")
         )
         == []
     )

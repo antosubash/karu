@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import click
+
 from karu._internal.errors import KaruError
 from karu._internal.fs import resolve_app_root
-from karu.console._args import positional_args
 from karu.console.command import ConsoleContext
 from karu.i18n._check import (
     check_app,
@@ -25,12 +26,12 @@ class I18nExtractCommand:
     name = "i18n:extract"
     with_startup_hooks = False
     description = "Find text to translate and update the .po files."
-    usage = "i18n:extract [locales...]"
+    params = (click.Argument(["locales"], nargs=-1),)
 
     async def handle(self, c: ConsoleContext) -> int:
         try:
             root = locales_root(c.app)
-            locales = choose_locales(root, positional_args(c.args))
+            locales = choose_locales(root, c.params["locales"])
             if not locales:
                 c.error("Name a language to add, such as: i18n:extract es")
                 return 1
@@ -65,11 +66,11 @@ class I18nCheckCommand:
     name = "i18n:check"
     with_startup_hooks = False
     description = "Check that every translation is complete and valid."
-    usage = "i18n:check [locales...]"
+    params = (click.Argument(["locales"], nargs=-1),)
 
     async def handle(self, c: ConsoleContext) -> int:
         try:
-            report = check_app(c.app, positional_args(c.args))
+            report = check_app(c.app, c.params["locales"])
         except (KaruError, ValueError) as exc:
             c.error(str(exc))
             return 1

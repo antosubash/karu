@@ -129,11 +129,11 @@ async def test_prune_deletes_only_old_conversations(app: App) -> None:
         await store.save(Conversation(messages=_turn("new"), conversation_id="new"))
 
         missing = await client.command().run("ai:prune")
-        assert missing.exit_code == 1
+        assert missing.exit_code == 2
         for days in ("-1", "x", "1000000"):
             invalid = await client.command().run("ai:prune", f"--days={days}")
-            assert invalid.exit_code == 1
-            assert "Invalid --days value" in invalid.output
+            assert invalid.exit_code == 2
+            assert "is not a valid number of days" in invalid.output
         result = await client.command().run("ai:prune", "--days=30")
         assert result.exit_code == 0
         assert "Deleted 1 conversation(s)." in result.output

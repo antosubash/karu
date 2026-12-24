@@ -6,7 +6,8 @@ Karu renders templates synchronously with Jinja2 (`enable_async=False`) via `Vie
 
 - Methods: `register_namespace(ns, path)`, `register_function(name, fn)`, `share(key, value)`, `share_request(fn)`, `exists(name)`, `render(name, context)`, `view(name, context)`.
 - Top-level helpers: `view`, `share`, `vendor_asset`, `VendorAssets`, `ViewNotFoundError`.
-- Package publishing: `vendor:publish [--namespace=<ns>] [--force]` (`VendorPublishCommand`).
+- Package publishing: `vendor:publish [--namespace=<ns>] [--force]` (`VendorPublishCommand`) copies package views to `<VIEWS_PATH>/vendor/<ns>/` and package assets to `<PUBLIC_PATH>/vendor/<ns>/`. The app uses these copies instead of the package's files.
+- Package assets: `vendor_asset(ns, path)` returns a URL with the file's content hash (`?v=...`). Browsers may keep that URL for good; any other URL for the file is revalidated on each use.
 
 Configure directories with `VIEWS_PATH` (default `"resources/views"`) and `PUBLIC_PATH` (default `"public"`).
 
@@ -23,10 +24,14 @@ Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitSc
 Configure custom Jinja2 filters or globals once at boot with `Options(configure_views=...)`, and serve plain static files from `public/` using `public_asset_handler()` from `karu.web`:
 
 ```python
+from pathlib import Path
+
 from karu import Options, Routes
 from karu.routing import Router
 from karu.view import ViewEngine
 from karu.web import public_asset_handler
+
+PUBLIC_ROOT = Path(__file__).resolve().parent / "public"  # works from any working directory
 
 
 def configure_views(engine: ViewEngine) -> None:
@@ -34,7 +39,7 @@ def configure_views(engine: ViewEngine) -> None:
 
 
 def web_routes(r: Router) -> None:
-    r.get("/static/{path:path}", public_asset_handler("public"))
+    r.get("/static/{path:path}", public_asset_handler(PUBLIC_ROOT))
 
 
 options = Options(routes=Routes(web=web_routes), configure_views=configure_views)
@@ -46,7 +51,7 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 >
 > **Error responses bypass `stacks.web`:** Unmatched `404` responses and global-middleware errors (`400`/`403`) run outside `stacks.web` so invalid hosts or 404 scans never create sessions or run auth lookups. On shared error layouts, expect `auth_user()` to be `None` and `csrf_field()` to emit `value=""` (omit CSRF forms inside error views).
 >
-> **SSR tests with `TestClient` / `httpx`:** Wildcard `Accept: */*` (the `httpx` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
+> **SSR tests with `TestClient` / `httpx2`:** Wildcard `Accept: */*` (the `httpx2` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
 
 ```python
 from karu import Options
@@ -68,7 +73,7 @@ options = Options(middleware=configure_middleware)
 - Properties / methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
 - Static build serving: `build_asset_handler(public_path="public")` (exported from `karu.vite`) serves `public/build/{path:path}` with realpath containment, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, and sandbox CSP for active types such as SVG/HTML/JSON.
 - In `local` and `testing` environments, `vite()` returns empty markup (`""`) when neither `public/hot` nor `public/build/manifest.json` exists so templates do not need conditional `has_assets` flags. In `production`/`staging`, a missing manifest raises `FileNotFoundError`.
-- **Manifest caching:** outside `local`, the parsed manifest and the asset `version()` (also the Inertia version) are cached per `Vite` instance and revalidated with one `stat()` of `manifest.json` per call, so running `pnpm build` on a live server is picked up without a restart (open Inertia pages get a `409` and reload). With several servers, deploy the same build everywhere before switching traffic; `clear_cache()` forces a re-read.
+- **Manifest caching:** outside `local`, the parsed manifest and the asset `version()` (also the Inertia version) are cached per `Vite` instance and revalidated with one `stat()` of `manifest.json` per call, so running `pnpm build` on a live server is picked up without a restart (open Inertia pages get a `409` and reload). While the build is replacing the file, pages keep using the last good manifest. With several servers, deploy the same build everywhere before switching traffic; `clear_cache()` forces a re-read.
 - **HMR (`public/hot`):** the hot file holds the dev server URL **including its base**, e.g. `http://127.0.0.1:5173/build/`; `tags()` and `react_refresh()` join `@vite/client`, entrypoints and `@react-refresh` onto it. A bare origin (`http://127.0.0.1:5173`, written by older scaffolds) is read as `<origin>/<build_dir>` because Karu's scaffold serves the dev server under the same `/build/` base it builds with; to serve from `/`, write `http://127.0.0.1:5173/`.
 
 In the scaffolded starter template (`vite.config.ts`), `publicDir: false` prevents Vite's `outDir inside publicDir` warning, and `karuHotFilePlugin()` writes `public/hot` (the dev server's actual listening origin + `base`, so `pnpm dev --port 8123` needs no other edit; an explicit `server.origin` wins) when the Vite dev server starts and removes it cleanly on close/`SIGHUP`/`SIGINT`/`SIGTERM`/`SIGQUIT`/`exit`. Run it with `APP_ENV=local` (HMR is never used in other environments):
@@ -93,7 +98,7 @@ export default defineConfig({
 
 ## Head Tags and JSON-LD (`karu.head`)
 
-`Head` builds escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`).
+`Head` builds escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`). `render()` returns the whole head as markup, and `tags()` returns one item per element.
 
 `karu.head` also exports:
 
@@ -127,19 +132,21 @@ Key exports in `karu.inertia`:
 - Core: `InertiaManager`, `InertiaMiddleware`, `Page`, `render`, `render_page`, `resolve_page_dict`, `location`, `validate_inertia_location`.
 - Shared data & flash: `share`, `share_request`, `flash`, `INERTIA_FLASH_KEY`, `INERTIA_SHARED_EXTRA_KEY`.
 - Prop helpers: `lazy` (`LazyProp`), `optional` (`OptionalProp`), `always` (`AlwaysProp`), `defer` (`DeferProp`), `merge` (`MergeProp`), `deep_merge`, `once` (`OnceProp`), `scroll` (`ScrollProp`), `live` (`LiveProp`, `LIVE_EVENT_NAME`, `broadcast_live`).
+- Infinite scroll: `scroll(value)` takes a `CursorPaginator`, `Paginator` or `SimplePaginator`, or a callable that returns one. `page_name` names the query parameter for the next page, by default `cursor` for a `CursorPaginator` and `page` for the others.
 - Big integers: `preserve_big_integers` (`JS_MAX_SAFE_INT`).
 - SSR & DevTools: `SSRClient`, `SSRResponse`, `DevToolsEntry`, `DevToolsRecorder`.
 
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (`False`).
 
+- **Head tags:** pass `head=Head(...)` to `render()`. The tags are in the first HTML response, and later visits send them in the `head` prop, which `createInertiaApp({ serverHead: true })` applies when the visit goes to another URL. After a visit that stays on the same URL, such as a form that redirects back, Inertia's client keeps the old tags; set a title that can change there with `<Head title={...}>` in the page component. `serverHead: true` is required: without it, Inertia's client removes these tags when it starts. In the root view print them with `{{ inertia_head }}`, not with `head.render()`, whose tags the client cannot update. The `head` prop is therefore reserved: rendering or sharing a prop with that name raises `ValueError`.
 - **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` returns HTTP `419` ("Page Expired"; rendered as the Inertia error page with `InertiaMiddleware(render_errors=True)`) with header `X-CSRF-Error: token-mismatch`.
 - **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings). The scaffold's `resources/js/global.d.ts` tells `@inertiajs/core` so (`declare module "@inertiajs/core" { interface InertiaConfig { errorValueType: string[] } }`), making `form.errors.email` a `string[]` (render `form.errors.email?.[0]`); `@inertiajs/core` is a direct dependency because pnpm only applies the augmentation then. Add your shared props (`sharedPageProps`) and flash type (`flashDataType`) to the same interface.
-- **`InertiaMiddleware(render_errors=True)`** renders `403`/`404`/`419`/`500`/`503` `HttpError`s as the `Error` page for Inertia visits and HTML requests, keeping the error's headers (`X-CSRF-Error`, …) and `X-Karu-Reason`. Clients that expect JSON (`Accept: application/json`, non-Inertia XHR) still get the regular JSON error.
+- **`InertiaMiddleware(render_errors=True)`** renders `403`/`404`/`419`/`500`/`503` `HttpError`s as the `Error` page for Inertia visits and HTML requests, keeping the error's headers (`X-CSRF-Error`, …) and `X-Karu-Reason`. Clients that expect JSON (`Accept: application/json`, non-Inertia XHR) still get the regular JSON error. Server errors are reported as usual, and your own `Errors(render=...)` runs first; the `Error` page is used when it returns `None`.
 - **Testing:** use `client.inertia().get(url)` (sends `X-Inertia` and the current `X-Inertia-Version`) or `client.inertia_headers()`; see `testing.md`.
 
 ### Realtime Live Props (`karu.inertia.live`)
 
-Subscribe individual Inertia props to Karu Reverb channels so changes broadcast from handlers or background jobs trigger targeted Inertia partial reloads (`router.reload({ only: [...] })`):
+Subscribe individual Inertia props to Karu Reverb channels so changes broadcast from handlers or background jobs make Inertia reload just those props:
 
 ```python
 from karu.inertia import broadcast_live, live, render
@@ -157,12 +164,24 @@ async def orders_page(request: Request) -> Response:
 
 
 async def notify_orders_updated() -> None:
-    await broadcast_live("private-orders", props=["orders"])
+    await broadcast_live("private-orders")
 ```
 
-- `live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=0)` validates channel names using Reverb's rules (1–200 ASCII chars, rejecting `:`, whitespace, and control characters), evaluates `value` on initial render and on partial reloads requesting that prop, and emits a `liveProps` metadata map on the Inertia page payload (`{propKey: {"channels": [...], "event": ..., "throttleMs": ...}}`).
-- `broadcast_live(channel, *, event=LIVE_EVENT_NAME, props=None, except_socket_id=None)` publishes `{"props": list(props) | None}` through `karu.broadcast.broadcast()`, integrating automatically with `BroadcastFake`, `LocalDriver` (`ChannelHub`), `RedisDriver`, `to_others()`, and database `after_commit`.
-- On the client, call `useLiveProps()` from `resources/js/hooks/useLiveProps.ts` (included in the starter template) inside your React page component. It subscribes to the Reverb WebSocket endpoint (`/ws` by default), authorizes `private-`/`presence-` channels against `/broadcasting/auth`, coalesces bursts with `throttleMs`, and calls `router.reload({ only: [...] })`.
+- `live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=None)` renders like any other prop and tells the client which channels to listen on. `channel` is a name, a `Channel`, or a sequence of them, checked against Reverb's rules (1–200 ASCII characters, no `:`, whitespace or control characters). The client reloads the prop at most once per `throttle_ms`, by default once a second; `0` reloads on every event.
+- `broadcast_live(channel, *, event=LIVE_EVENT_NAME, except_socket_id=None)` tells every page with a live prop on the channel to reload it. It goes through `karu.broadcast.broadcast()`, so `BroadcastFake`, the Reverb drivers, `to_others()` and database `after_commit` work as usual. The event carries no data: each client loads the prop itself, with its own permissions.
+- To reload on your own broadcast events, pass the event's name: `live("private-orders", load_orders, event="order.shipped")`.
+
+On the client, live props are part of Inertia. `resources/js/lib/karuLive.ts` in the starter template connects them to Reverb, and `resources/js/app.tsx` turns it on:
+
+```tsx
+createInertiaApp({
+  live: karuLive(), // or karuLive({ url: "wss://ws.example.com/ws", authEndpoint: "/broadcasting/auth" })
+  serverHead: true,
+  // ...
+});
+```
+
+It opens one socket while the page has live props, reconnects with a growing delay, and reloads the live props after a lost connection comes back. The app needs a Reverb WebSocket route at `/ws`, and `karu.broadcast.routes(router)` in the web group for `private-` and `presence-` channels; see [HTTP and Routing](http-and-routing.md).
 
 ## Scaffolding New Apps (`karu new`)
 

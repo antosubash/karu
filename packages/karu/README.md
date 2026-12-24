@@ -26,6 +26,7 @@ Optional extras:
 | `karu[mail]` | SMTP mail transport (`aiosmtplib`) |
 | `karu[schedule]` | Cron schedule expressions (`croniter`) |
 | `karu[bcrypt]` | bcrypt password hashing driver (`bcrypt`) |
+| `karu[social]` | Social login with Google, GitHub and Microsoft (`authlib`, `joserfc`) |
 | `karu[i18n]` | Translations in `.po` files (`babel`) |
 | `karu[testing]` | Faker helpers in `karu.factory` (`faker`) |
 | `karu[ai]` | `karu.ai` agents and chat on Pydantic AI (`pydantic-ai-slim`) |
@@ -72,7 +73,7 @@ if __name__ == "__main__":
 
 - **Zero global state & no hidden singletons** — Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope`.
 - **Explicit wiring & fail-fast boot** — `Options` declares routes, middleware, drivers, migrations, seeders, commands, schedule, listeners, jobs, ticks, packages, and services. `App(options)` collects all configuration errors at startup into a single `StartupError`.
-- **Strict hybrid ecosystem boundary** — Pure ASGI 3.0 `Kernel` and custom `Router` over bounded engines (Starlette stateless primitives only, SQLAlchemy Core + local Alembic `Operations`, Pydantic v2, sync Jinja2, `httpx`, `cryptography`, `argon2-cffi`, per-`App` `structlog`, `obstore`, `click`, `rich`).
+- **Strict hybrid ecosystem boundary** — Pure ASGI 3.0 `Kernel` and custom `Router` over bounded engines (Starlette stateless primitives only, SQLAlchemy Core + local Alembic `Operations`, Pydantic v2, sync Jinja2, `httpx2`, `cryptography`, `argon2-cffi`, per-`App` `structlog`, `obstore`, `click`, `rich`).
 - **Bundled version-matched docs** — Inspect guides programmatically via `karu.docs.list_docs()` and `karu.docs.read_doc("documentation.md")`.
 
 ## Links

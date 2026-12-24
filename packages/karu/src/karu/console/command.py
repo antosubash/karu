@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
 
@@ -48,13 +48,18 @@ class Command(Protocol):
     ``tick_process = "name"`` sets the process kind used by ``Tick.processes`` (default: the
     command name; ``queue:work`` is ``"queue"``, ``schedule:work`` is ``"schedule"``).
 
-    Options are validated before ``handle`` runs: the accepted ``--names`` are
-    ``accepted_options`` (an iterable of names without dashes) when declared, else every
-    ``--flag`` / ``-f`` spelled in ``usage``. Options that take a value are accepted too:
-    those shown with one in ``usage`` (``--limit=<n>``) or listed in ``value_options``.
-    An unknown option fails with a did-you-mean hint (exit 1). Commands with neither
-    ``accepted_options`` nor ``usage`` accept any option; set ``accepted_options = None`` to opt
-    out explicitly. ``--force``, ``--isolated``, ``--show`` and ``--help`` are always accepted.
+    A command that serves the app, and so starts and stops it itself, sets
+    ``manages_lifespan = True``. The app is then not started around ``handle``.
+
+    Declare arguments and options with Click in ``params``, and read them from ``c.params``::
+
+        params = (
+            click.Argument(["name"]),
+            click.Option(["--limit"], type=int, default=10, help="Rows to show."),
+        )
+
+    Every command also accepts ``--force`` (read it from ``c.force``), ``--isolated`` and
+    ``-h``/``--help``, so don't declare those. Anything else is a usage error (exit 2).
     """
 
     name: str
@@ -78,8 +83,7 @@ class ConsoleContext:
 
     app: Any = None
     console: RichConsole = field(default_factory=RichConsole)
-    args: tuple[str, ...] = ()
-    options: dict[str, Any] = field(default_factory=dict)
+    params: Mapping[str, Any] = field(default_factory=dict)
     commands: dict[str, Command] = field(default_factory=dict)
     input_fn: InputFn | None = None
     search_fn: SearchFn | None = None

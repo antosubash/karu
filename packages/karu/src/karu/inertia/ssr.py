@@ -1,4 +1,4 @@
-"""Async Inertia SSR HTTP client with <title> deduplication and safe fallback."""
+"""Async Inertia SSR HTTP client with safe fallback."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+import httpx2
 
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import decode_json, encode_json
@@ -27,11 +27,6 @@ class SSRResponse:
     body: str
 
     @property
-    def has_title(self) -> bool:
-        """Return True when the SSR head includes a <title> tag."""
-        return any("<title" in tag.lower() for tag in self.head)
-
-    @property
     def is_full_root(self) -> bool:
         """Return True when SSR body already includes data-page script or app root container."""
         return "data-page=" in self.body.lower() or _APP_ROOT_RE.search(self.body) is not None
@@ -45,7 +40,7 @@ class SSRClient:
         url: str,
         *,
         timeout: float = 2.0,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         logger: Any = None,
     ) -> None:
         self._url = url
@@ -72,7 +67,7 @@ class SSRClient:
         try:
             body_bytes = encode_json(dict(page_dict))
             transport = resolve_http_transport(self._transport)
-            async with httpx.AsyncClient(
+            async with httpx2.AsyncClient(
                 timeout=self._timeout,
                 transport=transport,
                 follow_redirects=False,
@@ -82,7 +77,7 @@ class SSRClient:
                     content=body_bytes,
                     headers={"Content-Type": "application/json", "Accept": "application/json"},
                 )
-        except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
+        except (httpx2.HTTPError, OSError, ValueError, TypeError) as exc:
             self._warn(f"SSR request failed for {self._url}: {exc}", error=str(exc))
             return None
 

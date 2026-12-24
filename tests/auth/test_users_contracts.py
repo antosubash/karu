@@ -102,8 +102,13 @@ class _MemoryUsers:
         hashed = hash_remember_token(raw_token) if raw_token is not None else None
         user.set_remember_token(hashed)
 
-    async def update_password(self, user: _MemoryUser, hashed_password: str) -> None:
+    async def update_password(
+        self, user: _MemoryUser, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        if verified not in (None, user.password):
+            return False
         user.password = hashed_password
+        return True
 
 
 def _open_sqlite(tmp_path: Path, name: str) -> DB:

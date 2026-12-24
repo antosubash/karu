@@ -84,7 +84,15 @@ class Users[U](Protocol):
 
     async def update_remember_token(self, user: U, raw_token: str | None) -> None: ...
 
-    async def update_password(self, user: U, hashed_password: str) -> None: ...
+    async def update_password(
+        self, user: U, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        """Store the hash and return True, or return False if there was nothing to replace.
+
+        With ``verified``, replace only that hash, and check it in the same step as the write: a
+        password reset can commit at any moment before it.
+        """
+        ...
 
 
 @runtime_checkable

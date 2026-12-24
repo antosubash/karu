@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from karu._internal.fs import resolve_app_root
-from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
@@ -16,6 +15,7 @@ from karu.scaffold._make_base import (
     database_dir,
     display_path,
     ensure_package,
+    make_params,
     snake_case,
 )
 from karu.scaffold._registry import append_entry
@@ -25,7 +25,6 @@ __all__ = ["MakeMigrationCommand", "create_migration_file", "register_migration"
 _MIGRATION_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 _CREATE_RE = re.compile(r"^create_(\w+?)(?:_table)?$")
 _ALTER_RE = re.compile(r"^add_(\w+?)_to_(\w+?)(?:_table)?$")
-_USAGE = "make:migration <name> [--dir=<path>]"
 
 
 def _render(snake: str, full_name: str) -> str:
@@ -123,23 +122,18 @@ class MakeMigrationCommand:
     name = "make:migration"
     with_startup_hooks = False
     description = "Create a new timestamped migration file (create_<table> / add_<col>_to_<t>)."
-    usage = _USAGE
+    params = make_params()
 
     async def handle(self, c: ConsoleContext) -> int:
-        positional = positional_args(c.args, value_flags=("--dir",))
-        if not positional:
-            c.error(f"Usage: {_USAGE}")
-            return 1
-        raw_name = positional[0]
+        raw_name: str = c.params["name"]
         snake = snake_case(raw_name) if _MIGRATION_NAME_RE.match(raw_name) else ""
         if not snake:
             c.error(f"Invalid migration name {raw_name!r}; use letters, digits, and underscores.")
             return 1
         clock = getattr(c.app, "clock", None)
         now = clock.now() if clock is not None else date_now()
-        raw_dir = flag_value(c.args, "--dir")
         app_dir = resolve_app_root(c.app) / "app"
-        directory = Path(raw_dir) if raw_dir else database_dir(app_dir, "migrations")
+        directory = c.params["directory"] or database_dir(app_dir, "migrations")
         return generate_migration(c, directory, snake, now)
 
 

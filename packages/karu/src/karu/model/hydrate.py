@@ -8,7 +8,9 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Any
 
-from karu._internal.json import Sometimes, _UnsetType, decode_json
+from pydantic import MISSING
+
+from karu._internal.json import decode_json
 from karu._internal.scope import current_unit
 from karu.crypt.types import Encrypted
 from karu.db.types import JSON
@@ -218,12 +220,8 @@ def dehydrate_insert(
         field_name = _resolve_field_key(key, spec)
         if field_name is None:
             continue
-        if isinstance(val, _UnsetType):
+        if val is MISSING:
             continue
-        if isinstance(val, Sometimes):
-            if not val.is_set:
-                continue
-            val = val.value
         if field_name == spec.pk_field and val is None and spec.pk_meta.auto_increment:
             continue
         db_col = spec.field_to_column[field_name]
@@ -263,12 +261,8 @@ def dehydrate_update(
         field_name = _resolve_field_key(key, spec)
         if field_name is None or field_name == spec.pk_field:
             continue
-        if isinstance(val, _UnsetType):
+        if val is MISSING:
             continue
-        if isinstance(val, Sometimes):
-            if not val.is_set:
-                continue
-            val = val.value
         db_col = spec.field_to_column[field_name]
         payload[db_col] = _prepare_write_value(val, field_name, spec, resolved_encrypter)
 

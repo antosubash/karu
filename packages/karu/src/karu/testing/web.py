@@ -1,4 +1,4 @@
-"""Fluent TestResponse assertions wrapping httpx.Response without bare asserts."""
+"""Fluent TestResponse assertions wrapping httpx2.Response without bare asserts."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu.testing._json_assert import JsonAssertions
 
@@ -24,13 +24,13 @@ def _strip_html(raw: str) -> str:
 
 
 class TestResponse(JsonAssertions):
-    """Fluent assertion wrapper over an httpx.Response returned by TestClient."""
+    """Fluent assertion wrapper over an httpx2.Response returned by TestClient."""
 
     __test__ = False
 
     def __init__(
         self,
-        response: httpx.Response,
+        response: httpx2.Response,
         *,
         session_data: Mapping[str, Any] | None = None,
     ) -> None:
@@ -40,7 +40,7 @@ class TestResponse(JsonAssertions):
         )
 
     @property
-    def raw(self) -> httpx.Response:
+    def raw(self) -> httpx2.Response:
         return self._response
 
     @property
@@ -48,7 +48,7 @@ class TestResponse(JsonAssertions):
         return self._response.status_code
 
     @property
-    def headers(self) -> httpx.Headers:
+    def headers(self) -> httpx2.Headers:
         return self._response.headers
 
     @property
@@ -60,7 +60,7 @@ class TestResponse(JsonAssertions):
         return self._response.content
 
     @property
-    def cookies(self) -> httpx.Cookies:
+    def cookies(self) -> httpx2.Cookies:
         return self._response.cookies
 
     def diagnostics(self) -> str:
@@ -72,7 +72,7 @@ class TestResponse(JsonAssertions):
                 parts.append(f"{name.title()}: {value}")
         try:
             body = self._response.text[:300]
-        except httpx.ResponseNotRead:
+        except httpx2.ResponseNotRead:
             body = ""
         if body:
             parts.append(f"Body: {body!r}")
@@ -121,7 +121,7 @@ class TestResponse(JsonAssertions):
             from karu.testing._helpers import redirect_location_matches as _match
 
             try:
-                req_url: httpx.URL | None = self._response.request.url
+                req_url: httpx2.URL | None = self._response.request.url
             except RuntimeError:
                 req_url = None
             if not _match(location, actual_loc, req_url):

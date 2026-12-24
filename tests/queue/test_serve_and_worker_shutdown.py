@@ -297,7 +297,7 @@ async def test_queue_work_command_rejects_invalid_shutdown_timeout_and_allows_ze
     for bad in ("-5", "nan", "inf", "abc"):
         assert (
             await app_console.arun(("queue:work", "--stop-when-empty", f"--shutdown-timeout={bad}"))
-            == 1
+            == 2
         )
     assert await app_console.arun(("queue:work", "--stop-when-empty", "--shutdown-timeout=0")) == 0
 

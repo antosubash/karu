@@ -36,6 +36,10 @@ class ServedDisk:
         self._encrypter = encrypter
         self._clock = clock
 
+    def use_default_name(self, name: str) -> None:
+        """Use ``name`` in signatures unless the disk was given one."""
+        self._name = self._name or name
+
     def url(self, path: str) -> str:
         return build_storage_url(self._base_url, self._url_prefix, path)
 
@@ -102,5 +106,7 @@ class ServedDisk:
 
 def name_disk(disk: object, name: str) -> None:
     """Give a disk without a name of its own the one it is registered under."""
-    if isinstance(disk, ServedDisk) and not disk._name:
-        disk._name = name
+    # Looked up by name, so that it also reaches a disk inside a wrapper with __getattr__.
+    use_name = getattr(disk, "use_default_name", None)
+    if callable(use_name):
+        use_name(name)

@@ -25,6 +25,8 @@ class StorageManager:
     ) -> None:
         self._default_name = default
         self._disks: dict[str, Disk] = dict(disks) if disks else {}
+        for name, disk in self._disks.items():
+            name_disk(disk, name)
 
     @property
     def default_name(self) -> str:

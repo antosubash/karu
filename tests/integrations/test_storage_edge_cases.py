@@ -19,6 +19,7 @@ from karu.crypt import Encrypter, generate_key
 from karu.routing import Router
 from karu.storage import (
     Disk,
+    InvalidSignatureError,
     LocalDisk,
     MemoryDisk,
     PathConflictError,
@@ -47,6 +48,16 @@ def _app(routes: Callable[[Router], object], tmp_path: Path, **env: str) -> App:
         **env,
     }
     return App(Options(env=read_testing_env(values), routes=Routes(api=routes, api_prefix="")))
+
+
+class Wrapper:
+    """A disk around another one, as an app would write for logging or metrics."""
+
+    def __init__(self, disk: LocalDisk) -> None:
+        self._disk = disk
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._disk, name)
 
 
 def _public_routes(router: Router) -> None:
@@ -83,6 +94,17 @@ async def test_disks_without_a_name_use_the_one_they_are_registered_under(tmp_pa
             assert (await client.put(signed.url, content=b"x")).status_code == status
 
 
+def test_disks_of_a_manager_refuse_each_others_urls() -> None:
+    encrypter = Encrypter(generate_key())
+    wrapped: Any = Wrapper(MemoryDisk(encrypter=encrypter))
+    manager = StorageManager(disks={"a": MemoryDisk(encrypter=encrypter), "b": wrapped})
+    query = urlsplit(manager.disk("a").temporary_upload_url("x", _MINUTE).url).query
+    with pytest.raises(InvalidSignatureError):
+        wrapped.verify_signed_request("PUT", "x", query)
+    own = urlsplit(wrapped.temporary_upload_url("x", _MINUTE).url).query
+    assert wrapped.verify_signed_request("PUT", "x", own).path == "x"
+
+
 async def test_storage_url_settings_set_the_prefix_and_the_host(tmp_path: Path) -> None:
     def routes(router: Router) -> None:
         mount_storage_routes(router, "local", prefix="/private")
@@ -112,13 +134,6 @@ def test_an_unclear_storage_url_stops_startup(tmp_path: Path, url: str) -> None:
 
 
 async def test_a_wrapper_around_a_disk_can_be_mounted(tmp_path: Path) -> None:
-    class Wrapper:
-        def __init__(self, disk: LocalDisk) -> None:
-            self._disk = disk
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._disk, name)
-
     disk = LocalDisk(tmp_path, encrypter=Encrypter(generate_key()))
     await disk.put("a.txt", b"x")
     wrapper: Any = Wrapper(disk)

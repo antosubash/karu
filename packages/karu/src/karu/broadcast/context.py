@@ -10,6 +10,7 @@ from typing import Any
 from karu._internal.scope import after_commit, current_tx, current_unit, require_app, require_unit
 from karu.broadcast.channels import Channel
 from karu.reverb import is_valid_socket_id
+from karu.reverb.connection import SOCKET_ID_KEY
 
 __all__ = [
     "SOCKET_ID_HEADER",
@@ -22,7 +23,6 @@ __all__ = [
 ]
 
 SOCKET_ID_HEADER = "X-Socket-ID"
-_SOCKET_KEY = "karu.broadcast.socket_id"
 _TO_OTHERS_KEY = "karu.broadcast.to_others"
 
 
@@ -35,14 +35,14 @@ def socket_id() -> str | None:
     unit = current_unit()
     if unit is None:
         return None
-    stashed = unit.get_extra(_SOCKET_KEY)
+    stashed = unit.get_extra(SOCKET_ID_KEY)
     if is_valid_socket_id(stashed):
         return stashed
     request = unit.request
     headers = getattr(request, "headers", None)
     value = headers.get(SOCKET_ID_HEADER) if headers is not None else None
     if is_valid_socket_id(value):
-        unit.set_extra(_SOCKET_KEY, value)
+        unit.set_extra(SOCKET_ID_KEY, value)
         return value
     return None
 

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from karu._internal.errors import ClientDisconnectedError, HttpError, ValidationError
+from karu.i18n._translate import current_locale, tr, translate_detail
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
@@ -90,7 +91,7 @@ def _render_prod_html(status: int, detail: str) -> Response:
     safe_detail = html.escape(detail, quote=True)
     body = (
         "<!doctype html>"
-        '<html lang="en"><head><meta charset="utf-8">'
+        f'<html lang="{current_locale()}"><head><meta charset="utf-8">'
         f"<title>{status} — {safe_detail}</title></head>"
         f"<body><h1>{status}</h1><p>{safe_detail}</p></body></html>"
     )
@@ -139,11 +140,11 @@ def render_error(
     """Render an exception into a JSON or HTML Response without leaking secrets."""
     if isinstance(exc, HttpError):
         status = exc.status_code
-        detail = exc.detail
+        detail = translate_detail(exc)
         headers = exc.headers
     else:
         status = 500
-        detail = "Internal Server Error"
+        detail = tr("Internal Server Error")
         headers = {}
 
     is_inertia = request.headers.get("x-inertia", "").lower() == "true"
@@ -172,7 +173,7 @@ def render_error(
     if request.expects_json() or is_precog:
         if isinstance(exc, ValidationError):
             return json_response(
-                {"message": exc.detail, "errors": exc.errors},
+                {"message": detail, "errors": exc.errors},
                 status=status,
                 headers=headers,
             )

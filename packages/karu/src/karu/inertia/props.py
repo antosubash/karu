@@ -89,6 +89,7 @@ class OnceProp:
     fn: Callable[[], Any]
     key: str | None = None
     expires: datetime | timedelta | int | float | None = None
+    fresh: bool = False
 
 
 def lazy(fn: Callable[[], Any]) -> LazyProp:
@@ -148,11 +149,15 @@ def once(
     *,
     key: str | None = None,
     expires: datetime | timedelta | int | float | None = None,
+    fresh: bool = False,
 ) -> OnceProp:
-    """Wrap a callable as an Inertia v3 once prop with optional cache key and expiry."""
+    """Wrap a callable as an Inertia v3 once prop with optional cache key and expiry.
+
+    ``fresh=True`` sends the value even if the browser says it has it.
+    """
     if not callable(fn):
         raise TypeError("inertia.once() expects a callable.")
-    return OnceProp(fn=fn, key=key, expires=expires)
+    return OnceProp(fn=fn, key=key, expires=expires, fresh=fresh)
 
 
 async def eval_prop_value(value: Any) -> Any:

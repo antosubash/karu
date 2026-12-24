@@ -10,6 +10,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from karu._internal.errors import HttpError
 from karu._internal.scope import get_attr_without_masking
 from karu.session.stores import CookieSessionStore
 from karu.web.request import Request
@@ -17,19 +18,31 @@ from karu.web.request import Request
 type IdTokenVerifier = Callable[[str, Any], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]
 
 
-def _decode_jwt_payload(id_token: str, error_cls: type[Exception]) -> dict[str, Any]:
+class OAuthError(HttpError):
+    """Raised when an OAuth2 redirect, callback binding, or token exchange fails.
+
+    Uses HTTP 400 by contract for all OAuth failures (including state, replay, and
+    client binding mismatches). Callers wanting HTTP 403 for state/binding checks
+    can catch ``OAuthError`` and re-raise ``karu.web.ForbiddenError``.
+    """
+
+    status_code = 400
+    default_detail = "OAuth authentication failed."
+
+
+def _decode_jwt_payload(id_token: str) -> dict[str, Any]:
     parts = id_token.split(".")
     if len(parts) != 3 or not all(parts):
-        raise error_cls("Malformed OAuth id_token.")
+        raise OAuthError("Malformed OAuth id_token.")
     payload_b64 = parts[1]
     padding = "=" * (-len(payload_b64) % 4)
     try:
         raw = base64.urlsafe_b64decode(payload_b64 + padding)
         claims = json.loads(raw.decode("utf-8"))
     except Exception as exc:
-        raise error_cls("Failed to decode OAuth id_token payload.") from exc
+        raise OAuthError("Failed to decode OAuth id_token payload.") from exc
     if not isinstance(claims, dict):
-        raise error_cls("OAuth id_token payload must be a JSON object.")
+        raise OAuthError("OAuth id_token payload must be a JSON object.")
     return claims
 
 
@@ -38,38 +51,37 @@ async def verify_id_token(
     cfg: Any,
     expected_nonce: str,
     now: float,
-    error_cls: type[Exception],
     *,
     verifier: IdTokenVerifier | None = None,
     allow_unverified: bool = False,
 ) -> Mapping[str, Any]:
     """Verify OIDC id_token signature (fail-closed unless allow_unverified), aud, exp, nonce."""
     if not isinstance(id_token, str) or not id_token.strip():
-        raise error_cls("OAuth token response contains an invalid id_token.")
+        raise OAuthError("OAuth token response contains an invalid id_token.")
     if not expected_nonce:
-        raise error_cls("Missing expected OAuth nonce for id_token verification.")
+        raise OAuthError("Missing expected OAuth nonce for id_token verification.")
 
     if verifier is not None:
         try:
             result = verifier(id_token, cfg)
             claims = await result if inspect.isawaitable(result) else result
-        except error_cls:
+        except OAuthError:
             raise
         except Exception as exc:
-            raise error_cls("OAuth id_token signature verification failed.") from exc
+            raise OAuthError("OAuth id_token signature verification failed.") from exc
         if not isinstance(claims, Mapping):
-            raise error_cls("OAuth id_token verifier returned non-mapping claims.")
+            raise OAuthError("OAuth id_token verifier returned non-mapping claims.")
     elif allow_unverified:
-        claims = _decode_jwt_payload(id_token, error_cls)
+        claims = _decode_jwt_payload(id_token)
     else:
-        raise error_cls(
+        raise OAuthError(
             "OAuth id_token requires an id_token_verifier "
             "(pass allow_unverified_id_token=True only for direct-TLS or trusted token endpoints)."
         )
 
     exp = claims.get("exp")
     if isinstance(exp, bool) or not isinstance(exp, (int, float)) or float(exp) <= now:
-        raise error_cls("OAuth id_token has expired or is missing exp.")
+        raise OAuthError("OAuth id_token has expired or is missing exp.")
 
     aud = claims.get("aud")
     aud_ok = (
@@ -84,13 +96,13 @@ async def verify_id_token(
         )
     )
     if not aud_ok:
-        raise error_cls("OAuth id_token audience mismatch.")
+        raise OAuthError("OAuth id_token audience mismatch.")
 
     provided_nonce = claims.get("nonce")
     if not isinstance(provided_nonce, str) or not provided_nonce:
-        raise error_cls("OAuth id_token is missing nonce claim.")
+        raise OAuthError("OAuth id_token is missing nonce claim.")
     if not hmac.compare_digest(provided_nonce.encode("utf-8"), expected_nonce.encode("utf-8")):
-        raise error_cls("OAuth id_token nonce mismatch.")
+        raise OAuthError("OAuth id_token nonce mismatch.")
 
     return claims
 
@@ -101,28 +113,27 @@ async def consume_pending_atomic(
     provider_name: str,
     client_id: str,
     now: float,
-    error_cls: type[Exception],
 ) -> dict[str, Any]:
     """Validate, single-use pop, persist removal, and replay-guard OAuth pendingLogin."""
     sess = request.session
     if sess is None:
-        raise error_cls("OAuth callback requires an active session.")
+        raise OAuthError("OAuth callback requires an active session.")
     pending = sess.pull(pending_key)
     if not isinstance(pending, Mapping):
-        raise error_cls("Missing or already-consumed OAuth pending login state.")
+        raise OAuthError("Missing or already-consumed OAuth pending login state.")
     if pending.get("provider") != provider_name:
-        raise error_cls("OAuth provider mismatch.")
+        raise OAuthError("OAuth provider mismatch.")
     if pending.get("client_id") != client_id:
-        raise error_cls("OAuth client_id mismatch.")
+        raise OAuthError("OAuth client_id mismatch.")
     expires_at = pending.get("expires_at")
     if not isinstance(expires_at, (int, float)) or now > float(expires_at):
-        raise error_cls("OAuth pending login state has expired.")
+        raise OAuthError("OAuth pending login state has expired.")
     expected_state = str(pending.get("state", ""))
     provided_state = request.query_params.get("state", "")
     if not expected_state or not hmac.compare_digest(
         expected_state.encode("utf-8"), provided_state.encode("utf-8")
     ):
-        raise error_cls("Invalid OAuth state parameter.")
+        raise OAuthError("Invalid OAuth state parameter.")
 
     remaining_ttl = max(1.0, float(expires_at) - now)
     app = request.app
@@ -143,6 +154,6 @@ async def consume_pending_atomic(
         if cache is not None and callable(getattr(cache, "add", None)):
             state_hash = hashlib.sha256(expected_state.encode("utf-8")).hexdigest()
             if not await cache.add(f"oauth_state:{state_hash}", True, ttl=remaining_ttl):
-                raise error_cls("OAuth state has already been consumed.")
+                raise OAuthError("OAuth state has already been consumed.")
 
     return dict(pending)

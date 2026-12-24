@@ -101,7 +101,8 @@ class BoundedReceive:
     def _check_size(self, size: int) -> None:
         if size > self._max_bytes:
             raise PayloadTooLargeError(
-                f"Request body exceeds maximum allowed size of {self._max_bytes} bytes."
+                "Request body exceeds maximum allowed size of {size} bytes.",
+                values={"size": self._max_bytes},
             )
 
     async def _receive_message(self, until: int) -> None:

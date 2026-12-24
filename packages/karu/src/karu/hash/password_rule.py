@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import string
 
+from karu.i18n._translate import tr, trn
+
 __all__ = ["PasswordRule"]
 
 _SYMBOL_CHARS = frozenset(string.punctuation)
@@ -48,17 +50,29 @@ class PasswordRule:
         """Validate value and return a list of violation messages (empty when valid)."""
         errors: list[str] = []
         if self._min_length is not None and len(value) < self._min_length:
-            errors.append(f"The password must be at least {self._min_length} characters.")
+            errors.append(
+                trn(
+                    "The password must be at least {n} character.",
+                    "The password must be at least {n} characters.",
+                    self._min_length,
+                )
+            )
         if self._max_length is not None and len(value) > self._max_length:
-            errors.append(f"The password must not exceed {self._max_length} characters.")
+            errors.append(
+                trn(
+                    "The password must not exceed {n} character.",
+                    "The password must not exceed {n} characters.",
+                    self._max_length,
+                )
+            )
         if self._require_letters and not any(ch.isalpha() for ch in value):
-            errors.append("The password must contain at least one letter.")
+            errors.append(tr("The password must contain at least one letter."))
         if self._require_mixed_case and not (
             any(ch.islower() for ch in value) and any(ch.isupper() for ch in value)
         ):
-            errors.append("The password must contain both uppercase and lowercase letters.")
+            errors.append(tr("The password must contain both uppercase and lowercase letters."))
         if self._require_numbers and not any(ch.isdigit() for ch in value):
-            errors.append("The password must contain at least one number.")
+            errors.append(tr("The password must contain at least one number."))
         if self._require_symbols and not any(ch in _SYMBOL_CHARS for ch in value):
-            errors.append("The password must contain at least one symbol.")
+            errors.append(tr("The password must contain at least one symbol."))
         return errors

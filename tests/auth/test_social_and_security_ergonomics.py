@@ -132,13 +132,13 @@ async def test_verify_id_token_fails_closed_without_verifier() -> None:
     token = _unsigned_jwt({"aud": "cid", "exp": now + 300, "nonce": "n1"})
 
     with pytest.raises(OAuthError, match="id_token_verifier"):
-        await verify_id_token(token, cfg, "n1", now, OAuthError)
+        await verify_id_token(token, cfg, "n1", now)
 
-    claims = await verify_id_token(token, cfg, "n1", now, OAuthError, allow_unverified=True)
+    claims = await verify_id_token(token, cfg, "n1", now, allow_unverified=True)
     assert claims["aud"] == "cid"
 
     with pytest.raises(OAuthError, match="nonce mismatch"):
-        await verify_id_token(token, cfg, "wrong", now, OAuthError, allow_unverified=True)
+        await verify_id_token(token, cfg, "wrong", now, allow_unverified=True)
 
     # Full OAuth callback fails closed by default when token response contains id_token.
     store = MemorySessionStore()

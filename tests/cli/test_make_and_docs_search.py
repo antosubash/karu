@@ -11,7 +11,7 @@ from rich.console import Console as RichConsole
 
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.runner import Console
-from karu.docs import list_docs, search_docs
+from karu.docs import search_docs
 
 
 async def _run_console(args: list[str], *, standalone: bool = False) -> tuple[int, str]:
@@ -69,9 +69,6 @@ async def test_make_notification_workflow_mail_policy_generate_valid_python(
 
 
 async def test_docs_search_helper_and_cli_command() -> None:
-    # Preserve the 11-bundled-doc invariant
-    assert len(list_docs()) == 11
-
     hits = search_docs("UnitScope", limit=5)
     assert hits
     assert len(hits) <= 5

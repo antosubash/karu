@@ -549,6 +549,28 @@ async def test_login_uses_the_stored_password_after_a_rolled_back_change() -> No
         assert await site.status("/me", site.cookies("remember")) == 200
 
 
+async def test_password_replaced_during_a_login_ends_that_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def log_in(request: Request) -> Response:
+        guard = request.app.session_guard
+        check = request.app.hasher.check
+
+        async def reset_meanwhile(password: str, hashed: str) -> bool:
+            matches = await check(password, hashed)
+            new_hash = await request.app.hasher.make("new-password")
+            await request.app.users.update_password(await site.customer(), new_hash)
+            return matches
+
+        monkeypatch.setattr(request.app.hasher, "check", reset_meanwhile)
+        await guard.attempt(request, "ada@example.com", PASSWORD, remember=True)
+        return no_content()
+
+    async with _site(handlers={"/slow-login": log_in}) as site:
+        assert await site.status("/slow-login") == 401
+        assert await site.status("/me") == 401
+
+
 async def test_replica_does_not_accept_a_replaced_password(monkeypatch: pytest.MonkeyPatch) -> None:
     async def check(request: Request) -> Response:
         guard = request.app.session_guard

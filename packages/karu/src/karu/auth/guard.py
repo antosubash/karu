@@ -199,9 +199,9 @@ class SessionGuard[U: Authenticatable]:
             raise authenticatable_type_error(found)
         return found
 
-    async def _load_current(self, u: U) -> U:
+    async def _load_current(self, u: U, *, verified: str | None = None) -> U:
         """Return ``u`` as the primary database has it. ``u`` itself can come from a replica, or
-        hold a password change that was rolled back."""
+        hold a password change that was rolled back. Its hash must be ``verified``, if given."""
         if not isinstance(u, Authenticatable):
             raise authenticatable_type_error(u)
         with reading_from_primary():
@@ -213,6 +213,8 @@ class SessionGuard[U: Authenticatable]:
                 f"This guard's provider loads {type(stored).__name__}, not {type(u).__name__}: "
                 f"use the guard for {type(u).__name__}."
             )
+        if verified not in (None, stored.auth_password()):
+            raise UnauthorizedError("The password was changed by another request.")
         return stored
 
     async def _session_user(self, request: Request) -> U | None:
@@ -340,7 +342,7 @@ class SessionGuard[U: Authenticatable]:
         found = await self._verify_credentials(request, email, password, self._get_hasher())
         if found is None:
             return None
-        await self.login(request, found, remember=remember)
+        await self._login(request, found, remember=remember, verified=found.auth_password())
         return found
 
     async def attempt_throttled(
@@ -369,7 +371,13 @@ class SessionGuard[U: Authenticatable]:
 
     async def login(self, request: Request, u: U, *, remember: bool = False) -> Cookie | None:
         """Log ``u`` into a new session, optionally issue a remember cookie, emit LoggedIn."""
-        stored = await self._load_current(u)
+        return await self._login(request, u, remember=remember)
+
+    async def _login(
+        self, request: Request, u: U, *, remember: bool, verified: str | None = None
+    ) -> Cookie | None:
+        """Log ``u`` in, unless the password hash is no longer the ``verified`` one."""
+        stored = await self._load_current(u, verified=verified)
         cookie: Cookie | None = None
         if remember:
             if not stored.remember_token():  # else keep it: other devices rely on it
@@ -381,8 +389,9 @@ class SessionGuard[U: Authenticatable]:
         self._start_session(request, stored)
         if request.session is not None:
             request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
-        set_current_user(u, remember=False)
-        await self._dispatch(request, LoggedIn(user=u, remember=remember))
+        # Not ``u``: saving it could put a password back that was replaced meanwhile.
+        set_current_user(stored, remember=False)
+        await self._dispatch(request, LoggedIn(user=stored, remember=remember))
         return cookie
 
     async def logout(self, request: Request) -> Cookie:
@@ -404,7 +413,8 @@ class SessionGuard[U: Authenticatable]:
         bound = user()
         found = await self.authenticate_request(request)
         if found is None and isinstance(bound, Authenticatable):
-            stored = await self._load_user(bound.auth_id())
+            with reading_from_primary():
+                stored = await self._load_user(bound.auth_id())
             return stored if _is_same_user(stored, bound) else None
         return found
 
@@ -464,9 +474,7 @@ class SessionGuard[U: Authenticatable]:
         """Store ``password``, unless the hash is no longer the ``verified`` one."""
         sess = request.session if request is not None else None
         hashed = await hasher.make(password)
-        stored = await self._load_current(u)
-        if verified not in (None, stored.auth_password()):
-            raise UnauthorizedError("The password was changed by another request.")
+        stored = await self._load_current(u, verified=verified)
         renewed: list[str] = []
         remembered: list[str] = []
         if request is not None:

@@ -19,6 +19,8 @@ from karu._internal.scope import (
     current_tx,
     current_unit,
     is_tx_suppressed,
+    reading_from_primary,
+    reads_from_primary,
     reset_tx,
 )
 
@@ -40,9 +42,6 @@ __all__ = [
     "writer",
 ]
 
-_writer_override: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
-    "karu_db_writer_override", default=frozenset()
-)
 _sticky_paused: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "karu_db_sticky_paused", default=False
 )
@@ -146,8 +145,7 @@ def mark_sticky(db_identity: str) -> None:
 
 def is_writer_forced(db_identity: str) -> bool:
     """Return True if reads for db_identity must route to the primary engine."""
-    override = _writer_override.get()
-    if DB_STICKY_ALL_KEY in override or db_identity in override:
+    if reads_from_primary(db_identity):
         return True
     unit = current_unit()
     if unit is None:
@@ -161,13 +159,8 @@ def is_writer_forced(db_identity: str) -> bool:
 @contextlib.contextmanager
 def writer(db: Any = None) -> Generator[None]:
     """Force reads inside this block to route to the primary (writer) engine."""
-    current = _writer_override.get()
-    key = DB_STICKY_ALL_KEY if db is None else str(db.identity)
-    token = _writer_override.set(current | {key})
-    try:
+    with reading_from_primary(DB_STICKY_ALL_KEY if db is None else str(db.identity)):
         yield
-    finally:
-        _writer_override.reset(token)
 
 
 async def run_after_commit(callbacks: Sequence[Callable[[], Awaitable[Any] | Any]]) -> None:

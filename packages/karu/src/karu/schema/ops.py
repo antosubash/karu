@@ -31,6 +31,7 @@ __all__ = [
     "concurrent_index_sql",
     "create_indexes",
     "create_table_sync",
+    "dropped_fk_names",
     "fk_name",
     "foreign_keys",
     "has_sync_alter_ops",
@@ -180,6 +181,22 @@ def replaced_fk_names(conn: Any, bp: Blueprint) -> list[str]:
     ]
 
 
+def dropped_fk_names(conn: Any, bp: Blueprint) -> list[str]:
+    """Return the stored names of the keys to drop.
+
+    Keys made without a name have another one than ``fk_name()`` gives, or none on SQLite.
+    """
+    if not bp.dropped_foreigns:
+        return []
+    stored: dict[str, str] = {}
+    for fk in sa.inspect(conn).get_foreign_keys(bp.table):
+        generated = fk_name(bp.table, fk["constrained_columns"])
+        name = fk["name"] or generated
+        stored |= {name: name, **({} if generated in stored else {generated: name})}
+    names = [(name, short_name(name)) for name in bp.dropped_foreigns]
+    return [stored.get(name) or stored.get(short, short) for name, short in names]
+
+
 def check_name(table: str, chk: CheckDef) -> str:
     """Name an unnamed check after its SQL, so that several on one table don't collide."""
     return chk.name or short_name(f"ck_{table}_{_checksum(chk.sql)}")
@@ -214,8 +231,8 @@ def alter_postgres_sync(sync_conn: Any, bp: Blueprint) -> None:
     ops = Operations(MigrationContext.configure(sync_conn))
     for name in bp.dropped_indexes:
         ops.drop_index(short_name(name), table_name=bp.table)
-    for name in (*bp.dropped_foreigns, *replaced_fk_names(sync_conn, bp)):
-        ops.drop_constraint(short_name(name), bp.table, type_="foreignkey")
+    for name in (*dropped_fk_names(sync_conn, bp), *replaced_fk_names(sync_conn, bp)):
+        ops.drop_constraint(name, bp.table, type_="foreignkey")
     for col_name in bp.dropped_columns:
         ops.drop_column(bp.table, col_name)
     for old_name, new_name in bp.renamed_columns:

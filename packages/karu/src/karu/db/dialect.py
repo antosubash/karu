@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, time
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ __all__ = [
     "ensure_sqlite_parent_dir",
     "get_dialect",
     "normalize_db_url",
+    "raw_bind_type",
     "validate_identifier",
 ]
 
@@ -76,6 +79,26 @@ class VectorType(sa.types.UserDefinedType[Any]):
 
     def get_col_spec(self, **_kw: Any) -> str:
         return "vector" if self.dimensions is None else f"vector({self.dimensions})"
+
+
+class RawDecimal(sa.types.TypeDecorator[Any]):
+    """A Decimal in raw SQL, sent to SQLite as a number.
+
+    SQLite turns text into a number for a column, but not for an expression such as ``sum(price)``.
+    """
+
+    impl = sa.types.NullType
+    cache_ok = True
+
+    def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
+        return float(value) if dialect.name == "sqlite" else value
+
+
+def raw_bind_type(val: Any) -> sa.types.TypeEngine[Any] | None:
+    """Return the type to bind a raw SQL parameter with, or None to let SQLAlchemy choose."""
+    if isinstance(val, Decimal):
+        return RawDecimal()
+    return sa.types.NULLTYPE if isinstance(val, (date, time)) else None
 
 
 @dataclass(frozen=True, slots=True)

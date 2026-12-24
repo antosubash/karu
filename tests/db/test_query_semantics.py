@@ -18,6 +18,7 @@ from karu.config.models import DatabaseConfig
 from karu.db import (
     DB,
     JSON,
+    DBError,
     NotNullViolationError,
     UniqueViolationError,
     is_connection_lost,
@@ -336,3 +337,51 @@ async def test_sqlite_writes_that_read_first_wait_for_each_other(tmp_path: Path)
     await asyncio.gather(*(db._run_write(add_one, sql_hint="ADD") for _ in range(4)))
     assert await db.table("counters").value("n") == 4
     await db.close()
+
+
+async def _numbers(db: DB) -> Any:
+    await Schema(db).create("numbers", lambda t: (t.id(), t.integer("a"), t.integer("b")))
+    await db.table("numbers").insert_many([{"id": i, "a": i, "b": i} for i in range(1, 6)])
+    return db.table("numbers")
+
+
+async def test_decimals_in_raw_sql_compare_with_expressions(db: DB) -> None:
+    numbers = await _numbers(db)
+    assert await numbers.where_raw("a * 1.5 > :x", {"x": Decimal(3)}).count() == 3
+    sql = "SELECT count(*) FROM numbers WHERE a * 1.5 > :x"
+    assert await db.scalar(sql, {"x": Decimal(3)}) == 3
+    grouped = numbers.select("b", raw("sum(a) as total")).group_by("b")
+    assert len(await grouped.having(raw("sum(a) > :m", {"m": Decimal(3)})).get()) == 2
+    assert len(await grouped.having("total", ">", Decimal(3)).get()) == 2
+
+
+async def test_raw_fragments_may_share_a_parameter_name(db: DB) -> None:
+    numbers = await _numbers(db)
+    both = numbers.where_raw("a = :x", {"x": 1}).where_raw("b = :x", {"x": 2})
+    assert await both.count() == 0
+
+
+async def test_aliases_survive_exists_pluck_and_value(db: DB) -> None:
+    totals = (await _numbers(db)).select("id", raw("a + b as total")).order_by("total", "desc")
+    assert await totals.exists()
+    assert await totals.pluck("id") == [5, 4, 3, 2, 1]
+    assert await totals.pluck("total") == [10, 8, 6, 4, 2]
+    assert await totals.value("total") == 10
+    counts = db.table("numbers").select("a", raw("count(*) as n")).group_by("a")
+    assert len(await counts.having("n", ">=", 1).pluck("a")) == 5
+
+
+async def test_columns_compare_with_sql_expressions(db: DB) -> None:
+    numbers = await _numbers(db)
+    assert await numbers.where("a", "<", sa.func.abs(-3)).count() == 2
+
+
+async def test_joined_tables_with_the_same_column_need_a_select(db: DB) -> None:
+    joined = (await _numbers(db)).join("qs_users", "numbers.id", "=", "qs_users.id")
+    with pytest.raises(DBError, match="Ambiguous"):
+        await joined.get()
+
+
+async def test_returning_may_be_none(db: DB) -> None:
+    numbers = await _numbers(db)
+    assert (await numbers.insert({"id": 9, "a": 1, "b": 1}, returning=None)).rows == ()

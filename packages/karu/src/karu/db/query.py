@@ -256,13 +256,32 @@ class Query(QueryWriteMixin):
 
     async def value(self, col: str) -> Any:
         validate_identifier(col)
-        row = await self.select(col).first()
+        row = await self._select_only(col).first()
         return None if row is None else row.get(col.split(".")[-1])
 
     async def pluck(self, col: str) -> list[Any]:
         validate_identifier(col)
         key = col.split(".")[-1]
-        return [row.get(key) for row in await self.select(col).get()]
+        return [row.get(key) for row in await self._select_only(col).get()]
+
+    def _select_only(self, col: str) -> Query:
+        """Select one column or alias; the other clauses keep the aliases they use."""
+        aliases = select_aliases(self)
+        chosen = (
+            RawExpr(f"{aliases[col].sql} AS {col}", aliases[col].params) if col in aliases else col
+        )
+        return replace(
+            self,
+            columns=(chosen,),
+            orders=tuple(
+                replace(o, col=aliases.get(o.col, o.col)) if isinstance(o.col, str) else o
+                for o in self.orders
+            ),
+            havings=tuple(
+                replace(h, col=aliases.get(h.col, h.col)) if isinstance(h.col, str) else h
+                for h in self.havings
+            ),
+        )
 
     @property
     def _needs_subquery(self) -> bool:
@@ -285,7 +304,9 @@ class Query(QueryWriteMixin):
         return sa.column(bare)
 
     async def exists(self) -> bool:
-        one = replace(self, _limit=1, _for_update=self._for_update and not self._needs_subquery)
+        one = replace(
+            self, _limit=1, orders=(), _for_update=self._for_update and not self._needs_subquery
+        )
         return await exec_aggregate(self, one._select_over(sa.literal(1))) is not None
 
     async def _aggregate(self, fn: Any, col: str = "*") -> Any:

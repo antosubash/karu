@@ -410,7 +410,7 @@ async def test_a_migration_that_breaks_foreign_keys_is_undone(sqlite_db: DB) -> 
         await schema.db.table("teams").delete()
 
     migrator = Migrator(sqlite_db, [Migration("break", up)])
-    with pytest.raises(ForeignKeyViolationError, match="members row 1 -> teams"):
+    with pytest.raises(ForeignKeyViolationError, match="members -> teams"):
         await migrator.run()
     assert await s.has_column("teams", "name")
     assert await sqlite_db.table("teams").count() == 1
@@ -436,3 +436,68 @@ async def test_factories_keep_attributes_of_a_subclass() -> None:
             return {"tag": self.tag}
 
     assert Tagged("z").count(2).make_many() == [{"tag": "z"}, {"tag": "z"}]
+
+
+async def test_orphans_may_be_renumbered_by_a_rebuild(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("parents", lambda t: t.id())
+    await s.create(
+        "kids",
+        lambda t: (
+            t.string("code").primary(),
+            t.foreign_id("parent_id").constrained(),
+            t.string("note").nullable(),
+        ),
+    )
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("kids").insert_many([{"code": c, "parent_id": 9} for c in "abc"])
+    await sqlite_db.table("kids").where("code", "a").delete()
+
+    async def up(schema: Schema) -> None:
+        await schema.alter("kids", lambda t: t.drop_column("note"))
+
+    await Migrator(sqlite_db, [Migration("drop_note", up)]).run()
+    assert await sqlite_db.table("kids").count() == 2
+
+
+async def test_a_key_to_a_column_without_a_unique_index_does_not_block_migrations(
+    sqlite_db: DB,
+) -> None:
+    await sqlite_db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY, code TEXT)")
+    await sqlite_db.exec("CREATE TABLE c (code TEXT REFERENCES p(code))")
+
+    async def up(schema: Schema) -> None:
+        await schema.create("x", lambda t: t.id())
+
+    assert await Migrator(sqlite_db, [Migration("x", up)]).run() == ["x"]
+
+
+async def test_a_column_used_by_a_trigger_is_not_dropped(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("notes", lambda t: (t.id(), t.string("b").nullable(), t.string("c").nullable()))
+    await sqlite_db.exec("CREATE TABLE log (v TEXT)")
+    await sqlite_db.exec(
+        "CREATE TRIGGER notes_log AFTER INSERT ON notes BEGIN INSERT INTO log VALUES (new.b); END"
+    )
+    with pytest.raises(DialectCapabilityError, match="notes_log"):
+        await s.alter("notes", lambda t: t.drop_column("b"))
+    await s.alter("notes", lambda t: t.drop_column("c"))
+    await sqlite_db.table("notes").insert({"b": "x"})
+    assert await sqlite_db.table("log").count() == 1
+
+
+async def test_long_index_names_are_dropped_by_their_full_name(sqlite_db: DB) -> None:
+    s, name = Schema(sqlite_db), "ix_" + "y" * 70
+    await s.create("notes", lambda t: (t.id(), t.string("b"), t.index("b", name=name)))
+    await s.alter("notes", lambda t: t.drop_index(name))
+    assert await s.indexes("notes") == []
+
+
+async def test_foreign_keys_without_a_chosen_name_are_dropped_by_the_generated_one(db: DB) -> None:
+    s = Schema(db)
+    await s.create("teams", lambda t: t.id())
+    await db.exec(
+        "CREATE TABLE members (id INTEGER PRIMARY KEY, team_id BIGINT REFERENCES teams (id))"
+    )
+    await s.alter("members", lambda t: t.drop_foreign("fk_members_team_id"))
+    assert await s.foreign_keys("members") == []

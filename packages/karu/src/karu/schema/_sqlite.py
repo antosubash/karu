@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import BatchOperations, Operations
+from sqlalchemy.exc import OperationalError
 
 from karu.db.errors import DialectCapabilityError
 from karu.schema.blueprint import Blueprint
@@ -19,6 +20,7 @@ from karu.schema.ops import (
     alter_kwargs,
     column_uniques,
     create_indexes,
+    dropped_fk_names,
     idx_name,
     replaced_fk_names,
     sa_column,
@@ -75,9 +77,15 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
     return False
 
 
-def sqlite_foreign_key_violations(sync_conn: Any) -> set[tuple[Any, ...]]:
-    """Return (table, rowid, parent, key number) for each row whose parent is missing."""
-    return {tuple(row) for row in sync_conn.exec_driver_sql("PRAGMA foreign_key_check")}
+def sqlite_foreign_key_violations(sync_conn: Any) -> list[str]:
+    """Return a "child -> parent" line for each row whose parent is missing."""
+    found: list[str] = []
+    for table in sa.inspect(sync_conn).get_table_names():
+        # A key to a column without a unique index raises an error, and fails every insert anyway.
+        with contextlib.suppress(OperationalError):
+            rows = sync_conn.exec_driver_sql(f"PRAGMA foreign_key_check({_quote(table)})")
+            found += [f"{child} -> {parent}" for child, _, parent, _ in rows]
+    return found
 
 
 def _quote(name: str) -> str:
@@ -113,9 +121,15 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
     ).fetchall()
     replay: list[str] = []
     for kind, name, sql in objects:
-        definition = sql.partition("(")[2]  # after the names of the index and the table
-        if kind == "trigger" or not _words(definition) & dropped:
+        # An index names its columns after "(", and a trigger anywhere after its own name.
+        definition = sql.partition("(" if kind == "index" else name)[2]
+        if not _words(definition) & dropped:
             replay.append(sql)
+        elif kind == "trigger":
+            raise DialectCapabilityError(
+                f"Trigger {name!r} uses a column that is being dropped from {table!r}; drop the "
+                "trigger first."
+            )
         conn.exec_driver_sql(f"DROP {kind} {_quote(name)}")
     return replay
 
@@ -186,11 +200,15 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
     sync_conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
     ops = Operations(MigrationContext.configure(sync_conn))
     for name in bp.dropped_indexes:
-        ops.drop_index(short_name(name), table_name=bp.table)
+        exists = sync_conn.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)
+        ).scalar()
+        ops.drop_index(name if exists else short_name(name), table_name=bp.table)
+    dropped_keys = dropped_fk_names(sync_conn, bp)
     if _rebuilds_to_drop(bp):
         with _rebuild(ops, sync_conn, bp, dropped=bp.dropped_columns) as batch:
-            for name in bp.dropped_foreigns:
-                batch.drop_constraint(short_name(name), type_="foreignkey")
+            for name in dropped_keys:
+                batch.drop_constraint(name, type_="foreignkey")
             for name in bp.dropped_columns:
                 batch.drop_column(name)
     for old, new in bp.renamed_columns:

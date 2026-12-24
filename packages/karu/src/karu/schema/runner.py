@@ -219,10 +219,11 @@ class Schema:
         async with self.db.sqlite_transaction_without_foreign_keys() as tx:
             before = await tx.conn.run_sync(sqlite_foreign_key_violations)
             yield
-            broken = await tx.conn.run_sync(sqlite_foreign_key_violations) - before
-            if broken:
-                rows = ", ".join(f"{table} row {row} -> {to}" for table, row, to, _ in broken)
-                raise ForeignKeyViolationError(f"Foreign key check failed: {rows}")
+            after = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            if len(after) > len(before):  # a rebuild can renumber rows, so only count them
+                raise ForeignKeyViolationError(
+                    f"Foreign key check failed: {', '.join(sorted(set(after)))}"
+                )
 
     @contextlib.asynccontextmanager
     async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:

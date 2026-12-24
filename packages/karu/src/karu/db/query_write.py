@@ -22,10 +22,10 @@ class QueryWriteMixin:
     __slots__ = ()
 
     async def insert(
-        self: Any, data: Any, *, returning: Sequence[str] = (), idempotent: bool = False
+        self: Any, data: Any, *, returning: Sequence[str] | None = None, idempotent: bool = False
     ) -> ExecResult:
         row = _normalize_row(data)
-        tbl = self._table_with((*row, *returning))
+        tbl = self._table_with((*row, *(returning or ())))
         stmt = _returning(sa.insert(tbl).values(row), tbl, returning)
         return await self.db._run_write(
             lambda c: exec_stmt(c, stmt),
@@ -38,13 +38,13 @@ class QueryWriteMixin:
         self: Any,
         rows: Sequence[Any],
         *,
-        returning: Sequence[str] = (),
+        returning: Sequence[str] | None = None,
         idempotent: bool = False,
     ) -> ExecResult:
         normalized = _normalize_rows(rows, "insert_many")
         if not normalized:
             return ExecResult(rowcount=0)
-        tbl = self._table_with((*normalized[0], *returning))
+        tbl = self._table_with((*normalized[0], *(returning or ())))
         stmt = _returning(sa.insert(tbl), tbl, returning)
         return await self._write_rows("INSERT MANY", stmt, normalized, idempotent)
 
@@ -54,13 +54,13 @@ class QueryWriteMixin:
         conflict_cols: Sequence[str],
         update_cols: Sequence[str] = (),
         *,
-        returning: Sequence[str] = (),
+        returning: Sequence[str] | None = None,
         idempotent: bool = False,
     ) -> ExecResult:
         normalized = _normalize_rows(rows, "upsert")
         if not normalized:
             return ExecResult(rowcount=0)
-        tbl = self._table_with((*normalized[0], *conflict_cols, *update_cols, *returning))
+        tbl = self._table_with((*normalized[0], *conflict_cols, *update_cols, *(returning or ())))
         stmt = self.db.dialect.build_upsert(tbl, conflict_cols, update_cols)
         stmt = _returning(stmt, tbl, returning)
         return await self._write_rows("UPSERT", stmt, normalized, idempotent)
@@ -183,7 +183,7 @@ def _normalize_rows(rows: Sequence[Any], op: str) -> list[dict[str, Any]]:
     return out
 
 
-def _returning(stmt: Any, tbl: sa.Table, cols: Sequence[str]) -> Any:
+def _returning(stmt: Any, tbl: sa.Table, cols: Sequence[str] | None) -> Any:
     return stmt.returning(*(tbl.c[c] for c in cols)) if cols else stmt
 
 

@@ -6,6 +6,7 @@ import contextlib
 import inspect
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -20,7 +21,7 @@ from karu.db._sqlite import (
     configure_sqlite_events,
     is_sqlite_memory,
 )
-from karu.db.dialect import VectorType, ensure_sqlite_parent_dir, normalize_db_url
+from karu.db.dialect import RawDecimal, VectorType, ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import ConnectionLostError, is_connection_lost, translate_db_error
 from karu.db.types import ExecResult, RawExpr, to_db_value
 
@@ -257,7 +258,9 @@ async def execute_standalone[T](
 def coerce_sql(sql: str | RawExpr, params: Mapping[str, Any] | None) -> tuple[Any, dict[str, Any]]:
     if isinstance(sql, RawExpr):
         sql, params = sql.sql, {**sql.params, **(params or {})}
-    return sa.text(sql), {key: to_db_value(val) for key, val in (params or {}).items()}
+    bound = {key: to_db_value(val) for key, val in (params or {}).items()}
+    types = {key: RawDecimal() for key, val in bound.items() if isinstance(val, Decimal)}
+    return sa.text(sql).bindparams(*(sa.bindparam(k, type_=t) for k, t in types.items())), bound
 
 
 def is_db_exc(exc: BaseException) -> bool:
@@ -278,6 +281,8 @@ async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:
 
 def rows_as_dicts(result: Any) -> list[dict[str, Any]]:
     keys = tuple(result.keys())
+    if len(set(keys)) < len(keys):  # refuses the names that two joined tables share
+        return [dict(row) for row in result.mappings()]
     return [dict(zip(keys, row, strict=True)) for row in result]
 
 

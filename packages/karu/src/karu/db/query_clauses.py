@@ -6,8 +6,7 @@ import operator
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
-from decimal import Decimal
+from datetime import date, datetime
 from types import MappingProxyType
 from typing import Any
 
@@ -16,7 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement, Grouping
 
 from karu.db._search_clauses import compile_full_text_clause, compile_vector_order
 from karu.db._where_in import compile_in
-from karu.db.dialect import Dialect, validate_identifier
+from karu.db.dialect import Dialect, raw_bind_type, validate_identifier
 from karu.db.errors import InvalidIdentifierError
 from karu.db.registry import TableRegistry
 from karu.db.types import RawExpr, coerce_dialect_value, to_db_value
@@ -38,26 +37,24 @@ __all__ = [
 ]
 
 
-def bind_value(val: Any) -> Any:
+def bind_value(val: Any, *, raw: bool = False) -> Any:
     """Return ``val`` as a bind without a type, so the column decides how it is read.
 
     SQLAlchemy would otherwise cast strings to VARCHAR on PostgreSQL, which can't be compared with
-    uuid or integer columns, and write datetimes in another format on SQLite.
+    uuid or integer columns, and write datetimes in another format on SQLite. ``raw`` is for a
+    comparison with raw SQL instead of a column.
     """
-    if val is None:
-        return None
-    return sa.bindparam("karu_p", to_db_value(val), unique=True, type_=sa.types.NULLTYPE)
+    if val is None or isinstance(val, sa.ClauseElement):
+        return val
+    type_ = (raw_bind_type(val) if raw else None) or sa.types.NULLTYPE
+    return sa.bindparam("karu_p", to_db_value(val), unique=True, type_=type_)
 
 
 def raw_text(expr: RawExpr) -> sa.TextClause:
-    """Compile raw SQL, with dates and Decimals untyped as in ``bind_value()``."""
+    """Compile raw SQL. Its parameters are renamed, as another fragment may use the same names."""
     return sa.text(expr.sql).bindparams(
         *(
-            sa.bindparam(
-                key,
-                to_db_value(val),
-                type_=sa.types.NULLTYPE if isinstance(val, (date, time, Decimal)) else None,
-            )
+            sa.bindparam(key, to_db_value(val), unique=True, type_=raw_bind_type(val))
             for key, val in expr.params.items()
         )
     )
@@ -148,11 +145,8 @@ def _compare(left: Any, op: str, val: Any) -> ColumnElement[bool]:
     return _apply_binary_op(left, op, bind_value(val))
 
 
-def _compare_raw(expr: RawExpr, op: str, val: Any, dialect: Dialect) -> ColumnElement[bool]:
-    if isinstance(val, Decimal) and dialect.name == "sqlite":
-        # A column turns the text of a Decimal into a number, but an expression doesn't.
-        val = float(val)
-    return _compare(raw_condition(expr), op, val)
+def _compare_raw(expr: RawExpr, op: str, val: Any) -> ColumnElement[bool]:
+    return _apply_binary_op(raw_condition(expr), op, bind_value(val, raw=True))
 
 
 def _apply_binary_op(left: Any, op: str, val: Any) -> ColumnElement[bool]:
@@ -170,7 +164,7 @@ def _compile_where_clause(
     if kind == "cmp":
         col, op, val = args
         if isinstance(col, RawExpr):
-            return _compare_raw(col, op, val, dialect)
+            return _compare_raw(col, op, val)
         return _compare(col_ref(registry, table_name, col), op, val)
     if kind == "in":
         col, vals, negate = args
@@ -287,7 +281,7 @@ def _from_clause(query: Any) -> Any:
 
 
 def _having_exprs(query: Any) -> list[Any]:
-    registry, dialect = query.db.registry, query.db.dialect
+    registry = query.db.registry
     aliases = select_aliases(query)
     exprs: list[Any] = []
     for h in query.havings:
@@ -298,7 +292,7 @@ def _having_exprs(query: Any) -> list[Any]:
         elif not h.op:
             exprs.append(raw_condition(col))
         else:
-            exprs.append(_compare_raw(col, h.op, h.val, dialect))
+            exprs.append(_compare_raw(col, h.op, h.val))
     return exprs
 
 

@@ -118,7 +118,7 @@ filters = await request.validate_query(Filters, final=False)
 data = await request.validate(CreateBooking)
 ```
 
-A `validate()` call inside a rule never ends the request. Pass `precognitive=False` to plain `validate()` to get the same elsewhere.
+A `validate()` call inside a rule or `authorize()` never ends the request. In middleware, or anywhere else outside the handler, pass `precognitive=False` to plain `validate()` to get the same.
 
 ### File uploads
 

@@ -226,6 +226,24 @@ def _rows_after(
     return _build
 
 
+def _select_keys(query: Any, columns: tuple[str, ...]) -> tuple[Any, tuple[str, ...]]:
+    """Return the query, and the row keys that hold the values of ``columns``.
+
+    On a join, the row's ``id`` may be another table's, so the values get names of their own.
+    """
+    if not query.joins or query.unions:
+        return query, tuple(map(_row_key, columns))
+    keys = tuple(f"_cursor_{index}" for index in range(len(columns)))
+    from karu.db.types import RawExpr, raw
+
+    extra: list[RawExpr] = []
+    for column, key in zip(columns, keys, strict=True):
+        full = column if "." in column else f"{query.table_name}.{column}"
+        quoted = ".".join(f'"{part}"' for part in full.split("."))
+        extra.append(raw(f'{quoted} AS "{key}"'))
+    return replace(query, columns=(*(query.columns or ("*",)), *extra)), keys
+
+
 def _row_key(column: str) -> str:
     """Return the key of a possibly qualified column in a result row."""
     return column.split(".")[-1]
@@ -260,7 +278,7 @@ async def cursor_paginate_query[T](
 
     is_prev = parsed is not None and not parsed.points_to_next
     sort_dir = ("desc" if norm_dir == "asc" else "asc") if is_prev else norm_dir
-    q = replace(query, orders=())
+    q, keys = _select_keys(replace(query, orders=()), columns)
     for column in columns:
         q = q.order_by(column, sort_dir)
     if parsed is not None:
@@ -294,15 +312,10 @@ async def cursor_paginate_query[T](
         has_prev = parsed is not None
         has_next = extra
 
-    def _vals(row: dict[str, Any]) -> tuple[Any, ...]:
-        return tuple(row[_row_key(column)] for column in columns)
-
-    prev_cursor = (
-        Cursor(values=_vals(page_rows[0]), points_to_next=False).encode() if has_prev else None
-    )
-    next_cursor = (
-        Cursor(values=_vals(page_rows[-1]), points_to_next=True).encode() if has_next else None
-    )
+    take = dict.pop if q.columns != query.columns else dict.__getitem__
+    values = [tuple(take(row, key) for key in keys) for row in page_rows]
+    prev_cursor = Cursor(values=values[0], points_to_next=False).encode() if has_prev else None
+    next_cursor = Cursor(values=values[-1], points_to_next=True).encode() if has_next else None
     items = [mapper(row) for row in page_rows] if mapper is not None else page_rows
     return CursorPaginator(
         items=items,

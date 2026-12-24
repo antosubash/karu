@@ -397,3 +397,26 @@ async def test_huge_page_numbers_give_an_empty_page(db: DB) -> None:
     assert (page.items, page.total, page.next_page) == ([], 1, None)
     simple = await simple_paginate_query(db.table("rows_t"), page=10**20)
     assert (simple.items, simple.has_more_pages) == ([], False)
+
+
+@pytest.mark.parametrize("columns", [("reads.title", "readers.id"), ("reads.*",)])
+async def test_cursor_on_a_join_ignores_the_other_tables_id(
+    db: DB, columns: tuple[str, ...]
+) -> None:
+    await db.exec("CREATE TABLE readers (id INTEGER PRIMARY KEY)")
+    await db.exec("CREATE TABLE reads (id INTEGER PRIMARY KEY, title TEXT, reader_id INTEGER)")
+    for reader in (101, 102):
+        await db.table("readers").insert({"id": reader})
+    for n in range(1, 7):
+        await db.table("reads").insert({"id": n, "title": f"t{n}", "reader_id": 101 + n % 2})
+    query = db.table("reads").select(*columns).join("readers", "reader_id", "=", "id")
+    titles: list[str] = []
+    cursor = None
+    while True:
+        page = await cursor_paginate_query(query, order_column="title", cursor=cursor, per_page=2)
+        titles += [row["title"] for row in page.items]
+        assert not [key for row in page.items for key in row if key.startswith("_cursor")]
+        cursor = page.next_cursor
+        if cursor is None:
+            break
+    assert titles == [f"t{n}" for n in range(1, 7)]

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any, Literal, NamedTuple, NotRequired, TypedDict, cast
+from typing import Annotated, Any, Literal, NamedTuple, NewType, NotRequired, TypedDict, cast
 
 import pytest
 from pydantic import (
@@ -701,3 +701,36 @@ def test_a_document_inside_a_zip_does_not_make_it_a_document(streamed: bool) -> 
     assert str(sniff_mime(document)).endswith("wordprocessingml.document")
     if not streamed:  # a stream has no sizes to skip the inner file with
         assert sniff_mime(_zip(**{"a.txt": b"x", "a.docx": document})) == "application/zip"
+
+
+async def test_rules_get_the_declared_default_when_another_field_fails() -> None:
+    class _Item(BaseModel):
+        price: int
+        qty: int = 1
+
+    class _Order(_Item):
+        items: list[_Item]
+        tags: list[str] = Field(default_factory=list)
+
+    seen: list[Any] = []
+    rules = [field(name, seen.append) for name in ("items.*.qty", "qty", "tags")]
+    assert await _errors(_Order, {"price": 1, "items": [{"price": "x"}]}, *rules) == [
+        "items.0.price"
+    ]
+    assert seen == [1, 1, []]
+
+
+async def test_secrets_behind_a_new_type_or_root_model_stay_out_of_old_input() -> None:
+    pin_type = NewType("pin_type", SecretStr)
+
+    class _Pin(RootModel[SecretStr]):
+        pass
+
+    class _Card(BaseModel):
+        first: pin_type
+        second: _Pin
+        n: int
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Card, {"first": "1", "second": "2", "n": "x"})
+    assert caught.value.old_input == {"n": "x"}

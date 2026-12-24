@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import NoneType
@@ -54,8 +54,18 @@ _MAY_NEED_TRIMMING_RE = re.compile(
 )
 
 
-_checking_rules: ContextVar[bool] = ContextVar("karu_checking_rules", default=False)
-"""Whether a rule is running, whose own ``validate()`` calls must not end a live validation."""
+_inside_hook: ContextVar[bool] = ContextVar("karu_inside_validation_hook", default=False)
+
+
+@contextlib.contextmanager
+def _running_hook() -> Generator[None]:
+    """Keep the ``validate()`` calls of a rule or ``authorize()`` from ending live validation."""
+    token = _inside_hook.set(True)
+    try:
+        yield
+    finally:
+        _inside_hook.reset(token)
+
 
 _LIST_ERRORS = frozenset(
     {"deque_type", "list_type", "sequence_str", "set_type", "frozen_set_type", "tuple_type"}
@@ -191,17 +201,20 @@ def _rule_data(cls: Any, submitted: Mapping[str, Any], validated: Any) -> dict[s
     return data
 
 
-def _under_requested_names(
-    cls: Any, submitted: Any, errors: Mapping[str, list[str]], validate_only: Sequence[str]
-) -> dict[str, list[str]]:
-    """Move an error from a field's alias to its own name, if the client asked for that one."""
-    selection = FieldSelection(validate_only)
-    out: dict[str, list[str]] = {}
-    for path, messages in errors.items():
-        name = ".".join(locate_one(cls, submitted, path.split(".")).names)
-        key = name if selection.includes(name) and not selection.includes(path) else path
-        out.setdefault(key, []).extend(messages)
-    return out
+def _requested_names(
+    cls: Any, submitted: Any, paths: Iterable[str], selection: FieldSelection
+) -> dict[str, str]:
+    """Return what to call each failed path: its field names, if the client asked for those."""
+
+    def _asked_for(path: str) -> bool:
+        return selection.includes(path) or selection.has_inside(path)
+
+    branches: dict[tuple[str, ...], Any] = {}
+    called: dict[str, str] = {}
+    for path in paths:
+        name = ".".join(locate_one(cls, submitted, path.split("."), branches).names)
+        called[path] = name if _asked_for(name) and not _asked_for(path) else path
+    return called
 
 
 def _confirmation_names(
@@ -236,13 +249,13 @@ async def validate[T](
 
     During a Precognition request, passing validation ends the handler. Pass ``final=False``
     when the handler validates something else afterwards, or ``precognitive=False`` to validate
-    as in any other request. A call from inside a rule always does the latter.
+    as in any other request. A call from a rule or ``authorize()`` always does the latter.
     """
     active_request = request
     if active_request is None and (unit := current_unit()) is not None:
         active_request = unit.request
     if precognitive is None:
-        precognitive = not _checking_rules.get() and is_precognition_request(active_request)
+        precognitive = not _inside_hook.get() and is_precognition_request(active_request)
         if precognitive and validate_only is None:
             validate_only = parse_validate_only(active_request)
 
@@ -272,15 +285,19 @@ async def validate[T](
             validated=validated,
             submitted=submitted,
         )
-        token = _checking_rules.set(True)
-        try:
-            await _run_phase_2(rules, submitted, errors, base=base, validate_only=validate_only)
-        finally:
-            _checking_rules.reset(token)
+        # The handler goes on with this model after ``final=False``, so then all of it is checked.
+        only = validate_only if final else None
+        with _running_hook():
+            await _run_phase_2(rules, submitted, errors, base=base, validate_only=only)
 
     if precognitive:
         if validate_only is not None:
-            errors = _under_requested_names(cls, submitted, errors, validate_only)
+            called = _requested_names(cls, submitted, errors, FieldSelection(validate_only))
+            unchecked = {called.get(path, path) for path in unchecked}
+            renamed: dict[str, list[str]] = {}
+            for path, messages in errors.items():
+                renamed.setdefault(called[path], []).extend(messages)
+            errors = renamed
         requested = filter_precognition_errors(errors, validate_only, unchecked=unchecked)
         # With an error elsewhere there is no model, so the handler can't go on to a later call.
         if not requested and (final or errors):
@@ -312,7 +329,8 @@ async def validate_request[T](
             "validate_request expects (request, model_cls), not (model_cls, request). "
             "Swap the arguments or call `await request.validate(ModelCls)`."
         )
-    await run_phase_0(cls, request)
+    with _running_hook():
+        await run_phase_0(cls, request)
 
     if bag == "default":
         bag = request.headers.get("x-inertia-error-bag", "").strip() or bag

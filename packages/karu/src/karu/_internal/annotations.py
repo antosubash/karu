@@ -11,6 +11,7 @@ from typing import (
     Annotated,
     Any,
     Literal,
+    NewType,
     NotRequired,
     Required,
     TypeAliasType,
@@ -22,7 +23,15 @@ from typing import (
     is_typeddict,
 )
 
-from pydantic import MISSING, AliasChoices, AliasGenerator, AliasPath, BaseModel, TypeAdapter
+from pydantic import (
+    MISSING,
+    AliasChoices,
+    AliasGenerator,
+    AliasPath,
+    BaseModel,
+    RootModel,
+    TypeAdapter,
+)
 from pydantic.dataclasses import rebuild_dataclass
 from pydantic.fields import FieldInfo
 
@@ -58,8 +67,10 @@ def _substitute(tp: Any, given: Mapping[Any, Any]) -> Any:
 
 
 def expand_alias(tp: Any) -> Any:
-    """Return what a ``type X = ...`` alias stands for, or ``tp`` itself."""
+    """Return what a ``type X = ...`` alias or a NewType stands for, or ``tp`` itself."""
     while True:
+        if isinstance(tp, NewType):
+            tp = tp.__supertype__
         if isinstance(tp, TypeAliasType):
             tp = tp.__value__
         elif isinstance(origin := get_origin(tp), TypeAliasType):
@@ -105,6 +116,8 @@ def iter_types(annotation: Any) -> Iterator[Any]:
         origin = get_origin(tp)
         if origin is None:
             yield tp
+            if isinstance(tp, type) and issubclass(tp, RootModel):  # it is what it holds
+                pending.append(field_infos(tp)["root"].annotation)
             continue
         if origin is not Annotated:
             yield origin

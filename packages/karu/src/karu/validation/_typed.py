@@ -9,7 +9,8 @@ from typing import Any, Literal, get_args, get_origin
 
 from pydantic import MISSING, RootModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
-from pydantic_core import to_json
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined, to_json
 
 from karu._internal.annotations import (
     InputKeys,
@@ -54,6 +55,8 @@ class FieldTarget:
     """The innermost list or mapping item that holds the field, when there is one."""
     outer: Any = None
     """The type whose Pydantic config the field takes."""
+    info: FieldInfo | None = None
+    """The field's declaration, when it is a field that the client could have sent."""
 
     def parse(self, value: Any) -> Any:
         """Return a value parsed as the field's declared type, else ``UNRESOLVED``."""
@@ -72,9 +75,16 @@ class FieldTarget:
             if key not in parsed_items:
                 parsed_items[key] = self.item.parse(self.item.value)
             out = read_validated(parsed_items[key], self.names[len(key) :])
-        if out is UNRESOLVED and self.value is not UNRESOLVED:
-            return self.parse(self.value)
-        return out
+        if out is not UNRESOLVED:
+            return out
+        return self._default() if self.value is UNRESOLVED else self.parse(self.value)
+
+    def _default(self) -> Any:
+        """Return the declared default, for when an error elsewhere leaves no model to read."""
+        if self.info is None or self.info.default_factory_takes_validated_data:
+            return UNRESOLVED
+        default = self.info.get_default(call_default_factory=True)
+        return UNRESOLVED if default is MISSING or default is PydanticUndefined else default
 
 
 def _find_field(owner: Any, segment: str, outer: Any) -> str | None:
@@ -141,8 +151,9 @@ def _target(
     value: Any,
     outer: Any,
     item: FieldTarget | None = None,
+    info: FieldInfo | None = None,
 ) -> FieldTarget:
-    return FieldTarget(".".join(map(str, path)), names, annotation, value, item, outer)
+    return FieldTarget(".".join(map(str, path)), names, annotation, value, item, outer, info)
 
 
 def locate(
@@ -169,9 +180,10 @@ def locate(
         names: tuple[str, ...],
         item: FieldTarget | None,
         outer: Any,
+        info: FieldInfo | None = None,
     ) -> Iterator[FieldTarget]:
         if not segments:
-            yield _target(path, names, tp, node, outer, item)
+            yield _target(path, names, tp, node, outer, item, info)
             return
         declared, tp = tp, _structure(tp)
         if union_choices(tp) and node is not UNRESOLVED:
@@ -203,7 +215,7 @@ def locate(
             name = _find_field(tp, ".".join(segments), outer)
             rest = rest if name is None else []
         if name is None:
-            name, child, candidates = segment, _item_type(tp, segment), [(segment,)]
+            info, name, child, candidates = None, segment, _item_type(tp, segment), [(segment,)]
         else:
             info = field_infos(tp, outer)[name]
             child, candidates = annotation_of(info), input_keys(tp, name, info, outer)
@@ -214,7 +226,8 @@ def locate(
             keys, value = candidates[0], UNRESOLVED
         if is_index:
             item = _target((*path, *keys), (*names, name), child, value, outer)
-        yield from _walk(value, child, rest, (*path, *keys), (*names, name), item, outer)
+        info = None if node is UNRESOLVED else info
+        yield from _walk(value, child, rest, (*path, *keys), (*names, name), item, outer, info)
 
     if isinstance(pattern, str):
         pattern = [_EVERY if part == "*" else part for part in pattern.split(".")]

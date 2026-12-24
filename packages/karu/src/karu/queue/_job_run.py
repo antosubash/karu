@@ -1,0 +1,420 @@
+"""One attempt at a job: run its body, then settle it with the driver, its chain and its batch."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import inspect
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
+
+from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
+from karu._internal.signals import being_cancelled
+from karu.metrics.collectors import record_queue_job
+from karu.queue._debounce import claim_debounced
+from karu.queue._manager_helpers import push_unique, queue_span_attrs, queue_tracer
+from karu.queue._report import contained, log_job_event, report_queue_error
+from karu.queue.contracts import (
+    Failer,
+    JobEnvelope,
+    JobFailed,
+    JobProcessed,
+    JobProcessing,
+    JobReleasedError,
+    JobTimeoutError,
+    QueueError,
+    Renewer,
+    UnknownJobError,
+    now_ts,
+    runs_inline,
+)
+from karu.queue.job import FunctionJob, job_middleware_of
+
+__all__ = ["JobRun"]
+
+type Outcome = Literal["succeeded", "failed", "released"]
+
+
+@dataclass(slots=True)
+class JobRun:
+    """One attempt at ``envelope``. ``outcome`` is final once ``execute`` returns or raises."""
+
+    manager: Any
+    envelope: JobEnvelope
+    driver: Any = None
+    receipt_id: str | None = None
+    connection: str = "default"
+    log_lifecycle: bool = False
+    outcome: Outcome = "succeeded"
+    settled: bool = False
+    result: Any = None
+    _thread_left_running: bool = False
+    _started: float = field(default_factory=time.perf_counter)
+
+    @property
+    def _reserved(self) -> bool:
+        return self.driver is not None and self.receipt_id is not None
+
+    @property
+    def _renews(self) -> bool:
+        return self._reserved and isinstance(self.driver, Renewer)
+
+    @property
+    def _can_retry(self) -> bool:
+        return self._reserved and not runs_inline(self.driver)
+
+    async def execute(self, *, rethrow: bool = False) -> Any:
+        """Run the job in its own unit and tracing span, and return the job's result."""
+        attrs = queue_span_attrs(self.envelope)
+        async with (
+            enter_unit(self.manager.app, clock=self.manager.clock) as unit,
+            queue_tracer(self.manager).start_span("queue.process", attrs) as span,
+        ):
+            error = await self._attempt(unit)
+            if self.outcome != "released":
+                label = "processed" if self.outcome == "succeeded" else "failed"
+                record_queue_job(self.manager.app, self.envelope.queue, label)
+            if error is not None:
+                span.record_exception(error)
+                if rethrow:
+                    raise error
+        return self.result
+
+    async def _attempt(self, unit: Any) -> BaseException | None:
+        envelope = self.envelope
+        try:
+            job_obj = self.manager.registry.deserialize(envelope.job_name, envelope.payload)
+        except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
+            await self._fail(exc)
+            await self._emit_processed(None, exc)
+            return exc
+        if await self._was_cancelled() or await self._was_replaced():
+            return None
+        if envelope.attempts > envelope.max_tries and self._renews:
+            # Its last tries never reported back, so it may be what stops the workers. Without
+            # renewal it may just be a long job that is still running.
+            exhausted = QueueError(
+                f"Job {envelope.job_name!r} was started {envelope.max_tries} time(s) without "
+                "finishing; its worker may have been killed."
+            )
+            await self._fail(exhausted)
+            await self._emit_processed(job_obj, exhausted)
+            return exhausted
+        await self.manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
+        if self.log_lifecycle:
+            log_job_event(self.manager, "info", "queue.job.processing", envelope)
+        self._started = time.perf_counter()
+        error = await self._run_body(job_obj, unit)
+        if error is None:
+            await self._succeed()
+        elif isinstance(error, JobReleasedError):
+            await self._release(error)
+        else:
+            await self._retry_or_fail(error)
+        await self._emit_processed(job_obj, error)
+        return None if isinstance(error, JobReleasedError) else error
+
+    async def _run_body(self, job_obj: Any, unit: Any) -> BaseException | None:
+        """Run the body and its finish callbacks; return its error instead of raising it."""
+        error: BaseException | None = None
+        async with self._renewing():
+            set_hidden_log_attrs(self.envelope.hidden_log_attrs)
+            try:
+                self.result = await self._call(job_obj)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except asyncio.CancelledError as exc:
+                if being_cancelled():
+                    raise
+                error = QueueError(f"Job {self.envelope.job_name!r} was cancelled by its own code.")
+                error.__cause__ = exc
+            except BaseException as exc:
+                error = exc
+            finally:
+                set_hidden_log_attrs(())
+            if unit.finisher is not None:
+                await unit.finisher.drain(_find_reporter(self.manager.app))
+        return error
+
+    async def _call(self, job_obj: Any) -> Any:
+        """Run the job's middleware and body within the job's timeout."""
+
+        async def _invoke() -> Any:
+            # The worker runs a sync function in a thread; its ``handle`` would block the loop.
+            body = job_obj.body if isinstance(job_obj, FunctionJob) else job_obj.handle
+            if inspect.iscoroutinefunction(body):
+                return await body()
+            try:
+                result = await _run_in_thread(body)
+            except asyncio.CancelledError:
+                self._thread_left_running = True
+                raise
+            return await result if inspect.isawaitable(result) else result
+
+        envelope = self.envelope
+        try:
+            async with asyncio.timeout(envelope.timeout) as limit:
+                return await _run_middleware(job_middleware_of(job_obj), job_obj, envelope, _invoke)
+        except TimeoutError as exc:
+            if not limit.expired():
+                raise  # the job's own, for example from a socket
+            raise JobTimeoutError(
+                f"Job {envelope.job_name!r} timed out after {envelope.timeout}s."
+            ) from exc
+
+    @asynccontextmanager
+    async def _renewing(self) -> AsyncGenerator[None]:
+        """Keep the reservation alive, so that a long job is not given to a second worker."""
+        if not self._renews:
+            yield
+            return
+        interval = max(0.01, self.driver.retry_after / 3)
+        renewal = asyncio.create_task(self._renew_until_cancelled(interval))
+        try:
+            yield
+        finally:
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
+
+    async def _renew_until_cancelled(self, interval: float) -> None:
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                held = await self.driver.renew(self.receipt_id)
+            except Exception as exc:
+                self._log("warning", "queue.job.renew_failed", error=str(exc))
+                continue
+            if not held:
+                return  # settling the job finds this out too, and logs it
+
+    # --- settling ---------------------------------------------------------------------------
+
+    async def _succeed(self) -> None:
+        if not await self._ack():
+            return
+        if self.log_lifecycle:
+            self._log("info", "queue.job.processed", duration_ms=self._elapsed_ms())
+        await self._after_success(advance=True)
+
+    async def _release(self, released: JobReleasedError) -> None:
+        self.outcome = "released"
+        if self._can_retry:
+            if not await self._give_back(released.delay):
+                return
+            self._log(
+                "debug", "queue.job.released",
+                delay=released.delay, duration_ms=self._elapsed_ms(),
+            )  # fmt: skip
+            return
+        self.settled = True
+        self._log("warning", "queue.job.release_dropped", reason=str(released))
+        await self._after_failure(released)
+
+    async def _give_back(self, delay: float) -> bool:
+        """Queue the job again without using up a try, because this one didn't fail."""
+        undo = replace(self.envelope, attempts=max(0, self.envelope.attempts - 1))
+        return self._note_settled(await self.driver.release(self.receipt_id, undo, delay=delay))
+
+    async def give_back_interrupted(self) -> None:
+        """Queue a job again that a stopping worker cancelled, unless it was settled already."""
+        if self._can_retry and not self.settled:
+            self._log("warning", "queue.job.interrupted", duration_ms=self._elapsed_ms())
+            await self._contained("release_interrupted", self._give_back, self._thread_grace())
+
+    def _thread_grace(self) -> float:
+        """How long to wait for a thread that can't be stopped, as for a worker that died."""
+        if self._thread_left_running and isinstance(self.driver, Renewer):
+            return self.driver.retry_after
+        return 0.0
+
+    async def _retry_or_fail(self, error: BaseException) -> None:
+        fields = {"error": f"{type(error).__name__}: {error}", "duration_ms": self._elapsed_ms()}
+        if self._can_retry and self.envelope.attempts < self.envelope.max_tries:
+            delay = max(_backoff_delay(self.envelope), self._thread_grace())
+            held = await self.driver.release(self.receipt_id, self.envelope, delay=delay)
+            self.outcome = "released"
+            if not self._note_settled(held):
+                return
+            self._log("warning", "queue.job.retrying", delay=delay, **fields)
+            return
+        await self._fail(error)
+        self._log("warning", "queue.job.failed", **fields)
+
+    async def _ack(self) -> bool:
+        """Remove the job from its queue; False when the reservation has lapsed."""
+        held = not self._reserved or await self.driver.ack(self.receipt_id)
+        return self._note_settled(held)
+
+    async def _fail(self, error: BaseException) -> None:
+        """Move the job to the failed jobs, then run contained (never fatal) bookkeeping."""
+        self.outcome = "failed"
+        if self._reserved and isinstance(self.driver, Failer):
+            fail_uuid = await self.driver.fail(
+                self.receipt_id, self.envelope, error, connection=self.connection
+            )
+            held = self._note_settled(fail_uuid != "")
+        else:
+            held = await self._ack()
+        if not held:
+            self.outcome = "released"
+            return
+        await self._after_failure(error)
+        await self._contained(
+            "event.job_failed", self.manager.emit_event,
+            JobFailed(envelope=self.envelope, err=error),
+        )  # fmt: skip
+
+    def _note_settled(self, held: bool) -> bool:
+        self.settled = True
+        if not held:
+            # Another worker has the job now, and with it the job's chain, batch and unique lock.
+            self._log("warning", "queue.job.reservation_lapsed")
+        return held
+
+    async def recover_from_crash(self, error: BaseException) -> None:
+        """Hand the job back after an error outside its body, so that the worker can go on."""
+        await report_queue_error(
+            self.manager, "queue.worker.job_crashed", error,
+            job=self.envelope.job_name, job_id=self.envelope.id, connection=self.connection,
+        )  # fmt: skip
+        self.outcome = "failed"
+        if not self.settled:
+            step = "release_after_crash"
+            if self.envelope.attempts >= self.envelope.max_tries:
+                step = "fail_after_crash"
+            await self._contained(step, self._retry_or_fail, error)
+        if self.outcome == "failed":
+            record_queue_job(self.manager.app, self.envelope.queue, "failed")
+
+    async def _was_cancelled(self) -> bool:
+        """Ack (without running) a job whose batch was cancelled; True when it was settled."""
+        if self.envelope.batch_id is None:
+            return False
+        batch = await self.manager.batches.find(self.envelope.batch_id)
+        if batch is None or not batch.cancelled():
+            return False
+        if await self._ack():
+            await self._after_success(advance=False)
+        return True
+
+    async def _was_replaced(self) -> bool:
+        """Ack (without running) a debounced job that a newer dispatch replaced."""
+        if self.envelope.debounce_key is None:
+            return False
+        try:
+            if await claim_debounced(self.manager, self.envelope):
+                return False
+        except Exception as exc:
+            # An unreachable cache must not use up the job's tries: better one extra run.
+            self._log("warning", "queue.job.debounce_failed", error=str(exc))
+            return False
+        await self._ack()
+        self._log("debug", "queue.job.debounced")
+        return True
+
+    # --- bookkeeping after the job is settled -----------------------------------------------
+
+    async def _after_success(self, *, advance: bool) -> None:
+        await self._release_unique()
+        if advance and self.envelope.chain:
+            # On the sync queue the push runs the job, which must not run again when it fails.
+            retries = 1 if self.manager.runs_inline(self.connection) else 3
+            await self._contained("chain.advance", self._advance_chain, _retries=retries)
+        if self.envelope.batch_id is not None:
+            batches = self.manager.batches
+            outcome = await self._contained(
+                "batch.record_success", batches.record_success, self.envelope.batch_id, _retries=3
+            )
+            await self._contained("batch.callbacks", self.manager.settle_batch, outcome)
+
+    async def _after_failure(self, error: BaseException) -> None:
+        envelope = self.envelope
+        await self._release_unique()
+        if envelope.batch_id is not None:
+            outcome = await self._contained(
+                "batch.record_failure", self.manager.batches.record_failure,
+                envelope.batch_id, envelope.id, _retries=3,
+            )  # fmt: skip
+            await self._contained(
+                "batch.callbacks", self.manager.settle_batch, outcome, error=error
+            )
+        if envelope.chain_catch:
+            await self._contained(
+                "chain.catch", self.manager.handle_chain_failure, envelope, error,
+                connection=self.connection,
+            )  # fmt: skip
+
+    async def _release_unique(self) -> None:
+        await self._contained("release_unique", self.manager.release_unique_lock, self.envelope)
+
+    async def _advance_chain(self) -> None:
+        envelope = self.envelope
+        next_env = replace(
+            JobEnvelope.from_dict(envelope.chain[0]),
+            chain=envelope.chain[1:],
+            chain_id=envelope.chain_id,
+            chain_catch=envelope.chain_catch,
+            available_at=now_ts(self.manager.clock),
+        )
+        driver = self.manager.use(self.connection)
+        if await push_unique(self.manager, next_env, driver.push, driver=driver) is not None:
+            return
+        refused = QueueError(
+            f"The chain stopped before {next_env.job_name!r}: that unique job is already queued."
+        )
+        log_job_event(self.manager, "warning", "queue.chain.stopped", next_env, error=str(refused))
+        await self.manager.handle_chain_failure(next_env, refused, connection=self.connection)
+
+    async def _emit_processed(self, job_obj: Any, error: BaseException | None) -> None:
+        event = JobProcessed(envelope=self.envelope, job=job_obj, err=error)
+        await self._contained("event.job_processed", self.manager.emit_event, event)
+
+    async def _contained(
+        self, step: str, fn: Callable[..., Awaitable[Any]], *a: Any, **k: Any
+    ) -> Any:
+        return await contained(self.manager, step, self.envelope, fn, *a, **k)
+
+    def _log(self, level: str, event: str, **fields: Any) -> None:
+        log_job_event(self.manager, level, event, self.envelope, **fields)
+
+    def _elapsed_ms(self) -> float:
+        return round((time.perf_counter() - self._started) * 1000.0, 2)
+
+
+def _backoff_delay(envelope: JobEnvelope) -> float:
+    if not envelope.backoff:
+        return 0.0
+    idx = min(max(0, envelope.attempts - 1), len(envelope.backoff) - 1)
+    return max(0.0, float(envelope.backoff[idx]))
+
+
+async def _run_in_thread(fn: Callable[[], Any]) -> Any:
+    """Run ``fn`` in a thread of its own.
+
+    A timed-out thread can't be stopped, so in a shared pool it would keep later jobs waiting.
+    """
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="karu-q")
+    try:
+        context = contextvars.copy_context()
+        return await asyncio.get_running_loop().run_in_executor(executor, context.run, fn)
+    finally:
+        executor.shutdown(wait=False)
+
+
+async def _run_middleware(
+    middleware: Sequence[Any],
+    job_obj: Any,
+    envelope: JobEnvelope,
+    handler: Callable[[], Awaitable[Any]],
+) -> Any:
+    async def _call_at(index: int) -> Any:
+        if index >= len(middleware):
+            return await handler()
+        mw = middleware[index]
+        return await mw.handle(job_obj, envelope, lambda: _call_at(index + 1))
+
+    return await _call_at(0)

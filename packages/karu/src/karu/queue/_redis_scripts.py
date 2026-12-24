@@ -8,6 +8,7 @@ __all__ = [
     "POP_SCRIPT",
     "PUSH_SCRIPT",
     "RELEASE_SCRIPT",
+    "RENEW_SCRIPT",
 ]
 
 # KEYS: [payload_key, ready_list, delayed_zset, attempts_hash]
@@ -38,21 +39,18 @@ local stale = tonumber(ARGV[2])
 local prefix = ARGV[3]
 local owner = ARGV[4]
 
-local due = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now)
-if #due > 0 then
-  for i = 1, #due do
-    redis.call('RPUSH', KEYS[1], due[i])
-  end
-  redis.call('ZREM', KEYS[2], unpack(due))
+-- Bounded, so that one pop never blocks Redis for long; the next pops move the rest.
+local due = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now, 'LIMIT', 0, 500)
+for i = 1, #due do
+  redis.call('RPUSH', KEYS[1], due[i])
+  redis.call('ZREM', KEYS[2], due[i])
 end
 
-local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale)
-if #expired > 0 then
-  for i = 1, #expired do
-    redis.call('RPUSH', KEYS[1], expired[i])
-    redis.call('HDEL', KEYS[4], expired[i])
-  end
-  redis.call('ZREM', KEYS[3], unpack(expired))
+local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale, 'LIMIT', 0, 500)
+for i = 1, #expired do
+  redis.call('RPUSH', KEYS[1], expired[i])
+  redis.call('HDEL', KEYS[4], expired[i])
+  redis.call('ZREM', KEYS[3], expired[i])
 end
 
 while true do
@@ -83,6 +81,16 @@ redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
+return 1
+"""
+
+# KEYS: [reserved_zset, owners_hash]
+# ARGV: [job_id, owner_token, now_str]
+RENEW_SCRIPT = """
+if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
+  return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
 return 1
 """
 

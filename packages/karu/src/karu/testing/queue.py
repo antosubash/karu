@@ -5,14 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any, Self
 
+from karu._internal.callables import callable_name
+from karu.event.queued import QueuedEventJob
 from karu.queue.chains import Batch
 from karu.queue.contracts import JobEnvelope
 from karu.queue.job import job_name_of
 from karu.queue.manager import QueueInterceptorFn, QueueManager
 
 __all__ = ["QueueFake"]
-
-_QUEUED_LISTENER_JOB = "karu.event.queued_listener"
 
 
 def _matches_job(job_obj: Any, job_cls: type[Any]) -> bool:
@@ -60,12 +60,12 @@ class QueueFake:
 
     def queued_listeners(self, listener: Any = None) -> list[Any]:
         """Return pushed ``QueuedEventJob``s, optionally for one listener (callable or name)."""
-        jobs = [j for j, _, _ in self._pushed if job_name_of(j) == _QUEUED_LISTENER_JOB]
+        jobs = self.pushed(QueuedEventJob)
         if listener is None:
             return jobs
         if isinstance(listener, str):
             return [j for j in jobs if j.listener_name == listener]
-        return [j for j in jobs if getattr(j, "listener", None) == listener]
+        return [j for j in jobs if j.listener == listener]
 
     def assert_listener_queued(
         self, listener: Any, predicate: Callable[[Any], bool] | None = None
@@ -75,22 +75,14 @@ class QueueFake:
         if predicate is not None:
             matches = [j for j in matches if predicate(j.event)]
         if not matches:
-            label = (
-                listener
-                if isinstance(listener, str)
-                else getattr(listener, "__qualname__", listener)
-            )
+            label = listener if isinstance(listener, str) else callable_name(listener)
             detail = " for an event matching predicate" if predicate is not None else ""
             raise AssertionError(f"Expected queued listener {label!r} to be pushed{detail}.")
 
     def assert_listener_not_queued(self, listener: Any) -> None:
         """Assert no queued-listener job was pushed for ``listener`` (handler or name)."""
         if self.queued_listeners(listener):
-            label = (
-                listener
-                if isinstance(listener, str)
-                else getattr(listener, "__qualname__", listener)
-            )
+            label = listener if isinstance(listener, str) else callable_name(listener)
             raise AssertionError(f"Unexpected queued listener {label!r} was pushed.")
 
     def batched_jobs(self, job_cls: type[Any] | None = None) -> list[Any]:

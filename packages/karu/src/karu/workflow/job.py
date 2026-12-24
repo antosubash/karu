@@ -21,7 +21,6 @@ class RunWorkflowJob:
     """Allowlisted JSON-only queue job driving one deterministic workflow turn."""
 
     __karu_job_name__ = "karu.workflow.run"
-    queue = "default"
     after_commit = True
     # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
     # dead worker.

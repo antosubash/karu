@@ -17,13 +17,13 @@ import inspect
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from karu._internal.callables import accepts_positional, callable_name
 from karu.queue._report import report_queue_error
 from karu.queue.contracts import QueueError
 
 __all__ = [
     "BATCH_STAGES",
     "as_callback_list",
-    "callback_accepts_error",
     "describe_callback",
     "encode_batch_callbacks",
     "encode_callback",
@@ -36,9 +36,8 @@ BATCH_STAGES: tuple[str, ...] = ("then", "catch", "finally")
 
 def describe_callback(cb: Any) -> str:
     """Return a human-readable label for a callback in error messages."""
-    name = getattr(cb, "__qualname__", None) or type(cb).__qualname__
     module = getattr(cb, "__module__", None) or type(cb).__module__
-    return f"{module}.{name}"
+    return f"{module}.{callable_name(cb)}"
 
 
 def encode_callback(registry: Any, cb: Any, *, where: str) -> dict[str, Any]:
@@ -78,21 +77,6 @@ def encode_batch_callbacks(
     return encoded
 
 
-def callback_accepts_error(fn: Any, base_args: int) -> bool:
-    """Return True if ``fn`` accepts one more positional argument than ``base_args``."""
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    positional = 0
-    for p in params:
-        if p.kind is inspect.Parameter.VAR_POSITIONAL:
-            return True
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
-            positional += 1
-    return positional > base_args
-
-
 async def run_callbacks(
     manager: Any,
     specs: Sequence[Mapping[str, Any]],
@@ -110,7 +94,7 @@ async def run_callbacks(
                 fn = manager.registry.resolve_function(str(spec["fn"]))
                 call_args = (
                     (*args, error)
-                    if error is not None and callback_accepts_error(fn, len(args))
+                    if error is not None and accepts_positional(fn, len(args) + 1, unknown=False)
                     else args
                 )
                 result = fn(*call_args)

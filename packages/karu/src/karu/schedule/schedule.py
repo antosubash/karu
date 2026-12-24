@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import math
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, tzinfo
 from typing import Any, Literal, Self
 
+from karu._internal.callables import callable_name
+from karu._internal.checks import positive_seconds
 from karu.dates._tz import resolve_timezone
 from karu.queue.job import job_name_of
 from karu.schedule._events import (
@@ -56,9 +58,10 @@ class ScheduledTask:
         self.expr = "* * * * *"
         self._name: str | None = None
         self._description = ""
-        self._filters: list[tuple[str, Callable[[datetime], bool]]] = []
+        self._filters: list[tuple[str, Callable[[datetime], Any]]] = []
         self._overlap = False
         self._overlap_ttl = 3600.0
+        self._running = False
         self._on_one_server = False
         self._tz: tzinfo = timezone if timezone is not None else UTC
 
@@ -123,21 +126,27 @@ class ScheduledTask:
         return self
 
     def when(self, pred: Callable[..., Any]) -> Self:
-        self._filters.append(("when", lambda dt: eval_predicate(pred, dt)))
+        """Run only when ``pred()`` or ``pred(now)``, which may be async, is true."""
+        self._filters.append(("when", pred))
         return self
 
     def skip(self, pred: Callable[..., Any]) -> Self:
-        self._filters.append(("skip", lambda dt: not eval_predicate(pred, dt)))
+        """Don't run when ``pred()`` or ``pred(now)``, which may be async, is true."""
+
+        async def _allows(now: datetime) -> bool:
+            return not await eval_predicate(pred, now)
+
+        self._filters.append(("skip", _allows))
         return self
 
     def without_overlapping(self, expires_after: float = 3600.0) -> Self:
-        if isinstance(expires_after, bool) or not isinstance(expires_after, (int, float)):
-            raise ValueError(f"expires_after must be positive and finite, got {expires_after!r}.")
-        ttl = float(expires_after)
-        if not math.isfinite(ttl) or ttl <= 0.0:
-            raise ValueError(f"expires_after must be positive and finite, got {expires_after!r}.")
+        """Skip a run while the previous one is still going.
+
+        ``expires_after`` releases the lock of a process that died. Set it longer than the task
+        takes, or another process may start the task a second time.
+        """
+        self._overlap_ttl = positive_seconds("expires_after", expires_after)
         self._overlap = True
-        self._overlap_ttl = ttl
         return self
 
     def timezone(self, tz: str | tzinfo) -> Self:
@@ -182,6 +191,10 @@ class ScheduledTask:
     def filter_labels(self) -> tuple[str, ...]:
         return tuple(label for label, _ in self._filters)
 
+    @property
+    def is_named(self) -> bool:
+        return bool(self._name)
+
     def display_name(self) -> str:
         if self._name:
             return self._name
@@ -190,22 +203,20 @@ class ScheduledTask:
         if self.kind == "command":
             suffix = " ".join(str(a) for a in self.args)
             return f"command:{self.target} {suffix}".strip()
-        return (
-            getattr(self.target, "__qualname__", None)
-            or getattr(self.target, "__name__", None)
-            or type(self.target).__qualname__
-        )
+        return callable_name(self.target)
 
     def _local(self, now: datetime) -> datetime:
         aware = now.replace(tzinfo=UTC) if now.tzinfo is None else now
         return aware.astimezone(self._tz)
 
-    def is_due(self, now: datetime) -> bool:
-        croniter = require_croniter()
+    async def is_due(self, now: datetime) -> bool:
         local = self._local(now)
-        if not croniter.match(self.expr, local):
+        if not require_croniter().match(self.expr, local):
             return False
-        return all(check(local) for _, check in self._filters)
+        for _, check in self._filters:
+            if not await eval_predicate(check, local):
+                return False
+        return True
 
     def next_due(self, now: datetime) -> datetime:
         """Next run time, as an aware datetime in the task's timezone."""
@@ -245,15 +256,29 @@ class Schedule:
     def events(self) -> tuple[ScheduledTask, ...]:
         return tuple(self._tasks)
 
-    def due_tasks(self, now: datetime) -> list[ScheduledTask]:
-        return [task for task in self._tasks if task.is_due(now)]
+    def _keyed_tasks(self) -> list[tuple[str, ScheduledTask]]:
+        """Pair each task with the key of its cache guards.
+
+        Tasks without a ``name()`` may share a label, such as one function with other arguments.
+        They are counted, because their arguments may not look the same on every server.
+        """
+        seen: Counter[str] = Counter()
+        keyed: list[tuple[str, ScheduledTask]] = []
+        for task in self._tasks:
+            label = task.display_name()
+            if not task.is_named and seen[label]:
+                keyed.append((f"{label}#{seen[label] + 1}", task))
+            else:
+                keyed.append((label, task))
+            seen[label] += 1
+        return keyed
 
     async def run_due_report(self, app: Any, *, now: datetime | None = None) -> ScheduleRunReport:
         """Run every due task; the report lists each as done, failed, or skipped (+ reason)."""
         from karu.schedule._runner import run_due_tasks
 
         current = now if now is not None else app.clock.now()
-        return await run_due_tasks(app, self.due_tasks(current), current)
+        return await run_due_tasks(app, self._keyed_tasks(), current)
 
     async def run_due(self, app: Any, *, now: datetime | None = None) -> list[str]:
         """Run every due task and return the names that completed successfully."""

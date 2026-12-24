@@ -16,11 +16,13 @@ from karu.queue._redis_scripts import (
     POP_SCRIPT,
     PUSH_SCRIPT,
     RELEASE_SCRIPT,
+    RENEW_SCRIPT,
 )
 from karu.queue.contracts import (
     JobEnvelope,
+    decode_reserved,
     escape_redis_glob,
-    format_job_exception,
+    failed_record,
     make_receipt,
     now_ts,
     split_receipt,
@@ -56,6 +58,11 @@ class RedisDriver:
     def prefix(self) -> str:
         """Key prefix for every key this driver writes (``QUEUE_PREFIX``)."""
         return self._prefix
+
+    @property
+    def retry_after(self) -> float:
+        """Seconds until a reservation that isn't renewed lapses."""
+        return self._retry_after
 
     def _payload_prefix(self) -> str:
         return f"{self._prefix}payload:"
@@ -129,15 +136,31 @@ class RedisDriver:
             if not res:
                 continue
             job_id = decode_redis_text(res[0])
-            raw_payload = decode_redis_text(res[1])
-            attempts = int(decode_redis_text(res[2]))
-            env = replace(JobEnvelope.from_json(raw_payload), attempts=attempts)
+            env = decode_reserved(
+                decode_redis_text(res[1]),
+                job_id=job_id,
+                queue=qname,
+                attempts=int(decode_redis_text(res[2])),
+            )
             return make_receipt(qname, job_id, owner_token), env
         return None
 
-    async def ack(self, receipt_id: str) -> None:
+    async def renew(self, receipt_id: str) -> bool:
         queue, job_id, token = split_receipt(receipt_id, 3, label="Redis receipt_id")
-        await self._client.eval(
+        renewed = await self._client.eval(
+            RENEW_SCRIPT,
+            2,
+            self._reserved_k(queue),
+            self._owners_k(queue),
+            job_id,
+            token,
+            str(now_ts(self._clock)),
+        )
+        return int(renewed or 0) == 1
+
+    async def ack(self, receipt_id: str) -> bool:
+        queue, job_id, token = split_receipt(receipt_id, 3, label="Redis receipt_id")
+        removed = await self._client.eval(
             ACK_SCRIPT,
             4,
             self._reserved_k(queue),
@@ -147,13 +170,14 @@ class RedisDriver:
             job_id,
             token,
         )
+        return int(removed or 0) == 1
 
-    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
+    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> bool:
         queue, job_id, token = split_receipt(receipt_id, 3, label="Redis receipt_id")
         now = now_ts(self._clock)
         available_at = now + max(0.0, float(delay))
         updated = replace(envelope, available_at=available_at)
-        await self._client.eval(
+        released = await self._client.eval(
             RELEASE_SCRIPT,
             6,
             self._reserved_k(queue),
@@ -169,6 +193,7 @@ class RedisDriver:
             str(now),
             str(updated.attempts),
         )
+        return int(released or 0) == 1
 
     async def size(self, queue: str = "default") -> int:
         ready = int(await self._client.llen(self._ready_k(queue)))
@@ -182,12 +207,17 @@ class RedisDriver:
         owners_k = self._owners_k(queue)
         ready_ids = [decode_redis_text(x) for x in await self._client.lrange(ready_k, 0, -1)]
         delayed_ids = [decode_redis_text(x) for x in await self._client.zrange(delayed_k, 0, -1)]
-        reserved_ids = [decode_redis_text(x) for x in await self._client.zrange(reserved_k, 0, -1)]
-        unique_ids = set(ready_ids) | set(delayed_ids) | set(reserved_ids)
-        keys_to_delete: list[str] = [ready_k, delayed_k, reserved_k, owners_k]
+        stale = now_ts(self._clock) - self._retry_after
+        lapsed = await self._client.zrangebyscore(reserved_k, "-inf", stale)
+        lapsed_ids = [decode_redis_text(x) for x in lapsed]
+        unique_ids = set(ready_ids) | set(delayed_ids) | set(lapsed_ids)
+        keys_to_delete: list[str] = [ready_k, delayed_k]
         keys_to_delete.extend(self._payload_k(jid) for jid in unique_ids)
         for i in range(0, len(keys_to_delete), 200):
             await self._client.delete(*keys_to_delete[i : i + 200])
+        if lapsed_ids:
+            await self._client.zrem(reserved_k, *lapsed_ids)
+            await self._client.hdel(owners_k, *lapsed_ids)
         if unique_ids:
             await self._client.hdel(self._attempts_k(), *unique_ids)
         return len(unique_ids)
@@ -206,15 +236,7 @@ class RedisDriver:
         connection: str = "redis",
     ) -> str:
         queue, job_id, token = split_receipt(receipt_id, 3, label="Redis receipt_id")
-        fail_uuid = uuid.uuid4().hex
-        record = {
-            "uuid": fail_uuid,
-            "connection": connection,
-            "queue": envelope.queue,
-            "payload": envelope.to_json(),
-            "exception": format_job_exception(exc),
-            "failed_at": now_ts(self._clock),
-        }
+        record = failed_record(envelope, exc, connection=connection, failed_at=now_ts(self._clock))
         moved = await self._client.eval(
             FAIL_SCRIPT,
             5,
@@ -225,10 +247,10 @@ class RedisDriver:
             self._failed_k(),
             job_id,
             token,
-            fail_uuid,
+            record["uuid"],
             encode_json_str(record),
         )
-        return fail_uuid if int(moved or 0) == 1 else ""
+        return str(record["uuid"]) if int(moved or 0) == 1 else ""
 
     async def failed_jobs(self) -> list[dict[str, Any]]:
         raw_map: dict[Any, Any] = await self._client.hgetall(self._failed_k())

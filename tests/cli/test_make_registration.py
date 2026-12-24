@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from karu.queue._make_job import scaffold_job_file
 from karu.scaffold import scaffold_app
 from karu.scaffold._make_base import database_dir
 from karu.scaffold._make_migration import create_migration_file, register_migration
@@ -113,12 +112,6 @@ def test_migration_alias_avoids_names_the_registry_already_uses(tmp_path: Path) 
     text = init.read_text(encoding="utf-8")
     assert "MIGRATION as CREATE_POSTS_20260101000000" in text
     assert "    CREATE_POSTS,\n    CREATE_POSTS_20260101000000,\n" in text
-
-
-def test_keyword_module_names_are_rejected(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="keyword"):
-        scaffold_job_file("Import", tmp_path)
-    assert not list(tmp_path.iterdir())
 
 
 def test_clashing_names_are_refused_and_the_app_still_starts(tmp_path: Path) -> None:

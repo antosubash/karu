@@ -541,7 +541,7 @@ async def test_unique_jobs_bounded_ttl_and_lock_release() -> None:
     assert third is not None
 
     # Missing cache raises QueueError
-    no_cache_mgr = QueueManager(drivers={"memory": MemoryDriver()})
+    no_cache_mgr = QueueManager(drivers={"memory": MemoryDriver()}, default="memory")
     no_cache_mgr.register_job(UniqueReportJob)
     with pytest.raises(QueueError):
         await no_cache_mgr.dispatch(UniqueReportJob("r2"))

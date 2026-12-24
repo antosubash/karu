@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, overload
 
+from karu._internal.payload import from_payload, to_payload
 from karu.queue._job_options import (
     _UNSET,
     apply_class_options,
     job_middleware_of,
     job_options_of,
-    resolve_debounce_options,
+    unset_options,
 )
-from karu.queue._job_serde import construct_job as _construct_job
-from karu.queue._job_serde import extract_payload as _extract_payload
-from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, UnknownJobError, validate_unique_for
+from karu.queue.contracts import UnknownJobError, validate_unique_for
 
 __all__ = [
     "FunctionJob",
@@ -31,7 +31,6 @@ class FunctionJob:
     """Wrapper turning a registered sync/async function into a JSON-serializable Job."""
 
     __slots__ = ("_fn", "_kwargs")
-    __karu_is_function_job__ = True
 
     def __init__(self, fn: Any, kwargs: Mapping[str, Any]) -> None:
         self._fn = fn
@@ -48,48 +47,24 @@ class FunctionJob:
     def to_payload(self) -> dict[str, Any]:
         return dict(self._kwargs)
 
+    @property
+    def body(self) -> Callable[[], Any]:
+        """The function with its arguments, still sync or async as it was written."""
+        return functools.partial(self._fn, **self._kwargs)
+
     async def handle(self) -> Any:
-        result = self._fn(**self._kwargs)
-        if inspect.isawaitable(result):
-            return await result
-        return result
+        result = self.body()
+        return await result if inspect.isawaitable(result) else result
 
 
-def _wrap_function_job(
-    fn: Any,
-    *,
-    name: str | None = None,
-    queue: str = "default",
-    tries: int = 3,
-    backoff: tuple[float, ...] = (1.0, 5.0, 30.0),
-    timeout: float = 60.0,
-    unique: bool = False,
-    unique_for: float = DEFAULT_UNIQUE_FOR_SECONDS,
-    debounce_for: float | None = None,
-    max_wait: float | None = None,
-    middleware: tuple[Any, ...] = (),
-    after_commit: bool = True,
-) -> type[FunctionJob]:
-    resolved_name = name or f"{fn.__module__}.{fn.__qualname__}"
-    debounce_for, max_wait = resolve_debounce_options(
-        debounce_for, max_wait, unique=unique, label=resolved_name
-    )
+def _function_job_class(fn: Any, *, name: str | None = None) -> type[FunctionJob]:
+    """Create the job class of a function; its options are applied afterwards."""
     attrs: dict[str, Any] = {
         "__module__": fn.__module__,
         "__qualname__": fn.__qualname__,
         "__doc__": fn.__doc__,
-        "__karu_job_name__": resolved_name,
+        "__karu_job_name__": name or f"{fn.__module__}.{fn.__qualname__}",
         "__karu_job_fn__": staticmethod(fn),
-        "queue": queue,
-        "tries": int(tries),
-        "backoff": tuple(float(x) for x in backoff),
-        "timeout": float(timeout),
-        "unique": bool(unique),
-        "unique_for": validate_unique_for(unique_for),
-        "debounce_for": debounce_for,
-        "max_wait": max_wait,
-        "middleware": tuple(middleware),
-        "after_commit": bool(after_commit),
     }
 
     def _init(self: FunctionJob, *args: Any, **kwargs: Any) -> None:
@@ -133,7 +108,7 @@ def job(
     name: str | None = ...,
     queue: str = ...,
     tries: int = ...,
-    backoff: tuple[float, ...] = ...,
+    backoff: float | tuple[float, ...] = ...,
     timeout: float = ...,
     unique: bool = ...,
     unique_for: float = ...,
@@ -148,7 +123,7 @@ def job(
     name: str | None = None,
     queue: str = _UNSET,
     tries: int = _UNSET,
-    backoff: tuple[float, ...] = _UNSET,
+    backoff: float | tuple[float, ...] = _UNSET,
     timeout: float = _UNSET,
     unique: bool = _UNSET,
     unique_for: float = _UNSET,
@@ -187,10 +162,9 @@ def job(
             apply_class_options(obj, explicit, middleware)
             return obj
         if callable(obj):
-            given = {k: v for k, v in explicit.items() if v is not _UNSET}
-            if middleware is not _UNSET:
-                given["middleware"] = middleware
-            return _wrap_function_job(obj, name=name, **given)
+            wrapped = _function_job_class(obj, name=name)
+            apply_class_options(wrapped, explicit, middleware)
+            return wrapped
         raise TypeError(f"@job expects a class or callable, got {type(obj).__name__}.")
 
     if target is not None:
@@ -231,7 +205,8 @@ class JobRegistry:
             if not callable(target):
                 raise TypeError(f"Expected a job class or callable, got {type(target).__name__}.")
             orig_fn = target
-            target = _wrap_function_job(target, name=name)
+            target = _function_job_class(target, name=name)
+            apply_class_options(target, unset_options(), _UNSET)
         resolved = name or job_name_of(target)
         if resolved in self._jobs:
             raise ValueError(f"Job name {resolved!r} is already registered.")
@@ -271,7 +246,7 @@ class JobRegistry:
             raise UnknownJobError(
                 f"Job {candidate!r} is not registered in the QueueManager allowlist."
             )
-        return name, _extract_payload(job_obj)
+        return name, to_payload(job_obj, excluded=True)
 
     def function_name(self, fn: Any) -> str | None:
         """Return the allowlisted name of a registered function (or ``@job`` function class)."""
@@ -294,4 +269,4 @@ class JobRegistry:
     def deserialize(self, job_name: str, payload: Mapping[str, Any]) -> Any:
         """Instantiate an allowlisted job from JSON payload (never imports modules)."""
         cls = self.resolve(job_name)
-        return _construct_job(cls, payload)
+        return from_payload(cls, payload)

@@ -101,7 +101,7 @@ class ShouldQueue:
     connection: str | None = None
     tries: int = 3
     backoff: float | tuple[float, ...] = (1.0, 5.0, 30.0)
-    timeout: float = 60.0
+    timeout: float | None = None  # QUEUE_TIMEOUT
     after_commit: bool = True
 
 

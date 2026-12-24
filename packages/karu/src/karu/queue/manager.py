@@ -15,13 +15,13 @@ from karu.queue._manager_dispatch import (
     dispatch_bulk_impl,
     dispatch_chain_impl,
     dispatch_single_impl,
-    retry_failed_impl,
 )
 from karu.queue._manager_helpers import (
     acquire_unique,
     assert_shared_cache,
     build_envelope,
     release_unique,
+    retry_failed_impl,
 )
 from karu.queue.callbacks import run_callbacks, settle_batch_outcome
 from karu.queue.chains import (
@@ -34,9 +34,9 @@ from karu.queue.chains import (
     MemoryBatchStore,
     PendingBatch,
 )
-from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, Failer, JobEnvelope, Sizer
+from karu.queue.contracts import Failer, JobEnvelope, Sizer, runs_inline
 from karu.queue.drivers_local import SyncDriver
-from karu.queue.job import JobRegistry, job_options_of
+from karu.queue.job import JobRegistry
 
 type QueueInterceptorFn = Callable[[str, Any], Any]
 
@@ -58,6 +58,8 @@ class QueueManager:
         clock: Clock | None = None,
         app: Any = None,
         allow_local_cache_for_unique: bool = False,
+        default_queue: str = "default",
+        default_timeout: float = 60.0,
     ) -> None:
         self._default = default
         self._drivers: dict[str, Any] = dict(drivers) if drivers else {}
@@ -72,6 +74,8 @@ class QueueManager:
         self.clock = clock
         self.app = app
         self._allow_local_cache_for_unique = bool(allow_local_cache_for_unique)
+        self.default_queue = default_queue
+        self.default_timeout = default_timeout
         self.interceptor: QueueInterceptorFn | None = None
 
     def set_interceptor(self, fn: QueueInterceptorFn | None) -> None:
@@ -104,6 +108,14 @@ class QueueManager:
             raise KeyError(f"Unknown queue connection: {target!r}.")
         return drv
 
+    def connection_of(self, driver: Any) -> str:
+        """Return the name ``driver`` is registered under."""
+        return next((n for n, drv in self._drivers.items() if drv is driver), self._default)
+
+    def runs_inline(self, connection: str | None = None) -> bool:
+        """Whether a push to ``connection`` runs the job before it returns."""
+        return runs_inline(self._drivers.get(connection or self._default))
+
     def _build_envelope(
         self,
         job_obj: Any,
@@ -113,7 +125,7 @@ class QueueManager:
         chain: tuple[dict[str, Any], ...] = (),
         chain_id: str | None = None,
         batch_id: str | None = None,
-    ) -> tuple[JobEnvelope, bool, float, bool]:
+    ) -> tuple[JobEnvelope, bool]:
         return build_envelope(
             self.registry,
             job_obj,
@@ -123,15 +135,17 @@ class QueueManager:
             chain=chain,
             chain_id=chain_id,
             batch_id=batch_id,
+            default_queue=self.default_queue,
+            default_timeout=self.default_timeout,
         )
 
-    async def _acquire_unique(
-        self, env: JobEnvelope, unique_for: float, *, driver: Any = None
+    async def acquire_unique_lock(
+        self, envelope: JobEnvelope, *, driver: Any = None
     ) -> JobEnvelope | None:
+        """Return ``envelope`` holding its unique lock, if it has one; None when it is taken."""
         return await acquire_unique(
             self.cache,
-            env,
-            unique_for,
+            envelope,
             driver=driver,
             allow_local_cache=self._allow_local_cache_for_unique,
         )
@@ -141,11 +155,6 @@ class QueueManager:
         assert_shared_cache(
             self.cache, driver, feature, allow_local_cache=self._allow_local_cache_for_unique
         )
-
-    def unique_for_envelope(self, envelope: JobEnvelope) -> float:
-        if self.registry.is_registered(envelope.job_name):
-            return float(job_options_of(self.registry.resolve(envelope.job_name))["unique_for"])
-        return DEFAULT_UNIQUE_FOR_SECONDS
 
     async def release_unique_lock(self, envelope: JobEnvelope) -> None:
         await release_unique(self.cache, envelope)
@@ -211,7 +220,7 @@ class QueueManager:
     async def dispatch_sync(self, job_obj: Any, *, queue: str | None = None) -> Any:
         from karu.queue.worker import execute_envelope
 
-        env, _, _, _ = self._build_envelope(job_obj, queue=queue)
+        env, _ = self._build_envelope(job_obj, queue=queue)
         updated = replace(env, attempts=1, debounce_key=None)
         return await execute_envelope(
             self, updated, driver=None, receipt_id=None, connection="sync", rethrow=True
@@ -297,7 +306,7 @@ class QueueManager:
     async def pending_count(
         self, queue: str | None = None, *, connection: str | None = None
     ) -> int:
-        drv, target = self.use(connection), ("default" if queue is None else queue)
+        drv, target = self.use(connection), queue or self.default_queue
         if callable(pending_fn := getattr(drv, "pending_count", None)):
             return max(0, int(await pending_fn(target)))
         return max(0, int(await drv.size(target))) if isinstance(drv, Sizer) else 0

@@ -4,22 +4,19 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
 from collections.abc import Mapping
 from typing import Any
 
 from karu._boot import invoke_hook
 from karu._boot_queue_checks import validate_cache_backed_jobs, validate_redis_queue_connections
 from karu.event.queued import (
-    BUILTIN_QUEUE_CONNECTIONS,
     QueuedEventJob,
     validate_queued_listeners,
     wire_queued_events,
 )
+from karu.queue.connections import BUILTIN_QUEUE_CONNECTIONS, QUEUE_PREFIX_RE
 
 _logger = logging.getLogger("karu.runtime")
-_BUILTIN_QUEUE_DRIVERS = BUILTIN_QUEUE_CONNECTIONS
-_QUEUE_PREFIX_RE = re.compile(r"[A-Za-z0-9_.:{}\-]{1,64}")
 
 __all__ = [
     "Phase5AppMixin",
@@ -49,8 +46,14 @@ def validate_queue_config(
         resolve_timezone(str(cfg.app.timezone))
     except ValueError as exc:
         errors.append(ValueError(f"APP_TIMEZONE is invalid: {exc}"))
+    for name, seconds in (
+        ("QUEUE_TIMEOUT", cfg.queue.timeout),
+        ("QUEUE_RETRY_AFTER", cfg.queue.retry_after),
+    ):
+        if seconds <= 0:
+            errors.append(ValueError(f"{name} must be more than 0 seconds, got {seconds!r}."))
     prefix = str(cfg.queue.prefix)
-    if not _QUEUE_PREFIX_RE.fullmatch(prefix):
+    if not QUEUE_PREFIX_RE.fullmatch(prefix):
         errors.append(
             ValueError(
                 f"QUEUE_PREFIX {prefix!r} is invalid: use 1-64 characters from "
@@ -60,7 +63,7 @@ def validate_queue_config(
     validate_redis_queue_connections(opts, cfg, queue_connections, errors)
     validate_cache_backed_jobs(opts, cfg, jobs, queue_connections, errors)
     driver = str(cfg.queue.driver).strip().lower()
-    if driver not in _BUILTIN_QUEUE_DRIVERS and driver not in queue_connections:
+    if driver not in BUILTIN_QUEUE_CONNECTIONS and driver not in queue_connections:
         errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))
         return
     if driver == "redis" and "redis" not in queue_connections:
@@ -136,6 +139,8 @@ def build_queue_manager(app: Any) -> Any:
         events=app.events,
         clock=clock_proxy,
         app=app,
+        default_queue=_default_queue(app),
+        default_timeout=float(app.config.queue.timeout),
     )
     if "sync" not in drivers:
         manager.register_driver("sync", SyncDriver(manager))
@@ -170,12 +175,16 @@ def build_queue_manager(app: Any) -> Any:
                 clock=clock_proxy,
             ),
         )
-    elif driver_name not in _BUILTIN_QUEUE_DRIVERS and driver_name not in drivers:
+    elif driver_name not in BUILTIN_QUEUE_CONNECTIONS and driver_name not in drivers:
         raise ValueError(f"Unsupported QUEUE_DRIVER: {driver_name!r}.")
     if driver_name == "redis":
         _attach_redis_batches(manager, clock_proxy)
 
     return manager
+
+
+def _default_queue(app: Any) -> str:
+    return app.config.queue.default_queue.strip() or "default"
 
 
 def _attach_redis_batches(manager: Any, clock: Any) -> None:
@@ -210,7 +219,7 @@ def build_workflows(app: Any) -> Any:
         workflows=app._workflow_classes,
         queue_resolver=lambda: app.queue,
         clock=AppClockProxy(app),
-        default_queue=app.config.workflow.queue.strip() or "default",
+        default_queue=app.config.workflow.queue.strip() or _default_queue(app),
         app=app,
     )
 

@@ -19,7 +19,6 @@ class SearchSyncJob:
     """Allowlisted JSON-only queue job synchronizing a model document into ``app.search``."""
 
     __karu_job_name__ = "karu.search.sync"
-    queue = "default"
     after_commit = True
 
     action: Literal["index", "remove"]

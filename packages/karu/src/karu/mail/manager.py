@@ -26,10 +26,8 @@ class SendMailJob:
     """Allowlisted JSON-only queue job that delivers a serialized mail Message."""
 
     __karu_job_name__ = "karu.mail.send"
-    queue = "default"
     tries = 3
     backoff = (1.0, 5.0, 30.0)
-    timeout = 60.0
     after_commit = True
 
     payload: dict[str, Any]

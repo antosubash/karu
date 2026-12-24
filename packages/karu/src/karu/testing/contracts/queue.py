@@ -7,7 +7,7 @@ import uuid
 from contextlib import suppress
 from typing import Any
 
-from karu.queue.contracts import JobEnvelope, Sizer, now_ts
+from karu.queue.contracts import JobEnvelope, Renewer, Sizer, now_ts
 from karu.testing.contracts._helpers import require_capability as check
 
 __all__ = ["contract_queue_driver"]
@@ -28,9 +28,14 @@ def _make_envelope(
 
 
 async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> None:
-    """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed."""
+    """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed.
+
+    ``Renewer`` is checked too when the driver has it.
+    """
+    other_queue = f"{queue}_other"
     if isinstance(driver, Sizer):
         await driver.clear(queue)
+        await driver.clear(other_queue)
 
     try:
         # Empty queue returns None
@@ -52,7 +57,19 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         check(got1.job_name == "contract.job", f"unexpected job_name: {got1.job_name!r}")
         check(got1.payload in ({"seq": 1}, {"seq": 2}), f"unexpected payload: {got1.payload!r}")
         check(got1.attempts >= 1, f"attempts must be >= 1 after pop(), got {got1.attempts}")
-        await driver.ack(receipt1)
+        if isinstance(driver, Renewer):
+            check(driver.retry_after > 0, "retry_after must be positive")
+            check(await driver.renew(receipt1) is True, "renew() must return True while reserved")
+        check(await driver.ack(receipt1) is True, "ack() must return True while reserved")
+        check(
+            await driver.ack(receipt1) is False,
+            "ack() must return False when the reservation is gone",
+        )
+        if isinstance(driver, Renewer):
+            check(
+                await driver.renew(receipt1) is False,
+                "renew() must return False when the reservation is gone",
+            )
 
         # Pop second job & release it back to the queue
         popped2 = await driver.pop([queue])
@@ -61,7 +78,14 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         receipt2, got2 = popped2
         check(got2.payload != got1.payload, "second pop() returned duplicate of acked job")
         first_attempts = got2.attempts
-        await driver.release(receipt2, got2, delay=0.0)
+        check(
+            await driver.release(receipt2, got2, delay=0.0) is True,
+            "release() must return True while reserved",
+        )
+        check(
+            await driver.release(receipt2, got2, delay=0.0) is False,
+            "release() must return False when the reservation is gone",
+        )
 
         # Re-pop released job and ack it
         popped_again = await driver.pop([queue])
@@ -75,6 +99,17 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         )
         await driver.ack(receipt_again)
         check(await driver.pop([queue]) is None, "queue must be empty after acking all jobs")
+
+        # An earlier queue goes first, even when a later one has older jobs
+        await driver.push(_make_envelope(other_queue, "contract.job", {"from": "other"}))
+        await driver.push(_make_envelope(queue, "contract.job", {"from": "first"}))
+        for expected in ("first", "other"):
+            popped = await driver.pop([queue, other_queue])
+            if popped is None:
+                raise AssertionError("pop() must look at every queue it is given")
+            receipt, got = popped
+            check(got.payload == {"from": expected}, "pop() must follow the order of the queues")
+            await driver.ack(receipt)
 
         # Delayed availability
         delayed = _make_envelope(queue, "contract.delayed", {"delayed": True}, delay=0.12)
@@ -104,3 +139,4 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         if isinstance(driver, Sizer):
             with suppress(Exception):
                 await driver.clear(queue)
+                await driver.clear(other_queue)

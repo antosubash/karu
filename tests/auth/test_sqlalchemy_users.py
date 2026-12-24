@@ -1,0 +1,224 @@
+"""``ModelUsers`` with SQLAlchemy models."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import DeclarativeBase, Mapped, load_only, mapped_column
+
+from karu import orm
+from karu._internal.json import SecretStr
+from karu.auth import ModelUsers
+from karu.config import DatabaseConfig
+from karu.db import DB, open_db
+from karu.schema import Blueprint, Schema
+from karu.testing.contracts import contract_users_provider
+
+BEFORE = datetime(2020, 1, 1, tzinfo=UTC)
+
+
+class Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _Login:
+    id: Any
+    email: Any
+    pw_hash: Any
+    rem_tok: Any
+    email_verified_at: Any
+
+    def auth_id(self) -> int | str:
+        return self.id if isinstance(self.id, int) else str(self.id)
+
+    def auth_password(self) -> str:
+        return self.pw_hash
+
+    def remember_token(self) -> str | None:
+        return self.rem_tok
+
+    def set_remember_token(self, token: str | None) -> None:
+        self.rem_tok = token
+
+    def auth_email(self) -> str:
+        return self.email
+
+    def has_verified_email(self) -> bool:
+        return self.email_verified_at is not None
+
+    def mark_email_as_verified(self) -> None:
+        self.email_verified_at = datetime.now(UTC)
+
+
+class Member(_Login, orm.SoftDeletes, orm.Timestamps, Base):
+    __tablename__ = "sa_members"
+    __mapper_args__ = {"polymorphic_on": "kind", "polymorphic_identity": "member"}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(init=False)
+    email: Mapped[str] = mapped_column("mail_addr")
+    pw_hash: Mapped[str] = mapped_column("password", info=orm.HIDDEN)
+    rem_tok: Mapped[str | None] = mapped_column(
+        "remember_token", info=orm.HIDDEN, default=None, deferred=True
+    )
+    name: Mapped[str] = mapped_column(default="")
+    email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class Editor(Member):
+    __mapper_args__ = {"polymorphic_identity": "editor"}  # noqa: RUF012
+
+
+class Guest(_Login, Base):
+    __tablename__ = "sa_guests"
+
+    id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default_factory=uuid4)
+    email: Mapped[str]
+    pw_hash: Mapped[str]
+    rem_tok: Mapped[str | None] = mapped_column(default=None)
+
+
+def _members(t: Blueprint) -> None:
+    t.id()
+    t.string("kind")
+    t.string("mail_addr")
+    t.string("password")
+    t.string("remember_token").nullable()
+    t.string("name")
+    t.timestamp_tz("email_verified_at").nullable()
+    t.timestamps_tz()
+    t.timestamp_tz("deleted_at").nullable()
+
+
+def _guests(t: Blueprint) -> None:
+    t.uuid("id").primary()
+    t.string("email")
+    t.string("pw_hash")
+    t.string("rem_tok").nullable()
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def db_url(request: pytest.FixtureRequest) -> str:
+    if request.param == "sqlite":
+        return "sqlite+aiosqlite:///:memory:"
+    return request.getfixturevalue("pg_schema_url")
+
+
+@pytest.fixture
+async def handle(db_url: str) -> AsyncIterator[DB]:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    try:
+        await Schema(db).create("sa_members", _members)
+        await Schema(db).create("sa_guests", _guests)
+        yield db
+    finally:
+        await db.close()
+
+
+async def _add[M](db: DB, record: M) -> M:
+    async with db.session() as session:
+        session.add(record)
+    return record
+
+
+async def _stored(users: ModelUsers[Any], user: Any) -> Any:
+    return await users.find_by_id(user.id)
+
+
+def _member_users(db: DB, model_cls: type[Any] = Member) -> ModelUsers[Any]:
+    # A column's name or a field's name.
+    return ModelUsers(model_cls, email_col="mail_addr", password_col="pw_hash", db=db)
+
+
+@pytest.mark.parametrize("model_cls", [Member, Editor])
+async def test_users_contract(handle: DB, model_cls: type[Member]) -> None:
+    ada = await _add(handle, model_cls(email="ada@x.test", pw_hash="$first"))
+    users = _member_users(handle)
+    await contract_users_provider(users, existing_user=ada, existing_email="ada@x.test")
+    assert type(await users.find_by_id(ada.id)) is model_cls
+
+
+async def test_users_contract_with_uuid_keys(handle: DB) -> None:
+    bob = await _add(handle, Guest(email="bob@x.test", pw_hash="$first"))
+    users = ModelUsers(Guest, password_col="pw_hash", remember_token_col="rem_tok", db=handle)
+    await contract_users_provider(
+        users, existing_user=bob, existing_email="bob@x.test", missing_id=str(uuid4())
+    )
+    assert await users.find_by_id("1") is None
+
+
+async def test_a_provider_refuses_users_of_other_classes(handle: DB) -> None:
+    ada = await _add(handle, Member(email="ada@x.test", pw_hash="$first"))
+    editors = _member_users(handle, Editor)
+    assert await editors.find_by_id(ada.id) is None
+    assert await editors.find_by_email("ada@x.test") is None
+    for change in (editors.update_password(ada, "x"), editors.mark_email_as_verified(ada)):
+        with pytest.raises(TypeError, match="stores Editor, not Member"):
+            await change
+
+
+async def test_deleted_users_are_not_found(handle: DB) -> None:
+    ada = await _add(handle, Member(email="ada@x.test", pw_hash="$first"))
+    async with handle.session() as session:
+        session.add(ada)
+        await session.delete(ada)
+    users = _member_users(handle)
+    assert await users.find_by_id(ada.id) is None
+    assert await users.find_by_email("ada@x.test") is None
+
+
+async def test_saving_a_user_later_does_not_bring_back_an_old_password(handle: DB) -> None:
+    ada = await _add(handle, Member(email="ada@x.test", pw_hash="$first"))
+    users = _member_users(handle)
+    await users.update_password(ada, "$second")
+    await users.update_remember_token(ada, "token")
+    await users.mark_email_as_verified(ada)
+    copy = await _stored(users, ada)
+    assert copy.has_verified_email()
+    await users.update_password(copy, "$third")
+    async with handle.session() as session:
+        session.add(ada)
+        ada.name = "Ada"
+    stored = await _stored(users, ada)
+    assert (stored.name, stored.pw_hash) == ("Ada", "$third")
+
+
+async def test_only_the_changed_column_is_written(handle: DB) -> None:
+    ada = await _add(handle, Member(email="ada@x.test", pw_hash="$first"))
+    await handle.table("sa_members").update({"updated_at": BEFORE})
+    ada.name = "Not saved"
+    users = _member_users(handle)
+    await users.update_password(ada, "$second")
+    await users.update_remember_token(ada, "token")
+    stored = await _stored(users, ada)
+    assert (stored.name, stored.updated_at) == ("", BEFORE)
+
+    seen: list[Any] = []
+    handle.on_query(lambda event: seen.append(event.sql))
+    await users.mark_email_as_verified(ada)
+    stored = await _stored(users, ada)
+    assert stored.name == "" and stored.has_verified_email() and stored.updated_at > BEFORE
+    assert any("UPDATE sa_members SET email_verified_at" in str(sql) for sql in seen)
+
+
+async def test_users_with_columns_that_are_not_loaded(handle: DB) -> None:
+    await _add(handle, Member(email="ada@x.test", pw_hash="$first"))
+    async with handle.session(read_only=True) as session:
+        query = sa.select(Member).options(load_only(Member.email))
+        ada = (await session.scalars(query)).one()
+    users = _member_users(handle)
+    await users.update_password(ada, "$second")
+    assert ada.auth_password() == "$second"
+    await users.update_remember_token(ada, None)
+    assert ada.remember_token() is None
+
+
+async def test_a_column_that_does_not_exist(handle: DB) -> None:
+    bob = await _add(handle, Guest(email="bob@x.test", pw_hash="$first"))
+    with pytest.raises(ValueError, match="Guest has no column 'remember_token'"):
+        await ModelUsers(Guest, password_col="pw_hash", db=handle).update_remember_token(bob, "x")

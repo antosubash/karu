@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, get_origin
 
-from pydantic import Secret, SecretBytes
+from pydantic import RootModel, Secret, SecretBytes
 from pydantic import SecretStr as PydanticSecretStr
 
 from karu._internal.annotations import (
@@ -14,6 +14,7 @@ from karu._internal.annotations import (
     field_infos,
     input_keys,
     iter_types,
+    unwrap,
 )
 from karu._internal.errors import ValidationError as _BaseValidationError
 from karu._internal.json import is_secret_type
@@ -22,6 +23,7 @@ from karu._internal.password_fields import PASSWORD_FIELDS, spelling
 __all__ = [
     "DEFAULT_DONT_FLASH",
     "ValidationError",
+    "has_secret_values",
     "model_dont_flash",
     "scrub_old_input",
 ]
@@ -95,6 +97,19 @@ def model_dont_flash(model_cls: type[Any] | None) -> frozenset[str]:
             if isinstance(part, type):
                 _collect_model_secrets(part, None, excluded, seen)
     return _excluded_names(excluded)
+
+
+def has_secret_values(tp: Any) -> bool:
+    """Return True for a mapping of secrets, such as ``dict[str, SecretStr]``.
+
+    The client chooses its keys, so there is no name to leave out of old input.
+    """
+    tp = unwrap(tp)
+    if isinstance(tp, type) and issubclass(tp, RootModel):
+        return has_secret_values(field_infos(tp)["root"].annotation)
+    origin = get_origin(tp)
+    is_mapping = isinstance(origin, type) and issubclass(origin, Mapping)
+    return is_mapping and any(map(_is_secret, iter_types(tp)))
 
 
 _SKIP: Any = object()

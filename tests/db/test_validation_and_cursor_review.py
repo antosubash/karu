@@ -19,6 +19,7 @@ from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
 from karu.db import DB, open_db
 from karu.db import raw as raw_sql
+from karu.db.errors import DBError
 from karu.pagination import (
     Cursor,
     InvalidCursorError,
@@ -502,3 +503,18 @@ async def test_cursor_sorts_by_a_computed_column(db: DB, joined: bool) -> None:
     )
     assert [row["lt"] for row in (*first.items, *second.items)] == ["a", "b", "c"]
     assert set(second.items[0]) == {"id", "lt"}
+
+
+async def test_a_condition_that_does_not_fit_its_column_is_an_error(db: DB) -> None:
+    if db.dialect.name == "sqlite":
+        pytest.skip("SQLite compares any value with any column.")
+    await db.exec("CREATE TABLE seats (code TEXT, room INTEGER)")
+    await db.table("seats").insert({"code": "a", "room": 1})
+    with pytest.raises(DBError):
+        await validate(
+            _Code, {"code": "a"}, field("code", Unique("seats", where={"room": "zz"})), db=db
+        )
+
+
+class _Code(BaseModel):
+    code: str

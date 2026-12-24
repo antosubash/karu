@@ -379,3 +379,32 @@ async def test_items_that_differ_only_in_a_secret_are_told_apart() -> None:
     data = {"items": [{"name": "x", "pin": "good"}, {"name": "x", "pin": "bad"}]}
     rule = field("items.*", lambda item: "Refused." if item["pin"] == "bad" else None)
     assert await _paths(_Credentials, data, rule) == ["items.1"]
+
+
+async def test_a_dropped_item_does_not_lend_its_confirmation() -> None:
+    class _User(BaseModel):
+        name: str
+        password: str
+
+    class _Users(BaseModel):
+        users: list[_User]
+
+        @field_validator("users")
+        @classmethod
+        def _drop_first(cls, value: list[_User]) -> list[_User]:
+            return value[1:]
+
+    first = {"name": "X", "password": "a", "password_confirmation": "b"}
+    second = {"name": "Y", "password": "a", "password_confirmation": "a"}
+    rule = field("users.*.password", Confirmed())
+    assert await _paths(_Users, {"users": [first, second]}, rule) == []
+
+
+async def test_mapping_keys_of_any_type_are_found() -> None:
+    class _Days(BaseModel):
+        days: dict[date, _Price]
+        kinds: dict[_Kind, _Price]
+
+    data = {"days": {"2026-01-02": {"amount": 0}}, "kinds": {"b": {"amount": 0}}}
+    rules = [field(f"{name}.*.amount", NotIn([0])) for name in ("days", "kinds")]
+    assert await _paths(_Days, data, *rules) == ["days.2026-01-02.amount", "kinds.b.amount"]

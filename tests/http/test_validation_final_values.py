@@ -718,6 +718,10 @@ def test_a_document_inside_a_zip_does_not_make_it_a_document(streamed: bool) -> 
     size_at = 18  # of a ZIP64 entry, which has its size elsewhere
     zip64 = document[:size_at] + b"\xff" * 8 + document[size_at + 8 :]
     assert sniff_mime(zip64) == sniff_mime(document)
+    second = document.index(b"PK\x03\x04", 4)
+    descriptor = b"PK\x07\x08" + document[14:26]
+    flagged = document[:6] + b"\x08" + document[7:second] + descriptor + document[second:]
+    assert sniff_mime(flagged) == sniff_mime(document)
     if not streamed:  # a stream has no sizes to skip the inner file with
         assert sniff_mime(_zip(**{"a.txt": b"x", "a.docx": document})) == "application/zip"
 
@@ -844,3 +848,24 @@ async def test_an_undeclared_key_with_a_dot_is_found() -> None:
 
     for tp in (dict[str, str], _Open):
         assert await _errors(tp, {"a.b": "x"}, field("a.b", NotIn(["x"]))) == ["a.b"]
+
+
+async def test_secrets_under_keys_that_the_client_chooses_are_never_kept() -> None:
+    class _Secrets(RootModel[dict[str, SecretStr]]):
+        pass
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Secrets, {"a": "b", "c": ["zz"]})
+    assert caught.value.old_input == {}
+
+
+async def test_the_field_that_repeats_a_secret_is_one_too() -> None:
+    class _Signup(BaseModel):
+        pin: SecretStr
+        again: str
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(
+            _Signup, {"pin": "1", "again": "2", "x": 1}, field("again", Confirmed("pin"))
+        )
+    assert caught.value.old_input == {"x": 1}

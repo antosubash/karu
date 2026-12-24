@@ -80,7 +80,8 @@ class ReceivedItems:
             if item is not UNRESOLVED:
                 same[_content(item)].append(target)
         matches: dict[tuple[str, ...], _Match] = {}
-        for target in self._locate(self._received, pattern):
+        received = list(self._locate(self._received, pattern))
+        for target in received:
             item = self._value(target)
             if queue := same.get(_content(item)):
                 matches[target.names] = _Match(queue.popleft(), is_same=True)
@@ -88,6 +89,8 @@ class ReceivedItems:
                 sent = parsed[target.names][0]
                 if all(kept):
                     matches[target.names] = _Match(sent, is_same=False)
+                if len(received) != len(parsed):  # so the same index may be another item
+                    continue
                 # Such as ``password_confirmation``, which only the input has.
                 extra = sent.value.keys() - target.value.keys() - _known_keys(sent)
                 target.value.update({key: sent.value[key] for key in extra})

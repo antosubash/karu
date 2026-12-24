@@ -15,6 +15,7 @@ from pydantic_core import PydanticUndefined, to_json
 
 from karu._internal.annotations import (
     InputKeys,
+    adapter_for,
     annotation_of,
     config_of,
     config_owner,
@@ -159,9 +160,8 @@ def _mapping_key(node: Mapping[Any, Any], key: Any) -> Any:
     if key in node or not node or isinstance(sample := next(iter(node)), str):
         return key
     with contextlib.suppress(Exception):
-        if (same := type(sample)(key)) in node:
-            return same
-    return next((other for other in node if str(other) == key), key)
+        return adapter_for(type(sample)).validate_python(key)
+    return key
 
 
 def _read(node: Any, keys: InputKeys) -> Any:
@@ -248,7 +248,7 @@ def _step(node: Any, tp: Any, segments: list[Any], outer: Any, *, by_name: bool)
 
 def _items_of(node: Any) -> list[tuple[str, Any]]:
     if isinstance(node, Mapping):
-        return [(str(key), value) for key, value in node.items()]
+        return [(str(as_plain(key)), value) for key, value in node.items()]
     if _is_list(node) or isinstance(node, (set, frozenset)):
         return [(str(index), value) for index, value in enumerate(node)]
     return []

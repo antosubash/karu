@@ -63,9 +63,10 @@ def _zip_entry_names(head: bytes) -> Iterator[bytes]:
         name_end = start + _ZIP_ENTRY.size + name_length
         yield head[start + _ZIP_ENTRY.size : name_end]
         start = name_end + extra_length + size
-        # Written as a stream, with the size after the content, or in the ZIP64 format.
-        if (flags & 0x08 and not size) or size == 0xFFFFFFFF:
+        if size == 0xFFFFFFFF:  # the ZIP64 format has it elsewhere
             start = head.find(b"PK\x03\x04", name_end + extra_length)
+        elif flags & 0x08:  # written as a stream, with the size after the content
+            start = head.find(b"PK\x03\x04", start)
 
 
 def _sniff_zip(head: bytes) -> str:

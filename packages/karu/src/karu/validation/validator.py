@@ -27,7 +27,7 @@ from karu.validation._format import (
 )
 from karu.validation._items import ReceivedItems
 from karu.validation._typed import UNRESOLVED, FieldTarget, Source, as_plain, locate, locate_one
-from karu.validation.errors import ValidationError, model_dont_flash
+from karu.validation.errors import ValidationError, has_secret_values, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
     PrecognitionShortCircuit,
@@ -256,13 +256,13 @@ def _confirmation_names(
     """Yield the keys that repeat a secret under a name given to ``Confirmed``."""
     secrets = frozenset(map(spelling, secrets))
     for entry in rules:
-        if spelling(entry.name.rpartition(".")[2]) not in secrets:
-            continue
         for rule in entry.rules:
             if isinstance(rule, Confirmed) and rule.confirmation_field:
-                for target in locate(cls, submitted, rule.confirmation_field):
-                    yield target.names[-1]
-                    yield target.path.rpartition(".")[2]
+                names = (entry.name, rule.confirmation_field)
+                if any(spelling(name.rpartition(".")[2]) in secrets for name in names):
+                    for target in (hit for name in names for hit in locate(cls, submitted, name)):
+                        yield target.names[-1]
+                        yield target.path.rpartition(".")[2]
 
 
 async def validate[T](
@@ -342,7 +342,7 @@ async def validate[T](
             errors,
             bag=bag,
             dont_flash={*secrets, *_confirmation_names(cls, submitted, rules, secrets)},
-            old_input=old_input,
+            old_input={} if has_secret_values(cls) else old_input,
             precognitive=precognitive,
         )
     return validated

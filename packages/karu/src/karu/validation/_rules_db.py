@@ -71,8 +71,11 @@ def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tu
     return _validate_identifier(ignore_column), ignore
 
 
-async def _lookup[T](db: Any, answer: Awaitable[T]) -> T | None:
-    """Return the answer, or None if a value can't be compared with the column."""
+async def _lookup[T](db: Any, query: Any, answer: Awaitable[T]) -> T | None:
+    """Return the answer, or None if a value can't be compared with the column.
+
+    ``query`` has the rule's own conditions only, and an error in those is raised.
+    """
     from karu.db.errors import DBError, is_unusable_value
 
     # PostgreSQL gives up on a whole transaction after an error, unless there is a savepoint.
@@ -84,7 +87,8 @@ async def _lookup[T](db: Any, answer: Awaitable[T]) -> T | None:
     except (DBError, OverflowError) as exc:
         if not is_unusable_value(exc):
             raise
-        return None
+    await query.exists()
+    return None
 
 
 class _RowRule:
@@ -120,7 +124,7 @@ class _RowRule:
             return None
         query, col = self._query(ctx)
         db = _resolve_db(ctx)
-        found = await _lookup(db, query.where(col, bound).exists())
+        found = await _lookup(db, query, query.where(col, bound).exists())
         return self._outcome(bool(found), ctx)
 
     async def check_many(
@@ -137,7 +141,7 @@ class _RowRule:
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
         wanted = list(dict.fromkeys(bind for bind in bound if bind is not None))
-        answers = await _lookup(_resolve_db(contexts[0]), query.exists_each(col, wanted))
+        answers = await _lookup(_resolve_db(contexts[0]), query, query.exists_each(col, wanted))
         if answers is None:  # so ask for each value, to find out which it is
             return [await self.check(value, ctx) for value, ctx in pairs]
         found = dict(zip(wanted, answers, strict=True))

@@ -151,7 +151,7 @@ async def test_mailfake_predicates_see_built_message_and_queued_not_sent(tmp_pat
             Email().from_("a@x.test").to("bob@x.test").subject("Hello Bob").text("hi"),
             queue="mail",
         )
-        fake.assert_nothing_sent()  # queued only: Laravel semantics
+        fake.assert_nothing_sent()  # queued mail is not sent mail
         with pytest.raises(AssertionError):
             fake.assert_nothing_outgoing()
         fake.assert_queued(lambda m: m.subject == "Hello Bob")

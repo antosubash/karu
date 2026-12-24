@@ -12,7 +12,7 @@ const SIGNAL_CODES: Readonly<Record<string, number>> = {
 };
 
 // Placeholder for asset URLs in dev; replaced with the dev server's real origin once it
-// listens, so `vite --port 8123` needs no other edit (like laravel-vite-plugin).
+// listens, so `vite --port 8123` needs no other edit.
 const DEV_ORIGIN_PLACEHOLDER = "__karu_vite_dev_origin__";
 
 function karuHotFilePlugin(): Plugin {

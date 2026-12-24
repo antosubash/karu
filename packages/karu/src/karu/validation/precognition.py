@@ -1,4 +1,4 @@
-"""Laravel Precognition protocol helpers, short-circuit exception, and middleware."""
+"""Precognition protocol helpers, short-circuit exception, and middleware."""
 
 from __future__ import annotations
 

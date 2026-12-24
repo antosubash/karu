@@ -1,6 +1,6 @@
 # Karu Documentation
 
-**Karu** is a full-stack, async-first Python web framework (`requires-python >= 3.12`) inspired by Laravel for Go. It pairs a zero-global-state ASGI 3.0 application spine with bounded, battle-tested Python ecosystem engines.
+**Karu** is a full-stack, async-first Python web framework (`requires-python >= 3.12`). It pairs a zero-global-state ASGI 3.0 application spine with bounded, battle-tested Python ecosystem engines.
 
 > These guides are bundled inside `karu.docs` and match the installed `karu` API surface. You can inspect and search them programmatically with `karu.docs.list_docs()`, `karu.docs.read_doc("documentation.md")`, and `karu.docs.search_docs("workflow")`, or via `karu docs:search <query>`.
 

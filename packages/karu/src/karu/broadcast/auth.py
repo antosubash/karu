@@ -44,7 +44,7 @@ async def authorize_channel(r: Any) -> Any:
     try:
         outcome = await app.reverb.can_subscribe(channel, r)
     except Exception as exc:
-        # An authorizer bug is a server error (500, like Laravel); the normal error reporter logs
+        # An authorizer bug is a server error (500); the normal error reporter logs
         # it once, and this note puts the channel in that report.
         exc.add_note(f"raised by the authorizer for broadcast channel {channel!r}")
         raise

@@ -48,7 +48,7 @@ First `v0.1.0` milestone release of **Karu** with OpenAPI 3.1, per-`App` observa
 
 ## [0.0.1] - 2026-12-21
 
-Initial experimental release of **Karu** *(கரு)* — a full-stack, async-first Python 3.12+ web framework inspired by Laravel for Go.
+Initial experimental release of **Karu** *(கரு)* — a full-stack, async-first Python 3.12+ web framework.
 
 > **Experimental:** APIs and internals may change without notice, and this release is not intended for production use.
 

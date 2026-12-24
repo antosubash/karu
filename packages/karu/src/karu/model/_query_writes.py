@@ -16,7 +16,7 @@ __all__ = ["QueryWritesMixin"]
 class QueryWritesMixin:
     """Mass-update / delete the rows matched by a ModelQuery (no per-model events or hooks).
 
-    Like Laravel's ``Model::where(...)->update()`` these run one SQL statement: field names
+    These run one SQL statement: field names
     map to columns, encrypted / JSON fields are encoded, ``updated_at`` is touched, and
     soft-delete models are soft deleted.
     """

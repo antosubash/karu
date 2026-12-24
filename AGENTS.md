@@ -1,6 +1,8 @@
 # Karu Framework — Agent Guide
 
-Karu *(கரு)* is a full-stack, async-first Python web framework inspired by Laravel for Go.
+Karu *(கரு)* is a full-stack, async-first Python web framework.
+
+Karu follows a reference framework, linked in [`README.md`](README.md), for features, structure, vocabulary, and defaults. Do not name it anywhere else in this repository. Read [`docs/principles.md`](docs/principles.md) before designing or changing a feature, and record any deliberate difference there.
 
 ## Architecture: Hybrid ("Karu Spine + Best-in-Class Engines")
 
@@ -17,6 +19,7 @@ Karu *(கரு)* is a full-stack, async-first Python web framework inspired by
 - `packages/karu/src/karu/` — Core `karu` framework package and CLI entrypoint.
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
+- `docs/principles.md` — Principles carried over from the reference framework, target app structure, and deliberate differences.
 - `docs/implementation-plan.md` — Master architecture, security invariants, subsystem mapping, and tiered roadmap.
 
 ## Commands

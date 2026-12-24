@@ -15,7 +15,7 @@ _USAGE_OPTION_RE = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]*)")
 _NUMBER_RE = re.compile(r"^-\d")
 _MISSING = object()
 
-# Laravel commands that intentionally do not exist in Karu, with what to use instead.
+# Commands known from other frameworks that Karu leaves out on purpose, with what to use.
 _REMOVED_HINTS = {
     "migrate:rollback": (
         "Karu migrations are forward-only (there is no down()). Write a new migration "

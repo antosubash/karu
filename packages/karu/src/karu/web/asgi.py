@@ -72,21 +72,16 @@ def ensure_security_headers(resp: Response) -> Response:
 
 
 def keep_cookies_private(resp: Response) -> Response:
-    """Mark a cacheable response that sets cookies ``private``.
+    """Mark a response that sets cookies ``private``.
 
-    A shared cache may store ``Set-Cookie`` with the response, and would then hand one visitor's
-    session to the next.
+    A shared cache may store ``Set-Cookie`` with the response, even without a ``Cache-Control``
+    header, and would then hand one visitor's session to the next.
     """
     if not resp.cookies and "set-cookie" not in resp.headers:
         return resp
     directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
-    is_shareable = "expires" in resp.headers or directives.keys() & {
-        "public",
-        "max-age",
-        "s-maxage",
-    }
     # private="Field" only covers that field, so it is no protection for the cookie
-    if directives.get("private") == "" or "no-store" in directives or not is_shareable:
+    if directives.get("private") == "" or "no-store" in directives:
         return resp
     kept = [
         f"{name}={arg}" if arg else name

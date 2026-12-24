@@ -515,7 +515,7 @@ async def test_throttles_with_different_limits_do_not_share_a_window() -> None:
         ("public, max-age=600, s-maxage=900", "private, max-age=600"),
         ("max-age=600", "private, max-age=600"),
         ("private, max-age=5", "private, max-age=5"),
-        ("no-cache", "no-cache"),
+        ("no-cache", "private, no-cache"),
         ('public, no-cache="A, B", max-age=5', 'private, no-cache="A, B", max-age=5'),
     ],
 )
@@ -588,6 +588,7 @@ async def test_a_second_cache_control_line_is_kept_private_too() -> None:
 @pytest.mark.parametrize(
     ("headers", "expected"),
     [
+        ({}, "private"),
         ({"Expires": "Thu, 01 Jan 2099 00:00:00 GMT"}, "private"),
         ({"Cache-Control": 'public, private="X-User", max-age=5'}, "private, max-age=5"),
     ],

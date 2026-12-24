@@ -241,7 +241,7 @@ Default global stack configured during `App` boot:
 
 Other exports in `karu.middleware`:
 
-- `CacheHeaders(cache_control="", etag=False)` (a value that allows reuse is only added to successful `GET` and `HEAD` responses; a restrictive one such as `no-store`, `private` or `max-age=0` goes on every response the handler returns, but not on errors it raises). A response that sets a cookie, such as the session cookie, is never shared: Karu changes `public` to `private` on it. Serve files for a CDN from a route without the session, e.g. in the `bare` hook.
+- `CacheHeaders(cache_control="", etag=False)` (a value that allows reuse is only added to successful `GET` and `HEAD` responses; a restrictive one such as `no-store`, `private` or `max-age=0` goes on every response the handler returns, but not on errors it raises). A response that sets a cookie, such as the session cookie, is never shared: Karu adds `private` to its `Cache-Control` and removes `public`. Serve files for a CDN from a route without the session, e.g. in the `bare` hook.
 - `PreventStaleDatabaseReads` (pins subsequent client reads to the primary DB for a short cookie-tracked window after a write)
 - `ValidateSignature`
 - `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `Next`, `compose`, `middleware_func`, `PEEK_LIMIT`

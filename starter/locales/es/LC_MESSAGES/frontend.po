@@ -14,10 +14,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: resources/js/pages/Chat.tsx
-msgid ", then set"
-msgstr ", y define"
-
 #: resources/js/pages/Welcome.tsx
 msgid "API Ping"
 msgstr "Ping de la API"
@@ -79,8 +75,8 @@ msgid "New chat"
 msgstr "Chat nuevo"
 
 #: resources/js/pages/Chat.tsx
-msgid "No AI model is set up yet. Install a provider, for example"
-msgstr "Aún no hay ningún modelo de IA configurado. Instala un proveedor, por ejemplo"
+msgid "No AI model is set up yet. Install a provider, for example:"
+msgstr "Aún no hay ningún modelo de IA configurado. Instala un proveedor, por ejemplo:"
 
 #: resources/js/pages/Notes.tsx
 msgid "No notes yet. Create your first note above."
@@ -143,6 +139,10 @@ msgid "The server could not be reached. Please try again."
 msgstr "No se pudo conectar con el servidor. Vuelve a intentarlo."
 
 #: resources/js/pages/Chat.tsx
+msgid "Then set AI_MODEL and the provider's API key in .env."
+msgstr "Después, define AI_MODEL y la clave de API del proveedor en .env."
+
+#: resources/js/pages/Chat.tsx
 msgid "Thinking…"
 msgstr "Pensando…"
 
@@ -160,15 +160,11 @@ msgstr "Demasiados mensajes. Espera un minuto y vuelve a intentarlo."
 
 #: resources/js/pages/Chat.tsx
 msgid "Which notes mention shipping?"
-msgstr "¿Qué notas hablan de envíos?"
+msgstr "¿Qué notas hablan de publicar?"
 
 #: resources/js/hooks/useChat.ts
 msgid "You are signed out. Sign in and try again."
 msgstr "Tu sesión está cerrada. Inicia sesión y vuelve a intentarlo."
-
-#: resources/js/pages/Chat.tsx
-msgid "and the provider's API key in"
-msgstr "y la clave de API del proveedor en"
 
 #: resources/js/pages/Notes.tsx
 #, python-brace-format
@@ -182,4 +178,3 @@ msgstr[2] "{n} notas"
 #, python-brace-format
 msgid "{status} — Error"
 msgstr "{status} — Error"
-

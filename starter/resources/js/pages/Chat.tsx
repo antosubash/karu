@@ -88,11 +88,10 @@ function Conversation({
             role="status"
             className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
           >
-            {_("No AI model is set up yet. Install a provider, for example")}{" "}
+            {_("No AI model is set up yet. Install a provider, for example:")}{" "}
             <code>uv add 'pydantic-ai-slim[anthropic]'</code>
-            {_(", then set")}{" "}
-            <code>AI_MODEL</code> {_("and the provider's API key in")}{" "}
-            <code>.env</code>.
+            <br />
+            {_("Then set AI_MODEL and the provider's API key in .env.")}
           </div>
         )}
 

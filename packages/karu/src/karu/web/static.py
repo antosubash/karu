@@ -74,7 +74,7 @@ def _safe_static_path(
 
 
 def _serve_static_file(request: Request, target: Path, *, cache_control: str) -> Response:
-    request.clear_vary()  # Middleware may have chosen a language, which a script doesn't use.
+    request.same_for_everyone()
     ext = target.suffix.lower()
     media_type = (
         STATIC_MIME_TYPES.get(ext)

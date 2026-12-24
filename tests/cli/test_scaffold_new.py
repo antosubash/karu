@@ -202,6 +202,27 @@ def test_ssr_apps_answer_unknown_addresses_in_the_visitors_language(tmp_path: Pa
     assert result.returncode == 0, result.stdout
 
 
+def test_inertia_apps_use_the_language_of_the_signed_in_user(tmp_path: Path) -> None:
+    target = _scaffold("inertia", tmp_path)
+    (target / "locales" / "es" / "LC_MESSAGES").mkdir(parents=True)
+    (target / "tests" / "test_language.py").write_text("""
+from app.models import User
+
+
+async def test_preferred_locale(client, monkeypatch):
+    async def find_by_id(user_id):
+        return User(id=1, name="Ana", email="ana@example.com", password="")
+
+    monkeypatch.setattr(User, "preferred_locale", "es", raising=False)
+    monkeypatch.setattr(client.app.users, "find_by_id", find_by_id)
+    client.acting_as(1)
+    page = await client.get("/", headers={"Accept-Language": "en"})
+    assert page.inertia_page()["props"]["i18n"]["locale"] == "es"
+""")
+    result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_language.py"], target)
+    assert result.returncode == 0, result.stdout
+
+
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "DB_", "PYTEST_"))}
     return subprocess.run(  # noqa: S603

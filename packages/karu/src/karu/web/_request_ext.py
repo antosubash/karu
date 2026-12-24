@@ -59,9 +59,10 @@ class RequestExtMixin:
         """Name ``header`` in the ``Vary`` header of whatever answers, error pages included."""
         object.__setattr__(self, "_vary", (*self.vary, header))
 
-    def clear_vary(self) -> None:
-        """Forget ``add_vary``, for a response that is the same for everyone."""
-        object.__setattr__(self, "_vary", ())
+    def same_for_everyone(self) -> None:
+        """Say that the visitor and their language don't matter, as for a script or an image."""
+        kept = tuple(h for h in self.vary if h.lower() not in ("cookie", "accept-language"))
+        object.__setattr__(self, "_vary", kept)
 
     @property
     def precognitive(self) -> bool:

@@ -291,7 +291,7 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
             (
                 "import importlib.metadata, karu; from karu.docs import list_docs; "
                 "assert importlib.metadata.version('karu') == karu.__version__; "
-                "assert len(list_docs()) == 11"
+                f"assert len(list_docs()) == {len(list_docs())}"
             ),
         ],
         check=True,

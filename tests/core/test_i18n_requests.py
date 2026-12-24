@@ -44,6 +44,7 @@ from karu.queue.contracts import JobEnvelope
 from karu.queue.worker import execute_envelope
 from karu.routing import Router
 from karu.session import StartSession
+from karu.storage import MemoryDisk, mount_storage_routes
 from karu.testing import TestClient
 from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
@@ -174,10 +175,6 @@ def _routes(router: Router, cfg: Config) -> None:
         group.get("/broken", _broken)
         group.get("/no-model", _no_model)
         group.get("/reworded", _reworded)
-        group.get("/terms", _terms)
-        group.get(
-            "/assets/{path:path}", public_asset_handler(Path(__file__).parent, allow_prefixes=None)
-        )
         group.get("/page", _page)
         group.get("/stream", _stream)
 
@@ -272,11 +269,39 @@ async def test_errors_vary_on_the_language_too(client: TestClient) -> None:
         response = await client.get(path, headers=ES)
         assert response.status_code >= 400
         assert "accept-language" in response.headers["vary"].lower()
-    # A handler may pick a file by language, but an asset is the same for everyone.
-    terms = await client.get("/terms", headers=ES)
-    assert "accept-language" in terms.headers["vary"].lower()
-    asset = await client.get("/assets/po_files.py", headers=ES)
-    assert (asset.status_code, "vary" in asset.headers) == (200, False)
+
+
+async def test_assets_are_the_same_in_every_language(options: Options, tmp_path: Path) -> None:
+    (tmp_path / "ui").mkdir()
+    (tmp_path / "ui" / "app.css").write_text("p {}")
+    disk = MemoryDisk(public=True)
+
+    class Ui:
+        name = "ui"
+
+        def register(self, r: Registrar) -> None:
+            r.vendor_assets("ui", tmp_path / "ui")
+
+    def routes(router: Router) -> None:
+        assets = public_asset_handler(tmp_path / "ui", allow_prefixes=None)
+        router.get("/assets/{path:path}", assets)
+        mount_storage_routes(router, disk)
+        router.get("/terms", _terms)
+
+    opts = dataclasses.replace(
+        options,
+        packages=[Ui()],
+        routes=Routes(bare=routes),
+        middleware=lambda stacks: stacks.global_.append(SetLocale()),
+    )
+    async with TestClient(opts) as client:
+        await disk.put("logo.txt", b"Karu")
+        for path in ("/assets/app.css", "/vendor/ui/app.css", "/storage/logo.txt"):
+            asset = await client.get(path, headers=ES)
+            assert (path, asset.status_code, asset.headers.get("vary")) == (path, 200, None)
+        # A handler may pick a file by language.
+        terms = await client.get("/terms", headers=ES)
+        assert "accept-language" in terms.headers["vary"].lower()
 
 
 async def test_pages_receive_the_catalog_once_per_language(client: TestClient) -> None:
@@ -557,9 +582,9 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
         ):
             response = await client.request(method, path, headers=json_headers)
             assert response.json()["message"] == message
+            assert "cookie" in response.headers["vary"].lower()
         invalid = await client.post("/api/notes", json=[], headers=json_headers)
         assert invalid.json()["error"] == "Se necesita un objeto JSON"
-        assert "cookie" in response.headers["vary"].lower()
         await client.get("/", headers=ES)
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419

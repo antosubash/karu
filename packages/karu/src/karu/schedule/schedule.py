@@ -62,6 +62,7 @@ class ScheduledTask:
         self._overlap = False
         self._overlap_ttl = 3600.0
         self._running = False
+        self._in_thread = False
         self._on_one_server = False
         self._tz: tzinfo = timezone if timezone is not None else UTC
 

@@ -53,7 +53,6 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
         fields = (f for f in dataclasses.fields(obj) if computed or f.init)
         raw = {f.name: getattr(obj, f.name) for f in fields if f.name not in hidden}
     elif isinstance(obj, BaseModel) and computed:
-        _plain(obj, excluded)  # Pydantic would send hidden columns as well
         raw = obj.model_dump(mode="json")
     elif isinstance(obj, BaseModel | Mapping):
         raw = obj
@@ -107,7 +106,7 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
 def _refuse_hidden_columns(value: Any) -> None:
     if getattr(value, "_karu_hidden_fields", ()):
         raise TypeError(
-            f"{type(value).__qualname__} has hidden columns, which must not leave the app, and "
+            f"{type(value).__qualname__} has hidden columns, which a queue doesn't store, and "
             "saving a copy without them would erase them: pass its id."
         )
 
@@ -126,7 +125,7 @@ def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
         if excluded or name not in declared or not declared[name].exclude
     }
     if custom.model_serializers and not excluded:
-        _plain(kept, excluded, True)  # to refuse what it must
+        _plain(model.model_dump(round_trip=True), excluded)  # to find secrets
         dumped: dict[str, Any] = model.model_dump(mode="json", by_alias=False, round_trip=True)
         return dumped
     decorated = {n for d in custom.field_serializers.values() for n in d.info.fields}

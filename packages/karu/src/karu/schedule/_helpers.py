@@ -120,7 +120,7 @@ async def acquire_schedule_guards(
     if task._overlap:
         lock = app.cache.lock(_guard_key("schedule", task_key), seconds=task._overlap_ttl)
         # The lock may have expired while the task is still running in this process.
-        if task._running or not await lock.acquire():
+        if task._running or task._in_thread or not await lock.acquire():
             return None, SKIP_OVERLAPPING
         return lock, ""
     return None, ""

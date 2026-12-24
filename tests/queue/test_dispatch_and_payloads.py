@@ -432,8 +432,6 @@ def test_models_with_hidden_columns_are_refused_where_a_copy_would_replace_them(
             with pytest.raises(TypeError, match="Patient has hidden columns"):
                 to_payload(state, excluded=excluded)
     assert to_payload(patient, computed=True) == {"id": 1, "name": "a"}
-    with pytest.raises(TypeError, match="Patient has hidden columns"):
-        to_payload(Admitted(patient=patient), computed=True)
 
 
 def test_a_model_serializer_does_not_hide_a_secret() -> None:

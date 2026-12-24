@@ -7,7 +7,7 @@ from typing import Any
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
 _BUILTIN_WORKFLOW_STORES = frozenset({"memory", "database"})
 _BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
-_BUILTIN_AI_CONVERSATIONS = frozenset({"memory", "database"})
+_BUILTIN_AI_STORES = frozenset({"memory", "database"})
 
 __all__ = [
     "build_ai_manager",
@@ -72,11 +72,14 @@ def _validate_search_config(opts: Any, cfg: Any, errors: list[Exception]) -> Non
 
 
 def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
-    if opts.ai_conversations is None:
-        store = str(cfg.ai.conversations).strip().lower()
-        if store not in _BUILTIN_AI_CONVERSATIONS:
-            errors.append(ValueError(f"Unsupported AI_CONVERSATIONS: {store!r}."))
-    if opts.ai_model is None and str(cfg.ai.model).strip():
+    if opts.ai_conversation_store is None:
+        store = str(cfg.ai.conversation_store).strip().lower()
+        if store not in _BUILTIN_AI_STORES:
+            errors.append(ValueError(f"Unsupported AI_CONVERSATION_STORE: {store!r}."))
+    model = str(cfg.ai.model).strip()
+    if opts.ai_model is None and model:
+        if ":" not in model and model != "test":
+            errors.append(ValueError(f"AI_MODEL must look like `provider:model`, got {model!r}."))
         import importlib.util
 
         if importlib.util.find_spec("pydantic_ai") is None:

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic_ai.conversation_store import (
@@ -18,10 +17,9 @@ from pydantic_ai.conversation_store import (
 )
 from pydantic_ai.messages import ModelMessage
 
+from karu import date as karu_date
+from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import validate_sql_identifier
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
 
 __all__ = ["DatabaseConversationStore"]
 
@@ -31,13 +29,13 @@ _WHOLE_HISTORY = 2**31 - 1
 
 
 def _dump_metadata(metadata: Mapping[str, Any] | None) -> str | None:
-    return None if metadata is None else json.dumps(metadata, sort_keys=True)
+    return None if metadata is None else encode_json_str(metadata)
 
 
 def _record_from_row(row: Mapping[str, Any]) -> ConversationRecord:
     record = _RECORDS.validate_json(row["record_json"])
     record.title = row["title"]
-    record.metadata = None if row["metadata_json"] is None else json.loads(row["metadata_json"])
+    record.metadata = None if row["metadata_json"] is None else decode_json(row["metadata_json"])
     return record
 
 
@@ -75,25 +73,24 @@ class DatabaseConversationStore(ConversationStore):
     def _messages_query(self) -> Any:
         return self._db.table(self._messages).use_writer()
 
-    @asynccontextmanager
-    async def _migration_hint(self) -> AsyncGenerator[None]:
-        from karu.db.errors import DBError
+    def _migration_hint(self) -> AbstractContextManager[None]:
+        from karu.db.errors import missing_table_hint
 
-        try:
-            yield
-        except DBError as exc:
-            text = str(exc).lower()
-            missing = "no such table" in text or "does not exist" in text
-            if missing and any(t.lower() in text for t in (self._conversations, self._messages)):
-                raise DBError(
-                    f"AI conversation tables missing ({self._conversations}, {self._messages}); "
-                    "add `conversations_migration()` to Options.migrations. "
-                    f"Original error: {exc}"
-                ) from exc
-            raise
+        tables = (self._conversations, self._messages)
+        return missing_table_hint(
+            tables,
+            f"AI conversation tables missing ({', '.join(tables)}); "
+            "add `conversations_migration()` to Options.migrations.",
+        )
+
+    @asynccontextmanager
+    async def _transaction(self) -> AsyncGenerator[None]:
+        with self._migration_hint():
+            async with self._db.transaction():
+                yield
 
     async def read_record(self, conversation_id: str) -> ConversationRecord | None:
-        async with self._migration_hint():
+        with self._migration_hint():
             row = await self._records_query().where("id", conversation_id).first()
         return None if row is None else _record_from_row(row)
 
@@ -105,13 +102,13 @@ class DatabaseConversationStore(ConversationStore):
             query = query.where("scope", scope)
         if limit is not None:
             query = query.limit(limit)
-        async with self._migration_hint():
+        with self._migration_hint():
             return [_record_from_row(row) for row in await query.get()]
 
     async def revisions_before(self, before: datetime) -> list[tuple[str, str]]:
         """The id and revision of every conversation last saved before ``before``."""
         query = self._records_query().select("id", "revision").where("updated_at", "<", before)
-        async with self._migration_hint():
+        with self._migration_hint():
             return [(row["id"], row["revision"]) for row in await query.get()]
 
     async def write_record(
@@ -126,9 +123,10 @@ class DatabaseConversationStore(ConversationStore):
             "scope": record.scope,
             "revision": record.revision,
             "record_json": _RECORDS.dump_json(record).decode(),
-            "updated_at": record.updated_at,
+            # The app's clock, which pruning compares it with, not the library's wall clock.
+            "updated_at": karu_date.now(),
         }
-        async with self._migration_hint(), self._db.transaction():
+        async with self._transaction():
             anchor = new_entries[0].parent_id if new_entries else record.head_id
             if expected_revision is None:
                 await self._insert_record(record, {**values, "family": record.revision})
@@ -217,7 +215,7 @@ class DatabaseConversationStore(ConversationStore):
         expected_revision: str,
         expected: ConversationDetails | None = None,
     ) -> ConversationRecord:
-        async with self._migration_hint(), self._db.transaction():
+        async with self._transaction():
             record = _record_from_row(await self._lock_record(conversation_id, expected_revision))
             if any(getattr(record, key) != value for key, value in (expected or {}).items()):
                 raise ConversationConflict(conversation_id)
@@ -234,7 +232,7 @@ class DatabaseConversationStore(ConversationStore):
         return record
 
     async def delete_record(self, conversation_id: str, *, expected_revision: str) -> None:
-        async with self._migration_hint(), self._db.transaction():
+        async with self._transaction():
             row = await self._lock_record(conversation_id, expected_revision)
             await self._db.table(self._conversations).where("id", conversation_id).delete()
             await self._delete_unreachable(row["family"])
@@ -267,7 +265,7 @@ class DatabaseConversationStore(ConversationStore):
         return await (query.order_by("id").lock_for_update() if lock else query).get()
 
     async def read_entry(self, entry_id: str) -> ConversationEntry:
-        async with self._migration_hint():
+        with self._migration_hint():
             row = await self._messages_query().where("id", entry_id).first()
         if row is None:
             raise LookupError(entry_id)
@@ -291,7 +289,7 @@ class DatabaseConversationStore(ConversationStore):
             SELECT id, parent_id, message_json FROM history ORDER BY depth DESC
         """  # noqa: S608 - the table name is a validated identifier
         depth = _WHOLE_HISTORY if limit is None else limit
-        async with self._migration_hint():
+        with self._migration_hint():
             rows = await self._db.select(sql, {"head": head_id, "depth": depth}, force_writer=True)
         if not rows or (len(rows) < depth and rows[0]["parent_id"] is not None):
             raise LookupError(head_id)

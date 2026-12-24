@@ -86,6 +86,7 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
             "APP_KEY": generate_key(),
             "DB_URL": f"sqlite+aiosqlite:///{db_path}",
             "SESSION_SECURE_COOKIE": "false",
+            "AI_CONVERSATION_STORE": "database",
         },
         root=STARTER_ROOT,
     )
@@ -340,6 +341,15 @@ async def test_starter_chat_streams_stops_and_survives_a_reload(
         await page.get_by_text("You have no notes yet.").wait_for()
         await page.get_by_role("button", name="Send").wait_for()
         fake.assert_prompted("assistant", "What do my notes say?", times=1)
+
+    # A message that fails goes back into the input, and nothing of it stays in the chat.
+    with fake_ai(app, []):
+        await page.get_by_label("Message").fill("Lost?")
+        await page.get_by_role("button", name="Send").click()
+        await page.get_by_role("alert").wait_for()
+        assert await page.get_by_label("Message").input_value() == "Lost?"
+        assert await page.locator("article").count() == 2
+        await page.get_by_label("Message").fill("")
 
     # The browser restores the page as it was first loaded, before the answer.
     await page.get_by_role("link", name="Back to Welcome").click()

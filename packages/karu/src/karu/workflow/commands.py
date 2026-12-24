@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
-from karu.console._args import flag_value, positional_args
+from karu.console._args import duration_flag, flag_value, positional_args
 from karu.console.command import ConsoleContext
 from karu.workflow.types import (
     ACTIVE_STATUSES,
@@ -211,14 +211,11 @@ class WorkflowPruneCommand:
         mgr = _get_manager(c)
         if mgr is None:
             return 1
-        raw_hours = flag_value(c.args, "--hours", "24") or ""
         try:
-            older_than = timedelta(hours=float(raw_hours))
-        except (ValueError, OverflowError):
-            older_than = timedelta(-1)
-        if older_than < timedelta(0):
-            c.error(f"Invalid --hours value: {raw_hours!r}.")
+            older_than = duration_flag(c.args, "--hours", "hours", default="24")
+        except ValueError as exc:
+            c.error(str(exc))
             return 1
-        count = await mgr.prune(older_than=older_than)
+        count = await mgr.prune(older_than=older_than or timedelta(0))
         c.info(f"Deleted {count} finished workflow run(s).")
         return 0

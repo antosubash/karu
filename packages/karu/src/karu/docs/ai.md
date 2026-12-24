@@ -63,15 +63,15 @@ from app.agents.support import support
 from karu import ai, web
 
 
-async def store(r: web.Request) -> web.Response:
-    return await ai.chat(r, support)
+async def store(request: web.Request) -> web.Response:
+    return await ai.chat(request, support)
 ```
 
 ```python
-router.post("/chat", chat.store).middleware(Throttle(20))
+router.post("/chat", chat.store).middleware(Throttle(20, prefix="chat"))
 ```
 
-Put the route behind `Authenticate()` and a `Throttle`, because every message costs money. Add the tables to your migrations:
+Put the route behind `Authenticate()` and a `Throttle`, because every message costs money. The prefix gives the chat a count of its own. Add the tables to your migrations:
 
 ```python
 from karu import ai
@@ -84,7 +84,7 @@ MIGRATIONS = (ai.conversations_migration(),)
 - **Ownership.** A conversation belongs to the signed-in user. Another user's id gives a 404, and a guest gets a 401. Pass `scope="..."` to choose the owner yourself, for example a random value kept in a guest's session. Use a value the client can't choose.
 - **Leaving.** When the client disconnects or presses stop, the run stops and the partial answer is saved.
 - **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on.
-- **Two tabs.** If a conversation changed while an answer was being written, the later answer is not saved, and the client is asked to reload.
+- **Two messages at once.** A message sent while another is being answered waits for its turn. With several server processes that can't be guaranteed: if another process changed the conversation in the meantime, the later answer is not saved, and the client is asked to reload.
 - **Limits.** One message may cause up to 50 model requests. Pass `usage_limits=` for other limits, which count the whole conversation.
 
 Other keyword arguments, such as `deps`, `model`, `instructions`, and `timeout`, go to the agent's run.
@@ -117,7 +117,7 @@ result = await support.run("Any news?", conversation=chat)
 await store.save(result, scope="user:1")
 ```
 
-- `AI_CONVERSATIONS=database` (the default) uses `DatabaseConversationStore` on SQLite or PostgreSQL. `memory` keeps conversations in the process and is the default in tests. `Options(ai_conversations=...)` takes a store of your own; check it with `contract_conversation_store`.
+- `AI_CONVERSATION_STORE=database` (the default) uses `DatabaseConversationStore` on SQLite or PostgreSQL. `memory` keeps conversations in the process and is the default in tests. `Options(ai_conversation_store=...)` takes a store of your own; check it with `contract_conversation_store`. Give it a `revisions_before(before)` method when it is large, so `ai:prune` doesn't have to read every conversation.
 - Conversations are stored as plain text. Delete old ones with `python main.py ai:prune --days=90`, for example from the schedule.
 - Deleting a conversation also deletes its messages, except those that a fork still uses.
 

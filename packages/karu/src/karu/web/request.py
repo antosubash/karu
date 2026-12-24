@@ -197,10 +197,12 @@ class Request(RequestExtMixin):
         self._json_only, self._precognitive = json_only, precognitive
         if limits is not None:
             self._limits = limits
-            if (cap := route_body_limit(limits, self._content_type())) is not None:
+            if (cap := route_body_limit(limits, self.content_type)) is not None:
                 self._receive.set_limit(cap)
 
-    def _content_type(self) -> str:
+    @property
+    def content_type(self) -> str:
+        """The body's media type in lower case, without parameters such as ``charset``."""
         return self._headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
     def path_value(self, name: str, default: str = "") -> str:
@@ -261,7 +263,7 @@ class Request(RequestExtMixin):
     async def form(self) -> FormData:
         if self._form_data is None:
             self._form_data = await parse_form_data(
-                self._headers, self._receive, self._content_type(), self._limits, self._transforms
+                self._headers, self._receive, self.content_type, self._limits, self._transforms
             )
         return self._form_data
 
@@ -274,7 +276,7 @@ class Request(RequestExtMixin):
 
     async def all_input(self) -> dict[str, Any]:
         return await merge_request_input(
-            self.query_params, self._content_type(), self._transforms, self.json, self.form
+            self.query_params, self.content_type, self._transforms, self.json, self.form
         )
 
     async def input(self, key: str, default: Any = None) -> Any:

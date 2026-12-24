@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,11 @@ if TYPE_CHECKING:
     )
 
 __all__ = ["Karu"]
+
+# Pydantic AI prints a banner on the first run and looks for updates online once a day. Neither
+# belongs in an app's own output, and it offers only these variables to turn them off.
+for _setting in ("PYDANTIC_AI_NO_BANNER", "PYDANTIC_AI_NO_VERSION_CHECK"):
+    os.environ.setdefault(_setting, "1")
 
 
 def _select_model(ctx: ModelSelectionContext[Any]) -> Model:

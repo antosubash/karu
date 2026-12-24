@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,7 @@ def db_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
 async def app(db_url: str) -> AsyncGenerator[App]:
     app = App(
         Options(
-            env=read_testing_env({"DB_URL": db_url, "AI_CONVERSATIONS": "database"}),
+            env=read_testing_env({"DB_URL": db_url, "AI_CONVERSATION_STORE": "database"}),
             migrations=(ai.conversations_migration(),),
         )
     )
@@ -62,6 +62,14 @@ async def test_database_store_meets_the_contract_inside_a_transaction(app: App) 
 
 async def test_memory_store_meets_the_contract() -> None:
     await contract_conversation_store(InMemoryConversationStore())
+
+
+async def test_the_contract_allows_a_store_without_details() -> None:
+    class Store(InMemoryConversationStore):
+        async def write_details(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+    await contract_conversation_store(Store(), details=False)
 
 
 async def test_only_one_of_two_concurrent_saves_wins(app: App) -> None:
@@ -109,13 +117,7 @@ async def test_prune_deletes_only_old_conversations(app: App) -> None:
     async with TestClient(app) as client, client.scope():
         store = app.ai.conversations
         await store.save(Conversation(messages=_turn("old"), conversation_id="old"))
-        record = await store.read_record("old")
-        assert record is not None
-        await (
-            app.db.table("ai_conversations")
-            .where("id", "old")
-            .update({"updated_at": record.updated_at - timedelta(days=40)})
-        )
+        client.travel(timedelta(days=40))
         await store.save(Conversation(messages=_turn("new"), conversation_id="new"))
 
         missing = await client.command().run("ai:prune")
@@ -137,3 +139,29 @@ async def test_missing_tables_name_the_migration(tmp_path: Path) -> None:
                 await ai.DatabaseConversationStore(app).load("c")
     finally:
         await app.close()
+
+
+async def test_metadata_can_hold_a_date(app: App) -> None:
+    async with app.scope():
+        store = app.ai.conversations
+        await store.save(Conversation(messages=_turn("hi"), conversation_id="c"))
+        await store.update("c", metadata={"due": datetime(2026, 1, 2, tzinfo=UTC)})
+        record = await store.read_record("c")
+        assert record is not None
+        assert record.metadata is not None
+        assert record.metadata["due"].startswith("2026-01-02T00:00:00")
+
+
+async def test_prune_asks_the_store_which_conversations_are_old() -> None:
+    class Store(InMemoryConversationStore):
+        async def revisions_before(self, before: datetime) -> list[tuple[str, str]]:
+            record = await self.read_record("c")
+            assert record is not None
+            return [("c", record.revision)]
+
+    store = Store()
+    await store.save(Conversation(messages=_turn("hi"), conversation_id="c"))
+    app = App(Options(env=read_testing_env(), ai_conversation_store=store))
+    async with app.scope():
+        assert await app.ai.prune(older_than=timedelta(days=1)) == 1
+    await app.close()

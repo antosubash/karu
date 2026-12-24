@@ -132,4 +132,4 @@ class Options:
     workflows: Sequence[type[Any]] | None = None
     workflow_store: WorkflowStore | Callable[[Any], WorkflowStore] | None = None
     ai_model: Model | str | Callable[[Any], Model | str] | None = None
-    ai_conversations: ConversationStore | Callable[[Any], ConversationStore] | None = None
+    ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None

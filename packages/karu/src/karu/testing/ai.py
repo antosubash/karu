@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
@@ -45,12 +47,11 @@ def _scripted_model(responses: str | Sequence[str]) -> Model:
     from pydantic_ai.messages import ModelResponse, TextPart
     from pydantic_ai.models.function import FunctionModel
 
-    script = None if isinstance(responses, str) else iter(tuple(responses))
+    single = isinstance(responses, str)
+    script = itertools.repeat(responses) if single else iter(tuple(responses))
 
     def answer() -> str:
-        if isinstance(responses, str):
-            return responses
-        text = next(script, None) if script is not None else None
+        text = next(script, None)
         if text is None:
             raise AssertionError(f"fake_ai() has no answer left; it was given {len(responses)}.")
         return text
@@ -84,6 +85,9 @@ class _FakeAIManager(AIManager):
     @property
     def conversations(self) -> ConversationStore:
         return self._previous.conversations
+
+    def conversation_lock(self, conversation_id: str) -> asyncio.Lock:
+        return self._previous.conversation_lock(conversation_id)
 
     def intercept(self, ctx: RunContext[Any], messages: Sequence[ModelMessage]) -> Model:
         name = ctx.agent.name if ctx.agent is not None else None

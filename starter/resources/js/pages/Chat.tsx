@@ -40,18 +40,20 @@ function Conversation({
     // Only when the page is shown again, not after each message.
   }, []);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = draft.trim();
     if (text && !busy) {
       setDraft("");
       setOutdated(true);
-      void send(text);
+      if (!(await send(text))) {
+        setDraft((typed) => typed || text);
+      }
     }
   }
 
   function startOver() {
-    router.post("/chat/new", {}, { headers: { "X-CSRF-TOKEN": csrf_token } });
+    router.post("/conversations", {}, { headers: { "X-CSRF-TOKEN": csrf_token } });
   }
 
   return (

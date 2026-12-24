@@ -73,15 +73,15 @@ class AIConfig:
     """Default model, conversation storage and tracing detail for ``karu.ai``."""
 
     model: str = ""
-    conversations: str = "database"
+    conversation_store: str = "database"
     trace_content: bool = False
 
 
 def ai_from_env(env: Env, base: AIConfig) -> AIConfig:
-    """Load AIConfig from AI_MODEL, AI_CONVERSATIONS, and AI_TRACE_CONTENT."""
+    """Load AIConfig from AI_MODEL, AI_CONVERSATION_STORE, and AI_TRACE_CONTENT."""
     return AIConfig(
         model=env.string("AI_MODEL", base.model),
-        conversations=env.string("AI_CONVERSATIONS", base.conversations),
+        conversation_store=env.string("AI_CONVERSATION_STORE", base.conversation_store),
         trace_content=env.bool_("AI_TRACE_CONTENT", base.trace_content),
     )
 

@@ -225,6 +225,7 @@ async def test_starter_chat_page_streams_saves_and_starts_over(tmp_path: Path) -
             {
                 "APP_KEY": generate_key(),
                 "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'chat.db'}",
+                "AI_CONVERSATION_STORE": "database",
                 "SESSION_SECURE_COOKIE": "false",
             }
         )
@@ -247,7 +248,7 @@ async def test_starter_chat_page_streams_saves_and_starts_over(tmp_path: Path) -
             fake.assert_prompted("assistant", "Hi", times=1)
         props = (await client.inertia().get("/chat")).assert_inertia("Chat").page["props"]
         assert [m["parts"][0]["text"] for m in props["messages"]] == ["Hi", "Hello there"]
-        (await client.post("/chat/new", headers=headers)).assert_status(303)
+        (await client.post("/conversations", headers=headers)).assert_status(303)
         fresh = (await client.inertia().get("/chat")).assert_inertia("Chat").page["props"]
         assert fresh["chat_id"] != props["chat_id"]
         assert fresh["messages"] == []

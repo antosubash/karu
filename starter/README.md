@@ -23,7 +23,7 @@ uv run karu key:generate --show
 
 - `GET /` — Welcome Inertia page (`home`)
 - `GET /notes`, `POST /notes` — Notes Inertia page and form submission (`notes.index`, `notes.store`)
-- `GET /chat`, `POST /chat`, `POST /chat/new` — AI chat page with streamed answers and saved conversations (`chat.*`)
+- `GET /chat`, `POST /chat`, `POST /conversations` — AI chat page with streamed answers and saved conversations (`chat.*`, `conversations.store`)
 - `GET /api/ping` — JSON health payload (`api.ping`)
 - `GET /api/notes`, `GET /api/notes/{note}`, `POST /api/notes` — Notes JSON API (`api.notes.*`)
 - `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — Session auth JSON API (`api.auth.*`)

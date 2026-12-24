@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pydantic
 from pydantic_ai import CancellationToken, RunCancelled, UsageLimits
-from pydantic_ai.conversation_store import ConversationConflict
+from pydantic_ai.conversation_store import ConversationConflict, ConversationStore
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
@@ -18,6 +19,7 @@ from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 from karu._internal.errors import HttpError, NotFoundError, UnauthorizedError, ValidationError
 from karu._internal.scope import require_app
 from karu.validation._format import extract_pydantic_errors
+from karu.web.sse import SSE_HEADERS
 from karu.web.sse import stream as stream_response
 
 if TYPE_CHECKING:
@@ -32,10 +34,10 @@ __all__ = ["chat", "messages", "user_scope"]
 REQUESTS_PER_MESSAGE = 50
 #: How long an interrupted run may take to stop and save after the client has gone.
 SAVE_TIMEOUT = 10.0
-MAX_ID_LENGTH = 191
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,191}")
 _SDK_VERSION = 6
 _FAILED = "Something went wrong while answering. Please try again."
-_CHANGED = "This conversation changed in the meantime. Reload it and try again."
+_OUTDATED = "This conversation is out of date. Reload it and try again."
 
 
 def user_scope() -> str:
@@ -62,12 +64,12 @@ class _EventStream(VercelAIEventStream[Any, Any]):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         app = require_app("karu.ai.chat()")
-        changed = _is_outdated_request(error)
-        if not changed:
+        outdated = _is_outdated_request(error)
+        if not outdated:
             await app.error_reporter.report(error, phase="ai.chat")
         async for chunk in super().on_error(error):
-            if isinstance(chunk, ErrorChunk) and (changed or not app.config.app.debug):
-                chunk = ErrorChunk(error_text=_CHANGED if changed else _FAILED)
+            if isinstance(chunk, ErrorChunk) and (outdated or not app.config.app.debug):
+                chunk = ErrorChunk(error_text=_OUTDATED if outdated else _FAILED)
             yield chunk
 
 
@@ -83,7 +85,7 @@ class _Adapter(VercelAIAdapter[Any, Any]):
 
 
 async def chat(
-    r: Request,
+    request: Request,
     agent: Agent[Any, Any],
     *,
     scope: str | None = None,
@@ -100,30 +102,29 @@ async def chat(
     model requests. ``run_options`` (``deps``, ``model``, ``instructions``, ``timeout``, ...) go to
     the agent's run.
     """
-    if r.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+    if request.content_type != "application/json":
         raise HttpError("Chat requests must be application/json.", status_code=415)
     try:
-        run_input = _Adapter.build_run_input(await r.body())
+        run_input = _Adapter.build_run_input(await request.body())
     except pydantic.ValidationError as exc:
         errors, _ = extract_pydantic_errors(exc, object)
         raise ValidationError(errors) from exc
     conversation_id = run_input.id
-    if not 0 < len(conversation_id) <= MAX_ID_LENGTH or conversation_id == "new":
+    if not _CONVERSATION_ID.fullmatch(conversation_id) or conversation_id == "new":
         raise ValidationError({"id": ["The conversation id is invalid."]})
 
     owner = user_scope() if scope is None else scope
-    store = r.app.ai.conversations
+    store = request.app.ai.conversations
     record = await store.read_record(conversation_id)
     if record is not None and record.scope != owner:
         raise NotFoundError()
-    if usage_limits is None:
-        used = 0 if record is None else record.usage.requests
-        usage_limits = UsageLimits(request_limit=used + REQUESTS_PER_MESSAGE)
+    if record is None and not any(message.role == "user" for message in run_input.messages):
+        raise ValidationError({"messages": ["A new conversation needs a message."]})
 
     adapter = _Adapter(
         agent=agent,
         run_input=run_input,
-        accept=r.headers.get("accept"),
+        accept=request.headers.get("accept"),
         sdk_version=_SDK_VERSION,
         conversation_store=store,
         conversation_scope=owner,
@@ -136,25 +137,36 @@ async def chat(
         except ConversationConflict:
             pass  # someone else continued the conversation, and theirs is the newer turn
         except Exception as exc:
-            await r.app.error_reporter.report(exc, phase="ai.chat")
+            await request.report(exc, phase="ai.chat")
 
-    chunks = adapter.encode_stream(
-        adapter.run_stream(
-            cancellation_token=token,
-            usage_limits=usage_limits,
-            on_cancel=save_interrupted,
-            **run_options,
-        )
-    )
+    async def answer() -> AsyncIterator[str]:
+        # A message sent while another one is answered waits, so that both are kept. This matters
+        # most right after a stop, while the partial answer is still being saved.
+        async with request.app.ai.conversation_lock(conversation_id):
+            if token.cancelled:
+                return  # the client left before its turn came
+            chunks = adapter.encode_stream(
+                adapter.run_stream(
+                    cancellation_token=token,
+                    usage_limits=usage_limits or await _limit_message(store, conversation_id),
+                    on_cancel=save_interrupted,
+                    **run_options,
+                )
+            )
+            async for chunk in chunks:
+                yield chunk
+
     return stream_response(
-        _until_client_leaves(chunks, token),
+        _until_client_leaves(answer(), token),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            **(adapter.build_event_stream().response_headers or {}),
-        },
+        headers={**SSE_HEADERS, **(adapter.build_event_stream().response_headers or {})},
     )
+
+
+async def _limit_message(store: ConversationStore, conversation_id: str) -> UsageLimits:
+    record = await store.read_record(conversation_id)
+    used = 0 if record is None else record.usage.requests
+    return UsageLimits(request_limit=used + REQUESTS_PER_MESSAGE)
 
 
 async def _until_client_leaves(
@@ -196,7 +208,7 @@ async def _save_interrupted(adapter: _Adapter, cancelled: RunCancelled, scope: s
         return
     # Pydantic AI saves a resubmitted message this way when its run completes, but not when it is
     # cancelled, and it has no public way to ask whether the message was a resubmitted one.
-    turn = adapter._resubmitted_turn
+    turn = getattr(adapter, "_resubmitted_turn", None)
     if turn is not None:
         start = conversation.new_message_index
         added = (

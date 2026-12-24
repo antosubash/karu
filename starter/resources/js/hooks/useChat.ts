@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { readXsrfToken } from "../lib/xsrf";
+
 type MessagePart = { type: string; text?: string };
 
 export type ChatMessage = {
@@ -9,11 +11,6 @@ export type ChatMessage = {
 };
 
 type StreamEvent = { type: string; delta?: string; errorText?: string };
-
-function readXsrfToken(): string | null {
-  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
 
 /** A random id. `crypto.randomUUID` is missing on plain HTTP, except on localhost. */
 function newId(): string {
@@ -99,7 +96,7 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
   useEffect(() => () => request.current?.abort(), [chatId]);
 
   const send = useCallback(
-    async (text: string): Promise<void> => {
+    async (text: string): Promise<boolean> => {
       const controller = new AbortController();
       request.current = controller;
       const question: ChatMessage = {
@@ -113,6 +110,14 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
         question,
         { id: answerId, role: "assistant", parts: [] },
       ]);
+      // Nothing is saved when an answer fails, so the question goes too, to be sent again.
+      const fail = (reason: string): false => {
+        setError(reason);
+        setMessages((all) =>
+          all.filter(({ id }) => id !== question.id && id !== answerId),
+        );
+        return false;
+      };
       setBusy(true);
       setError(null);
       try {
@@ -134,12 +139,11 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
           }),
         });
         if (!response.ok || !response.body) {
-          setError(failureText(response.status));
-          return;
+          return fail(failureText(response.status));
         }
         for await (const event of readEvents(response.body)) {
           if (event.type === "error") {
-            setError(event.errorText ?? failureText(500));
+            return fail(event.errorText ?? failureText(500));
           }
           setMessages((all) =>
             all.map((message) =>
@@ -149,10 +153,13 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
             ),
           );
         }
+        return true;
       } catch {
+        // The server saves an answer that was stopped or cut off.
         if (!controller.signal.aborted) {
-          setError("The connection was lost. Please try again.");
+          setError("The connection was lost. Reload the page to see what was saved.");
         }
+        return true;
       } finally {
         if (request.current === controller) {
           request.current = null;

@@ -74,6 +74,8 @@ class JobRun:
             enter_unit(self.manager.app, clock=self.manager.clock) as unit,
             queue_tracer(self.manager).start_span("queue.process", attrs) as span,
         ):
+            if self.envelope.locale is not None:
+                unit.locale = self.manager.app.translations.match(self.envelope.locale)
             error = await self._attempt(unit)
             if self.outcome != "released":
                 label = "processed" if self.outcome == "succeeded" else "failed"

@@ -165,6 +165,7 @@ class JobEnvelope:
     hidden_log_attrs: tuple[tuple[str, Any], ...] = ()
     chain_catch: tuple[dict[str, Any], ...] = ()
     debounce_key: str | None = None
+    locale: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert envelope into a strictly JSON-serializable dictionary."""
@@ -188,6 +189,7 @@ class JobEnvelope:
             "hidden_log_attrs": [[k, v] for k, v in self.hidden_log_attrs],
             "chain_catch": list(self.chain_catch),
             "debounce_key": self.debounce_key,
+            "locale": self.locale,
         }
 
     def to_json(self) -> str:
@@ -236,6 +238,7 @@ class JobEnvelope:
             hidden_log_attrs=tuple(hidden),
             chain_catch=chain_catch,
             debounce_key=None if data.get("debounce_key") is None else str(data["debounce_key"]),
+            locale=None if data.get("locale") is None else str(data["locale"]),
         )
 
     @classmethod

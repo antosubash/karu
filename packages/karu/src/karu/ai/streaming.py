@@ -20,6 +20,7 @@ from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 
 from karu._internal.errors import HttpError, NotFoundError, UnauthorizedError, ValidationError
 from karu._internal.scope import require_app
+from karu.i18n._translate import tr
 from karu.validation._format import extract_pydantic_errors
 from karu.web.form import report_request_error
 from karu.web.sse import SSE_HEADERS
@@ -50,9 +51,6 @@ _LIMITED_USAGE = MappingProxyType(
         "cost_limit": "cost",
     }
 )
-_FAILED = "Something went wrong while answering. Please try again."
-_REFUSED = "The model declined to answer this message."
-_OUTDATED = "This conversation is out of date. Reload it and try again."
 
 
 def user_scope() -> str:
@@ -82,13 +80,17 @@ class _EventStream(VercelAIEventStream[Any, Any]):
         refused = isinstance(error, ContentFilterError)
         if refused:
             # The library only ends the stream here, which looks like an answer that was saved.
-            yield ErrorChunk(error_text=_REFUSED)
+            yield ErrorChunk(error_text=tr("The model declined to answer this message."))
         outdated = _is_outdated_request(error)
         if not refused and not outdated:
             await report_request_error(app, error, {"phase": "ai.chat"})
         async for chunk in super().on_error(error):
             if isinstance(chunk, ErrorChunk) and (outdated or not app.config.app.debug):
-                chunk = ErrorChunk(error_text=_OUTDATED if outdated else _FAILED)
+                chunk = ErrorChunk(
+                    error_text=tr("This conversation is out of date. Reload it and try again.")
+                    if outdated
+                    else tr("Something went wrong while answering. Please try again.")
+                )
             yield chunk
 
 
@@ -130,7 +132,7 @@ async def chat(
         raise ValidationError(errors) from exc
     conversation_id = run_input.id
     if not _CONVERSATION_ID.fullmatch(conversation_id) or conversation_id == "new":
-        raise ValidationError({"id": ["The conversation id is invalid."]})
+        raise ValidationError({"id": [tr("The conversation id is invalid.")]})
 
     owner = user_scope() if scope is None else scope
     store = request.app.ai.conversations
@@ -138,7 +140,7 @@ async def chat(
     if record is not None and record.scope != owner:
         raise NotFoundError()
     if record is None and not any(message.role == "user" for message in run_input.messages):
-        raise ValidationError({"messages": ["A new conversation needs a message."]})
+        raise ValidationError({"messages": [tr("A new conversation needs a message.")]})
 
     adapter = _Adapter(
         agent=agent,

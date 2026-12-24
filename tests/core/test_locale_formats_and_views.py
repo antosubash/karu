@@ -11,7 +11,7 @@ import pytest
 
 from karu import App, Options
 from karu.config.env import read_testing_env
-from karu.i18n import format_currency, format_date, format_datetime, set_locale
+from karu.i18n import format_currency, format_date, format_datetime, format_time, set_locale
 from karu.view import ViewEngine
 
 _MOMENT = dt.datetime(2026, 3, 1, 23, 30)
@@ -66,3 +66,18 @@ def test_testing_for_a_variable_and_production_stay_silent(
         assert _render(tmp_path, checks, app_env="local") == "Falsed"
         assert _render(tmp_path, "{{ typo }}{{ typo|dateformat }}", app_env="production") == ""
     assert not caplog.records
+
+
+async def test_filters_on_literals_follow_each_language_and_plain_times_have_no_zone(
+    tmp_path: Path,
+) -> None:
+    app = _app(tmp_path)
+    (tmp_path / "page.html").write_text("{{ 1234.5|decimalformat }}", encoding="utf-8")
+    engine = ViewEngine(tmp_path)
+    async with app.scope():
+        assert engine.render("page") == "1,234.5"
+        set_locale("de")
+        assert engine.render("page") == "1.234,5"
+        assert format_time(dt.time(9, 0), "short") == "09:00"
+        with pytest.raises(ValueError, match="no time zone"):
+            format_time(dt.time(9, 0), "full")

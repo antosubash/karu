@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from jinja2 import Undefined
+from jinja2 import Undefined, pass_context
+from jinja2.runtime import Context
 from markupsafe import Markup
 
 from karu._internal.errors import ScopeError
@@ -103,7 +104,10 @@ def _json_filter(value: Any) -> Markup:
 
 
 def _formatter(fn: Callable[..., str]) -> Callable[..., str]:
-    def apply(value: Any, *args: Any, **kwargs: Any) -> str:
+    # With the context Jinja can't run the filter once, at compile time, on a literal such as
+    # {{ 9.99|currencyformat("EUR") }}, which would fix the first visitor's language in place.
+    @pass_context
+    def apply(_context: Context, value: Any, *args: Any, **kwargs: Any) -> str:
         if isinstance(value, Undefined):
             return str(value)  # a missing variable, not a value of the wrong type
         return fn(value, *args, **kwargs)

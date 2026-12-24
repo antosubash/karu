@@ -72,8 +72,14 @@ def format_datetime(value: datetime, format: str = "medium") -> str:
 
 
 def format_time(value: time | datetime, format: str = "medium") -> str:
-    """Format a time of day. A ``datetime`` is first moved to ``APP_TIMEZONE``."""
+    """Format a time of day. A ``datetime`` is first moved to ``APP_TIMEZONE``.
+
+    A plain ``time`` has no time zone, so it can't be formatted as ``long`` or ``full``.
+    """
     _required(value, "format_time", (time, datetime))
+    if not isinstance(value, datetime) and value.tzinfo is None and format in ("long", "full"):
+        # Babel would call it UTC.
+        raise ValueError(f"A time without a date has no time zone to show as {format!r}.")
     locale = _babel_locale()
     from babel import dates
 

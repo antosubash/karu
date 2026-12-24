@@ -22,6 +22,9 @@ class Rollout:
     Each scope lands in a fixed place for each flag, so it keeps its answer between requests,
     and raising the percentage only ever adds scopes. Nothing is written to the feature store;
     ``activate()`` and ``deactivate()`` still decide for one scope.
+
+    ``salt`` is the flag's name when the ``Rollout`` is the definition itself. Pass your own
+    when you call one inside a resolver, so that two flags don't pick the same scopes.
     """
 
     percent: float
@@ -32,6 +35,8 @@ class Rollout:
             raise ValueError(f"Rollout percent must be from 0 to 100, got {self.percent!r}.")
 
     def __call__(self, scope: Any) -> bool:
+        if not self.salt:
+            raise TypeError("A Rollout inside a resolver needs salt=, such as the flag name.")
         if self.percent in (0, 100):
             return self.percent == 100
         if scope is None:

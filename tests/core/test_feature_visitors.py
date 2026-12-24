@@ -19,7 +19,7 @@ from karu.middleware import CacheHeaders, MiddlewareStacks
 from karu.routing import Router
 from karu.session import EncryptCookies
 from karu.testing import TestClient
-from karu.web import Request, Response, json_response
+from karu.web import Request, Response, abort, json_response
 
 
 async def test_a_rollout_is_stable_grows_and_stores_nothing() -> None:
@@ -46,6 +46,11 @@ async def test_a_rollout_without_a_scope_warns(caplog: pytest.LogCaptureFixture)
     assert "rollout_without_scope" in caplog.text
 
 
+def test_a_rollout_inside_a_resolver_needs_a_salt() -> None:
+    with pytest.raises(TypeError, match="salt"):
+        Rollout(10)(1)
+
+
 @pytest.mark.parametrize("percent", [-1, 101, True])
 def test_a_rollout_needs_a_percentage(percent: float) -> None:
     with pytest.raises(ValueError, match="0 to 100"):
@@ -62,11 +67,17 @@ async def _plain(request: Request) -> Response:
     return json_response({})
 
 
+async def _missing(request: Request) -> Response:
+    visitor(request)
+    return abort(404)
+
+
 def _routes(r: Router) -> None:
     cached = [CacheHeaders(cache_control="public, max-age=60")]
     r.get("/variant", _variant).middleware(*cached)
     r.get("/gated", _plain).middleware(RequireFeature("new", scope=visitor))
     r.get("/plain", _plain).middleware(*cached)
+    r.get("/missing", _missing)
 
 
 def _stacks(stacks: MiddlewareStacks) -> None:
@@ -87,9 +98,14 @@ async def test_a_visitor_keeps_an_id_and_gets_private_pages() -> None:
         assert "set-cookie" not in plain.headers
         assert plain.headers["cache-control"] == "public, max-age=60"
 
+        missing = await client.get("/missing")
+        assert missing.status_code == 404
+        assert "karu_visitor=" in missing.headers["set-cookie"]
+        assert missing.headers["cache-control"].startswith("private")
+
         first = await client.get("/variant")
-        assert "karu_visitor=" in first.headers["set-cookie"]
-        assert first.json()["visitor"] not in first.headers["set-cookie"]  # encrypted
+        assert "set-cookie" not in first.headers  # the id from the 404 was kept
+        assert first.json()["visitor"] not in missing.headers["set-cookie"]  # encrypted
         second = await client.get("/variant")
         assert second.json() == first.json()
         assert "set-cookie" not in second.headers

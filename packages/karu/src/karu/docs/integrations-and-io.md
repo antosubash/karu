@@ -244,7 +244,7 @@ async def home(request: Request) -> Response:
 options = Options(middleware=stacks, features={"redesign": Rollout(10)})
 ```
 
-The `karu_visitor` cookie is only set when `visitor()` is called, and those responses are marked `private`, so a shared cache never serves one visitor's variant to another. A `bool` or `Rollout` flag stores nothing for visitors. A resolver function still stores its answer per visitor, so remove finished flags with `feature:purge`.
+The `karu_visitor` cookie is only set when `visitor()` is called, and those responses are marked `private`, so a shared cache never serves one visitor's variant to another. A `bool` or `Rollout` flag stores nothing for visitors. A resolver function still stores its answer per visitor, including one row for each request that arrives without the cookie, as from crawlers. Prefer `Rollout` for public pages, and remove finished flags with `feature:purge`. Call a `Rollout` inside a resolver with your own `salt`: `Rollout(10, salt="redesign")(scope)`.
 
 A cookie that your own JavaScript or a CDN sets arrives as missing while `EncryptCookies` is in the stack; list its name in `EncryptCookies(except_=[...])` to read it.
 

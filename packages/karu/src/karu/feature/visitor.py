@@ -7,9 +7,10 @@ import re
 import secrets
 from typing import TYPE_CHECKING
 
-from karu._internal.errors import KaruError
+from karu._internal.errors import HttpError, KaruError
 from karu._internal.scope import current_unit
 from karu.cookie import forever
+from karu.web.errors import handle_error
 
 if TYPE_CHECKING:
     from karu.middleware.base import Next
@@ -72,7 +73,18 @@ class IdentifyVisitor:
         is_new = not _ID_RE.fullmatch(known)
         state = _State(Visitor(secrets.token_hex(16) if is_new else known), is_new)
         unit.set_extra(_STATE_KEY, state)
-        resp = await next(request)
+        try:
+            resp = await next(request)
+        except HttpError as exc:
+            if not state.used:
+                raise
+            # Answer here, so that a new visitor keeps the id and the error page stays private.
+            app = request.app
+            debug = bool(
+                getattr(getattr(getattr(app, "config", None), "app", None), "debug", False)
+            )
+            errors = getattr(app, "_errors", None)
+            resp = await handle_error(request, exc, debug=debug, errors_cfg=errors)
         if not state.used:
             return resp
         from karu.web.asgi import mark_private

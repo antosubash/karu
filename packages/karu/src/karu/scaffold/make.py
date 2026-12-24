@@ -1,8 +1,7 @@
-"""``make:*`` code generators (model, handler, test, listener, command, seeder)."""
+"""Built-in ``make:*`` code generators (model, handler, test, listener, command, seeder, extras)."""
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 from typing import Any
 
@@ -12,9 +11,9 @@ from karu.console.command import Command, ConsoleContext
 from karu.date import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._make_base import (
+    SimpleMake,
     class_name,
     database_dir,
-    display_path,
     pluralize,
     snake_case,
     target_dir,
@@ -22,16 +21,25 @@ from karu.scaffold._make_base import (
     write_new_file,
 )
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
-from karu.scaffold._registry import register_class
+from karu.scaffold.make_extras import (
+    MakeMailCommand,
+    MakeNotificationCommand,
+    MakePolicyCommand,
+    MakeWorkflowCommand,
+)
 
 __all__ = [
     "MakeCommandCommand",
     "MakeHandlerCommand",
     "MakeListenerCommand",
+    "MakeMailCommand",
     "MakeMigrationCommand",
     "MakeModelCommand",
+    "MakeNotificationCommand",
+    "MakePolicyCommand",
     "MakeSeederCommand",
     "MakeTestCommand",
+    "MakeWorkflowCommand",
     "make_commands",
 ]
 
@@ -72,102 +80,7 @@ class MakeModelCommand:
         return 0
 
 
-def _mentions(path: Path, value: str) -> bool:
-    """Whether the Python file at ``path`` contains the string literal ``value``."""
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except SyntaxError:
-        return False
-    return any(isinstance(n, ast.Constant) and n.value == value for n in ast.walk(tree))
-
-
-class _SimpleMake:
-    """Base for one-file generators: ``<Name>`` -> ``<dir>/<snake>.py``."""
-
-    name = ""
-    with_startup_hooks = False
-    description = ""
-    usage = ""
-    directory = ""
-    package = True
-    registry: str | None = None
-    registers_instance = False
-    module_prefix = ""
-
-    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        raise NotImplementedError
-
-    def runtime_name(self, c: ConsoleContext, snake: str) -> str | None:
-        """The unique name the generated object registers under, when it has one."""
-        del c, snake
-        return None
-
-    def registered(self, c: ConsoleContext) -> tuple[Any, ...]:
-        """The app's objects whose names must not clash with ``runtime_name``."""
-        del c
-        return ()
-
-    def name_is_free(self, c: ConsoleContext, path: Path, snake: str) -> bool:
-        """Report a clash that would stop the app from booting, before writing anything."""
-        wanted = self.runtime_name(c, snake)
-        if path.parent.resolve() != self.default_dir(resolve_app_root(c.app)).resolve():
-            return True  # not registered automatically
-        if wanted is None or all(item.name != wanted for item in self.registered(c)):
-            return True
-        if path.is_file() and _mentions(path, wanted):
-            return True  # regenerating the file that owns the name
-        c.error(f"The name {wanted!r} is already registered in this app; choose another one.")
-        return False
-
-    def filename(self, snake: str) -> str:
-        return f"{snake}.py"
-
-    def default_dir(self, app_root: Path) -> Path:
-        return app_root / self.directory
-
-    def hint(self, name: str, snake: str) -> str | None:
-        """What to do next when the generated class was not registered automatically."""
-        del name, snake
-        return None
-
-    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
-        """List the new class in its package's registry tuple, when the app has one."""
-        package_dir = self.default_dir(resolve_app_root(c.app))
-        if self.registry is None or path.parent.resolve() != package_dir.resolve():
-            return False
-        package = ".".join(package_dir.relative_to(resolve_app_root(c.app)).parts)
-        if not register_class(
-            path.parent,
-            self.registry,
-            package=package,
-            stem=path.stem,
-            name=name,
-            call=self.registers_instance,
-        ):
-            return False
-        c.info(f"Registered it in {display_path(path.parent / '__init__.py', c)}")
-        return True
-
-    async def handle(self, c: ConsoleContext) -> int:
-        name = class_name(c, self.usage, prefix=self.module_prefix)
-        if name is None:
-            return 1
-        snake = snake_case(name)
-        directory = target_dir(c, self.default_dir(resolve_app_root(c.app)))
-        path = directory / self.filename(snake)
-        if not self.name_is_free(c, path, snake):
-            return 1
-        if not write_new_file(c, path, self.render(c, name, snake), package=self.package):
-            return 1
-        if self.register(c, path, name):
-            return 0
-        hint = self.hint(name, snake)
-        if hint:
-            c.info(hint)
-        return 0
-
-
-class MakeHandlerCommand(_SimpleMake):
+class MakeHandlerCommand(SimpleMake):
     """Generate an HTTP handler module."""
 
     name = "make:handler"
@@ -180,7 +93,7 @@ class MakeHandlerCommand(_SimpleMake):
         return _stubs.HANDLER.format(name=name, module=snake, slug=snake.replace("_", "-"))
 
 
-class MakeTestCommand(_SimpleMake):
+class MakeTestCommand(SimpleMake):
     """Generate a pytest module."""
 
     name = "make:test"
@@ -209,7 +122,7 @@ class MakeTestCommand(_SimpleMake):
         return "Run it with: uv run pytest"
 
 
-class MakeListenerCommand(_SimpleMake):
+class MakeListenerCommand(SimpleMake):
     """Generate an event listener."""
 
     name = "make:listener"
@@ -226,7 +139,7 @@ class MakeListenerCommand(_SimpleMake):
         return f"Add (<Event>, {snake}) to LISTENERS in app/listeners/__init__.py"
 
 
-class MakeCommandCommand(_SimpleMake):
+class MakeCommandCommand(SimpleMake):
     """Generate a console command class."""
 
     name = "make:command"
@@ -252,7 +165,7 @@ class MakeCommandCommand(_SimpleMake):
         )
 
 
-class MakeSeederCommand(_SimpleMake):
+class MakeSeederCommand(SimpleMake):
     """Generate a database seeder."""
 
     name = "make:seeder"
@@ -290,4 +203,8 @@ def make_commands() -> tuple[Command, ...]:
         MakeListenerCommand(),
         MakeCommandCommand(),
         MakeSeederCommand(),
+        MakeNotificationCommand(),
+        MakeWorkflowCommand(),
+        MakeMailCommand(),
+        MakePolicyCommand(),
     )

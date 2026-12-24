@@ -472,13 +472,13 @@ async def test_feature_fake_and_swap_features() -> None:
             assert app.features is original_mgr
             assert await app.features.active("new-banner", scope=7) is False
 
-        # Direct swap_features() works as well
-        custom = FeatureManager(definitions={"new-banner": True})
-        prev = app.swap_features(custom)
-        assert prev is original_mgr
-        assert app.features is custom
-        assert await app.features.active("new-banner") is True
-        app.swap_features(prev)
+            # Direct swap_features() works as well (while app is open, before lifespan shutdown)
+            custom = FeatureManager(definitions={"new-banner": True})
+            prev = app.swap_features(custom)
+            assert prev is original_mgr
+            assert app.features is custom
+            assert await app.features.active("new-banner") is True
+            app.swap_features(prev)
     finally:
         await app.close()
 

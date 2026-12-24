@@ -354,7 +354,7 @@ def test_package_registrar_custom_queue_connection_and_lazy_croniter() -> None:
 
 def test_builtin_command_registration_boundaries() -> None:
     standalone_names = {cmd.name for cmd in standalone_commands()}
-    assert standalone_names == {"help", "info", "key:generate", "list", "new"}
+    assert standalone_names == {"docs:search", "help", "info", "key:generate", "list", "new"}
 
     default_names = {cmd.name for cmd in default_commands()}
     for expected in (

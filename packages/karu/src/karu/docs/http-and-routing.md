@@ -95,7 +95,7 @@ Key `Router` methods:
 
 ## OpenAPI 3.1 (`karu.openapi`)
 
-Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`:
+Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`, or by setting `OPENAPI_ENABLED=true` (plus optional `OPENAPI_TITLE`, `OPENAPI_VERSION`, `OPENAPI_PATH`, `OPENAPI_DOCS_PATH`, `OPENAPI_SCALAR_PATH`) in `.env` when `Options.openapi` is omitted:
 
 ```python
 from karu import App, OpenAPIConfig, Options, Routes
@@ -114,7 +114,7 @@ app = App(
 ```
 
 - Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
-- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas, and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `r.validate()` / `r.validate_query()` calls), route/stack middleware (`Authenticate` security schemes & `401`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
 - Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)

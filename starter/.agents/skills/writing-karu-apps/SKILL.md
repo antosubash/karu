@@ -60,16 +60,16 @@ Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...
 
 **Standalone (`karu` CLI, no `App` required):**
 
-- `help [command]`, `list`, `info`
+- `help [command]`, `list`, `info`, `docs:search <query> [--limit=<n>]`
 - `key:generate [--show] [--env-file=<path>]`
 - `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=auto|pypi|<path>|git+<url>]` — uses PyPI when installed as a package, or writes `[tool.uv.sources]` when run from a checkout
 
 **App commands (via `python main.py <cmd>` / `App` console):**
 
-- Core & frontend: `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
-- Database & cache (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`, `cache:clear [store]`, `cache:prune [store]`
+- Core & frontend: `docs:search <query> [--limit=<n>]`, `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `cache:clear [store]`, `cache:prune [store]`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
+- Database (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`
 - Queues, workflows & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `schedule:list`, `schedule:run`, `schedule:work`
 
-- Generators: `make:model <Name> [-m] [-f]`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder` (app-relative output, `--force` to overwrite)
+- Generators: `make:model <Name> [-m] [-f]`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (app-relative output, `--force` to overwrite)
 
 Use `--isolated` (or `--isolated=<exit_code>`) on commands that require a cache-backed lock. Unknown options are errors (did-you-mean); in production without a TTY, confirmation prompts refuse — pass `--force`. `.env` is read from the app root (`Options(base_path=...)`, defaulted by `karu.run()`), and `python main.py info` shows which file was loaded.

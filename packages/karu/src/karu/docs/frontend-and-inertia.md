@@ -162,7 +162,7 @@ async def notify_orders_updated() -> None:
 
 - `live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=0)` validates channel names using Reverb's rules (1–200 ASCII chars, rejecting `:`, whitespace, and control characters), evaluates `value` on initial render and on partial reloads requesting that prop, and emits a `liveProps` metadata map on the Inertia page payload (`{propKey: {"channels": [...], "event": ..., "throttleMs": ...}}`).
 - `broadcast_live(channel, *, event=LIVE_EVENT_NAME, props=None, except_socket_id=None)` publishes `{"props": list(props) | None}` through `karu.broadcast.broadcast()`, integrating automatically with `BroadcastFake`, `LocalDriver` (`ChannelHub`), `RedisDriver`, `to_others()`, and database `after_commit`.
-- On the client, call `useLiveProps()` from `resources/js/hooks/useLiveProps.ts` (included in the starter template) inside your React page component. It subscribes to the Reverb WebSocket endpoint (`/app` by default), authorizes `private-`/`presence-` channels against `/broadcasting/auth`, coalesces bursts with `throttleMs`, and calls `router.reload({ only: [...] })`.
+- On the client, call `useLiveProps()` from `resources/js/hooks/useLiveProps.ts` (included in the starter template) inside your React page component. It subscribes to the Reverb WebSocket endpoint (`/ws` by default), authorizes `private-`/`presence-` channels against `/broadcasting/auth`, coalesces bursts with `throttleMs`, and calls `router.reload({ only: [...] })`.
 
 ## Scaffolding New Apps (`karu new`)
 

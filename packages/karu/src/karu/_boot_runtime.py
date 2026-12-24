@@ -10,6 +10,7 @@ from karu._boot_cache import build_cache
 from karu._boot_cache import validate_cache_config as _validate_cache_config
 from karu._boot_reporter import AppErrorReporter
 from karu._internal.fs import resolve_app_dir
+from karu.config._paths import unsupported_db_scheme
 
 _logger = logging.getLogger("karu.runtime")
 
@@ -26,6 +27,22 @@ __all__ = [
     "init_phase4_state",
     "shutdown_runtime",
 ]
+
+
+def _validate_db_urls(opts: Any, cfg: Any, errors: list[Exception]) -> None:
+    if opts.db is not None:
+        return
+    urls = {"DB_URL": (cfg.database.url,), "DB_READ_URLS": cfg.database.read_urls}
+    for name, values in urls.items():
+        for value in values:
+            scheme = unsupported_db_scheme(value.get_secret_value())
+            if scheme is None:
+                continue
+            # Without "://" the value is not a URL and may hold a password: don't print it.
+            shown = f"scheme {scheme!r}" if "://" in value.get_secret_value() else "value"
+            errors.append(
+                ValueError(f"Unsupported {name} {shown}. Use sqlite:// or postgresql://.")
+            )
 
 
 def init_core_services(
@@ -85,6 +102,7 @@ def init_core_services(
     except ValueError as exc:
         errors.append(exc)
     _validate_cache_config(opts, cfg, errors)
+    _validate_db_urls(opts, cfg, errors)
     return app_logger, encrypter, proxies
 
 
@@ -146,7 +164,10 @@ def init_phase4_state(app: Any, registrar: Any) -> None:
     app._startup_hooks = tuple(getattr(registrar, "startup_hooks", ()))
     app._shutdown_hooks = tuple(getattr(registrar, "shutdown_hooks", ()))
     app._user_shutdown_hooks = app._shutdown_hooks
+    app._startup_hook_owners = tuple(registrar.startup_hook_owners)
+    app._shutdown_hook_owners = tuple(registrar.shutdown_hook_owners)
     app._startup_hooks_ran = True
+    app._unreached_owners = frozenset()
     app._shutdown_hooks_armed = True
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
 
@@ -256,6 +277,13 @@ async def shutdown_runtime(app: Any) -> None:
     if not getattr(app, "_startup_hooks_ran", True):
         user = getattr(app, "_user_shutdown_hooks", ())
         hooks = tuple(h for h in hooks if h not in user)
+    elif getattr(app, "_unreached_owners", None):
+        # Hooks added by the framework come first, so owners line up with the tail.
+        first_user = len(hooks) - len(app._shutdown_hook_owners)
+        owners = (*(object() for _ in range(first_user)), *app._shutdown_hook_owners)
+        hooks = tuple(
+            h for h, owner in zip(hooks, owners, strict=True) if owner not in app._unreached_owners
+        )
     if hooks:
         async with app.scope():
             for hook in reversed(hooks):

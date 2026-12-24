@@ -7,12 +7,21 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any, cast
 
-__all__ = ["GLOBAL_OPTIONS", "accepted_options", "unknown_command_message", "unknown_option"]
+from karu.console._args import NEGATIVE_NUMBER_RE
+
+__all__ = [
+    "GLOBAL_OPTIONS",
+    "accepted_options",
+    "unknown_command_message",
+    "unknown_option",
+    "value_options",
+]
 
 GLOBAL_OPTIONS = frozenset({"force", "isolated", "show", "help", "h"})
 
 _USAGE_OPTION_RE = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]*)")
-_NUMBER_RE = re.compile(r"^-\d")
+# ``--limit=<n>`` or ``--limit <n>`` in a usage line: the option takes a value.
+_USAGE_VALUE_RE = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]*)(?:=| <)")
 _MISSING = object()
 
 # Commands known from other frameworks that Karu leaves out on purpose, with what to use.
@@ -37,14 +46,25 @@ def accepted_options(command: Any) -> frozenset[str] | None:
     if not usage:
         return None
     lines: Iterable[str] = (usage,) if isinstance(usage, str) else usage
-    return frozenset(m.group(1) for line in lines for m in _USAGE_OPTION_RE.finditer(str(line)))
+    in_usage = {m.group(1) for line in lines for m in _USAGE_OPTION_RE.finditer(str(line))}
+    return value_options(command) | in_usage
+
+
+def value_options(command: Any) -> frozenset[str]:
+    """Option names that take a value: ``command.value_options``, else read from ``usage``."""
+    declared = getattr(command, "value_options", None)
+    if declared is not None:
+        return frozenset(str(name).lstrip("-") for name in declared)
+    usage = getattr(command, "usage", None) or ()
+    lines: Iterable[str] = (usage,) if isinstance(usage, str) else usage
+    return frozenset(m.group(1) for line in lines for m in _USAGE_VALUE_RE.finditer(str(line)))
 
 
 def _option_tokens(args: Sequence[str]) -> Iterable[tuple[str, str]]:
     for arg in args:
         if arg == "--":
             return
-        if not arg.startswith("-") or arg == "-" or _NUMBER_RE.match(arg):
+        if not arg.startswith("-") or arg == "-" or NEGATIVE_NUMBER_RE.match(arg):
             continue
         name = arg.lstrip("-").partition("=")[0]
         if name:

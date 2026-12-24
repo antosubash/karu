@@ -14,7 +14,7 @@ from rich.text import Text
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
 from karu.console._args import parse_options
-from karu.console._validate import unknown_command_message, unknown_option
+from karu.console._validate import unknown_command_message, unknown_option, value_options
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -223,7 +223,7 @@ class Console:
             console=self._console,
             args=args[1:],
             options={
-                **parse_options(args[1:]),
+                **parse_options(args[1:], value_options=value_options(command)),
                 "show": show,
                 "isolated": isolated_code is not None,
             },

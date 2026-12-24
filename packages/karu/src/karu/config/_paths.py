@@ -6,7 +6,11 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-__all__ = ["anchor_sqlite_url", "display_db_url"]
+__all__ = ["DB_URL_SCHEMES", "anchor_sqlite_url", "display_db_url", "unsupported_db_scheme"]
+
+DB_URL_SCHEMES = frozenset(
+    {"postgresql", "postgres", "postgresql+psycopg", "sqlite", "sqlite+aiosqlite"}
+)
 
 _SQLITE_URL_RE = re.compile(r"^(sqlite(?:\+\w+)?:///)([^?]*)(\?.*)?$")
 
@@ -27,6 +31,12 @@ def anchor_sqlite_url(url: str, root: Path | None) -> str:
     if not path or path.startswith(("/", ":memory:", "file:")):
         return url
     return f"{prefix}{(root / path).as_posix()}{query}"
+
+
+def unsupported_db_scheme(url: str) -> str | None:
+    """The scheme of ``url`` when no Karu dialect handles it (checked without SQLAlchemy)."""
+    scheme, sep, _ = url.strip().partition("://")
+    return None if not scheme or (sep and scheme in DB_URL_SCHEMES) else scheme
 
 
 def display_db_url(url: str) -> str:

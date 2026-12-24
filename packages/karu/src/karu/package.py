@@ -52,6 +52,10 @@ class Registrar:
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
         self.startup_hooks: list[Callable[[], Any]] = []
         self.shutdown_hooks: list[Callable[[], Any]] = []
+        # Who registered each hook: a package type, or None for Options.register.
+        self.startup_hook_owners: list[type[Any] | None] = []
+        self.shutdown_hook_owners: list[type[Any] | None] = []
+        self._hook_owner: type[Any] | None = None
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
 
@@ -85,12 +89,14 @@ class Registrar:
         self._seen_packages.add(pkg_type)
         children: list[Any] = []
         self._pending_stack.append(children)
+        outer_owner, self._hook_owner = self._hook_owner, pkg_type
         try:
             with self._env.attributed(f"Package {pkg_type.__qualname__}"):
                 register_fn(self)
         except Exception as exc:
             self.problems.append(exc)
         finally:
+            self._hook_owner = outer_owner
             self._pending_stack.pop()
         for child in children:
             self.run_package(child)
@@ -310,15 +316,19 @@ class Registrar:
             self.problems.append(TypeError(f"on_startup hook must be callable, got {fn!r}."))
             return
         self.startup_hooks.append(fn)
+        self.startup_hook_owners.append(self._hook_owner)
 
     def on_shutdown(self, fn: Callable[[], Any]) -> None:
         """Register a hook run in LIFO order inside an app UnitScope when the App stops.
 
-        Hooks stay registered, so a start -> stop -> start -> stop cycle runs them each stop."""
+        Hooks stay registered, so a start -> stop -> start -> stop cycle runs them each stop.
+        When startup fails, the hooks of packages whose own ``on_startup`` hooks were never
+        reached are skipped."""
         if not callable(fn):
             self.problems.append(TypeError(f"on_shutdown hook must be callable, got {fn!r}."))
             return
         self.shutdown_hooks.append(fn)
+        self.shutdown_hook_owners.append(self._hook_owner)
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

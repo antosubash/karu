@@ -115,9 +115,24 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 
 - `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate morph alias/rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
 - `r.on_startup(fn)` — sync or async, run in registration order inside an app `UnitScope` during lifespan/`async with app` startup, before ticks start and before the server accepts traffic or `queue:work` begins. Console commands run them too (a one-off command that dispatches a batch needs the callbacks you register there), except the schema/introspection built-ins — `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `make:job`, `schema:dump`, `route:list`, `openapi:export`, `event:list`, `schedule:list`, `vendor:publish` — which skip the startup hooks (and the matching `on_shutdown` hooks) so a hook may touch tables `migrate` has not created yet. Set `with_startup_hooks = False` (or `(ctx) -> bool`) on a custom command to opt out the same way. `async with app` and `TestClient` always run them. A raising hook aborts startup with a `StartupError` (the app is shut back down).
-- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice).
+- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice). If startup fails, the hooks of packages whose own `on_startup` hooks were never reached are skipped. A package whose startup hook failed still runs its shutdown hooks, so write them to cope with a half-finished start.
 - `r.channel(pattern, fn)` — registers a broadcast channel authorizer on this App's hub (`app.reverb.authorize`); see Realtime in [HTTP and Routing](http-and-routing.md).
 - `r.rate_limiter(name, fn)` — registers a named limiter on `app.rate_limiter` for `Throttle.named(name)`; duplicate names fail startup.
+
+## Several server workers
+
+`python main.py serve` runs one process. For several, start uvicorn with the `create_app()` factory in `app/bootstrap.py`, and set `WEB_CONCURRENCY` so uvicorn and Karu's startup checks agree on the number:
+
+```bash
+WEB_CONCURRENCY=4 uv run uvicorn app.bootstrap:create_app --factory --no-proxy-headers \
+    --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30
+```
+
+uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
+
+## Standard library logging
+
+Records sent through Python's `logging`, by Karu, your app or a library, go to the app logger with a `logger` field when the process runs the app: any `main.py` command, or an ASGI server. The `karu` and `app` loggers follow `LOG_LEVEL`; other loggers keep Python's default, `WARNING`, because some libraries write full URLs at `INFO`. To see one, call `logging.getLogger("httpx").setLevel("INFO")`. Karu leaves logging alone if you configured it yourself (the root logger has a handler) or passed `Options(logger=...)`. If your own `log_handler` copies events to a stdlib logger, set `propagate = False` on that logger so they don't come back a second time.
 
 ## `App` Lifecycle & Runtime Accessors
 
@@ -157,7 +172,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
 | `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |
-| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`) |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`; see [Several server workers](#several-server-workers)) |
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`), `LOG_FORMAT` (`""`; `"json"` or `"console"`), `LOG_ACCESS_LEVEL` (`""`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`), `TRACING_SAMPLE_RATIO` (`1.0`), `TRACING_HEADERS` (comma-separated `key=value` OTLP headers) |

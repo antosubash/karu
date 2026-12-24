@@ -149,14 +149,22 @@ class Repository:
     async def _compute_single_flight(
         self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
     ) -> Any:
-        existing = self._inflight.get(key)
-        if existing is not None:
-            return await asyncio.shield(existing)
+        while (existing := self._inflight.get(key)) is not None:
+            # wait() leaves the shared future alone when this caller is cancelled. A cancelled
+            # future means the computing caller went away, so one of the waiters takes over.
+            await asyncio.wait({existing})
+            if not existing.cancelled():
+                return existing.result()
+            if self._inflight.get(key) is existing:
+                del self._inflight[key]  # its owner is still cleaning up
         fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._inflight[key] = fut
         try:
             value = await _invoke_factory(factory)
             await self._write_flexible(key, value, fresh_ttl, stale_ttl)
+        except asyncio.CancelledError:
+            fut.cancel()
+            raise
         except BaseException as exc:
             if not fut.done():
                 fut.set_exception(exc)
@@ -167,7 +175,8 @@ class Repository:
                 fut.set_result(value)
             return value
         finally:
-            self._inflight.pop(key, None)
+            if self._inflight.get(key) is fut:
+                del self._inflight[key]
 
     def _schedule_refresh(
         self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from pathlib import Path
@@ -212,8 +213,10 @@ class ServeCommand:
         if cfg.server.workers > 1:
             c.warning(
                 f"SERVER_WORKERS={cfg.server.workers} is ignored by in-process 'serve' "
-                "(runs a single worker); launch multi-worker deployments via uvicorn or "
-                "granian with an ASGI import string."
+                "(runs a single worker). For several, run 'uvicorn app.bootstrap:create_app "
+                f"--factory --no-proxy-headers --workers {cfg.server.workers} --host {host} "
+                f"--port {port} --timeout-graceful-shutdown "
+                f"{max(0, math.ceil(cfg.server.shutdown_timeout))}'."
             )
         uv_config = build_uvicorn_config(
             c.app,

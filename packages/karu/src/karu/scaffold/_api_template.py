@@ -67,7 +67,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         '"""Application wiring for the {{app_name}} headless JSON API."""\n\n'
         "from __future__ import annotations\n\n"
         "from pathlib import Path\n\n"
-        "from karu import Options, Registrar, Routes\n"
+        "from karu import App, Options, Registrar, Routes\n"
         "from karu.config import Env\n\n"
         "from app.commands import COMMANDS, schedule\n"
         "from app.database.migrations import MIGRATIONS\n"
@@ -76,7 +76,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "from app.listeners import LISTENERS\n"
         "from app.routes import api, channels\n"
         "from app.services import Services\n\n"
-        '__all__ = ["APP_ROOT", "create_options"]\n\n'
+        '__all__ = ["APP_ROOT", "create_app", "create_options"]\n\n'
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
         "def register(registrar: Registrar) -> None:\n"
         '    """Add shared services and broadcast channels after all packages have registered."""\n'
@@ -103,7 +103,10 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "        schedule=schedule.register,\n"
         "        listeners=LISTENERS,\n"
         "        jobs=JOBS,\n"
-        "    )\n"
+        "    )\n\n\n"
+        "def create_app() -> App:\n"
+        '    """Build the App for an ASGI server (uvicorn --factory)."""\n'
+        "    return App(create_options())\n"
     ),
     "app/routes/api.py": (
         '"""JSON API routes for {{app_name}}, mounted under /api."""\n\n'

@@ -5,7 +5,7 @@ All notable changes to **Karu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - 2026-12-23
+## [0.2.0] - 2026-12-24
 
 Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
 
@@ -30,6 +30,11 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Social login errors:** An unreachable provider, a response that is not JSON, and a login the person cancelled (`error=access_denied`) now raise `OAuthError` (400) with a clear message instead of a server error or a misleading one. A provider response without a user id is refused; before, it gave an empty id (or `"None"` for GitHub), which could match the wrong account.
 - **Runtime fixes & modularity:** `useLiveProps.ts` defaults to `/ws` matching `reverb:start`, `App.close()` cleans up all cache stores, and `karu.search` engines were split into focused modules with SQL pagination pushdown.
 - **App layout:** `karu new` and the starter app now use `app/routes/{web,api,channels}.py`, `app/database/{migrations,seeders,factories}/`, `app/commands/`, `app/jobs/`, `app/events/`, `app/listeners/`, `app/services.py` and `tests/feature/`, and the full-stack template ships `AGENTS.md`. The `make:*` commands write to these folders, and `make:command`, `make:job` and `make:seeder` now register what they create. They refuse names that would stop the app from starting (Python keywords, or a command or seeder name already in use). Existing apps that keep `app/migrations/` directly under `app/` keep generating there.
+- **`cache.flexible()` survives a cancelled caller:** When several callers waited for the same value and the one computing it was cancelled, the others failed with `CancelledError`. Now one of them computes it.
+- **Startup, logging and console fixes:** When startup fails, the shutdown hooks of packages that never started are skipped. Records sent through Python's `logging` reach the app logger in `main.py` commands and ASGI servers. Console options that take a value according to the command's `usage` accept `--times 3` as well as `--times=3` in `c.options`; list them in `value_options` when `usage` doesn't show it.
+- **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.
+- **Typed `@job`:** A decorated class keeps its type, and a decorated function is typed as a factory for its job.
+- **Unsupported databases stop startup:** A `DB_URL` or `DB_READ_URLS` with an unknown scheme, such as `mysql://`, now fails at startup instead of at the first query.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

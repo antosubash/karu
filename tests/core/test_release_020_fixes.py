@@ -1,0 +1,159 @@
+"""Startup hook ownership, stdlib log forwarding, and DB_URL checks at startup."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from karu import App, Options, Registrar, StartupError
+from karu.config import read_testing_env
+from karu.config._paths import DB_URL_SCHEMES, unsupported_db_scheme
+from karu.db import DialectCapabilityError, normalize_db_url
+from karu.log import create_logger
+from karu.log.stdlib import ALREADY_LOGGED, forward_stdlib_logs
+from karu.testing import run_lifespan
+
+
+async def test_failed_startup_skips_shutdown_hooks_of_packages_that_never_started() -> None:
+    calls: list[str] = []
+    failing = True
+
+    def package(name: str, *, fails: bool = False, starts: bool = True) -> Any:
+        def register(self: Any, r: Registrar) -> None:
+            def start() -> None:
+                calls.append(f"start {name}")
+                if fails and failing:
+                    raise RuntimeError("no connection")
+
+            if starts:
+                r.on_startup(start)
+            r.on_shutdown(lambda: calls.append(f"stop {name}"))
+
+        return type(name, (), {"register": register})()
+
+    app = App(
+        Options(
+            env=read_testing_env(),
+            packages=[
+                package("first"),
+                package("second", fails=True),
+                package("third"),
+                package("no_startup", starts=False),
+            ],
+        )
+    )
+    with pytest.raises(StartupError, match="no connection"):
+        async with app:
+            pass
+    assert calls == ["start first", "start second", "stop no_startup", "stop second", "stop first"]
+
+    calls.clear()
+    failing = False
+    async with app:
+        pass
+    assert calls[3:] == ["stop no_startup", "stop third", "stop second", "stop first"]
+
+
+@contextmanager
+def _bare_root_logger() -> Generator[None]:
+    """The root logger as a real process has it (pytest adds its handlers around each phase)."""
+    root = logging.getLogger()
+    handlers, root.handlers = root.handlers, []
+    try:
+        yield
+    finally:
+        root.handlers = handlers
+
+
+def _app_logging_to(stream: io.StringIO) -> App:
+    app = App(
+        Options(
+            env=read_testing_env(
+                {"LOG_LEVEL": "info", "LOG_CHANNEL": "stderr", "LOG_FORMAT": "json"}
+            )
+        )
+    )
+    app.logger = create_logger(app.config.log, stream=stream)
+    return app
+
+
+async def test_stdlib_records_reach_the_app_logger_while_it_serves() -> None:
+    stream = io.StringIO()
+    with _bare_root_logger():
+        async with run_lifespan(_app_logging_to(stream)):
+            logging.getLogger("karu.cache").info("cached %d", 3)
+            logging.getLogger("app.billing").info("paid")
+            logging.getLogger("app.billing").debug("hidden: below LOG_LEVEL")
+            logging.getLogger("some_library").info("hidden: libraries stay at WARNING")
+            logging.getLogger("some_library").warning("careful")
+            logging.getLogger("karu.runtime").warning("sent twice", extra=ALREADY_LOGGED)
+            try:
+                raise ValueError("bad amount")
+            except ValueError:
+                logging.getLogger("app").exception("failed")
+        assert logging.getLogger().handlers == []
+
+    lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    records = [(x["logger"], x["level"], x["event"]) for x in lines if "logger" in x]
+    assert records == [
+        ("karu.cache", "info", "cached 3"),
+        ("app.billing", "info", "paid"),
+        ("some_library", "warning", "careful"),
+        ("app", "error", "failed"),
+    ]
+    assert "ValueError: bad amount" in stream.getvalue()
+    assert logging.getLogger("karu").level == logging.NOTSET
+
+
+async def test_apps_in_one_process_share_forwarding_until_the_last_stops() -> None:
+    first_out, second_out = io.StringIO(), io.StringIO()
+    log = logging.getLogger("app")
+    with _bare_root_logger():
+        async with run_lifespan(_app_logging_to(second_out)) as _:
+            async with run_lifespan(_app_logging_to(first_out)):
+                log.info("both")
+            log.info("one left")
+        assert logging.getLogger().handlers == []
+    assert "both" in first_out.getvalue()
+    assert "one left" in second_out.getvalue()
+
+
+def test_logging_configured_by_the_process_is_left_alone() -> None:
+    with _bare_root_logger():
+        own = logging.NullHandler()
+        logging.getLogger().addHandler(own)
+        forward_stdlib_logs(_app_logging_to(io.StringIO()))()
+        assert logging.getLogger().handlers == [own]
+
+        logging.getLogger().handlers = []
+        custom = App(Options(env=read_testing_env(), logger=logging.getLogger("mine")))
+        forward_stdlib_logs(custom)
+        assert logging.getLogger().handlers == []
+
+
+@pytest.mark.parametrize("name", ["DB_URL", "DB_READ_URLS"])
+def test_unsupported_database_url_fails_startup(name: str) -> None:
+    with pytest.raises(StartupError, match=f"Unsupported {name} scheme 'mysql'") as ei:
+        App(Options(env=read_testing_env({name: "mysql://root:hunter2@db/app"})))
+    assert "hunter2" not in str(ei.value)
+    with pytest.raises(StartupError, match=f"Unsupported {name} value") as ei:
+        App(Options(env=read_testing_env({name: "hunter2"})))
+    assert "hunter2" not in str(ei.value)
+
+
+def test_startup_and_engine_accept_the_same_schemes(tmp_path: Path) -> None:
+    for scheme in DB_URL_SCHEMES:
+        normalize_db_url(f"{scheme}://localhost/app")
+        assert unsupported_db_scheme(f"{scheme}://localhost/app") is None
+        assert unsupported_db_scheme(scheme) == scheme
+    for scheme in ("mysql", "postgresql+asyncpg", "sqlite+pysqlite"):
+        assert unsupported_db_scheme(f"{scheme}://x") == scheme
+        with pytest.raises(DialectCapabilityError):
+            normalize_db_url(f"{scheme}://x")

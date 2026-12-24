@@ -8,6 +8,7 @@ from typing import Any
 
 from karu._internal.errors import StartupError
 from karu.config.env import is_production_env
+from karu.log.stdlib import ALREADY_LOGGED
 
 _logger = logging.getLogger("karu.runtime")
 
@@ -29,8 +30,10 @@ async def run_startup_hooks(app: Any) -> None:
     hooks = tuple(getattr(app, "_startup_hooks", ()))
     if not hooks:
         return
+    owners = app._startup_hook_owners
     async with app.scope():
-        for hook in hooks:
+        for index, hook in enumerate(hooks):
+            app._unreached_owners = frozenset(owners[index + 1 :]) - frozenset(owners[: index + 1])
             outcome = hook()
             if inspect.isawaitable(outcome):
                 await outcome
@@ -45,7 +48,7 @@ def warn_wildcard_proxies(app: Any) -> None:
             "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
             "X-Forwarded-For spoofing."
         )
-        _logger.warning(msg)
+        _logger.warning(msg, extra=ALREADY_LOGGED)
         log_app_warning(getattr(app, "logger", None), "security.trusted_proxies_wildcard", msg)
 
 
@@ -63,6 +66,7 @@ async def start_app(app: Any, *, hooks: bool = True) -> None:
     await app._exit_stack.__aenter__()
     app._started = True
     app._startup_hooks_ran = hooks
+    app._unreached_owners = frozenset()
     try:
         if hooks:
             await run_startup_hooks(app)

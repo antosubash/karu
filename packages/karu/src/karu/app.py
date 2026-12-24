@@ -21,6 +21,7 @@ from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
 from karu.event.dispatcher import Dispatcher
 from karu.feature.manager import FeatureManager
+from karu.log.stdlib import forward_stdlib_logs
 from karu.middleware.base import MiddlewareStacks
 from karu.options import Options
 from karu.package import Registrar
@@ -197,6 +198,7 @@ class App(
         self._errors: Errors | None = _boot.merge_errors(registrar.error_configs, opts.errors)
         self._exit_stack: AsyncExitStack | None = None
         self._started = False
+        self._undo_log_forwarding: Callable[[], None] | None = None
         self._kernel = Kernel(
             self,
             compiled_router,
@@ -283,6 +285,8 @@ class App(
 
     async def _serve_startup(self) -> None:
         """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
+        if self._undo_log_forwarding is None:
+            self._undo_log_forwarding = forward_stdlib_logs(self)
         await self._startup()
         _boot_lifecycle.warn_wildcard_proxies(self)
         self.start_ticks("serve")
@@ -300,6 +304,9 @@ class App(
             await _boot_runtime.shutdown_runtime(self)
             self._shutdown_tracer()
             self._started = False
+            undo, self._undo_log_forwarding = self._undo_log_forwarding, None
+            if undo is not None:
+                undo()
             self._close_logger_sink()
 
     def _shutdown_tracer(self) -> None:

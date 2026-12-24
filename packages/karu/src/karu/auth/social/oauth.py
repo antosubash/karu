@@ -14,12 +14,12 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from karu._internal.clock import clock_timestamp
-from karu._internal.errors import HttpError
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
 from karu.auth.social._security import (
     IdTokenVerifier,
+    OAuthError,
     consume_pending_atomic,
     verify_id_token,
 )
@@ -39,18 +39,6 @@ __all__ = [
 
 PENDING_LOGIN_SESSION_KEY = "_oauth_pending_login"
 _ERROR_CODE = re.compile(r"[a-z_]{1,64}")
-
-
-class OAuthError(HttpError):
-    """Raised when an OAuth2 redirect, callback binding, or token exchange fails.
-
-    Uses HTTP 400 by contract for all OAuth failures (including state, replay, and
-    client binding mismatches). Callers wanting HTTP 403 for state/binding checks
-    can catch ``OAuthError`` and re-raise ``karu.web.ForbiddenError``.
-    """
-
-    status_code = 400
-    default_detail = "OAuth authentication failed."
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +82,9 @@ def decode_provider_json(resp: httpx.Response, endpoint: str) -> Any:
     try:
         return resp.json()
     except ValueError as exc:
-        raise OAuthError(f"OAuth {endpoint} endpoint returned invalid JSON.") from exc
+        raise OAuthError(
+            "OAuth {endpoint} endpoint returned invalid JSON.", values={"endpoint": endpoint}
+        ) from exc
 
 
 def _pkce_challenge(verifier: str) -> str:
@@ -136,7 +126,9 @@ class OAuthProvider:
 
     def _require_config(self) -> OAuthConfig:
         if self._config is None:
-            raise OAuthError(f"OAuth provider {self.name!r} has no default OAuthConfig.")
+            raise OAuthError(
+                "OAuth provider '{name}' has no default OAuthConfig.", values={"name": self.name}
+            )
         return self._config
 
     def _client(self) -> httpx.AsyncClient:
@@ -198,7 +190,6 @@ class OAuthProvider:
             self.name,
             cfg.client_id,
             clock_timestamp(self._clock),
-            OAuthError,
         )
 
     async def user(self, request: Request) -> SocialUser:
@@ -215,7 +206,9 @@ class OAuthProvider:
         if denied:
             # Such as "access_denied" when the person presses Cancel. Anyone can put text here.
             known = denied if _ERROR_CODE.fullmatch(denied) else "unknown error"
-            raise OAuthError(f"The OAuth provider refused the login: {known}.")
+            raise OAuthError(
+                "The OAuth provider refused the login: {reason}.", values={"reason": known}
+            )
         code = request.query_params.get("code", "")
         if not code:
             raise OAuthError("Missing OAuth authorization code.")
@@ -234,7 +227,9 @@ class OAuthProvider:
             async with self._client() as client:
                 return await self._exchange(client, form, cfg, pending)
         except httpx.HTTPError as exc:
-            raise OAuthError(f"Could not reach the OAuth provider {self.name!r}.") from exc
+            raise OAuthError(
+                "Could not reach the OAuth provider '{name}'.", values={"name": self.name}
+            ) from exc
 
     async def _exchange(
         self,
@@ -250,7 +245,10 @@ class OAuthProvider:
             headers={"Accept": "application/json"},
         )
         if token_resp.status_code != 200:
-            raise OAuthError(f"OAuth token exchange failed with status {token_resp.status_code}.")
+            raise OAuthError(
+                "OAuth token exchange failed with status {status}.",
+                values={"status": token_resp.status_code},
+            )
         token_data = decode_provider_json(token_resp, "token")
         if not isinstance(token_data, Mapping):
             raise OAuthError("OAuth token endpoint returned a non-object payload.")
@@ -264,7 +262,6 @@ class OAuthProvider:
                 cfg,
                 str(pending.get("nonce", "")),
                 clock_timestamp(self._clock),
-                OAuthError,
                 verifier=self._id_token_verifier,
                 allow_unverified=self._allow_unverified_id_token,
             )
@@ -282,7 +279,10 @@ class OAuthProvider:
             headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
         )
         if resp.status_code != 200:
-            raise OAuthError(f"OAuth userinfo request failed with status {resp.status_code}.")
+            raise OAuthError(
+                "OAuth userinfo request failed with status {status}.",
+                values={"status": resp.status_code},
+            )
         payload = decode_provider_json(resp, "userinfo")
         if not isinstance(payload, dict):
             raise OAuthError("OAuth userinfo endpoint returned a non-object payload.")

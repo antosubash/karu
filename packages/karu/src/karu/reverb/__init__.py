@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from karu.reverb._authorize import ChannelAuthFn, ChannelAuthResult, is_valid_channel_name
 from karu.reverb.backends import (
+    MEMBER_ADDED,
+    MEMBER_REMOVED,
     HistoryBackend,
     HistoryWindow,
     PresenceBackend,
@@ -32,6 +34,8 @@ from karu.reverb.signing import ChannelAuthSigner
 __all__ = [
     "CONNECTION_ESTABLISHED",
     "DEFAULT_OUTBOX_SIZE",
+    "MEMBER_ADDED",
+    "MEMBER_REMOVED",
     "RESUME_FAILED",
     "SLOW_CONSUMER_CLOSE",
     "SUBSCRIPTION_SUCCEEDED",
@@ -46,7 +50,6 @@ __all__ = [
     "HistoryWindow",
     "MessageHandler",
     "PresenceBackend",
-    "Reverb",
     "ReverbStartCommand",
     "authenticate_websocket",
     "generate_socket_id",
@@ -58,11 +61,3 @@ __all__ = [
     "subscribe_and_reply",
     "window_from",
 ]
-
-
-class Reverb(ChannelHub):
-    """Backward-compatible alias of :class:`ChannelHub` (``hub`` returns itself)."""
-
-    @property
-    def hub(self) -> ChannelHub:
-        return self

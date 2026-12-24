@@ -13,6 +13,7 @@ __all__ = [
     "build_ai_manager",
     "build_feature_manager",
     "build_search_engine",
+    "build_translations",
     "build_workflow_store",
     "resolve_metrics_config",
     "resolve_openapi_config",
@@ -106,6 +107,21 @@ def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Excep
             errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {wf_store!r}."))
     _validate_search_config(opts, cfg, registrar, errors)
     _validate_ai_config(opts, cfg, errors)
+
+
+def build_translations(app: Any, registrar: Any) -> Any:
+    """Load every language at boot. Raises ``TranslationFileError`` or ``ValueError``."""
+    from karu._internal.fs import resolve_app_dir
+    from karu.i18n.catalog import Translations
+
+    raw, cfg = app.options.locales_path, app.config
+    path = None if raw is None else resolve_app_dir(app, raw, fallback_cwd=True)
+    return Translations(
+        path,
+        default=cfg.app.locale,
+        package_paths=tuple(reversed(registrar.translation_dirs)),
+        auto_reload=cfg.app.env == "local" or cfg.app.debug,
+    )
 
 
 def build_feature_manager(app: Any) -> Any:

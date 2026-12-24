@@ -4,6 +4,7 @@ import { Head, Link, router, useRemember } from "@inertiajs/react";
 
 import type { ChatMessage } from "../hooks/useChat";
 import { messageText, useChat } from "../hooks/useChat";
+import { useI18n } from "../hooks/useI18n";
 
 type ChatProps = {
   chat_id: string;
@@ -23,6 +24,7 @@ function Conversation({
   configured,
   csrf_token,
 }: ChatProps) {
+  const { _ } = useI18n();
   const { messages, busy, error, send, stop } = useChat("/chat", chat_id, saved);
   const [draft, setDraft] = useState("");
   // Kept in the browser's history entry, whose saved props don't have the messages sent since.
@@ -58,7 +60,7 @@ function Conversation({
 
   return (
     <>
-      <Head title="Chat — Karu" />
+      <Head title={`${_("Chat")} — Karu`} />
       <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-6 py-12">
         <div className="mb-8 flex items-center justify-between gap-4">
           <div>
@@ -66,10 +68,10 @@ function Conversation({
               href="/"
               className="text-xs font-medium tracking-wide text-emerald-400 hover:text-emerald-300"
             >
-              ← Back to Welcome
+              ← {_("Back to Welcome")}
             </Link>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">
-              Chat
+              {_("Chat")}
             </h1>
           </div>
           <button
@@ -77,7 +79,7 @@ function Conversation({
             onClick={startOver}
             className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300 hover:border-slate-500"
           >
-            New chat
+            {_("New chat")}
           </button>
         </div>
 
@@ -86,16 +88,17 @@ function Conversation({
             role="status"
             className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
           >
-            No AI model is set up yet. Install a provider, for example{" "}
-            <code>uv add 'pydantic-ai-slim[anthropic]'</code>, then set{" "}
-            <code>AI_MODEL</code> and the provider's API key in <code>.env</code>.
+            {_("No AI model is set up yet. Install a provider, for example:")}{" "}
+            <code>uv add 'pydantic-ai-slim[anthropic]'</code>
+            <br />
+            {_("Then set AI_MODEL and the provider's API key in .env.")}
           </div>
         )}
 
         <section aria-live="polite" className="flex-1 space-y-4">
           {messages.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
-              Ask something about your notes.
+              {_("Ask something about your notes.")}
             </div>
           ) : (
             messages.map((message, index) => {
@@ -114,7 +117,7 @@ function Conversation({
                       : "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-sm leading-relaxed text-slate-200"
                   }
                 >
-                  {text || "Thinking…"}
+                  {text || _("Thinking…")}
                 </article>
               );
             })
@@ -133,14 +136,14 @@ function Conversation({
           className="sticky bottom-0 mt-6 flex gap-3 bg-slate-950 py-4"
         >
           <label htmlFor="chat-message" className="sr-only">
-            Message
+            {_("Message")}
           </label>
           <input
             id="chat-message"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             autoComplete="off"
-            placeholder="Which notes mention shipping?"
+            placeholder={_("Which notes mention shipping?")}
             className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
           {busy ? (
@@ -149,7 +152,7 @@ function Conversation({
               onClick={stop}
               className="rounded-xl border border-slate-600 px-5 py-2.5 text-sm font-semibold text-slate-200 hover:border-slate-400"
             >
-              Stop
+              {_("Stop")}
             </button>
           ) : (
             <button
@@ -157,7 +160,7 @@ function Conversation({
               disabled={!configured || !draft.trim()}
               className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Send
+              {_("Send")}
             </button>
           )}
         </form>

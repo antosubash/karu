@@ -9,6 +9,7 @@ from markupsafe import Markup
 from karu._internal.errors import ScopeError
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
+from karu.i18n import current_locale, gettext, ngettext, npgettext, pgettext
 from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS
 from karu.session.session import current_session
 
@@ -103,4 +104,10 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("error", _error)
     engine.register_function("route", _route)
     engine.register_function("auth_user", _auth_user)
+    engine.register_function("_", gettext)
+    engine.register_function("gettext", gettext)
+    engine.register_function("ngettext", ngettext)
+    engine.register_function("pgettext", pgettext)
+    engine.register_function("npgettext", npgettext)
+    engine.register_function("locale", current_locale)
     engine.register_filter("json", _json_filter)

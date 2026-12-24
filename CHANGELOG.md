@@ -5,6 +5,12 @@ All notable changes to **Karu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **AI agents (`karu.ai`, optional extra `karu[ai]`):** Pydantic AI agents get the app's model (`AI_MODEL`, `Options(ai_model=...)`), its API keys from `.env`, and its tracer through the `ai.Karu()` capability. `ai.chat()` streams answers in the Vercel AI SDK's format and saves the conversation, also when the client leaves halfway. Conversations are kept in SQLite or PostgreSQL (`ai.conversations_migration()`, `ai:prune`) and belong to one user. Tests use `client.fake_ai()` and `contract_conversation_store`. The starter app has a chat page.
+
 ## [0.2.0] - 2026-12-24
 
 Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
@@ -33,16 +39,17 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **`cache.flexible()` survives a cancelled caller:** When several callers waited for the same value and the one computing it was cancelled, the others failed with `CancelledError`. Now one of them computes it.
 - **Startup, logging and console fixes:** When startup fails, the shutdown hooks that a package registered after its startup hooks are skipped if those never ran. Records sent through Python's `logging` reach the app logger in `main.py` commands and ASGI servers. Console options that take a value according to the command's `usage` accept `--times 3` as well as `--times=3` in `c.options`; list them in `value_options` when `usage` doesn't show it.
 - **Inertia pages:**
-  - Head tags set with `head=Head(...)` now change on every visit, not only on the first page load. Existing apps turn this on with `serverHead: true` in `createInertiaApp`. **Breaking:** the prop name `head` is now reserved.
+  - Head tags set with `head=Head(...)` now change on every visit, not only on the first page load. **Breaking:** add `serverHead: true` to `createInertiaApp` in `resources/js/app.tsx`, or Inertia's client removes these tags when the page starts. Print them in the root view with `{{ inertia_head }}`. The prop name `head` is now reserved.
   - `InertiaMiddleware(render_errors=True)` reports server errors, and runs the app's own `Errors(render=...)` before it falls back to the `Error` page. Before, a `500` or `503` shown on that page was never reported.
   - Page URLs stay percent-encoded, so paths with spaces or non-ASCII letters no longer cause wrong history entries or reload loops.
   - A flash value set and shown in the same request no longer appears again on the next page.
   - `inertia.scroll()` also takes `Paginator` and `SimplePaginator`. A value without pages now raises `TypeError` instead of sending scroll data that never loads more.
-  - Partial reloads with a dotted path (`only: ["auth.notes"]`), or with only `except`, load the right props.
-  - `preserve_big_integers` covers integers inside models, dataclasses and paginators.
+  - Partial reloads with a dotted path in `only` or `except`, such as `only: ["auth.notes"]`, or with just `except`, load the right props.
+  - `preserve_big_integers` covers integers inside models, dataclasses, paginators and sets.
   - The SSR client keeps its connections open between pages, and closes them on shutdown.
 - **Package assets:** Files copied with `vendor:publish` now replace the package's own, and follow `VIEWS_PATH` and `PUBLIC_PATH`. Asset URLs without the current content hash are no longer cached for a year.
 - **`karu new --ssr`:** The generated app and its tests find `public/` and the views when they are started from another folder.
+- **`TestClient` and `live_server()`** look for views, `public/` and other files under `Options(base_path=...)`, so tests can run from any folder.
 - **`vite build` on a running server:** Pages keep using the last good manifest while a build replaces it, instead of failing.
 - **`Head.render()`** no longer takes `skip_title`. `Head.tags()` returns the elements one by one.
 - **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.

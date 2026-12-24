@@ -188,6 +188,6 @@ def _stringify_big_ints(data: Any) -> Any:
         return str(data) if abs(data) > JS_MAX_SAFE_INT else data
     if isinstance(data, dict):
         return {key: _stringify_big_ints(val) for key, val in data.items()}
-    if isinstance(data, list):
+    if isinstance(data, (list, set, frozenset)):
         return [_stringify_big_ints(item) for item in data]
     return data

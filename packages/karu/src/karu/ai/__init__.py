@@ -1,0 +1,53 @@
+"""AI agents on Pydantic AI, connected to the running App (needs the ``karu[ai]`` extra).
+
+Agents are plain ``pydantic_ai.Agent`` objects. ``ai.Karu()`` gives them the App's model, API keys,
+tracer and test fake; ``ai.chat()`` streams an answer and saves the conversation.
+"""
+
+from __future__ import annotations
+
+import importlib
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
+
+from karu.ai._support import AIError, require_ai_extra
+from karu.ai.commands import AIPruneCommand
+from karu.ai.manager import AIManager
+from karu.ai.store_schema import conversations_migration, create_conversation_tables
+
+if TYPE_CHECKING:
+    from karu.ai.capability import Karu
+    from karu.ai.store import DatabaseConversationStore
+    from karu.ai.streaming import chat, messages, user_scope
+
+__all__ = [
+    "AIError",
+    "AIManager",
+    "AIPruneCommand",
+    "DatabaseConversationStore",
+    "Karu",
+    "chat",
+    "conversations_migration",
+    "create_conversation_tables",
+    "messages",
+    "user_scope",
+]
+
+# These import Pydantic AI, which the base install does not have.
+_LAZY_EXPORTS = MappingProxyType(
+    {
+        "DatabaseConversationStore": "karu.ai.store",
+        "Karu": "karu.ai.capability",
+        "chat": "karu.ai.streaming",
+        "messages": "karu.ai.streaming",
+        "user_scope": "karu.ai.streaming",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    require_ai_extra()
+    return getattr(importlib.import_module(module_name), name)

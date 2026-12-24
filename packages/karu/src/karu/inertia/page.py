@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.json import prepare_for_json
 from karu.inertia.live import LiveProp
 from karu.inertia.props import (
     AlwaysProp,
@@ -26,6 +27,16 @@ if TYPE_CHECKING:
 __all__ = ["INERTIA_FLASH_KEY", "Page", "resolve_page_dict"]
 
 INERTIA_FLASH_KEY = "_inertia_flash"
+
+
+def _without_path(data: Any, path: list[str]) -> Any:
+    """Return plain JSON ``data`` without the value at ``path``."""
+    first, *rest = path
+    if not isinstance(data, dict) or first not in data:
+        return data
+    if rest:
+        return {**data, first: _without_path(data[first], rest)}
+    return {key: value for key, value in data.items() if key != first}
 
 
 def _csv_header(request: Request, name: str) -> set[str]:
@@ -167,6 +178,14 @@ class _PropResolver:
 
     async def add(self, key: str, raw: Any) -> None:
         """Resolve one prop into ``props`` and the metadata the client needs for it."""
+        await self._resolve(key, raw)
+        if self.partial and key in self.props:
+            for path in self.excluded:
+                if path.startswith(f"{key}."):
+                    data = prepare_for_json(self.props[key])
+                    self.props[key] = _without_path(data, path.split(".")[1:])
+
+    async def _resolve(self, key: str, raw: Any) -> None:
         if isinstance(raw, LiveProp):
             self.live_props[key] = raw.metadata()
         if not isinstance(raw, AlwaysProp) and not self._wants(key):

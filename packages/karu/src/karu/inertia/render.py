@@ -84,12 +84,16 @@ def _head_key(tag: str) -> str | None:
 
 
 def _merge_head(tags: list[str], ssr_tags: tuple[str, ...]) -> Markup:
-    """Join the page's head with what SSR added: SSR repeats ours, and its own title wins."""
-    ours = {_head_key(tag) for tag in tags}
-    added = [tag for tag in ssr_tags if _head_key(tag) is None or _head_key(tag) not in ours]
+    """Join the page's head with what SSR rendered, which wins where both have the same tag.
+
+    SSR repeats our tags, with the app's own title format applied.
+    """
+    rendered = {_head_key(tag): tag for tag in ssr_tags}
+    ours = [rendered.get(_head_key(tag), tag) for tag in tags]
+    added = [tag for tag in ssr_tags if tag not in ours]
     if any(tag.lower().startswith("<title") for tag in added):
-        tags = [tag for tag in tags if not tag.startswith("<title")]
-    return _RenderableMarkup("\n".join([*tags, *added]))
+        ours = [tag for tag in ours if not tag.startswith("<title")]
+    return _RenderableMarkup("\n".join([*ours, *added]))
 
 
 def _reject_head_prop(props: Mapping[str, Any]) -> None:

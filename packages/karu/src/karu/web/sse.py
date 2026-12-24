@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.json import encode_json, encode_json_str
@@ -11,7 +12,13 @@ from karu._internal.json import encode_json, encode_json_str
 if TYPE_CHECKING:
     from karu.web.response import Response
 
-__all__ = ["SSEEvent", "event_stream", "format_sse_item", "json_stream", "stream"]
+__all__ = ["SSE_HEADERS", "SSEEvent", "event_stream", "format_sse_item", "json_stream", "stream"]
+
+
+#: Keep proxies and browsers from holding back a stream of events.
+SSE_HEADERS: Mapping[str, str] = MappingProxyType(
+    {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+)
 
 
 def _strip_crlf(value: str, field_name: str) -> str:
@@ -120,8 +127,8 @@ def event_stream(
     from karu.web.send import aclosing_if_supported
 
     hdrs = _make_headers(headers)
-    hdrs.setdefault("Cache-Control", "no-cache")
-    hdrs.setdefault("X-Accel-Buffering", "no")
+    for name, value in SSE_HEADERS.items():
+        hdrs.setdefault(name, value)
 
     async def _factory() -> AsyncIterable[bytes]:
         async with aclosing_if_supported(gen) as managed:

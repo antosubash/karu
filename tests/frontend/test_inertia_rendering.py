@@ -83,6 +83,13 @@ async def test_a_dotted_path_asks_for_the_prop_that_holds_it(tmp_path: Path) -> 
     assert "other" not in props
 
 
+async def test_a_partial_reload_can_exclude_part_of_a_prop(tmp_path: Path) -> None:
+    auth = {"user": {"name": "Ada", "notes": [1]}, "teams": [2]}
+    async with TestClient(_page_app(tmp_path, {"auth": auth})) as client:
+        page = await _visit(client, **_partial(exclude="auth.user.notes,auth.missing.path"))
+    assert page["props"]["auth"] == {"user": {"name": "Ada"}, "teams": [2]}
+
+
 async def test_reloading_part_of_a_list_prop_does_not_repeat_its_items(tmp_path: Path) -> None:
     pages = Paginator(items=[1, 2], total=2, per_page=2, current_page=1)
     props = {"feed": inertia.scroll(pages), "log": inertia.merge({"rows": [1]})}
@@ -131,10 +138,11 @@ def test_big_integers_inside_objects_become_strings() -> None:
     class Row:
         id: int
 
-    data = {"row": Row(2**60), "rows": (Row(7), True)}
+    data = {"row": Row(2**60), "rows": (Row(7), True), "ids": {2**60}}
     assert inertia.preserve_big_integers(data) == {
         "row": {"id": str(2**60)},
         "rows": [{"id": 7}, True],
+        "ids": [str(2**60)],
     }
 
 
@@ -246,7 +254,7 @@ async def test_ssr_does_not_repeat_the_head_and_reuses_its_connections(tmp_path:
                 200,
                 json={
                     "head": [
-                        '<title data-inertia="server-head-0">Server title</title>',
+                        '<title data-inertia="server-head-0">Ours - Shop</title>',
                         '<meta name="extra" data-inertia="extra">',
                     ],
                     "body": "<p>hi</p>",
@@ -266,6 +274,7 @@ async def test_ssr_does_not_repeat_the_head_and_reuses_its_connections(tmp_path:
         for _ in range(2):
             html = (await client.get("/")).assert_ok().text
             assert html.count("<title") == 1
+            assert "Ours - Shop</title>" in html  # with the app's own title format
             assert html.count("server-head-0") >= 1
             assert '<meta name="extra"' in html
         assert transport.closed == 0
@@ -280,3 +289,11 @@ async def test_an_undecodable_ssr_response_falls_back_to_the_client() -> None:
     ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(garbled))
     assert await ssr.render({"component": "Show"}) is None
     await ssr.close()
+
+
+async def test_test_apps_find_their_views_under_base_path(tmp_path: Path) -> None:
+    views = tmp_path / "resources" / "views"
+    views.mkdir(parents=True)
+    (views / "home.html").write_text("found", encoding="utf-8")
+    async with TestClient(Options(base_path=tmp_path), env={"APP_NAME": "x"}) as client:
+        assert client.app.views.render("home") == "found"

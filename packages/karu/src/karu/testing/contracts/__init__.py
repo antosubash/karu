@@ -1,5 +1,6 @@
 """Reusable backend-agnostic contract test suites for Karu drivers."""
 
+from karu.testing.contracts.ai import contract_conversation_store
 from karu.testing.contracts.auth import contract_users_provider
 from karu.testing.contracts.broadcast import contract_broadcast_driver
 from karu.testing.contracts.broadcast_cluster import (
@@ -44,6 +45,7 @@ __all__ = [
     "contract_broadcast_presence",
     "contract_cache_lock",
     "contract_cache_store",
+    "contract_conversation_store",
     "contract_cross_node_shared_state",
     "contract_crud_and_query_builder",
     "contract_disk_operations",

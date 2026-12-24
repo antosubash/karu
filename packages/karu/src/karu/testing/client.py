@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextvars
-import dataclasses
 import warnings
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
@@ -15,10 +14,11 @@ import httpx
 from karu._internal.clock import FrozenClock
 from karu._internal.scope import UnitScope
 from karu.app import App
-from karu.config.env import Env, read_testing_env
+from karu.config.env import Env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
+from karu.testing._app import build_test_app
 from karu.testing._client_extras import ClientExtrasMixin
 from karu.testing._client_fakes import ClientFakesMixin
 from karu.testing._cookies import (
@@ -57,19 +57,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         env: Mapping[str, str] | None = None,
         base_url: str = "http://localhost",
     ) -> None:
-        if isinstance(options_or_app, App):
-            if env is not None:
-                raise TypeError("env overrides cannot be passed alongside an existing App.")
-            self._app = options_or_app
-        else:
-            opts = options_or_app
-            if opts.env is None:
-                opts = dataclasses.replace(opts, env=read_testing_env(env))
-            elif env:
-                merged = opts.env.as_dict()
-                merged.update(env)
-                opts = dataclasses.replace(opts, env=Env(merged, root=opts.env.root))
-            self._app = App(opts)
+        self._app = build_test_app(options_or_app, env)
 
         self._base_url = base_url
         self._original_clock = self._app.clock

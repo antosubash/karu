@@ -12,7 +12,6 @@ from typing import Any, NoReturn
 
 from karu import dates as karu_date
 from karu._internal.json import encode_json_str
-from karu._internal.signals import being_cancelled
 from karu.workflow.durations import STEP_TIMEOUT, duration_seconds, parse_backoff, positive_duration
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
@@ -224,13 +223,15 @@ class WorkflowContext(Journal):
             await self._begin_work()
 
     async def _attempt(self, scope: Scope, fn: Callable[[], Any], timeout: float) -> Any:
+        task = asyncio.current_task()
+        cancels = task.cancelling() if task else 0  # a TaskGroup in Python 3.12 may leave some
         try:
             try:
                 value = fn()
                 if inspect.isawaitable(value):
                     value = await asyncio.wait_for(value, timeout)
             except asyncio.CancelledError as exc:
-                if being_cancelled():
+                if task and task.cancelling() > cancels:
                     raise
                 raise RuntimeError("something that the step awaited was cancelled") from exc
             try:
@@ -508,7 +509,8 @@ class WorkflowContext(Journal):
             self._manager._resolve_workflow(workflow_cls)
             encode_json_str(dict(payload or {}))
             clean_queue_name(queue)
-        if child_run is None or is_old or child_run.status == "pending":
+        was_queued = ("child_queued", failure_key) in self._history
+        if child_run is None or is_old or (child_run.status == "pending" and not was_queued):
             await self._begin_work()
             if is_old:
                 await self._queue_call(lambda: self._manager.retry(child_run.id))
@@ -518,11 +520,10 @@ class WorkflowContext(Journal):
                     child_run = await self._create_child(
                         child_key, child_name, workflow_cls, payload, queue
                     )
-                await self._queue_call(
-                    lambda: self._manager._enqueue(
-                        child_run.id, workflow_name=child_name, queue=child_run.queue
-                    )
-                )
+                job = {"workflow_name": child_name, "queue": child_run.queue}
+                await self._queue_call(lambda: self._manager._enqueue(child_run.id, **job))
+            # Otherwise each turn of a parent with many children would queue them all again.
+            await self._record("child_queued", failure_key, None)
             child_run = await self._get_child(child_run.id)  # the sync queue has run it already
         if child_run.status == "completed":
             return child_run.result

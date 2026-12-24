@@ -2433,6 +2433,47 @@ async def test_a_workflow_class_with_a_bad_queue_is_refused(flow: Harness) -> No
         flow.manager.register(BadQueue)
 
 
+async def test_a_waiting_parent_queues_each_child_only_once(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        kids = [ctx.child("replay.child", key=f"c{n}", queue="kids") for n in range(5)]
+        return await asyncio.gather(*kids)
+
+    flow.define("replay.child", _child_failing(flow, times=0))
+    run_id = await flow.start(body)
+    await flow.work()
+    for _ in range(3):
+        await flow.manager.run_once(run_id)
+    assert await flow.queue.size("kids") == 5
+    await Worker(
+        flow.client.app.queue, queues=("kids", "default"), stop_when_empty=True, log_jobs=False
+    ).run()
+    assert (await flow.status(run_id)).result == ["child"] * 5
+
+
+async def test_a_handled_task_group_does_not_change_how_a_later_step_fails(flow: Harness) -> None:
+    async def awaits_cancelled() -> None:
+        flow.calls.append("b")
+        task = asyncio.create_task(asyncio.sleep(60))
+        task.cancel()
+        await task
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(ctx.step("a", flow.call("a", OSError("down"))))
+        except* StepFailedError:
+            pass
+        try:
+            return await ctx.step("b", awaits_cancelled, tries=3)
+        except StepFailedError:
+            return "handled"
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "handled"
+    assert flow.calls == ["a", "b", "b", "b"]
+
+
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:
     class OnDefault(Workflow):
         name = "replay.on_default"

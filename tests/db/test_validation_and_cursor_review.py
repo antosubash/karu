@@ -402,7 +402,7 @@ async def test_a_page_the_database_cannot_reach_is_a_client_error(db: DB, page: 
         assert error.value.status_code == 400
 
 
-@pytest.mark.parametrize("values", [[None], [None, None]])
+@pytest.mark.parametrize("values", [[None], [None, None], ["a", None]])
 async def test_a_cursor_that_names_no_row_is_refused(db: DB, values: list[object]) -> None:
     await db.exec("CREATE TABLE rows_t (id INTEGER, title TEXT)")
     order = "title" if len(values) == 2 else "id"

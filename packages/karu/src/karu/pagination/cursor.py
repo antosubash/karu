@@ -305,8 +305,9 @@ async def cursor_paginate_query[T](
         columns += (tie_breaker,)
 
     parsed = read_cursor(cursor, len(columns))
-    # A joined table's tie-breaker may be NULL, but not along with everything before it.
-    if parsed is not None and tie_breaker is not None and set(parsed.values) == {None}:
+    # The list's own ``id`` is never NULL. A joined table's column may be.
+    own_id = tie_breaker == "id" and not (query.joins or query.unions)
+    if parsed is not None and own_id and parsed.values[-1] is None:
         raise InvalidCursorError("The cursor doesn't name a row.")
     sort_dir = cursor_direction(direction, parsed)
     aliases = select_aliases(query)

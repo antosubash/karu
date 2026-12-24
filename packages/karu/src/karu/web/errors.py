@@ -144,6 +144,8 @@ def _is_bad_address(request: Request, exc: ValidationError) -> bool:
     referer = request.headers.get("referer", "")
     if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
         return referer == request.full_url
+    if request.headers.get("sec-fetch-site") in ("none", "cross-site"):  # typed, or a link
+        return True
     # Without a Referer, a form on this page still shows in the session's last one.
     last = getattr(request.session, "previous_url", lambda: None)()
     if not last or last == request.full_url:

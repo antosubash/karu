@@ -164,3 +164,13 @@ async def test_a_form_without_a_referer_returns_to_its_own_page(client: TestClie
     response = await client.get("/search?status=bogus", headers={"accept": HTML})
 
     assert response.status_code == 303
+
+
+@pytest.mark.parametrize("site", ["none", "cross-site"])
+async def test_a_typed_or_linked_address_is_no_form(client: TestClient, site: str) -> None:
+    await client.get("/search", headers={"accept": HTML})
+    headers = {"accept": HTML, "sec-fetch-site": site}
+
+    response = await client.get("/search?status=bogus", headers=headers)
+
+    assert response.status_code == 422

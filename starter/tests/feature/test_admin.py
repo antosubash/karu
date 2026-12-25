@@ -1,0 +1,26 @@
+"""Feature tests for the admin panel that ``app/bootstrap.py`` turns on."""
+
+from __future__ import annotations
+
+from app.database.factories import UserFactory
+from karu.dates import now
+from karu.testing import TestClient
+
+
+async def test_lets_in_only_the_people_who_were_granted(client: TestClient) -> None:
+    async with client.refresh_database():
+        member = await UserFactory().create(email="ada@example.com", email_verified_at=now())
+        other = await UserFactory().create()
+        (await client.command().run("admin:grant", "ada@example.com")).assert_success()
+
+        client.acting_as(other)
+        (await client.get("/admin")).assert_forbidden()
+        client.acting_as(member)
+        (await client.get("/admin")).assert_ok()
+
+
+async def test_sends_a_guest_to_its_own_sign_in_page(client: TestClient) -> None:
+    async with client.refresh_database():
+        answer = await client.get("/admin", headers={"Accept": "text/html"})
+        answer.assert_redirect("/admin/login")
+        (await client.get("/admin/login")).assert_ok()

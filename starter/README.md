@@ -9,6 +9,17 @@ uv run python starter/main.py migrate
 uv run python starter/main.py serve
 ```
 
+## Admin panel
+
+The starter has [`karu-admin`](../packages/karu-admin/README.md) turned on. Nobody can use it until you let them in:
+
+```bash
+uv run python starter/main.py migrate
+uv run python starter/main.py admin:grant ada@example.com
+```
+
+With no account for that address, the command asks for a name and a password and creates one. Then open `/admin`. To run the starter without the panel, remove `AdminPackage` from `app/bootstrap.py` and `karu-admin` from `pyproject.toml`, and delete `tests/feature/test_admin.py`.
+
 ## Tests
 
 ```bash
@@ -52,6 +63,7 @@ uv run karu key:generate --show
 - `GET /api/ping` — JSON health payload (`api.ping`)
 - `GET /api/notes`, `GET /api/notes/{note}`, `POST /api/notes` — Notes JSON API (`api.notes.*`)
 - `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — Session auth JSON API (`api.auth.*`)
+- `GET /admin` — Admin panel, with its own sign-in page (`admin.*`)
 - `GET /up` — Built-in liveness probe
 
 ## Languages

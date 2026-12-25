@@ -674,11 +674,12 @@ async def test_idle_pre_ping_skips_hot_and_replaces_stale_connection(
     from karu.db import engine as engine_mod
 
     now = [100.0]
-    monkeypatch.setattr(engine_mod.time, "monotonic", lambda: now[0])
 
     db = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'ping.db'}")))
     try:
-        engine_mod._configure_idle_pre_ping(db.primary_engine, idle_seconds=10.0)
+        engine_mod._configure_idle_pre_ping(
+            db.primary_engine, idle_seconds=10.0, clock=lambda: now[0]
+        )
         dialect = db.primary_engine.sync_engine.dialect
         ping_results = [True, False]
         pings = 0

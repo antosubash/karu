@@ -73,6 +73,7 @@ def _configure_idle_pre_ping(
     engine: AsyncEngine,
     *,
     idle_seconds: float = IDLE_PRE_PING_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Ping pooled connections on checkout only after they have sat idle for ``idle_seconds``."""
     sync_engine = engine.sync_engine
@@ -80,12 +81,12 @@ def _configure_idle_pre_ping(
 
     @event.listens_for(sync_engine, "checkin")
     def _on_checkin(_dbapi_conn: Any, connection_record: Any) -> None:
-        connection_record.info["karu_checkin_at"] = time.monotonic()
+        connection_record.info["karu_checkin_at"] = clock()
 
     @event.listens_for(sync_engine, "checkout")
     def _on_checkout(dbapi_conn: Any, connection_record: Any, _connection_proxy: Any) -> None:
         last_checkin = connection_record.info.get("karu_checkin_at")
-        if last_checkin is None or (time.monotonic() - last_checkin) < idle_seconds:
+        if last_checkin is None or (clock() - last_checkin) < idle_seconds:
             return
         try:
             alive = dialect.do_ping(dbapi_conn)

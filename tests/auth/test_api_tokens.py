@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from console_helpers import console_ctx
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, OpenAPIConfig, Options, Routes, orm
@@ -26,6 +27,7 @@ from karu.auth import (
     with_user,
 )
 from karu.auth import id as auth_id
+from karu.auth.token_commands import TokenListCommand
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr
 from karu.db import DB, open_db
@@ -489,7 +491,8 @@ async def test_scopes_follow_whoever_is_signed_in(client: TestClient) -> None:
 # Commands
 
 
-async def test_commands_manage_tokens(client: TestClient) -> None:
+async def test_commands_manage_tokens(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
     ada = await _add(client.app.db, Person(email="ada@x.test"))
     console = client.command()
     created = await console.run(
@@ -505,7 +508,9 @@ async def test_commands_manage_tokens(client: TestClient) -> None:
 
     [token] = await client.app.api_tokens.all()
     assert token.expires_at is not None and token.user_id == ada.id
-    assert token.id in listed  # whole, to copy it into token:revoke
+    narrow, printed = console_ctx(client.app, width=80, command=TokenListCommand())
+    await TokenListCommand().handle(narrow)
+    assert token.id in printed.getvalue()  # whole, to copy it into token:revoke
     assert (await console.run("token:revoke", token.id)).exit_code == 0
     assert (await console.run("token:revoke", token.id)).exit_code == 1
     assert "No API tokens" in (await console.run("token:list")).output

@@ -11,10 +11,11 @@ from types import UnionType
 from typing import Annotated, Any, TypedDict, Union, get_args, get_origin, is_typeddict
 from uuid import UUID
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from pydantic import SecretStr as PydanticSecretStr
+from pydantic.fields import FieldInfo
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
-from pydantic_core import core_schema
+from pydantic_core import MISSING, PydanticUndefined, core_schema
 
 from karu._internal.annotations import (
     adapter_for,
@@ -172,6 +173,14 @@ def _is_required(owner: Any, name: str) -> bool:
     return field_infos(owner)[name].is_required()
 
 
+def _with_default(info: FieldInfo) -> Any:
+    """Return a field's annotation, with its default when that says more than "may be left out"."""
+    annotation: Any = annotation_of(info)
+    if any(info.default is unset for unset in (None, PydanticUndefined, MISSING)):
+        return annotation
+    return Annotated[annotation, Field(default=info.default)]
+
+
 @dataclass(frozen=True, slots=True)
 class _Pending:
     """A schema that has been handed out and waits for its content."""
@@ -278,7 +287,7 @@ class SchemaRegistry:
                 "name": str(next(keys, (field_name,))[0]),
                 "in": "query",
                 "required": _is_required(query_spec, field_name),
-                "schema": self.schema_for(annotation_of(info)),
+                "schema": self.schema_for(_with_default(info)),
             }
             if info.description:
                 param["description"] = info.description

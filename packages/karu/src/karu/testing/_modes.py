@@ -70,12 +70,11 @@ def _auth_id(user: Any) -> int | str:
     if isinstance(user, (int, str)) and not isinstance(user, bool):
         return user
     auth_id = getattr(user, "auth_id", None)
-    if callable(auth_id):
-        found = auth_id()
-        if isinstance(found, (int, str)) and not isinstance(found, bool):
-            return found
+    found = auth_id() if callable(auth_id) else getattr(user, "id", None)
+    if isinstance(found, (int, str)) and not isinstance(found, bool):
+        return found
     raise TypeError(
-        "acting_as() expects a user with an auth_id() method (Authenticatable), "
+        "acting_as() expects a user with an auth_id() method or an int/str `id`, "
         f"a raw user id, or None; got {type(user).__name__}."
     )
 
@@ -102,10 +101,10 @@ class ClientModes:
         The session middleware seeds ``session.user_id`` for every request, so the app's real
         guard (``Authenticate(guard)``, ``SessionGuard.authenticate_request``) resolves the user
         with no login round trip. Applies immediately (until ``acting_as(None)``) and works as a
-        context manager restoring the previous identity. Accepts an ``Authenticatable``, a raw
-        user id, or ``None`` to clear. A raw id passes any session guard; a user object only passes
-        session guards for its own type. A session guard needs ``StartSession`` in the route's
-        middleware stack.
+        context manager restoring the previous identity. Accepts a user, any object with an
+        ``id``, a raw user id, or ``None`` to clear. A raw id passes any session guard; a user
+        object only passes session guards for its own type. A session guard needs
+        ``StartSession`` in the route's middleware stack.
 
         A ``via()`` guard, such as a token guard, takes the user object itself when no resolver
         finds one. It can't tell the type, so pass what the resolver returns; a raw id can't log

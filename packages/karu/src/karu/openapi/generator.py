@@ -283,6 +283,11 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             ]
             effective_query = validated
 
+        named = {p["name"] for p in query_params}
+        query_params += registry.query_parameters_for(
+            dict.fromkeys(sorted(facts.cursors - named), str)
+        )
+
         unknown_read = facts.unknown_body and not has_body_method
         _warn_unknown_models(
             f"{'/'.join(methods)} {route.pattern.raw}",

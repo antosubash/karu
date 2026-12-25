@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.
 - **`karu new --ssr`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
 - **`karu new`:** React apps say so when a form or link can't reach the server, instead of doing nothing, and `flash.error` and `flash.status` have types from the start, so following the "Build Login" guide no longer breaks `types:check`.
+- **Auth:** a `via()` guard answers `401` with `WWW-Authenticate: Bearer`, plus `error="invalid_token"` when nobody accepted the token that was sent.
+- **OpenAPI:** query parameters keep the defaults of their model, and the query parameter that a handler gives to `cursor_paginate(cursor=...)` is listed.
+- **Rate limits:** with two `Throttle`s around each other, the `X-RateLimit-*` headers of a successful response show the inner limit, as those of an error already did.
+- **Testing:** `acting_as()` takes any object with an `id`, as `auth.id()` does, and not only one with `auth_id()`.
 
 ## [0.0.4] - 2026-12-25
 

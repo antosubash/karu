@@ -11,6 +11,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONED = (
@@ -40,7 +41,7 @@ def _release(
         repo = tomllib.loads((REPO_ROOT / "packages/karu/pyproject.toml").read_text("utf-8"))
         now = repo["project"]["version"]
         text = target.read_text("utf-8")
-        for before in (f'version = "{now}"', f'__version__ = "{now}"', f">={now}"):
+        for before in (f'version = "{now}"', f'__version__ = "{now}"', f"=={now}"):
             text = text.replace(before, before.replace(now, current))
         target.write_text(text, encoding="utf-8")
     env = os.environ | {
@@ -81,7 +82,7 @@ def test_bump_skips_published_numbers(
         assert released in (tmp_path / rel).read_text("utf-8"), rel
     for rel in ("packages/karu-admin/pyproject.toml", "packages/karu-pages/pyproject.toml"):
         manifest = (tmp_path / rel).read_text("utf-8")
-        assert f'"karu[db,i18n]>={released}"' in manifest, rel
+        assert f'"karu[db,i18n]=={released}"' in manifest, rel
 
 
 @pytest.mark.parametrize(
@@ -94,3 +95,13 @@ def test_a_version_that_cannot_be_published_stops_the_release(
 
     assert done.returncode != 0
     assert not (tmp_path / "output").exists()
+
+
+def test_karu_is_published_after_its_add_ons_and_a_dry_run_publishes_nothing() -> None:
+    workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    jobs = yaml.safe_load(workflow)["jobs"]
+    add_ons = {"publish-admin", "publish-pages"}
+
+    assert add_ons < set(jobs["publish-pypi"]["needs"])
+    for name in (*add_ons, "publish-pypi"):
+        assert "!inputs.dry_run" in jobs[name]["if"], name

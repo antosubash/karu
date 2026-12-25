@@ -29,7 +29,7 @@ TABLE_NAMES = frozenset({"id", "created_at", "updated_at"})
 # Fields can't have these names: the base class or the body of the class uses them.
 MODEL_NAMES = frozenset(
     {*TABLE_NAMES, *kwlist, "metadata", "registry", "mapped_column", "relationship"}
-    | {"bool", "date", "datetime", "float", "int", "str"}
+    | {"bool", "date", "datetime", "float", "int", "str", "time"}
 )
 
 
@@ -42,14 +42,20 @@ class _Kind:
     fake: str
     imports: tuple[str, ...] = ()  # for the annotation
     fake_imports: tuple[str, ...] = ()
+    column_type: str = ""  # what the model's column has to say beyond the annotation
 
 
 _DECIMAL = "from decimal import Decimal"
 _NOW, _TODAY = "from karu.dates import now", "from karu.dates import today"
+_TIME, _LATER = "from datetime import time", "from datetime import timedelta"
+# Names of the end of a period, so that a factory's row doesn't end when it starts.
+_END_RE = re.compile(r"(^|_)(end|ends|close|closes|finish|finishes)(_|$)")
 _KINDS = {
-    "string": _Kind('string("{name}", 255)', "str", "fake.sentence(nb_words=3)"),
+    "string": _Kind(
+        'string("{name}", 255)', "str", "fake.sentence(nb_words=3)", column_type="String(255)"
+    ),
     "text": _Kind('text("{name}")', "str", "fake.paragraph()"),
-    "int": _Kind('integer("{name}")', "int", "fake.random_int()"),
+    "int": _Kind('integer("{name}")', "int", "fake.random_int(1, 100)"),
     "bigint": _Kind('big_integer("{name}")', "int", "fake.random_int()"),
     "float": _Kind('float_("{name}")', "float", "1.5"),
     "bool": _Kind('boolean("{name}")', "bool", "False"),
@@ -57,6 +63,7 @@ _KINDS = {
         'decimal("{name}", 10, 2)', "Decimal", 'Decimal("9.99")', (_DECIMAL,), (_DECIMAL,)
     ),
     "date": _Kind('date("{name}")', "date", "today()", ("from datetime import date",), (_TODAY,)),
+    "time": _Kind('time("{name}")', "time", "time(9, 0)", (_TIME,), (_TIME,)),
     "datetime": _Kind(
         'timestamp_tz("{name}")', "datetime", "now()", ("from datetime import datetime",), (_NOW,)
     ),
@@ -78,12 +85,24 @@ def _is_hidden_field(name: str) -> bool:
     return name in {"password", "password_hash"} or name.endswith(("_password", "_password_hash"))
 
 
-def _fake_for(name: str) -> str | None:
-    """Faker expression for well-known string field names, including ``*_email``."""
-    if name in _FAKE_BY_NAME:
-        return _FAKE_BY_NAME[name]
-    if name.endswith("_email"):
-        return "fake.email()"
+def _fake_for(name: str, kind: str) -> tuple[str, tuple[str, ...]] | None:
+    """A value that suits the field's name, with what it imports, or ``None`` for the usual one."""
+    if kind == "string":
+        if name in _FAKE_BY_NAME:
+            return _FAKE_BY_NAME[name], ()
+        if name.endswith("_email"):
+            return "fake.email()", ()
+        if name == "status" or name.endswith("_status"):
+            return '"draft"', ()
+    if kind == "int" and name in {"weekday", "day_of_week"}:
+        return "fake.random_int(0, 6)", ()
+    if _END_RE.search(name):
+        if kind == "datetime":
+            return "now() + timedelta(hours=1)", (_NOW, _LATER)
+        if kind == "date":
+            return "today() + timedelta(days=1)", (_TODAY, _LATER)
+        if kind == "time":
+            return "time(17, 0)", (_TIME,)
     return None
 
 
@@ -155,15 +174,18 @@ class Field:
         ending = ".nullable()" if self.nullable else ""
         if self.target is None:
             return f"    t.{self._kind.column.format(name=self.name)}{ending}\n"
-        # The rows go with the one they belong to, or stay when they can do without it.
-        on_delete = "set null" if self.nullable else "cascade"
+        # A row that others need can't be deleted. They stay when they can do without it.
+        on_delete = "set null" if self.nullable else "restrict"
         rule = f'.constrained("{self.target.table}", on_delete="{on_delete}")'
         return _wrapped(f"    t.{self._kind.column.format(name=self.name)}{ending}.index(){rule}")
 
     def model(self, relation_options: str = "") -> str:
         """Its lines in a model."""
         python = f"{self._kind.python} | None" if self.nullable else self._kind.python
-        args = [f'ForeignKey("{self.target.table}.id")'] if self.target else []
+        if self.target is not None:
+            args = [f'ForeignKey("{self.target.table}.id")']
+        else:
+            args = [self._kind.column_type] if self._kind.column_type else []
         if self.target is None and self.type in {"string", "text"} and _is_hidden_field(self.name):
             args.append("info=orm.HIDDEN")
         args += ["default=None"] if self.nullable else []
@@ -177,16 +199,21 @@ class Field:
 
     def factory(self) -> str | None:
         """Its entry in a factory. The caller gives what a relation points to."""
-        if self.relation is not None or self.nullable:
-            return None
-        value = _fake_for(self.name) if self.type == "string" else None
-        return f'"{self.name}": {value or self._kind.fake}'
+        value = self._fake()
+        return None if value is None else f'"{self.name}": {value[0]}'
 
     def imports(self) -> tuple[str, ...]:
         return self._kind.imports
 
     def factory_imports(self) -> tuple[str, ...]:
-        return self._kind.fake_imports if self.factory() else ()
+        value = self._fake()
+        return () if value is None else value[1]
+
+    def _fake(self) -> tuple[str, tuple[str, ...]] | None:
+        """The factory's value and what it imports. ``None`` when the factory leaves it out."""
+        if self.relation is not None or self.nullable:
+            return None
+        return _fake_for(self.name, self.type) or (self._kind.fake, self._kind.fake_imports)
 
 
 def _wrapped(line: str) -> str:

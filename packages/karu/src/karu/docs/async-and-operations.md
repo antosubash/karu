@@ -461,6 +461,6 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 python main.py make:model Post author:User title body:text 'published_at?' -m -f
 ```
 
-Each field is `name:type`, and the model, its migration and its factory all get it. The types are `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date` and `datetime`. Without one the name decides: `published_at` is a `datetime`, `starts_on` a `date`, `is_open` a `bool`, `views_count` an `int`, and most others a `string`. End the field with `?` when it may be empty, in quotes because some shells expand it.
+Each field is `name:type`, and the model, its migration and its factory all get it. The types are `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date`, `time` and `datetime`. A `string` holds 255 characters. Without one the name decides: `published_at` is a `datetime`, `starts_on` a `date`, `is_open` a `bool`, `views_count` an `int`, and most others a `string`. End the field with `?` when it may be empty, in quotes because some shells expand it.
 
-The name of a model as the type makes a relation: `author:User` writes the column `author_id` with an index and a foreign key to `users`, and the relation `author`.
+The name of a model as the type makes a relation: `author:User` writes the column `author_id` with an index and a foreign key to `users`, and the relation `author`. A user who has posts can't be deleted (`on_delete="restrict"`); when the field may be empty, the posts stay and their `author_id` is emptied. Write `on_delete="cascade"` in the migration, before you run it, if the rows should be deleted too.

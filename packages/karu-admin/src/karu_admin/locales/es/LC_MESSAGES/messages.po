@@ -363,8 +363,14 @@ msgid "The job is back on its queue."
 msgstr "El trabajo está de nuevo en su cola."
 
 #: handlers/workflows.py
-msgid "The queue didn't answer. See below what was saved, and continue the run later."
-msgstr "La cola no respondió. Mira abajo lo que se guardó y continúa la ejecución más tarde."
+msgid "The queue didn't answer. If the run is cancelled below, only the run that waits for it, if any, has to be continued later."
+msgstr ""
+"La cola no respondió. Si abajo la ejecución está cancelada, solo hay que "
+"continuar más tarde la que la espera, si hay alguna."
+
+#: handlers/workflows.py
+msgid "The queue didn't answer. If the run is queued below, continue it again later."
+msgstr "La cola no respondió. Si abajo la ejecución está en cola, continúala de nuevo más tarde."
 
 #: handlers/deletions.py
 msgid "The record is deleted."

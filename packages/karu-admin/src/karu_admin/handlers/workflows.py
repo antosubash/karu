@@ -88,7 +88,8 @@ async def store(request: Request) -> Response:
         problem = _("The run can't continue: {reason}", reason=str(exc))
         request.session.flash("admin_problem", problem)
     except Exception as exc:
-        await _report_queue(request, exc)
+        problem = _("The queue didn't answer. If the run is queued below, continue it again later.")
+        await _report_queue(request, exc, problem)
     else:
         request.session.flash("admin_status", _("The run is queued to continue."))
     return redirect(_run_address("show", run.id), status=303)
@@ -100,7 +101,11 @@ async def destroy(request: Request) -> Response:
     try:
         run = await _manager().cancel(run.id)
     except Exception as exc:
-        await _report_queue(request, exc)
+        problem = _(
+            "The queue didn't answer. If the run is cancelled below, only the run that waits for "
+            "it, if any, has to be continued later."
+        )
+        await _report_queue(request, exc, problem)
     else:
         if run.status == "cancelled":
             request.session.flash("admin_status", _("The run is cancelled."))
@@ -109,10 +114,9 @@ async def destroy(request: Request) -> Response:
     return redirect(_run_address("show", run.id), status=303)
 
 
-async def _report_queue(request: Request, exc: Exception) -> None:
-    """Say that the change may be saved without its job, which ``workflow:recover`` makes up for."""
+async def _report_queue(request: Request, exc: Exception, problem: str) -> None:
+    """Report an error that came after the change was saved, and tell the admin what is left."""
     await require_app("karu_admin").error_reporter.report(exc, phase="admin.workflows")
-    problem = _("The queue didn't answer. See below what was saved, and continue the run later.")
     request.session.flash("admin_problem", problem)
 
 

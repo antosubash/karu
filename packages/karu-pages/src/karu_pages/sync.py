@@ -3,121 +3,84 @@
 from __future__ import annotations
 
 import copy
-import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.db import UniqueViolationError
 
-from karu_pages.blocks import (
-    BlockValidationError,
-    is_valid_locale,
-    is_valid_slug,
-    normalize_locale,
-    normalize_slug,
-    safe_url,
-    validate_blocks,
+from karu_pages.blocks import normalize_slug
+from karu_pages.bundle import (
+    BUNDLE_FORMAT,
+    BUNDLE_VERSION,
+    MAX_IMPORT_BYTES,
+    MAX_IMPORT_PAGES,
+    BundleError,
+    SiteBundle,
+    dumps_bundle,
+    parse_bundle,
+    parse_site,
+    wrap_bundle,
 )
+from karu_pages.bundle_media import (
+    add_media,
+    export_media,
+    find_existing,
+    remove_media,
+    rewriter,
+)
+from karu_pages.bundle_report import ImportReport, PageDiff
+from karu_pages.bundle_sections import sections_used, sync_sections
 from karu_pages.caching import bump_cache_generation
 from karu_pages.components import ComponentRegistry
 from karu_pages.events import PagesImported, emit
-from karu_pages.models import Page
+from karu_pages.models import Page, SyncedBlock
 from karu_pages.redirects import clear_redirect_for_slug
 from karu_pages.settings import Settings
 from karu_pages.snapshots import new_batch_id, prune_snapshots_for_pages, record_snapshot
 
-BUNDLE_FORMAT = "karu-pages"
-BUNDLE_VERSION = 1
-MAX_IMPORT_PAGES = 500
-MAX_IMPORT_BYTES = 10 * 1024 * 1024
+__all__ = [
+    "BUNDLE_FORMAT",
+    "BUNDLE_VERSION",
+    "IMPORT_MODES",
+    "MAX_IMPORT_BYTES",
+    "MAX_IMPORT_PAGES",
+    "STATUS_POLICIES",
+    "BundleError",
+    "ImportReport",
+    "PageDiff",
+    "dumps_bundle",
+    "export_bundle",
+    "import_bundle",
+    "parse_bundle",
+    "serialize_page",
+]
+
 IMPORT_MODES = ("upsert", "create_only", "update_only")
 STATUS_POLICIES = ("preserve", "draft")
 
 
-class BundleError(ValueError):
-    """Raised when an export/import bundle fails structural or content validation."""
+def serialize_page(page: Page, *, live: bool = False) -> dict[str, Any]:
+    """Serialize one page to its portable, environment-independent dict form.
 
-    def __init__(self, message: str, *, errors: Sequence[str] = ()) -> None:
-        super().__init__(message)
-        self.errors: tuple[str, ...] = tuple(errors) if errors else (message,)
-
-
-@dataclass(frozen=True, slots=True)
-class PageDiff:
-    """Planned or applied change for one page inside an import bundle."""
-
-    slug: str
-    title: str
-    action: str
-    status: str
-    block_count: int
-    current_title: str | None = None
-    current_status: str | None = None
-    current_block_count: int | None = None
-    reason: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable view of this page diff."""
-        return {
-            "slug": self.slug,
-            "title": self.title,
-            "action": self.action,
-            "status": self.status,
-            "block_count": self.block_count,
-            "current_title": self.current_title,
-            "current_status": self.current_status,
-            "current_block_count": self.current_block_count,
-            "reason": self.reason,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class ImportReport:
-    """Outcome of a dry-run preview or transactional bundle import."""
-
-    dry_run: bool
-    mode: str
-    status_policy: str
-    batch_id: str | None
-    created: tuple[str, ...]
-    updated: tuple[str, ...]
-    unchanged: tuple[str, ...]
-    skipped: tuple[str, ...]
-    snapshots_created: int
-    diffs: tuple[PageDiff, ...]
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable report for API responses."""
-        return {
-            "dry_run": self.dry_run,
-            "mode": self.mode,
-            "status_policy": self.status_policy,
-            "batch_id": self.batch_id,
-            "created": list(self.created),
-            "updated": list(self.updated),
-            "unchanged": list(self.unchanged),
-            "skipped": list(self.skipped),
-            "snapshots_created": self.snapshots_created,
-            "diffs": [item.to_dict() for item in self.diffs],
-        }
-
-
-def serialize_page(page: Page) -> dict[str, Any]:
-    """Serialize one page to its portable, environment-independent dict form."""
+    With ``live``, a published page is written as visitors see it, without later edits.
+    """
+    live = live and page.is_published
     return {
         "slug": page.slug,
         "locale": page.locale,
-        "title": page.title,
-        "description": page.description,
-        "og_image": page.og_image,
+        "title": page.live_title if live else page.title,
+        "description": page.live_description if live else page.description,
+        "og_image": page.live_og_image if live else page.og_image,
+        "canonical_url": page.canonical_url,
         "noindex": page.noindex,
+        "is_homepage": page.is_homepage,
         "status": page.status,
         "published_at": page.published_at.isoformat() if page.published_at else None,
-        "blocks": page.blocks or [],
+        "blocks": page.live_blocks if live else page.blocks or [],
     }
 
 
@@ -127,167 +90,44 @@ async def export_bundle(
     page_id: int | None = None,
     published_only: bool = False,
 ) -> dict[str, Any]:
-    """Export selected (or all) pages into a deterministic, Git-friendly bundle."""
+    """Export selected (or all) pages into a deterministic bundle, with what they show.
+
+    Their images and synced sections are included. Without a selection, every synced section
+    is. Redirects, form messages, snapshots and schedules stay behind. ``missing_media`` lists
+    addresses whose image is gone.
+    """
     stmt = sa.select(Page).order_by(Page.locale.asc(), Page.slug.asc(), Page.id.asc())
     if page_id is not None:
         stmt = stmt.where(Page.id == page_id)
     if slugs:
         normalized = [normalize_slug(s) for s in slugs if s.strip()]
         if not normalized:
-            return _wrap_bundle([])
+            return wrap_bundle([])
         stmt = stmt.where(Page.slug.in_(normalized))
     if published_only:
         stmt = stmt.where(Page.status == "published")
 
     async with db.session(read_only=True) as session:
-        pages = list((await session.scalars(stmt)).all())
-    return _wrap_bundle([serialize_page(page) for page in pages])
-
-
-def dumps_bundle(bundle: Mapping[str, Any]) -> str:
-    """Serialize a bundle mapping to readable, diff-friendly JSON with trailing newline."""
-    return json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-
-
-def parse_bundle(
-    raw: str | bytes | Mapping[str, Any],
-    registry: ComponentRegistry,
-    *,
-    default_locale: str = "en",
-) -> list[dict[str, Any]]:
-    """Validate and normalize an import bundle before touching the database."""
-    data = _decode_bundle(raw)
-    fmt = data.get("format")
-    if fmt != BUNDLE_FORMAT:
-        raise BundleError(
-            f"Unsupported bundle format {fmt!r}. Expected {BUNDLE_FORMAT!r}.",
-        )
-    version = data.get("version")
-    if type(version) is not int or version != BUNDLE_VERSION:
-        raise BundleError(
-            f"Unsupported bundle version {version!r}. Expected {BUNDLE_VERSION}.",
-        )
-    raw_pages = data.get("pages")
-    if not isinstance(raw_pages, list):
-        raise BundleError("Bundle 'pages' must be a list of page objects.")
-    if len(raw_pages) > MAX_IMPORT_PAGES:
-        raise BundleError(f"A bundle can contain at most {MAX_IMPORT_PAGES} pages.")
-
-    errors: list[str] = []
-    seen_keys: set[tuple[str, str]] = set()
-    parsed: list[dict[str, Any]] = []
-
-    for index, entry in enumerate(raw_pages):
-        label = f"pages[{index}]"
-        if not isinstance(entry, Mapping):
-            errors.append(f"{label}: page entry must be a JSON object.")
-            continue
-
-        raw_slug_val = entry.get("slug")
-        if not isinstance(raw_slug_val, str):
-            errors.append(f"{label}: slug must be a non-empty string.")
-            continue
-        raw_slug = raw_slug_val.strip()
-        slug = normalize_slug(raw_slug)
-        if not is_valid_slug(slug):
-            errors.append(f"{label}: invalid slug {raw_slug!r}.")
-            continue
-
-        raw_loc = entry.get("locale")
-        if raw_loc is None:
-            loc = default_locale
-        elif isinstance(raw_loc, str):
-            loc = normalize_locale(raw_loc, default=default_locale)
-        else:
-            errors.append(f"{label} ({slug}): locale must be a string.")
-            continue
-        if not is_valid_locale(loc):
-            errors.append(f"{label} ({slug}): invalid locale {raw_loc!r}.")
-            continue
-
-        key = (loc, slug)
-        if key in seen_keys:
-            errors.append(f"{label}: duplicate slug {slug!r} in bundle.")
-            continue
-        seen_keys.add(key)
-
-        raw_title_val = entry.get("title")
-        if not isinstance(raw_title_val, str):
-            errors.append(f"{label} ({slug}): title must be a non-empty string.")
-            continue
-        title = raw_title_val.strip()
-        if not title or len(title) > 255:
-            errors.append(f"{label} ({slug}): title must be between 1 and 255 characters.")
-            continue
-
-        raw_desc_val = entry.get("description")
-        if raw_desc_val is None:
-            description = ""
-        elif isinstance(raw_desc_val, str):
-            description = raw_desc_val.strip()
-        else:
-            errors.append(f"{label} ({slug}): description must be a string.")
-            continue
-        if len(description) > 500:
-            errors.append(f"{label} ({slug}): description cannot exceed 500 characters.")
-            continue
-
-        raw_og = entry.get("og_image")
-        if raw_og is None:
-            og_image = ""
-        elif isinstance(raw_og, str):
-            checked_og = safe_url(raw_og)
-            if checked_og is None or len(checked_og) > 500:
-                errors.append(f"{label} ({slug}): og_image must be a safe URL.")
-                continue
-            og_image = checked_og
-        else:
-            errors.append(f"{label} ({slug}): og_image must be a string.")
-            continue
-
-        noindex = bool(entry.get("noindex", False))
-
-        raw_status_val = entry.get("status", "draft")
-        if not isinstance(raw_status_val, str):
-            errors.append(f"{label} ({slug}): status must be 'draft' or 'published'.")
-            continue
-        status = raw_status_val.strip().lower()
-        if status not in ("draft", "published"):
-            errors.append(f"{label} ({slug}): status must be 'draft' or 'published'.")
-            continue
-
-        published_at, dt_err = _parse_optional_datetime(entry.get("published_at"))
-        if dt_err is not None:
-            errors.append(f"{label} ({slug}): {dt_err}")
-            continue
-
-        raw_blocks = entry.get("blocks", [])
-        try:
-            validated_blocks = validate_blocks(raw_blocks, registry)
-        except BlockValidationError as exc:
-            errors.append(f"{label} ({slug}): {exc}")
-            continue
-
-        parsed.append(
-            {
-                "slug": slug,
-                "locale": loc,
-                "title": title,
-                "description": description,
-                "og_image": og_image,
-                "noindex": noindex,
-                "status": status,
-                "published_at": published_at,
-                "blocks": validated_blocks,
-            }
-        )
-
-    if errors:
-        raise BundleError(
-            f"Import bundle failed validation with {len(errors)} error(s).",
-            errors=errors,
-        )
-    return parsed
+        rows = (await session.scalars(stmt)).all()
+        pages = [serialize_page(page, live=published_only) for page in rows]
+        sections = (await session.scalars(sa.select(SyncedBlock).order_by(SyncedBlock.slug))).all()
+    everything = page_id is None and not slugs and not published_only
+    if not everything:
+        sections = sections_used(pages, sections)
+    synced = [
+        {
+            "slug": item.slug,
+            "name": item.name,
+            "description": item.description,
+            "blocks": item.blocks or [],
+        }
+        for item in sections
+    ]
+    media, missing = await export_media([pages, synced])
+    bundle = wrap_bundle(pages, synced, media)
+    if missing:
+        bundle["missing_media"] = missing
+    return bundle
 
 
 async def import_bundle(
@@ -310,39 +150,119 @@ async def import_bundle(
 
     settings = services_of(Settings)
     active_registry = registry if registry is not None else settings.registry
-    entries = parse_bundle(raw, active_registry, default_locale=settings.default_locale)
-    if not entries:
-        return ImportReport(
-            dry_run=dry_run,
+    site = parse_site(raw, active_registry, default_locale=settings.default_locale)
+    addresses, new_media = await find_existing(site.media)
+    reused = len(site.media) - len(new_media)
+
+    added: list[int] = []
+    if dry_run:
+        # A stand-in that no stored content holds, so that the preview shows the change.
+        for number, item in enumerate(new_media):
+            addresses.update(dict.fromkeys(item.urls, f"new-image:{number}"))
+    else:
+        new_addresses, added = await add_media(new_media, author_id=actor_id)
+        addresses.update(new_addresses)
+    written: list[bool] = []
+    try:
+        report = await _write_site(
+            _with_addresses(site, addresses),
             mode=mode,
             status_policy=status_policy,
-            batch_id=None,
-            created=(),
-            updated=(),
-            unchanged=(),
-            skipped=(),
-            snapshots_created=0,
-            diffs=(),
+            dry_run=dry_run,
+            note=note.strip() or "Auto-snapshot before import",
+            actor_id=actor_id,
+            on_written=lambda: written.append(True),
+        )
+    except BaseException:
+        # Once the writes are in, this can't tell whether they were committed: a hook that
+        # runs after the commit may be what failed. A spare image is harmless, a lost one not.
+        if not written:
+            await remove_media(added)
+        raise
+    if not dry_run:
+        await _announce(report, actor_id=actor_id)
+    return replace(report, media_added=len(new_media), media_reused=reused)
+
+
+async def _announce(report: ImportReport, *, actor_id: str | None) -> None:
+    """Drop cached pages and tell listeners, once an import is saved."""
+    if report.created or report.updated or report.synced_created or report.synced_updated:
+        await bump_cache_generation()
+        await emit(
+            PagesImported(
+                created=report.created,
+                updated=report.updated,
+                skipped=report.skipped,
+                batch_id=report.batch_id,
+                actor_id=actor_id,
+            )
         )
 
+
+def _with_addresses(site: SiteBundle, addresses: Mapping[str, str]) -> SiteBundle:
+    """Return ``site`` with its images named as they are here."""
+    rewrite = rewriter(addresses)
+    return SiteBundle(
+        pages=[
+            {
+                **page,
+                "blocks": rewrite(page["blocks"]),
+                "og_image": rewrite(page["og_image"]),
+                "canonical_url": rewrite(page["canonical_url"]),
+            }
+            for page in site.pages
+        ],
+        synced_blocks=[{**item, "blocks": rewrite(item["blocks"])} for item in site.synced_blocks],
+        media=site.media,
+    )
+
+
+async def _write_site(
+    site: SiteBundle,
+    *,
+    mode: str,
+    status_policy: str,
+    dry_run: bool,
+    note: str,
+    actor_id: str | None,
+    on_written: Callable[[], None],
+) -> ImportReport:
+    """Plan the import of ``site`` and, unless ``dry_run``, apply it in one transaction."""
+    settings = services_of(Settings)
+    entries = site.pages
     slugs = [entry["slug"] for entry in entries]
+    batch = new_batch_id("imp")
     if dry_run:
         async with db.session(read_only=True) as session:
-            existing_by_key = await _load_existing_by_key(session, slugs)
-        return _plan_report(
-            entries,
-            existing_by_key,
-            mode=mode,
-            status_policy=status_policy,
-            dry_run=True,
-            batch_id=None,
-            snapshots_created=0,
-        )
+            entries, takeovers = await _homepage_claims(
+                session, entries, mode=mode, status_policy=status_policy
+            )
+            report = _plan_report(
+                entries,
+                await _load_existing_by_key(session, slugs),
+                mode=mode,
+                status_policy=status_policy,
+                dry_run=True,
+                batch_id=None,
+                snapshots_created=0,
+            )
+            report = await sync_sections(
+                session,
+                site.synced_blocks,
+                report,
+                mode=mode,
+                status_policy=status_policy,
+                batch=batch,
+                actor_id=actor_id,
+            )
+            return _with_takeovers(report, entries, takeovers)
 
     now = dates.now()
-    snap_note = note.strip() or "Auto-snapshot before import"
     try:
         async with db.session() as session:
+            entries, takeovers = await _homepage_claims(
+                session, entries, mode=mode, status_policy=status_policy
+            )
             existing_by_key = await _load_existing_by_key(session, slugs)
             planned = _plan_report(
                 entries,
@@ -353,28 +273,22 @@ async def import_bundle(
                 batch_id=None,
                 snapshots_created=0,
             )
-            batch_id = new_batch_id("imp") if planned.updated else None
+            batch_id = batch if planned.updated else None
             snapshots_created = 0
             snapshotted_page_ids: list[int] = []
 
             for entry, diff in zip(entries, planned.diffs, strict=True):
+                if diff.action not in ("create", "update"):
+                    continue
                 key = (entry["locale"], entry["slug"])
+                existing = existing_by_key.get(key)
                 target_status = _effective_status(entry["status"], status_policy)
-                target_published_at = _effective_published_at(
-                    target_status,
-                    entry["published_at"],
-                    existing_by_key.get(key),
-                    now=now,
-                )
-                is_pub = target_status == "published"
-
-                if diff.action == "update":
-                    page = existing_by_key[key]
+                if existing is not None:
                     await record_snapshot(
                         session,
-                        page,
+                        existing,
                         reason="before_import",
-                        note=snap_note,
+                        note=note,
                         batch_id=batch_id,
                         author_id=actor_id,
                         max_snapshots=settings.max_snapshots_per_page,
@@ -382,112 +296,121 @@ async def import_bundle(
                         prune=False,
                     )
                     snapshots_created += 1
-                    snapshotted_page_ids.append(page.id)
-                    page.title = entry["title"]
-                    page.description = entry["description"]
-                    page.og_image = entry["og_image"]
-                    page.noindex = entry["noindex"]
-                    page.status = target_status
-                    page.blocks = entry["blocks"]
-                    page.published_at = target_published_at
-                    page.published_title = entry["title"] if is_pub else None
-                    page.published_description = entry["description"] if is_pub else None
-                    page.published_og_image = entry["og_image"] if is_pub else None
-                    page.published_blocks = copy.deepcopy(entry["blocks"]) if is_pub else None
-                    page.version = (page.version or 1) + 1
-                elif diff.action == "create":
-                    session.add(
-                        Page(
-                            title=entry["title"],
-                            slug=entry["slug"],
-                            locale=entry["locale"],
-                            description=entry["description"],
-                            og_image=entry["og_image"],
-                            noindex=entry["noindex"],
-                            status=target_status,
-                            blocks=entry["blocks"],
-                            published_title=entry["title"] if is_pub else None,
-                            published_description=entry["description"] if is_pub else None,
-                            published_og_image=entry["og_image"] if is_pub else None,
-                            published_blocks=copy.deepcopy(entry["blocks"]) if is_pub else None,
-                            published_at=target_published_at,
-                            author_id=actor_id,
-                        )
-                    )
+                    snapshotted_page_ids.append(existing.id)
+                page = existing or Page(
+                    title=entry["title"],
+                    slug=entry["slug"],
+                    locale=entry["locale"],
+                    author_id=actor_id,
+                )
+                published_at = _effective_published_at(
+                    target_status, entry["published_at"], existing, now=now
+                )
+                _apply(page, entry, target_status, published_at)
+                if existing is None:
+                    session.add(page)
                     await clear_redirect_for_slug(
                         session, locale=entry["locale"], slug=entry["slug"]
                     )
+                else:
+                    page.version = (page.version or 1) + 1
+                if key in takeovers:
+                    await session.flush()
+                    await session.execute(
+                        sa.update(Page)
+                        .where(Page.locale == page.locale, Page.id != page.id)
+                        .values(is_homepage=False)
+                    )
 
+            planned = await sync_sections(
+                session,
+                site.synced_blocks,
+                planned,
+                mode=mode,
+                status_policy=status_policy,
+                batch=batch,
+                actor_id=actor_id,
+            )
             await session.flush()
             if snapshotted_page_ids and settings.max_snapshots_per_page > 0:
                 await prune_snapshots_for_pages(
                     session, snapshotted_page_ids, keep=settings.max_snapshots_per_page
                 )
+            on_written()
     except UniqueViolationError as exc:
         raise BundleError("Import conflicted with a concurrent page change; please retry.") from exc
 
-    if planned.created or planned.updated:
-        await bump_cache_generation()
-        await emit(
-            PagesImported(
-                created=planned.created,
-                updated=planned.updated,
-                skipped=planned.skipped,
-                batch_id=batch_id,
-                actor_id=actor_id,
-            )
-        )
-
-    return ImportReport(
-        dry_run=False,
-        mode=mode,
-        status_policy=status_policy,
-        batch_id=batch_id,
-        created=planned.created,
-        updated=planned.updated,
-        unchanged=planned.unchanged,
-        skipped=planned.skipped,
-        snapshots_created=snapshots_created,
-        diffs=planned.diffs,
-    )
+    planned = replace(planned, batch_id=batch_id, snapshots_created=snapshots_created)
+    return _with_takeovers(planned, entries, takeovers)
 
 
-def _wrap_bundle(pages: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "format": BUNDLE_FORMAT,
-        "version": BUNDLE_VERSION,
-        "exported_at": dates.now().isoformat(),
-        "pages": pages,
+def _apply(
+    page: Page,
+    entry: Mapping[str, Any],
+    status: str,
+    published_at: datetime | None,
+) -> None:
+    """Set on ``page`` what the bundle entry says."""
+    live = status == "published"
+    page.title = entry["title"]
+    page.description = entry["description"]
+    page.og_image = entry["og_image"]
+    page.noindex = entry["noindex"]
+    # A canonical URL belongs to its site and no snapshot holds it: fill in, never replace.
+    if entry["canonical_url"] and not page.canonical_url:
+        page.canonical_url = entry["canonical_url"]
+    if entry["is_homepage"]:
+        page.is_homepage = True
+    page.status = status
+    page.blocks = entry["blocks"]
+    page.published_at = published_at
+    page.published_title = entry["title"] if live else None
+    page.published_description = entry["description"] if live else None
+    page.published_og_image = entry["og_image"] if live else None
+    page.published_blocks = copy.deepcopy(entry["blocks"]) if live else None
+
+
+async def _homepage_claims(
+    session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
+    entries: Sequence[dict[str, Any]],
+    *,
+    mode: str,
+    status_policy: str,
+) -> tuple[list[dict[str, Any]], set[tuple[str, str]]]:
+    """Settle which entries become a homepage, and which of those take it from another page.
+
+    An import only gives the mark. It takes it from a page only for one that goes live, and
+    not with ``create_only``, which changes no existing page.
+    """
+    stmt = sa.select(Page.locale, Page.slug).where(Page.is_homepage.is_(True))
+    holders: dict[str, set[str]] = {}
+    for locale, slug in (await session.execute(stmt)).all():
+        holders.setdefault(locale, set()).add(slug)
+    settled: list[dict[str, Any]] = []
+    takeovers: set[tuple[str, str]] = set()
+    for entry in entries:
+        claims = bool(entry["is_homepage"])
+        if claims and holders.get(entry["locale"], set()) - {entry["slug"]}:
+            live = _effective_status(entry["status"], status_policy) == "published"
+            claims = live and mode != "create_only"
+            if claims:
+                takeovers.add((entry["locale"], entry["slug"]))
+        settled.append({**entry, "is_homepage": claims})
+    return settled, takeovers
+
+
+def _with_takeovers(
+    report: ImportReport,
+    entries: Sequence[Mapping[str, Any]],
+    takeovers: set[tuple[str, str]],
+) -> ImportReport:
+    """Add to ``report`` the homepages that this import moves."""
+    moved = {
+        entry["slug"]
+        for entry, diff in zip(entries, report.diffs, strict=True)
+        if diff.action in ("create", "update") and (entry["locale"], entry["slug"]) in takeovers
     }
-
-
-def _decode_bundle(raw: str | bytes | Mapping[str, Any]) -> Mapping[str, Any]:
-    if isinstance(raw, Mapping):
-        return raw
-    encoded = raw.encode("utf-8") if isinstance(raw, str) else raw
-    if len(encoded) > MAX_IMPORT_BYTES:
-        raise BundleError(f"Import payload exceeds the {MAX_IMPORT_BYTES // (1024 * 1024)} MB cap.")
-    try:
-        decoded = json.loads(encoded.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise BundleError(f"Import file is not valid UTF-8 JSON: {exc}") from exc
-    if not isinstance(decoded, Mapping):
-        raise BundleError("Import bundle must be a JSON object.")
-    return decoded
-
-
-def _parse_optional_datetime(raw: Any) -> tuple[datetime | None, str | None]:  # noqa: ANN401
-    if raw is None or raw == "":
-        return None, None
-    if not isinstance(raw, str):
-        return None, "published_at must be an ISO-8601 timestamp string or null."
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None, f"published_at {raw!r} is not a valid ISO-8601 timestamp."
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed, None
+    return replace(report, homepages=tuple(sorted(moved)))
 
 
 async def _load_existing_by_key(
@@ -524,6 +447,8 @@ def _page_changed(page: Page, entry: Mapping[str, Any], target_status: str) -> b
         or page.description != entry["description"]
         or page.og_image != entry["og_image"]
         or page.noindex != entry["noindex"]
+        or bool(entry["canonical_url"] and not page.canonical_url)
+        or bool(entry["is_homepage"] and not page.is_homepage)
         or page.status != target_status
         or (page.blocks or []) != entry["blocks"]
     )

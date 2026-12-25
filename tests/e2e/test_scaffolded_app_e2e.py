@@ -1,4 +1,4 @@
-"""New apps in a real browser: the look of `--ssr`, and the login of `--auth`."""
+"""New apps in a real browser: the look of `--jinja`, and the login of `--auth`."""
 
 from __future__ import annotations
 

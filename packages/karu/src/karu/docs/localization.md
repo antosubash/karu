@@ -10,7 +10,7 @@ Install the extra, which adds [Babel](https://babel.pocoo.org) to read and write
 uv add "karu[i18n]"
 ```
 
-Point `Options` at a folder, and add `SetLocale()` after the session and authentication middleware, and before the others so that their errors are translated too. `karu new` and `karu new --ssr` do both for you.
+Point `Options` at a folder, and add `SetLocale()` after the session and authentication middleware, and before the others so that their errors are translated too. `karu new` and `karu new --jinja` do both for you.
 
 ```python
 from karu import Options

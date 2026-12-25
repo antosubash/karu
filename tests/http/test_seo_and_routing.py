@@ -196,7 +196,7 @@ async def test_sqlite_drop_all_tables_with_invalid_fk_target(tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# BLOG-005: `karu new --ssr` pure-Python Jinja2 SSR scaffold
+# BLOG-005: `karu new --jinja` pure-Python Jinja2 Jinja scaffold
 # ---------------------------------------------------------------------------
 
 
@@ -255,20 +255,20 @@ def test_scaffold_ssr_mode_and_cli_flag(tmp_path: Path) -> None:
     assert run_res.returncode == 0, run_res.stderr or run_res.stdout
 
     runner = CliRunner()
-    res = runner.invoke(karu_cli_main, ["new", "ssr_cli", f"--dir={tmp_path}", "--ssr"])
+    res = runner.invoke(karu_cli_main, ["new", "ssr_cli", f"--dir={tmp_path}", "--jinja"])
     assert res.exit_code == 0, res.output
     assert "pnpm" not in res.output
     assert (tmp_path / "ssr_cli" / "resources" / "views" / "pages" / "home.html").is_file()
     assert not (tmp_path / "ssr_cli" / "package.json").exists()
 
-    with pytest.raises(ValueError, match="Cannot combine --api and --ssr"):
+    with pytest.raises(ValueError, match="Cannot combine --api and --jinja"):
         scaffold_app("both_bad", dest_dir=tmp_path, api=True, ssr=True)
 
     conflict = runner.invoke(
-        karu_cli_main, ["new", "both_cli", f"--dir={tmp_path}", "--api", "--ssr"]
+        karu_cli_main, ["new", "both_cli", f"--dir={tmp_path}", "--api", "--jinja"]
     )
     assert conflict.exit_code != 0
-    assert "Cannot combine --api and --ssr" in conflict.output
+    assert "Cannot combine --api and --jinja" in conflict.output
 
 
 # ---------------------------------------------------------------------------

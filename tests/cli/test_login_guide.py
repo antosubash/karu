@@ -28,7 +28,7 @@ def _files(app: Path) -> dict[str, str]:
 
 @pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
 def test_the_guide_names_files_and_code_that_the_app_has(tmp_path: Path, ssr: bool) -> None:
-    app = scaffold_app("demo", dest_dir=tmp_path, auth=True, ssr=ssr)
+    app = scaffold_app("demo", dest_dir=tmp_path, auth=True, jinja=ssr)
     table = GUIDE.split("## What is where", 1)[1].split("\n\n`tests/feature/`", 1)[0]
     named = re.findall(r"`(app/[\w/]+\.py)`", table)
     assert len(named) == 10
@@ -39,9 +39,9 @@ def test_the_guide_names_files_and_code_that_the_app_has(tmp_path: Path, ssr: bo
 
 
 @pytest.mark.skipif(not (shutil.which("diff") and shutil.which("patch")), reason="needs patch")
-@pytest.mark.parametrize("kind", ["", " --ssr"], ids=["react", "ssr"])
+@pytest.mark.parametrize("kind", ["", " --jinja"], ids=["react", "ssr"])
 def test_the_commands_add_the_login_to_an_existing_app(tmp_path: Path, kind: str) -> None:
-    app = scaffold_app("my-app", dest_dir=tmp_path, ssr=bool(kind))
+    app = scaffold_app("my-app", dest_dir=tmp_path, jinja=bool(kind))
     (app / "app/handlers/notes.py").write_text('"""Mine."""\n', encoding="utf-8")
     commands = GUIDE.split("## Add it to an existing app", 1)[1].split("```bash\n", 1)[1]
     script = commands.split("```", 1)[0]

@@ -20,7 +20,7 @@ Every command supports:
 
 | Command | Arguments / Flags | Description |
 | --- | --- | --- |
-| `new` | `<name> [--dir=<path>] [--force] [--api \| --ssr] [--auth] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
+| `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
 | `docs:search` | `<query...> [--limit=10]` | Search bundled version-matched Markdown documentation |
 | `key:generate` | `[--show] [--env-file=<path>] [--force]` | Generate a 256-bit base64 `APP_KEY` |
 | `agents:update` | `[--force]` | Update an app's `AGENTS.md` and agent skills after an [upgrade](getting-started.md#upgrading) |

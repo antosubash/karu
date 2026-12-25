@@ -1368,3 +1368,33 @@ msgstr "Hubo demasiados intentos. Espera unos minutos e inténtalo de nuevo."
 
 msgid "New message from the page {page}"
 msgstr "Mensaje nuevo desde la página {page}"
+
+msgid "A copy is kept of each synced section this replaces:"
+msgstr "Se guarda una copia de cada sección sincronizada que esto reemplaza:"
+
+msgid "Images already here:"
+msgstr "Imágenes que ya están aquí:"
+
+msgid "Images to add:"
+msgstr "Imágenes que se añadirán:"
+
+msgid "Synced sections left as they are:"
+msgstr "Secciones sincronizadas que no cambian:"
+
+msgid "Synced sections left as they were: %(slugs)s."
+msgstr "Secciones sincronizadas sin cambios: %(slugs)s."
+
+msgid "Synced sections to create or update:"
+msgstr "Secciones sincronizadas que se crearán o actualizarán:"
+
+msgid "Synced sections: %(written)d written. Images: %(added)d added."
+msgstr "Secciones sincronizadas: %(written)d escritas. Imágenes: %(added)d añadidas."
+
+msgid "Uploaded bundle exceeds the %(limit)d MB limit."
+msgstr "El paquete subido supera el límite de %(limit)d MB."
+
+msgid "These pages take over as the homepage:"
+msgstr "Estas páginas pasan a ser la página de inicio:"
+
+msgid "New homepage: %(slugs)s."
+msgstr "Nueva página de inicio: %(slugs)s."

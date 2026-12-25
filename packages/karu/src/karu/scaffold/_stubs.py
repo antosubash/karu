@@ -49,7 +49,7 @@ MODEL = '''"""{name} model."""
 from __future__ import annotations
 
 {python_imports}from karu import orm
-{sqlalchemy_imports}
+{dates_import}{sqlalchemy_imports}
 from app.models.base import Base
 {model_imports}
 
@@ -65,7 +65,7 @@ FACTORY = '''"""Factory producing {name} rows for tests and seeders."""
 
 from __future__ import annotations
 
-{python_imports}from typing import TYPE_CHECKING, Any
+{python_imports}from typing import {typing}
 
 {karu_imports}from karu.factory import Factory
 
@@ -81,7 +81,7 @@ class {name}Factory(Factory[{name}]):
     model = {name}
 
     def definition(self, fake: Faker) -> dict[str, Any]:
-{definition}'''
+{definition}{states}'''
 
 MIGRATION_CREATE = '''"""Migration: {snake}."""
 

@@ -18,7 +18,7 @@ SKILL = ".agents/skills/building-modules/SKILL.md"
 
 def _app(tmp_path: Path, kind: str) -> Path:
     return scaffold_app(
-        "My-Shop", dest_dir=tmp_path, api=kind == "api", ssr=kind == "ssr", karu_source=None
+        "My-Shop", dest_dir=tmp_path, api=kind == "api", jinja=kind == "ssr", karu_source=None
     )
 
 

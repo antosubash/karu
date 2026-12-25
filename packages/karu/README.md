@@ -35,13 +35,13 @@ Optional extras:
 
 ## Quickstart
 
-Scaffold a new Karu app (full-stack Inertia v3 + React + Vite + Tailwind, or add `--api` / `--ssr` for pure Python, and `--auth` for sign-up and login pages):
+Scaffold a new Karu app (full-stack Inertia v3 + React + Vite + Tailwind, or add `--api` / `--jinja` for pure Python, and `--auth` for sign-up and login pages):
 
 ```bash
 uvx karu new my-app
 cd my-app
 uv sync
-pnpm install && pnpm run build   # skip for --api / --ssr
+pnpm install && pnpm run build   # skip for --api / --jinja
 uv run python main.py migrate
 uv run python main.py serve
 uv run pytest

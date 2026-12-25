@@ -17,7 +17,7 @@ from karu.scaffold._common import walk_files
 
 __all__ = ["AUTH_FILES_FROM_REACT", "add_auth", "readme_accounts"]
 
-# What a React app has anyway, and an --ssr app only needs for its users.
+# What a React app has anyway, and a --jinja app only needs for its users.
 AUTH_FILES_FROM_REACT = ("app/models", "app/database/migrations")
 
 

@@ -116,6 +116,7 @@ jobs:
               "packages/karu/pyproject.toml",
               "packages/karu-admin/pyproject.toml",
               "packages/karu-pages/pyproject.toml",
+              "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
           )
           bumped = False
@@ -134,6 +135,7 @@ jobs:
               for pkg_manifest in (
                   "packages/karu-admin/pyproject.toml",
                   "packages/karu-pages/pyproject.toml",
+                  "packages/karu-teams/pyproject.toml",
               ):
                   p = Path(pkg_manifest)
                   updated, count = re.subn(
@@ -224,11 +226,16 @@ jobs:
               "packages/karu/pyproject.toml",
               "packages/karu-admin/pyproject.toml",
               "packages/karu-pages/pyproject.toml",
+              "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
           ):
               ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
               assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
-          for rel in ("packages/karu-admin/pyproject.toml", "packages/karu-pages/pyproject.toml"):
+          for rel in (
+              "packages/karu-admin/pyproject.toml",
+              "packages/karu-pages/pyproject.toml",
+              "packages/karu-teams/pyproject.toml",
+          ):
               requires = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["dependencies"]
               assert requires == [f"karu[db,i18n]=={expected}"], f"{rel} dependencies={requires!r}"
           print(f"Verified all manifests and karu.__version__ == {expected}")
@@ -236,7 +243,7 @@ jobs:
 
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-pages tests starter
+      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-pages packages/karu-teams tests starter
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -267,6 +274,8 @@ jobs:
         run: uv run pytest packages/karu-admin/tests -n 4
       - name: Run the tests of the page builder
         run: uv run pytest packages/karu-pages/tests -n 4
+      - name: Run the tests of the roles package
+        run: uv run pytest packages/karu-teams/tests -n 4
 
       - name: Build sdist and wheel
         run: uv build --package karu --out-dir dist
@@ -322,6 +331,23 @@ jobs:
               return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
 
           built, source = files(Path(karu_pages.__file__).parent), files(Path("packages/karu-pages/src/karu_pages"))
+          assert built == source, built ^ source
+          '
+
+      # Built and checked only: no job publishes it yet.
+      - name: Build the roles package and check that its wheel is complete
+        run: |
+          uv build --package karu-teams --out-dir dist-teams
+          uv run --with twine twine check --strict dist-teams/*
+          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-teams/*.whl
+          /tmp/karu-release-smoke/bin/python -c '
+          import karu_teams
+          from pathlib import Path
+
+          def files(root):
+              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
+
+          built, source = files(Path(karu_teams.__file__).parent), files(Path("packages/karu-teams/src/karu_teams"))
           assert built == source, built ^ source
           '
 

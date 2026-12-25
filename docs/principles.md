@@ -91,7 +91,7 @@ Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `no
 
 `starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` and `.agents/skills/`, and `tests/test_standards.py` checks this layout in every app; `starter/` relies on the one at the root of this repository.
 
-The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. First-party packages (`karu-admin`, `karu-pages`) follow `building-packages` and are checked with `contract_package`.
+The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. First-party packages (`karu-admin`, `karu-pages`, `karu-teams`) follow `building-packages` and are checked with `contract_package`.
 
 ## Deliberate differences
 

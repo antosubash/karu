@@ -12,7 +12,7 @@ uv run python main.py docs:search "inertia"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `frontend-and-inertia.md` inside `docs_dir()` (`karu.docs`). For Jinja2 templates, SEO head tags, and `karu.i18n` translations see the `views-and-localization` skill; for Reverb channels and broadcasting see `realtime-and-broadcasting`.
+Read `frontend-and-inertia.md` and `theming.md` inside `docs_dir()` (`karu.docs`). For Jinja2 templates, SEO head tags, and `karu.i18n` translations see the `views-and-localization` skill; for Reverb channels and broadcasting see `realtime-and-broadcasting`.
 
 ## Sync Jinja2 Views (`karu.view`)
 
@@ -56,6 +56,14 @@ Configure identity and semantic tokens once in `app/bootstrap.py` via `Options(b
 - `resources/css/app.css` bridges `--karu-*` into Tailwind v4 via `@theme inline` (`bg-bg`, `bg-surface`, `bg-surface-subtle`, `border-border`, `text-ink`, `text-ink-muted`, `bg-accent`, `text-on-accent`, `text-danger`, `bg-danger-surface`, `border-field-border` for field borders). Prefer these semantic utilities over hardcoded palette colors so one `Brand` change themes the app, `karu-admin`, and error pages together. Elements without a `class` (`<main>`, `<h1>`, `<label>`, fields, `<button>`, and messages with `role="alert"` or `role="status"`) are styled already, so leave the class out unless you want another look. Show an error under its field with `role="alert"` and an `id`, and give the field `aria-invalid` and `aria-describedby`.
 - Keep pages mobile-first: `viewport-fit=cover`, `min-h-dvh`, `text-base sm:text-sm` inputs (prevents iOS auto-zoom), `min-h-11` touch targets, and logical RTL classes (`ms-`, `me-`, `ps-`, `pe-`).
 - For explicit light/dark user switching without FOUC or inline scripts, register `ThemePreference()` and set `theme_cookie("light" | "dark" | "system")`.
+
+### Rules for Every Page You Design
+
+- Take colors from the tokens, by their job: `accent` for links and the one main button, `danger` for errors and deleting, `ink-muted` for less important text. Never write color values in a template or component.
+- Give `accent` a `ColorPair` and set `on_accent` with it. Test that `karu.brand.contrast_problems(tokens)` is empty. Text needs 4.5:1, field borders and focus outlines 3:1. Colors Karu calculates, such as an unset `field_border`, aren't checked.
+- Give every field a visible `<label>`, 16px text on phones, and the `field-border` color. Show its error next to it with `aria-invalid` and `aria-describedby`, and keep what was typed.
+- Never show a state by color alone, and never remove the focus outline without a new one of at least 2px.
+- Main controls are at least 44px high, phones get a margin at the edges, and spacing uses logical sides (`margin-inline-start`, `ms-4`) for right-to-left languages.
 
 ## Inertia v3 (`karu.inertia`)
 

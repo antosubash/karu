@@ -23,8 +23,8 @@ Key guides in `karu.docs`: `documentation.md`, `getting-started.md`, `structure-
 | Routes, handlers, middleware, OpenAPI, signed URLs | `writing-karu-apps` | `http-and-routing.md` |
 | Database queries, migrations, ORM models, factories | `database-and-models` | `database-and-migrations.md`, `models-and-factories.md` |
 | Validation, uploads, sessions, CSRF, cache, rate limits, auth | `validation-and-auth` | `validation-and-security.md`, `authentication.md` |
-| Jinja2 views, static files, SEO head/JSON-LD, i18n | `views-and-localization` | `frontend-and-inertia.md`, `localization.md` |
-| Inertia v3, React, Vite, SSR, live props *(React apps)* | `inertia-frontend` | `frontend-and-inertia.md` |
+| Jinja2 views, static files, SEO head/JSON-LD, i18n | `views-and-localization` | `frontend-and-inertia.md`, `theming.md`, `localization.md` |
+| Inertia v3, React, Vite, SSR, live props *(React apps)* | `inertia-frontend` | `frontend-and-inertia.md`, `theming.md` |
 | WebSockets, Reverb channels, presence, broadcasting | `realtime-and-broadcasting` | `realtime.md` |
 | Events, tasks/ticks, queues, workflows, scheduler, storage, HTTP, mail, notifications, flags, search | `queues-and-integrations` | `async-and-operations.md`, `workflows.md`, `integrations-and-io.md` |
 | Pydantic AI agents, streaming chat, saved conversations | `ai-agents` | `ai.md` |

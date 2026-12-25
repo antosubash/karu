@@ -12,7 +12,7 @@ uv run python main.py docs:search "SetLocale"
 uv run python -c "from karu.docs import read_doc; print(read_doc('localization.md'))"
 ```
 
-Read `frontend-and-inertia.md` and `localization.md` in `karu.docs`.
+Read `frontend-and-inertia.md`, `theming.md` and `localization.md` in `karu.docs`.
 
 ## Sync Jinja2 Views (`karu.view`)
 
@@ -24,6 +24,18 @@ Karu renders Jinja2 synchronously (`enable_async=False`) via `app.views` (`ViewE
 - Customize Jinja filters/globals via `Options(configure_views=fn)`.
 - Serve plain static files safely from `public/` via `karu.web.public_asset_handler(PUBLIC_ROOT)` (defaults to `allow_prefixes=("css/", "js/", "images/", "fonts/")`, blocks dotfiles, adds `nosniff` and sandbox CSP).
 - Publish package templates and vendor assets with `uv run python main.py vendor:publish [--namespace=<ns>] [--force]`.
+
+## Brand and Theme (`karu.brand`)
+
+Set the brand once with `Options(brand=Brand(name=..., tokens=ThemeTokens(...)))`, link `{{ theme_stylesheet() }}` in the layout, and use the `--karu-*` variables in your CSS (`var(--karu-accent)`).
+
+### Rules for Every Page You Design
+
+- Take colors from the tokens, by their job: `accent` for links and the one main button, `danger` for errors and deleting, `ink-muted` for less important text. Never write color values in a template or component.
+- Give `accent` a `ColorPair` and set `on_accent` with it. Test that `karu.brand.contrast_problems(tokens)` is empty. Text needs 4.5:1, field borders and focus outlines 3:1. Colors Karu calculates, such as an unset `field_border`, aren't checked.
+- Give every field a visible `<label>`, 16px text on phones, and the `field-border` color. Show its error next to it with `aria-invalid` and `aria-describedby`, and keep what was typed.
+- Never show a state by color alone, and never remove the focus outline without a new one of at least 2px.
+- Main controls are at least 44px high, phones get a margin at the edges, and spacing uses logical sides (`margin-inline-start`, `ms-4`) for right-to-left languages.
 
 ## SEO Head Tags & JSON-LD (`karu.head`)
 

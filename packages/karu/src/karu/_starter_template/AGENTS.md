@@ -47,7 +47,7 @@ Start with `building-modules` for conventions and `writing-karu-apps` for app wi
 | Standard file shapes & full module example | `building-modules` (`examples.md`) | `getting-started.md` |
 | Queries, migrations, ORM models, factories, seeders | `database-and-models` | `database-and-migrations.md`, `models-and-factories.md` |
 | Validation, uploads, sessions, CSRF, cache, rate limits, auth | `validation-and-auth` | `validation-and-security.md`, `authentication.md` |
-| Jinja2 views, static files, SEO head/JSON-LD, i18n | `views-and-localization` | `frontend-and-inertia.md`, `localization.md` |
+| Jinja2 views, static files, SEO head/JSON-LD, i18n | `views-and-localization` | `frontend-and-inertia.md`, `theming.md`, `localization.md` |
 {{agents_react_skill}}
 | WebSockets, Reverb channels, presence, broadcasting | `realtime-and-broadcasting` | `realtime.md` |
 | Events, queues, workflows, scheduler, storage, HTTP, mail, notifications, flags, search | `queues-and-integrations` | `async-and-operations.md`, `workflows.md`, `integrations-and-io.md` |

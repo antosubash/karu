@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import fields
 from typing import Any
 
 import pytest
@@ -17,8 +18,11 @@ from karu.brand import (
     render_theme_css,
 )
 from karu.config import Env
+from karu.docs import read_doc
 
 type Oklab = tuple[float, float, float]
+
+_NOT_COLORS = {"radius", "font_sans", "font_mono", "color_scheme"}
 
 
 class _Logger:
@@ -155,3 +159,23 @@ def test_a_weak_brand_color_is_quiet_in_tests_and_without_debug(env: dict[str, s
     app, logger = _app(env, ThemeTokens(accent="#facc15"))
     warn_weak_colors(app)
     assert logger.events == []
+
+
+@pytest.mark.docs
+def test_the_example_brands_in_the_guide_are_easy_to_read() -> None:
+    blocks = re.findall(r"```python\n(.*?)```", read_doc("theming.md"), re.DOTALL)
+    checked = 0
+    for block in blocks:
+        names: dict[str, Any] = {}
+        exec(block, names)  # noqa: S102
+        tokens = names["tokens"] if "tokens" in names else names["options"].brand.tokens
+        assert contrast_problems(tokens) == []
+        checked += 1
+    assert checked == 5
+
+
+@pytest.mark.docs
+def test_the_guide_names_every_color_token() -> None:
+    guide = read_doc("theming.md")
+    colors = [f.name for f in fields(ThemeTokens) if f.name not in _NOT_COLORS]
+    assert [name for name in colors if f"`{name}`" not in guide] == []

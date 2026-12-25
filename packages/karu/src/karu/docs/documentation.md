@@ -17,6 +17,7 @@
 | Validate requests, handle uploads, configure sessions/CSRF/cache/rate limits, or write auth policies | [Validation and Security](validation-and-security.md) |
 | Start with sign-up, login, email verification, and password reset (`karu new --auth`), or add them | [Build Login](authentication.md) |
 | Build Inertia v3 + React + Vite pages, live props, React SSR, or Jinja2 templates | [Frontend and Inertia](frontend-and-inertia.md) |
+| Set the brand, colors and dark mode, and keep pages easy to read and use | [Brand and Theme](theming.md) |
 | Translate an app with gettext `.po` files, `SetLocale`, and React `useI18n` | [Localization](localization.md) |
 | Run events, tasks/ticks, background queues, scheduled jobs, or console commands | [Async and Operations](async-and-operations.md) |
 | Build multi-step durable replayable workflows with retries, signals, and resume links | [Durable Workflows](workflows.md) |
@@ -46,18 +47,19 @@
 
 ### Frontend & Localization
 9. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3 (+ live props & React SSR), and `karu new`.
-10. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
+10. [Brand and Theme](theming.md) — `brand` (`Brand`, `ThemeTokens`, `ColorPair`, `contrast_problems`), do's and don'ts, and example brands.
+11. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
 
 ### Background Work, Integrations & AI
-11. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `schedule`, and `console`.
-12. [Durable Workflows](workflows.md) — `workflow` (`Workflow`, `WorkflowContext`, steps, retries, `parallel`, typed `Inbox`, `claim_token`, `resume_url`, child workflows, `workflow:*` CLI).
-13. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient` (`public_only()`, signed webhooks), `process`, `mail`, `notification`, `feature` (scoped feature flags, rollouts, overrides), and `search` (`Memory`/`Database`/`PgVector`).
-14. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
+12. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `schedule`, and `console`.
+13. [Durable Workflows](workflows.md) — `workflow` (`Workflow`, `WorkflowContext`, steps, retries, `parallel`, typed `Inbox`, `claim_token`, `resume_url`, child workflows, `workflow:*` CLI).
+14. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient` (`public_only()`, signed webhooks), `process`, `mail`, `notification`, `feature` (scoped feature flags, rollouts, overrides), and `search` (`Memory`/`Database`/`PgVector`).
+15. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
 
 ### Operations, Reference & Testing
-15. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
-16. [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) — every standalone/app CLI command, all 14 `make:*` generators, full `.env` variable tables, and `karu-admin` setup.
-17. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
+16. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
+17. [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) — every standalone/app CLI command, all 14 `make:*` generators, full `.env` variable tables, and `karu-admin` setup.
+18. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 

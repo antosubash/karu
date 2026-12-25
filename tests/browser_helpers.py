@@ -74,3 +74,11 @@ def import_playwright_async() -> Any:
         if is_ci():
             pytest.fail(f"playwright.async_api is required in CI: {exc}")
         pytest.skip(f"playwright not installed: {exc}")
+
+
+# Give the page another accent color, as a Brand would, and return the background of the button.
+BUTTON_WITH_ANOTHER_ACCENT = """button => {
+  button.style.transition = "none";
+  document.documentElement.style.setProperty("--karu-accent", "rgb(153, 0, 0)");
+  return getComputedStyle(button).backgroundColor;
+}"""

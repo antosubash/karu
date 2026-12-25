@@ -53,6 +53,7 @@ EXPECTED_DOCS = (
     "realtime.md",
     "structure-and-config.md",
     "testing.md",
+    "theming.md",
     "validation-and-security.md",
     "workflows.md",
 )

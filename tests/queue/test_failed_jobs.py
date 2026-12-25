@@ -6,12 +6,14 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
 
 from karu._internal.clock import FrozenClock
 from karu._internal.json import SecretStr
+from karu.cache import CacheManager, MemoryStore
 from karu.config.models import DatabaseConfig
 from karu.db import open_db
 from karu.queue import (
@@ -19,6 +21,7 @@ from karu.queue import (
     FailedJob,
     JobEnvelope,
     MemoryDriver,
+    QueueError,
     QueueManager,
     RedisDriver,
     create_queue_tables,
@@ -76,6 +79,44 @@ async def test_failed_jobs_are_read_newest_first(kind: str) -> None:
         assert await queue.forget_failed(newest.uuid)
         assert not await queue.forget_failed(newest.uuid)
         assert await queue.find_failed(newest.uuid) is None
+
+
+async def _fail(driver: Any, name: str = "job") -> str:
+    await driver.push(JobEnvelope(id="", job_name=name, payload={}))
+    return await driver.fail(*await driver.pop(("default",)), ValueError("no"), connection="main")
+
+
+async def test_two_clicks_queue_a_failed_job_once() -> None:
+    driver = MemoryDriver()
+    cache = CacheManager({"default": MemoryStore()})
+    queue = QueueManager({"main": driver}, default="main", cache=cache)
+    failed = await _fail(driver)
+    record = await driver.find_failed(failed)
+    driver.find_failed = AsyncMock(return_value=record)  # both read it before either is done
+    await queue.retry_failed(failed)
+    with pytest.raises(QueueError, match="being retried already"):
+        await queue.retry_failed(failed)
+    assert await driver.size() == 1
+
+
+async def test_a_retry_that_failed_can_be_tried_again() -> None:
+    driver = MemoryDriver()
+    cache = CacheManager({"default": MemoryStore()})
+    queue = QueueManager({"main": driver}, default="main", cache=cache)
+    failed = await _fail(driver)
+    with patch.object(driver, "push", side_effect=OSError), pytest.raises(OSError):
+        await queue.retry_failed(failed)
+    await queue.retry_failed(failed)
+    assert await driver.size() == 1
+
+
+async def test_an_unreadable_job_cannot_be_retried() -> None:
+    driver = MemoryDriver()
+    queue = QueueManager({"main": driver}, default="main")
+    failed = await _fail(driver)
+    driver._failed[failed]["payload"] = "{"
+    with pytest.raises(QueueError, match="can't be read"):
+        await queue.retry_failed(failed)
 
 
 async def test_the_older_failed_jobs_stay_in_the_database() -> None:

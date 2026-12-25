@@ -41,6 +41,9 @@ __all__ = [
 ]
 
 
+_RETRY_CLAIM = 60.0
+
+
 def is_shared_driver(driver: Any) -> bool:
     """Return True if driver coordinates work across multiple processes/workers."""
     return bool(getattr(driver, "is_shared", False))
@@ -226,7 +229,10 @@ async def retry_failed_impl(
     record = await drv.find_failed(fail_uuid)
     if record is None:
         raise QueueError(f"Failed job {fail_uuid!r} not found.")
-    env = JobEnvelope.from_json(str(record["payload"]))
+    try:
+        env = JobEnvelope.from_json(str(record["payload"]))
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise QueueError(f"Failed job {fail_uuid!r} can't be read, so it can't run again.") from exc
     # Retrying by hand always runs the job: a cancelled batch would drop it, and so would a newer
     # dispatch of a debounced job. The batch has counted the job already.
     env = replace(
@@ -236,8 +242,18 @@ async def retry_failed_impl(
     if target not in manager.driver_names():
         raise QueueError(f"The job's queue connection {target!r} no longer exists.")
     target_drv = manager.use(target)
-    requeued = await push_unique(manager, env, target_drv.push, driver=target_drv)
-    if requeued is None:
-        raise QueueError(f"Unique job {env.job_name!r} is already queued.")
+    # The record goes last, so that a crash loses no job. The claim keeps a second click, which has
+    # read the record too, from queueing the job twice.
+    claim = job_cache_key("retry", fail_uuid)
+    if manager.cache is not None and not await manager.cache.add(claim, 1, ttl=_RETRY_CLAIM):
+        raise QueueError(f"Failed job {fail_uuid!r} is being retried already.")
+    try:
+        requeued = await push_unique(manager, env, target_drv.push, driver=target_drv)
+        if requeued is None:
+            raise QueueError(f"Unique job {env.job_name!r} is already queued.")
+    except BaseException:
+        if manager.cache is not None:
+            await manager.cache.forget(claim)
+        raise
     await drv.forget_failed(fail_uuid)
     return requeued

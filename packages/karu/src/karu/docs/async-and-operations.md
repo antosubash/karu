@@ -207,7 +207,7 @@ Queue console commands:
 | `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--shutdown-timeout=<sec>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
 | `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job and its whole traceback |
-| `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. `all` goes on past a unique job that is already queued, and then exits 1 |
+| `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. A second retry at the same moment is refused, which works across processes only with a shared cache such as Redis. A job that can't be read can't be retried. `all` goes on past a unique job that is already queued, and then exits 1 |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |
 | `queue:flush` | `[--connection=<name>]` | Flush all failed queue jobs |
 | `queue:clear` | `[--queue=<name>] [--connection=<name>]` | Delete the jobs of a queue, except those a worker is running |

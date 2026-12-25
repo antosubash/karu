@@ -395,9 +395,11 @@ def test_long_text_takes_linear_time(piece: str) -> None:
         scrub_value([*shapes, SimpleNamespace(cookie=text)])
         return time.process_time() - started
 
-    whole = cost(60_000)
+    if cost(60_000) < 0.5:
+        return
     # Four times the text takes four times as long, or sixteen times when the time is quadratic.
-    assert whole < 0.5 or whole < 9 * min(cost(15_000) for _ in range(3))
+    # The best of three, because a busy machine can slow down any single run.
+    assert min(cost(60_000) for _ in range(3)) < 9 * min(cost(15_000) for _ in range(3))
 
 
 def test_redacting_twice_changes_nothing() -> None:

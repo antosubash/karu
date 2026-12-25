@@ -252,6 +252,8 @@ Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", 
 
 ## Authentication & Authorization (`karu.auth`)
 
+To add sign-up, login, email verification and password reset to a new app, follow [Build Login](authentication.md).
+
 Guards and helpers:
 
 - Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `EmailVerifier`, `Authenticatable`. In your own `Users` provider, `update_password(user, hash, verified=old_hash)` must compare and write in one statement and return `False` if another hash is stored. Test it with `contract_users_provider`.

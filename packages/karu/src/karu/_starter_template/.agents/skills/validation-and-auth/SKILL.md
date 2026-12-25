@@ -11,7 +11,7 @@ Locate the bundled guide for exact exports and env vars:
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `validation-and-security.md` inside `docs_dir()`.
+Read `validation-and-security.md` inside `docs_dir()`. To build sign-up, login, email verification and password reset, follow `authentication.md` there.
 
 ## Validation (`karu.validation`)
 

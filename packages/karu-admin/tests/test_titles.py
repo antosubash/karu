@@ -142,3 +142,11 @@ async def test_a_key_with_a_slash_can_be_chosen(database: str) -> None:
 def test_a_title_has_to_be_text(title: Any) -> None:
     with pytest.raises(ValueError, match="title= needs a text column"):
         sections_of([Resource(title.class_, title=title)])
+
+
+async def test_no_search_columns_means_no_search_through_references(database: str) -> None:
+    visits = Resource(Visit, can_create=anyone, search=())
+    async with _panel(database, Resource(Customer), visits) as client:
+        await client.post("/admin/data/visits/new", data={"customer_id": "1"})
+        (await client.get("/admin/data/visits?q=hopp")).assert_see_text("0 records")
+        (await client.get("/admin/data/visits")).assert_dont_see('role="search"')

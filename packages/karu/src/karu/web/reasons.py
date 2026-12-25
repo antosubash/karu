@@ -16,6 +16,7 @@ REASON_CODES: frozenset[str] = frozenset(
         "asset-prefix-not-allowed",
         "authorization-not-awaited",
         "bad-request",
+        "conflict",
         "csrf-session-missing",
         "csrf-token-mismatch",
         "email-unverified",

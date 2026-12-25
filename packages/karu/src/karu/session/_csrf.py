@@ -69,6 +69,17 @@ def _mismatch(request: Request) -> CSRFTokenMismatchError:
     cookie = str(getattr(cfg, "cookie", "karu_session"))
     if cookie in request.cookies:
         return CSRFTokenMismatchError()
+    app_cfg = getattr(getattr(request.app, "config", None), "app", None)
+    if not getattr(app_cfg, "debug", False):
+        # Cookie settings are for the developer: visitors get the plain message, the log the hint.
+        logger = getattr(request.app, "logger", None)
+        if logger is not None:
+            logger.warning(
+                "csrf.session_cookie_missing",
+                cookie_name=cookie,
+                hint="Check SESSION_SECURE_COOKIE, SameSite and the cookie domain.",
+            )
+        return CSRFTokenMismatchError(reason="csrf-session-missing")
     values, reason = {"cookie": cookie}, "csrf-session-missing"
     if bool(getattr(cfg, "secure", False)) and not request.is_secure:
         return CSRFTokenMismatchError(

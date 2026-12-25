@@ -298,6 +298,7 @@ In `app/routes/web.py`, inside the group that has the session middleware (`Authe
 
 ```python
 def _web_routes(router: Router) -> None:
+    router.fallback(not_found.show)  # in the group, so it has the session and language
     router.get("/", welcome.index).name("home")
     router.post("/greetings", greetings.store).name("greetings.store")
     router.resource("posts", posts, only=["index"])

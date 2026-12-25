@@ -20,7 +20,7 @@ Key top-level helpers in `karu.db`:
 - Query entrypoints: `table(name)`, `select`, `select_first`, `select_one`, `scalar`, `cursor`, `exec`, `values`, `raw`.
 - Transactions: `transaction()`, `in_transaction()`, `observe_transaction(...)`, `TransactionScope`, `TransactionObserver`, `BaseTransactionObserver`.
 - Replicas & dialects: `writer()`, `get_dialect`, `PostgresDialect`, `SQLiteDialect`, `Dialect`, `DialectCapabilityError`, `normalize_db_url`, `is_sqlite_memory`, `is_connection_lost`.
-- Types & errors: `JSON`, `Vector`, `RawExpr`, `ExecResult`, `QueryEvent`, `QueryListener`, `PasswordProvider`, `TableRegistry`, `DBError`, `ConnectionLostError`, `ForeignKeyViolationError`, `InvalidIdentifierError`, `MultipleRowsError`, `NotFoundError`, `NotNullViolationError`, `TransactionConcurrencyError`, `UniqueViolationError`, `translate_db_error`, `validate_identifier`.
+- Types & errors: `JSON`, `Vector`, `RawExpr`, `ExecResult`, `QueryEvent`, `QueryListener`, `PasswordProvider`, `TableRegistry`, `DBError`, `ConnectionLostError`, `ForeignKeyViolationError`, `CheckViolationError`, `InvalidIdentifierError`, `MultipleRowsError`, `NotFoundError`, `NotNullViolationError`, `TransactionConcurrencyError`, `UniqueViolationError`, `translate_db_error`, `validate_identifier`.
 
 ## Query Builder (`db.Query`)
 
@@ -119,7 +119,7 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 - A session joins the open `db.transaction()` or `db.session()` as a savepoint. If it fails, only its own changes are undone.
 - The query builder uses the same transaction inside the block. Call `await session.flush()` first if it must see changes that the session has not sent yet.
 - Loaded values stay readable after the block.
-- The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block.
+- The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block. A `UniqueViolationError` nobody catches answers `409`; other database errors answer `500`.
 - To carry on after a failed statement, put it in `async with session.begin_nested():`. If that block raises, its query builder changes and `after_commit` callbacks are dropped too. Catch the error outside that block: after a failed flush, the block refuses more work.
 - `await session.rollback()` undoes the whole block, query builder changes included. Leave the block after it.
 - Query listeners, tracing and sticky reads cover sessions too.

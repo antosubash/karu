@@ -1,0 +1,159 @@
+"""Karu's built-in HTML error pages: the plain one for visitors and the debug page."""
+
+from __future__ import annotations
+
+import html
+import os
+import re
+import sysconfig
+import traceback
+from itertools import groupby
+from pathlib import Path
+from typing import Any
+
+from karu.i18n._translate import current_locale
+from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
+from karu.web.request import Request
+from karu.web.response import Response
+from karu.web.response import html as html_response
+
+__all__ = [
+    "SECRET_HEADERS",
+    "render_debug_html",
+    "render_prod_html",
+    "scrub_headers",
+    "scrub_secret_text",
+]
+
+SECRET_HEADERS: frozenset[str] = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+        "x-csrf-token",
+    }
+)
+
+_RIGHT_TO_LEFT = frozenset({"ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"})
+_STYLE = (
+    "<style>:root{color-scheme:light dark}"
+    "body{font-family:system-ui,sans-serif;margin:0;padding:15vh 1.5rem;text-align:center}"
+    "h1{font-size:3rem;margin:0}p{font-size:1.125rem}</style>"
+)
+# A traceback's frame line, also inside the margin that an exception group draws.
+_FRAME_RE = re.compile(r'^[ |+]*File "(?P<file>.*)", line \d+')
+# The source and caret lines under a frame.
+_CONTINUATION_RE = re.compile(r"^[ |]*    ")
+_LIBRARY_DIRS = tuple(
+    directory + os.sep  # so that ``karu_app`` beside ``karu`` isn't taken for it
+    for directory in {
+        str(Path(__file__).resolve().parent.parent),  # Karu itself
+        *(sysconfig.get_paths()[name] for name in ("stdlib", "purelib", "platlib")),
+    }
+)
+
+
+def scrub_headers(headers: Any) -> list[tuple[str, str]]:
+    """Return header (name, value) pairs with sensitive values replaced by [REDACTED]."""
+    scrubbed: list[tuple[str, str]] = []
+    for key, val in headers.items():
+        lowered = str(key).lower()
+        if lowered in SECRET_HEADERS or is_secret_key(lowered) or is_refused_secret(val):
+            scrubbed.append((str(key), REDACTED))
+        else:
+            scrubbed.append((str(key), str(val)))
+    return scrubbed
+
+
+def scrub_secret_text(text: str, headers: Any) -> str:
+    """Redact secrets in ``text``, including the request's own secret header values."""
+    cleaned = str(scrub_value(text))
+    for key, val in headers.items():
+        lowered = str(key).lower()
+        if (lowered in SECRET_HEADERS or is_secret_key(lowered)) and val:
+            cleaned = cleaned.replace(str(val), REDACTED)
+    return cleaned
+
+
+def _is_library(filename: str) -> bool:
+    return (
+        filename.startswith("<frozen ")
+        or "site-packages" in filename
+        or filename.startswith(_LIBRARY_DIRS)
+    )
+
+
+def _collapse_library_frames(text: str) -> str:
+    """Return the traceback as HTML, with each run of library frames folded away.
+
+    The last frame stays open, because it is where the error was raised.
+    """
+    blocks: list[tuple[bool, str]] = []  # (is a library frame, text)
+    for line in text.splitlines(keepends=True):
+        frame = _FRAME_RE.match(line)
+        if frame is not None:
+            blocks.append((_is_library(frame["file"]), line))
+        elif blocks and _CONTINUATION_RE.match(line):
+            blocks[-1] = (blocks[-1][0], blocks[-1][1] + line)
+        else:
+            blocks.append((False, line))
+    last = next((i for i in reversed(range(len(blocks))) if _FRAME_RE.match(blocks[i][1])), -1)
+    if last >= 0:
+        blocks[last] = (False, blocks[last][1])
+    parts: list[str] = []
+    for library, group in groupby(blocks, key=lambda block: block[0]):
+        chunk = [html.escape(block, quote=True) for _, block in group]
+        if library:
+            summary = f"{len(chunk)} library frame{'s' if len(chunk) > 1 else ''}"
+            parts.append(f"<details><summary>{summary}</summary>{''.join(chunk)}</details>")
+        else:
+            parts.extend(chunk)
+    return "".join(parts)
+
+
+def render_prod_html(status: int, detail: str) -> Response:
+    """The page a visitor gets when the app has no ``errors/`` view for ``status``."""
+    safe_detail = html.escape(detail, quote=True)
+    locale = current_locale()
+    direction = "rtl" if locale.split("-")[0].split("_")[0].lower() in _RIGHT_TO_LEFT else "ltr"
+    body = (
+        "<!doctype html>"
+        f'<html lang="{html.escape(locale, quote=True)}" dir="{direction}"><head>'
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{status} — {safe_detail}</title>{_STYLE}</head>"
+        f"<body><h1>{status}</h1><p>{safe_detail}</p></body></html>"
+    )
+    return html_response(body, status=status)
+
+
+def render_debug_html(request: Request, exc: BaseException, status: int, detail: str) -> Response:
+    """The page with the traceback that a developer gets for a server error."""
+    exc_name = html.escape(type(exc).__name__, quote=True)
+    raw_msg = scrub_secret_text(str(exc), request.headers)
+    safe_msg = html.escape(raw_msg, quote=True)
+    safe_detail = html.escape(detail, quote=True)
+    safe_method = html.escape(request.method, quote=True)
+    safe_path = html.escape(request.path, quote=True)
+    raw_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    safe_tb = _collapse_library_frames(scrub_secret_text(raw_tb, request.headers))
+
+    header_rows = "".join(
+        f"<tr><th>{html.escape(k, quote=True)}</th><td>{html.escape(v, quote=True)}</td></tr>"
+        for k, v in scrub_headers(request.headers)
+    )
+    body = (
+        "<!doctype html>"
+        '<html lang="en"><head><meta charset="utf-8">'
+        f"<title>{status} {exc_name}</title></head><body>"
+        f"<h1>{status} — {exc_name}</h1>"
+        f"<p>{safe_msg or safe_detail}</p>"
+        f"<p><strong>Request:</strong> {safe_method} {safe_path}</p>"
+        f"<pre>{safe_tb}</pre>"
+        f"<h2>Headers</h2><table>{header_rows}</table>"
+        "</body></html>"
+    )
+    return html_response(body, status=status)

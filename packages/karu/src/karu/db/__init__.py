@@ -22,6 +22,7 @@ from karu.db.dialect import (
 )
 from karu.db.engine import PasswordProvider, create_async_db_engine, is_sqlite_memory
 from karu.db.errors import (
+    CheckViolationError,
     ConnectionLostError,
     DBError,
     DialectCapabilityError,
@@ -55,6 +56,7 @@ __all__ = [
     "DB",
     "JSON",
     "BaseTransactionObserver",
+    "CheckViolationError",
     "ConnectionLostError",
     "DBError",
     "Dialect",

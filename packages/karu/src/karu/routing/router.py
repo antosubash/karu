@@ -10,7 +10,7 @@ from karu._internal.callables import call_with_accepted
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu.middleware.base import exclude_middleware
 from karu.routing.group import Constraint, GroupScope, Handler, Route, RouteGroup, join_prefix
-from karu.routing.matcher import CompiledRouter, compile_router
+from karu.routing.matcher import CompiledRouter, Fallback, compile_router
 from karu.routing.resource import register_resource, register_singleton
 from karu.web.body import Limits
 from karu.web.request import Request
@@ -28,7 +28,7 @@ class Router:
     def __init__(self, *, stack: str = "web") -> None:
         self._default_stack = stack
         self._routes: list[Route] = []
-        self._fallback: Handler | None = None
+        self._fallback: Fallback | None = None
         self._scopes: list[GroupScope] = []
 
     @property
@@ -159,9 +159,37 @@ class Router:
         return self.get(uri, _inertia_handler)
 
     def fallback(self, handler: Handler) -> Self:
-        """Register a GET/HEAD-only fallback handler invoked when no route matches."""
+        """Register a GET/HEAD-only fallback handler invoked when no route matches.
+
+        Inside a group, it runs behind the group's stack and middleware, so it has the session,
+        the user and the language. API paths and asset requests then get a plain 404 without
+        calling the handler, so that nothing runs without the group's access checks.
+        """
         require_async_callable(handler, kind="fallback handler", where="fallback")
-        self._fallback = handler
+        stack: str | None = None
+        mw: tuple[Any, ...] = ()
+        without: list[Any] = []
+        default = self._default_stack
+        for scope in self._scopes:
+            if scope.implicit:
+                default = scope.stack or default
+                continue
+            unusable = (
+                scope.prefix, scope.domain, scope.constraints, scope.limits,
+                scope.timeout is not None, scope.json_only is not None,
+                scope.precognitive is not None,
+            )  # fmt: skip
+            if any(unusable):
+                raise ValueError(
+                    "fallback() answers every unmatched address, so it can only be in a group "
+                    "that sets middleware, a stack or a name."
+                )
+            stack = stack or default
+            if scope.stack is not None:
+                stack = scope.stack
+            mw = (*exclude_middleware(mw, scope.without), *scope.middleware)
+            without.extend(scope.without)
+        self._fallback = Fallback(handler, stack, mw, tuple(without))
         return self
 
     def prefix(self, value: str) -> RouteGroup:

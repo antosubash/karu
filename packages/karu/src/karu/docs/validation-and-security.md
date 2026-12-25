@@ -80,6 +80,8 @@ class CreateBooking(BaseModel):
 
 A field that is missing, or empty where a value is needed, says `The {field} field is required.`, with the `labels()` entry or the path. Translate that sentence to translate the message. A `messages()` entry for the field or the error type still wins.
 
+**Blank fields.** A browser sends every field of a form, so one that was not filled in arrives as `""`, which `ConvertEmptyStrings` turns into `None`. A field that accepts `None`, such as `str | None = None`, gets `None`. In `request.validate()`, a field that refuses `None` and has a default gets the default: `slug: str = ""` receives `""`, and counts as sent, while `count: int = 1` is read as left out and becomes `1`. A field without a default, or one that defaults to `MISSING`, is required. So is a blank field of a model that is one of several in a union, such as `Cat | Dog`; declare it `str | None = None` there. A `null` that a JSON client sends is not a blank field.
+
 `request.validate()` on a `POST`, `PUT`, `PATCH` or `DELETE` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`. When the query of a `GET` fails and there is no page to go back to (an address that was typed or linked to), the answer is a `422` page instead of a redirect.
 
 ### Writing rules

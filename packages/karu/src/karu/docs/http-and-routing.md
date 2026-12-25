@@ -317,7 +317,7 @@ Default global stack configured during `App` boot:
 3. `SecurityHeaders()`
 4. `SpoofMethods()` (`ALLOWED_SPOOF_METHODS`)
 5. `TrimStrings()` (`DEFAULT_TRIM_EXCEPT`)
-6. `ConvertEmptyStrings()`
+6. `ConvertEmptyStrings()` (validation gives a [blank field its default](validation-and-security.md))
 
 Other exports in `karu.middleware`:
 

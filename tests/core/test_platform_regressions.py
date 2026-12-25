@@ -327,6 +327,7 @@ async def test_inertia_preserves_default_and_named_bags_including_collision() ->
     class FakeReq:
         headers: dict[str, str]
         session: Session
+        method: str = "GET"
         raw_path: bytes = b"/"
         query_string: str = ""
 

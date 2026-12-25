@@ -12,7 +12,12 @@ from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
 from karu.middleware.base import Middleware, Next, compose
 from karu.validation.precognition import PrecognitionShortCircuit
-from karu.web.asgi import ensure_security_headers, keep_cookies_private, run_hook
+from karu.web.asgi import (
+    ensure_security_headers,
+    keep_cookies_private,
+    keep_private_page_unstored,
+    run_hook,
+)
 from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.errors import Errors, handle_error, is_server_error, report_error
 from karu.web.reasons import apply_reason
@@ -152,7 +157,8 @@ class HttpExchange:
         resp = apply_reason(resp, request, debug=settings.debug, env=settings.env)
         for header in request.vary:
             resp = resp.with_vary(header)
-        resp = keep_cookies_private(apply_response_hooks(self._unit, resp))
+        resp = keep_private_page_unstored(request, apply_response_hooks(self._unit, resp))
+        resp = keep_cookies_private(resp)
         if "x-request-id" not in resp.headers:
             resp = resp.with_header("X-Request-Id", request.request_id)
 

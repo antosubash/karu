@@ -13,7 +13,7 @@ import pytest
 from argon2.exceptions import VerificationError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes, orm
+from karu import App, Options, Routes, inertia, orm
 from karu.auth import (
     Authenticate,
     LoggedIn,
@@ -45,7 +45,15 @@ from karu.session import (
     create_sessions_table,
 )
 from karu.testing import TestClient
-from karu.web import Request, Response, UnauthorizedError, abort, json_response, no_content
+from karu.web import (
+    Request,
+    Response,
+    UnauthorizedError,
+    abort,
+    html,
+    json_response,
+    no_content,
+)
 
 JSON = {"Accept": "application/json"}
 HTML = {"Accept": "text/html"}
@@ -1063,3 +1071,129 @@ async def test_default_guard_works_after_the_app_is_started_again() -> None:
         async with TestClient(app):
             guard = app.session_guard
             assert not await guard.check_password(Customer(email="a", password=""), PASSWORD)
+
+
+# --- pages in the browser's history -------------------------------------------------------------
+
+
+async def _inertia_page(request: Request) -> Response:
+    await request.app.session_guard.authenticate_request(request)
+    return await inertia.render("Page", request=request)
+
+
+async def _history(site: _Site, headers: dict[str, str] | None = None) -> set[str]:
+    """What the next page tells the browser to do with its history."""
+    sent = {"X-Inertia": "true", "Sec-Fetch-Site": "same-origin", **(headers or {})}
+    page = (await site.client.get("/page", headers=sent)).json()
+    return {name for name in ("encryptHistory", "clearHistory") if page.get(name)}
+
+
+async def _delete_customer(site: _Site) -> None:
+    await site.app.db.table("customers").where("id", 1).delete()
+
+
+async def _replace_password(site: _Site) -> None:
+    await site.users.update_password(await site.customer(), "another hash")
+
+
+async def _lose_session(site: _Site) -> None:
+    site.client.clear_cookies()
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        lambda site: site.client.post("/logout"),
+        lambda site: site.client.post("/logout-here"),
+        _replace_password,
+        _delete_customer,
+        _lose_session,
+    ],
+)
+async def test_history_is_encrypted_for_a_user_and_cleared_when_the_login_ends(end: Any) -> None:
+    async with _site(handlers={"/page": _inertia_page}) as site:
+        await _history(site)
+        site.client.travel(60)
+        assert await _history(site) == set()
+
+        await site.login()
+        assert await _history(site) == {"encryptHistory", "clearHistory"}
+        assert await _history(site) == {"encryptHistory"}
+
+        await end(site)
+        # The browser may never apply these pages, so the next visit clears the history too.
+        for unsure in ({"Purpose": "prefetch"}, {"X-Inertia-Partial-Component": "Page"}):
+            assert await _history(site, unsure) == {"clearHistory"}
+        assert await _history(site) == {"clearHistory"}
+        # Nor this one, if the visitor clicked on before it arrived.
+        assert await _history(site) == {"clearHistory"}
+        if end is not _delete_customer:  # its session still names the user, who could come back
+            site.client.travel(60)
+            assert await _history(site) == set()
+
+
+async def test_history_is_kept_by_pages_that_do_not_ask_who_is_signed_in() -> None:
+    async def public(request: Request) -> Response:
+        return await inertia.render("Public", request=request)
+
+    async with _site(handlers={"/page": _inertia_page, "/public": public}) as site:
+        await site.login()
+        await _history(site)
+        shown = await site.client.get("/public", headers={"X-Inertia": "true"})
+        assert "clearHistory" not in shown.json()
+        assert await _history(site) == {"encryptHistory"}
+
+
+async def test_history_is_cleared_for_another_user_and_kept_for_the_same_one() -> None:
+    async def switch(request: Request) -> Response:
+        other = await request.app.users.find_by_email("bob@example.com")
+        await request.app.session_guard.login(request, other)
+        return no_content()
+
+    async with _site(handlers={"/page": _inertia_page, "/switch": switch}) as site:
+        await _create(Customer, {"email": "bob@example.com", "password": "x"}, db=site.app.db)
+        await site.login()
+        await _history(site)
+        await site.client.post("/change-password")
+        assert await _history(site) == {"encryptHistory"}
+        await site.client.get("/switch")
+        assert await _history(site) == {"encryptHistory", "clearHistory"}
+
+
+async def test_an_app_can_clear_the_history_itself() -> None:
+    async def clear(request: Request) -> Response:
+        inertia.clear_history(request=request)
+        return no_content()
+
+    async with _site(handlers={"/page": _inertia_page, "/clear": clear}) as site:
+        await site.login()
+        await _history(site)
+        await site.client.get("/clear")
+        assert await _history(site) == {"encryptHistory", "clearHistory"}
+
+
+async def test_history_is_only_encrypted_where_the_browser_can() -> None:
+    async with _site(handlers={"/page": _inertia_page}) as site:
+        await site.login()
+        page = await site.client.get("/page", headers={"X-Inertia": "true"})
+        assert "encryptHistory" not in page.json()
+
+
+async def test_pages_of_a_signed_in_user_are_not_stored_by_the_browser() -> None:
+    async def page(request: Request) -> Response:
+        await request.app.session_guard.authenticate_request(request)
+        own = request.query_params.get("cache")
+        headers = {"Cache-Control": own} if own else None
+        return html("<p>Hello</p>", headers=headers)
+
+    async with _site(handlers={"/html": page}) as site:
+
+        async def cache_control(path: str) -> str:
+            return (await site.client.get(path)).headers.get("cache-control", "")
+
+        assert "no-store" not in await cache_control("/html")
+        await site.login()
+        assert await cache_control("/html") == "no-store"
+        assert await cache_control("/html?cache=private") == "no-store"  # as IdentifyVisitor() does
+        assert await cache_control("/html?cache=private,max-age=60") == "private,max-age=60"
+        assert "no-store" not in await cache_control("/me")

@@ -28,6 +28,7 @@ __all__ = [
     "handle_lifespan",
     "is_api_path",
     "keep_cookies_private",
+    "keep_private_page_unstored",
     "log_access",
     "parse_content_length",
     "resolve_proxy_context",
@@ -71,6 +72,22 @@ def ensure_security_headers(resp: Response) -> Response:
     if "x-content-type-options" not in resp.headers:
         resp = resp.with_header("X-Content-Type-Options", "nosniff")
     return resp
+
+
+def keep_private_page_unstored(request: Request, resp: Response) -> Response:
+    """Keep a signed-in user's HTML page out of the browser's cache.
+
+    The Back button shows cached pages without asking the server, also after a logout. A handler
+    that sets ``Cache-Control`` decides for itself; ``private`` alone is what Karu adds.
+    """
+    content_type = resp.headers.get("content-type") or resp.media_type or ""
+    if (
+        resp.headers.get("cache-control", "private") != "private"
+        or not content_type.lower().startswith("text/html")
+        or request.user() is None
+    ):
+        return resp
+    return resp.with_header("Cache-Control", "no-store")
 
 
 def keep_cookies_private(resp: Response) -> Response:

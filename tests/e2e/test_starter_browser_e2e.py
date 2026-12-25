@@ -17,9 +17,10 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import FunctionModel
 
 from app.bootstrap import STARTER_ROOT, create_options
-from app.models import Note
+from app.models import Note, User
 from app.routes import api, web
 from karu import App, Routes, broadcast, db, inertia
+from karu.auth import Authenticate
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.inertia import broadcast_live, live
@@ -27,7 +28,7 @@ from karu.reverb import serve as reverb_serve
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.testing import fake_ai, live_server
-from karu.web import Request, Response
+from karu.web import Request, Response, redirect
 from karu.web.websocket import WebSocket
 
 
@@ -93,7 +94,28 @@ async def _live_notes(request: Request) -> Response:
     return await inertia.render("Notes", {"notes": notes}, request=request)
 
 
+async def _log_in(request: Request) -> Response:
+    async with db.session() as session:
+        user = User(name="Ada", email="ada@example.com", password="none")
+        session.add(user)
+    await request.app.session_guard.login(request, user)
+    return redirect("/private-notes", status=303)
+
+
+async def _log_out(request: Request) -> Response:
+    await request.app.session_guard.logout(request)
+    return redirect("/", status=303)
+
+
+async def _private_notes(request: Request) -> Response:
+    notes = [{"id": 1, "title": "Private note", "body": ""}]
+    return await inertia.render("Notes", {"notes": notes}, request=request)
+
+
 def _live_routes(router: Router) -> None:
+    router.get("/log-in", _log_in)
+    router.match(("GET", "POST"), "/log-out", _log_out)
+    router.get("/private-notes", _private_notes).middleware(Authenticate(redirect_to="/"))
     broadcast.routes(router)
     router.get("/live-notes/{channel}", _live_notes)
 
@@ -222,6 +244,47 @@ async def test_starter_notes_csrf_validation_and_flash_round_trip(
     await page.get_by_role("heading", name="Playwright E2E Note").wait_for()
 
     assert console_errors == []
+    assert page_errors == []
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("full_page_load", [False, True])
+async def test_back_button_shows_no_private_page_after_logout(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+    full_page_load: bool,
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, page_errors = browser_page
+    private = page.get_by_role("heading", name="Private note")
+
+    async def go_home() -> None:
+        await page.get_by_role("link", name="Back to Welcome").click()
+        await page.wait_for_url(f"{base_url}/")
+        await page.get_by_role("heading", name="Karu").wait_for()
+
+    await page.goto(f"{base_url}/log-in", wait_until="networkidle")
+    await private.wait_for()
+    await go_home()
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url))
+    await page.go_back()
+    await private.wait_for()
+    assert not [url for url in requests if "/private-notes" in url]  # it came from the history
+
+    if full_page_load:
+        await page.goto(f"{base_url}/log-out", wait_until="networkidle")
+    else:  # the form's visit becomes the logout, as a "Log out" button would send it
+        await page.route("**/notes", lambda route: route.continue_(url=f"{base_url}/log-out"))
+        await page.get_by_role("button", name="Save note").click()
+    await page.wait_for_url(f"{base_url}/")
+    await page.get_by_role("heading", name="Karu").wait_for()
+
+    async with page.expect_response("**/private-notes"):  # asks the server, which sends it home
+        await page.go_back()
+    await page.wait_for_url(f"{base_url}/")
+    await page.get_by_role("heading", name="Karu").wait_for()
+    assert await private.count() == 0
     assert page_errors == []
 
 

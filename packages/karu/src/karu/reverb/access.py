@@ -24,6 +24,7 @@ __all__ = [
     "AccessEndedError",
     "EndedAccess",
     "current_access",
+    "current_user_key",
     "identity_key",
     "user_key",
 ]
@@ -57,19 +58,23 @@ def identity_key(type_name: str, user_id: int | str) -> str:
     return hashlib.sha256(encode_json([type_name, str(user_id)])).hexdigest()[:32]
 
 
-def current_access() -> Access | None:
-    """Return the access of the active request or socket, checked no earlier than it began."""
+def current_user_key() -> str:
+    """Name the signed-in user as ``user_key()`` does; ``""`` for a guest."""
     from karu.auth.via import user
 
+    current = user()
+    try:
+        return "" if current is None else user_key(current)
+    except TypeError:  # a principal without an id: nothing can tell it from another
+        return ""
+
+
+def current_access() -> Access | None:
+    """Return the access of the active request or socket, checked no earlier than it began."""
     unit = current_unit()
     if unit is None:
         return None
-    current = user()
-    try:
-        key = "" if current is None else user_key(current)
-    except TypeError:  # a principal without an id: disconnect_user() refuses it, too
-        key = ""
-    return Access(key, unit.started_at.timestamp())
+    return Access(current_user_key(), unit.started_at.timestamp())
 
 
 class EndedAccess:

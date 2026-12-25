@@ -658,6 +658,7 @@ async def test_inertia_preserves_named_error_bags() -> None:
     class FakeReq:
         headers: dict[str, str]
         session: Session
+        method: str = "GET"
         raw_path: bytes = b"/login"
         query_string: str = ""
 

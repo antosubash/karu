@@ -11,6 +11,7 @@ from karu._internal.errors import CSRFTokenMismatchError, KaruError
 from karu._internal.scope import current_unit
 
 __all__ = [
+    "HISTORY_OWNER_KEY",
     "SESSION_ACT_AS_SCOPE_KEY",
     "SESSION_ACT_AS_TYPE_SCOPE_KEY",
     "SESSION_SCOPE_KEY",
@@ -24,6 +25,8 @@ __all__ = [
     "user_index_key",
 ]
 
+HISTORY_OWNER_KEY = "_inertia_history"
+"""Session key for whose pages the browser's history has. Inertia clears it when this is gone."""
 SESSION_SCOPE_KEY = "karu.session"
 SESSION_SNAPSHOT_SCOPE_KEY = "_karu_session_snapshot"
 SESSION_ACT_AS_SCOPE_KEY = "karu.testing.acting_as"

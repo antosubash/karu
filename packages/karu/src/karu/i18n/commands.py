@@ -11,6 +11,7 @@ from karu.i18n._check import (
     check_app,
     choose_locales,
     collect,
+    is_english,
     locales_root,
     package_texts,
     update_file,
@@ -44,14 +45,21 @@ class I18nExtractCommand:
                 return 1
             overrides = package_texts(c.app.translations)
             for locale in locales:
+                english = is_english(locale)
                 for domain, messages in domains.items():
                     keep = overrides if domain == MESSAGES_DOMAIN else ()
                     result = update_file(root, locale, domain, messages, keep=keep)
                     if result is not None:
-                        c.info(
-                            f"{result.path}: {result.total} messages, {result.added} new, "
-                            f"{result.untranslated} to translate, {result.obsolete} unused"
-                        )
+                        if english:
+                            c.info(
+                                f"{result.path}: {result.total} messages, {result.added} new, "
+                                f"{result.obsolete} unused (source language; no translation needed)"
+                            )
+                        else:
+                            c.info(
+                                f"{result.path}: {result.total} messages, {result.added} new, "
+                                f"{result.untranslated} to translate, {result.obsolete} unused"
+                            )
         except (KaruError, ValueError) as exc:
             c.error(str(exc))
             return 1

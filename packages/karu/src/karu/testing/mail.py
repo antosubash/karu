@@ -109,6 +109,8 @@ def _parse_times_args(
         raise TypeError(f"{method}() expects a mailable class or an int count.")
     if count is None:
         raise TypeError(f"{method}(cls, count) requires a count.")
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise TypeError(f"{method}(cls, count) expects an int count.")
     return mailable_cls_or_count, count
 
 

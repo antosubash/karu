@@ -899,10 +899,17 @@ async def test_observability_boundary_helpers_and_pending_count_collector() -> N
 
 async def test_telemetry_tracer_reexported_from_karu_tracing() -> None:
     import karu.tracing as tracing_mod
-    from karu._internal.protocols import TelemetryTracer as InternalTelemetryTracer
-    from karu.tracing import RecordingTracer, TelemetryTracer
+    from karu._internal.protocols import (
+        TelemetrySpan as InternalTelemetrySpan,
+    )
+    from karu._internal.protocols import (
+        TelemetryTracer as InternalTelemetryTracer,
+    )
+    from karu.tracing import RecordingTracer, TelemetrySpan, TelemetryTracer
 
+    assert "TelemetrySpan" in tracing_mod.__all__
     assert "TelemetryTracer" in tracing_mod.__all__
+    assert TelemetrySpan is InternalTelemetrySpan
     assert TelemetryTracer is InternalTelemetryTracer
 
     tracer: TelemetryTracer = RecordingTracer()

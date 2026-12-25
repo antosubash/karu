@@ -256,5 +256,11 @@ async def test_mailfake_assert_sent_times_supports_count_and_class_forms() -> No
 
                 with pytest.raises(TypeError, match="mailable class or an int count"):
                     untyped_fake.assert_sent_times(True)
+
+                with pytest.raises(TypeError, match="expects an int count"):
+                    untyped_fake.assert_sent_times(_Welcome, True)
+
+                with pytest.raises(TypeError, match="expects an int count"):
+                    untyped_fake.assert_sent_times(_Welcome, "1")
     finally:
         await app.close()

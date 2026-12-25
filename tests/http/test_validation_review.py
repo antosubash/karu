@@ -454,3 +454,39 @@ def test_openpyxl_layout_is_recognised_as_excel() -> None:
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("xl/notes.txt", "[Content_Types].xml")
     assert sniff_mime(buffer.getvalue()) == "application/zip"
+
+
+async def test_email_rule_validates_addresses_without_extra_dependencies() -> None:
+    from karu.validation import Email
+
+    class _EmailForm(BaseModel):
+        email: str | None = None
+
+    await validate(_EmailForm, {"email": "ada@example.com"}, field("email", Email()))
+    await validate(_EmailForm, {"email": "ada+tag@sub.example.co.uk"}, field("email", Email()))
+    await validate(_EmailForm, {"email": None}, field("email", Email()))
+
+    for bad in (
+        "",
+        "not-an-email",
+        "ada@localhost",
+        "ada@.example.com",
+        "ada@example.",
+        "ada@foo..bar.com",
+        "ada@example.c",
+        " ada@example.com",
+        "ada@example.com\nBcc: evil@example.com",
+        "Ada <ada@example.com>",
+        f"{'a' * 65}@example.com",
+        f"a@{'b' * 250}.com",
+    ):
+        errs = await _errors(_EmailForm, {"email": bad}, field("email", Email()))
+        assert errs == {"email": ["The email must be a valid email address."]}, bad
+
+    await validate(_EmailForm, {"email": "ada@localhost"}, field("email", Email(allow_local=True)))
+    custom_errs = await _errors(
+        _EmailForm,
+        {"email": "bad"},
+        field("email", Email(message="Enter a work address.")),
+    )
+    assert custom_errs == {"email": ["Enter a work address."]}

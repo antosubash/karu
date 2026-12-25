@@ -45,6 +45,7 @@ __all__ = [
     "check_locale",
     "choose_locales",
     "collect",
+    "is_english",
     "locales_root",
     "package_texts",
     "update_file",
@@ -93,7 +94,7 @@ def check_app(app: Any, names: Iterable[str] = ()) -> CheckReport:
     domains, scan = collect(resolve_app_root(app), app.views)
     report = CheckReport([*scan.unreadable, *scan.problems], locales=choose_locales(root, names))
     default = app.translations.default
-    if not _is_english(default) and find_locales(root).keys().isdisjoint(parents(default)):
+    if not is_english(default) and find_locales(root).keys().isdisjoint(parents(default)):
         report.problems.append(f"APP_LOCALE is {default!r}, but {root} has no such language")
     for locale in report.locales:
         found = check_locale(root, locale, domains)
@@ -102,7 +103,7 @@ def check_app(app: Any, names: Iterable[str] = ()) -> CheckReport:
     return report
 
 
-def _is_english(locale: str) -> bool:
+def is_english(locale: str) -> bool:
     return locale.split("-")[0] == "en"
 
 
@@ -235,7 +236,7 @@ def check_locale(root: Path, locale: str, domains: Domains) -> CheckReport:
         framework = domain == FRAMEWORK_DOMAIN
         inherited = _parent_translations(root, locale, domain)
         # The text in the code is English, so English needs no translation.
-        messages = [] if _is_english(locale) else messages
+        messages = [] if is_english(locale) else messages
         messages = [m for m in messages if (m.context, m.msgid, m.plural) not in inherited]
         if not path.is_file():
             if framework and messages:

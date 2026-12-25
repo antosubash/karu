@@ -19,6 +19,7 @@ from karu.mail import Address
 
 from karu_admin.access import add_member, is_member, members, remove_member
 from karu_admin.attention import find_problems
+from karu_admin.display import text_of
 from karu_admin.history import forget_before, remember
 from karu_admin.models import AdminMember
 from karu_admin.notices import mail_new
@@ -91,7 +92,7 @@ class MembersCommand:
         if not found:
             c.info("Nobody yet. Let someone in with: admin:grant <email>")
             return 0
-        rows = [(m.email, m.user_id, m.created_at, await _is_current(c, m)) for m in found]
+        rows = [(m.email, m.user_id, text_of(m.created_at), await _is_current(c, m)) for m in found]
         c.table(("Email", "User", "Since", "Can enter"), rows)
         return 0
 

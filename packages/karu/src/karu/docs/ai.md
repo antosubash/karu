@@ -164,6 +164,7 @@ await store.save(result, scope="user:1")
 - `AI_CONVERSATION_STORE=database` (the default) uses `DatabaseConversationStore` on SQLite or PostgreSQL. `memory` keeps conversations in the process and is the default in tests. `Options(ai_conversation_store=...)` takes a store of your own; check it with `contract_conversation_store`. Give it a `revisions_before(before)` method when it is large, so `ai:prune` doesn't have to read every conversation.
 - Conversations are stored as plain text. Delete old ones with `python main.py ai:prune --days=90`, for example from the schedule.
 - Deleting a conversation also deletes its messages, except those that a fork still uses.
+- `karu.ai` also exports read-friendly SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (matching `ai_conversations` and `ai_messages`) for querying with `db.session()` or inspecting in `karu-admin` via `Resource(AIConversation)` and `Resource(AIMessage)`.
 
 ## Testing
 

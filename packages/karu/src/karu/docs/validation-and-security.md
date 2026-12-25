@@ -29,14 +29,14 @@ Key exports in `karu.validation`:
 - Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(request, cls, *inline_rules, bag="default", query_only=False, final=True)`, `ValidationError`, `can_use_raw_json_fast_path`.
 - On requests: `await request.validate(cls, *inline_rules, bag="default")` (body) and `await request.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`, `FieldError`.
-- Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
+- Built-in rules: `Email`, `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`, `UploadFile` (Starlette's class, re-exported), `UploadedFile` (Pydantic field type for uploads).
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
 > **Omitted vs explicit `null`:** Declare the field as `nickname: str | MISSING | None = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
 >
-> **`pydantic.EmailStr`:** Karu installs `pydantic` without the `[email]` extra. Using `EmailStr` requires adding `email-validator` (`uv add email-validator` or `pydantic[email]`), or validating email format with `Custom(...)`.
+> **Email validation (`Email` vs `pydantic.EmailStr`):** Use Karu's built-in `Email()` rule (`field("email", Email())`; pass `allow_local=True` to accept single-label domains like `localhost`) with no extra dependencies. Karu installs `pydantic` without `[email]`, so `pydantic.EmailStr` requires `uv add email-validator`.
 >
 > **`Password` rule usage:** `Password` wraps a `karu.hash.PasswordRule` instance (not `min=` keyword arguments), e.g. `field("password", Password(PasswordRule().min(8)))`.
 
@@ -48,7 +48,7 @@ Key exports in `karu.validation`:
 
 `Unique` and `Exists` take a table name or a model class: `Unique(User, ignore=user)`. With a class, `column` and the keys of `where` are the model's field names, and `column` is the name of the validated field unless you pass it: `field("assignee_id", Exists(User, column="id"))`. Soft-deleted rows count, because a unique index in the database counts them too. For a subclass that shares a table, `Exists` wants a row of that class, and `Unique` looks at all rows of the table. To leave them out, add `where={"deleted_at": None}`.
 
-A field that accepts `None` skips `In`, `Contains`, `Confirmed`, `Password`, `Unique`, `Exists` and the file rules when its value is `None`. `RequiredIf`, `RequiredWithout` and `CurrentPassword` still run. In `RequiredIf("items.*.type", "gift")`, `*` means the same item as in the rule's own path.
+A field that accepts `None` skips `Email`, `In`, `Contains`, `Confirmed`, `Password`, `Unique`, `Exists` and the file rules when its value is `None`. `RequiredIf`, `RequiredWithout` and `CurrentPassword` still run. In `RequiredIf("items.*.type", "gift")`, `*` means the same item as in the rule's own path.
 
 Query strings and forms repeat a key for each item, so a list field also accepts a single value there. JSON must send a list.
 

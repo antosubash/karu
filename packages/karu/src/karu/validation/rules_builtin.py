@@ -22,6 +22,7 @@ __all__ = [
     "CurrentPassword",
     "Custom",
     "Distinct",
+    "Email",
     "Exists",
     "FileRule",
     "ImageRule",
@@ -232,6 +233,46 @@ class Confirmed:
         if confirmation != value and [confirmation] != value:
             return tr("The {field} confirmation does not match.", field=ctx.label)
         return None
+
+
+class Email:
+    """Email address rule backed by ``karu.mail.Address`` (no extra dependency needed)."""
+
+    def __init__(self, *, allow_local: bool = False, message: str | None = None) -> None:
+        self._allow_local = allow_local
+        self._message = message
+
+    def check(self, value: Any, ctx: ValidationContext) -> str | None:
+        value = ctx.final(None) if value is None else value
+        if value is None:
+            return None
+        if not isinstance(value, str) or not _is_valid_email(value, allow_local=self._allow_local):
+            return self._message or tr(
+                "The {field} must be a valid email address.", field=ctx.label
+            )
+        return None
+
+
+def _is_valid_email(value: str, *, allow_local: bool) -> bool:
+    if not value or len(value) > 254 or value != value.strip():
+        return False
+    from karu.mail.message import Address
+
+    try:
+        parsed = Address(value)
+    except ValueError:
+        return False
+    if parsed.email != value or "@" not in value:
+        return False
+    local, _, domain = value.rpartition("@")
+    if not local or len(local) > 64 or not domain:
+        return False
+    if allow_local:
+        return True
+    if "." not in domain:
+        return False
+    labels = domain.split(".")
+    return all(labels) and len(labels[-1]) >= 2
 
 
 class Custom:

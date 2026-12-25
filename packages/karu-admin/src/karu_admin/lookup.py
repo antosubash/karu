@@ -11,12 +11,13 @@ from karu.db import DBError
 from karu.errors import NotFoundError
 from karu.web import Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import undefer
+from sqlalchemy.orm import lazyload, undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_from
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.tenants import across
 
 
 async def find_section(request: Request) -> Section:
@@ -41,12 +42,20 @@ async def find_record(
     With ``lock``, someone else who does the same at this moment waits, and then sees the change.
     """
     query = sa.select(section.model).options(undefer("*"))  # a rule may read any column
+    if section.tenant is None:
+        # The app didn't say that a rule may see the rows of tenants that belong to this record.
+        relations = sa.inspect(section.model).relationships
+        owned = [r for r in relations if issubclass(r.mapper.class_, orm.TenantOwned)]
+        query = query.options(
+            *(lazyload(getattr(section.model, relation.key)) for relation in owned)
+        )
     if lock:
         query = query.with_for_update(of=sa.inspect(section.model).tables)
     query = among(query, section, deleted=deleted)
-    return await orm.from_key(
-        session, query, key_from(request.path_value("record")), by=section.key
-    )
+    with across(section.reads_tenants):
+        return await orm.from_key(
+            session, query, key_from(request.path_value("record")), by=section.key
+        )
 
 
 def among[T: tuple[Any, ...]](

@@ -263,6 +263,8 @@ uv run python main.py admin:setup
 
 Your app, or another package, can add pages of its own with `AdminPackage(pages=(AdminPages(name=..., label=..., routes=...),))`. They are under `/admin/<name>`, behind the sign-in and the CSRF check of the panel, and only whom `can_view` lets in (by default whom `can_operate` does) may use them.
 
+The panel shows the records of all tenants of a model with `orm.TenantOwned`, so its `Resource` needs a `can_view` that only lets in the people who run the app.
+
 See `packages/karu-admin/README.md` for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
 
 ## Page Builder (`karu-pages`)

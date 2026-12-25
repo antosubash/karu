@@ -14,13 +14,14 @@ from karu.log import is_secret_key
 from karu.orm import SoftDeletes, hidden_fields
 from karu.storage import StorageError, normalize_storage_path
 from karu.strings import snake
-from karu.validation import FieldRule
+from karu.validation import Exists, FieldRule, Unique
 from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
 from karu_admin.rules import Rule, ability, anyone, no_one
+from karu_admin.tenants import InTenant, reads_tenants, tenant_of
 from karu_admin.uploads import Upload
 
 __all__ = ["Resource", "Section", "sections_of"]
@@ -90,8 +91,11 @@ class Resource[M]:
     A rule runs when its field was filled in or changed, and sees only such fields.
     """
 
-    can_view: Rule = anyone
-    """Who may see the model, out of those who may use the panel."""
+    can_view: Rule | None = None
+    """Who may see the model, out of those who may use the panel. By default all of them.
+
+    A model with ``orm.TenantOwned`` needs it, because the panel shows the rows of every tenant.
+    """
 
     can_create: Rule = no_one
     """Who may add a record."""
@@ -126,6 +130,12 @@ class Section:
     """Whether a search also looks at the titles of what the records refer to."""
 
     rules: tuple[FieldRule, ...]
+    tenant: str | None
+    """The attribute that names the tenant of a record, for a model with ``orm.TenantOwned``."""
+
+    reads_tenants: bool
+    """Whether reading these records takes the rows of every tenant."""
+
     can_view: Ability[Any]
     can_create: Ability[Any]
     can_edit: Ability[Any]
@@ -170,7 +180,12 @@ def _table(model: type[Any]) -> sa.Table:
 
 def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) -> Section:
     model, mapper = resource.model, sa.inspect(resource.model)
-    hidden = hidden_fields(model)
+    hidden, tenant, of_tenants = hidden_fields(model), tenant_of(model), reads_tenants(model)
+    if of_tenants and resource.can_view is None:
+        raise ValueError(
+            f"The panel shows what every tenant has in {model.__name__}, so say who may see it: "
+            f"Resource({model.__name__}, can_view=...)."
+        )
     if len(mapper.primary_key) != 1:
         raise ValueError(f"The panel can't show {model.__name__}: its key has several columns.")
     key = mapper.get_property_by_column(mapper.primary_key[0]).key
@@ -215,6 +230,9 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     if deletes:
         _check_deletion(mapper)
     create_form, edit_form = _forms(resource, fields, hidden)
+    shown = listed or list(fields)[:_LIST_LENGTH]
+    if not listed and tenant is not None and tenant in fields and tenant not in shown:
+        shown.append(tenant)
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),
@@ -223,11 +241,13 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         model=model,
         key=getattr(model, key),
         fields=tuple(fields.values()),
-        listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
+        listed=tuple(fields[name] for name in shown),
         search=tuple(search),
         search_references=resource.search is None or bool(resource.search),
         rules=tuple(resource.rules),
-        can_view=ability(resource.can_view),
+        tenant=tenant,
+        reads_tenants=of_tenants,
+        can_view=ability(resource.can_view or anyone),
         can_create=ability(resource.can_create),
         can_edit=ability(resource.can_edit),
         can_delete=ability(resource.can_delete),
@@ -245,18 +265,28 @@ def _forms(
     name, asked = resource.model.__name__, list(fields)
     if resource.fields is not None:
         asked = [_checked(resource, attribute, hidden) for attribute in resource.fields]
+    tenant = tenant_of(resource.model)
+    if tenant is not None:
+        if resource.can_create is not no_one and tenant not in fields:
+            raise ValueError(
+                f"The panel can't create a {name}: it has to ask for {tenant!r}, which is hidden "
+                "or sounds secret."
+            )
+        # First, because the choices of other fields depend on it.
+        asked = [tenant, *(key for key in asked if key != tenant)]
     known = [fields[key] for key in asked if key in fields]
     uploads = _uploads(resource, fields, hidden)
     if clash := [key for key in uploads if fields[key].choices]:
         raise ValueError(f"{name}.{clash[0]} can't be in both uploads= and choices=.")
     forms = [
-        form_of(resource.model, known, creating=creating, uploads=uploads)
+        form_of(resource.model, known, creating=creating, uploads=uploads, tenant=tenant)
         if rule is not no_one
         else None
         for creating, rule in ((True, resource.can_create), (False, resource.can_edit))
     ]
     inputs = {item.name for form in forms if form for item in form.inputs}
-    if resource.fields is not None and (missing := [key for key in asked if key not in inputs]):
+    listed = [attribute.key for attribute in resource.fields or ()]
+    if missing := [key for key in listed if key not in inputs]:
         raise ValueError(f"fields= lists {name}.{missing[0]}, which no form can change.")
     if (resource.can_create is not no_one or resource.can_edit is not no_one) and (
         unused := [key for key in uploads if key not in inputs]
@@ -267,7 +297,24 @@ def _forms(
         raise ValueError(f"rules= checks {checked[0]!r}: give the rule to its Upload instead.")
     if unknown := [key for key in names if key.split(".")[0] not in inputs]:
         raise ValueError(f"rules= checks {unknown[0]!r}, which no form for a {name} asks for.")
+    _check_rules(resource, tenant)
     return forms[0], forms[1]
+
+
+def _check_rules(resource: Resource[Any], tenant: str | None) -> None:
+    """Refuse rules that would look among the rows of the wrong tenant."""
+    name = resource.model.__name__
+    for field_rule in resource.rules:
+        for rule in field_rule.rules:
+            if isinstance(rule, InTenant) and tenant is None:
+                raise ValueError(f"in_tenant() checks {name}, which has no orm.TenantOwned.")
+            if isinstance(rule, Unique | Exists) and tenant is not None:
+                kind = type(rule).__name__
+                raise ValueError(
+                    f"rules= has {kind}() for {name}.{field_rule.name}, which doesn't know the "
+                    f"tenant of the record. Write in_tenant(lambda key: {kind}(..., "
+                    f"where={{{tenant!r}: key}}))."
+                )
 
 
 def _choices(

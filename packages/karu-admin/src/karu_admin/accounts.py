@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
-from karu import require_app, services_of
+from karu import orm, require_app, services_of
 from karu.auth import ModelUsers, allows, user
 from karu.errors import ForbiddenError
 from karu.i18n import gettext as _
@@ -104,7 +104,8 @@ async def is_protected(record: object, *, operator: bool) -> bool:
         return True
     if key is None:
         return False
-    account = await users.find_by_id(key)
+    with orm.all_tenants():  # an account that isn't found would count as unprotected
+        account = await users.find_by_id(key)
     if _is_own(key):
         return account is not None and await allows(settings.can_operate, user=account)
     # A stale membership counts too: whoever can change the account could make it valid again.

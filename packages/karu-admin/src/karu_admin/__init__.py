@@ -7,6 +7,7 @@ from karu_admin.models import AdminMember
 from karu_admin.package import AdminPackage
 from karu_admin.resources import Resource
 from karu_admin.rules import anyone
+from karu_admin.tenants import in_tenant
 from karu_admin.uploads import Upload
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "Resource",
     "Upload",
     "anyone",
+    "in_tenant",
     "is_member",
     "page",
     "record_change",

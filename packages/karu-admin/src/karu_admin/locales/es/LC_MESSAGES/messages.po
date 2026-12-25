@@ -15,6 +15,10 @@ msgstr ""
 msgid "Admin"
 msgstr "Administración"
 
+#: handlers/deletions.py
+msgid "Another record has one of its values now."
+msgstr "Otro registro tiene ahora uno de sus valores."
+
 #: views/dashboard.html
 msgid "App"
 msgstr "Aplicación"
@@ -23,9 +27,25 @@ msgstr "Aplicación"
 msgid "Back to the overview"
 msgstr "Volver al resumen"
 
+#: views/records/index.html
+msgid "Current"
+msgstr "Actuales"
+
 #: views/dashboard.html
 msgid "Debug mode is on in production. It shows visitors details of errors: set APP_DEBUG=false."
 msgstr "El modo de depuración está activo en producción y muestra a los visitantes detalles de los errores: configura APP_DEBUG=false."
+
+#: views/records/show.html
+msgid "Delete"
+msgstr "Eliminar"
+
+#: views/records/show.html
+msgid "Delete this record"
+msgstr "Eliminar este registro"
+
+#: views/records/index.html
+msgid "Deleted"
+msgstr "Eliminados"
 
 #: views/login.html
 msgid "Email address"
@@ -34,6 +54,10 @@ msgstr "Correo electrónico"
 #: views/dashboard.html
 msgid "Environment"
 msgstr "Entorno"
+
+#: views/records/index.html
+msgid "Kind of records"
+msgstr "Tipo de registros"
 
 #: views/layout.html
 msgid "Menu"
@@ -60,6 +84,10 @@ msgstr "Abrir"
 msgid "Open {key}"
 msgstr "Abrir {key}"
 
+#: handlers/deletions.py
+msgid "Other records still need this one."
+msgstr "Otros registros todavía necesitan este."
+
 #: views/dashboard.html views/layout.html
 msgid "Overview"
 msgstr "Resumen"
@@ -81,6 +109,10 @@ msgstr "Contraseña"
 msgid "Previous"
 msgstr "Anterior"
 
+#: views/records/show.html
+msgid "Restore"
+msgstr "Restaurar"
+
 #: views/records/index.html
 msgid "Search"
 msgstr "Buscar"
@@ -101,13 +133,29 @@ msgstr "Saltar al contenido"
 msgid "Stay signed in"
 msgstr "Mantener la sesión iniciada"
 
+#: handlers/deletions.py
+msgid "The record is deleted."
+msgstr "El registro se ha eliminado."
+
+#: handlers/deletions.py
+msgid "The record is restored."
+msgstr "El registro se ha restaurado."
+
 #: handlers/sessions.py
 msgid "These credentials don't match an account."
 msgstr "Estos datos no corresponden a ninguna cuenta."
 
+#: views/records/show.html
+msgid "This can't be undone."
+msgstr "Esto no se puede deshacer."
+
 #: display.py
 msgid "Yes"
 msgstr "Sí"
+
+#: views/records/show.html
+msgid "You can restore it later."
+msgstr "Podrás restaurarlo más tarde."
 
 #: views/errors/403.html
 msgid "Your account can't use this page. Ask an administrator, or sign in with another account."

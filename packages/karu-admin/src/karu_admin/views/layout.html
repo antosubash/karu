@@ -19,6 +19,8 @@
   </nav>
   <main id="content" class="content">
     {% block heading %}<h1>{{ self.title() }}</h1>{% endblock %}
+    {% if flash("admin_status") %}<p class="notice" role="status">{{ flash("admin_status") }}</p>{% endif %}
+    {% if flash("admin_problem") %}<p class="problem" role="alert">{{ flash("admin_problem") }}</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
 </div>

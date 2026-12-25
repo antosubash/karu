@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Database:** deleting a row that `ON DELETE RESTRICT` protects raises `ForeignKeyViolationError` on PostgreSQL 18 too. It was a plain `DBError`.
 - **Models:** `orm.from_route()` answers with a `404` instead of a `500` for a key that the column can't have, such as a too large number on PostgreSQL or a date without a time zone. It finds records by an enum whose values are numbers.
 - **Models:** `orm.from_route()` raises an error for a model whose primary key has several columns. It used the first column alone, which could find the wrong record. Set `__route_key__` to a unique column.
 

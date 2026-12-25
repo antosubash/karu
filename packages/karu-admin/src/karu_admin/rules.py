@@ -8,12 +8,17 @@ from typing import Any
 from karu.auth import Ability, Decision
 
 type Rule = Callable[..., bool | Decision | Awaitable[bool | Decision]]
-"""Answers for the signed-in user, who is the first argument."""
+"""Answers for the signed-in user, who is the first argument. A record can be the second."""
 
 
-def anyone(_: Any, /) -> bool:  # noqa: ANN401 - the app's user, of any class
+def anyone(*_: Any) -> bool:  # noqa: ANN401 - the app's user and record
     """Allow everyone who may use the panel."""
     return True
+
+
+def no_one(*_: Any) -> bool:  # noqa: ANN401 - the app's user and record
+    """Allow nobody. This is what counts until the app says otherwise."""
+    return False
 
 
 def ability(rule: Rule) -> Ability[Any]:

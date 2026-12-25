@@ -7,8 +7,15 @@
   <label for="q">{{ _("Search") }}</label>
   <input id="q" name="q" type="search" maxlength="200" value="{{ term }}">
   {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+  {% if deleted %}<input type="hidden" name="deleted" value="1">{% endif %}
   <button type="submit">{{ _("Search") }}</button>
 </form>
+{% endif %}
+{% if section.restores %}
+<nav class="kinds" aria-label="{{ _('Kind of records') }}">
+  <a href="{{ link(deleted=0, sort=sort) }}"{% if not deleted %} aria-current="page"{% endif %}>{{ _("Current") }}</a>
+  <a href="{{ link(deleted=1, sort=sort) }}"{% if deleted %} aria-current="page"{% endif %}>{{ _("Deleted") }}</a>
+</nav>
 {% endif %}
 <p class="count">{{ ngettext("{n} record", "{n} records", records.total) }}</p>
 {% if records.items %}

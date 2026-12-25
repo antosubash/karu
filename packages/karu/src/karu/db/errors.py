@@ -175,7 +175,7 @@ def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
         sqlstate = _extract_sqlstate(exc)
         if sqlstate == "23505":
             return UniqueViolationError(str(exc))
-        if sqlstate == "23503":
+        if sqlstate in ("23503", "23001"):  # PostgreSQL 18 has the second for ON DELETE RESTRICT
             return ForeignKeyViolationError(str(exc))
         if sqlstate == "23502":
             return NotNullViolationError(str(exc))

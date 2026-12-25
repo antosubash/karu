@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading from 0.2.1
 
-1. **Install it:** `uv lock --upgrade-package karu && uv sync`. The app now refuses to start when a setting needs an extra that is not installed, and names the extra.
+1. **Install it:** `uv lock --upgrade-package karu && uv sync`. The app now refuses to start when a setting needs an extra that is not installed, and names the extra. An app that `0.2.1` made with `--db postgres` also needs `uv add --dev "karu[sqlite]"` to run its database tests.
 2. **Check your database:** run `python main.py migrate:check`. It lists rules that `0.2.1` made wrongly (`t.unique("a", "b")` covered only `a`) and values that don't fit their column. It changes nothing. Repair them as the database guide shows under [repairing rules](https://github.com/antosubash/karu/blob/v0.3.0/packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) and [correcting values](https://github.com/antosubash/karu/blob/v0.3.0/packages/karu/src/karu/docs/database-and-migrations.md#correcting-values-that-021-stored-on-sqlite).
 3. **Run `migrate` before new processes take traffic:** `/ready` answers `503` while migrations are pending.
 4. **Replace all servers together:** channel authorization tokens have a new format, and servers of the two versions refuse each other's tokens.

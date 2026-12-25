@@ -10,8 +10,8 @@ from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHea
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
-from karu_admin.handlers import changes, dashboard, deletions, records, sessions
-from karu_admin.middleware import RequireAccess, signed_in_user
+from karu_admin.handlers import changes, dashboard, deletions, jobs, records, sessions
+from karu_admin.middleware import RequireAccess, RequireOperator, signed_in_user
 from karu_admin.urls import login_address
 
 # The panel loads nothing from elsewhere and has no scripts or styles in its pages.
@@ -63,3 +63,12 @@ def _private_pages(router: Router) -> None:
     router.post("/data/{section}/edit/{record}", changes.update).name("changes.update")
     router.post("/data/{section}/delete/{record}", deletions.store).name("deletions.store")
     router.post("/data/{section}/restore/{record}", deletions.destroy).name("deletions.destroy")
+    router.middleware(RequireOperator()).group(_operator_pages)
+
+
+def _operator_pages(router: Router) -> None:
+    """What concerns the running app and not its records."""
+    router.get("/jobs", jobs.index).name("jobs.index")
+    router.get("/jobs/{connection}/{job}", jobs.show).name("jobs.show")
+    router.post("/jobs/{connection}/{job}/retry", jobs.store).name("jobs.store")
+    router.post("/jobs/{connection}/{job}/delete", jobs.destroy).name("jobs.destroy")

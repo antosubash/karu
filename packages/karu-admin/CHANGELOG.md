@@ -7,4 +7,5 @@
 - `AdminPackage(resources=(Resource(Post),))` lists the app's models with search, sorting and pages, and shows each record.
 - `Resource(Post, can_create=..., can_edit=...)` lets admins add and change records, in a form made from the model's columns.
 - `Resource(Post, fields=..., rules=..., labels=...)` chooses what the form asks for, what the app checks in it, and what the fields are called.
+- `AdminPackage(can_operate=...)` shows the failed jobs to whom you choose, who can run them again or delete them.
 - `Resource(Post, can_delete=...)` lets admins delete records, and restore those of models with `orm.SoftDeletes`.

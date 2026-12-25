@@ -27,3 +27,11 @@ class RequireAccess:
     async def handle(self, request: Request, next: Next) -> Response:
         await authorize(services_of(Settings).can_enter)
         return await next(request)
+
+
+class RequireOperator:
+    """Ask ``AdminPackage(can_operate=...)``, for the pages about the running app."""
+
+    async def handle(self, request: Request, next: Next) -> Response:
+        await authorize(services_of(Settings).can_operate)
+        return await next(request)

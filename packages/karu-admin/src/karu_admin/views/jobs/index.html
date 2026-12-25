@@ -1,0 +1,32 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Failed jobs") }}{% endblock %}
+{% block content %}
+{% if forgets %}
+<p>{{ _("The {name} queue connection doesn't keep the jobs that fail. Use the database or Redis to see them here.", name=forgets) }}</p>
+{% endif %}
+<p class="count">{{ ngettext("{n} failed job", "{n} failed jobs", total) }}{% if total > rows | length %} · {{ _("the newest {n} are shown", n=rows | length) }}{% endif %}</p>
+{% if rows %}
+<div class="scroll" role="region" aria-label="{{ _('Failed jobs') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Job") }}</th>
+        <th scope="col">{{ _("Queue") }}</th>
+        <th scope="col">{{ _("Error") }}</th>
+        <th scope="col">{{ _("Failed at") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><a href="{{ row.url }}">{{ row.name or _("Unreadable job") }}</a></td>
+        <td>{{ row.queue }}</td>
+        <td>{{ row.error }}</td>
+        <td>{{ row.failed_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

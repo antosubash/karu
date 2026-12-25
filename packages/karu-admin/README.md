@@ -108,6 +108,16 @@ Some columns are only shown: a time of day with a zone, a type that your app def
 
 The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database isn't checked. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it. The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.
 
+## Look after the running app
+
+Some pages are about the app itself and not its records. Nobody sees them until you say who may:
+
+```python
+AdminPackage(can_operate=lambda user: user.is_owner)
+```
+
+**Failed jobs** lists the 100 newest jobs that failed for good, on every queue connection that keeps them. Each has a page with its arguments and the whole traceback, and can be run again or deleted there. Values with a name like `password` or `token` are left out, as in the log, and so are those that you name in `log_secret_keys`. The arguments of Karu's own jobs aren't shown at all, because a queued mail can have a password reset link in it, and neither are the values that a validation error quotes from them. Other errors, and the arguments of your own jobs, can still hold private data, so choose well who may look. For all jobs at once, use `queue:retry all` and `queue:flush`, with `--connection=` for another than the default.
+
 ## Who may use it
 
 | Command | What it does |
@@ -133,6 +143,7 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `resources`:** the models to show.
 - **Option `path`:** the address of the panel, `/admin` by default.
 - **Option `can_enter`:** who may use it.
+- **Option `can_operate`:** who may see and use the pages about the running app.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
 - **Routes:** everything under `path`. They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them.
 - **A table:** `admin_members`.

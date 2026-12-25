@@ -68,7 +68,7 @@ SPANISH = (
     + 'msgstr[0] "{n} abierto"\nmsgstr[1] "{n} abiertos"\n'
 )
 FRAMEWORK = (
-    pair("Field required", "Campo obligatorio")
+    pair("The {field} field is required.", "El campo {field} es obligatorio.")
     + pair("Input should be greater than {gt}", "Debe ser mayor que {gt}")
     + 'msgid "String should have at least {min_length} character"\n'
     + 'msgid_plural "String should have at least {min_length} characters"\n'
@@ -248,7 +248,10 @@ async def test_validation_messages_are_translated(client: TestClient) -> None:
     errors = (await client.post("/signup", json=wrong_code, headers=headers)).json()["errors"]
     assert errors["code"] == ["Hola debe contener a."]
     missing = (await client.post("/signup", json={}, headers=headers)).json()["errors"]
-    assert missing["name"] == ["Campo obligatorio"]
+    assert missing["name"] == ["El campo name es obligatorio."]
+    blank = {"name": None, "age": None}
+    empty = (await client.post("/signup", json=blank, headers=headers)).json()["errors"]
+    assert empty["age"] == ["El campo age es obligatorio."]
     plain = (await client.post("/signup", json=body, headers={"Accept": "application/json"})).json()
     assert plain["errors"]["name"] == ["String should have at least 3 characters"]
 

@@ -137,7 +137,8 @@ async def test_offset_pages(handle: DB) -> None:
         simple = await orm.simple_paginate(s, query, page=3, per_page=4)
         assert [text.number for text in simple.items] == [8, 9, 10]
         assert not simple.has_more
-        assert (await orm.simple_paginate(s, query, page=2**62)).items == []
+        with pytest.raises(ValueError, match="page"):
+            await orm.simple_paginate(s, query, page=2**62)
         with pytest.raises(ValueError, match="per_page"):
             await orm.paginate(s, query, per_page=0)
 

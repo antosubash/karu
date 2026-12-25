@@ -9,6 +9,7 @@ from karu.i18n import gettext as _
 from karu.web import Request, Response, redirect
 from sqlalchemy.orm.exc import StaleDataError
 
+from karu_admin.accounts import forbid_protected, is_operator
 from karu_admin.display import key_text
 from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
@@ -22,9 +23,14 @@ async def store(request: Request) -> Response:
         async with db.session() as session:
             record = await find_record(session, section, request, lock=True)
             await authorize(section.can_delete, record)
+            operator = await is_operator()
+            await forbid_protected(record, operator=operator)  # SoftDeletes leaves no trace below
             key = key_text(getattr(record, section.key.key))
             session.add(of_record("record.delete", section, record))
             await session.delete(record)
+            # What the relationships take with it, before the database is told.
+            for gone in list(session.deleted):
+                await forbid_protected(gone, operator=operator)
     except (ForeignKeyViolationError, NotNullViolationError):
         request.session.flash("admin_problem", _("Other records still need this one."))
     except (DBError, StaleDataError) as exc:
@@ -48,8 +54,11 @@ async def destroy(request: Request) -> Response:
             record = await find_record(session, section, request, deleted=True, lock=True)
             await authorize(section.can_delete, record)
             key = key_text(getattr(record, section.key.key))
+            operator = await is_operator()
             record.deleted_at = None
             session.add(of_record("record.restore", section, record))
+            await session.flush()
+            await forbid_protected(record, operator=operator)  # as the account is once it is back
     except UniqueViolationError:
         request.session.flash("admin_problem", _("Another record has one of its values now."))
     except (DBError, StaleDataError) as exc:

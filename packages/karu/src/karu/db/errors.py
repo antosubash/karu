@@ -75,7 +75,13 @@ class UniqueViolationError(DBError):
 
 
 class ForeignKeyViolationError(DBError):
-    """Raised when a foreign key constraint is violated."""
+    """Raised when a foreign key constraint is violated. A request answers 409."""
+
+    status_code: int = 409
+
+    def http_error(self) -> HttpError:
+        """What a request answers. ``str(self)`` keeps the database's message, for logs."""
+        return ConflictError()
 
 
 class NotNullViolationError(DBError):

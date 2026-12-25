@@ -118,7 +118,7 @@ msgstr "No se pudo enviar el mensaje. Vuelve a intentarlo."
 msgid "The requested page could not be rendered."
 msgstr "No se ha podido mostrar la página solicitada."
 
-#: resources/js/hooks/useChat.ts
+#: resources/js/components/FlashBanner.tsx resources/js/hooks/useChat.ts
 msgid "The server could not be reached. Please try again."
 msgstr "No se pudo conectar con el servidor. Vuelve a intentarlo."
 
@@ -141,6 +141,10 @@ msgstr "Título"
 #: resources/js/hooks/useChat.ts
 msgid "Too many messages. Wait a minute and try again."
 msgstr "Demasiados mensajes. Espera un minuto y vuelve a intentarlo."
+
+#: resources/js/pages/Error.tsx
+msgid "Try again"
+msgstr "Volver a intentarlo"
 
 #: resources/js/pages/Chat.tsx
 msgid "Which notes mention shipping?"

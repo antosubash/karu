@@ -23,9 +23,9 @@ from karu.web._debug_page import (
     scrub_headers,
     scrub_secret_text,
 )
-from karu.web._error_views import render_error_view
+from karu.web._error_views import render_error_view, retry_url, visitor_message
 from karu.web.redirect import back as redirect_back
-from karu.web.redirect import is_safe_redirect
+from karu.web.redirect import same_origin_referer
 from karu.web.request import Request
 from karu.web.response import Response, json_response
 
@@ -105,9 +105,7 @@ def _is_bad_address(request: Request, exc: BaseException) -> bool:
     """
     if not getattr(exc, "of_query", False) or request.is_inertia:
         return False
-    scheme = "https" if request.is_secure else "http"
-    referer = request.headers.get("referer", "")
-    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+    if referer := same_origin_referer(request):
         return referer == request.full_url
     if request.headers.get("sec-fetch-site") in ("none", "cross-site"):  # typed, or a link
         return True
@@ -173,6 +171,8 @@ def render_error(
             payload["message"] = scrub_secret_text(str(exc), request) or detail
         return json_response(payload, status=status, headers=headers)
 
+    if isinstance(exc, HttpError):
+        detail = visitor_message(exc)
     # Expected 4xx answers need no traceback, also while developing.
     show_debug = debug and (not isinstance(exc, HttpError) or status >= 500)
     themed = None if show_debug else render_error_view(request, exc, status, detail)
@@ -181,7 +181,8 @@ def render_error(
     elif show_debug:
         resp = render_debug_html(request, exc, status, detail)
     else:
-        resp = render_prod_html(status, detail, request=request)
+        retry = retry_url(request, status)
+        resp = render_prod_html(status, detail, request=request, retry=retry)
     for k, v in headers.items():
         resp = resp.with_header(k, v)
     return resp

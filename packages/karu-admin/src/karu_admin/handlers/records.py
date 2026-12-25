@@ -14,6 +14,7 @@ from karu.web import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Bundle
 
+from karu_admin.accounts import is_operator, is_protected
 from karu_admin.display import key_from, key_text, shortened, text_of
 from karu_admin.fields import Field
 from karu_admin.lookup import among, find_record, find_section
@@ -104,6 +105,8 @@ async def _actions(
     if not section.deletes and section.edit_form is None:
         return {}  # without reading the whole record, which a rule could need
     record = await find_record(session, section, request, deleted=deleted)
+    if await is_protected(record, operator=await is_operator()):
+        return {"protected": True}
     key, actions = key_text(getattr(record, section.key.key)), dict[str, Any]()
     if not deleted and await allows(section.can_edit, record):
         actions["edit_url"] = address("changes.edit", section.name, key)

@@ -21,6 +21,14 @@ from karu.validation import Exists, FieldRule, ValidationError, field
 from karu.web import Request, Response, redirect
 from sqlalchemy.orm.exc import StaleDataError
 
+from karu_admin.accounts import (
+    email_note,
+    forbid_protected,
+    is_operator,
+    is_protected,
+    keeps_accounts,
+    refusal,
+)
 from karu_admin.display import key_text, text_of
 from karu_admin.forms import Form, Input
 from karu_admin.history import of_record
@@ -47,7 +55,7 @@ async def store(request: Request) -> Response:
     section = await find_section(request)
     await authorize(section.can_create)
     form = _given(section.create_form)
-    sent = await _sent(request)
+    sent, operator = await _sent(request), await is_operator()
     try:
         values = await form.read_new(request, sent, *_rules(section, form))
         async with db.session() as session:
@@ -55,6 +63,8 @@ async def store(request: Request) -> Response:
                 record = section.model(**values)
             session.add(record)
             await session.flush()
+            if await is_protected(record, operator=operator):
+                raise ValidationError({"": [refusal(record)]})
             session.add(of_record("record.create", section, record, values))
             key = key_text(getattr(record, section.key.key))
     except (ValidationError, DBError) as exc:
@@ -70,6 +80,7 @@ async def edit(request: Request) -> Response:
     async with db.session(read_only=True) as session:
         record = await find_record(session, section, request)
         await authorize(section.can_edit, record)
+        await forbid_protected(record, operator=await is_operator())
         form = _given(form)
         texts = {item.name: item.text(getattr(record, item.name)) for item in form.inputs}
         marks = jsonlib.dumps(form.marks(record))
@@ -83,8 +94,11 @@ async def update(request: Request) -> Response:
     form, sent, key = section.edit_form, await _sent(request), None
     try:
         async with db.session() as session:
-            record = await find_record(session, section, request)
+            lock = keeps_accounts(section.model)
+            record = await find_record(session, section, request, lock=lock)
             await authorize(section.can_edit, record)
+            operator = await is_operator()
+            await forbid_protected(record, operator=operator)
             form, key = _given(form), getattr(record, section.key.key)
             rules = _rules(section, form)
             values = await form.read_changes(request, sent, _shown(sent), record, *rules)
@@ -93,6 +107,11 @@ async def update(request: Request) -> Response:
                     setattr(record, name, value)
             if values:
                 session.add(of_record("record.update", section, record, values))
+                await session.flush()
+                if await is_protected(
+                    record, operator=operator
+                ):  # as the account is with the change
+                    raise ValidationError({"": [refusal(record)]})
     except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:
             raise
@@ -151,6 +170,7 @@ async def _show_form(
     general: list[str] = []
     for path, messages in (problems or {}).items():
         by_name.get(path.split(".")[0], general).extend(messages)  # "tags.0" belongs to "tags"
+    note = "" if key is None else await email_note(section.model, by_name, key)
     inputs = [
         _described(item, texts.get(item.name, ""), by_name[item.name], creating=key is None)
         for item in form.inputs
@@ -161,6 +181,7 @@ async def _show_form(
             "section": section,
             "inputs": inputs,
             "problems": general,
+            "note": note,
             "marks": {"name": _MARKS, "value": texts.get(_MARKS, "")},
             "send_to": send_to,
             "back": back,

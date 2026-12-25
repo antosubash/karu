@@ -18,5 +18,8 @@ class Settings:
     can_enter: Ability[Any]
     """Who may use the panel. It is asked on every request."""
 
+    can_operate: Ability[Any]
+    """Who may see and use the pages about the running app, such as the failed jobs."""
+
     sections: Mapping[str, Section]
     """The models that the panel shows, by the name in their address."""

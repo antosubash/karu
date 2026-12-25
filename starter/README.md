@@ -18,7 +18,7 @@ uv run python starter/main.py migrate
 uv run python starter/main.py admin:grant ada@example.com
 ```
 
-With no account for that address, the command asks for a name and a password and creates one. Then open `/admin`, which lists the notes and the users. To run the starter without the panel, remove `_admin_panel()`, its use in `packages=` and the `karu_admin` import from `app/bootstrap.py`, remove `karu-admin` from `pyproject.toml`, and delete `tests/feature/test_admin.py`.
+With no account for that address, the command asks for a name and a password and creates one. Then open `/admin`, which lists the notes and the users, and can add, change and delete notes. To run the starter without the panel, remove `_admin_panel()`, its use in `packages=` and the `karu_admin` import from `app/bootstrap.py`, remove `karu-admin` from `pyproject.toml`, and delete `tests/feature/test_admin.py`. `uv run ruff check --fix starter` then removes the imports that only the panel used.
 
 ## Tests
 

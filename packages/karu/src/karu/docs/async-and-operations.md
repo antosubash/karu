@@ -157,7 +157,7 @@ class ReindexPost:
 
 **Releases vs. tries.** A job released by middleware (`RateLimited`, `WithoutOverlapping`) or by raising `JobReleasedError(delay=...)` is put back on the queue without using up a try: only exceptions count against `tries`. (Releases never count, so a job that is always released is retried forever.) The `sync` queue has nowhere to put a released job, so it logs `queue.job.release_dropped` and doesn't run the job again.
 
-**Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`, and `queue:show <uuid>` prints one with its traceback.
+**Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`, and `queue:show <uuid>` prints one with its traceback. In code, `app.queue.failed_jobs(limit=50)` returns them as `FailedJob` records, the newest first, and `find_failed()`, `retry_failed()` and `forget_failed()` take the `uuid` of one. Pass `connection=` for another than the default.
 
 Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`). In handlers, jobs and commands use `require_app()` — it returns a non-optional `App` (and raises `ScopeError` outside a `UnitScope`), so no narrowing is needed; `current_app()` returns `App | None` for code that may run outside a scope.
 
@@ -207,7 +207,7 @@ Queue console commands:
 | `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--shutdown-timeout=<sec>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
 | `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job and its whole traceback |
-| `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. `all` goes on past a unique job that is already queued, and then exits 1 |
+| `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. A second retry at the same moment is refused, which works across processes only with a shared cache such as Redis. A job that can't be read can't be retried. `all` goes on past a unique job that is already queued, and then exits 1 |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |
 | `queue:flush` | `[--connection=<name>]` | Flush all failed queue jobs |
 | `queue:clear` | `[--queue=<name>] [--connection=<name>]` | Delete the jobs of a queue, except those a worker is running |

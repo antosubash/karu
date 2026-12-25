@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app.models import Note
+from app.models.note import BODY_LENGTH, TITLE_LENGTH
 from karu import db, inertia, orm
 from karu.i18n import gettext as _
 from karu.validation import validate_request
@@ -17,8 +18,8 @@ from karu.web import Request, Response, redirect
 class NoteForm(BaseModel):
     """Validation schema for creating a note through the web form or the JSON API."""
 
-    title: str = Field(default="", min_length=1, max_length=120, validate_default=True)
-    body: str | None = Field(default=None, max_length=10_000)
+    title: str = Field(default="", min_length=1, max_length=TITLE_LENGTH, validate_default=True)
+    body: str | None = Field(default=None, max_length=BODY_LENGTH)
 
     @field_validator("title", mode="before")
     @classmethod

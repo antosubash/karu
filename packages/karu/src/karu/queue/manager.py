@@ -36,6 +36,7 @@ from karu.queue.chains import (
 )
 from karu.queue.contracts import Failer, JobEnvelope, Sizer, runs_inline
 from karu.queue.drivers_local import SyncDriver
+from karu.queue.failed import FailedJob
 from karu.queue.job import JobRegistry
 
 type QueueInterceptorFn = Callable[[str, Any], Any]
@@ -297,6 +298,32 @@ class QueueManager:
 
     async def retry_failed(self, fail_uuid: str, *, connection: str | None = None) -> JobEnvelope:
         return await retry_failed_impl(self, fail_uuid, connection=connection)
+
+    async def failed_jobs(
+        self, *, limit: int | None = None, connection: str | None = None
+    ) -> list[FailedJob]:
+        """Return the failed jobs that a connection stores, the newest first."""
+        drv = self.use(connection)
+        if not isinstance(drv, Failer):
+            return []
+        if limit is not None and callable(latest := getattr(drv, "latest_failed", None)):
+            records = await latest(limit)
+        else:
+            records = (await drv.failed_jobs())[::-1][:limit]
+        return [FailedJob.from_record(record) for record in records]
+
+    async def find_failed(
+        self, fail_uuid: str, *, connection: str | None = None
+    ) -> FailedJob | None:
+        """Return one failed job, or None if the connection doesn't have it."""
+        drv = self.use(connection)
+        record = await drv.find_failed(fail_uuid) if isinstance(drv, Failer) else None
+        return FailedJob.from_record(record) if record is not None else None
+
+    async def forget_failed(self, fail_uuid: str, *, connection: str | None = None) -> bool:
+        """Delete the record of a failed job. False if the connection doesn't have it."""
+        drv = self.use(connection)
+        return isinstance(drv, Failer) and await drv.forget_failed(fail_uuid)
 
     async def pending_count(
         self, queue: str | None = None, *, connection: str | None = None

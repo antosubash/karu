@@ -7,6 +7,8 @@ import re
 from functools import lru_cache
 from urllib.parse import urlsplit
 
+_HOST_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
+
 
 def parse_digits(value: str) -> int | None:
     """Read an unsigned number from a request; ``None`` when it is not one.
@@ -48,11 +50,7 @@ def is_valid_host(value: str) -> bool:
     if port and (not port.startswith(":") or parse_port(port[1:]) is None):
         return False
 
-    if host:
-        for ch in host:
-            if not (ch.isascii() and (ch.isalnum() or ch in "-._")):
-                return False
-    return True
+    return not host or _HOST_NAME_RE.fullmatch(host) is not None
 
 
 def parse_origin(url: str) -> tuple[str, str, int] | None:

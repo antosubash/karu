@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from starlette.datastructures import MutableHeaders
 
@@ -21,6 +22,8 @@ FORWARDED_HEADERS: tuple[str, ...] = (
     "x-forwarded-prefix",
     "x-forwarded-proto",
 )
+
+_RAW_FORWARDED_HEADERS = frozenset(name.encode() for name in FORWARDED_HEADERS)
 
 _FORWARDED_PARAM_RE = re.compile(r'([A-Za-z]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;,\s]+))')
 
@@ -49,6 +52,10 @@ def _parse_ip(value: str) -> IPAddress | None:
         return ipaddress.ip_address(cleaned)
     except ValueError:
         return None
+
+
+#: For the address of the connection, which comes from the server and not from a header.
+_parse_peer = lru_cache(maxsize=1024)(_parse_ip)
 
 
 def _parse_forwarded_header(raw: str) -> list[dict[str, str]]:
@@ -133,7 +140,7 @@ class Proxies:
             return True
         if not self.networks:
             return False
-        addr = _parse_ip(client_addr)
+        addr = _parse_peer(client_addr)
         if addr is None:
             return False
         return any(addr in net for net in self.networks)
@@ -176,11 +183,11 @@ class Proxies:
         is_secure = scheme.strip().lower() == "https"
 
         if not self.is_trusted(client_addr):
-            for name in FORWARDED_HEADERS:
-                if name in headers:
+            if any(name in _RAW_FORWARDED_HEADERS for name, _ in headers.raw):
+                for name in FORWARDED_HEADERS:
                     del headers[name]
             host = raw_host if is_valid_host(raw_host) else "localhost"
-            peer = _parse_ip(client_addr)
+            peer = _parse_peer(client_addr)
             return (str(peer) if peer is not None else client_addr, is_secure, host)
 
         entries = _parse_x_forwarded(headers)

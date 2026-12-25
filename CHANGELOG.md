@@ -15,20 +15,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Views:** a package can bring its own error pages. A route group with `.error_views("billing")` uses `billing::errors/<status>` and `billing::errors/<N>xx` before the app's error views.
 - **URLs:** `app.urls.route_path("posts.show", post)`, and `route_path()` in templates, give a route's address without the host. Links made with it stay on the host the visitor is on.
 - **Models:** `orm.hidden_fields(Post)` names the fields that must not be shown, for code that works with any model, and `orm.from_key(session, Post, text)` finds the record for a key that isn't in the route, or answers with a 404.
+- **Queues:** `app.queue.failed_jobs(limit=50)`, `find_failed()` and `forget_failed()` give typed `FailedJob` records with the job's name, arguments, error and time, on every connection that stores failed jobs.
 - **Testing:** `karu.testing.postgres_schema()` gives a test an empty PostgreSQL schema of its own.
 
 ### Changed
 
 - **Logging:** log lines cost less, because Karu no longer searches text for secrets that can't hold one. The access log line of a JSON request takes about a third of the time.
-- **HTTP:** a small JSON request takes about 12% less time in Karu, which checks the middleware of a stack once and sets all security headers at once.
+- **HTTP:** a small JSON request takes about 20% less time in Karu, which sets up a route's middleware once, finds routes without parameters directly, and copies response headers less often.
 - **Database:** `db.session()` costs less. A block that loads one row takes about 5% less time in Python.
+- **Database:** `db.table()` reads cost about 25% less time in Python when the app has run the same query before with other values.
+- **Database:** each statement of a session costs a little less time in Python.
 
 ### Fixed
 
 - **Logging:** log lines and debug error pages redact secrets in more forms: `x-api-key=x`, `password: x`, JSON inside a string, whole `Cookie` and `Authorization` headers, `--password x`, encoded query strings, tokens in `https://` addresses, and in the keys, paths and enum members of logged values. Text such as `token: expired` therefore loses its next word.
 - **Errors:** debug error pages also hide the names in `Options(log_secret_keys=...)` and secrets in the `Referer` header.
 - **Logging:** a name in `log_secret_keys` also covers longer names that end in it, as the built-in names do: `pin` covers `user_pin`.
+- **Queues:** retrying a failed job twice at the same moment queues it once, if the app's cache is shared. A failed job that can't be read gives a `QueueError` instead of a `ValueError`.
+- **WebSockets:** an HTTP request with the method `WEBSOCKET` answers with a `404`. It ran the WebSocket handler of its path without the origin check.
 - **Database:** deleting a row that `ON DELETE RESTRICT` protects raises `ForeignKeyViolationError` on PostgreSQL 18 too. It was a plain `DBError`.
+- **Testing:** when the server closes a WebSocket, `client.websocket()` now tells the handler that the client has gone, as a real server does. Before, a test waited 5 seconds at the end of the `async with` block and then cancelled the handler.
 - **Models:** `orm.from_route()` answers with a `404` instead of a `500` for a key that the column can't have, such as a too large number on PostgreSQL or a date without a time zone. It finds records by an enum whose values are numbers.
 - **Models:** `orm.from_route()` raises an error for a model whose primary key has several columns. It used the first column alone, which could find the wrong record. Set `__route_key__` to a unique column.
 

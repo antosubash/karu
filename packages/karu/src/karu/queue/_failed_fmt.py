@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from itertools import takewhile
 from typing import Any
 
 from karu.queue.contracts import JobEnvelope
 
 __all__ = [
+    "error_message",
     "extract_job_name",
     "format_failed_at",
     "format_failed_records",
     "format_failed_table_rows",
     "printable",
 ]
+
+
+_HEADER = re.compile(r"(?: *\+ Exception Group )?Traceback \(most recent call last\):$")
+_CHAINED = (
+    "The above exception was the direct cause of the following exception:",
+    "During handling of the above exception, another exception occurred:",
+)
 
 
 def extract_job_name(payload: Any) -> str:
@@ -32,19 +42,27 @@ def printable(text: str) -> str:
     return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
 
 
-def _message(raw: Any) -> str:
+def error_message(raw: Any) -> str:
     """The error of a stored exception: what follows the frames of its last traceback."""
     lines = [line.rstrip() for line in printable(str(raw or "")).strip().splitlines()]
-    starts = [i for i, line in enumerate(lines) if line.startswith("Traceback (")]
+    # Any other line like this belongs to a message that quotes a traceback.
+    starts = [
+        i
+        for i, line in enumerate(lines)
+        if _HEADER.match(line) and (i == 0 or (i > 1 and lines[i - 2] in _CHAINED))
+    ]
     if starts:
         after = lines[starts[-1] + 1 :]
+        if lines[starts[-1]].lstrip().startswith("+"):  # a group, whose lines are in a frame
+            own = takewhile(lambda line: line.startswith(("  | ", "  |")), after)
+            after = [line[4:] for line in own]
         first = next((i for i, line in enumerate(after) if line[:1].strip()), None)
         lines = after[first:] if first is not None else lines[-1:]
     return "\n".join(lines).strip() or "-"
 
 
 def _summarize_exception(raw: Any, max_len: int = 60) -> str:
-    summary = _message(raw).splitlines()[0]
+    summary = error_message(raw).splitlines()[0]
     if len(summary) > max_len:
         return summary[: max_len - 1] + "…"
     return summary
@@ -81,7 +99,7 @@ def format_failed_records(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
             "job": extract_job_name(r.get("payload")),
             "connection": str(r.get("connection", "")),
             "queue": str(r.get("queue", "")),
-            "exception": _message(r.get("exception")).splitlines()[0],
+            "exception": error_message(r.get("exception")).splitlines()[0],
             "failed_at": format_failed_at(r.get("failed_at")),
         }
         for r in rows

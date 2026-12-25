@@ -11,10 +11,13 @@
 <div class="frame">
   <nav class="menu" aria-label="{{ _('Menu') }}">
     <ul>
-      <li><a href="{{ route_path('admin.dashboard') }}"{% if not section %} aria-current="page"{% endif %}>{{ _("Overview") }}</a></li>
+      <li><a href="{{ route_path('admin.dashboard') }}"{% if not section and not tool %} aria-current="page"{% endif %}>{{ _("Overview") }}</a></li>
       {% for item in menu %}
       <li><a href="{{ route_path('admin.records.index', item.name) }}"{% if section and section.name == item.name %} aria-current="page"{% endif %}>{{ _(item.label) }}</a></li>
       {% endfor %}
+      {% if can_operate %}
+      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
+      {% endif %}
     </ul>
   </nav>
   <main id="content" class="content">

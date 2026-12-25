@@ -2798,13 +2798,19 @@ async def test_fake_workflows_resume_a_run_they_did_not_start(tmp_path: Path) ->
 def _side_by_side(flow: Harness, keys: dict[str, str | None], *, listen: bool = True) -> Body:
     """Flows "a" and "b" that each load and then charge; "a" loads slower, but replays first."""
 
+    asked: set[str] = set()
+
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         async def one(name: str) -> list[Any]:
             async def load() -> None:
                 if name == "a":
-                    await _until(lambda: "charge-b" in flow.calls)
+                    # Without a key, "b" is refused and never charges.
+                    await _until(
+                        lambda: "charge-b" in flow.calls or (keys["b"] is None and "b" in asked)
+                    )
 
             await ctx.step(f"load-{name}", load)
+            asked.add(name)
             return [name, await ctx.parallel(flow.call(f"charge-{name}"), key=keys[name])]
 
         results = await asyncio.gather(one("a"), one("b"), return_exceptions=not listen)

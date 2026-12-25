@@ -15,7 +15,7 @@ from karu_admin.commands import GrantCommand, MembersCommand, RevokeCommand
 from karu_admin.migrations import MIGRATIONS
 from karu_admin.resources import Resource, sections_of
 from karu_admin.routes import routes_at
-from karu_admin.rules import Rule, ability
+from karu_admin.rules import Rule, ability, no_one
 from karu_admin.settings import Settings
 
 _HERE = Path(__file__).parent
@@ -34,11 +34,18 @@ class AdminPackage:
     can_enter: Rule = is_member
     """Who may use the panel, given the signed-in user. By default whom ``admin:grant`` let in."""
 
+    can_operate: Rule = no_one
+    """Who may see the failed jobs, and run them again or delete them. By default nobody."""
+
     session: StartSession = field(default_factory=StartSession)
     """The same as in the app's own middleware, if that gives ``StartSession`` a store."""
 
     def register(self, r: Registrar) -> None:
-        settings = Settings(can_enter=ability(self.can_enter), sections=sections_of(self.resources))
+        settings = Settings(
+            can_enter=ability(self.can_enter),
+            can_operate=ability(self.can_operate),
+            sections=sections_of(self.resources),
+        )
         r.services(settings)
         r.migrations(*MIGRATIONS)
         r.commands(GrantCommand(), RevokeCommand(), MembersCommand())

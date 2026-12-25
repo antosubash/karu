@@ -42,7 +42,7 @@ async def test_panel_inherits_app_brand_and_mobile_first_markup() -> None:
 
         records = await client.get("/admin/data/users")
         records.assert_ok()
-        records.assert_see('data-label="Open"')
+        records.assert_see('<td class="open">')
         records.assert_see('data-label="Email"')
 
 

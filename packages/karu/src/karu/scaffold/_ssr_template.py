@@ -143,29 +143,53 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ),
     "tests/conftest.py": TESTS_CONFTEST,
     "public/css/app.css": (
+        "* { box-sizing: border-box; }\n"
         ":root {\n"
-        "  color-scheme: light dark; /* as the system is set */\n"
+        "  color-scheme: var(--karu-color-scheme, light dark);\n"
+        "  font: 1rem/1.5 var(--karu-font-sans, system-ui, -apple-system, sans-serif);\n"
+        "  background: var(--karu-bg, light-dark(#f8fafc, #0f1419));\n"
+        "  color: var(--karu-ink, light-dark(#0f172a, #eef2f7));\n"
         "}\n"
         "body {\n"
-        "  font-family: system-ui, sans-serif;\n"
         "  margin: 0;\n"
-        "  padding: 2rem;\n"
-        "  line-height: 1.5;\n"
+        "  min-height: 100dvh;\n"
+        "  padding: max(1.25rem, env(safe-area-inset-top)) "
+        "max(1rem, env(safe-area-inset-inline-end)) "
+        "max(2rem, env(safe-area-inset-bottom)) "
+        "max(1rem, env(safe-area-inset-inline-start));\n"
         "}\n"
-        "main {\n"
-        "  max-width: 48rem;\n"
-        "  margin: 0 auto;\n"
+        "main { max-width: 44rem; margin: 0 auto; }\n"
+        "a { color: var(--karu-accent, light-dark(#1d4ed8, #60a5fa)); }\n"
+        "label { display: block; margin-block: .75rem .35rem; font-weight: 500; }\n"
+        "input, textarea, select {\n"
+        "  display: block; width: 100%; min-height: 2.75rem; margin-block-start: .35rem;\n"
+        "  padding: .6rem .75rem; font: inherit; font-size: max(1rem, 16px);\n"
+        "  color: inherit; background: var(--karu-surface, light-dark(#ffffff, #171d24));\n"
+        "  border: 1px solid var(--karu-border, light-dark(#dce3ec, #2b3544));\n"
+        "  border-radius: var(--karu-radius, .5rem);\n"
         "}\n"
+        "button {\n"
+        "  display: inline-flex; align-items: center; justify-content: center;\n"
+        "  min-height: 2.75rem; margin-block-start: 1rem; padding: .6rem 1.2rem;\n"
+        "  font: inherit; font-weight: 600; cursor: pointer;\n"
+        "  color: var(--karu-on-accent, light-dark(#ffffff, #09111f));\n"
+        "  background: var(--karu-accent, light-dark(#1d4ed8, #60a5fa));\n"
+        "  border: 1px solid transparent; border-radius: var(--karu-radius, .5rem);\n"
+        "}\n"
+        "@media (min-width: 48rem) { body { padding: 2.5rem 1.5rem; } }\n"
     ),
     "resources/views/layouts/base.html": (
         "<!doctype html>\n"
-        '<html lang="{{ locale() }}" dir="{{ text_direction() }}">\n'
+        '<html lang="{{ locale() }}" dir="{{ text_direction() }}"'
+        '{% if theme_mode() %} data-theme="{{ theme_mode() }}"{% endif %}>\n'
         "<head>\n"
         '  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1, '
+        'viewport-fit=cover">\n'
         "  {% block head %}"
         "{{ head().title(app_name | default('{{app_name}}')).render() }}"
         "{% endblock %}\n"
+        '  <link rel="stylesheet" href="{{ theme_stylesheet() }}">\n'
         '  <link rel="stylesheet" href="/static/css/app.css">\n'
         "</head>\n"
         "<body>\n"

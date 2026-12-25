@@ -11,21 +11,21 @@ export default function ErrorPage({ status, message }: ErrorProps) {
   return (
     <>
       <Head title={_("{status} — Error", { status })} />
-      <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-6 py-16 text-center">
-        <div className="w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-10 shadow-2xl">
-          <p className="text-sm font-semibold tracking-widest text-emerald-700 dark:text-emerald-400">
+      <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
+        <div className="w-full rounded-3xl border border-border bg-surface p-8 shadow-sm sm:p-10">
+          <p className="text-sm font-semibold tracking-widest text-accent">
             HTTP {status}
           </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
             {_("Something went wrong")}
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+          <p className="mt-3 text-sm leading-relaxed text-ink-muted">
             {message || _("The requested page could not be rendered.")}
           </p>
           <div className="mt-8">
             <Link
               href="/"
-              className="inline-flex items-center rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition hover:opacity-90"
             >
               {_("Back home")}
             </Link>

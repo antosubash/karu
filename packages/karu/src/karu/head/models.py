@@ -30,6 +30,8 @@ class HeadConfig:
     default_description: str = ""
     default_image: str | None = None
     twitter_site: str | None = None
+    default_icons: tuple[Icon, ...] = ()
+    default_theme_colors: tuple[ThemeColor, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

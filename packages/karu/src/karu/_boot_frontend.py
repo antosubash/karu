@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from karu._internal.fs import resolve_app_dir
 
-__all__ = ["FrontendAppMixin", "build_translations", "init_frontend_state", "reset_frontend_state"]
+__all__ = [
+    "FrontendAppMixin",
+    "build_brand",
+    "build_translations",
+    "init_frontend_state",
+    "reset_frontend_state",
+]
 
 
 def init_frontend_state(app: Any, registrar: Any) -> None:
@@ -20,6 +27,22 @@ def init_frontend_state(app: Any, registrar: Any) -> None:
 def reset_frontend_state(app: Any) -> None:
     """Drop what the lazy properties built."""
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
+
+
+def build_brand(app: Any) -> Any:
+    """Resolve and validate ``Options.brand`` at boot, falling back to ``APP_NAME``."""
+    from karu.brand.models import Brand
+
+    opt = app.options.brand
+    if opt is None:
+        return Brand(name=app.config.app.name)
+    resolved = opt(app.config) if callable(opt) else opt
+    if not isinstance(resolved, Brand):
+        raise TypeError(
+            "Options.brand must be a Brand or callable returning Brand, "
+            f"got {type(resolved).__name__}."
+        )
+    return resolved.with_default_name(app.config.app.name)
 
 
 def build_translations(app: Any, registrar: Any) -> Any:
@@ -45,8 +68,19 @@ def _build_head_config(app: Any) -> Any:
 
     opt = app.options.head
     if callable(opt):
-        return opt(app.config)
-    return opt if isinstance(opt, HeadConfig) else HeadConfig(site_name=app.config.app.name)
+        cfg = opt(app.config)
+    elif isinstance(opt, HeadConfig):
+        cfg = opt
+    else:
+        cfg = HeadConfig(site_name=app.brand.name)
+    if app.options.brand is not None and isinstance(cfg, HeadConfig):
+        cfg = replace(
+            cfg,
+            site_name=cfg.site_name or app.brand.name,
+            default_icons=cfg.default_icons or app.brand.icons(),
+            default_theme_colors=cfg.default_theme_colors or app.brand.theme_colors(),
+        )
+    return cfg
 
 
 def _build_vendor_assets(app: Any) -> Any:
@@ -65,6 +99,7 @@ def _build_vite(app: Any) -> Any:
 
 
 def _build_views(app: Any) -> Any:
+    from karu.brand.middleware import theme_mode
     from karu.head.head import Head
     from karu.view._head_global import HeadGlobal
     from karu.view.engine import ViewEngine
@@ -79,6 +114,9 @@ def _build_views(app: Any) -> Any:
     engine.register_function("vite", app.vite.tags)
     engine.register_function("vite_react_refresh", app.vite.react_refresh)
     engine.register_function("vendor_asset", app.vendor_assets.asset_url)
+    engine.register_function("theme_stylesheet", lambda: app.theme_stylesheet.url)
+    engine.register_function("theme_mode", theme_mode)
+    engine.share("brand", app.brand)
     if app.options.configure_views is not None:
         app.options.configure_views(engine)
     return engine

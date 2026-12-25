@@ -99,6 +99,10 @@ msgstr "Vaciar"
 msgid "Clear this store"
 msgstr "Vaciar este almacén"
 
+#: views/layout.html
+msgid "Close"
+msgstr "Cerrar"
+
 #: views/caches/index.html
 #, python-brace-format
 msgid "Clear {store}"

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Framework
+
+- **Branding and theming (`karu.brand`):** added `Brand`, `ColorPair`, `ThemeTokens`, `Options(brand=...)`, `ThemePreference`, and a content-hashed, CSP-safe `/_karu/theme.css` stylesheet emitting semantic `--karu-*` CSS custom properties (`light-dark()`). `karu.view` exposes `brand`, `theme_stylesheet()`, and `theme_mode()`, `karu.head` inherits brand favicons and `theme-color` metadata, built-in fallback error pages pick up the app's brand, and `starter` / `karu new` scaffolds wire `--karu-*` into Tailwind v4 `@theme inline` and mobile-first `--ssr` CSS.
+
+### Admin panel
+
+- **Mobile-first layout and branding:** `karu-admin` now inherits `Options(brand=...)` (or takes its own `AdminPackage(brand=...)` override) and ships a mobile-first, zero-script redesign with a native HTML Popover drawer, responsive table-to-card lists on small screens, `>= 16px` inputs, and `44px` touch targets under the same strict CSP.
+
 ### Page builder
 
 - Added the `karu-pages` package: a zero-build drag-and-drop visual page builder and CMS at `/builder` with 18 built-in components (including interactive maps, rich text, video embeds, CSRF-protected forms, and synced sections), cross-package extensibility via `extend(r)`, on-demand client-side hydration, dev-to-prod JSON bundle export/import with automatic snapshots and batch rollback, staged drafts with optimistic locking, scheduled publishing, media library uploads, loop-safe redirects, multi-locale pages, XML sitemap, and public page caching with ETags. See its [README](https://github.com/antosubash/karu/blob/main/packages/karu-pages/README.md).

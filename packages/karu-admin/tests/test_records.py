@@ -188,7 +188,7 @@ async def _save(*posts: Post) -> None:
 
 def _titles(page: Any) -> list[str]:
     known = ("Apple", "Banana", "Cherry", "100% juice", "100 juices")
-    places = {title: page.text.find(f"<td>{title}</td>") for title in known}
+    places = {title: page.text.find(f">{title}</td>") for title in known}
     return sorted((t for t, place in places.items() if place > 0), key=lambda t: places[t])
 
 
@@ -242,7 +242,7 @@ async def test_a_long_list_has_pages(client: Browser) -> None:
     page.assert_see_text("30 records").assert_see_text("Page 1 of 2").assert_dont_see("Post 25<")
     page.assert_see('href="/admin/data/blog-posts?q=Post&amp;sort=id&amp;page=2"')
     page = await client.get("/admin/data/blog-posts?q=Post&sort=id&page=2")
-    page.assert_see("<td>Post 25</td>").assert_dont_see('rel="next"')
+    page.assert_see(">Post 25</td>").assert_dont_see('rel="next"')
     (await client.get("/admin/data/blog-posts?page=x")).assert_status(400)
 
 

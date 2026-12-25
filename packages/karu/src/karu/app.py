@@ -44,6 +44,8 @@ from karu.web.send import ASGISend
 
 if TYPE_CHECKING:
     from karu.auth.social.providers import SocialManager
+    from karu.brand.css import ThemeStylesheet
+    from karu.brand.models import Brand
     from karu.cache.manager import CacheManager
     from karu.db import DB
     from karu.hash.hasher import Hasher
@@ -127,13 +129,23 @@ class App(
         except (KaruError, ValueError) as exc:
             errors.append(exc)
 
+        resolved_brand: Any = None
+        try:
+            resolved_brand = _boot_frontend.build_brand(self)
+        except (TypeError, ValueError) as exc:
+            errors.append(exc)
+
         errors.extend(_boot_checks.missing_extras(opts, self.config, self.env, registrar))
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
 
+        from karu.brand.css import ThemeStylesheet
+
         self.logger: Any = app_logger
         self.translations: Translations = translations
+        self.brand: Brand = resolved_brand
+        self.theme_stylesheet: ThemeStylesheet = ThemeStylesheet.from_tokens(resolved_brand.tokens)
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
         self.tracer: TelemetryTracer = _boot_tracing.build_tracer(

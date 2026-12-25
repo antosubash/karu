@@ -69,7 +69,7 @@ def render_head_links(st: Any) -> list[str]:
                 ]
             )
         )
-    for ic in st.icons:
+    for ic in st.icons or st.config.default_icons:
         out.append(
             _link_tag(
                 [
@@ -151,7 +151,7 @@ def render_head_tags(st: Any, full_title: str | None) -> list[Markup]:
         tags.append(_meta("name", "description", desc))
     if st.robots:
         tags.append(_meta("name", "robots", st.robots))
-    for tc in st.theme_colors:
+    for tc in st.theme_colors or st.config.default_theme_colors:
         pairs: list[tuple[str, str | int | None]] = [
             ("name", "theme-color"),
             ("content", guard_text(tc.color)),

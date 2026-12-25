@@ -130,6 +130,37 @@ Configure defaults via `Options(head=HeadConfig(...))` or a lazy factory `Option
 
 > **Feeds are discovery tags only:** `karu.head.rss()` and `karu.head.atom()` return `Feed` descriptors that emit HTML `<link rel="alternate">` tags — they are **not** RSS/Atom XML serializers. Because `ViewEngine` loads `.html`, `.jinja`, `.jinja2`, `.txt`, and compound `.html.jinja`/`.html.jinja2`/`.txt.jinja`/`.txt.jinja2` templates (HTML-first lookup, with HTML autoescaping disabled for `.txt*`, and `views.view()` rejecting plain-text templates for HTML responses), build XML feed bodies with stdlib `xml.etree.ElementTree` (or string assembly) and return them with `application/rss+xml` / `application/atom+xml` content types.
 
+## Branding and Theming (`karu.brand`)
+
+Configure application identity and semantic design tokens once in `app/bootstrap.py` with `Options(brand=...)` (accepting a `Brand` or a `Callable[[Config], Brand]`):
+
+```python
+from karu import Brand, Options
+from karu.brand import ColorPair, ThemeTokens
+
+options = Options(
+    brand=Brand(
+        name="Northstar",
+        logo="/static/logo-light.svg",
+        logo_dark="/static/logo-dark.svg",
+        favicon="/static/favicon.svg",
+        tokens=ThemeTokens(
+            accent=ColorPair("#0f766e", "#2dd4bf"),
+            radius="0.5rem",
+        ),
+    ),
+)
+```
+
+- **CSP-safe stylesheet (`/_karu/theme.css`):** Karu pre-renders your tokens once at startup into `--karu-*` CSS custom properties (`--karu-bg`, `--karu-surface`, `--karu-surface-subtle`, `--karu-border`, `--karu-ink`, `--karu-ink-muted`, `--karu-accent`, `--karu-on-accent`, `--karu-danger`, `--karu-danger-surface`, `--karu-radius`, `--karu-font-sans`, `--karu-font-mono`) using CSS `light-dark()`. Link it in templates with `<link rel="stylesheet" href="{{ theme_stylesheet() }}">` (content-hashed `?v=...` URL with immutable caching and `X-Content-Type-Options: nosniff`; zero inline `<style>` tags required).
+- **One token contract across surfaces:**
+  - `karu.view` exposes `brand`, `theme_stylesheet()`, and `theme_mode()` as template globals.
+  - `karu.head` inherits `site_name`, favicon / `apple-touch-icon`, and light/dark `<meta name="theme-color">` from `Brand` when `Options(brand=...)` is set (per-page `Head` calls always win).
+  - Tailwind v4 apps (`starter/` and `karu new`) bridge `--karu-*` via `@theme inline` in `resources/css/app.css` (`bg-bg`, `bg-surface`, `text-ink`, `text-ink-muted`, `border-border`, `bg-accent`, `text-on-accent`, `text-danger`).
+  - `karu new --ssr`, `karu-admin`, and Karu's built-in fallback error pages all consume the same `--karu-*` tokens automatically.
+- **Zero-FOUC light/dark toggle (`ThemePreference`):** Register `ThemePreference()` on `stacks.web` (after `EncryptCookies()`, or exclude `THEME_COOKIE_NAME` via `EncryptCookies(except_=(THEME_COOKIE_NAME,))` if client code reads the cookie) and set `theme_cookie("light" | "dark" | "system")` on a response. Templates emit `data-theme="{{ theme_mode() }}"` on `<html>` with no inline script and proper `Vary: Cookie` caching.
+- **Validation:** URLs (`logo`, `logo_dark`, `favicon`, `apple_touch_icon`) are checked with `guard_url()`, and all CSS colors, radii, and font stacks are validated against a strict safe-value grammar at startup.
+
 ## Inertia v3 (`karu.inertia`)
 
 Register `InertiaMiddleware` on your `web` stack and return pages with `render()`:

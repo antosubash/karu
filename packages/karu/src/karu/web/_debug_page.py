@@ -42,9 +42,12 @@ SECRET_HEADERS: frozenset[str] = frozenset(
 _MIN_SECRET_LENGTH = 6
 _RIGHT_TO_LEFT = frozenset({"ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"})
 _STYLE = (
-    "<style>:root{color-scheme:light dark}"
-    "body{font-family:system-ui,sans-serif;margin:0;padding:15vh 1.5rem;text-align:center}"
-    "h1{font-size:3rem;margin:0}p{font-size:1.125rem}</style>"
+    "<style>:root{color-scheme:var(--karu-color-scheme,light dark)}"
+    "body{font-family:var(--karu-font-sans,system-ui,sans-serif);background:var(--karu-bg,Canvas);"
+    "color:var(--karu-ink,CanvasText);margin:0;min-height:100dvh;display:grid;place-content:center;"
+    "padding:2rem 1.25rem;text-align:center}"
+    "h1{font-size:clamp(2.5rem,8vw,3.5rem);margin:0;line-height:1.1}"
+    "p{font-size:1.0625rem;color:var(--karu-ink-muted,inherit);margin:.75rem 0 0}</style>"
 )
 # A traceback's frame line, also inside the margin that an exception group draws.
 _FRAME_RE = re.compile(r'^[ |+]*File "(?P<file>.*)", line \d+')
@@ -135,18 +138,37 @@ def _collapse_library_frames(text: str) -> str:
     return "".join(parts)
 
 
-def render_prod_html(status: int, detail: str) -> Response:
+def render_prod_html(status: int, detail: str, *, request: Request | None = None) -> Response:
     """The page a visitor gets when the app has no ``errors/`` view for ``status``."""
+    from karu.brand.middleware import theme_mode
+
     safe_detail = html.escape(detail, quote=True)
     locale = current_locale()
     direction = "rtl" if locale.split("-")[0].split("_")[0].lower() in _RIGHT_TO_LEFT else "ltr"
+    mode = theme_mode()
+    theme_attr = f' data-theme="{html.escape(mode, quote=True)}"' if mode else ""
+
+    app = request._app if request is not None else None
+    sheet = getattr(app, "theme_stylesheet", None)
+    brand_obj = getattr(app, "brand", None)
+    brand_name = getattr(brand_obj, "name", "") if brand_obj is not None else ""
+    title = (
+        f"{status} — {safe_detail} · {html.escape(brand_name, quote=True)}"
+        if brand_name
+        else f"{status} — {safe_detail}"
+    )
+    link_tag = (
+        f'<link rel="stylesheet" href="{html.escape(sheet.url, quote=True)}">'
+        if sheet is not None
+        else ""
+    )
     body = (
         "<!doctype html>"
-        f'<html lang="{html.escape(locale, quote=True)}" dir="{direction}"><head>'
+        f'<html lang="{html.escape(locale, quote=True)}" dir="{direction}"{theme_attr}><head>'
         '<meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{status} — {safe_detail}</title>{_STYLE}</head>"
-        f"<body><h1>{status}</h1><p>{safe_detail}</p></body></html>"
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
+        f"<title>{title}</title>{link_tag}{_STYLE}</head>"
+        f"<body><main><h1>{status}</h1><p>{safe_detail}</p></main></body></html>"
     )
     return html_response(body, status=status)
 

@@ -122,6 +122,8 @@ async def test_the_fake_has_overrides(app: App) -> None:
             assert await feature.value("tier", scope=1) is False
             fake.clear_override("tier").assert_active("tier", scope=1)
             assert await feature.value("tier", scope=1) == "pro"
+            with pytest.raises(ValueError, match="no such feature flag"):
+                fake.override("serach", False)
 
 
 async def test_a_check_costs_one_read() -> None:

@@ -297,15 +297,20 @@ class FeatureManager:
         answers = {pair: await self._store.get(*pair) for pair in pairs}
         return {pair: value for pair, (found, value) in answers.items() if found}
 
+    def overridable(self, name: str) -> str:
+        """Return the key of a flag that can have an override, or raise ``ValueError``."""
+        key = validate_feature_name(name)
+        if key not in self._definitions:
+            raise ValueError(f"Can't override {key!r}: the app defines no such feature flag.")
+        return key
+
     async def override(self, name: str, value: Any) -> None:
         """Give every check of ``name`` this value, whatever is defined or stored.
 
         That includes a ``Rollout``, visitors, and scopes that were never checked. Stored values
         stay as they are, and count again after ``clear_override()``.
         """
-        key = validate_feature_name(name)
-        if key not in self._definitions:
-            raise ValueError(f"Can't override {key!r}: the app defines no such feature flag.")
+        key = self.overridable(name)
         await self._store.set(OVERRIDES, key, json_value(value))
         self._watch_tx_rollback()
         self.drop_memos({key})

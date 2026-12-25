@@ -93,8 +93,8 @@ class FeatureFake(InstalledFake):
         return self
 
     def override(self, name: str, value: Any) -> Self:
-        """Give every check of ``name`` this value, whatever is defined or stored."""
-        key = validate_feature_name(name)
+        """Give every check of ``name`` this value, whatever its rule says or is stored."""
+        key = self._manager.overridable(name)
         self._store.set_sync(OVERRIDES, key, json_value(value))
         self._manager.drop_memos({key})
         return self

@@ -600,3 +600,15 @@ def test_module_lookup_dicts_are_immutable() -> None:
         lazy_exports["X"] = ("a", "b")
     with pytest.raises(TypeError):
         weekdays["foo"] = 9
+
+
+async def test_queue_migration_creates_queue_tables() -> None:
+    from karu.queue import queue_migration
+    from karu.testing import TestClient
+
+    opts = Options(env=read_testing_env(), migrations=(queue_migration(),))
+    async with TestClient(opts) as client, client.refresh_database():
+        s = schema_of(client.app.db)
+        assert await s.has_table("jobs")
+        assert await s.has_table("failed_jobs")
+        assert await s.has_table("job_batches")

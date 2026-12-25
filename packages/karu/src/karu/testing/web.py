@@ -109,6 +109,9 @@ class TestResponse(JsonAssertions):
     def assert_unauthorized(self) -> Self:
         return self.assert_status(401)
 
+    def assert_unprocessable(self) -> Self:
+        return self.assert_status(422)
+
     def assert_redirect(self, location: str | None = None, *, status: int | None = None) -> Self:
         actual_status = self._response.status_code
         if status is not None and actual_status != status:

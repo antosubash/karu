@@ -39,7 +39,7 @@ from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
 from karu_admin.titles import choices_of, named_target, titles_of
-from karu_admin.uploads import StoredFiles
+from karu_admin.uploads import StoredFiles, accept_for
 from karu_admin.urls import address
 
 _MARKS = "_shown"
@@ -288,15 +288,26 @@ async def _show_form(
 def _described(
     item: Input, text: str, problems: list[str], *, creating: bool, removing: bool
 ) -> dict[str, Any]:
-    names = {name: text_of(value) for name, value in item.choices.items()}
+    names = {
+        name: _(item.choice_labels[name]) if name in item.choice_labels else text_of(value)
+        for name, value in item.choices.items()
+    }
+    non_null_bool_default = (
+        creating and not item.nullable and isinstance(item.default, bool) and item.kind == "choice"
+    )
+    if non_null_bool_default and text == "":
+        text = item.text(item.default)
     return {
         "name": item.name,
         "label": item.field.label,
         "kind": item.kind,
         "required": item.required,
+        "nullable": item.nullable,
+        "optional_hint": not item.required and not non_null_bool_default,
         "otherwise": text_of(item.default) if creating else "",
         # The browser must not insist on a value that the record never had.
         "insists": item.required and (creating or (text != "" and not item.upload)),
+        "accept": accept_for(item.upload.rule) if item.upload else "",
         "remove": remove_box(item.name),
         "removing": removing,
         "choices": names,

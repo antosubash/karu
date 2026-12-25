@@ -111,14 +111,27 @@ class QueueFake(InstalledFake):
                 f"Expected job {job_cls.__qualname__} to be pushed {count} time(s), got {actual}."
             )
 
-    def assert_pushed_on(self, queue_name: str, job_cls: type[Any]) -> None:
-        """Assert ``job_cls`` was pushed onto ``queue_name``."""
-        matches = [
+    def assert_pushed_on(
+        self,
+        queue_name: str,
+        job_cls: type[Any],
+        predicate: Callable[[Any], bool] | None = None,
+    ) -> None:
+        """Assert ``job_cls`` (and optional predicate) was pushed onto ``queue_name``."""
+        on_queue = [
             j for j, env, _ in self._pushed if _matches_job(j, job_cls) and env.queue == queue_name
         ]
+        matches = [j for j in on_queue if predicate(j)] if predicate is not None else on_queue
         if not matches:
+            if predicate is not None and on_queue:
+                raise AssertionError(
+                    f"Expected job {job_cls.__qualname__} matching predicate to be pushed on "
+                    f"queue {queue_name!r} (saw {len(on_queue)} on that queue, none matched "
+                    f"predicate)."
+                )
+            detail = " matching predicate" if predicate is not None else ""
             raise AssertionError(
-                f"Expected job {job_cls.__qualname__} to be pushed on queue {queue_name!r}."
+                f"Expected job {job_cls.__qualname__}{detail} to be pushed on queue {queue_name!r}."
             )
 
     def assert_not_pushed(self, job_cls: type[Any]) -> None:

@@ -167,9 +167,19 @@ def render_prod_html(
         # The address that failed can hold a token, which the Referer header would pass on.
         links += f'<a href="/" rel="noreferrer">{html.escape(tr("Back home"))}</a>'
     nav = f"<nav>{links}</nav>" if links else ""
+    if status == 419:
+        heading = tr("Page Expired")
+        body = (
+            f'<p class="code">{status}</p>'
+            f"<h1>{html.escape(heading)}</h1>"
+            f"<p>{html.escape(detail)}</p>{nav}"
+        )
+    else:
+        heading = detail
+        body = f'<p class="code">{status}</p><h1>{html.escape(heading)}</h1>{nav}'
     return built_in_page(
-        f"{status} — {detail}",
-        f'<p class="code">{status}</p><h1>{html.escape(detail)}</h1>{nav}',
+        f"{status} — {heading}",
+        body,
         app=request._app if request is not None else None,
         status=status,
     )

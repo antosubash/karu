@@ -1,5 +1,5 @@
 {% extends "admin::layout" %}
-{% block title %}{{ _("New: {name}", name=_(section.singular)) if key is none else _("Edit {key}", key=key) }}{% endblock %}
+{% block title %}{{ _("New {name}", name=_(section.singular)) if key is none else _("Edit {key}", key=key) }}{% endblock %}
 {% block heading %}
 <p class="crumb"><a href="{{ back }}">{{ _(section.label) if key is none else key }}</a></p>
 <h1>{{ self.title() }}</h1>
@@ -13,17 +13,17 @@
   {% for item in inputs %}
   {% set id = "field-" ~ item.name %}
   {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.insists %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
-  <label for="{{ id }}">{{ _(item.label) }}{% if not item.required %} <span class="optional">{{ _("optional, otherwise {value}", value=item.otherwise) if item.otherwise else _("optional") }}</span>{% endif %}</label>
+  <label for="{{ id }}">{{ _(item.label) }}{% if item.optional_hint %} <span class="optional">{{ _("optional, otherwise {value}", value=item.otherwise) if item.otherwise else _("optional") }}</span>{% endif %}</label>
   {% if item.kind == "choice" %}
   <select {{ common }}>
-    {% if not item.required or item.value not in item.choices %}<option value=""></option>{% endif %}
+    {% if (not item.required and item.nullable) or item.value not in item.choices %}<option value=""></option>{% endif %}
     {% for value, name in item.choices.items() %}
     <option value="{{ value }}"{% if value == item.value %} selected{% endif %}>{{ name }}</option>
     {% endfor %}
   </select>
   {% elif item.kind in ("text", "json") %}
   {# Browsers leave out the first line break. #}
-  <textarea {{ common }} rows="{{ 6 if item.long else 1 }}"{% if item.kind == "json" %} class="code" spellcheck="false"{% endif %}>
+  <textarea {{ common }} rows="{{ 6 if item.long else 5 }}"{% if item.kind == "json" %} class="code" spellcheck="false"{% endif %}>
 {{ item.value }}</textarea>
   {% elif item.kind in ("number", "decimal") %}
   <input {{ common }} type="number" step="{{ '1' if item.kind == 'number' else 'any' }}" value="{{ item.value }}">
@@ -32,7 +32,7 @@
   <p>{{ _("Current file: {path}", path=item.value) }}</p>
   {% if not item.required %}<p><label><input type="checkbox" name="{{ item.remove }}" value="1"{% if item.removing %} checked{% endif %}> {{ _("Remove the file") }}</label></p>{% endif %}
   {% endif %}
-  <input {{ common }} type="file">
+  <input {{ common }} type="file"{% if item.accept %} accept="{{ item.accept }}"{% endif %}>
   {% elif item.kind == "line" %}
   <input {{ common }} type="text" value="{{ item.value }}">
   {% else %}

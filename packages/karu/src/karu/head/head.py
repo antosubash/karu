@@ -208,9 +208,12 @@ class Head:
         st = self._state
         if st.title is not None:
             if not st.title_raw and st.config.site_name:
+                site = guard_text(st.config.site_name)
+                if st.title == site:
+                    return site
                 return st.config.title_template.format(
                     title=st.title,
-                    site=guard_text(st.config.site_name),
+                    site=site,
                 )
             return st.title
         return guard_text(st.config.site_name) if st.config.site_name else None

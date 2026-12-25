@@ -96,6 +96,22 @@ class FileRule:
         self._extensions = tuple(e.lower().lstrip(".") for e in extensions)
         self._message = message
 
+    @property
+    def mimes(self) -> tuple[str, ...]:
+        """Allowed MIME types (lowercased)."""
+        return self._mimes
+
+    @property
+    def extensions(self) -> tuple[str, ...]:
+        """Allowed file extensions without leading dots (lowercased)."""
+        return self._extensions
+
+    @property
+    def accept(self) -> str:
+        """HTML ``accept`` attribute value derived from configured MIMEs and extensions."""
+        exts = tuple(f".{ext}" for ext in self._extensions if ext)
+        return ",".join((*self._mimes, *exts))
+
     async def check(self, value: Any, ctx: ValidationContext) -> list[str]:
         if value is None:
             return []
@@ -144,12 +160,21 @@ class FileRule:
 class ImageRule(FileRule):
     """Validate uploaded images using real magic bytes (JPEG, PNG, GIF, WebP)."""
 
+    DEFAULT_MIMES: tuple[str, ...] = ("image/jpeg", "image/png", "image/gif", "image/webp")
+
     def __init__(
         self,
         *,
         max_bytes: int | None = None,
-        mimes: Sequence[str] = ("image/jpeg", "image/png", "image/gif", "image/webp"),
+        mimes: Sequence[str] = DEFAULT_MIMES,
         extensions: Sequence[str] = (),
         message: str | None = None,
     ) -> None:
         super().__init__(max_bytes=max_bytes, mimes=mimes, extensions=extensions, message=message)
+
+    @property
+    def accept(self) -> str:
+        """Return ``image/*`` for the default image MIMEs, or the explicit MIME/extension list."""
+        if not self._extensions and frozenset(self._mimes) == frozenset(self.DEFAULT_MIMES):
+            return "image/*"
+        return super().accept

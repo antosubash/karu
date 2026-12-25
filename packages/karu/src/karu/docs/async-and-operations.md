@@ -60,7 +60,7 @@ Structured concurrency helpers built on `asyncio.TaskGroup`:
 
 ## Cache (`karu.cache`)
 
-Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover` (uses Redis as primary when configured, requiring `karu[redis]`, else `FileStore`), `discard`, and `redis` (requires `karu[redis]`). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — create the `cache` and `cache_locks` tables in a migration:
+Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover` (uses Redis as primary when configured, requiring `karu[redis]`, else `FileStore`), `discard`, and `redis` (requires `karu[redis]`). For the full `app.cache` repository API (`remember`, `flexible`, `memo`, stores, and failover details), see [Cache & Redis](validation-and-security.md#cache-karucache--redis-karuredis). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — register `cache_migration()` (from `karu.cache`) or call `create_cache_tables(s)` in a migration:
 
 ```python
 from karu.cache import create_cache_tables
@@ -175,7 +175,7 @@ Drivers exported by `karu.queue`:
 
 - `SyncDriver` (default; `QUEUE_DRIVER=sync`)
 - `MemoryDriver`
-- `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` registers `DatabaseDriver` when no custom `"database"` driver is pre-registered in `options.queue_connections` (preserving any supplied driver) and always attaches `DatabaseBatchStore`.
+- `DatabaseDriver` (with `create_queue_tables`, `queue_migration`, `DatabaseBatchStore`) — register `queue_migration()` (from `karu.queue`) or call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` registers `DatabaseDriver` when no custom `"database"` driver is pre-registered in `options.queue_connections` (preserving any supplied driver) and always attaches `DatabaseBatchStore`.
 - `RedisDriver` (requires `karu[redis]`). Keys are prefixed with `QUEUE_PREFIX` (default `karu_q:`, validated at boot: 1-64 chars of letters, digits and `_ - . : { }`) so several apps can share one Redis. `QUEUE_DRIVER=redis` also attaches `RedisBatchStore` (same client and prefix), so batches work on Redis. Extra Redis connections are declared by Redis connection *name*: `r.queue_connection("audit", driver="redis", redis="default", prefix="audit_q:")` (also `retry_after=`; or `Options(queue_connections={"audit": RedisQueueConnection(redis="default", prefix=...)})`). They use the app's bounded pool (`REDIS_MAX_CONNECTIONS`), are validated at boot, and close with the App; `prefix` defaults to `QUEUE_PREFIX`. Passing a ready `Driver` instance still works.
 - `DiscardDriver`
 

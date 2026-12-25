@@ -68,6 +68,29 @@ async def test_a_page_with_a_form_sets_no_cookie_and_can_be_cached() -> None:
         assert 'name="_token"' not in shown.text
 
 
+async def test_form_success_banner_is_accessible_via_status_live_region_and_css_target() -> None:
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+
+        shown = await client.get("/pages/hello")
+        shown.assert_ok()
+        expected_tag = (
+            'id="kp-sent-contact" class="kp-alert kp-alert-notice kp-form-sent"'
+            ' role="status" aria-live="polite" tabindex="-1">'
+        )
+        assert expected_tag in shown.text
+        assert "Received!" in shown.text
+
+
+def test_form_success_banner_uses_css_display_none_until_target() -> None:
+    css = (Path(__file__).resolve().parents[1] / "src/karu_pages/assets/pages.css").read_text(
+        encoding="utf-8"
+    )
+    assert ".kp-form-sent { display: none; }" in css
+    assert ".kp-form-sent:target { display: block; }" in css
+
+
 async def test_a_refused_message_keeps_what_was_typed_and_marks_each_field() -> None:
     async with _app() as client, client.refresh_database():
         async with client.app.scope():

@@ -247,7 +247,7 @@ plaintext = crypt.decrypt_string(ciphertext)
 
 - Key generation: `generate_key() -> str` (256-bit base64).
 - Operations: `encrypt`, `decrypt`, `encrypt_string`, `decrypt_string`, `current()`, `Encrypter`.
-- Wrappers: `Encrypted` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden` (redacted in logs/repr; omitted across JSON containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and `null` at top level).
+- Wrappers: `Encrypted[T]` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden[T]` (redacted in logs/repr; omitted across JSON containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and `null` at top level). Unwrap either wrapper with `.value` (unlike `SecretStr`, which unwraps with `.get_secret_value()`).
 - Errors: `CryptError`, `DecryptError`, `InvalidPayloadError`, `MissingKeyError`.
 
 ## Utility Modules

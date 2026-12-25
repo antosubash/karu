@@ -5,7 +5,7 @@
 ## Project layout
 
 - `app/bootstrap.py`: application options. Everything the app runs is listed here.
-- `app/routes/`: route files (`web.py`, `api.py`, `channels.py`).
+- `app/routes/`: route files ({{agents_routes}}).
 - `app/handlers/`: request handlers, one module per resource.
 - `app/models/`: database models and their policies.
 - `app/actions/`: reusable multi-step async functions.

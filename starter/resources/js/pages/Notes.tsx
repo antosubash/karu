@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { Head, Link, useForm, usePage } from "@inertiajs/react";
+import { Head, Link, useForm } from "@inertiajs/react";
 import { useI18n } from "../hooks/useI18n";
 
 type NoteItem = {
@@ -15,7 +15,6 @@ type NotesProps = {
 
 export default function Notes({ notes }: NotesProps) {
   const { _, ngettext } = useI18n();
-  const { flash } = usePage();
   const form = useForm({ title: "", body: "" });
   const titleError = form.errors.title?.[0];
   const bodyError = form.errors.body?.[0];
@@ -49,10 +48,6 @@ export default function Notes({ notes }: NotesProps) {
             {ngettext("{n} note", "{n} notes", notes.length)}
           </span>
         </div>
-
-        {flash.status ? (
-          <p role="status">{flash.status}</p>
-        ) : null}
 
         <section className="rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">
           <h2 className="text-base font-semibold text-ink">{_("Create a note")}</h2>

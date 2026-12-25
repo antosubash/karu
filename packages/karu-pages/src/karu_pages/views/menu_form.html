@@ -1,14 +1,7 @@
-{% extends "pages::page" %}
+{% extends "pages::dashboard" %}
+{% set active_nav = "menus" %}
 {% block title %}{{ _("New menu") }}{% endblock %}
-{% block body %}
-<header class="kp-topbar">
-  <div class="kp-topbar-left">
-    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
-  </div>
-  <div class="kp-topbar-right">
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.menus.index') }}">← {{ _("Menus") }}</a>
-  </div>
-</header>
+{% block content %}
 
 <main id="content" class="kp-form-card">
   <h1>{{ _("New menu") }}</h1>

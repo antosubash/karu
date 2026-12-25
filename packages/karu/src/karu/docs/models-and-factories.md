@@ -22,7 +22,9 @@ class Author(orm.Timestamps, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     name: Mapped[str]
-    posts: Mapped[list["Post"]] = relationship(init=False, back_populates="author")
+    posts: Mapped[list["Post"]] = relationship(
+        init=False, back_populates="author", passive_deletes="all"
+    )
 
 
 class Post(orm.Uuid7Key, orm.SoftDeletes, orm.Timestamps, Base):
@@ -44,16 +46,20 @@ from sqlalchemy.orm import selectinload
 from karu import db
 
 async with db.session() as session:
-    session.add(Post(title="Hello", author_id=1))
+    post = Post(title="Hello", author_id=1)
+    session.add(post)
+    await session.flush()  # populates DB-generated defaults/IDs inside the transaction
 
 async with db.session(read_only=True) as session:
     query = select(Post).options(selectinload(Post.author)).order_by(Post.created_at.desc())
     posts = (await session.scalars(query)).all()
 ```
 
+> **Transactions and `flush()`:** `db.session()` opens a transaction and automatically commits when the `async with` block exits (or rolls back on error). Do not call `await session.commit()` inside the block; call `await session.flush()` when you need a database-generated ID or constraint check before the block finishes.
+
 - **Keys:** `orm.Uuid7Key` and `orm.UlidKey` add an `id` that is known as soon as the object exists. For a number that the database counts up, use `mapped_column(primary_key=True, init=False)`.
 - **Timestamps:** `orm.Timestamps` fills `created_at` and `updated_at`.
-- **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so.
+- **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so. On a one-to-many `relationship()` whose foreign key uses a database-level `on_delete` rule (`"restrict"`, `"cascade"`, or `"set null"`), pass `passive_deletes="all"` so `await session.delete(parent)` lets the database enforce the constraint (raising `ForeignKeyViolationError` → `409` on `restrict`) instead of SQLAlchemy trying `UPDATE ... SET fk = NULL` (which fails with a `500` on `NOT NULL` columns).
 - **Soft deletes:** with `orm.SoftDeletes`, `await session.delete(post)` sets `deleted_at`, and doesn't cascade to related rows. Queries, relations and `update()` leave deleted rows out. A relation with `cascade="all, delete"` or `delete-orphan` raises an error instead of removing rows of such a model, unless you use `orm.force_delete()`. Deleting a parent for good doesn't see its already deleted children, so give the foreign key `on_delete="cascade"` or `on_delete="set null"` in the migration. Add `.execution_options(with_trashed=True)` to include them, and set `deleted_at = None` to restore one. `await orm.force_delete(session, post)` removes the row. A `delete(Post)` statement raises an error unless it has `.execution_options(force_delete=True)`. In the session that deleted a post, `session.get()` still returns it. `session.merge()` doesn't find deleted rows, also not for the relations that an object has loaded: use `session.add()`. Bulk updates with a list of rows and `insert().from_select()` can't leave deleted rows out, so they raise an error without `with_trashed=True`.
 - **Deleted parents:** a relation to a soft-deleted row is `None`, also if its annotation is `Mapped[Author]`. If the parent's model has `orm.SoftDeletes`, write `Mapped[Author | None]`, so that a type checker reminds you. To load deleted parents too, add `.execution_options(with_trashed=True)` to the query. It then also returns the deleted rows of the query itself, unless you add `.where(Post.deleted_at.is_(None))`.
 - **Pages:** `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate(...)` without a count, and `orm.cursor_paginate(session, query, order_by=Post.created_at, direction="desc", cursor=...)` return the [paginators](#pagination-karupagination) for a `select()`. A cursor page sorts by `order_by`, then by the primary key, and ignores the query's own order. Load lists with `selectinload()`: a page refuses `joinedload()` for them.

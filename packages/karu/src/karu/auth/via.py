@@ -13,7 +13,7 @@ from karu._internal.auth_cookies import (
     apply_pending_auth_cookies,
     queue_auth_cookie,
 )
-from karu._internal.errors import ScopeError, UnauthorizedError
+from karu._internal.errors import ForbiddenError, ScopeError, UnauthorizedError
 from karu._internal.scope import USER_WAS_BOUND_EXTRA, UnitScope, current_unit
 from karu.middleware.base import Next
 from karu.web.request import Request
@@ -80,10 +80,22 @@ def require_user[U](cls: type[U]) -> U: ...
 
 
 def require_user[U](cls: type[U] | None = None) -> U | Any:
-    """Like ``user()``, but raise ``UnauthorizedError`` (HTTP 401) when nobody is signed in."""
-    current = user() if cls is None else user(cls)
+    """Like ``user()``, but raise ``UnauthorizedError`` (HTTP 401) when nobody is signed in.
+
+    Raises ``ForbiddenError`` (HTTP 403) when the request is authenticated with a program
+    ``ApiToken`` (no associated user) and a specific user class is requested.
+    """
+    current = user()
     if current is None:
         raise UnauthorizedError()
+    if cls is not None and not isinstance(current, cls):
+        from karu.auth.token_scopes import ApiToken
+
+        if isinstance(current, ApiToken):
+            raise ForbiddenError("This endpoint requires a user, not a program API token.")
+        raise TypeError(
+            f"Expected authenticated user of type {cls.__name__}, got {type(current).__name__}."
+        )
     return current
 
 

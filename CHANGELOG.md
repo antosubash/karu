@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Migrations:** `karu.queue.queue_migration()` and `karu.cache.cache_migration()` factories drop straight into `MIGRATIONS`, matching `workflows_migration()`, `features_migration()`, `notifications_migration()`, and `search_documents_migration()`.
+- **Testing:** `TestResponse.assert_unprocessable()` asserts HTTP `422`, and `QueueFake.assert_pushed_on(queue, job_cls, predicate=...)` accepts an optional predicate.
+- **Validation:** `FileRule` exposes read-only `mimes`, `extensions`, and `accept` properties (and `ImageRule` exposes `DEFAULT_MIMES`).
+- **Admin:** `Resource(choices=...)` renders constrained columns and `Enum` values as `<select>` dropdowns in forms, validates submissions, and displays human labels in list and detail views. The `/admin` overview also includes a `Resources` quick-links section, and both the admin shell and login page link back to `/`.
+- **Page builder:** the Studio desktop toolbar has `Components` and `Inspector` collapse toggles so multi-column desktop layouts can be previewed at full width.
+
+### Fixed
+
+- **Page builder:** `/builder` search wraps cleanly on narrow mobile viewports with 44px hit targets, all management views share one consistent top navigation bar, and built-in form confirmation banners (`#kp-sent-*`) are exposed to screen readers (`role="status" aria-live="polite"`).
+- **Admin:** mobile header no longer wraps `Sign out` or leaves it visible beside the open menu drawer; 5-column desktop tables fit at `1280px`; textareas, non-nullable boolean defaults, resolved FK labels, and `accept` attributes on file uploads are improved; active nav/tabs and sorted headers expose `aria-current`/`aria-sort`; create labels read `New {singular}`.
+- **Errors:** built-in `419` HTML error pages keep `<title>` and `<h1>` concise (`Page Expired`), place debug hints in a secondary paragraph, and wrap long tokens cleanly inside the error card.
+- **Auth:** `auth.require_user(User)` raises `ForbiddenError` (403) instead of `TypeError` (500) when called with a program `ApiToken` that has no user.
+- **Head:** `Head.title()` no longer duplicates `site_name` when the page title equals `site_name`.
+- **Search:** `DatabaseSearchEngine` (and `PgVectorSearchEngine`) accepts `db_or_app=None` and resolves the bound app's database lazily so `Options(search_engine=DatabaseSearchEngine(...))` works as documented.
+- **Testing:** `HttpFake.fake()` rejects `HttpFake` instances and other invalid responders immediately with `TypeError` instead of silently letting nested `http.sequence(...)` calls register a `"*"` wildcard.
+- **Scaffolds:** Jinja2 `partials/field.html` uses `old(name, value)` so edit forms preserve submitted input on validation errors; `layouts/base.html` renders `flash("status")` and a default inline SVG favicon fallback; React `FlashBanner` renders `flash.status`, adds a dismiss button, and sits at `bottom-4` so it never occludes top navigation; `DateTime.tsx` exports both named and default `DateTime`; `--api` `AGENTS.md` omits `web.py`; Jinja2 `--auth` `dashboard.py` docstring matches Jinja2.
+- **Schedule:** `schedule:list` uses a consistent `—` placeholder across all empty columns.
+
 ## [0.0.5] - 2026-12-25
 
 ### Upgrading from 0.0.4

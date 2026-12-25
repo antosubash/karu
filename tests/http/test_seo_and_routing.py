@@ -349,3 +349,15 @@ def test_app_key_error_hints_base64_prefix() -> None:
     with pytest.raises(ValueError) as exc_info:
         Encrypter(short_prefixed)
     assert "prefix base64-encoded keys" not in str(exc_info.value)
+
+
+def test_head_title_does_not_duplicate_site_name() -> None:
+    from karu.head import Head
+
+    cfg = HeadConfig(site_name="blog")
+    same = str(Head(cfg).title("blog").render())
+    assert "<title>blog</title>" in same
+    assert "blog — blog" not in same
+
+    different = str(Head(cfg).title("About").render())
+    assert "<title>About — blog</title>" in different

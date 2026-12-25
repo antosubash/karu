@@ -2,7 +2,7 @@
 {% block title %}{{ _(section.label) }}{% endblock %}
 {% from "admin::records/_cell" import cell %}
 {% block content %}
-{% if can_create %}<p><a class="button" href="{{ route_path('admin.changes.create', section.name) }}">{{ _("New: {name}", name=_(section.singular)) }}</a></p>{% endif %}
+{% if can_create %}<p><a class="button" href="{{ route_path('admin.changes.create', section.name) }}">{{ _("New {name}", name=_(section.singular)) }}</a></p>{% endif %}
 {% if searchable %}
 <form class="search" role="search" method="get" action="{{ route_path('admin.records.index', section.name) }}">
   <label for="q">{{ _("Search") }}</label>

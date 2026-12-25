@@ -94,7 +94,7 @@ async def test_a_phone_gets_margins_and_short_cards(panel: tuple[str, Any]) -> N
 async def test_the_edit_form_shows_its_fields(panel: tuple[str, Any]) -> None:
     url, page = panel
     await page.goto(f"{url}/data/notes")
-    await page.get_by_role("link", name="New: Note").click()
+    await page.get_by_role("link", name="New Note").click()
     field = page.locator("#field-title")
     assert await field.evaluate("e => getComputedStyle(e).borderTopStyle") == "solid"
     for mode in ("light", "dark"):

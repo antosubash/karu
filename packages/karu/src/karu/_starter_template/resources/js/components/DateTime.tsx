@@ -10,7 +10,7 @@ type DateTimeProps = {
 const subscribe = () => () => {};
 
 /** Show a date or a moment in the reader's language and time zone. */
-export default function DateTime({ value, options }: DateTimeProps) {
+export function DateTime({ value, options }: DateTimeProps) {
   const { locale } = useI18n();
   // The server doesn't know the reader's time zone, so it renders UTC, and so does the
   // hydration that has to match it. The browser's own time zone follows at once.
@@ -29,3 +29,5 @@ export default function DateTime({ value, options }: DateTimeProps) {
   });
   return <time dateTime={value}>{format.format(moment)}</time>;
 }
+
+export default DateTime;

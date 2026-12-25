@@ -622,6 +622,7 @@
 .kp-form-block .kp-alert-notice { background: var(--kp-ok-bg); color: var(--kp-ok); }
 .kp-form-block .kp-alert-error { background: var(--kp-danger-bg); color: var(--kp-danger); }
 /* Shown by the address the visitor is sent to after a message. */
+.kp-form-sent { display: none; }
 .kp-form-sent:target { display: block; }
 .kp-field-problem { margin: 0.35rem 0 0; color: var(--kp-danger); font-size: 0.9rem; }
 .kp-form-field [aria-invalid="true"] { border-color: var(--kp-danger); }

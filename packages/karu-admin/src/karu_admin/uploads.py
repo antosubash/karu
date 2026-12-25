@@ -11,7 +11,7 @@ from karu import require_app
 from karu.storage import store_upload
 from karu.validation import FileRule, UploadFile
 
-__all__ = ["StoredFiles", "Upload"]
+__all__ = ["StoredFiles", "Upload", "accept_for"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +28,11 @@ class Upload:
 
     rule: FileRule | None = None
     """What a file has to be, such as ``ImageRule(max_bytes=2_000_000)``."""
+
+
+def accept_for(rule: FileRule | None) -> str:
+    """Return an HTML ``accept`` attribute derived from ``rule``, or ``""``."""
+    return rule.accept if rule is not None else ""
 
 
 class StoredFiles:

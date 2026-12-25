@@ -14,7 +14,7 @@ from karu_pages.caching import forget_page_cache
 from karu_pages.models import PageRedirect
 from karu_pages.redirects import record_manual_redirect
 from karu_pages.settings import Settings
-from karu_pages.urls import address, parse_positive_int64
+from karu_pages.urls import address, admin_path, parse_positive_int64
 
 
 async def index(request: Request) -> Response:
@@ -29,6 +29,7 @@ async def index(request: Request) -> Response:
         {
             "paginator": paged,
             "default_locale": settings.default_locale,
+            "admin_path": admin_path(request),
         },
     )
 

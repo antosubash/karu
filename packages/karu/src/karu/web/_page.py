@@ -26,8 +26,8 @@ a{color:var(--karu-accent,LinkText)}
 h1{margin:0;font-size:1.5rem;line-height:1.3;overflow-wrap:anywhere}
 .notice{display:grid;align-content:center;justify-items:center;text-align:center;
 padding:2rem max(1.25rem,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px))}
-.notice main{max-width:32rem}
-.notice p{margin:.75rem 0 0;color:var(--karu-ink-muted,inherit)}
+.notice main{max-width:32rem;width:100%;min-width:0}
+.notice p{margin:.75rem 0 0;color:var(--karu-ink-muted,inherit);overflow-wrap:anywhere}
 .notice .code{margin:0 0 .5rem;font-weight:600;color:var(--karu-accent,inherit)}
 nav,form{display:flex;flex-wrap:wrap;justify-content:center;gap:.75rem;margin-top:1.75rem}
 nav a,button{display:inline-flex;align-items:center;min-height:2.75rem;padding:.5rem 1.15rem;

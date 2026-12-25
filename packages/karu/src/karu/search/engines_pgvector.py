@@ -63,7 +63,7 @@ class PgVectorSearchEngine(SqlSearchEngine):
 
     def __init__(
         self,
-        db_or_app: Any,
+        db_or_app: Any = None,
         *,
         table: str = "search_vectors",
         embedder: Embedder | None = None,

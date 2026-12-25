@@ -38,6 +38,21 @@ def _clone_response(resp: httpx2.Response) -> httpx2.Response:
     return resp
 
 
+def _validate_responder(pattern: str, value: Any) -> HttpResponder:
+    if isinstance(value, HttpFake):
+        raise TypeError(
+            f"HttpFake.fake() cannot accept an HttpFake instance for {pattern!r}. "
+            f"If you called http.sequence([...]) inside fake({{...}}), call "
+            f"http.sequence([...], pattern={pattern!r}) directly instead."
+        )
+    if isinstance(value, httpx2.Response) or callable(value):
+        return value
+    raise TypeError(
+        f"HttpFake.fake() expected an httpx2.Response or callable for {pattern!r}, "
+        f"got {type(value).__name__}. Use http.response(...) to build a response."
+    )
+
+
 class HttpFake(Fake):
     """Intercept ``karu.httpclient`` requests via a ContextVar-scoped mock transport."""
 
@@ -66,12 +81,14 @@ class HttpFake(Fake):
         ``fake("api.test/*", response)`` or a mapping, ``fake({"api.test/*": response, ...})``.
         """
         if isinstance(pattern, Mapping):
-            for key, value in pattern.items():
-                self._rules.append((key, value))
+            if responder_or_response is not None:
+                raise TypeError("HttpFake.fake(mapping) does not accept a second argument.")
+            rules = [(key, _validate_responder(key, value)) for key, value in pattern.items()]
+            self._rules.extend(rules)
             return self
         if responder_or_response is None:
             raise TypeError("HttpFake.fake(pattern, response) requires a response or responder.")
-        self._rules.append((pattern, responder_or_response))
+        self._rules.append((pattern, _validate_responder(pattern, responder_or_response)))
         return self
 
     @staticmethod

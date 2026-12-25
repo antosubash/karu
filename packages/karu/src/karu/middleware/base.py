@@ -117,6 +117,15 @@ class MiddlewareStack:
         return len(self._items)
 
 
+_STACK_ATTRIBUTES = {
+    "global": "global_",
+    "web": "web",
+    "api": "api",
+    "bare": "bare",
+    "reverb": "reverb",
+}
+
+
 @dataclass(slots=True)
 class MiddlewareStacks:
     """Standard Karu middleware stacks (global, web, api, bare, and reverb)."""
@@ -128,16 +137,10 @@ class MiddlewareStacks:
     reverb: MiddlewareStack = field(default_factory=MiddlewareStack)
 
     def for_name(self, name: str) -> MiddlewareStack:
-        stacks = {
-            "global": self.global_,
-            "web": self.web,
-            "api": self.api,
-            "bare": self.bare,
-            "reverb": self.reverb,
-        }
-        stack = stacks.get(name.strip().lower())
-        if stack is None:
+        attribute = _STACK_ATTRIBUTES.get(name.strip().lower())
+        if attribute is None:
             raise ValueError(f"Unknown middleware stack: {name!r}.")
+        stack: MiddlewareStack = getattr(self, attribute)
         return stack
 
 

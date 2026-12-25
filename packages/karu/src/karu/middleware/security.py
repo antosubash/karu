@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from urllib.parse import urlsplit
 
+from starlette.datastructures import MutableHeaders
+
 from karu._internal.errors import BadRequestError
 from karu._internal.hostpattern import is_subdomain, match_host
 from karu.middleware.base import Next
@@ -15,6 +17,7 @@ __all__ = ["SecurityHeaders", "TrustHosts"]
 
 
 _DEFAULT_CSP = "base-uri 'self'; object-src 'none'"
+_HSTS = b"strict-transport-security"
 _DEFAULT_PERMISSIONS = "camera=(), geolocation=(), microphone=()"
 
 
@@ -37,28 +40,33 @@ class SecurityHeaders:
         permissions_policy: str | None = _DEFAULT_PERMISSIONS,
         hsts: str | None = None,
     ) -> None:
-        self._headers = {
-            "X-Frame-Options": frame_options,
-            "X-Content-Type-Options": content_type_options,
-            "Content-Security-Policy": content_security_policy,
-            "Referrer-Policy": referrer_policy,
-            "Permissions-Policy": permissions_policy,
-            "Strict-Transport-Security": hsts,
+        headers = {
+            "x-frame-options": frame_options,
+            "x-content-type-options": content_type_options,
+            "content-security-policy": content_security_policy,
+            "referrer-policy": referrer_policy,
+            "permissions-policy": permissions_policy,
+            "strict-transport-security": hsts,
         }
+        encoded = [
+            (name.encode("latin-1"), value.encode("latin-1"))
+            for name, value in headers.items()
+            if value
+        ]
+        page_only = (_DEFAULT_CSP.encode(), _DEFAULT_PERMISSIONS.encode())
+        self._on_pages = [header for header in encoded if header[1] in page_only]
+        self._always = [header for header in encoded if header[1] not in page_only]
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
-        headers = resp.headers.mutablecopy()
-        for name, value in self._headers.items():
-            if value and name not in headers and _applies(value, name, request, resp):
-                headers[name] = value
-        return resp._clone(headers=headers)  # one copy instead of one for each header
-
-
-def _applies(value: str, name: str, request: Request, resp: Response) -> bool:
-    if value in (_DEFAULT_CSP, _DEFAULT_PERMISSIONS):
-        return is_html(resp)
-    return name != "Strict-Transport-Security" or request.is_secure
+        wanted = [*self._always, *self._on_pages] if is_html(resp) else self._always
+        present = {name for name, _ in resp.headers.raw}
+        added = [
+            (name, value)
+            for name, value in wanted
+            if name not in present and (name != _HSTS or request.is_secure)
+        ]
+        return resp._clone(headers=MutableHeaders(raw=[*resp.headers.raw, *added]))
 
 
 def _extract_app_host(app_url: str) -> str:

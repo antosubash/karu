@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Logging:** log lines cost less, because Karu no longer searches text for secrets that can't hold one. The access log line of a JSON request takes about a third of the time.
-- **HTTP:** a small JSON request takes about 12% less time in Karu, which checks the middleware of a stack once and sets all security headers at once.
+- **HTTP:** a small JSON request takes about 20% less time in Karu, which sets up a route's middleware once, finds routes without parameters directly, and copies response headers less often.
 - **Database:** `db.session()` costs less. A block that loads one row takes about 5% less time in Python.
 
 ### Fixed

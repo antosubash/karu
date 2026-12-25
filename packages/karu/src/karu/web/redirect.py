@@ -13,7 +13,14 @@ if TYPE_CHECKING:
     from karu.web.request import Request
     from karu.web.response import Response
 
-__all__ = ["back", "encode_location", "is_safe_redirect", "redirect", "redirect_route"]
+__all__ = [
+    "back",
+    "encode_location",
+    "is_safe_redirect",
+    "redirect",
+    "redirect_route",
+    "same_origin_referer",
+]
 
 
 def is_safe_redirect(
@@ -43,6 +50,15 @@ def is_safe_redirect(
     if parsed.netloc:
         return False
     return stripped.startswith("/")
+
+
+def same_origin_referer(request: Request) -> str | None:
+    """The ``Referer`` of ``request``, if it is a page of this site."""
+    scheme = "https" if request.is_secure else "http"
+    referer = request.headers.get("referer", "")
+    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+        return referer
+    return None
 
 
 def encode_location(url: str) -> str:
@@ -93,8 +109,7 @@ def redirect_route(
 def back(request: Request, fallback: str = "/", *, status: int = 302) -> Response:
     """Redirect to safe same-origin Referer, session previous URL, or fallback."""
     scheme = "https" if request.is_secure else "http"
-    referer = request.headers.get("referer", "")
-    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+    if referer := same_origin_referer(request):
         return redirect(referer, status=status)
     sess = getattr(request, "session", None)
     prev_fn = getattr(sess, "previous_url", None) if sess is not None else None

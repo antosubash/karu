@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Errors:** the built-in 403, 419 and 429 pages say what happened in plain words, and expired and throttled pages have a "Try again" link, also in the `Error` page of new apps. `errors/` views get it as `retry_url`.
-- **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500.
+- **Errors:** 403, 419 and 429 error pages, including `errors/` views and the Inertia `Error` page, get a message in plain words. Expired and throttled pages have a "Try again" link, also in the `Error` page of new apps; `errors/` views get it as `retry_url`.
+- **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.
 - **Admin:** `admin:members` now formats membership timestamps with `display.text_of()` instead of raw microsecond ISO strings.
 - **CLI:** `default_commands()` now registers `ai:prune` only when `pydantic_ai` (`karu[ai]`) is installed, matching the optional-extra gating of `sqlalchemy` commands.
 - **Localization:** `i18n:extract` no longer reports untranslated counts as needing translation for English source locales, matching `i18n:check`.

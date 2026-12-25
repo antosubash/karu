@@ -11,7 +11,7 @@ from typing import Any
 from karu._internal.errors import HttpError
 from karu._internal.scope import get_attr_without_masking
 from karu.i18n._translate import tr, translate_detail
-from karu.web.redirect import is_safe_redirect
+from karu.web.redirect import same_origin_referer
 from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.response import html as html_response
@@ -45,11 +45,7 @@ def retry_url(request: Request, status: int) -> str | None:
         return None
     if request.method in ("GET", "HEAD"):
         return request.full_url
-    scheme = "https" if request.is_secure else "http"
-    referer = request.headers.get("referer", "")
-    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
-        return referer
-    return None
+    return same_origin_referer(request)
 
 
 def error_view_names(status: int, namespace: str = "") -> tuple[str, ...]:

@@ -25,7 +25,7 @@ from karu.web._debug_page import (
 )
 from karu.web._error_views import render_error_view, retry_url, visitor_message
 from karu.web.redirect import back as redirect_back
-from karu.web.redirect import is_safe_redirect
+from karu.web.redirect import same_origin_referer
 from karu.web.request import Request
 from karu.web.response import Response, json_response
 
@@ -105,9 +105,7 @@ def _is_bad_address(request: Request, exc: BaseException) -> bool:
     """
     if not getattr(exc, "of_query", False) or request.is_inertia:
         return False
-    scheme = "https" if request.is_secure else "http"
-    referer = request.headers.get("referer", "")
-    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+    if referer := same_origin_referer(request):
         return referer == request.full_url
     if request.headers.get("sec-fetch-site") in ("none", "cross-site"):  # typed, or a link
         return True

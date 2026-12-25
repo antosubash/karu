@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Collection, Iterable, Iterator
 from functools import lru_cache
 
@@ -124,6 +125,25 @@ _INLINE_BASIC_RE = re.compile(
     r"(?=([A-Za-z0-9+/=_-]{4,}))"
 )
 
+# --- Rejected input --------------------------------------------------------------------------
+# Pydantic's errors quote it: ``[type=int_type, input_value='x', input_type=str]``. It ends at the
+# last end on its line, because it can have one in it, even if that hides the next error of a text
+# without line breaks. Without an end, as in a text that was cut off, it takes the rest.
+_INPUT_END = r"(?=, input_type=[^\s\],]++\])"
+_REJECTED_INPUT_RE = re.compile(
+    r"\[(?:(?:type|field_name)=[^\n\[\]]{1,200}?, )?input_value="
+    rf"(.*{_INPUT_END}|(?s:.*?)(?:{_INPUT_END}|\Z))"
+)
+_REJECTED_TAG_RE = re.compile(r"Input tag \\*+'((?s:.*?))(?:(?=\\*+' found using )|\Z)")
+# The names in the text of ``errors()`` or ``json()``: {'type': ..., 'loc': ..., 'msg': ...,
+# 'input': 'x', 'ctx': {'discriminator': ..., 'tag': 'x'}, 'url': 'https://errors.pydantic.dev/'}
+_ERROR_KEY_RE = re.compile(
+    r"(?:,\s*+\\*+)?+['\"](loc|msg|input|discriminator|tag|url)\\*+['\"]\s*+:\s*+"
+    r"(\\*+['\"]https://errors\.pydantic\.dev/)?"
+)
+_KEYS_BESIDE_INPUT = {"input": {"loc", "msg"}, "tag": {"discriminator"}}
+_NOT_INPUT = {""}
+
 # --- Names and their values ------------------------------------------------------------------
 # The last group that takes part in a match of these is the name.
 
@@ -212,6 +232,8 @@ _BUDGET_PER_CHARACTER = 20
 def redact_text(text: str, extra_keys: frozenset[str], also: Collection[str] = ()) -> str:
     """Redact credentials in URLs, headers, query strings, command lines and shown objects.
 
+    The input that a validation error quotes is redacted too, because it can be anything.
+
     ``also`` are texts to redact wherever they are. Every search reads the text as it came, and
     what any of them finds is redacted, so that one can't uncover what another one hides.
     """
@@ -220,10 +242,11 @@ def redact_text(text: str, extra_keys: frozenset[str], also: Collection[str] = (
     spans = _limit(_find_fields(text, extra_keys), text)
     for pattern in (_QUERY_NAME_RE, _ENCODED_NAME_RE):
         spans += _limit(_find_query_values(text, extra_keys, pattern), text)
+    spans += _find_rejected_details(text)
     if "://" in text:
         for pattern in (_URL_USERINFO_RE, _URL_TOKEN_RE, _DATABASE_USERINFO_RE):
             spans += [found.span(1) for found in pattern.finditer(text)]
-    for pattern in (_INLINE_BEARER_RE, _INLINE_BASIC_RE):
+    for pattern in (_INLINE_BEARER_RE, _INLINE_BASIC_RE, _REJECTED_INPUT_RE, _REJECTED_TAG_RE):
         spans += [found.span(1) for found in pattern.finditer(text)]
     for secret in filter(None, also):
         spans += [found.span() for found in re.finditer(re.escape(secret), text)]
@@ -253,6 +276,26 @@ def _limit(spans: Iterable[_Span], text: str) -> list[_Span]:
             return [*found, (start, len(text))]
         found.append((start, end))
     return found
+
+
+def _find_rejected_details(text: str) -> Iterator[_Span]:
+    """Find the input in the text of Pydantic's ``errors()``.
+
+    It can be a whole request body, and its ``repr`` can look like anything, so nothing in it says
+    where it ends: that is at the ``url`` of its error, or else at the end of the text.
+    """
+    if "input" not in text and "tag" not in text:
+        return
+    keys = list(_ERROR_KEY_RE.finditer(text))
+    names = {key[1] for key in keys}
+    urls = [key.start() for key in keys if key[2]]
+    done = 0
+    for key in keys:
+        # Anywhere in the text, because the keys can be sorted.
+        if key.start() >= done and _KEYS_BESIDE_INPUT.get(key[1], _NOT_INPUT) <= names:
+            following = bisect_left(urls, key.end())
+            done = urls[following] if following < len(urls) else len(text)
+            yield key.end(), done
 
 
 def _find_query_values(

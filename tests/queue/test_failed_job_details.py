@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from dataclasses import replace
 from typing import Any
@@ -13,9 +14,10 @@ from pydantic import TypeAdapter, ValidationError
 
 import karu
 from karu import App, Options, Routes
-from karu.config import read_testing_env
+from karu.config import LogConfig, read_testing_env
 from karu.httpclient import Client, HttpClientError, HttpConnectionError
 from karu.httpclient._helpers import format_transport_error
+from karu.log.logger import create_logger
 from karu.mail import Message
 from karu.queue import FailedJob, JobEnvelope, Worker, job
 from karu.queue.commands import QueueFailedCommand, QueueShowCommand
@@ -125,14 +127,15 @@ async def test_the_arguments_of_a_queued_mail_are_not_shown() -> None:
 
 
 async def test_the_log_does_not_quote_the_input_of_karus_own_jobs() -> None:
-    logger = _Logger()
-    app = _app(logger=logger)
+    out = io.StringIO()
+    app = _app(logger=create_logger(LogConfig(format="json"), stream=out))
     async with app, app.scope():
         await app.queue.dispatch(_like_karus_own())
         await Worker(app.queue, stop_when_empty=True).run()
-    (failed,) = [line for line in logger.lines if line["event"] == "queue.job.failed"]
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    (failed,) = [line for line in lines if line["event"] == "queue.job.failed"]
     assert "int_type" in failed["error"]
-    assert "t0ps3cret" not in str(logger.lines)
+    assert "t0ps3cret" not in out.getvalue()
 
 
 def test_an_unreadable_queued_mail_is_not_quoted_in_its_error() -> None:

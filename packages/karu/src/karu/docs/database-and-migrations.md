@@ -121,7 +121,7 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 - A session joins the open `db.transaction()` or `db.session()` as a savepoint. If it fails, only its own changes are undone.
 - The query builder uses the same transaction inside the block. Call `await session.flush()` first if it must see changes that the session has not sent yet.
 - Loaded values stay readable after the block.
-- The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block. A `UniqueViolationError` nobody catches answers `409`; other database errors answer `500`.
+- The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block. A `UniqueViolationError` or `ForeignKeyViolationError` nobody catches answers `409`, and isn't reported; other database errors answer `500`.
 - To carry on after a failed statement, put it in `async with session.begin_nested():`. If that block raises, its query builder changes and `after_commit` callbacks are dropped too. Catch the error outside that block: after a failed flush, the block refuses more work.
 - `await session.rollback()` undoes the whole block, query builder changes included. Leave the block after it.
 - Query listeners, tracing and sticky reads cover sessions too.

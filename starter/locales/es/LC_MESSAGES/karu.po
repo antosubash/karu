@@ -23,9 +23,6 @@ msgstr "Debes iniciar sesión."
 msgid "Bad Request"
 msgstr "Solicitud incorrecta"
 
-msgid "CSRF token mismatch."
-msgstr "El token CSRF no coincide."
-
 #, python-brace-format
 msgid "CSRF token mismatch. The request carried no session cookie ({cookie}). Check that the client keeps cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
 msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión ({cookie}). Comprueba que el cliente guarda las cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
@@ -730,6 +727,9 @@ msgstr "Este enlace no es válido o ha caducado."
 msgid "This link no longer works: its workflow has ended."
 msgstr "Este enlace ya no funciona: el proceso ha terminado."
 
+msgid "This page expired. Please try again."
+msgstr "Esta página ha caducado. Vuelve a intentarlo."
+
 #, python-brace-format
 msgid "Timezone offset of {tz_expected} required, got {tz_actual}"
 msgstr "La zona horaria debe ser {tz_expected}, no {tz_actual}"
@@ -738,8 +738,14 @@ msgstr "La zona horaria debe ser {tz_expected}, no {tz_actual}"
 msgid "Too many attempts. Please wait {seconds} s and try again."
 msgstr "Demasiados intentos. Espera {seconds} s y vuelve a intentarlo."
 
+msgid "Too many attempts. Please wait a moment and try again."
+msgstr "Demasiados intentos. Espera un momento y vuelve a intentarlo."
+
 msgid "Too Many Requests"
 msgstr "Demasiadas solicitudes"
+
+msgid "Try again"
+msgstr "Volver a intentarlo"
 
 msgid "URL input should be a string or URL"
 msgstr "La URL debe ser un texto"
@@ -844,6 +850,9 @@ msgid_plural "{field_type} should have at most {max_length} items after validati
 msgstr[0] "Debe haber como máximo {max_length} elemento, no {actual_length}"
 msgstr[1] "Debe haber como máximo {max_length} elementos, no {actual_length}"
 msgstr[2] "Debe haber como máximo {max_length} elementos, no {actual_length}"
+
+msgid "You don't have access to this page."
+msgstr "No tienes acceso a esta página."
 
 #, python-brace-format
 msgid "{model} not found."

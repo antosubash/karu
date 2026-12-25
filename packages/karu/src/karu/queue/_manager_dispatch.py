@@ -50,9 +50,11 @@ async def _push_observed(
             if runs_inline(drv):
                 await _run_inline(manager, drv, envelopes, ignore_failures=ignore_failures)
             else:
-                parent = active_traceparent()  # this span, if there is a tracer
+                # Jobs from outside a trace join this span's, if there is a tracer. The others stay
+                # in the trace they were built in, which may have ended before the commit.
+                here = active_traceparent()
                 await push_many(
-                    drv, [replace(e, traceparent=parent or e.traceparent) for e in envelopes]
+                    drv, [replace(e, traceparent=e.traceparent or here) for e in envelopes]
                 )
                 for env in envelopes:
                     record_queue_job(manager.app, env.queue, "dispatched")

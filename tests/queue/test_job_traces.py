@@ -136,6 +136,21 @@ async def test_a_worker_inside_another_span_keeps_the_traces_apart() -> None:
     assert _trace_ids(spans, "cron") == _trace_ids(spans, "after") != {_TRACE_ID}
 
 
+async def test_a_job_sent_after_a_commit_stays_in_the_trace_that_asked_for_it() -> None:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    app = _app(OTelTracer(provider))
+    with HttpFake():
+        async with app:
+            async with app.scope(), app.db.transaction(), karu.tracing.start("checkout"):
+                await app.queue.dispatch(_SendWebhook())
+            await Worker(app.queue, stop_when_empty=True).run()
+    spans = exporter.get_finished_spans()
+    assert _named(spans, "queue.process")
+    assert len(_trace_ids(spans, "checkout", "queue.process", "http.client")) == 1
+
+
 @pytest.mark.parametrize("chain", [False, True])
 async def test_a_job_joins_the_trace_of_its_dispatch_outside_a_request(chain: bool) -> None:
     exporter = InMemorySpanExporter()

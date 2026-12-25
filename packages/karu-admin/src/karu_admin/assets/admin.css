@@ -109,6 +109,10 @@ textarea { field-sizing: content; min-height: 2.75rem; resize: vertical; }
 .kinds a { padding: .3rem .75rem; border-radius: .4rem; color: inherit; text-decoration: none; }
 .kinds a[aria-current] { background: var(--card); border: 1px solid var(--line); font-weight: 600; }
 
+.problems { margin: 0; padding: 0; list-style: none; background: var(--card); border: 1px solid var(--line); border-inline-start: 4px solid var(--bad); border-radius: .4rem; }
+.problems li { padding: .7rem 1rem; }
+.problems li + li { border-block-start: 1px solid var(--line); }
+
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; margin: 0; }
 .facts div { padding: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: .75rem; }
 .facts dt { color: var(--soft); }

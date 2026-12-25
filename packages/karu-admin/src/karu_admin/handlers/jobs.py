@@ -3,38 +3,27 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
 
 from karu import require_app
 from karu.errors import NotFoundError
 from karu.i18n import gettext as _
-from karu.queue import FailedJob, Failer, QueueError, QueueManager
+from karu.queue import FailedJob, QueueError, QueueManager
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import text_of
+from karu_admin.failed_jobs import keeping_connections, newest_failed
 from karu_admin.pages import page
 from karu_admin.privacy import json_without_secrets, without_secrets
 from karu_admin.urls import address
 
 _LIST_LENGTH = 100
-_LONG_AGO = datetime.min.replace(tzinfo=UTC)
 # Pydantic quotes the start and the end of what it was given in its errors.
 _QUOTED_INPUT = re.compile(r"input_value=.*(?=, input_type=)")
 
 
 async def index(_request: Request) -> Response:
     """List the newest failed jobs of every connection that stores them."""
-    queue = _queue()
-    names = [name for name in queue.driver_names() if isinstance(queue.use(name), Failer)]
-    found: list[tuple[str, FailedJob]] = []
-    total = 0
-    for name in names:
-        jobs = await queue.failed_jobs(limit=_LIST_LENGTH, connection=name)
-        if {job.uuid for job in jobs} & {job.uuid for _name, job in found}:
-            continue  # two connections can keep their failed jobs in the same place
-        found += [(name, job) for job in jobs]
-        total += await queue.failed_count(connection=name)
-    found.sort(key=lambda pair: pair[1].failed_at or _LONG_AGO, reverse=True)
+    found, total = await newest_failed(_LIST_LENGTH)
     rows = [
         {
             "url": address("jobs.show", name, job.uuid),
@@ -43,10 +32,10 @@ async def index(_request: Request) -> Response:
             "error": _error_text(job, job.error).splitlines()[0],
             "failed_at": text_of(job.failed_at),
         }
-        for name, job in found[:_LIST_LENGTH]
+        for name, job in found
     ]
-    default = queue.default_connection
-    forgets = default if default not in names else ""
+    default = _queue().default_connection
+    forgets = default if default not in keeping_connections() else ""
     return await page(
         "jobs/index", {"tool": "jobs", "rows": rows, "total": total, "forgets": forgets}
     )

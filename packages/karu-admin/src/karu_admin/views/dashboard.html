@@ -4,6 +4,19 @@
 {% if debug_in_production %}
 <p class="problem" role="alert">{{ _("Debug mode is on in production. It shows visitors details of errors: set APP_DEBUG=false.") }}</p>
 {% endif %}
+{% if can_operate %}
+<h2>{{ _("Needs attention") }}</h2>
+{% if problems %}
+<ul class="problems">
+  {% for problem in problems %}
+  <li>{% if problem.url %}<a href="{{ problem.url }}">{{ problem.text }}</a>{% else %}{{ problem.text }}{% endif %}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="notice">{{ _("Nothing right now.") }}</p>
+{% endif %}
+<h2>{{ _("The app") }}</h2>
+{% endif %}
 <dl class="facts">
   <div><dt>{{ _("App") }}</dt><dd>{{ app_name }}</dd></div>
   <div><dt>{{ _("Environment") }}</dt><dd>{{ environment }}</dd></div>

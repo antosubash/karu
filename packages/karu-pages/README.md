@@ -97,7 +97,13 @@ PagesPackage(
 )
 ```
 
-To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query `karu.db.session(read_only=True)` directly. Passing a custom component with the same `type` as a built-in replaces it.
+To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, `page_locale`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query `karu.db.session(read_only=True)` directly. Passing a custom component with the same `type` as a built-in replaces it.
+
+`ctx.locale` (`page_locale` in a template) is the language of the page, so that a list of posts can show the ones in that language. Published pages are kept in the cache for `cache_ttl` seconds. A block whose content changes without the page being saved says `cache=False`, and pages with it are rendered for every request:
+
+```python
+LatestPosts = Component(type="latest-posts", label="Latest posts", render=render_posts, cache=False)
+```
 
 ## Extend from other packages
 
@@ -205,7 +211,7 @@ async def show_landing(request: Request) -> Response:
     return await render_page(request.path_value("slug"))
 ```
 
-You can also embed blocks inside your own templates with `await render_blocks(page.blocks)`.
+You can also embed blocks inside your own templates with `await render_blocks(page.blocks, locale=page.locale)`.
 
 ## Change the look
 

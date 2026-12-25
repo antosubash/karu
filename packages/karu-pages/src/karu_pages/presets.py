@@ -43,11 +43,8 @@ def starter_preset(name: str) -> list[dict[str, Any]]:
                 "type": "hero",
                 "props": {
                     "eyebrow": "Welcome",
-                    "heading": "Launch your next idea faster",
-                    "subheading": (
-                        "Compose responsive pages visually with drag-and-drop components "
-                        "and publish clean HTML directly from Karu."
-                    ),
+                    "heading": "A headline that says what you offer",
+                    "subheading": "Say in a sentence or two what you offer and who it is for.",
                     "primary_label": "Get started",
                     "primary_url": "#features",
                     "secondary_label": "Read FAQ",
@@ -61,32 +58,24 @@ def starter_preset(name: str) -> list[dict[str, Any]]:
                 "id": new_block_id(),
                 "type": "cards",
                 "props": {
-                    "heading": "Everything you need to ship pages",
+                    "heading": "Why choose us",
                     "columns": "3",
                     "items": [
                         {
-                            "title": "Visual composition",
-                            "body": (
-                                "Drag blocks from the palette, reorder them, and nest inside "
-                                "columns."
-                            ),
+                            "title": "First reason",
+                            "body": "Describe one thing your visitors get.",
                             "link_label": "",
                             "link_url": "",
                         },
                         {
-                            "title": "Fast by default",
-                            "body": (
-                                "Published pages render as clean semantic HTML with zero client JS."
-                            ),
+                            "title": "Second reason",
+                            "body": "Describe another, in a sentence or two.",
                             "link_label": "",
                             "link_url": "",
                         },
                         {
-                            "title": "Your components",
-                            "body": (
-                                "Extend the palette with your own Jinja2 templates or Python "
-                                "renderers."
-                            ),
+                            "title": "Third reason",
+                            "body": "Say what sets you apart.",
                             "link_label": "",
                             "link_url": "",
                         },
@@ -98,8 +87,8 @@ def starter_preset(name: str) -> list[dict[str, Any]]:
                 "id": new_block_id(),
                 "type": "cta",
                 "props": {
-                    "heading": "Ready to go live?",
-                    "body": "Preview your changes anytime and hit Publish when you are happy.",
+                    "heading": "Ready to start?",
+                    "body": "Tell visitors what to do next.",
                     "button_label": "Contact us",
                     "button_url": "/",
                     "theme": "accent",
@@ -114,7 +103,7 @@ def starter_preset(name: str) -> list[dict[str, Any]]:
                 "type": "heading",
                 "props": {
                     "eyebrow": "About us",
-                    "text": "Crafted for speed and clarity",
+                    "text": "Who we are",
                     "level": "h1",
                     "align": "left",
                 },
@@ -125,9 +114,8 @@ def starter_preset(name: str) -> list[dict[str, Any]]:
                 "type": "text",
                 "props": {
                     "body": (
-                        "Tell visitors who you are, what you build, and why it matters.\n\n"
-                        "Every block on this page can be edited, moved, or replaced right in "
-                        "the visual editor."
+                        "Tell visitors who you are, what you do, and why it matters.\n\n"
+                        "Say how you started and who is behind it."
                     ),
                     "align": "left",
                     "lead": True,
@@ -139,9 +127,9 @@ def starter_preset(name: str) -> list[dict[str, Any]]:
                 "type": "stats",
                 "props": {
                     "items": [
-                        {"value": "100%", "label": "Server rendered"},
-                        {"value": "12+", "label": "Built-in blocks"},
-                        {"value": "1", "label": "Line to install"},
+                        {"value": "2020", "label": "Founded"},
+                        {"value": "10", "label": "People"},
+                        {"value": "500", "label": "Customers"},
                     ]
                 },
                 "slots": {},

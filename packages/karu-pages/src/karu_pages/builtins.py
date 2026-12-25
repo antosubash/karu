@@ -306,9 +306,7 @@ def builtin_components() -> tuple[Component, ...]:
                     default="",
                     placeholder=gettext_noop("https://example.com/photo.jpg or /images/hero.png"),
                 ),
-                Prop(
-                    name="alt", label=gettext_noop("Alt text"), kind="text", default="Illustration"
-                ),
+                Prop(name="alt", label=gettext_noop("Alt text"), kind="text", default=""),
                 Prop(name="caption", label=gettext_noop("Caption"), kind="text", default=""),
                 Prop(
                     name="aspect",
@@ -344,22 +342,19 @@ def builtin_components() -> tuple[Component, ...]:
                     name="eyebrow",
                     label=gettext_noop("Eyebrow"),
                     kind="text",
-                    default="Introducing",
+                    default="Welcome",
                 ),
                 Prop(
                     name="heading",
                     label=gettext_noop("Headline"),
                     kind="text",
-                    default="Build pages without waiting on a deploy",
+                    default="A headline that says what you offer",
                 ),
                 Prop(
                     name="subheading",
                     label=gettext_noop("Subheading"),
                     kind="textarea",
-                    default=(
-                        "Drag components into place, edit copy live, and publish crisp, fast "
-                        "HTML straight from your Karu app."
-                    ),
+                    default="Say in a sentence or two what you offer and who it is for.",
                 ),
                 Prop(
                     name="primary_label",
@@ -418,7 +413,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="heading",
                     label=gettext_noop("Section heading"),
                     kind="text",
-                    default="Why teams choose us",
+                    default="Why choose us",
                 ),
                 Prop(
                     name="columns",
@@ -436,23 +431,20 @@ def builtin_components() -> tuple[Component, ...]:
                     kind="items",
                     default=(
                         {
-                            "title": "Drag and drop",
-                            "body": "Arrange sections, columns, and content blocks visually.",
+                            "title": "First reason",
+                            "body": "Describe one thing your visitors get.",
                             "link_label": "",
                             "link_url": "",
                         },
                         {
-                            "title": "Zero build step",
-                            "body": (
-                                "Served straight from your Karu app with crisp server-rendered "
-                                "HTML."
-                            ),
+                            "title": "Second reason",
+                            "body": "Describe another, in a sentence or two.",
                             "link_label": "",
                             "link_url": "",
                         },
                         {
-                            "title": "Extensible",
-                            "body": "Register your own custom components with typed properties.",
+                            "title": "Third reason",
+                            "body": "Say what sets you apart.",
                             "link_label": "",
                             "link_url": "",
                         },

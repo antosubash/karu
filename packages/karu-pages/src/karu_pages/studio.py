@@ -11,7 +11,8 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Response
 
-from karu_pages.renderer import render_blocks, safe_json
+from karu_pages.mounts import safe_json
+from karu_pages.renderer import render_blocks
 from karu_pages.settings import Settings
 from karu_pages.urls import address
 

@@ -36,10 +36,10 @@ from karu_pages.models import (
     PageSnapshot,
     SyncedBlock,
 )
+from karu_pages.mounts import client_mount
 from karu_pages.package import PagesPackage
 from karu_pages.presets import builtin_presets, starter_preset
 from karu_pages.renderer import (
-    client_mount,
     find_homepage,
     find_page,
     render_blocks,

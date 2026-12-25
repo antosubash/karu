@@ -459,7 +459,10 @@
     const reqEditSeq = state.editSeq;
     state.canvasStale = true;
     try {
-      const payload = await apiJson(urls.render, "POST", { blocks: state.blocks });
+      const payload = await apiJson(urls.render, "POST", {
+        blocks: state.blocks,
+        locale: state.page.locale,
+      });
       if (seq !== state.renderSeq) return;
       // Refused values are drawn as their defaults: keep what was typed.
       if (reqEditSeq === state.editSeq && !(payload.errors || []).length) {
@@ -503,7 +506,10 @@
         return;
       }
       try {
-        const payload = await apiJson(urls.render_block, "POST", { block: loc.block });
+        const payload = await apiJson(urls.render_block, "POST", {
+          block: loc.block,
+          locale: state.page.locale,
+        });
         if (reqSeq !== state.blockRenderSeq || canvasSeq !== state.renderSeq) return;
         const existingEl = canvasRootEl.querySelector(
           `[data-block-id="${CSS.escape(blockId)}"]`

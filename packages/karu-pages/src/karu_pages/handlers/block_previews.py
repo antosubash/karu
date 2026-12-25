@@ -9,7 +9,7 @@ from karu.i18n import gettext as _
 from karu.web import Request, Response, json_response
 from markupsafe import Markup
 
-from karu_pages.blocks import BlockValidationError, validate_block
+from karu_pages.blocks import BlockValidationError, payload_locale, validate_block
 from karu_pages.renderer import render_single_block
 from karu_pages.settings import Settings
 
@@ -30,7 +30,12 @@ async def store(request: Request) -> Response:
         validated = validate_block(payload["block"], settings.registry, issues=issues)
     except BlockValidationError as exc:
         return json_response({"error": str(exc), "field": exc.field}, status=422)
-    html: Markup = await render_single_block(validated, editing=True, registry=settings.registry)
+    html: Markup = await render_single_block(
+        validated,
+        editing=True,
+        registry=settings.registry,
+        locale=payload_locale(payload),
+    )
     return json_response(
         {"block": validated, "html": str(html), "errors": [issue.payload() for issue in issues]}
     )

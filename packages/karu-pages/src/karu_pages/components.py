@@ -134,6 +134,8 @@ class BlockContext:
     props: Mapping[str, Any]
     slots: Mapping[str, Markup]
     editing: bool = False
+    locale: str = ""
+    """The language of the page being shown, such as ``"ar"``."""
 
 
 type BlockRenderer = Callable[[BlockContext], str | Markup | Awaitable[str | Markup]]
@@ -154,6 +156,9 @@ class Component:
     render: BlockRenderer | None = None
     scripts: tuple[VendorAsset, ...] = ()
     stylesheets: tuple[VendorAsset, ...] = ()
+    cache: bool = True
+    """Set to ``False`` for a block whose content changes by itself, such as a list of recent
+    posts. A published page with such a block is rendered for every request."""
 
     def __post_init__(self) -> None:
         if not _IDENT.fullmatch(self.type):
@@ -211,6 +216,11 @@ class ComponentRegistry:
     def has(self, component_type: str) -> bool:
         """Return whether ``component_type`` is registered."""
         return component_type in self._by_type
+
+    def cacheable(self, component_type: str) -> bool:
+        """Return whether a page with this component can be kept in a cache."""
+        component = self._by_type.get(component_type)
+        return component is None or component.cache
 
     def schema_payload(self) -> list[dict[str, Any]]:
         """Serialize registered components with translated labels for the visual editor."""

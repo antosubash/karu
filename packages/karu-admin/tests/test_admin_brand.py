@@ -76,3 +76,38 @@ async def test_panel_brand_override_serves_its_own_theme_stylesheet() -> None:
         assert css.headers["content-type"] == "text/css; charset=utf-8"
         assert css.headers["cache-control"] == "public, max-age=31536000, immutable"
         assert "--karu-accent: light-dark(#7c3aed, #c4b5fd);" in css.text
+
+
+async def test_workflow_history_table_and_svg_fragment_favicon() -> None:
+    app_brand = Brand(name="Northstar", favicon="/static/icons.svg#mark")
+    panel = AdminPackage(resources=(Resource(User),), can_enter=anyone)
+    opts = replace(app_options(panel), brand=app_brand)
+
+    async with Browser(opts) as client:
+        login = await client.get("/admin/login")
+        login.assert_ok()
+        login.assert_see('href="/static/icons.svg#mark" type="image/svg+xml"')
+
+        async with client.app.scope():
+            rendered = client.app.views.render(
+                "admin::workflows/show",
+                {
+                    "menu": [],
+                    "can_operate": True,
+                    "has_workflows": True,
+                    "has_features": False,
+                    "run": type("Run", (), {"id": "wf-1", "name": "demo", "parent_run_id": None})(),
+                    "row": type("Row", (), {"status": "done", "waits_for": "", "error": ""})(),
+                    "parent_url": None,
+                    "created_at": "2026-01-01",
+                    "completed_at": "2026-01-01",
+                    "payload": "{}",
+                    "result": "",
+                    "retry_url": None,
+                    "cancel_url": None,
+                    "events": [type("Ev", (), {"kind": "step", "key": "send", "at": "12:00"})()],
+                },
+            )
+        assert 'data-label="What"' in rendered
+        assert 'data-label="Name"' in rendered
+        assert 'data-label="When"' in rendered

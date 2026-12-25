@@ -98,13 +98,24 @@ def validate_radius(value: str, field_name: str = "radius") -> str:
     return cleaned
 
 
+def _check_balanced_quotes(value: str, field_name: str) -> None:
+    in_quote: str | None = None
+    for ch in value:
+        if ch in ('"', "'"):
+            if in_quote is None:
+                in_quote = ch
+            elif in_quote == ch:
+                in_quote = None
+    if in_quote is not None:
+        raise ValueError(f"Unbalanced quotes in {field_name}: {value!r}.")
+
+
 def validate_font_stack(value: str, field_name: str) -> str:
     """Validate a CSS font-family stack without allowing CSS breakouts or URLs."""
     cleaned = _check_base_css(value, field_name, max_len=256)
     if _SAFE_FONT_RE.fullmatch(cleaned) is None:
         raise ValueError(f"Invalid CSS font stack for {field_name}: {cleaned!r}.")
-    if cleaned.count('"') % 2 != 0 or cleaned.count("'") % 2 != 0:
-        raise ValueError(f"Unbalanced quotes in {field_name}: {cleaned!r}.")
+    _check_balanced_quotes(cleaned, field_name)
     return cleaned
 
 

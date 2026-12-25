@@ -354,6 +354,7 @@ tbody td[data-label]::before {
 /* Desktop: turn the Popover drawer into a persistent sidebar rail */
 @media (min-width: 64rem) {
   .menu-toggle, .menu-head { display: none; }
+  .menu[popover]::backdrop { display: none; }
   .frame { display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
   .menu[popover] {
     display: block;

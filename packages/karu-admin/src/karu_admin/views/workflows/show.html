@@ -38,7 +38,7 @@
     <thead><tr><th scope="col">{{ _("What") }}</th><th scope="col">{{ _("Name") }}</th><th scope="col">{{ _("When") }}</th></tr></thead>
     <tbody>
       {% for event in events %}
-      <tr><td class="code">{{ event.kind }}</td><td>{{ event.key }}</td><td>{{ event.at }}</td></tr>
+      <tr><td class="code" data-label="{{ _('What') }}">{{ event.kind }}</td><td data-label="{{ _('Name') }}">{{ event.key }}</td><td data-label="{{ _('When') }}">{{ event.at }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

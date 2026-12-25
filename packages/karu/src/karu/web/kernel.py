@@ -19,6 +19,7 @@ from karu._internal.scope import (
     merge_cow_attrs,
     set_log_attrs,
 )
+from karu.brand.css import THEME_CSS_PATH
 from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import Middleware, MiddlewareStacks, Next, as_middleware, chain
 from karu.routing.matcher import CompiledRoute, CompiledRouter, Fallback
@@ -139,18 +140,22 @@ class Kernel:
             # would reach their handlers without the checks of a WebSocket.
             raise NotFoundError()
         match = self._router.match(request.method, request.path, request.hostname)
+        if request.path == THEME_CSS_PATH and request.method in ("GET", "HEAD"):
+            exact = (
+                match.kind == "match"
+                and match.route is not None
+                and match.route.pattern.raw == THEME_CSS_PATH
+            )
+            if not exact:
+                sheet = getattr(self._app, "theme_stylesheet", None)
+                if sheet is not None:
+                    request.set_route_info(name="", pattern=THEME_CSS_PATH, path_params={})
+                    request.same_for_everyone()
+                    return sheet.serve_response(version=request.query_params.get("v", ""))
         if match.kind == "options":
             return no_content(headers={"Allow": ", ".join(match.allow)}).with_status(200)
         if match.kind == "method_not_allowed":
             raise MethodNotAllowedError(match.allow)
-        if match.kind in ("not_found", "fallback"):
-            from karu.brand.css import THEME_CSS_PATH
-
-            if request.path == THEME_CSS_PATH and request.method in ("GET", "HEAD"):
-                sheet = getattr(self._app, "theme_stylesheet", None)
-                if sheet is not None:
-                    request.same_for_everyone()
-                    return sheet.serve_response(version=request.query_params.get("v", ""))
         if match.kind == "fallback":
             fallback = self._router.fallback
             if fallback is None:

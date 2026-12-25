@@ -63,7 +63,9 @@ class NewCommand:
             ["--api"], is_flag=True, help="Scaffold a pure-Python JSON API (no Node/Vite)."
         ),
         click.Option(
-            ["--ssr"], is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite)."
+            ["--jinja", "--ssr", "jinja"],
+            is_flag=True,
+            help="Scaffold a Jinja2 app, without Node (old name: --ssr).",
         ),
         click.Option(
             ["--auth"],
@@ -85,7 +87,7 @@ class NewCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        name, api, ssr = c.params["name"], c.params["api"], c.params["ssr"]
+        name, api, jinja = c.params["name"], c.params["api"], c.params["jinja"]
         try:
             source = resolve_karu_source(c.params["karu_source"])
             target = scaffold_app(
@@ -93,7 +95,7 @@ class NewCommand:
                 dest_dir=c.params["dest_dir"],
                 force=c.force,
                 api=api,
-                ssr=ssr,
+                jinja=jinja,
                 auth=c.params["auth"],
                 karu_source=c.params["karu_source"],
                 db=c.params["db"],
@@ -103,7 +105,7 @@ class NewCommand:
             c.error(str(exc))
             return 1
 
-        label = "headless API app" if api else "Jinja2 SSR app" if ssr else "app"
+        label = "headless API app" if api else "Jinja2 app" if jinja else "app"
         c.info(f"Created Karu {label} '{name}' at {target}")
         if source is None:
             c.info("karu is installed from PyPI")
@@ -116,7 +118,7 @@ class NewCommand:
         c.echo("")
         c.echo("Next steps:")
         steps = [f"cd {shlex.quote(_display_path(target))}", "uv sync"]
-        if not (api or ssr):
+        if not (api or jinja):
             steps.append("pnpm install && pnpm run build")
         steps += [
             "uv run python main.py migrate",

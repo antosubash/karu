@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Any
 
 from karu import services_of
@@ -13,6 +14,7 @@ from karu.web import Response
 
 from karu_pages.mounts import safe_json
 from karu_pages.renderer import render_blocks
+from karu_pages.scheduling import OVERDUE_AFTER
 from karu_pages.settings import Settings
 from karu_pages.urls import address
 
@@ -34,6 +36,7 @@ async def editor_view(
     actor_id = current.auth_id() if current is not None else ""
     bootstrap = {
         "kind": kind,
+        "overdue_after_ms": OVERDUE_AFTER // timedelta(milliseconds=1),
         # Unsaved work is kept in the browser under this name, apart for each person and record.
         "draft_key": f"karu-pages:draft:{settings.editor_path}:{actor_id}:{kind}:{record['id']}",
         "page": {**record, "blocks": list(blocks)},
@@ -69,6 +72,10 @@ def _labels() -> dict[str, str]:
     return {
         "saved": _("Saved"),
         "saving": _("Saving…"),
+        "publishes": _("Publishes"),
+        "unpublishes": _("Unpublishes"),
+        "overdue": _("Overdue: is schedule:work running?"),
+        "time_zone": _("Times are in your time zone"),
         "unsaved": _("Unsaved changes"),
         "save_failed": _("Could not save changes"),
         "published": _("Published"),

@@ -652,6 +652,43 @@
     }
   }
 
+  // The page keeps its dates in UTC; the date fields show the editor's own time.
+  function toLocalInput(instant) {
+    if (!instant) return "";
+    const date = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(instant) ? instant : instant + "Z");
+    if (Number.isNaN(date.getTime())) return "";
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+  }
+
+  function fromLocalInput(value) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return "";
+    return date.toISOString().slice(0, 16) + ":00Z";
+  }
+
+  function syncSchedulePill() {
+    const pill = document.getElementById("kp-schedule-pill");
+    if (!pill) return;
+    const planned = [
+      [state.page.publish_at, labels.publishes || "Publishes"],
+      [state.page.unpublish_at, labels.unpublishes || "Unpublishes"],
+    ]
+      .filter(([instant]) => instant)
+      .map(([instant, label]) => [new Date(instant), label])
+      .sort(([first], [second]) => first - second);
+    pill.classList.toggle("kp-hidden", !planned.length);
+    const format = { dateStyle: "medium", timeStyle: "short" };
+    const parts = planned.map(
+      ([when, label]) => `${label} ${when.toLocaleString(undefined, format)}`
+    );
+    // The earliest date is the one a run that stopped would have missed.
+    if (planned.length && Date.now() - planned[0][0].getTime() > data.overdue_after_ms) {
+      parts.push(labels.overdue || "Overdue: is schedule:work running?");
+    }
+    pill.textContent = parts.join(" · ");
+  }
+
   function syncPageMetaUI() {
     if (toolbarTitleEl) toolbarTitleEl.textContent = state.page.title;
     if (toolbarSlugEl) toolbarSlugEl.textContent = "/" + state.page.slug;
@@ -675,12 +712,15 @@
     }
     if (pageNoindexInput) pageNoindexInput.checked = Boolean(state.page.noindex);
     if (pageHomepageInput) pageHomepageInput.checked = Boolean(state.page.is_homepage);
-    if (pagePublishAtInput && pagePublishAtInput.value !== state.page.publish_at) {
-      pagePublishAtInput.value = state.page.publish_at;
+    // Only when it differs: assigning would wipe a date that is half typed.
+    for (const [input, instant] of [
+      [pagePublishAtInput, state.page.publish_at],
+      [pageUnpublishAtInput, state.page.unpublish_at],
+    ]) {
+      const value = toLocalInput(instant);
+      if (input && input.value !== value) input.value = value;
     }
-    if (pageUnpublishAtInput && pageUnpublishAtInput.value !== state.page.unpublish_at) {
-      pageUnpublishAtInput.value = state.page.unpublish_at;
-    }
+    syncSchedulePill();
     if (statusPillEl) {
       statusPillEl.textContent = state.page.is_published
         ? labels.published || "Published"
@@ -1919,14 +1959,14 @@
 
     if (pagePublishAtInput) {
       pagePublishAtInput.addEventListener("change", () => {
-        state.page.publish_at = pagePublishAtInput.value;
+        state.page.publish_at = fromLocalInput(pagePublishAtInput.value);
         markDirty(true);
       });
     }
 
     if (pageUnpublishAtInput) {
       pageUnpublishAtInput.addEventListener("change", () => {
-        state.page.unpublish_at = pageUnpublishAtInput.value;
+        state.page.unpublish_at = fromLocalInput(pageUnpublishAtInput.value);
         markDirty(true);
       });
     }
@@ -2290,6 +2330,11 @@
   renderInspector();
   renderLayers();
   updateHistoryButtons();
+  const zoneEl = document.getElementById("kp-time-zone");
+  if (zoneEl) {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    zoneEl.textContent = `${labels.time_zone || "Times are in your time zone"}: ${zone}`;
+  }
   syncPageMetaUI();
   loadSyncedSlugs();
   offerDraft();

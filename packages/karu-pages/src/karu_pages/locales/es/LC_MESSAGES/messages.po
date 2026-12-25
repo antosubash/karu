@@ -1150,11 +1150,11 @@ msgstr "Guardar instantánea manual"
 msgid "Save synced section"
 msgstr "Guardar sección sincronizada"
 
-msgid "Schedule publish (UTC)"
-msgstr "Programar publicación (UTC)"
+msgid "Schedule publish"
+msgstr "Programar publicación"
 
-msgid "Schedule unpublish (UTC)"
-msgstr "Programar despublicación (UTC)"
+msgid "Schedule unpublish"
+msgstr "Programar despublicación"
 
 msgid "Search components…"
 msgstr "Buscar componentes…"
@@ -1347,3 +1347,15 @@ msgstr "Tienes cambios de {time} que no se guardaron."
 
 msgid "Admin"
 msgstr "Administración"
+
+msgid "Publishes"
+msgstr "Se publica"
+
+msgid "Unpublishes"
+msgstr "Se despublica"
+
+msgid "Overdue: is schedule:work running?"
+msgstr "Atrasada: ¿está en marcha schedule:work?"
+
+msgid "Times are in your time zone"
+msgstr "Las horas están en tu zona horaria"

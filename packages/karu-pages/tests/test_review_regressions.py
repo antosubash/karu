@@ -343,6 +343,17 @@ async def test_publish_and_unpublish_sync_schedule_and_locale_public_url() -> No
         assert pub_data["unpublish_at"] != ""
         assert pub_data["public_url"] == "/pages/hola?locale=es"
 
+        # A restore answers with the stored schedule in the same form, UTC and saying so.
+        await client.post(f"/builder/{pid}/snapshots", headers={"X-CSRF-Token": csrf})
+        async with db.session(read_only=True) as session:
+            snapshot = (await session.scalars(sa.select(PageSnapshot))).first()
+        assert snapshot is not None
+        restored = await client.post(
+            f"/builder/snapshots/{snapshot.id}/restore",
+            headers={"Accept": "application/json", "X-CSRF-Token": csrf},
+        )
+        assert restored.json()["unpublish_at"].endswith("Z")
+
         unpub = await client.post(
             f"/builder/{pid}/unpublish",
             json={},

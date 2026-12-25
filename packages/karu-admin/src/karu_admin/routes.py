@@ -11,6 +11,7 @@ from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
 from karu_admin.handlers import (
+    caches,
     changes,
     dashboard,
     deletions,
@@ -84,6 +85,8 @@ def _operator_pages(router: Router) -> None:
     router.post("/jobs/{connection}/{job}/delete", jobs.destroy).name("jobs.destroy")
     router.get("/schedule", schedule.index).name("schedule.index")
     router.post("/schedule/{task}/run", schedule.store).name("schedule.store")
+    router.get("/cache", caches.index).name("caches.index")
+    router.post("/cache/{store}/clear", caches.destroy).name("caches.destroy")
     router.get("/features", features.index).name("features.index")
     router.post("/features/{flag}/on", features.store).name("features.store")
     router.post("/features/{flag}/off", features.update).name("features.update")

@@ -7,7 +7,7 @@ A browser sends an empty string for a field that was not filled in, which Karu r
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
-from typing import Any
+from typing import Any, Literal, get_args, get_origin
 
 from pydantic import MISSING
 from pydantic import ValidationError as PydanticValidationError
@@ -38,13 +38,31 @@ def _keys_of(content: Any, loc: Iterable[str | int]) -> Keys | None:
     return tuple(keys) if keys and node in (None, "") else None
 
 
-def _declarations(cls: Any, content: Any, keys: Keys, branches: dict[Any, Any]) -> list[FieldInfo]:
+def _ruled_out(choice: Any, parent: Any) -> bool:
+    """Whether a tag that the client sent, such as ``kind``, names another union member."""
+    if not isinstance(parent, Mapping):
+        return False
+    for name, info in field_infos(choice).items():
+        if get_origin(info.annotation) is Literal:
+            keys = input_keys(choice, name, info)
+            sent = [parent[k[0]] for k in keys if len(k) == 1 and k[0] in parent]
+            if sent and sent[0] not in get_args(info.annotation):
+                return True
+    return False
+
+
+def _declarations(
+    cls: Any, content: Any, keys: Keys, branches: dict[Any, Any]
+) -> list[FieldInfo | None]:
     """Return the fields that may read the value at ``keys``, over every union member.
 
-    An entry of a ``dict`` or an item of a list is no field, so it has none.
+    ``None`` stands for a member that would read it as an entry of a ``dict``.
     """
-    found: list[FieldInfo] = []
+    found: list[FieldInfo | None] = []
+    parent = content
     for depth in range(len(keys)):
+        if depth:
+            parent = parent[keys[depth - 1]]
         owner: Any = cls
         if depth:
             names = [str(key) for key in keys[:depth]]
@@ -54,10 +72,20 @@ def _declarations(cls: Any, content: Any, keys: Keys, branches: dict[Any, Any]) 
         owner = unwrap(owner)
         rest = tuple(map(str, keys[depth:]))
         for choice in map(unwrap, union_choices(owner) or [owner]):
+            kind = get_origin(choice) or choice
+            is_dict = isinstance(kind, type) and issubclass(kind, Mapping)
+            if is_dict and not field_infos(choice) and len(rest) == 1:
+                found.append(None)
+            if _ruled_out(choice, parent):
+                continue
             for name, info in field_infos(choice).items():
                 if any(tuple(map(str, k)) == rest for k in input_keys(choice, name, info)):
                     found.append(info)
     return found
+
+
+def _has_default(info: FieldInfo | None) -> bool:
+    return info is not None and not info.is_required() and info.default is not MISSING
 
 
 def replaced(content: Any, changes: Mapping[Keys, Any]) -> Any:
@@ -96,7 +124,8 @@ def with_defaults(
 
     Where the default is ``""`` the field gets the client's own ``""``, so it counts as sent.
     Otherwise, or when the type refuses ``""`` too, it is left out. A required field, a
-    ``MISSING`` one, and an entry of a list or ``dict`` stay refused.
+    ``MISSING`` one, and an entry of a list or ``dict`` stay refused, also when only one
+    member of a union would read the value so.
     """
     changes: dict[Keys, Any] = {}
     now_filled = set(filled)
@@ -114,14 +143,10 @@ def with_defaults(
         blank = err["input"] is None and is_blank_error(err["type"], None)
         if not blank or path not in blanks:
             continue
-        optional = [
-            info
-            for info in _declarations(cls, content, keys, branches)
-            if not info.is_required() and info.default is not MISSING
-        ]
-        if not optional:
+        declared = _declarations(cls, content, keys, branches)
+        if not declared or not all(map(_has_default, declared)):
             continue
-        if all(info.default == "" for info in optional):
+        if all(info is not None and info.default == "" for info in declared):
             changes[keys] = ""
             now_filled.add(path)
         else:

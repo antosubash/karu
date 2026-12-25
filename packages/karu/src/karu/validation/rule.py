@@ -66,7 +66,19 @@ class ValidationContext:
     def was_sent(self, path: str | tuple[str, ...]) -> bool:
         """Whether the client sent the field, also when it left it blank."""
         data = self.data if self.submitted is UNRESOLVED else self.submitted
-        return locate_one(self.model, data, path, self.branches).value is not UNRESOLVED
+        return (
+            locate_one(self.model, data, self._own_row(path), self.branches).value is not UNRESOLVED
+        )
+
+    def _own_row(self, path: str | Sequence[str]) -> str | Sequence[str]:
+        """Put this field's own index or key in place of each ``*`` of a dotted path."""
+        if not isinstance(path, str):
+            return path
+        own = self.field_names
+        return [
+            own[idx] if segment == "*" and idx < len(own) else segment
+            for idx, segment in enumerate(path.split("."))
+        ]
 
     def _own_target(self) -> FieldTarget:
         return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
@@ -109,12 +121,7 @@ class ValidationContext:
         Each ``*`` in ``path`` stands for the same item as in this rule's own path. A sequence
         of names is taken literally.
         """
-        if isinstance(path, str):
-            own = self.field_names
-            path = [
-                own[idx] if segment == "*" and idx < len(own) else segment
-                for idx, segment in enumerate(path.split("."))
-            ]
+        path = self._own_row(path)
         data = self.data if self.submitted is UNRESOLVED else self.submitted
         target = locate_one(self.model, data, path, self.branches)
         final = target.final_value(self.validated, self.parsed_items)

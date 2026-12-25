@@ -72,6 +72,9 @@ _SAFE_JSON_STRINGS_RE = re.compile(
 )
 
 
+# A ``FailFast`` list shows one blank item at a time, so the passes over the input are bounded.
+_BLANK_PASSES = 20
+
 _inside_hook: ContextVar[bool] = ContextVar("karu_inside_validation_hook", default=False)
 
 
@@ -251,7 +254,7 @@ class _Input:
 
 
 def _run_phase_1(
-    cls: Any, adapter: TypeAdapter[Any], data: _Input
+    cls: Any, adapter: TypeAdapter[Any], data: _Input, passes: int = _BLANK_PASSES
 ) -> tuple[_Input, Any, PydanticValidationError | None]:
     """Return the input as Pydantic read it, and the validated model or the error."""
     try:
@@ -260,9 +263,10 @@ def _run_phase_1(
         if (with_lists := data.with_lists(exc)) is not None:
             # A validator that expects text may fail in any way on a list.
             with contextlib.suppress(Exception):
-                return _run_phase_1(cls, adapter, with_lists)
+                return _run_phase_1(cls, adapter, with_lists, passes)
         if (
-            data.blanks
+            (data.blanks or data.filled)
+            and passes
             and (read := with_defaults(cls, data.content, data.blanks, data.filled, exc))
             is not None
         ):
@@ -274,7 +278,7 @@ def _run_phase_1(
                 filled=filled,
                 dropped=[*data.dropped, *dropped],
             )
-            return _run_phase_1(cls, adapter, again)
+            return _run_phase_1(cls, adapter, again, passes - 1)
         return data, UNRESOLVED, exc
 
 
@@ -379,7 +383,7 @@ async def validate[T](
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
     old_input = submitted if isinstance(submitted, Mapping) else {}
-    if used.dropped:
+    if used.dropped and isinstance(submitted, Mapping):
         old_input = replaced(old_input, dict.fromkeys(used.dropped))
     if isinstance(submitted, Source):  # which has its secrets in the clear
         old_input = {name: getattr(validated, name) for name in field_infos(type(validated))}

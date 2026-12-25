@@ -79,6 +79,10 @@
             {% if row.has_unpublished_changes %}
             <span class="kp-pill kp-pill-staged">{{ _("Unpublished changes") }}</span>
             {% endif %}
+            {% for planned in row.schedule %}
+            <div class="kp-muted">{{ planned.label }} <time datetime="{{ planned.instant }}" data-local>{{ planned.text }}</time></div>
+            {% if planned.overdue %}<span class="kp-pill kp-pill-staged">{{ _("Overdue: is schedule:work running?") }}</span>{% endif %}
+            {% endfor %}
           </td>
           <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ row.block_count }}</td>
           <td class="kp-col-actions">

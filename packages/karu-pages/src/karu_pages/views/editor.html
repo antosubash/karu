@@ -32,6 +32,7 @@
       </div>
       <span id="kp-status-pill" class="kp-pill kp-pill-{{ page.status }}">{{ _(page.status) }}</span>
       <span id="kp-staged-pill" class="kp-pill kp-pill-staged{% if not page.has_unpublished_changes %} kp-hidden{% endif %}">{{ _("Unpublished changes") }}</span>
+      <span id="kp-schedule-pill" class="kp-pill kp-pill-staged kp-hidden" role="status"></span>
       {% endif %}
     </div>
 
@@ -168,12 +169,13 @@
           </label>
         </div>
         <div class="kp-prop-group">
-          <label for="kp-page-publish-at">{{ _("Schedule publish (UTC)") }}</label>
-          <input id="kp-page-publish-at" type="datetime-local" value="{{ publish_at_local }}">
+          <label for="kp-page-publish-at">{{ _("Schedule publish") }}</label>
+          <input id="kp-page-publish-at" type="datetime-local">
         </div>
         <div class="kp-prop-group">
-          <label for="kp-page-unpublish-at">{{ _("Schedule unpublish (UTC)") }}</label>
-          <input id="kp-page-unpublish-at" type="datetime-local" value="{{ unpublish_at_local }}">
+          <label for="kp-page-unpublish-at">{{ _("Schedule unpublish") }}</label>
+          <input id="kp-page-unpublish-at" type="datetime-local">
+          <p id="kp-time-zone" class="kp-muted"></p>
         </div>
         <hr class="kp-inspector-rule">
         <button type="button" id="kp-share-preview-btn" class="kp-ui-btn kp-ui-btn-ghost kp-full kp-page-action-link">{{ _("Copy 48h share preview link") }}</button>

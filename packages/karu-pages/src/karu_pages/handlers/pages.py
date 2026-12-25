@@ -31,6 +31,7 @@ from karu_pages.caching import forget_page_cache
 from karu_pages.events import PageDeleted, PageSaved, emit
 from karu_pages.models import Page
 from karu_pages.redirects import clear_redirect_for_slug, record_slug_redirect
+from karu_pages.scheduling import format_instant, is_overdue
 from karu_pages.settings import Settings
 from karu_pages.snapshots import detach_page_snapshots, record_snapshot
 from karu_pages.studio import editor_view
@@ -75,6 +76,7 @@ async def index(request: Request) -> Response:
             "block_count": len(item.blocks or ()),
             "has_unpublished_changes": item.has_unpublished_changes,
             "public_url": page_public_url(item) if item.is_published else None,
+            "schedule": _schedule(item),
         }
         for item in paged.items
     ]
@@ -97,6 +99,21 @@ def _admin_path(request: Request) -> str:
         return request.app.urls.route_path("admin.dashboard")
     except KeyError:  # no such route, or one that needs parameters we don't have
         return ""
+
+
+def _schedule(page: Page) -> list[dict[str, Any]]:
+    """Return what is planned for ``page``, for the list of pages."""
+    planned = ((_("Publishes"), page.publish_at), (_("Unpublishes"), page.unpublish_at))
+    return [
+        {
+            "label": label,
+            "instant": format_instant(moment),
+            "text": f"{moment.astimezone(UTC):%Y-%m-%d %H:%M} UTC",
+            "overdue": is_overdue(moment),
+        }
+        for label, moment in planned
+        if moment is not None
+    ]
 
 
 async def create(request: Request) -> Response:
@@ -187,8 +204,8 @@ async def edit(request: Request) -> Response:
         "status": page.status,
         "is_published": page.is_published,
         "has_unpublished_changes": page.has_unpublished_changes,
-        "publish_at": _format_dt_local(page.publish_at),
-        "unpublish_at": _format_dt_local(page.unpublish_at),
+        "publish_at": format_instant(page.publish_at),
+        "unpublish_at": format_instant(page.unpublish_at),
         "version": page.version,
         "public_url": pub_url,
     }
@@ -211,8 +228,6 @@ async def edit(request: Request) -> Response:
         context={
             "page": page,
             "public_url": pub_url,
-            "publish_at_local": _format_dt_local(page.publish_at),
-            "unpublish_at_local": _format_dt_local(page.unpublish_at),
         },
     )
 
@@ -328,8 +343,8 @@ async def update(request: Request) -> Response:
             "status": page.status,
             "is_published": page.is_published,
             "has_unpublished_changes": page.has_unpublished_changes,
-            "publish_at": _format_dt_local(page.publish_at),
-            "unpublish_at": _format_dt_local(page.unpublish_at),
+            "publish_at": format_instant(page.publish_at),
+            "unpublish_at": format_instant(page.unpublish_at),
             "version": page.version,
             "public_url": pub_url,
             "blocks": page.blocks or [],
@@ -485,12 +500,6 @@ def _parse_optional_dt(raw: Any) -> tuple[datetime | None, str | None]:  # noqa:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed, None
-
-
-def _format_dt_local(dt: datetime | None) -> str:
-    if dt is None:
-        return ""
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M")
 
 
 def _page_id(request: Request) -> int:

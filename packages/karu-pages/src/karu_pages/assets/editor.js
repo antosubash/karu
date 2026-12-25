@@ -652,6 +652,39 @@
     }
   }
 
+  // The page keeps its dates in UTC; the date fields show the editor's own time.
+  function toLocalInput(instant) {
+    if (!instant) return "";
+    const date = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(instant) ? instant : instant + "Z");
+    if (Number.isNaN(date.getTime())) return "";
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+  }
+
+  function fromLocalInput(value) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return "";
+    return date.toISOString().slice(0, 16) + ":00Z";
+  }
+
+  function syncSchedulePill() {
+    const pill = document.getElementById("kp-schedule-pill");
+    if (!pill) return;
+    const planned = [
+      [state.page.publish_at, labels.publishes || "Publishes"],
+      [state.page.unpublish_at, labels.unpublishes || "Unpublishes"],
+    ].find(([instant]) => instant);
+    pill.classList.toggle("kp-hidden", !planned);
+    if (!planned) return;
+    const [instant, label] = planned;
+    const when = new Date(instant);
+    const text = when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    const overdue = Date.now() - when.getTime() > 120000;
+    pill.textContent =
+      `${label} ${text}` +
+      (overdue ? `. ${labels.overdue || "Overdue: is schedule:work running?"}` : "");
+  }
+
   function syncPageMetaUI() {
     if (toolbarTitleEl) toolbarTitleEl.textContent = state.page.title;
     if (toolbarSlugEl) toolbarSlugEl.textContent = "/" + state.page.slug;
@@ -675,12 +708,9 @@
     }
     if (pageNoindexInput) pageNoindexInput.checked = Boolean(state.page.noindex);
     if (pageHomepageInput) pageHomepageInput.checked = Boolean(state.page.is_homepage);
-    if (pagePublishAtInput && pagePublishAtInput.value !== state.page.publish_at) {
-      pagePublishAtInput.value = state.page.publish_at;
-    }
-    if (pageUnpublishAtInput && pageUnpublishAtInput.value !== state.page.unpublish_at) {
-      pageUnpublishAtInput.value = state.page.unpublish_at;
-    }
+    if (pagePublishAtInput) pagePublishAtInput.value = toLocalInput(state.page.publish_at);
+    if (pageUnpublishAtInput) pageUnpublishAtInput.value = toLocalInput(state.page.unpublish_at);
+    syncSchedulePill();
     if (statusPillEl) {
       statusPillEl.textContent = state.page.is_published
         ? labels.published || "Published"
@@ -1919,14 +1949,14 @@
 
     if (pagePublishAtInput) {
       pagePublishAtInput.addEventListener("change", () => {
-        state.page.publish_at = pagePublishAtInput.value;
+        state.page.publish_at = fromLocalInput(pagePublishAtInput.value);
         markDirty(true);
       });
     }
 
     if (pageUnpublishAtInput) {
       pageUnpublishAtInput.addEventListener("change", () => {
-        state.page.unpublish_at = pageUnpublishAtInput.value;
+        state.page.unpublish_at = fromLocalInput(pageUnpublishAtInput.value);
         markDirty(true);
       });
     }
@@ -2290,6 +2320,11 @@
   renderInspector();
   renderLayers();
   updateHistoryButtons();
+  const zoneEl = document.getElementById("kp-time-zone");
+  if (zoneEl) {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    zoneEl.textContent = `${labels.time_zone || "Times are in your time zone"}: ${zone}`;
+  }
   syncPageMetaUI();
   loadSyncedSlugs();
   offerDraft();

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 from karu import dates, db, services_of
@@ -14,6 +15,19 @@ from karu_pages.events import PagePublished, PageUnpublished, emit
 from karu_pages.models import Page
 from karu_pages.settings import Settings
 from karu_pages.snapshots import prune_snapshots_for_pages, record_snapshot
+
+# `schedule:work` runs the pages every minute: a date passed longer ago than this was missed.
+_OVERDUE_AFTER = timedelta(minutes=2)
+
+
+def format_instant(moment: datetime | None) -> str:
+    """Write ``moment`` in UTC for the editor, which shows it in its reader's own time."""
+    return "" if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:00Z")
+
+
+def is_overdue(moment: datetime) -> bool:
+    """Return whether a scheduled date passed without the scheduled run acting on it."""
+    return dates.now() - moment > _OVERDUE_AFTER
 
 
 @dataclass(frozen=True, slots=True)

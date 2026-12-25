@@ -1088,10 +1088,14 @@ version = "0.2.2"
 source = { virtual = "starter" }
 dependencies = [
     { name = "karu", extra = ["ai", "i18n", "sqlite"] },
+    { name = "karu-admin" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "karu", extras = ["sqlite", "i18n", "ai"], editable = "packages/karu" }]
+requires-dist = [
+    { name = "karu", extras = ["sqlite", "i18n", "ai"], editable = "packages/karu" },
+    { name = "karu-admin", editable = "packages/karu-admin" },
+]
 
 [[package]]
 name = "karu-workspace"

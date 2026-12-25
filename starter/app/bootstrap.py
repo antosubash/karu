@@ -17,6 +17,7 @@ from karu.auth import ModelUsers
 from karu.config import Config, Env
 from karu.i18n import SetLocale
 from karu.middleware import MiddlewareStacks
+from karu_admin import AdminPackage
 
 STARTER_ROOT = Path(__file__).resolve().parent.parent
 
@@ -38,6 +39,7 @@ def create_options(env: Env | None = None) -> Options:
     """Construct Options for the starter app without mutating os.environ."""
     return Options(
         env=env,
+        packages=(AdminPackage(),),  # /admin, for the people let in with admin:grant
         base_path=STARTER_ROOT,
         routes=Routes(web=web.register, api=api.register),
         register=register,

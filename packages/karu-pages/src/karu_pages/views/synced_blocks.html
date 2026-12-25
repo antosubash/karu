@@ -1,24 +1,15 @@
-{% extends "pages::page" %}
+{% extends "pages::dashboard" %}
+{% set active_nav = "synced_blocks" %}
 {% block title %}{{ _("Synced Sections") }}{% endblock %}
-{% block body %}
-<header class="kp-topbar">
-  <div class="kp-topbar-left">
-    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
-  </div>
-  <div class="kp-topbar-right">
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Submissions") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.synced_blocks.create') }}">+ {{ _("New synced section") }}</a>
-  </div>
-</header>
-
+{% block content %}
 <main id="content" class="kp-dashboard">
   <div class="kp-dash-header">
     <div>
       <h1>{{ _("Synced Sections") }}</h1>
       <p class="kp-muted">{{ _("Reusable block groups embedded by slug; editing one updates every page.") }}</p>
+    </div>
+    <div class="kp-header-actions">
+      <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.synced_blocks.create') }}">+ {{ _("New synced section") }}</a>
     </div>
   </div>
 

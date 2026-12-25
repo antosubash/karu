@@ -63,13 +63,14 @@ from karu.queue.worker import Worker, execute_envelope
 
 if TYPE_CHECKING:
     from karu.queue.batch_database import DatabaseBatchStore
-    from karu.queue.database import DatabaseDriver, create_queue_tables
+    from karu.queue.database import DatabaseDriver, create_queue_tables, queue_migration
 
 _LAZY_DB_EXPORTS = MappingProxyType(
     {
         "DatabaseBatchStore": ("karu.queue.batch_database", "DatabaseBatchStore"),
         "DatabaseDriver": ("karu.queue.database", "DatabaseDriver"),
         "create_queue_tables": ("karu.queue.database", "create_queue_tables"),
+        "queue_migration": ("karu.queue.database", "queue_migration"),
     }
 )
 
@@ -142,6 +143,7 @@ __all__ = [
     "job_middleware_of",
     "job_name_of",
     "job_options_of",
+    "queue_migration",
     "require_app",
     "validate_unique_for",
 ]

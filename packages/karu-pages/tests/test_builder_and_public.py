@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from karu import Options, Routes
 from karu.routing import Router
@@ -342,3 +343,57 @@ async def test_a_new_page_needs_only_a_title() -> None:
         )
         created.assert_status(303)
         assert created.headers["location"].endswith("/edit")
+
+
+async def test_builder_management_views_share_consistent_navigation_and_studio_panel_toggles() -> (
+    None
+):
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+
+        nav_paths = (
+            "/builder",
+            "/builder/media",
+            "/builder/synced-blocks",
+            "/builder/redirects",
+            "/builder/submissions",
+            "/builder/snapshots",
+            "/builder/import",
+        )
+        for path in nav_paths:
+            resp = await client.get(path)
+            resp.assert_ok()
+            assert 'class="kp-topnav"' in resp.text
+            for target in nav_paths:
+                assert f'href="{target}"' in resp.text
+            assert 'action="/builder/logout"' in resp.text
+            assert f'href="{path}" aria-current="page"' in resp.text
+
+        # Studio editor includes desktop sidebar collapse/expand toggles.
+        token = _extract_hidden_token((await client.get("/builder/new")).text)
+        created = await client.post(
+            "/builder/new", data={"_token": token, "title": "Layout Check", "preset": "blank"}
+        )
+        created.assert_status(303)
+        studio = await client.get(created.headers["location"])
+        studio.assert_ok()
+        palette_btn = 'data-panel-toggle="palette" aria-controls="kp-palette" aria-pressed="true"'
+        inspector_btn = (
+            'data-panel-toggle="inspector" aria-controls="kp-inspector" aria-pressed="true"'
+        )
+        assert palette_btn in studio.text
+        assert inspector_btn in studio.text
+
+
+def test_editor_css_supports_mobile_search_wrap_and_desktop_sidebar_collapse() -> None:
+    css = (Path(__file__).resolve().parents[1] / "src/karu_pages/assets/editor.css").read_text(
+        encoding="utf-8"
+    )
+    both_hidden = '.kp-editor[data-hide-palette="true"][data-hide-inspector="true"] .kp-workspace'
+    assert both_hidden in css
+    assert "flex-wrap: wrap;" in css
+    assert "min-width: 0;" in css

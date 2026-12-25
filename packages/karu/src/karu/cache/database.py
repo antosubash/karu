@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Mapping
 from itertools import batched
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu._internal.protocols import Clock
 from karu._internal.strings import bounded_key
@@ -22,7 +22,10 @@ from karu.db.errors import UniqueViolationError, missing_table_hint
 from karu.schema.blueprint import Blueprint
 from karu.schema.runner import Schema
 
-__all__ = ["DatabaseStore", "create_cache_tables"]
+if TYPE_CHECKING:
+    from karu.migrate import Migration
+
+__all__ = ["DatabaseStore", "cache_migration", "create_cache_tables"]
 
 _CONTENTION_RETRIES = 16
 _KEYS_PER_QUERY = 500  # SQLite limits how many parameters one statement can have
@@ -53,6 +56,24 @@ async def create_cache_tables(
             bp.float_("expiration").index()
 
         await schema.create(locks, _locks_bp)
+
+
+def cache_migration(
+    *,
+    name: str = "0000_create_cache_tables",
+    table: str = "cache",
+    locks_table: str = "cache_locks",
+) -> Migration:
+    """Return a forward-only ``Migration`` creating the cache and cache_locks tables."""
+    from karu.migrate import Migration
+
+    tbl = validate_identifier(table)
+    locks = validate_identifier(locks_table)
+
+    async def _up(schema: Schema) -> None:
+        await create_cache_tables(schema, table=tbl, locks_table=locks)
+
+    return Migration(name=name, up=_up)
 
 
 class DatabaseStore(BaseEnvelopeStore):

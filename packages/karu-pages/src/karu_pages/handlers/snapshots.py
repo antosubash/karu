@@ -21,7 +21,7 @@ from karu_pages.snapshots import (
     snapshot_all_pages,
     summarize_batches,
 )
-from karu_pages.urls import address, parse_positive_int64
+from karu_pages.urls import address, admin_path, parse_positive_int64
 
 _MIN_INT64 = -(1 << 63)
 _MAX_INT64 = (1 << 63) - 1
@@ -95,6 +95,7 @@ async def index(request: Request) -> Response:
             "paginator": paged,
             "slug_filter": slug_filter,
             "batch_filter": batch_filter,
+            "admin_path": admin_path(request),
         },
     )
 

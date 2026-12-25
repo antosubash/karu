@@ -20,7 +20,7 @@ from karu_pages.media import (
 )
 from karu_pages.models import MediaAsset
 from karu_pages.settings import Settings
-from karu_pages.urls import address
+from karu_pages.urls import address, admin_path
 
 
 async def index(request: Request) -> Response:
@@ -46,6 +46,7 @@ async def index(request: Request) -> Response:
         {
             "items": serialized,
             "paginator": paged,
+            "admin_path": admin_path(request),
         },
     )
 

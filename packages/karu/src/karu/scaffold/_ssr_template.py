@@ -116,6 +116,13 @@ _BASE_HTML = """\
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  {% if not brand.favicon %}
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,\
+%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E\
+%3Crect width='32' height='32' rx='8' fill='%230b6072'/%3E\
+%3Cpath d='M10 8v16M22 8l-9 8 9 8' stroke='%23ffffff' stroke-width='3' \
+stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
+  {% endif %}
   {% block head %}{{ head().title(app_name | default('{{app_name}}')).render() }}{% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="/static/css/app.css">
@@ -138,7 +145,11 @@ _BASE_HTML = """\
       {% endif %}
     </a>
   </header>
-  <main id="content">{% block content %}{% endblock %}</main>
+  <main id="content">
+    {% if flash("error") %}<p class="problem" role="alert">{{ flash("error") }}</p>{% endif %}
+    {% if flash("status") %}<p class="notice" role="status">{{ flash("status") }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
 </body>
 </html>
 """
@@ -148,7 +159,6 @@ _HOME_HTML = """\
 {% block content %}
   <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>
   <p class="muted">{{ _("Pages rendered with Jinja2, powered by Karu.") }}</p>
-  {% if flash("status") %}<p class="notice" role="status">{{ flash("status") }}</p>{% endif %}
   <div class="card">
     <form method="post" action="/">
       {{ csrf_field() }}

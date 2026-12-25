@@ -61,16 +61,17 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
 Register your own components with typed properties and either a Jinja2 template or a Python renderer. They appear automatically in the drag-and-drop palette, get an auto-generated property inspector, and render live in the canvas:
 
 ```python
-from karu_pages import BlockContext, Component, PagesPackage, Prop, Slot
-from markupsafe import Markup, escape
+from karu_pages import BlockContext, Component, PagesPackage, Prop
+from markupsafe import Markup
 
 
 def render_callout(ctx: BlockContext) -> Markup:
     return Markup(
-        f'<aside class="callout callout-{escape(ctx.props["tone"])}">'
-        f"<strong>{escape(ctx.props['title'])}</strong>"
-        f"<p>{escape(ctx.props['body'])}</p>"
-        f"</aside>"
+        '<aside class="callout callout-{tone}"><strong>{title}</strong><p>{body}</p></aside>'
+    ).format(
+        tone=ctx.props["tone"],
+        title=ctx.props["title"],
+        body=ctx.props["body"],
     )
 
 
@@ -99,7 +100,7 @@ PagesPackage(
 )
 ```
 
-To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, `page_locale`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query `karu.db.session(read_only=True)` directly. Passing a custom component with the same `type` as a built-in replaces it.
+To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, `page_locale`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query the database directly with `from karu import db` and `async with db.session(read_only=True):`. Passing a custom component with the same `type` as a built-in replaces it.
 
 `ctx.locale` (`page_locale` in a template) is the language of the page, so that a list of posts can show the ones in that language. Published pages are kept in the cache for `cache_ttl` seconds. A block whose content changes without the page being saved says `cache=False`, and pages with it are rendered for every request:
 

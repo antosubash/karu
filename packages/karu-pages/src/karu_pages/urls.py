@@ -45,6 +45,14 @@ def page_public_url(page: Page) -> str | None:
     return public_address(page.slug, locale=page.locale)
 
 
+def admin_path(request: Request) -> str:
+    """Return the mounted admin dashboard URL when ``AdminPackage`` is installed, else ``""``."""
+    try:
+        return request.app.urls.route_path("admin.dashboard")
+    except KeyError:  # no such route, or one that needs parameters we don't have
+        return ""
+
+
 def parse_positive_int64(request: Request, param: str, not_found_message: str) -> int:
     """Parse a positive signed 64-bit integer path parameter or raise ``NotFoundError``."""
     try:

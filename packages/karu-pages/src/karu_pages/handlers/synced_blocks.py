@@ -28,7 +28,7 @@ from karu_pages.events import SyncedBlockSaved, emit
 from karu_pages.models import SyncedBlock
 from karu_pages.settings import Settings
 from karu_pages.studio import editor_view
-from karu_pages.urls import address
+from karu_pages.urls import address, admin_path
 
 
 async def index(request: Request) -> Response:
@@ -58,13 +58,18 @@ async def index(request: Request) -> Response:
         stmt = sa.select(SyncedBlock.slug).where(SyncedBlock.slug.in_(REGIONS))
         present = set((await session.scalars(stmt)).all())
     missing = [region for region in REGIONS if region not in present]
-    return view("pages::synced_blocks", {"paginator": paged, "missing_regions": missing})
+    return view(
+        "pages::synced_blocks",
+        {"paginator": paged, "missing_regions": missing, "admin_path": admin_path(request)},
+    )
 
 
 async def create(request: Request) -> Response:
     """Render the form that names a new synced section."""
-    del request
-    return view("pages::synced_block_form", {"error": "", "values": {}})
+    return view(
+        "pages::synced_block_form",
+        {"error": "", "values": {}, "admin_path": admin_path(request)},
+    )
 
 
 async def store(request: Request) -> Response:
@@ -92,7 +97,11 @@ async def store(request: Request) -> Response:
 
     if error:
         values = {"name": name, "slug": raw_slug, "description": description}
-        return view("pages::synced_block_form", {"error": error, "values": values}, status=422)
+        return view(
+            "pages::synced_block_form",
+            {"error": error, "values": values, "admin_path": admin_path(request)},
+            status=422,
+        )
 
     await bump_cache_generation()
     await emit(SyncedBlockSaved(item.id, item.slug, action="created", actor_id=actor_id))

@@ -1915,6 +1915,17 @@
       });
     }
 
+    for (const btn of document.querySelectorAll("button[data-panel-toggle]")) {
+      btn.addEventListener("click", () => {
+        const panel = btn.dataset.panelToggle;
+        const attr = panel === "palette" ? "hidePalette" : "hideInspector";
+        const hidden = editorEl.dataset[attr] !== "true";
+        editorEl.dataset[attr] = hidden ? "true" : "false";
+        btn.classList.toggle("is-active", !hidden);
+        btn.setAttribute("aria-pressed", hidden ? "false" : "true");
+      });
+    }
+
     for (const tabBtn of document.querySelectorAll(".kp-tab-btn")) {
       tabBtn.addEventListener("click", () => setActiveTab(tabBtn.dataset.tab));
     }

@@ -10,7 +10,7 @@ type AuthPageProps = {
 
 /** The frame of the login pages: the app's name, a message if there is one, and a card. */
 export function AuthPage({ title, links, children }: AuthPageProps) {
-  const { flash, props } = usePage<{ brand: { name: string } }>();
+  const { props } = usePage<{ brand: { name: string } }>();
 
   return (
     <>
@@ -21,7 +21,6 @@ export function AuthPage({ title, links, children }: AuthPageProps) {
         </Link>
         <div className="mt-3 rounded-xl border border-border bg-surface p-6 sm:p-8">
           <h1 className="text-2xl font-bold tracking-tight text-ink">{title}</h1>
-          {flash.status && <p role="status">{flash.status}</p>}
           {children}
         </div>
         {links && <nav className="mt-4 flex flex-wrap gap-x-6 [&>a]:min-h-11">{links}</nav>}

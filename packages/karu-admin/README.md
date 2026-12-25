@@ -62,17 +62,18 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 | Option | What it sets |
 | --- | --- |
 | `title` | The text column that names a record, such as `Post.title`. By default `name`, `title` or `label`, if the panel shows one |
-| `singular` | What one record is called, as in "New: Post". By default the class name |
+| `singular` | What one record is called, as in "New Post". By default the class name |
 | `columns` | The columns of the list. By default the first six |
 | `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key, and by the title of what it refers to, unless this is `()` |
 | `label` | The heading. Write `gettext_noop("Notes")` to translate it with your app |
-| `labels` | What to call the fields: `{"body": gettext_noop("Text")}`. By default made from their names |
-| `name` | The name in the address. By default the table's |
+| `labels` | What to call the fields: `{"body": gettext_noop("Text")}`. By default made from their names (with trailing `_id` stripped on links to another listed model) |
+| `name` | The slug in the address. By default the table name with `_` replaced by `-` (for example `blog_posts` becomes `blog-posts`) |
 | `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability` |
 | `can_create` | Who may add a record. By default nobody |
 | `can_edit` | Who may change a record. By default nobody. For users, see [Users are special](#users-are-special) |
 | `can_delete` | Who may delete a record. By default nobody |
 | `fields` | What the form asks for. By default all that the model's constructor takes |
+| `choices` | Allowed values and labels for a column, as `{Post.status: (("draft", "Draft"), ("published", "Published"))}`, a mapping, or an `Enum` / `StrEnum` class |
 | `rules` | What your app checks in the form, besides types and lengths |
 
 **What is never shown:** columns marked with `info=orm.HIDDEN` and `orm.EncryptedText` columns. The panel doesn't read them from the database, sort by them or search in them. A column with a name like `password_hash` or `api_token` that isn't marked is left out too, unless you list it in `columns`. Listing a hidden column stops the app at startup.
@@ -221,7 +222,19 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `can_operate`:** who may see and use the pages about the running app.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
 - **Option `brand`:** an optional `karu.Brand` that styles the panel on its own. By default the panel inherits the app's `Options(brand=...)` — name, logo, favicon, and `--karu-*` theme tokens — while keeping its strict content policy (`img-src 'self' data:`, so serve panel logos and icons from the same origin) and mobile-first zero-script layout.
-- **Routes:** everything under `path`. They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them.
+- **Routes:** everything under `path` (`/admin` by default). They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them. Default resource slugs take the model's table name with `_` replaced by `-` (for example `blog_posts` -> `blog-posts`), unless `Resource(..., name=...)` sets another slug:
+
+  | Path (under `path`) | Route name | Page |
+  | --- | --- | --- |
+  | `/` | `admin.dashboard` | Overview |
+  | `/login`, `/logout` | `admin.login`, `admin.login.store`, `admin.logout` | Sign in and sign out |
+  | `/data/{section}` | `admin.records.index` | List records |
+  | `/data/{section}/show/{record}` | `admin.records.show` | Show a record |
+  | `/data/{section}/new` | `admin.changes.create`, `admin.changes.store` | Add a record |
+  | `/data/{section}/edit/{record}` | `admin.changes.edit`, `admin.changes.update` | Edit a record |
+  | `/data/{section}/delete/{record}` | `admin.deletions.create`, `admin.deletions.store` | Delete a record |
+  | `/data/{section}/restore/{record}` | `admin.deletions.destroy` | Restore a soft-deleted record |
+  | `/jobs`, `/schedule`, `/cache`, `/workflows`, `/features`, `/history` | `admin.jobs.index`, `admin.schedule.index`, `admin.caches.index`, `admin.workflows.index`, `admin.features.index`, `admin.history.index` | Operator pages |
 - **Four tables:** `admin_members`, `admin_task_runs` for the last run of each scheduled task, which the scheduler writes to, `admin_changes` for the history, and `admin_setup` to keep first-run setup closed once an admin exists. `admin_changes` has the addresses of those who changed something, and grows until you run `admin:prune-history`.
 - **Languages:** English and Spanish. The panel shows a language that the app has turned on, and the app can [change any text](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/localization.md#packages).
 - **Files:** a stylesheet, served as a vendor asset.

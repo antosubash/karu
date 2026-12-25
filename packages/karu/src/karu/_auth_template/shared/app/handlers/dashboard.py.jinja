@@ -12,9 +12,10 @@ from karu.web import Request, Response
 
 
 async def index(request: Request) -> Response:
-    """Show the dashboard. The shared `auth` prop names the user."""
 {% if react %}
+    """Show the dashboard. The shared `auth` prop names the user."""
     return await inertia.render("Dashboard/Index", {}, request=request)
 {% else %}
+    """Show the dashboard. The template reads the signed-in user with `auth_user()`."""
     return view("pages/dashboard/index")
 {% endif %}

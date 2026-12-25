@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from karu import db, orm, services_of
 from karu.auth import allows
 from karu.errors import NotFoundError
+from karu.i18n import gettext as _
 from karu.web import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Bundle
@@ -213,4 +214,8 @@ def _cell(
         url = address("records.show", field.points_to, key_text(value))
     # Only a reference has names, and only its value is sure to be hashable.
     name = names[field.name].get(value) if field.name in names else None
+    if name is None and field.choices:
+        label = field.choice_label(value)
+        if label is not None:
+            name = _(label)
     return {"label": field.label, "text": name or text_of(value), "url": url}

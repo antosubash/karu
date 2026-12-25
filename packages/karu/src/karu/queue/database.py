@@ -11,7 +11,7 @@ from karu._internal.protocols import Clock
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 from karu.db.types import raw
-from karu.queue._db_schema import create_queue_tables
+from karu.queue._db_schema import create_queue_tables, queue_migration
 from karu.queue._manager_helpers import envelope_to_row
 from karu.queue.contracts import (
     JobEnvelope,
@@ -22,7 +22,7 @@ from karu.queue.contracts import (
     split_receipt,
 )
 
-__all__ = ["DatabaseDriver", "create_queue_tables"]
+__all__ = ["DatabaseDriver", "create_queue_tables", "queue_migration"]
 
 
 # SQLite gives the ID of a deleted job to the next one, so ``created_at`` tells the two apart.

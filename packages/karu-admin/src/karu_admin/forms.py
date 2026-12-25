@@ -6,6 +6,7 @@ import hashlib
 import inspect
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from enum import Enum
@@ -55,6 +56,7 @@ class Input:
     required: bool
     nullable: bool
     choices: Mapping[str, Any]
+    choice_labels: Mapping[str, str] = dataclass_field(default_factory=dict[str, str])
     default: Any = None
     """What a new record gets if the field is left empty, where that is known."""
 
@@ -76,7 +78,14 @@ class Input:
         if self.kind == "json":
             return jsonlib.dumps(value)
         if self.kind == "choice":  # an old value that is no choice any more can't be shown
-            return next((key for key, choice in self.choices.items() if choice == value), "")
+            return next(
+                (
+                    key
+                    for key, choice in self.choices.items()
+                    if isinstance(choice, bool) is isinstance(value, bool) and choice == value
+                ),
+                "",
+            )
         match value:
             case datetime():
                 return local(value).replace(tzinfo=None).isoformat(timespec="seconds")
@@ -256,6 +265,7 @@ def form_of(
         if described is None:
             continue
         kind, annotation, choices = described
+        choice_labels = {} if upload else {_choice_key(v): label for v, label in field.choices}
         default = _default(model, field.name, column)
         # A NOT NULL column with this default can be empty, but is never NULL.
         blank = "" if default == "" and not column.nullable else None
@@ -268,6 +278,7 @@ def form_of(
             required=not column.nullable and blank is None,
             nullable=bool(column.nullable),
             choices=choices,
+            choice_labels=choice_labels,
             default=default,
             blank=blank,
             upload=upload,
@@ -351,6 +362,14 @@ def _default(model: type[Any], name: str, column: sa.Column[Any]) -> Any:  # noq
     return default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
 
 
+def _choice_key(value: Any) -> str:  # noqa: ANN401 - whatever a column holds
+    if isinstance(value, Enum):
+        return value.name
+    if value == "":
+        return _EMPTY
+    return str(value)
+
+
 def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
     """Return how to ask for a value, what Pydantic accepts, and the choices, if any.
 
@@ -358,6 +377,15 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
     """
     own = field.column.type
     kind = own if isinstance(own, Numeric) else plain_type(field.column)
+    if field.choices:
+        try:
+            python: Any = own.python_type
+        except NotImplementedError:
+            python = Any
+        values = tuple(value for value, _label in field.choices)
+        mapping = {_choice_key(value): value for value, _label in field.choices}
+        allowed = AfterValidator(partial(_one_of, values))
+        return "choice", Annotated[python, allowed], mapping
     if isinstance(own, Json) or (isinstance(own, sa.JSON) and own.none_as_null):
         # The others store None as JSON's null, or take objects of the app.
         return "json", Any, {}
@@ -399,7 +427,7 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
     return (*simple[python], {}) if python in simple else None
 
 
-def _one_of(choices: tuple[str, ...], value: str) -> str:
+def _one_of(choices: tuple[Any, ...], value: Any) -> Any:  # noqa: ANN401 - validated value
     if value not in choices:
         raise PydanticKnownError("enum", {"expected": ", ".join(map(repr, choices))})
     return value

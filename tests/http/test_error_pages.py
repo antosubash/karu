@@ -209,7 +209,31 @@ async def test_the_production_page_hides_cookie_settings() -> None:
         response = await client.post("/save", headers=_HTML)
     response.assert_status(419)
     assert "SESSION_SECURE_COOKIE" not in response.text
+    assert "<title>419 — Page Expired" in response.text
+    assert "<h1>Page Expired</h1>" in response.text
+    assert "<p>This page expired. Please try again.</p>" in response.text
     assert 'dir="ltr"' in response.text
+
+
+async def test_the_debug_419_page_keeps_title_and_heading_concise() -> None:
+    async def save(request: Request) -> Response:
+        return html("ok")
+
+    def routes(r: Router) -> None:
+        r.middleware(ValidateCSRFToken()).group(lambda g: g.post("/save", save))
+
+    async with TestClient(_options(routes, env={"APP_DEBUG": "true"})) as client:
+        response = await client.post("/save", headers=_HTML)
+    response.assert_status(419)
+    assert "<title>419 — Page Expired" in response.text
+    assert "<h1>Page Expired</h1>" in response.text
+    assert "SESSION_SECURE_COOKIE" in response.text
+    # Debug hint lives in a secondary paragraph, never in <title> or <h1>.
+    title_part = response.text.split("<title>", 1)[1].split("</title>", 1)[0]
+    h1_part = response.text.split("<h1>", 1)[1].split("</h1>", 1)[0]
+    assert "SESSION_SECURE_COOKIE" not in title_part
+    assert "SESSION_SECURE_COOKIE" not in h1_part
+    assert ".notice p{" in response.text and "overflow-wrap:anywhere" in response.text
 
 
 async def test_a_fallback_in_a_group_has_the_group_middleware() -> None:

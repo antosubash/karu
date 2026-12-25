@@ -84,7 +84,7 @@ async def _panel(database: str, *resources: Resource[Any]) -> AsyncGenerator[Bro
 async def test_references_are_named_listed_searched_and_chosen(database: str) -> None:
     async with _panel(database, Resource(Customer), _VISITS) as client:
         new = await client.get("/admin/data/visits/new")
-        new.assert_see_text("New: Visit").assert_see('<option value="2">Alan Turing</option>')
+        new.assert_see_text("New Visit").assert_see('<option value="2">Alan Turing</option>')
         sent = await client.post("/admin/data/visits/new", data={"customer_id": "1"})
         sent.assert_status(303)
         for url in ("/admin/data/visits", "/admin/data/visits/show/1"):
@@ -93,7 +93,7 @@ async def test_references_are_named_listed_searched_and_chosen(database: str) ->
         (await client.get("/admin/data/visits?q=turing")).assert_see_text("0 records")
         (await client.get("/admin/data/customers/show/1")).assert_see("<h1>Grace Hopper</h1>")
         history = await client.get("/admin/history")
-        history.assert_see_text("Visits #1").assert_see_text("Customer id")
+        history.assert_see_text("Visits #1").assert_see_text("Customer")
 
 
 async def test_a_hidden_section_keeps_its_names(database: str) -> None:

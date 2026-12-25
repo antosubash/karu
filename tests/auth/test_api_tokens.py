@@ -173,6 +173,46 @@ async def test_a_token_without_a_user_is_the_user() -> None:
         )
 
 
+async def test_require_user_returns_403_for_program_api_token() -> None:
+    from karu.auth import require_user
+
+    async def person_only(request: Request) -> Response:
+        del request
+        person = require_user(Person)
+        return json_response({"email": person.email})
+
+    async def token_only(request: Request) -> Response:
+        del request
+        token = require_user(ApiToken)
+        return json_response({"name": token.name})
+
+    def routes(r: Router) -> None:
+        r.middleware(via(api_token)).group(
+            lambda g: (
+                g.get("/person-only", person_only),
+                g.get("/token-only", token_only),
+            )
+        )
+
+    opts = Options(
+        env=read_testing_env(),
+        routes=Routes(bare=routes),
+        users=ModelUsers(Person),
+        migrations=(Migration(name="m1", up=_up),),
+    )
+    async with TestClient(opts) as client, client.refresh_database():
+        ada = await _add(client.app.db, Person(email="ada@x.test"))
+        user_tok = await client.app.api_tokens.create("User", user=ada, scopes=["*"])
+        prog_tok = await client.app.api_tokens.create("Program", scopes=["*"])
+
+        ok_user = await client.get("/person-only", headers=_bearer(user_tok.plain_text))
+        ok_user.assert_ok().assert_json({"email": "ada@x.test"})
+        ok_token = await client.get("/token-only", headers=_bearer(prog_tok.plain_text))
+        ok_token.assert_ok().assert_json({"name": "Program"})
+        refused = await client.get("/person-only", headers=_bearer(prog_tok.plain_text))
+        refused.assert_forbidden()
+
+
 async def test_scopes_limit_tokens_but_not_people(client: TestClient) -> None:
     tokens = client.app.api_tokens
     some = await tokens.create("some", scopes=["orders:read"])

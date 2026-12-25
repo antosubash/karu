@@ -38,7 +38,7 @@ from karu_pages.scheduling import format_instant, is_overdue
 from karu_pages.settings import Settings
 from karu_pages.snapshots import detach_page_snapshots, record_snapshot
 from karu_pages.studio import editor_view
-from karu_pages.urls import address, page_public_url, parse_positive_int64
+from karu_pages.urls import address, admin_path, page_public_url, parse_positive_int64
 
 
 class CreatePageForm(BaseModel):
@@ -92,16 +92,9 @@ async def index(request: Request) -> Response:
             "status_filter": status_filter,
             "locale_filter": locale_filter,
             # The admin panel is another package: link to it only when the app has it.
-            "admin_path": _admin_path(request),
+            "admin_path": admin_path(request),
         },
     )
-
-
-def _admin_path(request: Request) -> str:
-    try:
-        return request.app.urls.route_path("admin.dashboard")
-    except KeyError:  # no such route, or one that needs parameters we don't have
-        return ""
 
 
 def _schedule(page: Page) -> list[dict[str, Any]]:
@@ -121,13 +114,13 @@ def _schedule(page: Page) -> list[dict[str, Any]]:
 
 async def create(request: Request) -> Response:
     """Show the new-page creation form with all registered starter presets."""
-    del request
     settings = services_of(Settings)
     return view(
         "pages::create",
         {
             "presets": settings.presets,
             "default_locale": settings.default_locale,
+            "admin_path": admin_path(request),
         },
     )
 

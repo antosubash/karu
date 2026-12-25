@@ -1,0 +1,27 @@
+{% extends "pages::page" %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <nav class="kp-topnav" aria-label="{{ _('Page Builder navigation') }}">
+    <a class="kp-topnav-link" href="{{ route_path('pages.index') }}"{% if active_nav == 'pages' %} aria-current="page"{% endif %}>{{ _("Pages") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.menus.index') }}"{% if active_nav == 'menus' %} aria-current="page"{% endif %}>{{ _("Menus") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.chrome.index') }}"{% if active_nav == 'chrome' %} aria-current="page"{% endif %}>{{ _("Headers & Footers") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.media.index') }}"{% if active_nav == 'media' %} aria-current="page"{% endif %}>{{ _("Media") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.synced_blocks.index') }}"{% if active_nav == 'synced_blocks' %} aria-current="page"{% endif %}>{{ _("Synced sections") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.redirects.index') }}"{% if active_nav == 'redirects' %} aria-current="page"{% endif %}>{{ _("Redirects") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.form_submissions.index') }}"{% if active_nav == 'form_submissions' %} aria-current="page"{% endif %}>{{ _("Submissions") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.snapshots.index') }}"{% if active_nav == 'snapshots' %} aria-current="page"{% endif %}>{{ _("Snapshots") }}</a>
+    <a class="kp-topnav-link" href="{{ route_path('pages.imports.create') }}"{% if active_nav == 'imports' %} aria-current="page"{% endif %}>{{ _("Sync & Import") }}</a>
+  </nav>
+  <div class="kp-topbar-right">
+    {% if admin_path %}<a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ admin_path }}">{{ _("Admin") }}</a>{% endif %}
+    <form class="kp-logout-form" method="post" action="{{ route_path('pages.logout') }}">
+      {{ csrf_field() }}
+      <button class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" type="submit">{{ _("Sign out") }}</button>
+    </form>
+  </div>
+</header>
+{% block content %}{% endblock %}
+{% endblock %}

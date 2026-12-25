@@ -176,8 +176,8 @@ class ScheduleListCommand:
                     task.expr,
                     task.display_name(),
                     due.isoformat() if (due := task.next_due(now)) else None,
-                    ",".join(task.guard_labels) or "-",
-                    task.description_text or "-",
+                    ",".join(task.guard_labels),
+                    task.description_text,
                     task.filter_labels,
                     str(task.tz),
                 )
@@ -192,8 +192,8 @@ class ScheduleListCommand:
                     "cron": expr,
                     "name": name,
                     "next_due": next_due,
-                    "overlap": overlap,
-                    "description": desc,
+                    "overlap": overlap or "-",
+                    "description": desc or "-",
                     "filters": list(filters),
                     "without_overlapping": "no-overlap" in overlap,
                     "on_one_server": "one-server" in overlap,
@@ -204,7 +204,14 @@ class ScheduleListCommand:
             c.echo_raw(encode_json_str(items))
             return 0
         rows = [
-            (expr, name, next_due or "never", overlap, ",".join(filters) if filters else "—", desc)
+            (
+                expr,
+                name,
+                next_due or "never",
+                overlap or "—",
+                ",".join(filters) if filters else "—",
+                desc or "—",
+            )
             for expr, name, next_due, overlap, desc, filters, _tz in records
         ]
         c.table(

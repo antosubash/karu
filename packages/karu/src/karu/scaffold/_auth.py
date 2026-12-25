@@ -141,15 +141,6 @@ _SSR_EDITS = (
         '    </a>\n    {% include "partials/account_menu.html" %}\n  </header>\n',
     ),
     Edit(
-        "resources/views/layouts/base.html",
-        '<main id="content">{% block content %}{% endblock %}</main>',
-        '<main id="content">\n'
-        '    {% if flash("error") %}<p class="problem" role="alert">{{ flash("error") }}</p>'
-        "{% endif %}\n"
-        "    {% block content %}{% endblock %}\n"
-        "  </main>",
-    ),
-    Edit(
         "public/css/app.css",
         "/* Forms */\n",
         ".account { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; }\n"

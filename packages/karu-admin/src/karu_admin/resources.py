@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
+from enum import Enum
 from itertools import combinations
 from typing import Any
 
@@ -23,6 +24,8 @@ from karu_admin.rules import Rule, ability, anyone, no_one
 from karu_admin.uploads import Upload
 
 __all__ = ["Resource", "Section", "sections_of"]
+
+type ChoiceSpec = Sequence[tuple[Any, str]] | Mapping[Any, str] | type[Enum]
 
 _LIST_LENGTH = 6
 _TITLES = ("name", "title", "label")
@@ -75,6 +78,11 @@ class Resource[M]:
         default_factory=dict[InstrumentedAttribute[Any], Upload]
     )
     """Text columns for which the form takes a file, and that then hold its path."""
+
+    choices: Mapping[InstrumentedAttribute[Any] | str, ChoiceSpec] = field(
+        default_factory=dict[InstrumentedAttribute[Any] | str, ChoiceSpec]
+    )
+    """Allowed values and labels: ``{Post.status: (("draft", "Draft"), ("live", "Live"))}``."""
 
     rules: Sequence[FieldRule] = ()
     """What the app checks in the form, besides types and lengths: ``field("title", MinLen(3))``.
@@ -175,13 +183,18 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
             "isn't secret, list it in columns=."
         )
     listed = [_checked(resource, attribute, hidden) for attribute in resource.columns]
+    choices = _choices(resource, hidden)
     fields = {
-        attr.key: _field(getattr(model, attr.key), resource.labels, by_table)
+        attr.key: _field(getattr(model, attr.key), resource.labels, by_table, choices)
         for attr in mapper.column_attrs
         if attr.key not in hidden and (attr.key in listed or not _is_secret(attr))
     }
     if unknown := sorted(resource.labels.keys() - fields.keys()):
         raise ValueError(f"labels= names {unknown[0]!r}, which {model.__name__} doesn't show.")
+    if unknown_choices := sorted(choices.keys() - fields.keys()):
+        raise ValueError(
+            f"choices= names {unknown_choices[0]!r}, which {model.__name__} doesn't show."
+        )
     if resource.search is None:
         search = [f.column for f in fields.values() if _is_text(f.column)]
     else:
@@ -234,6 +247,8 @@ def _forms(
         asked = [_checked(resource, attribute, hidden) for attribute in resource.fields]
     known = [fields[key] for key in asked if key in fields]
     uploads = _uploads(resource, fields, hidden)
+    if clash := [key for key in uploads if fields[key].choices]:
+        raise ValueError(f"{name}.{clash[0]} can't be in both uploads= and choices=.")
     forms = [
         form_of(resource.model, known, creating=creating, uploads=uploads)
         if rule is not no_one
@@ -253,6 +268,55 @@ def _forms(
     if unknown := [key for key in names if key.split(".")[0] not in inputs]:
         raise ValueError(f"rules= checks {unknown[0]!r}, which no form for a {name} asks for.")
     return forms[0], forms[1]
+
+
+def _choices(
+    resource: Resource[Any], hidden: frozenset[str]
+) -> dict[str, tuple[tuple[Any, str], ...]]:
+    """Validate and normalize ``Resource(choices=...)`` by column name."""
+    model, mapper = resource.model, sa.inspect(resource.model)
+    result: dict[str, tuple[tuple[Any, str], ...]] = {}
+    for target, spec in resource.choices.items():
+        if isinstance(target, str):
+            if target not in mapper.column_attrs:
+                raise ValueError(
+                    f"choices= names {target!r}, which is not a column of {model.__name__}."
+                )
+            if target in hidden:
+                raise ValueError(
+                    f"{model.__name__}.{target} is hidden or encrypted, so the panel can't show it."
+                )
+            key = target
+        else:
+            key = _checked(resource, target, hidden)
+        column = getattr(model, key)
+        items = _normalize_choices(column, spec)
+        if not items:
+            raise ValueError(f"choices= for {model.__name__}.{key} must not be empty.")
+        seen: list[Any] = []
+        for value, _label_text in items:
+            if any(existing == value and type(existing) is type(value) for existing in seen):
+                raise ValueError(f"choices= for {model.__name__}.{key} repeats {value!r}.")
+            seen.append(value)
+        result[key] = items
+    return result
+
+
+def _normalize_choices(
+    column: InstrumentedAttribute[Any], spec: ChoiceSpec
+) -> tuple[tuple[Any, str], ...]:
+    if isinstance(spec, type) and issubclass(spec, Enum):
+        try:
+            python = column.type.python_type
+        except NotImplementedError:
+            python = None
+        use_member = python is spec
+        return tuple(
+            (member if use_member else member.value, _label(member.name)) for member in spec
+        )
+    if isinstance(spec, Mapping):
+        return tuple((value, str(label)) for value, label in spec.items())
+    return tuple((value, str(label)) for value, label in spec)
 
 
 def _uploads(
@@ -315,15 +379,26 @@ def _checked(
 
 
 def _field(
-    column: InstrumentedAttribute[Any], labels: Mapping[str, str], by_table: dict[sa.Table, str]
+    column: InstrumentedAttribute[Any],
+    labels: Mapping[str, str],
+    by_table: dict[sa.Table, str],
+    choices: Mapping[str, tuple[tuple[Any, str], ...]],
 ) -> Field:
+    points_to = _points_to(column, by_table)
     return Field(
         name=column.key,
-        label=labels.get(column.key) or _label(column.key),
+        label=labels.get(column.key) or _field_label(column.key, points_to=points_to),
         column=column,
         sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
-        points_to=_points_to(column, by_table),
+        points_to=points_to,
+        choices=choices.get(column.key, ()),
     )
+
+
+def _field_label(name: str, *, points_to: str | None) -> str:
+    if points_to is not None and name.endswith("_id") and len(name) > 3:
+        name = name.removesuffix("_id")
+    return _label(name)
 
 
 def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]) -> str | None:

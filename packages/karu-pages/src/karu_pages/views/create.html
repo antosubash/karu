@@ -1,12 +1,7 @@
-{% extends "pages::page" %}
+{% extends "pages::dashboard" %}
+{% set active_nav = "pages" %}
 {% block title %}{{ _("New page") }}{% endblock %}
-{% block body %}
-<header class="kp-topbar">
-  <div class="kp-topbar-left">
-    <a class="kp-brand" href="{{ route_path('pages.index') }}">← {{ _("Pages") }}</a>
-  </div>
-</header>
-
+{% block content %}
 <main id="content" class="kp-form-card">
   <h1>{{ _("New page") }}</h1>
   <p class="kp-muted">{{ _("Give your page a title and choose a starting layout.") }}</p>

@@ -81,6 +81,11 @@ def keep_cookies_private(resp: Response) -> Response:
     """
     if not resp.cookies and "set-cookie" not in resp.headers:
         return resp
+    return mark_private(resp)
+
+
+def mark_private(resp: Response) -> Response:
+    """Keep shared caches away from a response that was made for one visitor."""
     directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
     # private="Field" only covers that field, so it is no protection for the cookie
     if directives.get("private") == "" or "no-store" in directives:

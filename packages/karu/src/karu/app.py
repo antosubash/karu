@@ -136,7 +136,9 @@ class App(
         self.translations: Translations = translations
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
-        self.tracer: TelemetryTracer = _boot_tracing.build_tracer(self._tracer_source)
+        self.tracer: TelemetryTracer = _boot_tracing.build_tracer(
+            self._tracer_source, opts.log_secret_keys
+        )
         self._tracer_stopped = False
         self.metrics: MetricsRegistry | None = None
         self._builtin_metrics: BuiltinMetrics | None = None

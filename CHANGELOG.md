@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Logging:** log lines and debug error pages redact secrets in more forms: `x-api-key=x`, `password: x`, JSON inside a string, whole `Cookie` and `Authorization` headers, `--password x`, encoded query strings, tokens in `https://` addresses, and in the keys, paths and enum members of logged values. Text such as `token: expired` therefore loses its next word.
+- **Tracing:** what `OTelTracer` sends to a trace collector is redacted as log lines are: exception messages and tracebacks, span names and attributes. `Options(log_secret_keys=...)` applies there too. A `TelemetryTracer` of your own still gets everything as it is.
 - **Errors:** debug error pages also hide the names in `Options(log_secret_keys=...)` and secrets in the `Referer` header.
 - **Logging:** a name in `log_secret_keys` also covers longer names that end in it, as the built-in names do: `pin` covers `user_pin`.
 - **Queues:** retrying a failed job twice at the same moment queues it once, if the app's cache is shared. A failed job that can't be read gives a `QueueError` instead of a `ValueError`.

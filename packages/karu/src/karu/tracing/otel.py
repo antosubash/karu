@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import importlib
 import math
-from collections.abc import AsyncGenerator, Mapping
+import traceback
+from collections.abc import AsyncGenerator, Collection, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Self
 
 from karu._internal.protocols import TelemetrySpan
+from karu.log.scrubber import scrub_value
 from karu.tracing.context import TraceContext, current_trace_context
 
 __all__ = ["OTelConfig", "OTelTracer"]
@@ -39,10 +42,24 @@ class OTelConfig:
             raise ValueError("OTelConfig.sample_ratio must be between 0.0 and 1.0.")
 
 
-def _filter_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
-    if not attributes:
-        return {}
-    return {str(k): v for k, v in attributes.items() if v is not None}
+def _scrub_text(text: str, secret_keys: Collection[str]) -> str:
+    return str(scrub_value(text, extra_secret_keys=secret_keys))
+
+
+def _scrub_attribute(key: str, value: Any, secret_keys: Collection[str]) -> tuple[str, Any]:
+    # Bytes are searched as text, but stay bytes when they hold no secret.
+    plain = value.decode("latin-1") if isinstance(value, bytes) else value
+    shown = scrub_value(plain, key=key, extra_secret_keys=secret_keys)
+    if isinstance(value, bytes) and shown == plain:
+        shown = value
+    return _scrub_text(key, secret_keys), shown
+
+
+def _exception_type(exc: BaseException) -> str:
+    kind = type(exc)
+    if kind.__module__ == "builtins":
+        return kind.__qualname__
+    return f"{kind.__module__}.{kind.__qualname__}"
 
 
 def _set_otel_error_status(span: Any, description: str) -> None:
@@ -58,12 +75,16 @@ def _set_otel_error_status(span: Any, description: str) -> None:
 
 
 class _OTelSpanAdapter:
-    """Adapts an OpenTelemetry Span (or duck-typed equivalent) to TelemetrySpan."""
+    """Adapts an OpenTelemetry Span (or duck-typed equivalent) to TelemetrySpan.
 
-    __slots__ = ("_recorded_excs", "_span")
+    Everything it passes on is redacted first, as in a log line.
+    """
 
-    def __init__(self, span: Any) -> None:
+    __slots__ = ("_recorded_excs", "_secret_keys", "_span")
+
+    def __init__(self, span: Any, secret_keys: Collection[str]) -> None:
         self._span = span
+        self._secret_keys = secret_keys
         self._recorded_excs: list[BaseException] = []
 
     def set_attribute(self, key: str, value: Any) -> None:
@@ -71,19 +92,33 @@ class _OTelSpanAdapter:
             return
         fn = getattr(self._span, "set_attribute", None)
         if callable(fn):
-            fn(key, value)
+            fn(*_scrub_attribute(key, value, self._secret_keys))
 
     def set_error(self, description: str = "") -> None:
-        _set_otel_error_status(self._span, description)
+        _set_otel_error_status(self._span, _scrub_text(description, self._secret_keys))
 
     def record_exception(self, exc: BaseException) -> None:
         if any(seen is exc for seen in self._recorded_excs):
             return
         self._recorded_excs.append(exc)
-        fn = getattr(self._span, "record_exception", None)
+        is_recording = getattr(self._span, "is_recording", None)
+        if callable(is_recording) and not is_recording():
+            return
+        message = _scrub_text(str(exc), self._secret_keys)
+        # The span's own ``record_exception()`` would send the message and traceback as they are.
+        fn = getattr(self._span, "add_event", None)
         if callable(fn):
-            fn(exc)
-        _set_otel_error_status(self._span, str(exc))
+            stacktrace = "".join(traceback.format_exception(exc))
+            fn(
+                "exception",
+                attributes={
+                    "exception.type": _exception_type(exc),
+                    "exception.message": message,
+                    "exception.stacktrace": _scrub_text(stacktrace, self._secret_keys),
+                    "exception.escaped": "False",
+                },
+            )
+        _set_otel_error_status(self._span, message)
 
 
 def _build_otel_provider(config: OTelConfig) -> Any:
@@ -143,6 +178,9 @@ class OTelTracer:
 
     Wraps an isolated ``TracerProvider`` (either passed directly or constructed via
     ``OTelConfig``). Never calls ``opentelemetry.trace.set_tracer_provider()``.
+
+    Span names, attributes and exceptions are redacted as in a log line. ``secret_keys`` adds
+    names to the built-in ones; an app adds its ``log_secret_keys``.
     """
 
     def __init__(
@@ -152,6 +190,7 @@ class OTelTracer:
         config: OTelConfig | None = None,
         instrumentation_name: str = "karu",
         instrumentation_version: str = "",
+        secret_keys: Collection[str] = (),
     ) -> None:
         if provider is not None and config is not None:
             raise ValueError("Pass either 'provider' or 'config' to OTelTracer, not both.")
@@ -164,6 +203,7 @@ class OTelTracer:
         else:
             resolved_provider = provider
         self._provider: Any = resolved_provider
+        self._secret_keys = tuple(secret_keys)
         self._closed = False
         self._tracer: Any = resolved_provider.get_tracer(
             instrumentation_name, instrumentation_version or None
@@ -173,6 +213,12 @@ class OTelTracer:
     def from_config(cls, config: OTelConfig) -> OTelTracer:
         """Create an OTelTracer owning a fresh isolated TracerProvider from ``config``."""
         return cls(config=config)
+
+    def with_secret_keys(self, secret_keys: Collection[str]) -> Self:
+        """Return a tracer for the same provider that also hides ``secret_keys``."""
+        tracer = copy.copy(self)
+        tracer._secret_keys = (*self._secret_keys, *secret_keys)
+        return tracer
 
     @property
     def provider(self) -> Any:
@@ -184,7 +230,13 @@ class OTelTracer:
         name: str,
         attributes: dict[str, Any] | None = None,
     ) -> AsyncGenerator[TelemetrySpan]:
-        filtered = _filter_attributes(attributes)
+        keys = self._secret_keys
+        name = _scrub_text(name, keys)
+        filtered = dict(
+            _scrub_attribute(str(k), v, keys)
+            for k, v in (attributes or {}).items()
+            if v is not None
+        )
         incoming = current_trace_context()
         parent_ctx = _build_otel_parent_context(incoming) if incoming is not None else None
         kwargs: dict[str, Any] = {
@@ -199,7 +251,7 @@ class OTelTracer:
         except TypeError:
             cm = self._tracer.start_as_current_span(name, attributes=filtered)
         with cm as raw_span:
-            adapter = _OTelSpanAdapter(raw_span)
+            adapter = _OTelSpanAdapter(raw_span, keys)
             try:
                 yield adapter
             except BaseException as exc:

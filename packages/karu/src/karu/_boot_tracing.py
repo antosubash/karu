@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.errors import StartupError
@@ -40,16 +41,25 @@ def resolve_tracer_config(
     return config
 
 
-def build_tracer(source: OTelConfig | TelemetryTracer) -> TelemetryTracer:
-    """Return ``source`` itself, or a new tracer when it is a config."""
+def build_tracer(
+    source: OTelConfig | TelemetryTracer, secret_keys: Collection[str]
+) -> TelemetryTracer:
+    """Return ``source`` itself, or a new tracer when it is a config.
+
+    An ``OTelTracer`` also hides ``secret_keys``; one that was given is copied for that.
+    """
     from karu.tracing.otel import OTelConfig, OTelTracer
 
-    if not isinstance(source, OTelConfig):
-        return source
-    try:
-        return OTelTracer.from_config(source)
-    except (ImportError, ValueError) as exc:
-        raise StartupError([exc]) from exc
+    if isinstance(source, OTelConfig):
+        try:
+            tracer: TelemetryTracer = OTelTracer.from_config(source)
+        except (ImportError, ValueError) as exc:
+            raise StartupError([exc]) from exc
+    else:
+        tracer = source
+    if secret_keys and isinstance(tracer, OTelTracer):
+        return tracer.with_secret_keys(secret_keys)
+    return tracer
 
 
 def stop_tracer(app: Any) -> None:
@@ -66,5 +76,5 @@ def stop_tracer(app: Any) -> None:
 def restart_tracer(app: Any) -> None:
     """Build a new tracer when the app starts again after ``stop_tracer`` shut its own down."""
     if app._tracer_stopped:
-        app.tracer = build_tracer(app._tracer_source)
+        app.tracer = build_tracer(app._tracer_source, app.options.log_secret_keys)
         app._tracer_stopped = False

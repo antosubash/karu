@@ -388,20 +388,20 @@ def test_otel_config_missing_extra_raises_clear_error(monkeypatch: pytest.Monkey
 
 
 async def test_otel_tracer_adapter_with_duck_typed_provider_and_lifespan_shutdown() -> None:
-    recorded: list[tuple[str, dict[str, Any], list[BaseException]]] = []
+    recorded: list[tuple[str, dict[str, Any], list[str]]] = []
     events: list[str] = []
 
     class _FakeSpan:
         def __init__(self, name: str, attrs: dict[str, Any]) -> None:
             self.name = name
             self.attrs = dict(attrs)
-            self.excs: list[BaseException] = []
+            self.excs: list[str] = []
 
         def set_attribute(self, key: str, value: Any) -> None:
             self.attrs[key] = value
 
-        def record_exception(self, exc: BaseException) -> None:
-            self.excs.append(exc)
+        def add_event(self, _name: str, attributes: dict[str, str]) -> None:
+            self.excs.append(attributes["exception.type"])
 
     class _FakeInnerTracer:
         @contextlib.contextmanager
@@ -444,7 +444,7 @@ async def test_otel_tracer_adapter_with_duck_typed_provider_and_lifespan_shutdow
     assert req_span[1]["http.request.method"] == "GET"
     assert req_span[1]["http.route"] == "/boom"
     assert req_span[1]["http.response.status_code"] == 500
-    assert len(req_span[2]) == 1 and isinstance(req_span[2][0], ValueError)
+    assert req_span[2] == ["ValueError"]
     assert "get_tracer:karu" in events
     assert any(e.startswith("force_flush:") for e in events)
     # The app was given this tracer: something else may still use it.
@@ -706,14 +706,14 @@ def test_otel_config_boundaries_repr_redaction_and_startup_no_leak(
 async def test_otel_span_error_status_no_duplicate_exc_and_single_flush() -> None:
     flushes = 0
     statuses: list[tuple[Any, str]] = []
-    recorded_excs: list[BaseException] = []
+    recorded_excs: list[str] = []
 
     class _Span:
         def set_attribute(self, key: str, value: Any) -> None:
             pass
 
-        def record_exception(self, exc: BaseException) -> None:
-            recorded_excs.append(exc)
+        def add_event(self, _name: str, attributes: dict[str, str]) -> None:
+            recorded_excs.append(attributes["exception.message"])
 
         def set_status(self, status: Any, description: str = "") -> None:
             statuses.append((status, description))
@@ -752,7 +752,7 @@ async def test_otel_span_error_status_no_duplicate_exc_and_single_flush() -> Non
                 raise ValueError(f"err-{idx}")
             except ValueError as exc:
                 span.record_exception(exc)
-    assert [str(e) for e in recorded_excs] == ["err-0", "err-1"]
+    assert recorded_excs == ["err-0", "err-1"]
 
     def web_routes(r: Router) -> None:
         async def fail500(_req: Request) -> Response:

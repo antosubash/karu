@@ -47,8 +47,7 @@ from karu.session import (
     StartSession,
     create_sessions_table,
 )
-from karu.testing import TestClient
-from karu.testing.services import require_postgres
+from karu.testing import TestClient, postgres_schema
 from karu.web import (
     Request,
     Response,
@@ -976,17 +975,14 @@ async def test_argon2_without_memory_is_an_error_not_a_wrong_password(
 @pytest.fixture(params=["sqlite", "postgresql"])
 async def reset_db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncGenerator[DB]:
     """A database with ``reset_tokens``, where requests really run at the same time."""
-    url = f"sqlite+aiosqlite:///{tmp_path / 'reset.db'}"
-    if request.param == "postgresql":
-        url = require_postgres()
-    db = open_db(DatabaseConfig(url=SecretStr(url)))
-    try:
-        await Schema(db).drop_if_exists("reset_tokens")
+    async with contextlib.AsyncExitStack() as stack:
+        url = f"sqlite+aiosqlite:///{tmp_path / 'reset.db'}"
+        if request.param == "postgresql":
+            url = await stack.enter_async_context(postgres_schema())
+        db = open_db(DatabaseConfig(url=SecretStr(url)))
+        stack.push_async_callback(db.close)
         await create_password_reset_tokens_table(Schema(db), table="reset_tokens")
         yield db
-        await Schema(db).drop_if_exists("reset_tokens")
-    finally:
-        await db.close()
 
 
 async def test_an_address_gets_one_reset_link_a_minute(reset_db: DB) -> None:

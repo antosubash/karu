@@ -261,3 +261,13 @@ def test_a_provider_says_how_to_create_its_users() -> None:
     users = ModelUsers(Member, password_col="pw_hash", remember_token_col="rem_tok")
     assert users.model is Member
     assert (users.email_field, users.password_field) == ("email", "pw_hash")
+    assert users.remember_token_field == "rem_tok"
+    assert ModelUsers(Guest, password_col="pw_hash").remember_token_field is None
+
+
+async def test_a_provider_creates_users_in_its_own_database(handle: DB) -> None:
+    users = _member_users(handle)
+    created = await users.create(email=" Ada@X.test ", pw_hash="$first", name="Ada")
+    found = await users.find_by_email("ada@x.test")
+    assert found is not None
+    assert (found.id, found.email, found.name) == (created.id, "ada@x.test", "Ada")

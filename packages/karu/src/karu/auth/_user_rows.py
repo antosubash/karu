@@ -42,6 +42,9 @@ class UserRows:
         fields = {column.name: field for field, column in self._mapper.columns.items()}
         return fields.get(name, name)
 
+    def has(self, field: str) -> bool:
+        return field in self._mapper.columns
+
     def owns(self, user: Any) -> bool:
         """Return whether this is where ``user`` was loaded from.
 
@@ -71,7 +74,7 @@ class UserRows:
         """Write one field, if it is ``old`` when that is given. Return whether a row changed."""
         from karu.orm._records import update_column
 
-        if field not in self._mapper.columns:
+        if not self.has(field):
             raise ValueError(f"{self._model_cls.__name__} has no column {field!r}.")
         return await update_column(db, user, field, new, old=old)
 

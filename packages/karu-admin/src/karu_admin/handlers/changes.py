@@ -105,7 +105,11 @@ async def update(request: Request) -> Response:
     paths: dict[str, str] = {}  # of the files that the record has
     try:
         async with StoredFiles() as files:
-            stored = await _store_chosen(request, section, form, sent, files)
+            stored: dict[str, Any] = {}
+            if form is not None and await _sends_files(request, form):
+                record = await _editable(request, section)
+                key, paths = getattr(record, section.key.key), _paths(form, record)
+                stored = await _store_chosen(request, section, form, sent, record, files)
             async with db.session() as session:
                 lock = keeps_accounts(section.model)
                 record = await find_record(session, section, request, lock=lock)
@@ -113,11 +117,7 @@ async def update(request: Request) -> Response:
                 operator = await is_operator()
                 await forbid_protected(record, operator=operator)
                 form, key = _given(form), getattr(record, section.key.key)
-                paths = {
-                    item.name: item.text(getattr(record, item.name))
-                    for item in form.inputs
-                    if item.upload
-                }
+                paths = _paths(form, record)
                 rules = _rules(section, form)
                 values = await form.read_changes(request, sent, _shown(sent), record, *rules)
                 values |= stored
@@ -144,24 +144,37 @@ async def update(request: Request) -> Response:
     return redirect(address("records.show", section.name, key_text(key)), status=303)
 
 
-async def _store_chosen(
-    request: Request,
-    section: Section,
-    form: Form | None,
-    sent: Mapping[str, str],
-    files: StoredFiles,
-) -> dict[str, Any]:
-    """Store the files of a change before its transaction, and return their paths.
+def _paths(form: Form, record: object) -> dict[str, str]:
+    """Return the paths of the files that a record has, as the form shows them."""
+    return {i.name: i.text(getattr(record, i.name)) for i in form.inputs if i.upload}
 
-    Who sends them must be allowed to change the record, and the values must be valid. Both
-    are checked again in the transaction, against the record as it is then.
-    """
-    if form is None or all([await request.file(name) is None for name in form.uploads]):
-        return {}
+
+async def _sends_files(request: Request, form: Form) -> bool:
+    return any([await request.file(name) is not None for name in form.uploads])
+
+
+async def _editable(request: Request, section: Section) -> Any:  # noqa: ANN401 - a model
+    """Return the record to change, if it may be changed, without locking it."""
     async with db.session(read_only=True) as session:
         record = await find_record(session, section, request)
         await authorize(section.can_edit, record)
         await forbid_protected(record, operator=await is_operator())
+    return record
+
+
+async def _store_chosen(
+    request: Request,
+    section: Section,
+    form: Form,
+    sent: Mapping[str, str],
+    record: object,
+    files: StoredFiles,
+) -> dict[str, Any]:
+    """Store the files of a change before its transaction, and return their paths.
+
+    The values must be valid first. They are checked again in the transaction, against the
+    record as it is then.
+    """
     rules = _rules(section, form)
     values = await form.read_changes(request, sent, _shown(sent), record, *rules)
     chosen = {name: value for name, value in values.items() if isinstance(value, UploadFile)}

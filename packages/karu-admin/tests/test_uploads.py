@@ -170,6 +170,25 @@ async def test_a_refused_change_keeps_the_old_file_and_no_new_one(database: str)
         assert await _files(client, "papers") == [before]
 
 
+async def test_a_change_that_the_form_refuses_comes_back(database: str) -> None:
+    async with _panel(database) as client:
+        files = {"document": _pdf(), "cover": ("c.pdf", _PDF, "application/pdf")}
+        await client.post("/admin/data/papers/new", data={"title": "a"}, files=files)
+        before = (await _paper()).document
+        page = await client.post(
+            "/admin/data/papers/edit/1",
+            data={"title": "b", "_remove-cover": "1"},
+            files={"document": _pdf(b"<html></html>")},
+        )
+        page.assert_status(422).assert_see('id="field-document-problem"')
+        page.assert_see_text(f"Current file: {before}").assert_see('value="1" checked')
+        page = await client.post(
+            "/admin/data/papers/edit/1", data={"title": "x" * 41}, files={"document": _pdf()}
+        )
+        page.assert_status(422).assert_see('id="field-title-problem"')
+        assert len(await _files(client, "papers")) == 1
+
+
 async def test_a_file_that_cant_be_deleted_hides_nothing(
     database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

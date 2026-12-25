@@ -100,14 +100,28 @@
 .kp-faq-item,
 .kp-stat,
 .kp-quote,
-.kp-form-block {
+.kp-form-block,
+.kp-richtext blockquote,
+.kp-richtext code {
+  color: var(--kp-text);
+}
+
+:root,
+.kp-theme-default,
+.kp-theme-muted,
+.kp-card,
+.kp-faq-item,
+.kp-stat,
+.kp-quote,
+.kp-form-block,
+.kp-richtext blockquote,
+.kp-richtext code {
   --kp-soft: var(--kp-muted);
   --kp-strong: var(--kp-accent);
   --kp-btn: var(--kp-accent);
   --kp-btn-hover: var(--kp-accent-hover);
   --kp-btn-text: var(--kp-accent-text);
   --kp-ring: var(--kp-focus);
-  color: var(--kp-text);
 }
 
 .kp-theme-default { background: var(--kp-bg); }

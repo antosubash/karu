@@ -38,11 +38,13 @@ def _block(kind: str, slots: dict[str, Any] | None = None, **props: Any) -> dict
 CARD = {"title": "Boxes", "body": "Ready at eight.", "link_label": "Order", "link_url": "/o"}
 FIELDS = [{"name": "email", "label": "Email", "kind": "email", "required": True}]
 CTA = _block("cta", heading="Order", body="By eight.", button_label="Go", button_url="/go")
+QUOTE = _block("richtext", body="> Fresh [daily](/x) at `8:00`")
 BLOCKS = [
     _block("hero", heading="Bread", primary_label="Menu", primary_url="/menu"),
     _block(
         "section", {"children": [_block("cards", columns="2", items=[CARD]), CTA]}, theme="dark"
     ),
+    _block("section", {"children": [QUOTE]}, theme="accent"),
     _block("form", heading="Write to us", submit_label="Send", fields=FIELDS),
 ]
 
@@ -132,9 +134,21 @@ async def test_text_stays_readable_in_nested_themes(
     await page.goto(page_url)
     for mode in ("light", "dark"):
         await page.emulate_media(color_scheme=mode)
+        for part in (".kp-richtext blockquote", ".kp-richtext a", ".kp-richtext code"):
+            text, back = await page.locator(part).evaluate(COLORS_BEHIND_TEXT)
+            assert contrast_ratio(text, back) >= 4.5, (mode, part)
         for part in (".kp-cta-title", ".kp-cta-body", ".kp-btn-primary"):
             text, back = await page.locator(f".kp-cta {part}").first.evaluate(COLORS_BEHIND_TEXT)
             assert contrast_ratio(text, back) >= 4.5, (mode, part)
+
+
+async def test_blocks_in_a_template_of_the_app_keep_their_buttons(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    await page.goto(page_url)
+    await page.evaluate("document.querySelector('.kp-page').classList.remove('kp-page')")
+    assert await _style(page, ".kp-hero .kp-btn-primary", "backgroundColor") == "rgb(153, 0, 0)"
 
 
 def _dark(pair: Any) -> str:

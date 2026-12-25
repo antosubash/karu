@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import pytest
 from admin_app import PASSWORD, Browser, User, app_options
-from karu import db
-from karu.auth import Ability
-from karu.session import MemorySessionStore, StartSession
+from karu import Routes, db
+from karu.auth import Ability, Authenticate
+from karu.inertia import InertiaMiddleware
+from karu.middleware import MiddlewareStacks
+from karu.routing import Router
+from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing.web import TestResponse
+from karu.web import NotFoundError, Request, Response, html
 from sqlalchemy import delete, select, update
 
-from karu_admin import AdminPackage, is_member
+from karu_admin import AdminPackage, Resource, is_member
 from karu_admin.access import add_member, members
 from karu_admin.models import AdminMember
 
@@ -283,3 +288,188 @@ async def test_grant_creates_no_half_made_account(
     assert said in " ".join(done.output.split())
     async with db.session() as session:
         assert (await session.scalars(select(User))).all() == []
+
+
+async def test_unmatched_admin_paths_stay_in_admin_middleware_and_error_views() -> None:
+    async def host_fallback(_request: Request) -> Response:
+        raise NotFoundError("HOST FALLBACK")
+
+    def web_routes(router: Router) -> None:
+        router.fallback(host_fallback)
+
+    def configure_middleware(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(EncryptCookies(), StartSession(), InertiaMiddleware(render_errors=True))
+
+    options = replace(
+        app_options(),
+        routes=Routes(web=web_routes),
+        middleware=configure_middleware,
+    )
+    async with Browser(options) as client, client.refresh_database():
+        # Prove the host web fallback + Inertia error handler is active outside /admin.
+        outside = await client.get("/outside-does-not-exist")
+        outside.assert_not_found()
+        outside.assert_dont_see("Back to the overview")
+
+        # Guest hitting an unmatched /admin path is redirected to /admin/login, not host fallback.
+        guest = await client.get("/admin/does-not-exist")
+        guest.assert_redirect("/admin/login")
+        guest.assert_header("cache-control", "no-store").assert_header("x-frame-options", "DENY")
+        assert "default-src 'self'" in guest.headers["content-security-policy"]
+
+        # Signed-in non-admin gets admin 403, not host fallback.
+        client.acting_as(await _user(client, "viewer@example.com"))
+        denied = await client.get("/admin/does-not-exist")
+        denied.assert_forbidden().assert_see_text("No access")
+
+        # Signed-in admin gets admin 404 view with admin strict CSP and Cache-Control: no-store.
+        client.acting_as(await _user(client, "ada@example.com", admin=True))
+        missing = await client.get("/admin/does-not-exist")
+        missing.assert_not_found().assert_see_text("Back to the overview")
+        missing.assert_dont_see("HOST FALLBACK")
+        missing.assert_header("cache-control", "no-store").assert_header("x-frame-options", "DENY")
+        assert "default-src 'self'" in missing.headers["content-security-policy"]
+
+
+async def test_admin_login_ignores_foreign_intended_url_but_keeps_panel_intended_url() -> None:
+    async def ok_page(_request: Request) -> Response:
+        return html("<p>host</p>")
+
+    def web_routes(router: Router) -> None:
+        router.get("/login", ok_page).name("login")
+        router.middleware(Authenticate(redirect_to="/login")).group(
+            lambda r: (
+                r.get("/dashboard", ok_page).name("dashboard"),
+                r.get("/admin-other", ok_page).name("admin_other"),
+            )
+        )
+
+    def configure_middleware(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(EncryptCookies(), StartSession())
+
+    options = replace(
+        app_options(AdminPackage(resources=(Resource(User),))),
+        routes=Routes(web=web_routes),
+        middleware=configure_middleware,
+    )
+    async with Browser(options) as client, client.refresh_database():
+        await _user(client, admin=True)
+
+        # Unauthenticated visit to host /dashboard sets session["url.intended"].
+        (await client.get("/dashboard")).assert_redirect("/login")
+        (await _sign_in(client, "ada@example.com")).assert_redirect("/admin")
+
+        # Same for a host path that merely shares the "/admin" string prefix.
+        page = (await client.get("/admin")).assert_ok()
+        token = re.search(r'name="_token" value="([^"]+)"', page.text)
+        assert token is not None
+        (await client.post("/admin/logout", data={"_token": token[1]})).assert_redirect(
+            "/admin/login"
+        )
+        (await client.get("/admin-other")).assert_redirect("/login")
+        (await _sign_in(client, "ada@example.com")).assert_redirect("/admin")
+
+        # Unauthenticated visit inside /admin still redirects back there after sign-in.
+        page = (await client.get("/admin")).assert_ok()
+        token = re.search(r'name="_token" value="([^"]+)"', page.text)
+        assert token is not None
+        (await client.post("/admin/logout", data={"_token": token[1]})).assert_redirect(
+            "/admin/login"
+        )
+        (await client.get("/admin/data/users")).assert_redirect("/admin/login")
+        (await _sign_in(client, "ada@example.com")).assert_redirect("/admin/data/users")
+
+
+@pytest.mark.parametrize("evil", ["//evil.com/admin", "https://evil.com/admin"])
+async def test_admin_login_rejects_external_intended_urls_end_to_end(evil: str) -> None:
+    async def seed_intended(request: Request) -> Response:
+        assert request.session is not None
+        request.session.put("url.intended", evil)
+        return html("<p>seeded</p>")
+
+    def web_routes(router: Router) -> None:
+        router.get("/seed", seed_intended).name("seed")
+
+    def configure_middleware(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(EncryptCookies(), StartSession())
+
+    options = replace(
+        app_options(),
+        routes=Routes(web=web_routes),
+        middleware=configure_middleware,
+    )
+    async with Browser(options) as client, client.refresh_database():
+        await _user(client, admin=True)
+        (await client.get("/seed")).assert_ok()
+        (await _sign_in(client, "ada@example.com")).assert_redirect("/admin")
+
+
+async def test_panel_preserves_method_not_allowed_and_options() -> None:
+    options = app_options(AdminPackage(resources=(Resource(User),)))
+    async with Browser(options) as client, client.refresh_database():
+        # Public POST-only /admin/logout returns 405 even for guests (no redirect to /admin/login).
+        logout_get = await client.get("/admin/logout")
+        logout_get.assert_status(405)
+        assert "POST" in logout_get.headers["allow"]
+
+        # Non-GET/HEAD wrong methods on panel routes return 405, never 419/302/404.
+        users_post = await client.post("/admin/data/users")
+        users_post.assert_status(405)
+        assert "GET" in users_post.headers["allow"]
+
+        login_delete = await client.delete("/admin/login")
+        login_delete.assert_status(405)
+        assert {"GET", "HEAD", "POST"} <= {
+            m.strip() for m in login_delete.headers["allow"].split(",")
+        }
+
+        # OPTIONS returns 200 with Allow header.
+        login_options = await client.options("/admin/login")
+        login_options.assert_ok()
+        assert {"GET", "HEAD", "POST", "OPTIONS"} <= {
+            m.strip() for m in login_options.headers["allow"].split(",")
+        }
+
+        users_options = await client.options("/admin/data/users")
+        users_options.assert_ok()
+        assert {"GET", "HEAD", "OPTIONS"} <= {
+            m.strip() for m in users_options.headers["allow"].split(",")
+        }
+
+        # Guest on a private POST-only route still redirects to /admin/login (no route oracle).
+        (await client.get("/admin/data/users/delete/1")).assert_redirect("/admin/login")
+
+        # Signed-in admin on a private POST-only route gets 405 with Allow and admin headers.
+        client.acting_as(await _user(client, admin=True))
+        delete_get = await client.get("/admin/data/users/delete/1")
+        delete_get.assert_status(405).assert_see_text("Back to the overview")
+        assert "POST" in delete_get.headers["allow"]
+        delete_get.assert_header("cache-control", "no-store").assert_header(
+            "x-frame-options", "DENY"
+        )
+        assert "default-src 'self'" in delete_get.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize(
+    ("target", "base", "expected"),
+    [
+        ("http://localhost/admin", "/admin", True),
+        ("http://localhost/admin?from=mail", "/admin", True),
+        ("http://localhost/admin/data/users", "/admin", True),
+        ("/back/office/jobs", "/back/office", True),
+        ("/anything", "/", True),
+        ("http://localhost/dashboard", "/admin", False),
+        ("http://localhost/admin-other", "/admin", False),
+        ("http://localhost/admin/../dashboard", "/admin", False),
+        ("http://localhost/admin/%2e%2e/dashboard", "/admin", False),
+        ("http://localhost/admin\\..\\dashboard", "/admin", False),
+        ("//evil.com/admin", "/admin", False),
+        ("javascript://localhost/admin", "/admin", False),
+        ("http://[::1", "/admin", False),
+        (None, "/admin", False),
+    ],
+)
+def test_within_panel_checks_path_boundaries(target: object, base: str, expected: bool) -> None:
+    from karu_admin.handlers.sessions import _within_panel
+
+    assert _within_panel(target, base) is expected

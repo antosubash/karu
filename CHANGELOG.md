@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Admin:** excluded all `karu-admin` routes from OpenAPI schemas, kept unmatched paths under the panel's prefix inside its own middleware and `admin::errors/4xx` views instead of falling through to the host app's fallback, scoped `url.intended` on `/admin/login` to paths inside the panel, and hardened `admin:grant` and the record form builder against custom `sa.TypeDecorator` columns without `python_type`, `length`, `precision`, `scale`, or `timezone`.
 - **Auth:** `ModelUsers[U: Authenticatable]` now bounds its generic type to `Authenticatable` and validates that the model class implements all `Authenticatable` methods immediately at construction time rather than failing on the first login request.
 - **OpenAPI:** the internal `/vendor/{ns}/{path:path}` asset route registered for packages with vendor assets is now excluded from generated OpenAPI schemas.
 - **Options:** widened `Options.views_path`, `Options.public_path`, and `Options.locales_path` to `str | Path | None` and `Options.log_extra_processors` to `Sequence[Any]`.

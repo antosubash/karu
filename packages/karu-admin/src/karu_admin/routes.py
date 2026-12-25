@@ -8,9 +8,9 @@ from karu.auth import Authenticate, via
 from karu.brand import ThemeStylesheet
 from karu.i18n import SetLocale
 from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
-from karu.routing import Router
+from karu.routing import CompiledRouter, Handler, Router, compile_router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
-from karu.web import Request, Response
+from karu.web import MethodNotAllowedError, NotFoundError, Request, Response, render_error
 
 from karu_admin.handlers import (
     caches,
@@ -47,6 +47,7 @@ def routes_at(
     """
 
     def register(router: Router) -> None:
+        before = len(router.routes)
         if stylesheet is not None:
 
             async def _serve_admin_theme(request: Request) -> Response:
@@ -55,8 +56,9 @@ def routes_at(
 
             router.get(stylesheet.path, _serve_admin_theme)
 
+        panel_start = len(router.routes)
         pages = router.prefix(path).name("admin.").error_views("admin")
-        pages.middleware(
+        base = pages.middleware(
             SecurityHeaders(frame_options="DENY", content_security_policy=_CONTENT_POLICY),
             CacheHeaders(cache_control="no-store"),
             ApplyAdminBrand(),
@@ -66,7 +68,15 @@ def routes_at(
             SetLocale(),  # after the user, who can have a preferred language
             ValidateCSRFToken(),
             PreventStaleDatabaseReads(),  # a record that was just saved may not be in a replica yet
-        ).group(_pages)
+        )
+        base.group(_pages)
+        if path.strip().strip("/"):
+            matcher = compile_router(router.routes[panel_start:], health_path=None)
+            base.middleware(Authenticate(redirect_to=login_address), RequireAccess()).get(
+                "/{path:path}", _unmatched(matcher)
+            ).where("path", _not_logout).name("not_found")
+        for route in router.routes[before:]:
+            route.openapi(include_in_schema=False)
 
     return register
 
@@ -92,6 +102,23 @@ def _private_pages(router: Router) -> None:
     router.post("/data/{section}/delete/{record}", deletions.store).name("deletions.store")
     router.post("/data/{section}/restore/{record}", deletions.destroy).name("deletions.destroy")
     router.middleware(RequireOperator()).group(_operator_pages)
+
+
+def _not_logout(value: str) -> bool:
+    """Let GET/HEAD /logout fall through to Karu's 405 Method Not Allowed without redirecting."""
+    return value != "logout"
+
+
+def _unmatched(matcher: CompiledRouter) -> Handler:
+    """Keep unmatched GET/HEAD paths under the panel inside its middleware and error views."""
+
+    async def handle(request: Request) -> Response:
+        match = matcher.match(request.method, request.path, request.hostname)
+        if match.kind == "method_not_allowed":
+            return render_error(request, MethodNotAllowedError(match.allow))
+        return render_error(request, NotFoundError())
+
+    return handle
 
 
 def _operator_pages(router: Router) -> None:

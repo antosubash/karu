@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Validation:** JSON requests with spaces after `:` or `,` (such as standard `json.dumps()` output) now stay on Pydantic's raw-bytes JSON fast path when no string needs trimming or empty-string conversion.
 - **Database:** standalone SQLite query-builder reads skip the unnecessary explicit `BEGIN` round-trip, and top-level read-only SQLite sessions skip checking `PRAGMA query_only` before enabling it.
 - **Database:** PostgreSQL pooled connections skip the `SELECT 1` pre-ping round-trip when checked out again within 10 seconds of their last return, while still pinging and replacing idle connections.
+- **Database:** retry-safe standalone PostgreSQL query-builder reads run in `AUTOCOMMIT` mode, eliminating implicit `BEGIN` and `ROLLBACK` round-trips per query.
 
 ### Fixed
 

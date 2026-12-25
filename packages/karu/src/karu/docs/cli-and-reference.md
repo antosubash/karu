@@ -240,18 +240,20 @@ options = Options(
 )
 ```
 
-Create its tables (`admin_members`, `admin_task_runs`, `admin_changes`) and grant access to your first admin:
+Create its tables (`admin_members`, `admin_task_runs`, `admin_changes`, `admin_setup`) and set up your first admin via the browser wizard (`admin:setup`) or CLI (`admin:grant`):
 
 ```bash
 uv run python main.py migrate
-uv run python main.py admin:grant ada@example.com
+uv run python main.py admin:setup
 ```
 
 ### Key Features and Commands
 
+- **First-run setup wizard:** While no admin exists (with the default `is_member` rule), `/admin` leads to `/admin/setup`. Run `admin:setup` to print a 30-minute signed link that creates or claims the first admin account, signs you in, and permanently closes `/admin/setup` (`404` thereafter).
 - **Model CRUD:** Search, sort, paginate, create, edit, soft-delete, and restore listed `Resource` models. Columns marked `info=orm.HIDDEN` and `orm.EncryptedText` are never queried, shown, or edited.
 - **Operational pages (`can_operate`):** "Needs attention" overview, failed queue jobs (inspect/retry/delete), scheduled tasks (next run, late detection, run now), durable workflows (inspect/retry/cancel), cache stores (clear), feature flags (override/reset), and audit history.
 - **Admin CLI commands:**
+  - `admin:setup` — print a 30-minute one-time signed link to create or claim the first admin in the browser
   - `admin:grant <email>` — grant panel access (offers to create the user if missing, for `orm.Model` apps)
   - `admin:revoke <email>` — revoke access immediately
   - `admin:members` — list granted admins

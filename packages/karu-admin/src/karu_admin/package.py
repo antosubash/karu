@@ -27,6 +27,7 @@ from karu_admin.commands import (
     MembersCommand,
     PruneHistoryCommand,
     RevokeCommand,
+    SetupCommand,
 )
 from karu_admin.migrations import MIGRATIONS
 from karu_admin.resources import Resource, Section, sections_of
@@ -73,11 +74,17 @@ class AdminPackage:
             sections=sections_of(self.resources),
             brand=self.brand,
             stylesheet=stylesheet,
+            uses_default_access=self.can_enter is is_member,
         )
         r.services(settings)
         r.migrations(*MIGRATIONS)
         r.commands(
-            CheckCommand(), GrantCommand(), RevokeCommand(), MembersCommand(), PruneHistoryCommand()
+            CheckCommand(),
+            GrantCommand(),
+            RevokeCommand(),
+            MembersCommand(),
+            PruneHistoryCommand(),
+            SetupCommand(),
         )
         r.views("admin", _HERE / "views")
         r.vendor_assets("admin", _HERE / "assets")

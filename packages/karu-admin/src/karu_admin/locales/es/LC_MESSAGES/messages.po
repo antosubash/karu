@@ -850,3 +850,143 @@ msgstr "Elige un archivo."
 
 msgid "Page builder"
 msgstr "Constructor de páginas"
+
+#: handlers/setups.py
+#, python-brace-format
+msgid "A new {model} also needs {fields}, which this form can't ask for. Create the account in the app first, then sign in below."
+msgstr "Un nuevo {model} también necesita {fields}, que este formulario no puede pedir. Crea primero la cuenta en la aplicación y luego inicia sesión abajo."
+
+#: views/setup/locked.html
+msgid "A setup link works once and expires after 30 minutes."
+msgstr "Un enlace de configuración funciona una sola vez y caduca a los 30 minutos."
+
+#: views/setup/not_ready.html
+msgid "APP_KEY is set"
+msgstr "APP_KEY está definida"
+
+#: views/setup/create.html
+msgid "Already have an account? Sign in instead"
+msgstr "¿Ya tienes una cuenta? Inicia sesión"
+
+#: handlers/setups.py
+msgid "Another account already has one of these values."
+msgstr "Otra cuenta ya tiene uno de estos valores."
+
+#: views/setup/create.html
+msgid "At least 8 characters."
+msgstr "Al menos 8 caracteres."
+
+#: views/setup/not_ready.html
+msgid "Before the first admin can be created, the app needs:"
+msgstr "Antes de crear el primer administrador, la aplicación necesita:"
+
+#: views/setup/not_ready.html
+msgid "Check again"
+msgstr "Comprobar de nuevo"
+
+#: views/setup/create.html
+msgid "Create a new account instead"
+msgstr "Crear una cuenta nueva"
+
+#: views/setup/create.html
+msgid "Create account and sign in"
+msgstr "Crear cuenta e iniciar sesión"
+
+#: handlers/setups.py
+msgid "Create the account in the app first, then sign in below."
+msgstr "Crea primero la cuenta en la aplicación y luego inicia sesión abajo."
+
+#: views/setup/create.html
+msgid "Create the first admin"
+msgstr "Crear el primer administrador"
+
+#: handlers/setups.py
+#, python-brace-format
+msgid "Create the {model} in the app first, then sign in below."
+msgstr "Crea primero el {model} en la aplicación y luego inicia sesión abajo."
+
+#: handlers/setups.py
+msgid "Email address is required."
+msgstr "La dirección de correo es obligatoria."
+
+#: handlers/setups.py
+msgid "Enter a valid email address."
+msgstr "Introduce una dirección de correo válida."
+
+#: views/setup/locked.html
+msgid "Nobody can use this panel yet. To prove that you run this app, open the setup link from the server:"
+msgstr "Todavía nadie puede usar este panel. Para demostrar que administras esta aplicación, abre el enlace de configuración desde el servidor:"
+
+#: views/setup/not_ready.html
+msgid "Options(users=...) knows the app's users"
+msgstr "Options(users=...) conoce los usuarios de la aplicación"
+
+#: views/setup/locked.html
+msgid "Or let an existing user in with:"
+msgstr "O deja entrar a un usuario existente con:"
+
+#: views/setup/create.html
+msgid "Password again"
+msgstr "Contraseña de nuevo"
+
+#: views/setup/not_ready.html
+msgid "Run karu key:generate on the server, then restart the app."
+msgstr "Ejecuta karu key:generate en el servidor y reinicia la aplicación."
+
+#: views/setup/not_ready.html
+msgid "Run karu migrate on the server, then reload this page."
+msgstr "Ejecuta karu migrate en el servidor y recarga esta página."
+
+#: handlers/history.py
+msgid "Completed initial setup"
+msgstr "Completó la configuración inicial"
+
+#: views/setup/locked.html views/setup/not_ready.html
+msgid "Set up the admin panel"
+msgstr "Configurar el panel de administración"
+
+#: handlers/setups.py
+msgid "Setup is complete. You are signed in as the first admin."
+msgstr "La configuración ha terminado. Has iniciado sesión como el primer administrador."
+
+#: views/setup/create.html
+msgid "Sign in and become admin"
+msgstr "Iniciar sesión y convertirse en administrador"
+
+#: handlers/setups.py
+msgid "The database refused these values."
+msgstr "La base de datos rechazó estos valores."
+
+#: views/setup/not_ready.html
+msgid "The database tables exist"
+msgstr "Las tablas de la base de datos existen"
+
+#: handlers/setups.py
+msgid "The passwords are not the same."
+msgstr "Las contraseñas no son iguales."
+
+#: views/setup/create.html
+msgid "This creates an account in the app and lets it use the admin panel."
+msgstr "Esto crea una cuenta en la aplicación y le permite usar el panel de administración."
+
+#: views/setup/locked.html
+msgid "This setup link is invalid or has expired. Run the command again to get a new one."
+msgstr "Este enlace de configuración no es válido o ha caducado. Ejecuta el comando de nuevo para obtener uno nuevo."
+
+#: handlers/setups.py
+msgid "Too many attempts. Try again later."
+msgstr "Demasiados intentos. Vuelve a intentarlo más tarde."
+
+#: views/setup/create.html
+msgid "Use an existing account"
+msgstr "Usar una cuenta existente"
+
+#: handlers/setups.py
+#, python-brace-format
+msgid "{email} already has an account. Sign in with its password to become the first admin."
+msgstr "{email} ya tiene una cuenta. Inicia sesión con su contraseña para convertirte en el primer administrador."
+
+#: handlers/setups.py
+#, python-brace-format
+msgid "{field} is required."
+msgstr "{field} es obligatorio."

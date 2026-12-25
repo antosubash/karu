@@ -1,21 +1,8 @@
 {% extends "admin::page" %}
-{% set _brand = admin_brand | default(brand) %}
 {% block title %}{{ _("Sign in") }}{% endblock %}
 {% block body %}
 <main id="content" class="card">
-  {% if _brand.logo or _brand.name %}
-  <div class="card-brand">
-    {% if _brand.logo and _brand.logo_dark %}
-    <img class="brand-logo brand-logo-light" src="{{ _brand.logo }}" alt="{{ _brand.name or _('Admin') }}">
-    <img class="brand-logo brand-logo-dark" src="{{ _brand.logo_dark }}" alt="{{ _brand.name or _('Admin') }}">
-    {% elif _brand.logo %}
-    <img class="brand-logo" src="{{ _brand.logo }}" alt="{{ _brand.name or _('Admin') }}">
-    {% else %}
-    <span class="brand-name">{{ _brand.name }}</span>
-    {% endif %}
-    <span class="brand-badge">{{ _("Admin") }}</span>
-  </div>
-  {% endif %}
+  {% include "admin::setup/_brand" %}
   <h1>{{ _("Sign in") }}</h1>
   <form method="post" action="{{ route_path('admin.login.store') }}">
     {{ csrf_field() }}

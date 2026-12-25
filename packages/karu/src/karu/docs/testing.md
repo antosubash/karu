@@ -72,13 +72,13 @@ async def test_over_tcp() -> None:
 
 ```python
 async with TestClient(app) as client:
-    with client.acting_as(user):  # Authenticatable, a raw user id, or None to clear
+    with client.acting_as(user):  # a user, a raw user id, or None to clear
         (await client.get("/dashboard")).assert_ok()
     with client.without_csrf():  # skip ValidateCSRFToken inside the block only
         (await client.post("/submit", json={})).assert_ok()
 ```
 
-- `acting_as(user)` counts as a login for that class of user only, so a guard for another class refuses it; a raw id counts for every guard. It seeds `session.user_id` for each request in `StartSession`, so your real guard (`Authenticate(guard)`, `SessionGuard.authenticate_request`) resolves the user with no login round trip. It needs `StartSession` in the route's middleware stack, is applied immediately (call `acting_as(None)` to clear) and also works as a context manager that restores the previous identity. The identity is never persisted to the session store, so clearing it logs the client out again. Objects without `auth_id()` raise `TypeError`.
+- `acting_as(user)` counts as a login for that class of user only, so a guard for another class refuses it; a raw id counts for every guard. It seeds `session.user_id` for each request in `StartSession`, so your real guard (`Authenticate(guard)`, `SessionGuard.authenticate_request`) resolves the user with no login round trip. It needs `StartSession` in the route's middleware stack, is applied immediately (call `acting_as(None)` to clear) and also works as a context manager that restores the previous identity. The identity is never persisted to the session store, so clearing it logs the client out again. Objects without an `auth_id()` or an `id` raise `TypeError`.
 - **Token and other `via()` guards:** when no resolver finds a user, `acting_as(user)` logs in with the object you pass, so no real token is needed. A `via()` guard can't tell which type it expects, so pass what your resolver returns; a raw id can't log in to it. A token that a resolver accepts still wins.
 - A request can be chained on either: `await client.without_csrf().post_json("/submit", {})`. For both at once, write `with client.without_csrf(), client.acting_as(user):`. Outside a `with` block, the setting stays on for later requests.
 - `without_csrf()` skips `ValidateCSRFToken` only while active (context manager; applied immediately). CSRF stays enforced by default so security tests remain honest. Both modes travel as ASGI scope flags set only by `TestClient`; a real server never sets them.

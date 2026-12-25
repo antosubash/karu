@@ -6,6 +6,7 @@ sort before text, text sorts case-insensitively, and documents without the field
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -24,6 +25,8 @@ __all__ = [
 
 
 _NOTHING = raw("1 = 0")
+_SIMPLE_JSON_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_INLINE_WORD_LIMIT = 16
 
 
 def _field(param: str) -> str:
@@ -42,6 +45,47 @@ def _sqlite_field(column: str, param: str) -> str:
     )
 
 
+def _coerce_sqlite_int(value: Any) -> tuple[bool, Any]:
+    """Coerce >64-bit ints to float for SQLite JSON; return ``(False, None)`` on overflow."""
+    if isinstance(value, int) and not -(2**63) <= value < 2**63:
+        try:
+            return True, float(value)
+        except OverflowError:
+            return False, None
+    return True, value
+
+
+def _sqlite_simple_filter(name: str, value: Any, position: int) -> RawExpr:
+    """Fast SQLite filter using native C ``json_type``/``json_extract`` for simple key names."""
+    path = f"$.{name}"
+    jtype = f"json_type(payload_json, '{path}')"
+    jval = f"json_extract(payload_json, '{path}')"
+    if value is None:
+        return raw(
+            f"({jtype} IS NULL OR {jtype} = 'null' OR ({jtype} = 'array' AND EXISTS ("  # noqa: S608
+            f"SELECT 1 FROM json_each(payload_json, '{path}') AS item WHERE item.type = 'null')))"
+        )
+    if isinstance(value, bool):
+        btype = "true" if value else "false"
+        return raw(
+            f"({jtype} = '{btype}' OR ({jtype} = 'array' AND EXISTS ("  # noqa: S608
+            f"SELECT 1 FROM json_each(payload_json, '{path}') AS item "
+            f"WHERE item.type = '{btype}')))"
+        )
+    ok, coerced = _coerce_sqlite_int(value)
+    if not ok:
+        return _NOTHING
+    val = f"filter_value_{position}"
+    params: dict[str, Any] = {val: coerced}
+    types = "'text'" if isinstance(value, str) else "'integer', 'real'"
+    return raw(
+        f"(({jtype} IN ({types}) AND {jval} = :{val}) OR ({jtype} = 'array' AND EXISTS ("  # noqa: S608
+        f"SELECT 1 FROM json_each(payload_json, '{path}') AS item "
+        f"WHERE item.type IN ({types}) AND item.value = :{val})))",
+        params,
+    )
+
+
 def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
     """Match documents whose field equals ``value``, or is a list containing it."""
     key, val = f"filter_name_{position}", f"filter_value_{position}"
@@ -54,6 +98,8 @@ def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
         if "\\u0000" in params[val].replace("\\\\", ""):
             return _NOTHING  # jsonb has no NUL character, so no document has one either
         return raw(f"coalesce({_field(key)}, 'null') {operator} CAST(:{val} AS jsonb)", params)
+    if not is_container and _SIMPLE_JSON_KEY.fullmatch(name):
+        return _sqlite_simple_filter(name, value, position)
     kind = _sqlite_field("type", key)
     if is_container:
         params[val] = encode_json_str(value)
@@ -70,13 +116,10 @@ def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
         return raw(f"({kind} IS NULL OR {has_item} ('null')))", params)
     if isinstance(value, bool):
         return raw(f"{has_item} ('{str(value).lower()}'))", params)
-    params[val] = value
-    if isinstance(value, int) and not -(2**63) <= value < 2**63:
-        # SQLite reads integers beyond 64 bits in JSON as floats.
-        try:
-            params[val] = float(value)
-        except OverflowError:
-            return _NOTHING
+    ok, coerced = _coerce_sqlite_int(value)
+    if not ok:
+        return _NOTHING
+    params[val] = coerced
     types = "'text'" if isinstance(value, str) else "'integer', 'real'"
     return raw(
         f"{has_item} ({types}) AND iif(field.type = 'array', item.value, field.value) = :{val})",
@@ -132,10 +175,19 @@ def _words_query(language: str, param: str) -> str:
     return f"plainto_tsquery('{language}', :{param})"
 
 
-def _each_word(query: str) -> tuple[str, dict[str, str]]:
+def _lower_words(query: str) -> list[str]:
+    """Return distinct lowercased words from ``query`` in original order."""
+    return list(dict.fromkeys(word.lower() for word in query.split()))
+
+
+def _each_word(words: list[str]) -> tuple[str, dict[str, str]]:
     """List the words of ``query`` as rows on SQLite, which limits the length of an expression."""
-    words = list(dict.fromkeys(query.split()))
     return "json_each(:search_words) AS word", {"search_words": encode_json_str(words)}
+
+
+def _sqlite_body_expr(query: str) -> str:
+    """Use SQLite's native C ``lower()`` for ASCII queries, and ``karu_lower()`` for Unicode."""
+    return "lower(body_text)" if query.isascii() else "karu_lower(body_text)"
 
 
 def text_match(dialect: str, query: str, language: str) -> RawExpr:
@@ -143,10 +195,16 @@ def text_match(dialect: str, query: str, language: str) -> RawExpr:
     if dialect == "postgresql":
         condition = f"body_words @@ {_words_query(language, 'match_query')}"
         return raw(condition, {"match_query": query})
-    words, params = _each_word(query)
+    words = _lower_words(query)
+    text = _sqlite_body_expr(query)
+    if len(words) <= _INLINE_WORD_LIMIT:
+        params = {f"search_w_{i}": word for i, word in enumerate(words)}
+        clauses = " AND ".join(f"instr({text}, :search_w_{i}) > 0" for i in range(len(words)))
+        return raw(clauses, params)
+    each, params = _each_word(words)
     return raw(
-        f"NOT EXISTS (SELECT 1 FROM {words} "  # noqa: S608
-        "WHERE instr(karu_lower(body_text), karu_lower(word.value)) = 0)",
+        f"NOT EXISTS (SELECT 1 FROM {each} "  # noqa: S608
+        f"WHERE instr({text}, word.value) = 0)",
         params,
     )
 
@@ -156,10 +214,21 @@ def text_score(dialect: str, query: str, language: str) -> RawExpr:
     if dialect == "postgresql":
         score = f"ts_rank(body_words, {_words_query(language, 'score_query')}) AS score"
         return raw(score, {"score_query": query})
-    words, params = _each_word(query)
-    text, word = "karu_lower(body_text)", "karu_lower(word.value)"
-    found = f"length({text}) - length(replace({text}, {word}, ''))"
-    return raw(f"(SELECT sum(({found}) / length({word})) FROM {words}) AS score", params)  # noqa: S608
+    words = _lower_words(query)
+    text = _sqlite_body_expr(query)
+    if len(words) <= _INLINE_WORD_LIMIT:
+        params: dict[str, Any] = {}
+        terms: list[str] = []
+        for i, word in enumerate(words):
+            params[f"score_w_{i}"] = word
+            params[f"score_len_{i}"] = len(word)
+            terms.append(
+                f"((length({text}) - length(replace({text}, :score_w_{i}, ''))) / :score_len_{i})"
+            )
+        return raw(f"({' + '.join(terms)}) AS score", params)
+    each, params = _each_word(words)
+    found = f"length({text}) - length(replace({text}, word.value, ''))"
+    return raw(f"(SELECT sum(({found}) / length(word.value)) FROM {each}) AS score", params)  # noqa: S608
 
 
 def vector_score(vector: Sequence[float], metric: str) -> RawExpr:

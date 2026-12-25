@@ -177,7 +177,7 @@ class SqlSearchEngine:
         ``score`` selects the ``score`` column, and ``rank`` orders the best matches first unless
         the query has its own ``order_by``.
         """
-        from karu.db.types import JSON
+        from karu.db.types import JSON, raw
         from karu.search import _sql
 
         dialect = self._db().dialect.name
@@ -194,7 +194,7 @@ class SqlSearchEngine:
                 if row["value"] is not None
             )
 
-        page = matches.select("doc_id", "payload_json", score)
+        page = matches.select("doc_id", "payload_json", score, raw("count(*) OVER () AS _total"))
         if not query.order_by:
             page = rank(page)
         for position, (name, direction) in enumerate(query.order_by):
@@ -202,8 +202,12 @@ class SqlSearchEngine:
                 page = page.order_by(expression, way)
         offset = (query.page - 1) * query.limit
         rows = await page.order_by("doc_id").limit(query.limit).offset(offset).get()
-        # A page that isn't full is the last one, and shows the total by itself.
-        is_last_page = len(rows) < query.limit and (rows or offset == 0)
+        if rows:
+            total = int(rows[0]["_total"])
+        elif offset == 0:
+            total = 0
+        else:
+            total = await matches.count()
         return SearchResult(
             hits=tuple(
                 SearchHit(
@@ -213,7 +217,7 @@ class SqlSearchEngine:
                 )
                 for row in rows
             ),
-            total=offset + len(rows) if is_last_page else await matches.count(),
+            total=total,
             page=query.page,
             per_page=query.limit,
             facets=facets,

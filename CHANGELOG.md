@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scaffolds:** Jinja2 `partials/field.html` uses `old(name, value)` so edit forms preserve submitted input on validation errors; `layouts/base.html` renders `flash("status")` and a default inline SVG favicon fallback; React `FlashBanner` renders `flash.status`, adds a dismiss button, and sits at `bottom-4` so it never occludes top navigation; `DateTime.tsx` exports both named and default `DateTime`; `--api` `AGENTS.md` omits `web.py`; Jinja2 `--auth` `dashboard.py` docstring matches Jinja2.
 - **Schedule:** `schedule:list` uses a consistent `—` placeholder across all empty columns.
 
+### Changed
+
+- **Search (`DatabaseSearchEngine`):** faster SQLite filtering and full-text search using native `json_type()`/`json_extract()` for simple filter keys and unrolled `lower()`/`instr()` for ASCII queries (keeping `karu_lower()` for Unicode queries and `json_each()` for complex keys or queries with over 16 words), and single-query pagination totals via `count(*) OVER ()` on both SQLite and PostgreSQL.
+- **OpenAPI:** `generate_openapi()` caches parsed handler AST and closure lookups within a single generation pass instead of re-parsing shared helpers for every route.
+
 ## [0.0.5] - 2026-12-25
 
 ### Upgrading from 0.0.4

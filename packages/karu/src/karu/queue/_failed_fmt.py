@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from itertools import takewhile
 from typing import Any
 
 from karu.queue.contracts import JobEnvelope
@@ -17,6 +19,13 @@ __all__ = [
     "format_failed_table_rows",
     "printable",
 ]
+
+
+_HEADER = re.compile(r"(?: *\+ Exception Group )?Traceback \(most recent call last\):$")
+_CHAINED = (
+    "The above exception was the direct cause of the following exception:",
+    "During handling of the above exception, another exception occurred:",
+)
 
 
 def extract_job_name(payload: Any) -> str:
@@ -36,9 +45,17 @@ def printable(text: str) -> str:
 def error_message(raw: Any) -> str:
     """The error of a stored exception: what follows the frames of its last traceback."""
     lines = [line.rstrip() for line in printable(str(raw or "")).strip().splitlines()]
-    starts = [i for i, line in enumerate(lines) if line.startswith("Traceback (")]
+    # Any other line like this belongs to a message that quotes a traceback.
+    starts = [
+        i
+        for i, line in enumerate(lines)
+        if _HEADER.match(line) and (i == 0 or (i > 1 and lines[i - 2] in _CHAINED))
+    ]
     if starts:
         after = lines[starts[-1] + 1 :]
+        if lines[starts[-1]].lstrip().startswith("+"):  # a group, whose lines are in a frame
+            own = takewhile(lambda line: line.startswith(("  | ", "  |")), after)
+            after = [line[4:] for line in own]
         first = next((i for i, line in enumerate(after) if line[:1].strip()), None)
         lines = after[first:] if first is not None else lines[-1:]
     return "\n".join(lines).strip() or "-"

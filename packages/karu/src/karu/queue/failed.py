@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,15 +27,19 @@ class FailedJob:
     """The whole traceback."""
 
     failed_at: datetime | None
-    envelope: JobEnvelope | None
-    """The job with its arguments, or None if the stored one can't be read."""
+    job_name: str = ""
+    """The name of the job, or an empty text if the stored one can't be read."""
+
+    arguments: Mapping[str, Any] = field(default_factory=dict[str, Any])
 
     @classmethod
     def from_record(cls, record: Mapping[str, Any]) -> FailedJob:
         """Read what a driver stored."""
-        envelope = failed_at = None
+        name, arguments, failed_at = "", dict[str, Any](), None
         with suppress(ValueError, TypeError, KeyError, AttributeError):
+            # The rest stays out: it has log attributes that are hidden for a reason.
             envelope = JobEnvelope.from_json(str(record["payload"]))
+            name, arguments = envelope.job_name, envelope.payload
         with suppress(ValueError, TypeError, KeyError, OverflowError, OSError):
             failed_at = datetime.fromtimestamp(float(record["failed_at"]), tz=UTC)
         return cls(
@@ -44,13 +48,9 @@ class FailedJob:
             queue=str(record.get("queue", "")),
             exception=str(record.get("exception", "")),
             failed_at=failed_at,
-            envelope=envelope,
+            job_name=name,
+            arguments=arguments,
         )
-
-    @property
-    def job_name(self) -> str:
-        """The name of the job, or an empty text if the stored one can't be read."""
-        return self.envelope.job_name if self.envelope else ""
 
     @property
     def error(self) -> str:

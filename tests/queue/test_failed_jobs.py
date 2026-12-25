@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -23,6 +23,7 @@ from karu.queue import (
     RedisDriver,
     create_queue_tables,
 )
+from karu.queue.contracts import format_job_exception
 from karu.redis import Connections
 from karu.schema import Schema
 from karu.testing import record_queries
@@ -67,8 +68,7 @@ async def test_failed_jobs_are_read_newest_first(kind: str) -> None:
         assert [job.job_name for job in await queue.failed_jobs()] == ["job-2", "job-1", "job-0"]
 
         newest = failed[0]
-        assert newest.envelope is not None
-        assert newest.envelope.payload == {"n": 2}
+        assert newest.arguments == {"n": 2}
         assert (newest.connection, newest.queue) == ("main", "default")
         assert newest.error == "ValueError: no 2"
         assert newest.failed_at == datetime(2026, 1, 2, 0, 2, tzinfo=UTC)
@@ -95,4 +95,37 @@ async def test_a_connection_that_stores_no_failed_jobs() -> None:
 
 def test_a_record_that_cannot_be_read() -> None:
     job = FailedJob.from_record({"uuid": "x", "payload": "{", "failed_at": "soon"})
-    assert (job.job_name, job.envelope, job.failed_at, job.error) == ("", None, None, "-")
+    assert (job.job_name, job.arguments, job.failed_at, job.error) == ("", {}, None, "-")
+
+
+def test_what_the_log_hides_stays_out() -> None:
+    envelope = JobEnvelope(id="1", job_name="x", payload={}, hidden_log_attrs=(("note", "SECRET"),))
+    assert "SECRET" not in repr(FailedJob.from_record({"payload": envelope.to_json()}))
+
+
+def _raise_group() -> None:
+    try:
+        raise KeyError("first")
+    except KeyError as exc:
+        raise ExceptionGroup("two\nthings", [ValueError("a"), TypeError("b")]) from exc
+
+
+def _raise_quoting() -> None:
+    raise ValueError("remote:\nTraceback (most recent call last):\n  File x\nFoo: y")
+
+
+@pytest.mark.parametrize(
+    ("fail", "error"),
+    [
+        (_raise_group, "ExceptionGroup: two\nthings (2 sub-exceptions)"),
+        (
+            _raise_quoting,
+            "ValueError: remote:\nTraceback (most recent call last):\n  File x\nFoo: y",
+        ),
+    ],
+)
+def test_the_error_is_the_one_that_was_raised(fail: Callable[[], None], error: str) -> None:
+    with pytest.raises((ExceptionGroup, ValueError)) as caught:
+        fail()
+    job = FailedJob.from_record({"exception": format_job_exception(caught.value)})
+    assert job.error == error

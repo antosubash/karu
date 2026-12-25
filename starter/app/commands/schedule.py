@@ -10,4 +10,5 @@ def register(schedule: Schedule) -> None:
 
     Example: ``schedule.command("inspire").hourly()``
     """
-    del schedule
+    # The admin panel's history of changes grows until something deletes its old entries.
+    schedule.command("admin:prune-history", "--days=365").daily()

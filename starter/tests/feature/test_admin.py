@@ -76,3 +76,4 @@ async def test_shows_failed_jobs_to_admins_only(client: TestClient) -> None:
         (await client.get("/admin/jobs")).assert_forbidden()
         client.acting_as(member)
         (await client.get("/admin/jobs")).assert_ok()
+        (await client.get("/admin/schedule")).assert_ok().assert_see("admin:prune-history")

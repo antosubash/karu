@@ -11,6 +11,7 @@ import pytest
 
 import karu
 from karu import App, Registrar
+from karu.rate import Limit, Throttle
 
 pytestmark = pytest.mark.docs
 
@@ -92,3 +93,11 @@ def test_reason_codes_documented() -> None:
     assert "X-Karu-Reason" in text
     for code in REASON_CODES:
         assert f"`{code}`" in text, code
+
+
+@pytest.mark.parametrize("path", DOCS + SKILLS, ids=lambda p: p.name)
+def test_rate_limit_members_exist(path: Path) -> None:
+    owners = {"Limit": Limit, "Throttle": Throttle}
+    used = re.findall(r"\b(Limit|Throttle)\.([a-z_]\w*)\b(?!\*)", path.read_text(encoding="utf-8"))
+    missing = {f"{owner}.{name}" for owner, name in used if not hasattr(owners[owner], name)}
+    assert not missing, f"{path.name}: unknown members {sorted(missing)}"

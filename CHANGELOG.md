@@ -9,24 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Search relations:** a model's `__search_relations__` names the relations that its search document reads. A change to a related record indexes the model again, and syncs and `search:import` load these relations.
-- **Filter-only search fields:** fields in `__search_filter_only__` can be filtered, sorted and faceted, but search text doesn't match them. Run `search:import` after adding it, for documents that are already stored.
-- **`karu.storage.store_upload()`:** stores an upload under a new random name, with an extension that follows its content.
-- **Public disk in a bucket:** `STORAGE_PUBLIC_DRIVER=s3` moves the `public` disk to `S3_BUCKET` under `S3_PUBLIC_PREFIX`, with `STORAGE_PUBLIC_URL` as the CDN address.
+- The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
+- Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
+- **`make:event`** writes an event dataclass.
+- **Stricter lint rules in new apps:** ruff checks type annotations (`ANN`), names (`N`) and blocking calls (`ASYNC`), and refuses calls that go around Karu, such as `datetime.now()` and `os.environ`.
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
+- **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
 
 ### Changed
 
-- **Breaking:** the app doesn't start when a private disk is mounted at another path than its URL setting (its signed links could never work), or when a disk without signed routes is mounted as private.
-- **Breaking:** an `http://` S3 endpoint without `S3_ALLOW_HTTP=true` stops startup.
-- Public files are sent with `Cache-Control: public, max-age=3600`. Set `STORAGE_PUBLIC_CACHE_CONTROL` to change it.
+- **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
+- **Generators write code that is wired and typed:** `make:model` exports the model from `app/models/__init__.py`, `make:listener` adds the listener to `LISTENERS`, creates its event if it is missing and types it, `make:workflow` keeps a `WORKFLOWS` tuple, and `make:handler` writes a page in apps that have pages.
+- **Breaking:** `make:policy Post` writes `PostPolicy` to `app/models/post_policy.py`, next to its model, instead of a class named `Post` in `app/policies/`. Its abilities allow nobody until you write them. `make:mail` writes to `app/mails/`, and `make:listener` needs `--event`. Files that you already have stay as they are.
+- New apps have one handler module for each resource: `welcome.ping` and `welcome.not_found` are now `ping.show` and `not_found.show`.
+- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
 
 ### Fixed
 
-- A signed storage link works when the disk is mounted inside a route group with a prefix.
-- A missing S3 bucket raises `StorageError` naming the cause, instead of `FileNotFoundError` or a generic error.
+- **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
+- `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
+
+### Changed
+
+- **Breaking:** OpenAPI `operationId`s are the route names (`api_v1_entries_store`, not `post_api_v1_entries_store`). Regenerate your clients. Routes with several methods keep the method in the id.
+- OpenAPI operations get a default tag from the route name or path; `.openapi(tags=[])` leaves it out.
+
+### Fixed
+
 - **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
+- A client generated from the OpenAPI document works against the API: `created()` is documented as `201` and `no_content()` as `204`, and errors (`400`, `403`, `404`, `422` and others) are listed with their JSON.
+- OpenAPI finds the models that helper functions validate, and `validate()` models on `GET` routes. It warns when it can't tell which model a route validates.
+- OpenAPI describes `Paginator`, `SimplePaginator` and `CursorPaginator` responses as the JSON they write.
+- `.openapi()` refuses a `response` for a status that has no body, such as `204`.
 
 ## [0.2.1] - 2026-12-24
 

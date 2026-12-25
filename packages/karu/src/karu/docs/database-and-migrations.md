@@ -140,7 +140,7 @@ async def up(s: Schema) -> None:
     await s.create("posts", define)
 ```
 
-`Blueprint.primary`, `unique` and `index` all accept either one column, several varargs (`t.primary("club_id", "user_id")`) or a list (`t.primary(["club_id", "user_id"])`).
+`Blueprint.primary`, `unique` and `index` all accept either one column, several varargs (`t.unique("club_id", "user_id")`) or a list (`t.unique(["club_id", "user_id"])`). Several columns make one rule over all of them. To name the rule, pass `name=`.
 
 `Blueprint` column and constraint helpers:
 
@@ -148,7 +148,9 @@ async def up(s: Schema) -> None:
 - Text & numbers: `string(name, length=255)`, `text`, `boolean`, `float_`, `decimal(name, precision=10, scale=2)`.
 - Dates: `date`, `time` (time of day; reads back as `datetime.time`), `datetime`, `timestamp`, `timestamp_tz`, `timestamps`, `timestamps_tz`, `soft_deletes`, `soft_deletes_tz`.
 - Structured & binary: `json`, `jsonb`, `binary`, `vector(name, dimensions)`.
-- Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_foreign`.
+- Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_unique`, `drop_foreign`.
+
+A rule without a name is called `uq_<table>_<columns>`, `idx_<table>_<columns>` or `fk_<table>_<columns>`. `drop_unique()`, `drop_index()` and `drop_foreign()` take that name. `Schema.unique_constraints(table)`, `indexes(table)` and `foreign_keys(table)` list what a table has.
 
 On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other changes, such as dropping a column or adding a constraint, rebuild the table with Alembic's `batch_alter_table` and keep its indexes, triggers, checks and generated columns. A migration on SQLite runs with foreign keys off and checks them before it commits, so a rebuild can't delete rows that reference the table. If the database already had rows with a missing parent, the migration fails only when it ends with more of them. For the same reason `ON DELETE CASCADE` doesn't run inside a migration: delete the child rows yourself, or the migration fails and is undone. Outside migrations, use `async with schema.transaction():` for the same behaviour; inside a plain `db.transaction()`, rebuilding a table that others reference is refused. Dropping a column also drops the indexes and checks that use it, on both databases. A table with a `COLLATE` clause can't be rebuilt, because the clause would be lost. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
 
@@ -174,12 +176,38 @@ async def up(s: Schema) -> None:
 migration = Migration(name="m20260101_create_posts", up=up)
 ```
 
+To undo a migration that already ran, write a new one that reverses it. While you develop, change the migration and run `migrate:fresh`, which deletes all data.
+
+### Repairing rules that 0.2.1 made on one column
+
+Karu 0.2.1 read `t.unique("article_id", "locale")` as a rule on `article_id` alone with the name `locale`, and `t.index("a", "b")` in the same way. A list (`t.unique(["a", "b"])`) was read correctly. New databases get the right rule from the same migration, but a database that already ran it keeps the wrong one. `migrate` warns about such rules, and `migrate:check` lists them. Repair them in a new migration that leaves correct databases alone:
+
+```python
+from karu.schema import Schema
+
+
+async def up(s: Schema) -> None:
+    rules = await s.unique_constraints("translations") + await s.indexes("translations")
+    if any(rule["name"] == "locale" for rule in rules):
+        await s.alter(
+            "translations",
+            lambda t: (t.drop_unique("locale"), t.unique("article_id", "locale")),
+        )
+```
+
+For `index`, use `drop_index("b")` and `index("a", "b")`.
+
+- PostgreSQL merges the unique rules that a new table has on the same column. So after `t.string("tenant").unique()`, `t.unique("tenant", "email")` and `t.unique("tenant", "slug")` in 0.2.1, only one rule on `tenant` exists. When you drop it, add all the rules that you meant.
+- Look at every `unique()` and `index()` with several names in your migrations, too: the check goes by the name of a column, so it misses a rule if that column was renamed or dropped later.
+- If the app has a schema dump, run `schema:dump` again after the repair. A dump made with 0.2.1 contains the wrong rule, and `migrate:fresh` loads it.
+
 Console commands (registered by `default_commands()` when `sqlalchemy` is installed):
 
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
 | `migrate` | — | Run pending database migrations |
 | `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
+| `migrate:check` | — | Find tables that an earlier version of Karu made wrongly; exits with 1 if there are any |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run all migrations (in `production` it asks first; without a TTY it refuses unless `--force`) |
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or a file (default `app/database/schema/schema.sql`, or `database/schema.sql` when the app has no `app/database/`) |

@@ -107,7 +107,7 @@ def retry(
     *,
     backoff: float = 0.05,
     retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES,
-    allow_non_idempotent: bool = False,
+    allow_non_idempotent: bool | None = None,
 ) -> Client:
     return Client().retry(
         times,

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from karu import Registrar, services_of
+from karu import Registrar, require_app, services_of
 from karu.schedule import Schedule
 from karu.session import StartSession
 
@@ -41,9 +42,10 @@ _HERE = Path(__file__).parent
 class PagesPackage:
     """Add with ``Options(packages=(PagesPackage(can_edit=...),))``.
 
-    Other packages and the app's ``register(r)`` hook can contribute components, stylesheets,
-    palette icons, and starter presets via ``karu_pages.extend(r)`` (or
-    ``karu.builder(r, PageBuilder)``) regardless of package registration order.
+    The app needs ``Options(users=ModelUsers(User))``. Other packages and the app's
+    ``register(r)`` hook can contribute components, stylesheets, palette icons, and starter
+    presets via ``karu_pages.extend(r)`` (or ``karu.builder(r, PageBuilder)``) regardless of
+    package registration order.
     """
 
     can_edit: Rule = no_one
@@ -189,11 +191,22 @@ class PagesPackage:
                 allowed_embed_hosts=embed_hosts,
             )
         )
+        r.on_startup(_check_users)
         r.on_startup(_finalize_page_builder)
 
 
+def _check_users() -> None:
+    """Fail fast at startup when the host app did not configure ``Options(users=...)``."""
+    if require_app("karu_pages").users is None:
+        raise ValueError(
+            "PagesPackage needs to know the app's users: set Options(users=ModelUsers(User))."
+        )
+
+
 def _register_schedule(schedule: Schedule) -> None:
-    """Publish and unpublish scheduled pages automatically every minute."""
+    """Schedule publication checks every minute when ``croniter`` is installed."""
+    if importlib.util.find_spec("croniter") is None:
+        return
     schedule.call(run_scheduled_publications).every_minute().name("pages:scheduled-publications")
 
 

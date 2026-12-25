@@ -27,7 +27,7 @@ python main.py migrate
 
 Open `/builder` to sign in and build pages. Published pages are served at `/pages/{slug}` by default; static pages ship zero client-side JavaScript, while pages containing interactive blocks (such as the built-in `map`) load their client runtime on demand.
 
-> **Secure by default:** `can_edit` defaults to `no_one`, so nobody can open the builder until you pass a rule (for example `anyone`, a function `lambda user: user.is_admin`, or a Karu `Ability`).
+> **Secure by default:** `can_edit` defaults to `no_one`, so nobody can open the builder until you pass a rule (for example `anyone`, a function `lambda user: user.is_admin`, or a Karu `Ability`). The app must configure `Options(users=ModelUsers(User))`. Install `karu[schedule]` if you want scheduled publish/unpublish timestamps processed automatically by `schedule:work` (otherwise run `pages:schedule-run` on your own cadence).
 
 ## Features
 

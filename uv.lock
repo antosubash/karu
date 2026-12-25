@@ -1093,7 +1093,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "karu", extra = ["sqlite", "testing"] },
+    { name = "karu", extra = ["schedule", "sqlite", "testing"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -1105,7 +1105,7 @@ requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "karu", extras = ["sqlite", "testing"], editable = "packages/karu" },
+    { name = "karu", extras = ["schedule", "sqlite", "testing"], editable = "packages/karu" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.8" },

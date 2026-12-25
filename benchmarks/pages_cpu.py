@@ -21,7 +21,10 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from pathlib import Path
 from typing import Any
 
-from karu import App, Options, db, services_of
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from karu import App, Options, db, orm, services_of
+from karu.auth import ModelUsers
 from karu.config import read_testing_env
 from karu.migrate import Migrator
 from karu.testing import call_asgi
@@ -39,6 +42,19 @@ from karu_pages import (
 from karu_pages.migrations import MIGRATIONS
 from karu_pages.presets import builtin_presets
 from karu_pages.settings import Settings
+
+
+class _BenchBase(orm.Model, DeclarativeBase):
+    pass
+
+
+class _BenchUser(_BenchBase):
+    __tablename__ = "bench_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(default="")
+
 
 ROUNDS = 8
 ROUND_SECONDS = 0.2
@@ -209,7 +225,13 @@ async def measure(
         }
     )
     with Path(os.devnull).open("w") as nowhere, contextlib.redirect_stderr(nowhere):
-        app = App(Options(env=env, packages=(PagesPackage(can_edit=anyone),)))
+        app = App(
+            Options(
+                env=env,
+                packages=(PagesPackage(can_edit=anyone),),
+                users=ModelUsers(_BenchUser),
+            )
+        )
         async with app:
             async with app.scope():
                 await Migrator(app.db, MIGRATIONS).run()

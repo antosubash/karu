@@ -35,7 +35,7 @@ __all__ = [
 ]
 
 
-# Seconds for all counts of one collector. Prometheus gives a whole scrape 10 by default.
+# Seconds for all counts from one store. Prometheus gives a whole scrape 10 by default.
 _STORE_TIMEOUT = 2.0
 _STANDARD_HTTP_METHODS = frozenset(
     {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"}
@@ -151,13 +151,18 @@ async def _collect_failed_jobs(app: Any, builtin: BuiltinMetrics) -> None:
 
     manager = app.queue
     deadline = asyncio.get_running_loop().time() + _STORE_TIMEOUT
+    counts = []
     for name in manager.driver_names():
         driver = manager.use(name)
         if name != manager.default_connection and not is_shared_driver(driver):
             continue
         # Without ``failed_count()``, every scrape would read all the failed jobs.
         if callable(count := getattr(driver, "failed_count", None)):
-            await _report_count(builtin.queue_failed_jobs, count(), deadline, connection=name)
+            counts.append(
+                _report_count(builtin.queue_failed_jobs, count(), deadline, connection=name)
+            )
+    # Together, because each is another store: one that hangs must not use up the others' time.
+    await asyncio.gather(*counts)
 
 
 def setup_app_metrics(app: Any, config: MetricsConfig) -> tuple[MetricsRegistry, BuiltinMetrics]:

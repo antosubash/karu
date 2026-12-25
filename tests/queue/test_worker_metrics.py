@@ -207,6 +207,36 @@ async def test_a_hanging_store_holds_a_scrape_up_only_once(
             assert "karu_queue_depth{" not in await app.metrics.render_async()
 
 
+async def test_a_hanging_store_does_not_hide_the_failed_jobs_of_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Shared:
+        is_shared = True
+
+        def __init__(self, seconds: float) -> None:
+            self.seconds = seconds
+
+        async def push(self, envelope: Any) -> None: ...
+
+        async def failed_count(self) -> int:
+            await asyncio.sleep(self.seconds)
+            return 3
+
+    monkeypatch.setattr("karu.metrics.collectors._STORE_TIMEOUT", 0.2)
+    app = App(
+        Options(
+            env=read_testing_env({"QUEUE_DRIVER": "sync"}),
+            metrics=MetricsConfig(),
+            queue_connections={"a_down": _Shared(60), "b_up": _Shared(0.01), "c_down": _Shared(60)},
+        )
+    )
+    async with app:
+        assert app.metrics is not None
+        body = await app.metrics.render_async()
+    assert 'karu_queue_failed_jobs{connection="b_up"} 3' in body
+    assert "_down" not in body
+
+
 async def test_a_server_that_does_not_start_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
     def times_out(*_args: object, **_kwargs: object) -> None:
         raise TimeoutError

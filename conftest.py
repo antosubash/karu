@@ -32,7 +32,8 @@ def pytest_configure(config: pytest.Config) -> None:
     server_url = parts._replace(scheme=parts.scheme.partition("+")[0]).geturl()
     # The run's id keeps two runs on one server away from each other's databases.
     run = os.environ["PYTEST_XDIST_TESTRUNUID"][:8]
-    name = f"{parts.path.lstrip('/')}_{run}_{worker}"
+    # PostgreSQL cuts a name after 63 characters, which must not cut off the worker's number.
+    name = f"{parts.path.lstrip('/')[:40]}_{run}_{worker}"
     try:
         _admin(server_url, "CREATE DATABASE {}", name)
     except psycopg.errors.InsufficientPrivilege as error:

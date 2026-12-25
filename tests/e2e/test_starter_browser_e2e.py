@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import importlib
-import os
 import shutil
 import signal
 import subprocess
@@ -15,6 +13,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from browser_helpers import is_ci, launch_chromium
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import FunctionModel
 
@@ -36,49 +35,13 @@ from karu.web import Request, Response, redirect
 from karu.web.websocket import WebSocket
 
 
-def _is_ci() -> bool:
-    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
-
-
 def _require_starter_build(root: Path = STARTER_ROOT) -> None:
     manifest = root / "public" / "build" / "manifest.json"
     if not manifest.is_file():
         msg = f"Starter frontend build missing ({manifest}); run `pnpm --dir starter run build`."
-        if _is_ci():
+        if is_ci():
             pytest.fail(msg)
         pytest.skip(msg)
-
-
-def _is_missing_browser_error(exc: Exception) -> bool:
-    lowered = str(exc).lower()
-    return (
-        "executable doesn't exist" in lowered
-        or "please run the following command" in lowered
-        or "cannot find" in lowered
-    )
-
-
-async def _launch_chromium(pw: Any) -> Any:
-    """Launch headless Chromium, falling back to system Chrome or skipping locally if absent."""
-    try:
-        return await pw.chromium.launch(headless=True)
-    except Exception as bundled_err:
-        try:
-            return await pw.chromium.launch(headless=True, channel="chrome")
-        except Exception:
-            if _is_ci() or not _is_missing_browser_error(bundled_err):
-                raise bundled_err from None
-            first_line = str(bundled_err).splitlines()[0] if str(bundled_err) else str(bundled_err)
-            pytest.skip(f"Playwright Chromium executable not installed: {first_line}")
-
-
-def _import_playwright_async() -> Any:
-    try:
-        return importlib.import_module("playwright.async_api")
-    except ImportError as exc:
-        if _is_ci():
-            pytest.fail(f"playwright.async_api is required in CI: {exc}")
-        pytest.skip(f"playwright not installed: {exc}")
 
 
 async def _add_note(title: str) -> None:
@@ -163,28 +126,6 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
         yield server.url, server.app
 
 
-@pytest.fixture
-async def browser_page() -> AsyncGenerator[tuple[Any, list[str], list[str]]]:
-    """Yield a real headless Chromium page along with collected console/page errors."""
-    playwright_async = _import_playwright_async()
-    async with playwright_async.async_playwright() as pw:
-        browser = await _launch_chromium(pw)
-        context = await browser.new_context()
-        page = await context.new_page()
-        console_errors: list[str] = []
-        page_errors: list[str] = []
-        page.on(
-            "console",
-            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-        )
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
-        try:
-            yield page, console_errors, page_errors
-        finally:
-            await context.close()
-            await browser.close()
-
-
 @pytest.mark.e2e
 async def test_starter_inertia_render_and_spa_navigation(
     starter_server: tuple[str, App],
@@ -218,7 +159,7 @@ def _build_ssr_renderer() -> Path:
     """Build the starter's server-side renderer, which the plain `build` script leaves out."""
     pnpm, node = shutil.which("pnpm"), shutil.which("node")
     if pnpm is None or node is None:
-        if _is_ci():
+        if is_ci():
             pytest.fail("pnpm and node are required in CI")
         pytest.skip("pnpm or node not installed")
     subprocess.run(  # noqa: S603
@@ -518,15 +459,15 @@ async def test_e2e_guards_fail_in_ci_and_preserve_unexpected_errors(
     with pytest.raises(pytest.fail.Exception, match="Starter frontend build missing"):
         _require_starter_build(tmp_path)
     with pytest.raises(RuntimeError, match="Executable doesn't exist"):
-        await _launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
+        await launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
 
     # Outside CI, missing executable skips cleanly, while unexpected crashes still raise.
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     with pytest.raises(pytest.skip.Exception, match="Playwright Chromium executable not installed"):
-        await _launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
+        await launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
     with pytest.raises(RuntimeError, match="sandbox crashed"):
-        await _launch_chromium(_FakePW(RuntimeError("sandbox crashed")))
+        await launch_chromium(_FakePW(RuntimeError("sandbox crashed")))
 
 
 @pytest.mark.e2e

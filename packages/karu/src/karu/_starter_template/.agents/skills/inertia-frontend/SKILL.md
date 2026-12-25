@@ -3,7 +3,7 @@ name: inertia-frontend
 description: Build Karu frontends with sync Jinja2 views, Vite + karuHotFilePlugin, karu.head/JSON-LD, and Inertia v3 middleware, props, flash, and SSR.
 ---
 
-# Inertia Frontend (`v0.2.1`)
+# Inertia Frontend
 
 Locate the bundled guide for full reference:
 

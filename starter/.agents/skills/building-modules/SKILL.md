@@ -59,6 +59,7 @@ There is no `utils`, `helpers`, `common` or `policies` folder. Shared clients an
 - Four steps, in this order: load, authorize, validate, act. Then respond.
 - Show a visitor only what they may read: start a public list or page from a query such as `Post.published()`, and answer 404 for the rest.
 - Change data only for a user a policy allows, with `await auth.authorize(PostPolicy.update, post)`. `auth.require_user(User)` returns the signed-in user, or answers 401.
+- When two requests may change one row (stock, a balance, a seat), put the condition into the write or lock the row, as the database guide shows.
 - Give a page or an API a response model such as `PostItem`, not the database model, which sends every column that is not hidden.
 - Redirect with status 303 after a form, and answer an API with `created(...)` or `no_content()`.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from typing import Any
 
 import click
@@ -17,6 +18,9 @@ from karu_admin.access import add_member, is_member, members, remove_member
 from karu_admin.models import AdminMember
 from karu_admin.settings import Settings
 
+# What browsers accept in the email field of the sign-in page, as the HTML standard defines it.
+_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+_EMAIL = re.compile(rf"[a-zA-Z0-9.!#$%&'*+/=?^_`{{|}}~-]+@{_LABEL}(?:\.{_LABEL})*")
 _PASSWORD_RULE = PasswordRule().min(8).max(255)
 
 
@@ -96,6 +100,8 @@ async def _can_enter(user: Authenticatable) -> bool:
 async def _create_user(c: ConsoleContext, users: Users[Any], email: str) -> Authenticatable:
     if not isinstance(users, ModelUsers):
         raise click.ClickException(f"No user has the address {email}. Create the account first.")
+    if not _EMAIL.fullmatch(email):
+        raise click.ClickException(f"{email!r} is not an email address.")
     asked = _fields_to_ask(users)
     if not c.confirm(f"No user has the address {email}. Create the account?", default=True):
         raise click.ClickException("Nobody was let in.")

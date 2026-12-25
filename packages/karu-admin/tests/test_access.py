@@ -247,6 +247,15 @@ async def test_grant_creates_a_missing_account(client: Browser) -> None:
     (await client.get("/admin")).assert_ok()
 
 
+@pytest.mark.parametrize("email", ["", "ada.example.com", "ada@", "Ada <new@example.com>", "ä@b.c"])
+async def test_grant_creates_no_account_without_an_address(client: Browser, email: str) -> None:
+    done = await client.command().run("admin:grant", email)
+    assert done.exit_code == 1
+    assert "is not an email address" in done.output
+    async with db.session() as session:
+        assert (await session.scalars(select(User))).all() == []
+
+
 async def test_the_address_is_kept_as_the_account_has_it(client: Browser) -> None:
     ada = await _user(client)
     (await client.command().run("admin:grant", "ADA@example.com")).assert_success()

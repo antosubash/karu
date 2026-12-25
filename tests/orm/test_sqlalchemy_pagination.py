@@ -14,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import (
     DeclarativeBase,
+    InstrumentedAttribute,
     Mapped,
     aliased,
     joinedload,
@@ -63,6 +64,48 @@ class Text(orm.Uuid7Key, orm.SoftDeletes, Base):
     writer: Mapped[Writer | None] = relationship(init=False, back_populates="texts")
 
 
+class Level(Enum):
+    LOWEST = -1
+    LOW = 1
+
+
+class Mark(Enum):
+    GOOD = "good"
+
+    @classmethod
+    def _missing_(cls, value: object) -> Mark | None:
+        if value == "number":
+            raise TypeError("Only numbers.")
+        return cls.GOOD if value == "GOOD" else None
+
+
+class Letters(sa.TypeDecorator[str]):
+    impl = sa.String
+    cache_ok = True
+
+    def process_bind_param(self, value: str | None, dialect: sa.Dialect) -> str | None:
+        del dialect
+        if value and not value.isalpha():
+            raise TypeError("Only letters.")
+        return value
+
+
+class Moment(Base):
+    """Has keys that a visitor can write in a form that the column refuses."""
+
+    __tablename__ = "page_moments"
+
+    at: Mapped[datetime] = mapped_column(primary_key=True)
+    level: Mapped[Level]
+    named: Mapped[Level] = mapped_column(sa.Enum(Level, native_enum=False))
+    word: Mapped[str] = mapped_column(sa.Enum("a", "b", native_enum=False, validate_strings=True))
+    price: Mapped[Decimal] = mapped_column(sa.Numeric(6, 2))
+    small: Mapped[int] = mapped_column(sa.SmallInteger)
+    note: Mapped[str]
+    mark: Mapped[Mark] = mapped_column(default=Mark.GOOD)
+    letters: Mapped[str] = mapped_column(Letters, default="abc")
+
+
 class Seat(Base):
     __tablename__ = "page_seats"
 
@@ -88,6 +131,30 @@ def _texts(t: Blueprint) -> None:
     t.soft_deletes_tz()
 
 
+def _moment() -> Moment:
+    return Moment(
+        at=datetime(2026, 1, 1, tzinfo=UTC),
+        level=Level.LOWEST,
+        named=Level.LOWEST,
+        word="a",
+        price=Decimal("1.50"),
+        small=1,
+        note="",
+    )
+
+
+def _moments(t: Blueprint) -> None:
+    t.timestamp_tz("at").primary()
+    t.integer("level")
+    t.string("named")
+    t.string("word")
+    t.decimal("price", 6, 2)
+    t.small_integer("small")
+    t.string("note")
+    t.string("mark")
+    t.string("letters")
+
+
 def _seats(t: Blueprint) -> None:
     t.integer("row")
     t.integer("place")
@@ -101,6 +168,7 @@ async def handle(db_url: str) -> AsyncIterator[DB]:
         await Schema(db).create("page_writers", _writers)
         await Schema(db).create("page_texts", _texts)
         await Schema(db).create("page_seats", _seats)
+        await Schema(db).create("page_moments", _moments)
         async with db.session() as s:
             s.add_all([Writer(id=1, name="Ann"), Writer(id=2, name="Bo")])
             await s.flush()
@@ -270,6 +338,8 @@ async def test_models_from_routes(handle: DB) -> None:
         assert len((await orm.from_route(s, query, request(name="Ann"), "name")).texts) == 6
         query = sa.select(Writer).options(joinedload(Writer.texts))
         assert (await orm.from_route(s, query, request(name="Bo"), "name")).name == "Bo"
+        bo = await orm.from_key(s, Writer, "2", by=Writer.id)
+        assert bo.name == "Bo"
         for wrong in ("nonsense", str(uuid4()), ""):
             with pytest.raises(NotFoundError, match="Text not found"):
                 await orm.from_route(s, Text, request(text=wrong))
@@ -282,3 +352,94 @@ async def test_models_from_routes(handle: DB) -> None:
         await s.flush()
         with pytest.raises(NotFoundError):
             await orm.from_route(s, Text, request(text=str(text.id)))
+
+
+async def test_keys_are_read_as_the_column_stores_them(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add(moment := _moment())
+        await s.flush()
+        for column, key in (
+            (Moment.at, "2026-01-01T00:00:00Z"),
+            (Moment.level, "-1"),
+            (Moment.named, "-1"),
+            (Moment.word, "a"),
+            (Moment.price, "1.50"),
+            (Moment.mark, "good"),
+            (Moment.mark, "GOOD"),
+        ):
+            assert await orm.from_key(s, Moment, key, by=column) is moment
+
+
+@pytest.mark.parametrize(
+    ("column", "key"),
+    [
+        (Moment.at, "2026-01-01"),
+        (Moment.level, "2"),
+        (Moment.level, "9" * 5000),
+        (Moment.named, "LOWEST"),
+        (Moment.word, "c"),
+        (Moment.price, "9" * 30),
+        (Moment.price, "1e999999"),
+        (Moment.price, "NaN"),
+        (Moment.small, str(2**15)),
+        (Moment.small, str(2**63)),
+        (Moment.note, "a\0b"),
+        (Moment.note, "\udcff"),
+        (Moment.mark, "bad"),
+        (Moment.mark, "number"),
+        (Moment.letters, "1"),
+    ],
+)
+async def test_a_key_that_the_column_cannot_have_is_not_found(
+    handle: DB, column: InstrumentedAttribute[Any], key: str
+) -> None:
+    async with handle.session() as s:
+        s.add(_moment())
+        await s.flush()
+        with pytest.raises(NotFoundError):
+            await orm.from_key(s, Moment, key, by=column)
+        assert await s.scalar(sa.select(sa.func.count()).select_from(Moment)) == 1  # still usable
+
+
+async def test_cursors_with_values_that_the_column_cannot_have(handle: DB) -> None:
+    if handle.dialect.name == "sqlite":
+        pytest.skip("It compares anything.")
+    for column, value in ((Moment.note, "a\0b"), (Moment.word, "zz")):
+        cursor = Cursor(values=(value, datetime(2026, 1, 1, tzinfo=UTC))).encode()
+        async with handle.session(read_only=True) as s:
+            with pytest.raises(InvalidCursorError):
+                await orm.cursor_paginate(s, sa.select(Moment), order_by=column, cursor=cursor)
+
+
+async def test_a_mistake_in_the_query_is_not_a_missing_record(handle: DB) -> None:
+    async with handle.session() as s:
+        query = sa.select(Moment).where(Moment.at < datetime(2026, 1, 1))
+        with pytest.raises(Exception, match="time zone"):
+            await orm.from_key(s, query, "-1", by=Moment.level)
+        with pytest.raises(ValueError, match="several columns"):
+            await orm.from_key(s, Seat, "1")
+
+
+async def test_a_key_that_was_not_sent_is_not_found(handle: DB) -> None:
+    async with handle.session() as s:
+        with pytest.raises(NotFoundError):
+            await orm.from_key(s, Writer, None)
+
+
+async def test_a_record_is_found_by_a_joined_column(handle: DB) -> None:
+    async with handle.session() as s:
+        query = sa.select(Text).join(Text.writer).order_by(Text.number)
+        text = await orm.from_key(s, query, "Bo", by=Writer.name)
+        assert text.writer_id == 2
+
+
+async def test_a_record_is_found_through_an_alias(handle: DB) -> None:
+    async with handle.session() as s:
+        other = aliased(Writer)
+        query = sa.select(other).order_by(other.id)
+        assert (await orm.from_key(s, query, "Bo")).name == "Bo"
+        assert (await orm.from_key(s, query, "Bo", by=other.name)).name == "Bo"
+        with pytest.raises(ValueError, match=r"doesn't select from .* Writer\.name"):
+            await orm.from_key(s, query, "Bo", by=Writer.name)
+        before = query.join(Writer, Writer.id == other.id - 1)
+        assert (await orm.from_key(s, before, "Ann", by=Writer.name)).name == "Bo"

@@ -32,6 +32,7 @@ _ERRORS_BY_METHOD: dict[str, int] = {
     "cursor_paginate_query": 400,
     "find_or_fail": 404,
     "first_or_fail": 404,
+    "from_key": 404,
     "from_route": 404,
     "get_one": 404,
 }

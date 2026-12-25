@@ -18,7 +18,7 @@ from sqlalchemy.util import immutabledict
 from karu._internal.json import drop_hidden
 from karu.orm.types import EncryptedText
 
-__all__ = ["HIDDEN", "Output", "hidden_names"]
+__all__ = ["HIDDEN", "Output", "hidden_fields", "hidden_names"]
 
 _MARK = "karu_hidden"
 
@@ -111,6 +111,11 @@ class Output:
         }
         described = handler(core_schema.typed_dict_schema(fields, cls_name=cls.__name__))
         return {"title": cls.__name__, **described}
+
+
+def hidden_fields(model: type[Any]) -> frozenset[str]:
+    """Return the names of a model's fields that must not be shown: hidden or encrypted ones."""
+    return hidden_names(cast("Mapper[Any]", sa.inspect(model)))
 
 
 def hidden_names(mapper: Mapper[Any]) -> frozenset[str]:

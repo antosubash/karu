@@ -15,10 +15,13 @@ from karu.console import ConsoleContext
 from karu.dates import now
 from karu.db import UniqueViolationError
 from karu.hash import PasswordRule
+from karu.mail import Address
 
 from karu_admin.access import add_member, is_member, members, remove_member
+from karu_admin.attention import find_problems
 from karu_admin.history import forget_before, remember
 from karu_admin.models import AdminMember
+from karu_admin.notices import mail_new
 from karu_admin.settings import Settings
 
 # What browsers accept in the email field of the sign-in page, as the HTML standard defines it.
@@ -91,6 +94,37 @@ class MembersCommand:
         rows = [(m.email, m.user_id, m.created_at, await _is_current(c, m)) for m in found]
         c.table(("Email", "User", "Since", "Can enter"), rows)
         return 0
+
+
+class CheckCommand:
+    """Say what needs attention, as the first page of the panel does."""
+
+    name = "admin:check"
+    description = "List what needs attention, or mail what is new. Exits 1 if it only lists."
+    params = (
+        click.Option(
+            ["--mail"],
+            multiple=True,
+            metavar="ADDRESS",
+            help="Mail it here instead: each problem at once, and then once a day.",
+        ),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        try:
+            receivers = [Address(email) for email in c.params["mail"]]
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        problems = await find_problems()
+        if receivers:
+            sent = await mail_new(problems, receivers)
+            c.info(f"Mailed {sent} of {len(problems)} problems.")
+            return 0
+        for problem in problems:
+            c.error(problem.text)
+        if not problems:
+            c.info("Nothing needs attention.")
+        return 1 if problems else 0
 
 
 class PruneHistoryCommand:

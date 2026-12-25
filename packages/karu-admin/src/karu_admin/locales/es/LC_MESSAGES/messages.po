@@ -495,6 +495,11 @@ msgstr "Cambiada aquí"
 msgid "Task"
 msgstr "Tarea"
 
+#: notices.py
+#, python-brace-format
+msgid "The admin panel: {url}"
+msgstr "El panel de administración: {url}"
+
 #: views/dashboard.html
 msgid "The app"
 msgstr "La aplicación"
@@ -690,8 +695,9 @@ msgid "optional, otherwise {value}"
 msgstr "opcional, si no {value}"
 
 #: attention.py
-msgid "the cache"
-msgstr "la caché"
+#, python-brace-format
+msgid "the cache {name}"
+msgstr "la caché {name}"
 
 #: attention.py
 msgid "the failed jobs"
@@ -717,6 +723,11 @@ msgstr "la programación"
 #: attention.py
 msgid "the workflows"
 msgstr "los flujos de trabajo"
+
+#: notices.py
+#, python-brace-format
+msgid "{app} needs attention"
+msgstr "{app} requiere atención"
 
 #: handlers/features.py
 #, python-brace-format

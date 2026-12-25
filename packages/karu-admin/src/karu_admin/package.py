@@ -17,7 +17,13 @@ from karu.schedule import (
 from karu.session import StartSession
 
 from karu_admin.access import is_member
-from karu_admin.commands import GrantCommand, MembersCommand, PruneHistoryCommand, RevokeCommand
+from karu_admin.commands import (
+    CheckCommand,
+    GrantCommand,
+    MembersCommand,
+    PruneHistoryCommand,
+    RevokeCommand,
+)
 from karu_admin.migrations import MIGRATIONS
 from karu_admin.resources import Resource, sections_of
 from karu_admin.routes import routes_at
@@ -55,7 +61,9 @@ class AdminPackage:
         )
         r.services(settings)
         r.migrations(*MIGRATIONS)
-        r.commands(GrantCommand(), RevokeCommand(), MembersCommand(), PruneHistoryCommand())
+        r.commands(
+            CheckCommand(), GrantCommand(), RevokeCommand(), MembersCommand(), PruneHistoryCommand()
+        )
         r.views("admin", _HERE / "views")
         r.vendor_assets("admin", _HERE / "assets")
         r.translations(_HERE / "locales")

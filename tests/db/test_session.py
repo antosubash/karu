@@ -549,3 +549,39 @@ async def test_cancelled_read_only_session_leaves_a_connection_that_can_write(
         assert len(await _labels(handle)) == 40
     finally:
         await handle.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_cancelled_session_keeps_the_outer_transaction_whole(
+    db_url: str, fails: bool
+) -> None:
+    handle = open_db(DatabaseConfig(url=SecretStr(db_url), pool_size=1, max_overflow=0))
+
+    async def write(turns: int, ready: asyncio.Event) -> None:
+        async with handle.transaction():
+            await handle.table("session_notes").insert({"label": f"before {turns}"})
+            with contextlib.suppress(asyncio.CancelledError, ValueError):
+                async with handle.session() as s:
+                    s.add(Note(label=f"inner {turns}"))
+                    await s.flush()
+                    ready.set()
+                    if fails:
+                        raise ValueError
+            await handle.table("session_notes").insert({"label": f"after {turns}"})
+
+    try:
+        await _create_table(handle)
+        for turns in range(40):  # cancel at different steps of ending the session
+            ready = asyncio.Event()
+            task = asyncio.create_task(write(turns, ready))
+            await ready.wait()
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            labels = await _labels(handle)  # needs the pool's only connection
+            assert (f"before {turns}" in labels) == (f"after {turns}" in labels)
+            if fails or f"before {turns}" not in labels:
+                assert f"inner {turns}" not in labels
+    finally:
+        await handle.close()

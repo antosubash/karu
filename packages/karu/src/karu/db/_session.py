@@ -9,7 +9,7 @@ from urllib.parse import unquote
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import SessionTransaction
+from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
 from karu.db._session_events import watch_session
@@ -137,6 +137,26 @@ async def _refuse_writes(tx: TransactionScope) -> AsyncGenerator[None]:
         await finish_even_if_cancelled(allow_writes())
 
 
+def _join(session: Session) -> SessionTransaction:
+    """Begin the session's transaction.
+
+    ``_join`` and ``_commit`` do in one switch to SQLAlchemy's synchronous code what ``async with
+    session, session.begin()`` does in five. The switches cost more than the work.
+    """
+    transaction = session.begin()
+    transaction.__enter__()
+    # Join Karu's transaction here, not in a savepoint that a later statement may be in.
+    session.connection()
+    return transaction
+
+
+def _commit(session: Session, transaction: SessionTransaction) -> None:
+    with contextlib.ExitStack() as stack:
+        stack.push(transaction)
+        if session.in_transaction():
+            session.commit()  # raises if a failed statement undid the transaction
+
+
 @contextlib.asynccontextmanager
 async def _bind(tx: TransactionScope) -> AsyncGenerator[AsyncSession]:
     session = AsyncSession(
@@ -148,14 +168,23 @@ async def _bind(tx: TransactionScope) -> AsyncGenerator[AsyncSession]:
         # Inside a savepoint, a failed session must not undo the outer transaction.
         join_transaction_mode="conditional_savepoint",
     )
+    karu_session: Any = session.sync_session
     with watch_session(tx):
-        async with session, session.begin():
-            # Join the transaction here, not in a savepoint that a later statement may be in.
-            await session.connection()
-            karu_session: Any = session.sync_session
-            root = karu_session.get_transaction()
-            yield session
-            if session.in_transaction():
-                await session.commit()  # raises if a failed statement undid the transaction
-        if root not in karu_session.committed:
+        try:
+            transaction = await session.run_sync(_join)
+            try:
+                yield session
+            except BaseException as exc:
+                error = exc  # Python forgets ``exc`` when this block ends
+                await session.run_sync(
+                    lambda _: transaction.__exit__(type(error), error, error.__traceback__)
+                )
+                raise
+            await session.run_sync(_commit, transaction)
+        finally:
+            if session.in_transaction():  # a cancelled rollback, or one that failed
+                await finish_even_if_cancelled(session.close())
+            else:
+                karu_session.close()  # sends nothing
+        if transaction not in karu_session.committed:
             raise _RolledBackError

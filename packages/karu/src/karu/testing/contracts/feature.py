@@ -65,6 +65,14 @@ async def contract_feature_store(store: Any) -> None:
         check(await store.update_all("__karu_contract_absent__", True) == 0, "absent flag")
         await store.set(flag_a, scope_1, variant)
 
+        # get_many is optional
+        if hasattr(store, "get_many"):
+            pairs = [(flag_a, scope_1), (flag_b, scope_1), (flag_b, scope_2), (flag_a, "User:3")]
+            many = await store.get_many(pairs)
+            expected = {(flag_a, scope_1): variant, (flag_b, scope_1): "variant-b"}
+            check(many == expected, f"get_many() must return the stored pairs only, got {many!r}")
+            check(await store.get_many([]) == {}, "get_many([]) must return nothing")
+
         # Delete removes only the targeted (name, scope) pair
         await store.delete(flag_a, scope_2)
         found, val = await store.get(flag_a, scope_2)

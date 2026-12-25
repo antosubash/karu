@@ -44,6 +44,7 @@ __all__ = [
     "activate",
     "active",
     "all_active",
+    "clear_override",
     "create_features_table",
     "deactivate",
     "features_migration",
@@ -52,6 +53,8 @@ __all__ = [
     "for_scope",
     "forget",
     "inactive",
+    "override",
+    "overrides",
     "purge",
     "serialize_scope",
     "some_active",
@@ -135,6 +138,21 @@ async def forget(name: str, scope: Any = None) -> None:
 async def purge(names: Sequence[str] | None = None) -> int:
     """Purge stored values for ``names`` (or all features) on the current App."""
     return await _manager("karu.feature.purge()").purge(names)
+
+
+async def override(name: str, value: Any) -> None:
+    """Give every check of ``name`` this value, whatever is defined or stored."""
+    await _manager("karu.feature.override()").override(name, value)
+
+
+async def clear_override(name: str) -> None:
+    """Let the definition and the stored values of ``name`` decide again."""
+    await _manager("karu.feature.clear_override()").clear_override(name)
+
+
+async def overrides() -> dict[str, Any]:
+    """Return the defined flags that have an override, with its value."""
+    return await _manager("karu.feature.overrides()").overrides()
 
 
 def flush_cache() -> None:

@@ -9,6 +9,7 @@ type FeatureResolver = Callable[[Any], Any]
 type FeatureDefinition = FeatureResolver | bool
 
 __all__ = [
+    "OVERRIDES",
     "FeatureDefinition",
     "FeatureResolver",
     "FeatureScope",
@@ -20,10 +21,17 @@ __all__ = [
 ]
 
 
+# Overrides are stored under this name, with the flag as their scope. So whatever changes the
+# stored values of a flag leaves its override alone.
+OVERRIDES = "__overrides__"
+
+
 def validate_feature_name(name: str) -> str:
     """Validate and normalize a feature flag name."""
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"Feature name must be a non-empty string, got {name!r}.")
+    if name.strip() == OVERRIDES:
+        raise ValueError(f"{OVERRIDES!r} is a name that Karu uses itself.")
     return name.strip()
 
 
@@ -79,7 +87,11 @@ class FeatureScope(Protocol):
 
 @runtime_checkable
 class FeatureStore(Protocol):
-    """Persistence backend for resolved feature flag values."""
+    """Persistence backend for resolved feature flag values.
+
+    A store may also have ``get_many(pairs)``, which takes ``(name, scope key)`` pairs and returns
+    the stored ones with their values. Each check then costs one read instead of two.
+    """
 
     async def get(self, name: str, scope_key: str) -> tuple[bool, Any]: ...
 

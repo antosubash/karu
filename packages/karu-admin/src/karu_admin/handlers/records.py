@@ -21,6 +21,7 @@ from karu_admin.lookup import among, find_record, find_section
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.titles import named_target, referring_to, titles_of
 from karu_admin.urls import address
 
 _PER_PAGE = 25
@@ -46,11 +47,12 @@ async def index(request: Request) -> Response:
             session, query, page=request.query_int("page", 1), per_page=_PER_PAGE
         )
     links = await _targets(section.listed)
+    names = await _names(section.listed, [record[1:] for record in found.items])
     return await page(
         "records/index",
         {
             "section": section,
-            "records": found.map(lambda record: _row(section, record, links)),
+            "records": found.map(lambda record: _row(section, record, links, names)),
             "can_create": await allows(section.can_create),
             "term": term,
             "link": partial(_list_address, section, q=term, deleted=int(deleted)),
@@ -72,12 +74,14 @@ async def show(request: Request) -> Response:
         key, *values, deleted = await orm.from_key(session, query, text, by=section.key)
         actions = await _actions(session, section, request, deleted=deleted)
     links = await _targets(section.fields)
-    cells = [_cell(*pair, links) for pair in zip(section.fields, values, strict=True)]
+    names = await _names(section.fields, [values])
+    cells = [_cell(*pair, links, names) for pair in zip(section.fields, values, strict=True)]
+    title = (await titles_of(section, [key])).get(key)
     return await page(
         "records/show",
         {
             "section": section,
-            "key": text_of(key),
+            "key": title or text_of(key),
             "cells": cells,
             "history_url": address("history.index", section=section.name, record=key_text(key)),
             **actions,
@@ -148,7 +152,7 @@ async def _matches(section: Section, term: str, *, deleted: bool) -> sa.ColumnEl
     parts = [column.icontains(term, autoescape=True) for column in section.search]
     if (key := await _find_key(section, term, deleted=deleted)) is not None:
         parts.append(section.key == key)
-    return sa.or_(sa.false(), *parts)
+    return sa.or_(sa.false(), *parts, *await referring_to(section, term))
 
 
 async def _targets(fields: Iterable[Field]) -> set[str]:
@@ -158,18 +162,44 @@ async def _targets(fields: Iterable[Field]) -> set[str]:
     return {name for name in names if await allows(sections[name].can_view)}
 
 
-def _row(section: Section, record: Sequence[Any], links: set[str]) -> dict[str, Any]:
+async def _names(
+    fields: Sequence[Field], rows: Sequence[Sequence[Any]]
+) -> dict[str, dict[Any, str]]:
+    """Return the titles of what these rows refer to, by field name."""
+    names = {}
+    for at, field in enumerate(fields):
+        if target := await named_target(field.points_to):
+            names[field.name] = await titles_of(target, (row[at] for row in rows))
+    return names
+
+
+def _row(
+    section: Section,
+    record: Sequence[Any],
+    links: set[str],
+    names: dict[str, dict[Any, str]],
+) -> dict[str, Any]:
     key, *values = record
-    cells = [_cell(*pair, links) for pair in zip(section.listed, values, strict=True)]
+    title = next(
+        (text_of(v) for f, v in zip(section.listed, values, strict=True) if f == section.title), ""
+    )
+    cells = [_cell(*pair, links, names) for pair in zip(section.listed, values, strict=True)]
     return {
         "url": address("records.show", section.name, key_text(key)),
-        "key": text_of(key),
+        "key": title or text_of(key),
         "cells": [{**cell, "text": shortened(cell["text"])} for cell in cells],
     }
 
 
-def _cell(field: Field, value: Any, links: set[str]) -> dict[str, Any]:  # noqa: ANN401
+def _cell(
+    field: Field,
+    value: Any,  # noqa: ANN401 - whatever a column holds
+    links: set[str],
+    names: dict[str, dict[Any, str]],
+) -> dict[str, Any]:
     url = None
     if value is not None and field.points_to in links:
         url = address("records.show", field.points_to, key_text(value))
-    return {"label": field.label, "text": text_of(value), "url": url}
+    # Only a reference has names, and only its value is sure to be hashable.
+    name = names[field.name].get(value) if field.name in names else None
+    return {"label": field.label, "text": name or text_of(value), "url": url}

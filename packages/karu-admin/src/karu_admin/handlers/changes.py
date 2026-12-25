@@ -36,6 +36,7 @@ from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.titles import choices_of, named_target, titles_of
 from karu_admin.urls import address
 
 _MARKS = "_shown"
@@ -175,6 +176,9 @@ async def _show_form(
         _described(item, texts.get(item.name, ""), by_name[item.name], creating=key is None)
         for item in form.inputs
     ]
+    for item, shown in zip(form.inputs, inputs, strict=True):
+        await _offer(item, shown)
+    title = "" if key is None else (await titles_of(section, [key])).get(key, text_of(key))
     return await page(
         "records/form",
         {
@@ -185,7 +189,7 @@ async def _show_form(
             "marks": {"name": _MARKS, "value": texts.get(_MARKS, "")},
             "send_to": send_to,
             "back": back,
-            "key": None if key is None else text_of(key),
+            "key": None if key is None else title,
         },
         status=422 if problems else 200,
     )
@@ -206,6 +210,17 @@ def _described(item: Input, text: str, problems: list[str], *, creating: bool) -
         "value": text,
         "problems": problems,
     }
+
+
+async def _offer(item: Input, shown: dict[str, Any]) -> None:
+    """Let a reference be chosen by name, where there aren't too many to choose from."""
+    target = await named_target(item.field.points_to)
+    if target is None or (choices := await choices_of(target)) is None:
+        return
+    names = {key_text(key): name for key, name in choices}
+    if (value := shown["value"]) and value not in names:  # one that is gone, or not one at all
+        names[value] = value
+    shown |= {"kind": "choice", "choices": names, "long": False}
 
 
 def _rules(section: Section, form: Form) -> list[FieldRule]:

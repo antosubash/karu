@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+from uuid import UUID
+
 from karu import db, services_of
 from karu.auth import allows
 from karu.i18n import gettext as _
@@ -11,7 +14,9 @@ from sqlalchemy import select
 from karu_admin.display import key_from, text_of
 from karu_admin.models import AdminChange
 from karu_admin.pages import page
+from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.titles import titles_of
 from karu_admin.urls import address
 
 _PER_PAGE = 50
@@ -32,28 +37,62 @@ async def index(request: Request) -> Response:
     sections = services_of(Settings).sections
     linked = {name for name, known in sections.items() if await allows(known.can_view)}
     asked = {"section": section, "record": record} if section and record else {}
+    names = await _names(found[:_PER_PAGE], linked)
+    only = key_from(record) if asked else ""
     return await page(
         "history/index",
         {
             "tool": "history",
-            "rows": [_row(change, linked) for change in found[:_PER_PAGE]],
-            "only": key_from(record) if asked else "",
+            "rows": [_row(change, linked, names) for change in found[:_PER_PAGE]],
+            "only": names.get((section, record), only) if asked else "",
             "previous": _list_address(number - 1, asked) if number > 1 else "",
             "next": _list_address(number + 1, asked) if len(found) > _PER_PAGE else "",
         },
     )
 
 
-def _row(change: AdminChange, linked: set[str]) -> dict[str, str]:
+async def _names(changes: list[AdminChange], linked: set[str]) -> dict[tuple[str, str], str]:
+    """Return the titles of the changed records that are still there, by section and target."""
+    targets: dict[str, set[str]] = {}
+    for change in changes:
+        if change.section in linked:
+            targets.setdefault(change.section, set()).add(change.target)
+    names = {}
+    for name, texts in targets.items():
+        section = services_of(Settings).sections[name]
+        keys = {text: _key_of(section, key_from(text)) for text in texts}
+        titles = await titles_of(section, keys.values())
+        names |= {(name, text): titles[key] for text, key in keys.items() if key in titles}
+    return names
+
+
+def _key_of(section: Section, text: str) -> Any:  # noqa: ANN401 - of any type
+    """Return the key that an address writes, or None if the column can't hold it."""
+    try:
+        kind = section.key.type.python_type
+        return kind(text) if issubclass(kind, int | str | UUID) else None
+    except (ValueError, NotImplementedError):
+        return None
+
+
+def _row(
+    change: AdminChange, linked: set[str], names: dict[tuple[str, str], str]
+) -> dict[str, str]:
     known = change.section in linked
+    section = services_of(Settings).sections.get(change.section or "")
+    labels = {f.name: _(f.label) for f in section.fields} if section else {}
+    fields = change.fields.split(", ") if change.fields else []
+    target = key_from(change.target) if change.section else change.target
+    if change.section:
+        target = names.get((change.section, change.target)) or f"#{target}"
     return {
         "when": text_of(change.made_at),
         "who": change.user_name or _("A command"),
         "what": _action_text(change.action),
-        "section": change.section or "",
-        "target": key_from(change.target) if change.section else change.target,
+        "section": _(section.label) if section else change.section or "",
+        "target": target,
         "url": address("records.show", change.section, change.target) if known else "",
-        "fields": change.fields or "",
+        "fields": ", ".join(labels.get(name, name) for name in fields),
     }
 
 

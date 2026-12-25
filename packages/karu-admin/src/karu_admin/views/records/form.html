@@ -1,5 +1,5 @@
 {% extends "admin::layout" %}
-{% block title %}{{ _("New record") if key is none else _("Edit {key}", key=key) }}{% endblock %}
+{% block title %}{{ _("New: {name}", name=_(section.singular)) if key is none else _("Edit {key}", key=key) }}{% endblock %}
 {% block heading %}
 <p class="crumb"><a href="{{ back }}">{{ _(section.label) if key is none else key }}</a></p>
 <h1>{{ self.title() }}</h1>

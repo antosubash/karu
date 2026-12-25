@@ -23,6 +23,7 @@ from karu_admin.rules import Rule, ability, anyone, no_one
 __all__ = ["Resource", "Section", "sections_of"]
 
 _LIST_LENGTH = 6
+_TITLES = ("name", "title", "label")
 # Besides the names that Karu's log leaves out: they stand for a secret in another form.
 _SECRET_WORDS = frozenset({"digest", "hash", "otp", "passcode", "pin", "pwd", "recovery", "salt"})
 _SECRET_PARTS = ("passphrase", "passwd", "password", "secret")
@@ -44,6 +45,15 @@ class Resource[M]:
 
     label: str = ""
     """The heading of the list. Mark it with ``gettext_noop()`` to translate it."""
+
+    singular: str = ""
+    """What one record is called, as in "New post". By default the model's class name."""
+
+    title: InstrumentedAttribute[Any] | None = None
+    """The column that names a record, in headings, lists and where others refer to it.
+
+    By default ``name``, ``title`` or ``label``, if the panel shows one of them.
+    """
 
     columns: Sequence[InstrumentedAttribute[Any]] = ()
     """The columns of the list. By default the first six."""
@@ -86,6 +96,10 @@ class Section:
 
     name: str
     label: str
+    singular: str
+    title: Field | None
+    """The field that names a record, or None if only its key does."""
+
     model: type[Any]
     key: InstrumentedAttribute[Any]
     fields: tuple[Field, ...]
@@ -162,6 +176,11 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         search = [getattr(model, _checked(resource, a, hidden)) for a in resource.search]
         if wrong := [column.key for column in search if not _is_text(column)]:
             raise ValueError(f"A search can't look in {model.__name__}.{wrong[0]}: it isn't text.")
+    if resource.title is None:
+        named = (fields[name] for name in _TITLES if name in fields)
+        title = next((f for f in named if _is_text(f.column)), None)
+    else:
+        title = fields[_checked(resource, resource.title, hidden)]
     deletes = resource.can_delete is not no_one
     if deletes:
         _check_deletion(mapper)
@@ -169,6 +188,8 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),
+        singular=resource.singular or _label(snake(model.__name__)),
+        title=title,
         model=model,
         key=getattr(model, key),
         fields=tuple(fields.values()),

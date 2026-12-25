@@ -273,5 +273,7 @@ def env_file_content(
         "SESSION_SECURE_COOKIE=false",
     ]
     settings = {**_service_settings(slug, db=db, redis=redis), **(extra or {})}
+    if db == "postgres":
+        lines.append("# Set the user and password of your PostgreSQL server here.")
     lines += [f"{name}={value}" for name, value in settings.items()]
     return "\n".join(lines) + "\n"

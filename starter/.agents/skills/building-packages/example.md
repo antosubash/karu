@@ -11,10 +11,10 @@ version = "0.1.0"
 description = "Short announcements for Karu apps"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["karu[sqlite]>=0.0.1"]
+dependencies = ["karu[db]>=0.0.1"]
 
 [dependency-groups]
-dev = ["karu[testing]", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "ty>=0.0.29"]
+dev = ["karu[sqlite,testing]", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "ty>=0.0.29"]
 
 [build-system]
 requires = ["hatchling"]

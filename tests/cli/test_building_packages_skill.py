@@ -46,8 +46,8 @@ def test_make_package_starts_one(tmp_path: Path) -> None:
     assert 'asyncio_default_fixture_loop_scope = "function"' in written
     written = re.sub(r"\[tool\.uv\.sources\]\n.*\n\n", "", written)
     example = dict(EXAMPLE.findall((SKILL / "example.md").read_text(encoding="utf-8")))
-    ours = f"karu[sqlite]>={karu.__version__}"
-    shown = re.sub(r"karu\[sqlite\]>=[\d.]+", ours, example["pyproject.toml"])
+    ours = f"karu[db]>={karu.__version__}"
+    shown = re.sub(r"karu\[db\]>=[\d.]+", ours, example["pyproject.toml"])
     assert written.replace('"Announcements for', '"Short announcements for') == shown
 
 

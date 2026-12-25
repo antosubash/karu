@@ -22,10 +22,10 @@ version = "0.1.0"
 description = "{title} for Karu apps"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["karu[sqlite]>={version}"]
+dependencies = ["karu[db]>={version}"]
 
 [dependency-groups]
-dev = ["karu[testing]", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "ty>=0.0.29"]
+dev = ["karu[sqlite,testing]", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "ty>=0.0.29"]
 
 {sources}[build-system]
 requires = ["hatchling"]
@@ -77,6 +77,14 @@ _CHANGELOG = """# Changelog
 ## 0.1.0
 
 - First version.
+"""
+
+_GITIGNORE = """.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+/dist/
 """
 
 _INIT = '''"""{title} for Karu apps."""
@@ -163,6 +171,7 @@ class MakePackageCommand:
             "pyproject.toml": _PYPROJECT,
             "README.md": _README,
             "CHANGELOG.md": _CHANGELOG,
+            ".gitignore": _GITIGNORE,
             f"src/karu_{snake}/__init__.py": _INIT,
             f"src/karu_{snake}/package.py": _PACKAGE,
             f"src/karu_{snake}/py.typed": "",

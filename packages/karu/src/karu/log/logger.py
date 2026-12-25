@@ -154,6 +154,23 @@ def shows_errors_on_stderr(config: LogConfig) -> bool:
     return _sink_kind(config.channel) == "stderr" and level_number(config.level) <= logging.ERROR
 
 
+def _writes_json(config: LogConfig, env: str) -> bool:
+    """``LOG_FORMAT``, or without one JSON everywhere but in ``local``."""
+    fmt = config.format.strip().lower()
+    if fmt in ("json", "console"):
+        return fmt == "json"
+    return env.strip().lower() != "local"
+
+
+def json_lines_on_stderr(config: LogConfig, env: str) -> bool:
+    """Whether an info line logged with ``config`` comes out on stderr as JSON."""
+    return (
+        _writes_json(config, env)
+        and _sink_kind(config.channel) == "stderr"
+        and level_number(config.level) <= logging.INFO
+    )
+
+
 def _build_sink(
     config: LogConfig,
     *,
@@ -189,17 +206,11 @@ def create_logger(
     """Create an isolated per-App logger via structlog.wrap_logger (no global config)."""
     cfg = LogConfig() if config is None else config
     min_level = level_number(cfg.level)
-    fmt = cfg.format.strip().lower()
-    if fmt == "json":
-        renderer: structlog.typing.Processor = structlog.processors.JSONRenderer()
-    elif fmt == "console":
-        renderer = structlog.dev.ConsoleRenderer(colors=False)
-    else:
-        renderer = (
-            structlog.dev.ConsoleRenderer(colors=False)
-            if env.strip().lower() == "local"
-            else structlog.processors.JSONRenderer()
-        )
+    renderer: structlog.typing.Processor = (
+        structlog.processors.JSONRenderer()
+        if _writes_json(cfg, env)
+        else structlog.dev.ConsoleRenderer(colors=False)
+    )
     processors: list[structlog.typing.Processor] = [
         _inject_scope_attrs,
         structlog.processors.add_log_level,

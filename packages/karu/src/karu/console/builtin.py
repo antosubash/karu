@@ -20,6 +20,8 @@ from karu.console._serve import (
     HOST_OPTION,
     GracefulServer,
     build_uvicorn_config,
+    serve_until_stopped,
+    server_messages,
     shown_host,
     url_host,
 )
@@ -248,16 +250,17 @@ class ServeCommand:
                 f"{uv_config.timeout_graceful_shutdown}'."
             )
 
+        say = server_messages(c)
+
         def listening(bound: int) -> None:
             shown = shown_host(host, cfg.app.url)
-            c.info(f"Listening on http://{shown}:{bound}")
+            say(f"Listening on http://{shown}:{bound}")
             trusted = urlsplit(cfg.app.url).hostname
             if is_production_env(cfg.app.env) and trusted and shown != url_host(trusted):
-                c.info(f"Requests for hosts other than APP_URL's ({trusted}) are refused.")
+                say(f"Requests for hosts other than APP_URL's ({trusted}) are refused.")
 
         server = GracefulServer(uv_config, on_exit=c.app.stop_event.set, on_listening=listening)
-        await server.serve()
-        return 0
+        return await serve_until_stopped(server)
 
 
 class DocsSearchCommand:

@@ -19,7 +19,8 @@ from uvicorn.server import HANDLED_SIGNALS
 
 from karu._internal.scope import current_unit
 from karu.console._click import ValueOption
-from karu.log.logger import shows_errors_on_stderr
+from karu.console.command import ConsoleContext
+from karu.log.logger import json_lines_on_stderr, shows_errors_on_stderr
 from karu.log.stdlib import RedactingFormatter, StdlibLogHandler
 
 __all__ = [
@@ -27,12 +28,17 @@ __all__ = [
     "GracefulServer",
     "build_uvicorn_config",
     "serve_in_background",
+    "serve_until_stopped",
+    "server_messages",
     "shown_host",
     "url_host",
 ]
 
 # Addresses a browser on this machine also reaches as "localhost".
 _LOOPBACK = frozenset({"127.0.0.1", "0.0.0.0"})  # noqa: S104
+
+# How long requests that were cancelled at shutdown get to clean up.
+_CUT_OFF_GRACE = 5.0
 
 HOST_OPTION = ValueOption(["--host"], help="Address to listen on (SERVER_HOST).")
 
@@ -92,6 +98,28 @@ def _point_to_the_log() -> None:
             "use LOG_CHANNEL=stderr and LOG_LEVEL=error to see it.",
             file=sys.stderr,
         )
+
+
+def server_messages(c: ConsoleContext) -> Callable[[str], None]:
+    """How a serving command says where it listens: as the log's JSON when a program reads it."""
+    app = c.require_app()
+    cfg = app.config
+    if app.options.logger is None and json_lines_on_stderr(cfg.log, cfg.app.env):
+        return lambda message: app.logger.info("server.listening", detail=message)
+    return c.info
+
+
+async def serve_until_stopped(server: uvicorn.Server) -> int:
+    """Serve until stopped, and return the command's exit code.
+
+    A server that could not start, such as on a port in use, exits with 1 like any failed command,
+    not with Uvicorn's own code.
+    """
+    try:
+        await server.serve()
+    except SystemExit:  # Uvicorn has logged why
+        return 1
+    return 0
 
 
 @contextlib.contextmanager
@@ -188,6 +216,7 @@ class GracefulServer(uvicorn.Server):
         self.on_listening = on_listening
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        self._finish_requests_before_shutdown()
         try:
             with _redacted_last_resort():
                 await super().startup(sockets=sockets)
@@ -196,6 +225,24 @@ class GracefulServer(uvicorn.Server):
                 _point_to_the_log()
         if self.started and self.on_listening is not None:
             self.on_listening(self._bound_port())
+
+    def _finish_requests_before_shutdown(self) -> None:
+        """Let requests that Uvicorn cancelled unwind and answer before the app shuts down.
+
+        Uvicorn cancels them and goes straight on, so their cleanup and their 503 would be cut
+        off by the end of the process.
+        """
+        lifespan = getattr(self, "lifespan", None)
+        if lifespan is None:
+            return
+        shutdown = lifespan.shutdown
+
+        async def finish_then_shutdown() -> None:
+            if tasks := set(self.server_state.tasks):
+                await asyncio.wait(tasks, timeout=_CUT_OFF_GRACE)
+            await shutdown()
+
+        lifespan.shutdown = finish_then_shutdown
 
     def _bound_port(self) -> int:
         """The port listened on, which the system chose when the configured one is 0."""

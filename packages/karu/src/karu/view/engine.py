@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -25,6 +26,7 @@ __all__ = [
 ]
 
 VIEW_SHARED_EXTRA_KEY = "karu_view_shared"
+_logger = logging.getLogger("karu.view")
 _NAMESPACE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 _TEXT_EXTENSIONS: tuple[str, ...] = (".txt.jinja2", ".txt.jinja", ".txt")
 _HTML_EXTENSIONS: tuple[str, ...] = (".html.jinja2", ".html.jinja", ".html", ".jinja2", ".jinja")
@@ -100,6 +102,33 @@ def _parse_template_name(template: str) -> tuple[str | None, str] | None:
             return None
         return ns, rel
     return None, template
+
+
+class _WarnUndefined(jinja2.Undefined):
+    """Warn when a missing variable is shown or looped over, which is usually a typo.
+
+    Testing for one, with ``{% if x %}``, ``is defined`` or ``|default``, stays silent.
+    """
+
+    __slots__ = ()
+
+    def _warn(self) -> None:
+        _logger.warning("view.undefined: %s, so nothing was rendered", self._undefined_message)
+
+    def __str__(self) -> str:
+        self._warn()
+        return super().__str__()
+
+    def __iter__(self) -> Iterator[Any]:
+        self._warn()
+        return super().__iter__()
+
+    def __len__(self) -> int:
+        self._warn()
+        return super().__len__()
+
+    def __bool__(self) -> bool:
+        return False  # otherwise Python asks __len__, which warns
 
 
 class _KaruLoader(BaseLoader):
@@ -212,6 +241,9 @@ class ViewEngine:
             auto_reload=(app_env == "local" or debug),
             # Wraps select_autoescape after resolving dot-notation names to real filenames.
             autoescape=_autoescape,  # noqa: S701
+            undefined=(
+                _WarnUndefined if app_env in ("local", "testing") or debug else jinja2.Undefined
+            ),
         )
         register_ssr_helpers(self)
 

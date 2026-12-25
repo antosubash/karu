@@ -219,6 +219,10 @@ variant = await feature.for_scope(current_user).value("pricing-tier")
 - **Everyone at once:** when a rollout is finished, `await feature.for_everyone().activate("new-checkout")` (optionally with a `value`), `.deactivate(name)` or `.forget(name)` changes every scope with a stored value and returns how many. `activate` and `deactivate` skip scopes that were never checked, which still run the resolver, so update the resolver too.
 - **Your own store:** a custom `FeatureStore` needs `get`, `set`, `add` (store only if absent, and say whether it did), `update_all`, `delete`, `purge` and `stored_names`; check it with `contract_feature_store`.
 
+### Rollouts
+
+`Rollout(percent)` turns a flag on for a share of scopes, such as users: `features={"redesign": Rollout(10)}`. A scope keeps its answer between requests, raising the percentage only adds scopes, and nothing is written to the store. A check without a scope is off (and logged) unless the percentage is 100. `activate()` still decides for one scope, but `for_everyone()` only reaches scopes with a stored value: to switch a rollout off, set it to `Rollout(0)`. Call a `Rollout` inside a resolver with your own `salt`: `Rollout(10, salt="redesign")(scope)`.
+
 ## Notifications (`karu.notification`)
 
 Multi-channel notifications (`app.notifications` / `karu.notification.send(...)`, `send_now(...)`):

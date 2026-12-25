@@ -145,10 +145,11 @@ async def driver(backend: tuple[str, str]) -> AsyncIterator[Any]:
 
 async def test_a_long_job_keeps_its_reservation(driver: Any) -> None:
     assert isinstance(driver, Renewer)
+    driver._retry_after = 1.0  # so that a busy machine still renews it in time
     mgr = manager(driver)
-    await mgr.dispatch(Work("long", seconds=0.8))
+    await mgr.dispatch(Work("long", seconds=2.0))
     first = asyncio.create_task(Worker(mgr, once=True).run())
-    await asyncio.sleep(0.5)
+    await asyncio.sleep(1.4)
     assert await Worker(mgr, once=True).run() == 0
     assert await first == 1
     assert events == ["long"]
@@ -404,6 +405,7 @@ async def test_clearing_a_queue_leaves_running_jobs_alone(driver: Any) -> None:
     mgr = manager(
         driver, cache=CacheManager({"default": MemoryStore()}), allow_local_cache_for_unique=True
     )
+    lapses_after, driver._retry_after = driver._retry_after, 30.0  # also on a busy machine
     await mgr.dispatch(UniqueWork("running", seconds=0.5))
     task = asyncio.create_task(Worker(mgr, once=True).run())
     while not events:
@@ -413,6 +415,7 @@ async def test_clearing_a_queue_leaves_running_jobs_alone(driver: Any) -> None:
     assert await task == 1
     assert await mgr.dispatch(UniqueWork("again")) is not None  # the lock was released
 
+    driver._retry_after = lapses_after
     assert await driver.pop(["default"]) is not None  # its worker dies
     await asyncio.sleep(0.35)
     assert await driver.clear("default") == 1

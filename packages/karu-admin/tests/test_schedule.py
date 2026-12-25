@@ -118,6 +118,17 @@ async def test_a_long_task_is_not_late_but_one_whose_process_died_is() -> None:
         (await client.get(PAGE)).assert_see("Done").assert_dont_see("Late")
 
 
+async def test_running_a_late_task_by_hand_does_not_say_that_the_scheduler_is_back() -> None:
+    async with _open() as client:
+        await client.app.schedule.run_due_report(client.app)
+        client.travel(timedelta(hours=2))
+        (await client.post(_run_address(client, 0))).assert_redirect(PAGE)
+        assert await client.app.wait_background()
+        assert ran == ["tidy", "report", "tidy"]
+        page = await client.get(PAGE)
+        assert page.text.count('<div class="wrong">Late</div>') == 2
+
+
 async def test_a_run_that_ends_just_before_the_next_does_not_hide_a_missed_one() -> None:
     async with _open() as client:
 

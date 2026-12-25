@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Config:** startup checks for misspelled settings now require an exact match on short first words (such as `AI`, `DB`, `S3`, `APP`, `LOG`, `WEB`), so unrelated environment variables like `API_TIMEOUT_MS` no longer warn about `AI_TIMEOUT`.
+- **Errors:** when multiple packages or a package and the app register `Errors(report=...)` or `Errors(render=...)`, `merge_errors()` now calls every `report` hook (each isolated) and tries `render` hooks starting with the app's and then the packages' until one returns a `Response`.
 
 ## [0.0.1] - 2026-12-25
 

@@ -168,7 +168,7 @@ def render_error(
         payload: dict[str, Any] = {"message": detail}
         if debug and not isinstance(exc, HttpError):
             payload["exception"] = type(exc).__name__
-            payload["message"] = scrub_secret_text(str(exc), request.headers) or detail
+            payload["message"] = scrub_secret_text(str(exc), request) or detail
         return json_response(payload, status=status, headers=headers)
 
     # Expected 4xx answers need no traceback, also while developing.

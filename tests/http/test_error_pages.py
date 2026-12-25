@@ -67,6 +67,57 @@ async def test_the_traceback_in_the_log_is_redacted() -> None:
     assert "abc123" not in stream.getvalue()
 
 
+async def test_debug_answers_hide_the_secrets_that_the_log_hides() -> None:
+    async def boom(request: Request) -> Response:
+        raise RuntimeError("pin_code=hunter2 sent swordfish and a=1; csrf-token=zz; sid=marlin")
+
+    options = _options(
+        lambda r: r.get("/boom", boom), env={"APP_DEBUG": "true"}, log_secret_keys=("pin_code",)
+    )
+    headers = {
+        "Pin-Code": "swordfish",
+        "Referer": "http://h/reset?token=hunter2&page=1",
+        "Cookie": "a=1; csrf-token=zz; sid=marlin",
+    }
+    async with TestClient(options) as client:
+        for accept in (_HTML, _JSON):
+            text = (await client.get("/boom", headers=headers | accept)).text
+            assert "RuntimeError" in text
+            assert "[REDACTED]" in text
+            assert "hunter2" not in text
+            assert "swordfish" not in text
+            assert "marlin" not in text
+
+
+async def test_debug_answers_hide_the_parts_of_a_login() -> None:
+    async def boom(request: Request) -> Response:
+        raise RuntimeError("no user for abc123, session s3ss10n is gone, not t0ken-x abc,de-xyz")
+
+    options = _options(lambda r: r.get("/boom", boom), env={"APP_DEBUG": "true"})
+    headers = {
+        **_JSON,
+        "Authorization": "Bearer abc123",
+        "Cookie": 'a=1; sid="s3ss10n"; b=abc,de-xyz',
+    }
+    headers["X-Auth-Token"] = "Bearer t0ken-x"
+    async with TestClient(options) as client:
+        text = (await client.get("/boom", headers=headers)).text
+        assert (
+            "no user for [REDACTED], session [REDACTED] is gone, not [REDACTED] [REDACTED]" in text
+        )
+
+
+async def test_a_header_cannot_uncover_a_secret_on_the_debug_page() -> None:
+    async def boom(request: Request) -> Response:
+        raise RuntimeError("password=abc-hunter2")
+
+    options = _options(lambda r: r.get("/boom", boom), env={"APP_DEBUG": "true"})
+    async with TestClient(options) as client:
+        for value in ("password", "=", "abc", "password=a"):
+            page = await client.get("/boom", headers={**_JSON, "X-Api-Key": value})
+            assert "hunter2" not in page.text
+
+
 async def test_database_errors_answer_with_their_status() -> None:
     async def missing(request: Request) -> Response:
         raise NotFoundError("SELECT secret_column FROM things")

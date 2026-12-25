@@ -7,11 +7,13 @@ import os
 import re
 import sysconfig
 import traceback
+from collections.abc import Collection
 from itertools import groupby
 from pathlib import Path
 from typing import Any
 
 from karu.i18n._translate import current_locale
+from karu.log._secret_text import normalize_extra_keys, redact_text
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web.request import Request
 from karu.web.response import Response
@@ -37,6 +39,7 @@ SECRET_HEADERS: frozenset[str] = frozenset(
     }
 )
 
+_MIN_SECRET_LENGTH = 6
 _RIGHT_TO_LEFT = frozenset({"ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"})
 _STYLE = (
     "<style>:root{color-scheme:light dark}"
@@ -56,26 +59,44 @@ _LIBRARY_DIRS = tuple(
 )
 
 
-def scrub_headers(headers: Any) -> list[tuple[str, str]]:
-    """Return header (name, value) pairs with sensitive values replaced by [REDACTED]."""
+def _is_secret_header(name: str, extra_secret_keys: Collection[str]) -> bool:
+    return name.lower() in SECRET_HEADERS or is_secret_key(
+        name, extra_secret_keys=extra_secret_keys
+    )
+
+
+def scrub_headers(
+    headers: Any, *, extra_secret_keys: Collection[str] = ()
+) -> list[tuple[str, str]]:
+    """Return header (name, value) pairs with secrets replaced by [REDACTED]."""
     scrubbed: list[tuple[str, str]] = []
     for key, val in headers.items():
-        lowered = str(key).lower()
-        if lowered in SECRET_HEADERS or is_secret_key(lowered) or is_refused_secret(val):
+        if _is_secret_header(str(key), extra_secret_keys) or is_refused_secret(val):
             scrubbed.append((str(key), REDACTED))
-        else:
-            scrubbed.append((str(key), str(val)))
+        else:  # a Referer can have a token in its query
+            shown = scrub_value(str(val), extra_secret_keys=extra_secret_keys)
+            scrubbed.append((str(key), shown))
     return scrubbed
 
 
-def scrub_secret_text(text: str, headers: Any) -> str:
+def scrub_secret_text(text: str, request: Request) -> str:
     """Redact secrets in ``text``, including the request's own secret header values."""
-    cleaned = str(scrub_value(text))
-    for key, val in headers.items():
-        lowered = str(key).lower()
-        if (lowered in SECRET_HEADERS or is_secret_key(lowered)) and val:
-            cleaned = cleaned.replace(str(val), REDACTED)
-    return cleaned
+    keys = _app_secret_keys(request)
+    values = {str(val) for key, val in request.headers.items() if _is_secret_header(key, keys)}
+    # An error can name only the token, or only the value of one cookie.
+    parts = [value.partition(" ")[2] for value in values]
+    for separators in (";", "[;,]"):  # a cookie can hold a comma
+        parts += [p.partition("=")[2] for value in values for p in re.split(separators, value)]
+    parts += [part.strip(' "') for part in parts]
+    # A shorter one is in many words, and is no secret.
+    values.update(part for part in parts if len(part.strip()) >= _MIN_SECRET_LENGTH)
+    return redact_text(text, normalize_extra_keys(keys), also=values)
+
+
+def _app_secret_keys(request: Request) -> Collection[str]:
+    """``Options.log_secret_keys`` of the app that answers ``request``."""
+    options = getattr(request._app, "options", None)
+    return getattr(options, "log_secret_keys", ())
 
 
 def _is_library(filename: str) -> bool:
@@ -133,17 +154,17 @@ def render_prod_html(status: int, detail: str) -> Response:
 def render_debug_html(request: Request, exc: BaseException, status: int, detail: str) -> Response:
     """The page with the traceback that a developer gets for a server error."""
     exc_name = html.escape(type(exc).__name__, quote=True)
-    raw_msg = scrub_secret_text(str(exc), request.headers)
+    raw_msg = scrub_secret_text(str(exc), request)
     safe_msg = html.escape(raw_msg, quote=True)
     safe_detail = html.escape(detail, quote=True)
     safe_method = html.escape(request.method, quote=True)
     safe_path = html.escape(request.path, quote=True)
     raw_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    safe_tb = _collapse_library_frames(scrub_secret_text(raw_tb, request.headers))
+    safe_tb = _collapse_library_frames(scrub_secret_text(raw_tb, request))
 
     header_rows = "".join(
         f"<tr><th>{html.escape(k, quote=True)}</th><td>{html.escape(v, quote=True)}</td></tr>"
-        for k, v in scrub_headers(request.headers)
+        for k, v in scrub_headers(request.headers, extra_secret_keys=_app_secret_keys(request))
     )
     body = (
         "<!doctype html>"

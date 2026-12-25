@@ -18,7 +18,7 @@ from admin_app import Base, Browser, User, app_options
 from karu import db, orm
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, undefer
 
 from karu_admin import AdminPackage, Resource, anyone
@@ -154,12 +154,14 @@ def _values(page: Any) -> dict[str, str]:
     inputs = r'<input (?:id="field-\w+"|type="hidden") name="(\w+)"[^>]*value="([^"]*)"'
     found = dict(re.findall(inputs, page.text))
     areas = re.findall(r'<textarea id="field-\w+" name="(\w+)"[^>]*>\n([^<]*)<', page.text)
-    found |= {name: text.replace("\n", "\r\n") for name, text in areas}
+    found |= {name: "\r\n".join(text.splitlines()) for name, text in areas}
     for name, body in re.findall(
         r'<select id="field-\w+" name="(\w+)".*?>(.*?)</select>', page.text, re.S
     ):
         chosen = re.search(r'value="([^"]*)" selected', body)
         found[name] = chosen[1] if chosen else ""
+    # Browsers leave out seconds that are zero.
+    found = {name: re.sub(r"(\d\d:\d\d):00$", r"\1", text) for name, text in found.items()}
     return {name: unescape(text) for name, text in found.items()}
 
 
@@ -412,10 +414,11 @@ async def _with_a_box(
 async def test_two_people_can_change_different_fields(database: str) -> None:
     async with _with_a_box(database) as (client, read):
         first = _values(await client.get(BOX))
-        (await _save(client, BOX, size="9")).assert_redirect()
+        (await _save(client, BOX, size="9", opened_at="2026-07-03T09:00")).assert_redirect()
         (await client.post(BOX, data=first | {"label": "Two"})).assert_redirect()
         box = await read()
         assert (box.label, box.size) == ("Two", 9)
+        assert box.opened_at == datetime(2026, 7, 3, tzinfo=UTC)
 
 
 async def test_a_mistake_does_not_lose_what_was_typed(database: str) -> None:
@@ -473,7 +476,7 @@ async def test_a_form_of_the_app_gets_real_values(database: str) -> None:
     async with _with_a_box(database, form=BoxForm) as (client, read):
         page = (await client.get(BOX)).assert_dont_see('name="code"')
         sent = _values(page)
-        assert sent["opened_at"] == "2026-07-01T09:00:00"
+        assert sent["opened_at"] == "2026-07-01T09:00"
         done = await client.post(
             BOX, data=sent | {"label": "Two", "opened_at": "2026-07-02T09:00", "code": "b"}
         )
@@ -489,6 +492,47 @@ async def test_a_form_of_the_app_gets_real_values(database: str) -> None:
         async with db.session() as session:
             made = await session.get_one(Box, "c")
             assert (made.size, made.settings, made.opened_at) == (3, {"y": 2}, None)
+
+
+class Step(BaseModel):
+    x: int
+
+
+class StrictForm(BaseModel):
+    """Is wrong about which fields can be empty, and wants the right types."""
+
+    model_config = ConfigDict(strict=True)
+
+    code: str
+    label: str
+    size: int
+    settings: Step
+    weight: Decimal | None = None
+    story: str | None = None
+    slug: str | None = None
+
+
+async def test_a_form_of_the_app_changes_only_what_it_should(database: str) -> None:
+    async with _with_a_box(database, form=StrictForm) as (client, read):
+        async with db.session() as session:
+            await session.execute(sa.update(Box).values(story="One\r\nTwo", weight=Decimal("1.5")))
+        done = await _save(client, BOX)
+        page = await client.get(done.assert_redirect().headers["location"])
+        page.assert_see_text("Nothing was changed.")
+        (await _save(client, BOX, size="6", settings='{"x": 2}')).assert_redirect()
+        box = await read()
+        assert (box.size, box.settings, box.story, box.slug) == (6, {"x": 2}, "One\r\nTwo", "")
+
+        new = {"code": "c", "label": "Three", "settings": '{"x": 2}', "size": "1", "slug": ""}
+        (await client.post("/admin/data/boxes/new", data=new)).assert_redirect()
+        async with db.session() as session:
+            assert (await session.get_one(Box, "c")).slug == ""
+
+
+async def test_the_page_after_a_save_reads_from_the_primary(database: str) -> None:
+    async with _with_a_box(database) as (client, _read):
+        done = await _save(client, BOX, size="6")
+        assert "karu_db_sticky" in done.headers["set-cookie"]
 
 
 async def test_a_form_of_the_app_names_the_part_of_a_field(database: str) -> None:

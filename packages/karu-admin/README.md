@@ -97,7 +97,7 @@ class PostForm(BaseModel):
 Resource(Post, form=PostForm, can_create=anyone, can_edit=anyone)
 ```
 
-The app doesn't start if the form has other fields, or lacks one that the constructor needs. Your form gets real values, such as a list for a JSON column and a time with its zone, and it always gets every field, because one of its rules may compare two of them. An empty field gets the form's default. What the form returns is saved, also in fields that nobody touched, except for the primary key, which stays as it is. Who may save is up to `can_create` and `can_edit`, so the form can't have an `authorize()`. Code that must run on every change belongs in the model's events.
+The app doesn't start if the form has other fields, or lacks one that the constructor needs. Your form gets real values, such as a list for a JSON column, a `Decimal` or an `Enum`. A date with a time is in UTC, and has its zone if the column has one. The form always gets every field, because one of its rules may compare two of them. An empty field gets the form's default. What the form returns is saved, also in fields that nobody touched, except for the primary key, which stays as it is. Who may save is up to `can_create` and `can_edit`, so the form can't have an `authorize()`. Code that must run on every change belongs in the model's events.
 
 ### Delete and restore
 

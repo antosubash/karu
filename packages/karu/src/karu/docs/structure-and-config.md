@@ -216,7 +216,9 @@ The server, `queue:work` and `schedule:work` also warn when the database or Redi
 
 ## Structured Logging (`karu.log`)
 
-Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic secret redaction (`SECRET_KEYS`, `REDACTED`, `scrub_processor`, `scrub_value`, `is_secret_key`, `is_refused_secret`). A key is secret when it is in `SECRET_KEYS` or ends in such a name (`db_password`, `github_token`). Dataclasses, Pydantic models and the text of other objects are redacted too.
+Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic secret redaction (`SECRET_KEYS`, `REDACTED`, `scrub_processor`, `scrub_value`, `is_secret_key`, `is_refused_secret`). A key is secret when it is in `SECRET_KEYS` or ends in such a name (`db_password`, `github_token`). Dataclasses, Pydantic models and the text of other objects are redacted too. `Options(log_secret_keys=("pin_code",))` adds names of your own, which debug error pages hide as well.
+
+In text, a value is redacted when its name comes before it, as in `api_key=x`, `password: x`, JSON, a query string, a header or `--password x`. An unquoted value ends at the first space, so log a passphrase with spaces as a field (`log.info("login", passphrase=value)`) and not inside a message.
 
 - Emit logs: `debug`, `info`, `warning`, `error`, `exception`, `logger`.
 - Scope attributes: `with_`, `without`, `with_hidden`, `without_hidden`, `hidden`, `attrs`, `value`.

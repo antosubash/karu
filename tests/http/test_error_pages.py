@@ -67,6 +67,23 @@ async def test_the_traceback_in_the_log_is_redacted() -> None:
     assert "abc123" not in stream.getvalue()
 
 
+async def test_debug_answers_hide_the_secrets_that_the_log_hides() -> None:
+    async def boom(request: Request) -> Response:
+        raise RuntimeError("pin_code=hunter2 password: hunter2 sent swordfish")
+
+    options = _options(
+        lambda r: r.get("/boom", boom), env={"APP_DEBUG": "true"}, log_secret_keys=("pin_code",)
+    )
+    headers = {"Pin-Code": "swordfish", "Referer": "http://h/reset?token=hunter2&page=1"}
+    async with TestClient(options) as client:
+        for accept in (_HTML, _JSON):
+            text = (await client.get("/boom", headers=headers | accept)).text
+            assert "RuntimeError" in text
+            assert "[REDACTED]" in text
+            assert "hunter2" not in text
+            assert "swordfish" not in text
+
+
 async def test_database_errors_answer_with_their_status() -> None:
     async def missing(request: Request) -> Response:
         raise NotFoundError("SELECT secret_column FROM things")

@@ -6,11 +6,10 @@ import dataclasses
 import inspect
 import re
 from collections import deque
-from collections.abc import Callable, Collection, Mapping, MutableMapping, Set, ValuesView
+from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping, Set, ValuesView
 from datetime import date, time, timedelta
 from decimal import Decimal
 from enum import Enum
-from functools import lru_cache
 from pathlib import PurePath
 from typing import Any
 from uuid import UUID
@@ -18,86 +17,17 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from karu._internal.json import is_secret_type
-from karu._internal.password_fields import PASSWORD_FIELDS
+from karu.log._secret_text import (
+    REDACTED,
+    SECRET_KEYS,
+    names_secret,
+    normalize_extra_keys,
+    redact_text,
+)
 
-REDACTED = "[REDACTED]"
 _MAX_DEPTH = 16
-
-SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
-    {
-        "access_key",
-        "api_key",
-        "apikey",
-        "app_key",
-        "app_previous_keys",
-        "authorization",
-        "client_secret",
-        "cookie",
-        "credentials",
-        "csrf_token",
-        "database_url",
-        "db_url",
-        "passphrase",
-        "passwd",
-        "private_key",
-        "proxy_authorization",
-        "redis_url",
-        "remember_token",
-        "secret",
-        "secret_key",
-        "set_cookie",
-        "token",
-        "access_token",
-        "refresh_token",
-        "x_api_key",
-        "x_auth_token",
-        "x_csrf_token",
-    }
-)
-
-# Names built from a known one, such as ``slack_api_token`` or ``s3_secret_access_key``.
-_SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in SECRET_KEYS)
-
-# Lengths are limited so that a long text without a match takes linear time.
-_URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/\s:@?#]*):([^/\s@?#]+)@")
-# People paste database passwords unescaped, so this one runs up to the last "@"
-# and only stops at a quote that ends the URL.
-_DATABASE_USERINFO_RE = re.compile(
-    r"((?:postgres(?:ql)?(?:\+\w{1,16})?|rediss?)://)([^/\s:]{0,128}):"
-    r"((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
-    re.IGNORECASE,
-)
 # For text that is only a URL, so the password can hold anything.
 _WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:/]*):.*@", re.DOTALL)
-# In names such as ``dbPassword`` and ``AWSSecretKey``.
-_WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]{1,64})=")
-_QUERY_VALUE_RE = re.compile(r"[^&#\s'\"]+")
-# ``password='x'``, ``'password': 'x'`` and ``('password', 'x')``, as objects are shown.
-_FIELD_NAME_RE = re.compile(
-    r"""\b(\w{1,64})=|(['"])([\w-]{1,64})\2:\s?|\(b?(['"])([\w-]{1,64})\4,\s"""
-)
-# A quoted string (escaped when it is inside another one), a call or collection, or a bare word.
-# A string that was cut off and a nested collection run to the end of the line, so that the rest
-# of a traceback stays readable.
-_FIELD_VALUE_RE = re.compile(
-    r"""b?(?:'(?:[^'\\]|\\.)*+'|"(?:[^"\\]|\\.)*+"|\\++(['"]).*?(?<!\\)\\++\1|['"][^\n]*)"""
-    r"""|b?\\++['"][^\n]*"""
-    r"""|[\w.]*[(\[{](?:[^()\[\]{}]*[)\]}]|[^\n]*)"""
-    r"""|[^\s,)\]}&'"]+""",
-    re.DOTALL,
-)
-_INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
-_INLINE_BASIC_RE = re.compile(
-    r"\b((?i:Basic))\s+"
-    r"(?=[A-Za-z0-9+/=_-]*(?:[0-9+/=_-]|[a-z][A-Z]|[A-Z]{2,}[a-z]|[A-Z][a-z]+[A-Z]))"
-    r"([A-Za-z0-9+/=_-]{4,})"
-)
-
-# One of these is in every text that a pattern above finds something in. Most values in a log line,
-# such as a path or an id, have none, and don't need the slower search.
-_MAY_HOLD_SECRET_RE = re.compile(r"""[\s=(]|://|['"]:""")
-_MAX_CACHED_NAME = 64
 
 __all__ = [
     "REDACTED",
@@ -111,39 +41,15 @@ __all__ = [
 ]
 
 
-def _normalize_key(key: str) -> str:
-    return key.strip().lower().replace("-", "_")
-
-
 def _key_text(key: Any) -> str:
     if isinstance(key, Enum):
         key = key.value
     return key.decode("latin-1") if isinstance(key, bytes) else str(key)
 
 
-def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
-    if not extra_secret_keys:
-        return frozenset()
-    return frozenset(_normalize_key(k) for k in extra_secret_keys if k and k.strip())
-
-
-def _names_secret(key: str, extra_keys: frozenset[str]) -> bool:
-    # A client can send long names, which must not fill the cache.
-    check = _is_secret_name if len(key) <= _MAX_CACHED_NAME else _is_secret_name.__wrapped__
-    return check(key, extra_keys)
-
-
-@lru_cache(maxsize=1024)
-def _is_secret_name(key: str, extra_keys: frozenset[str]) -> bool:
-    return any(
-        name in SECRET_KEYS or name in extra_keys or name.endswith(_SECRET_KEY_SUFFIXES)
-        for name in (_normalize_key(key), _normalize_key(_WORD_START_RE.sub("_", key)))
-    )
-
-
 def is_secret_key(key: str, *, extra_secret_keys: Collection[str] = ()) -> bool:
     """Return True when key names a sensitive field (case-insensitive), as ``*_token`` does."""
-    return _names_secret(key, _normalize_extra_keys(extra_secret_keys))
+    return names_secret(key, normalize_extra_keys(extra_secret_keys))
 
 
 def is_refused_secret(value: Any) -> bool:
@@ -151,7 +57,7 @@ def is_refused_secret(value: Any) -> bool:
     return is_secret_type(type(value))
 
 
-_PLAIN_TYPES = (int, float, date, time, timedelta, Decimal, UUID, PurePath, Enum)
+_PLAIN_TYPES = (int, float, date, time, timedelta, Decimal, UUID)
 _LIST_TYPES = (list, tuple, Set, deque, ValuesView)
 _LOG_KEY_TYPES = (str, int, float, type(None))  # the keys that json.dumps accepts
 
@@ -183,20 +89,34 @@ def _object_fields(value: Any) -> dict[str, Any] | None:
     }
 
 
+def _is_pair(value: Any) -> bool:
+    """Whether ``value`` is a name and its value. A list is one only with a header's bytes."""
+    if not isinstance(value, (tuple, list)) or len(value) != 2:
+        return False
+    return isinstance(value[0], (str, bytes) if isinstance(value, tuple) else bytes)
+
+
 class _Scrubber:
     """Redacts values with one set of secret key names."""
 
     __slots__ = ("_extra_keys",)
 
     def __init__(self, extra_secret_keys: Collection[str]) -> None:
-        self._extra_keys = _normalize_extra_keys(extra_secret_keys)
+        self._extra_keys = normalize_extra_keys(extra_secret_keys)
 
     def scrub(self, value: Any, *, key: str | None = None, parents: tuple[int, ...] = ()) -> Any:
         """Return a redacted copy; ``parents`` are the ids of the objects ``value`` is inside."""
-        if (key is not None and _names_secret(key, self._extra_keys)) or is_refused_secret(value):
+        if (key is not None and self._names_secret(key)) or is_refused_secret(value):
             return REDACTED
+        if type(value) is str:  # most values
+            return redact_text(value, self._extra_keys)
+        if isinstance(value, Enum):
+            return self._scrub_member(value, parents)
         if value is None or isinstance(value, _PLAIN_TYPES):
             return value
+        if isinstance(value, PurePath):
+            shown = self._scrub_text(str(value))
+            return value if shown == str(value) else shown
         if len(parents) >= _MAX_DEPTH:
             return "[REDACTED:MAX_DEPTH]"
         if isinstance(value, str):
@@ -205,10 +125,11 @@ class _Scrubber:
             return "..."
         inside = (*parents, id(value))
         if isinstance(value, _LIST_TYPES) and not hasattr(value, "_fields"):
-            if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], (str, bytes)):
+            if _is_pair(value):
                 name, item = value  # such as one of ``headers.items()``
-                return self.scrub(name), self.scrub(item, key=_key_text(name), parents=inside)
-            items = [self.scrub(item, parents=inside) for item in value]
+                pair = self.scrub(name), self.scrub(item, key=_key_text(name), parents=inside)
+                return pair if isinstance(value, tuple) else list(pair)
+            items = self._scrub_items(value, inside)
             return tuple(items) if isinstance(value, tuple) else items
         if isinstance(value, Mapping):
             fields: Any = value
@@ -220,35 +141,48 @@ class _Scrubber:
         if not isinstance(fields, Mapping):
             return self.scrub(fields, parents=inside)
         return {
-            k if isinstance(k, _LOG_KEY_TYPES) else str(k): self.scrub(
-                item, key=_key_text(k), parents=inside
-            )
+            self.scrub_key(k): self.scrub(item, key=_key_text(k), parents=inside)
             for k, item in fields.items()
         }
 
-    def _scrub_text(self, text: str) -> str:
-        """Redact credentials in URLs, ``Authorization`` values, query strings and shown objects."""
-        if type(text) is str and _MAY_HOLD_SECRET_RE.search(text) is None:
-            return text
-        cleaned = _DATABASE_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
-        cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
-        cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
-        cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
-        cleaned = self._skip_secrets(cleaned, _QUERY_NAME_RE, _QUERY_VALUE_RE)
-        return self._skip_secrets(cleaned, _FIELD_NAME_RE, _FIELD_VALUE_RE)
+    def scrub_key(self, key: Any) -> Any:
+        """Return ``key`` as a key that a log line can have, without secrets."""
+        if type(key) is str and key.isidentifier():  # most keys
+            return key
+        if isinstance(key, _LOG_KEY_TYPES) and not isinstance(key, str):
+            return key
+        return self._scrub_text(key if isinstance(key, str) else str(key))
 
-    def _skip_secrets(self, text: str, name_re: re.Pattern[str], value_re: re.Pattern[str]) -> str:
-        """Redact the value after each secret name; other values can hold such names themselves."""
-        parts: list[str] = []
-        done = 0
-        for field in name_re.finditer(text):
-            name = field[field.lastindex or 0]
-            if field.start() < done or not _names_secret(name, self._extra_keys):
-                continue
-            if value := value_re.match(text, field.end()):
-                parts += text[done : field.end()], REDACTED
-                done = value.end()
-        return "".join((*parts, text[done:]))
+    def _scrub_items(self, items: Iterable[Any], parents: tuple[int, ...]) -> list[Any]:
+        scrubbed: list[Any] = []
+        option: str | None = None  # ``--password``, whose value is the next item of a command
+        for item in items:
+            is_option = isinstance(item, str) and item.startswith("-")
+            scrubbed.append(self.scrub(item, key=None if is_option else option, parents=parents))
+            option = item if is_option and item.startswith("--") else None
+        return scrubbed
+
+    def _scrub_member(self, member: Enum, parents: tuple[int, ...]) -> Any:
+        """Return ``member`` itself, unless its value holds a secret or its name says so."""
+        value = member.value
+        if isinstance(value, _PLAIN_TYPES):
+            return member
+        if isinstance(value, str):
+            # ``PASSWORD = "password"`` names a field.
+            if self._names_secret(member.name) and not self._names_secret(value):
+                return REDACTED
+            before = value
+        else:
+            before = repr(value)
+        cleaned = self.scrub(value, parents=parents)
+        shown = cleaned if isinstance(cleaned, str) else repr(cleaned)
+        return member if shown == before else cleaned
+
+    def _names_secret(self, key: str) -> bool:
+        return names_secret(key, self._extra_keys)
+
+    def _scrub_text(self, text: str) -> str:
+        return redact_text(text, self._extra_keys)
 
 
 def scrub_value(
@@ -278,8 +212,12 @@ def make_scrub_processor(
         event_dict: MutableMapping[str, Any],
     ) -> MutableMapping[str, Any]:
         del logger, method_name
-        for key in list(event_dict.keys()):
-            event_dict[key] = scrubber.scrub(event_dict[key], key=str(key))
+        for key in list(event_dict):
+            value = scrubber.scrub(event_dict[key], key=str(key))
+            shown = scrubber.scrub_key(key)
+            if shown != key:
+                del event_dict[key]
+            event_dict[shown] = value
         return event_dict
 
     return _processor

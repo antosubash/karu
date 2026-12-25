@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from karu.brand.contrast import contrast_problems, contrast_ratio
 from karu.brand.css import THEME_CSS_PATH, ThemeStylesheet, render_theme_css
 from karu.brand.middleware import (
     THEME_COOKIE_NAME,
@@ -25,6 +26,8 @@ __all__ = [
     "ThemePreference",
     "ThemeStylesheet",
     "ThemeTokens",
+    "contrast_problems",
+    "contrast_ratio",
     "current_brand",
     "render_theme_css",
     "set_theme_mode",

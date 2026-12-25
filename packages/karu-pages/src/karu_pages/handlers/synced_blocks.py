@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import sqlalchemy as sa
@@ -18,6 +20,7 @@ from karu_pages.caching import bump_cache_generation
 from karu_pages.events import SyncedBlockSaved, emit
 from karu_pages.models import SyncedBlock
 from karu_pages.settings import Settings
+from karu_pages.studio import editor_view
 from karu_pages.urls import address
 
 
@@ -48,135 +51,92 @@ async def index(request: Request) -> Response:
 
 
 async def create(request: Request) -> Response:
-    """Render the form to create a reusable synced section."""
+    """Render the form that names a new synced section."""
     del request
-    return view(
-        "pages::synced_block_form",
-        {
-            "item": None,
-            "blocks_json": json.dumps(
-                [
-                    {
-                        "type": "cta",
-                        "props": {
-                            "heading": "Stay in the loop",
-                            "body": "Edit this synced section once to update every page.",
-                            "button_label": "Subscribe",
-                            "button_url": "#",
-                            "theme": "accent",
-                        },
-                    }
-                ],
-                indent=2,
-            ),
-            "error": "",
-        },
-    )
+    return view("pages::synced_block_form", {"error": "", "values": {}})
 
 
 async def store(request: Request) -> Response:
-    """Validate and save a new reusable synced section."""
+    """Create an empty synced section and open it in the visual editor."""
     form = await request.form()
     name = str(form.get("name") or "").strip()
     raw_slug = str(form.get("slug") or "").strip()
     description = str(form.get("description") or "").strip()[:500]
-    raw_blocks_json = str(form.get("blocks_json") or "[]").strip()
-
     slug = normalize_slug(raw_slug or name)
+
     error = _validate_fields(name, slug)
-    blocks: list[dict[str, Any]] = []
-    if not error:
-        blocks, error = _parse_and_validate_blocks(raw_blocks_json, self_slug=slug)
-
-    if error:
-        return view(
-            "pages::synced_block_form",
-            {
-                "item": None,
-                "old": {"name": name, "slug": raw_slug, "description": description},
-                "blocks_json": raw_blocks_json,
-                "error": error,
-            },
-            status=422,
-        )
-
     current = user()
     actor_id = str(current.auth_id()) if current is not None else None
-    item = SyncedBlock(
-        name=name,
-        slug=slug,
-        description=description,
-        blocks=blocks,
-        author_id=actor_id,
-    )
-    try:
-        async with db.session() as session:
-            session.add(item)
-            await session.flush()
-    except UniqueViolationError:
-        return view(
-            "pages::synced_block_form",
-            {
-                "item": None,
-                "old": {"name": name, "slug": slug, "description": description},
-                "blocks_json": raw_blocks_json,
-                "error": _("Another synced section already uses this slug."),
-            },
-            status=422,
-        )
+    item = SyncedBlock(name=name, slug=slug, description=description, blocks=[], author_id=actor_id)
+    if not error:
+        try:
+            async with db.session() as session:
+                session.add(item)
+                await session.flush()
+        except UniqueViolationError:
+            error = _("Another synced section already uses this slug.")
+
+    if error:
+        values = {"name": name, "slug": raw_slug, "description": description}
+        return view("pages::synced_block_form", {"error": error, "values": values}, status=422)
 
     await bump_cache_generation()
     await emit(SyncedBlockSaved(item.id, item.slug, action="created", actor_id=actor_id))
-    request.session.flash("pages_status", _("Synced section created."))
-    return redirect(address("synced_blocks.index"), status=303)
+    return redirect(address("synced_blocks.edit", item.id), status=303)
 
 
 async def edit(request: Request) -> Response:
-    """Render the edit form for an existing synced section."""
+    """Open an existing synced section in the visual editor."""
     item = await _find_or_404(request)
-    return view(
-        "pages::synced_block_form",
-        {
-            "item": item,
-            "blocks_json": json.dumps(item.blocks or [], indent=2),
-            "error": "",
-        },
+    return await editor_view(
+        kind="synced",
+        record=_record(item),
+        blocks=item.blocks or [],
+        urls={"save": address("synced_blocks.update", item.id)},
+        context={"item": item},
     )
 
 
 async def update(request: Request) -> Response:
-    """Update a synced section and invalidate cached pages referencing it."""
+    """Save a synced section and invalidate cached pages referencing it."""
     item_id = _item_id(request)
-    form = await request.form()
-    name = str(form.get("name") or "").strip()
-    raw_slug = str(form.get("slug") or "").strip()
-    description = str(form.get("description") or "").strip()[:500]
-    raw_blocks_json = str(form.get("blocks_json") or "[]").strip()
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = None
+    if not isinstance(payload, Mapping):
+        return json_response({"error": _("Request body must be a JSON object.")}, status=422)
 
-    slug = normalize_slug(raw_slug or name)
+    name = str(payload.get("title") or "").strip()
+    slug = normalize_slug(str(payload.get("slug") or "") or name)
+    description = str(payload.get("description") or "").strip()[:500]
     error = _validate_fields(name, slug)
-    blocks: list[dict[str, Any]] = []
-    if not error:
-        blocks, error = _parse_and_validate_blocks(raw_blocks_json, self_slug=slug)
+    if error:
+        return json_response({"error": error}, status=422)
+    registry = services_of(Settings).registry
+    try:
+        blocks = validate_blocks(payload.get("blocks"), registry)
+    except BlockValidationError as exc:
+        return json_response(exc.payload(), status=422)
+    if _references_slug(blocks, slug):
+        return json_response({"error": _("A synced section cannot embed itself.")}, status=422)
 
     current = user()
     actor_id = str(current.auth_id()) if current is not None else None
-
     try:
         async with db.session() as session:
-            item = await session.get(SyncedBlock, item_id)
+            item = await session.get(SyncedBlock, item_id, with_for_update=True)
             if item is None:
                 raise NotFoundError("Synced section was not found.")
-            if error:
-                return view(
-                    "pages::synced_block_form",
+            if payload.get("version") not in (None, _revision(item)):
+                return json_response(
                     {
-                        "item": item,
-                        "old": {"name": name, "slug": raw_slug, "description": description},
-                        "blocks_json": raw_blocks_json,
-                        "error": error,
+                        "error": _(
+                            "This synced section was updated in another session. "
+                            "Reload before saving to avoid overwriting changes."
+                        )
                     },
-                    status=422,
+                    status=409,
                 )
             item.name = name
             item.slug = slug
@@ -184,25 +144,29 @@ async def update(request: Request) -> Response:
             item.blocks = blocks
             await session.flush()
     except UniqueViolationError:
-        async with db.session(read_only=True) as session:
-            existing = await session.get(SyncedBlock, item_id)
-        if existing is None:
-            raise NotFoundError("Synced section was not found.") from None
-        return view(
-            "pages::synced_block_form",
-            {
-                "item": existing,
-                "old": {"name": name, "slug": slug, "description": description},
-                "blocks_json": raw_blocks_json,
-                "error": _("Another synced section already uses this slug."),
-            },
-            status=422,
+        return json_response(
+            {"error": _("Another synced section already uses this slug.")}, status=422
         )
 
     await bump_cache_generation()
     await emit(SyncedBlockSaved(item.id, item.slug, action="updated", actor_id=actor_id))
-    request.session.flash("pages_status", _("Synced section updated across all pages."))
-    return redirect(address("synced_blocks.index"), status=303)
+    return json_response(_record(item) | {"blocks": item.blocks or []})
+
+
+def _record(item: SyncedBlock) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "title": item.name,
+        "slug": item.slug,
+        "description": item.description,
+        "version": _revision(item),
+    }
+
+
+def _revision(item: SyncedBlock) -> str:
+    """Identify what is stored, so that one editor can't silently overwrite another."""
+    stored = json.dumps([item.name, item.slug, item.description, item.blocks], sort_keys=True)
+    return hashlib.sha256(stored.encode()).hexdigest()[:16]
 
 
 async def destroy(request: Request) -> Response:
@@ -228,22 +192,6 @@ def _validate_fields(name: str, slug: str) -> str:
     if not is_valid_slug(slug) or "/" in slug:
         return _("Use lowercase letters, numbers, and hyphens for the synced section slug.")
     return ""
-
-
-def _parse_and_validate_blocks(
-    raw_json: str, *, self_slug: str
-) -> tuple[list[dict[str, Any]], str]:
-    try:
-        parsed = json.loads(raw_json or "[]")
-    except json.JSONDecodeError as exc:
-        return [], f"{_('Blocks must be valid JSON.')} ({exc.msg})"
-    try:
-        validated = validate_blocks(parsed, services_of(Settings).registry)
-    except BlockValidationError as exc:
-        return [], str(exc)
-    if _references_slug(validated, self_slug):
-        return [], _("A synced section cannot embed itself.")
-    return validated, ""
 
 
 def _references_slug(blocks: list[dict[str, Any]], target: str) -> bool:

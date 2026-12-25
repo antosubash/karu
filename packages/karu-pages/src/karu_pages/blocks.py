@@ -33,9 +33,18 @@ _LOOM_ID_RE = re.compile(r"^[a-fA-F0-9]{16,64}$")
 class BlockValidationError(ValueError):
     """Raised when a block tree or property value fails validation."""
 
-    def __init__(self, message: str, *, field: str = "blocks") -> None:
+    def __init__(
+        self, message: str, *, field: str = "blocks", block_id: str = "", prop: str = ""
+    ) -> None:
         super().__init__(message)
         self.field = field
+        self.block_id = block_id
+        self.prop = prop
+        """Dotted path of the refused value, such as ``stars`` or ``items.0.url``."""
+
+    def payload(self) -> dict[str, str]:
+        """Return what the editor needs to point at the refused value."""
+        return {"error": str(self), "block_id": self.block_id, "prop": self.prop}
 
 
 def new_block_id() -> str:
@@ -212,27 +221,36 @@ def filter_known_blocks(
 def validate_blocks(
     raw_blocks: Any,  # noqa: ANN401 - untrusted JSON input
     registry: ComponentRegistry,
+    *,
+    issues: list[BlockValidationError] | None = None,
 ) -> list[dict[str, Any]]:
-    """Validate and canonicalize an entire tree of page blocks."""
+    """Validate and canonicalize an entire tree of page blocks.
+
+    With ``issues``, a refused property value is added to it and replaced by the property's
+    default, so the rest of the tree can still be drawn. A broken tree always raises.
+    """
     if not isinstance(raw_blocks, list):
         raise BlockValidationError("Blocks must be a list.")
-    state = _WalkState()
+    state = _WalkState(issues)
     return [_validate_block_node(item, registry, depth=0, state=state) for item in raw_blocks]
 
 
 def validate_block(
     raw_block: Any,  # noqa: ANN401 - untrusted JSON input
     registry: ComponentRegistry,
+    *,
+    issues: list[BlockValidationError] | None = None,
 ) -> dict[str, Any]:
     """Validate and canonicalize a single block (including any nested slot children)."""
-    state = _WalkState()
+    state = _WalkState(issues)
     return _validate_block_node(raw_block, registry, depth=0, state=state)
 
 
 class _WalkState:
-    __slots__ = ("count", "seen_ids")
+    __slots__ = ("count", "issues", "seen_ids")
 
-    def __init__(self) -> None:
+    def __init__(self, issues: list[BlockValidationError] | None = None) -> None:
+        self.issues = issues
         self.count = 0
         self.seen_ids: set[str] = set()
 
@@ -273,7 +291,9 @@ def _validate_block_node(
         raw_props = {}
     if not isinstance(raw_props, Mapping):
         raise BlockValidationError(f"Props for block {component.type!r} must be an object.")
-    props = _validate_props(component.props, raw_props, component.type)
+    props = _validate_props(
+        component.props, raw_props, component.type, block_id=block_id, issues=state.issues
+    )
 
     slots: dict[str, list[dict[str, Any]]] = {}
     if component.slots:
@@ -302,11 +322,33 @@ def _validate_props(
     schema: tuple[Prop, ...],
     raw: Mapping[str, Any],
     context: str,
+    *,
+    block_id: str = "",
+    path: str = "",
+    issues: list[BlockValidationError] | None = None,
 ) -> dict[str, Any]:
     validated: dict[str, Any] = {}
     for prop in schema:
         value = raw[prop.name] if prop.name in raw else prop.default_value()
-        validated[prop.name] = validate_prop_value(prop, value, context)
+        where = f"{path}{prop.name}"
+        try:
+            if prop.kind == "items":
+                validated[prop.name] = _validate_items(
+                    prop, value, context, block_id=block_id, path=where, issues=issues
+                )
+            else:
+                validated[prop.name] = validate_prop_value(prop, value, context)
+        except BlockValidationError as exc:
+            # An item inside this list already says where it is.
+            problem = (
+                exc
+                if exc.block_id
+                else BlockValidationError(str(exc), block_id=block_id, prop=where)
+            )
+            if issues is None:
+                raise problem from exc
+            issues.append(problem)
+            validated[prop.name] = prop.default_value()
     return validated
 
 
@@ -389,7 +431,15 @@ def _validate_number(prop: Prop, value: Any, context: str) -> int | float:  # no
     return int(numeric) if numeric.is_integer() else numeric
 
 
-def _validate_items(prop: Prop, value: Any, context: str) -> list[dict[str, Any]]:  # noqa: ANN401
+def _validate_items(
+    prop: Prop,
+    value: Any,  # noqa: ANN401
+    context: str,
+    *,
+    block_id: str = "",
+    path: str = "",
+    issues: list[BlockValidationError] | None = None,
+) -> list[dict[str, Any]]:
     if value is None:
         return []
     if not isinstance(value, (list, tuple)):
@@ -399,10 +449,19 @@ def _validate_items(prop: Prop, value: Any, context: str) -> list[dict[str, Any]
             f"{prop.label} on {context!r} can have at most {MAX_ITEMS_PER_PROP} items."
         )
     items: list[dict[str, Any]] = []
-    for item in value:
+    for index, item in enumerate(value):
         if not isinstance(item, Mapping):
             raise BlockValidationError(
                 f"Each item in {prop.label} on {context!r} must be an object."
             )
-        items.append(_validate_props(prop.item_fields, item, f"{context}.{prop.name}"))
+        items.append(
+            _validate_props(
+                prop.item_fields,
+                item,
+                f"{context}.{prop.name}",
+                block_id=block_id,
+                path=f"{path}.{index}.",
+                issues=issues,
+            )
+        )
     return items

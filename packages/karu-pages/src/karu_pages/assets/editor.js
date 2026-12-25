@@ -6,8 +6,23 @@
   if (!bootstrapEl) return;
 
   const data = JSON.parse(bootstrapEl.textContent || "{}");
-  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
-  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") || "" : "";
+  // A synced section is edited like a page, without publishing, history or page settings.
+  const isSynced = data.kind === "synced";
+  const DRAFT_FIELDS = isSynced
+    ? ["title", "slug", "description"]
+    : [
+        "title",
+        "slug",
+        "locale",
+        "description",
+        "og_image",
+        "canonical_url",
+        "noindex",
+        "is_homepage",
+        "publish_at",
+        "unpublish_at",
+      ];
+  const toVersion = (value) => (isSynced ? String(value || "") : Number(value || 1));
 
   const componentsByType = new Map();
   for (const comp of data.components || []) {
@@ -33,7 +48,7 @@
       has_unpublished_changes: Boolean(data.page.has_unpublished_changes),
       publish_at: data.page.publish_at || "",
       unpublish_at: data.page.unpublish_at || "",
-      version: Number(data.page.version || 1),
+      version: toVersion(data.page.version),
       public_url: data.page.public_url || null,
     },
     blocks: deepClone(data.page.blocks || []),
@@ -50,7 +65,22 @@
     renderSeq: 0,
     blockRenderSeq: 0,
     editSeq: 0,
+    canvasStale: false,
+    errors: new Map(), // block id -> [{ prop, error }] for values the server refuses
+    retrySave: false,
+    focusAfterRender: null,
   };
+
+  const server = window.KaruEditorSafety.connect({
+    sessionUrl: urls.session,
+    labels,
+    onSignedOut: () => showSessionBanner(true),
+  });
+  const draft = window.KaruEditorSafety.draft(data.draft_key, () => ({
+    version: state.page.version,
+    page: Object.fromEntries(DRAFT_FIELDS.map((name) => [name, state.page[name]])),
+    blocks: state.blocks,
+  }));
 
   // DOM references
   const paletteListEl = document.getElementById("kp-palette-list");
@@ -94,6 +124,15 @@
   const mediaModalBodyEl = document.getElementById("kp-media-modal-body");
   const mediaModalCloseBtn = document.getElementById("kp-media-modal-close");
   const syncedSlugsListEl = document.getElementById("kp-synced-slugs-list");
+  const editorEl = document.getElementById("kp-editor");
+  const sessionBannerEl = document.getElementById("kp-session-banner");
+  const sessionMessageEl = document.getElementById("kp-session-message");
+  const sessionRetryBtn = document.getElementById("kp-session-retry");
+  const draftModalEl = document.getElementById("kp-draft-modal");
+  const draftMessageEl = document.getElementById("kp-draft-message");
+  const draftStaleEl = document.getElementById("kp-draft-stale");
+  const draftRestoreBtn = document.getElementById("kp-draft-restore");
+  const draftDiscardBtn = document.getElementById("kp-draft-discard");
 
   // Curated inline SVG icon paths + any custom paths contributed by packages via extend(r).icon().
   const ICON_PATHS = {
@@ -250,6 +289,8 @@
   function markDirty(isDirty, { bumpSeq = true } = {}) {
     if (isDirty && bumpSeq) state.editSeq += 1;
     state.dirty = isDirty;
+    if (isDirty) draft.schedule();
+    else draft.clear();
     if (!saveStateEl) return;
     saveStateEl.classList.remove("is-dirty", "is-error");
     if (state.saving) {
@@ -264,7 +305,8 @@
 
   function showError(message) {
     if (!errorBannerEl) return;
-    if (!message) {
+    // The sign-in banner already says this.
+    if (!message || message === labels.session_ended) {
       errorBannerEl.textContent = "";
       errorBannerEl.classList.add("kp-hidden");
       return;
@@ -275,21 +317,131 @@
 
   // ===================== SERVER RENDER & API =====================
 
-  async function apiJson(url, method, body) {
-    const res = await fetch(url, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "X-CSRF-Token": csrfToken,
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+  async function readJson(res) {
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(payload.error || `Request failed (${res.status})`);
+      const error = new Error(payload.error || `Request failed (${res.status})`);
+      error.data = payload;
+      throw error;
     }
     return payload;
+  }
+
+  async function apiJson(url, method, body) {
+    return readJson(
+      await server.send(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      })
+    );
+  }
+
+  async function getJson(url) {
+    return readJson(await server.send(url));
+  }
+
+  function showSessionBanner(visible) {
+    if (!sessionBannerEl) return;
+    if (sessionMessageEl) sessionMessageEl.textContent = labels.session_ended || "";
+    sessionBannerEl.classList.toggle("kp-hidden", !visible);
+  }
+
+  async function retryAfterSignIn() {
+    try {
+      if (!(await server.renew())) return;
+    } catch (err) {
+      showError(err.message);
+      return;
+    }
+    showSessionBanner(false);
+    showError("");
+    const save = state.retrySave;
+    state.retrySave = false;
+    if (save) await savePage();
+    syncCanvasFromServer();
+  }
+
+  // ===================== REFUSED VALUES =====================
+
+  function blockIds(block) {
+    const ids = [block.id];
+    for (const children of Object.values(block.slots || {})) {
+      for (const child of children) ids.push(...blockIds(child));
+    }
+    return ids;
+  }
+
+  // Replace what is known about the blocks in ``scope`` (all of them by default).
+  function setErrors(errors, scope = null) {
+    if (scope) for (const id of scope) state.errors.delete(id);
+    else state.errors.clear();
+    for (const item of errors || []) {
+      if (!state.errors.has(item.block_id)) state.errors.set(item.block_id, []);
+      state.errors.get(item.block_id).push(item);
+    }
+    markErrors();
+  }
+
+  function markErrors() {
+    for (const el of canvasRootEl.querySelectorAll(".kp-canvas-block")) {
+      const found = state.errors.get(el.dataset.blockId);
+      el.classList.toggle("kp-has-error", Boolean(found));
+      if (found) el.dataset.error = found.map((item) => item.error).join(" ");
+      else delete el.dataset.error;
+    }
+    if (!tabBlockEl) return;
+    const found = state.errors.get(state.selectedId) || [];
+    for (const group of tabBlockEl.querySelectorAll("[data-prop]")) {
+      const old = group.querySelector(":scope > .kp-field-error");
+      if (old) old.remove();
+      const item = found.find((entry) => entry.prop === group.dataset.prop);
+      for (const input of group.querySelectorAll(":scope > input, :scope > textarea")) {
+        input.setAttribute("aria-invalid", item ? "true" : "false");
+      }
+      if (!item) continue;
+      const message = document.createElement("p");
+      message.className = "kp-field-error";
+      message.setAttribute("role", "alert");
+      message.textContent = item.error;
+      group.appendChild(message);
+    }
+  }
+
+  // Point at the block a refused save is about, and say which it is.
+  function showRefusedBlock(details) {
+    const loc = details.block_id ? findLocation(state.blocks, details.block_id) : null;
+    if (!loc) return;
+    const schema = componentsByType.get(loc.block.type);
+    selectBlock(details.block_id);
+    setErrors([details], [details.block_id]);
+    showError(`${schema ? schema.label : loc.block.type}: ${details.error}`);
+    revealBlock(details.block_id);
+  }
+
+  function canvasBlock(blockId) {
+    return canvasRootEl.querySelector(`[data-block-id="${CSS.escape(blockId)}"]`);
+  }
+
+  function revealBlock(blockId) {
+    const el = blockId ? canvasBlock(blockId) : null;
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+  }
+
+  // ===================== DRAWERS (SMALL SCREENS) =====================
+
+  function isNarrow() {
+    return Boolean(window.matchMedia && window.matchMedia("(max-width: 64rem)").matches);
+  }
+
+  function openDrawer(name) {
+    if (!editorEl) return;
+    editorEl.dataset.drawer = name;
+    for (const btn of document.querySelectorAll("[data-drawer]")) {
+      if (btn !== editorEl) {
+        btn.setAttribute("aria-expanded", btn.dataset.drawer === name ? "true" : "false");
+      }
+    }
   }
 
   function cancelPendingBlockRender() {
@@ -304,22 +456,36 @@
     cancelPendingBlockRender();
     const seq = ++state.renderSeq;
     const reqEditSeq = state.editSeq;
+    state.canvasStale = true;
     try {
       const payload = await apiJson(urls.render, "POST", { blocks: state.blocks });
       if (seq !== state.renderSeq) return;
-      if (reqEditSeq === state.editSeq) {
+      // Refused values are drawn as their defaults: keep what was typed.
+      if (reqEditSeq === state.editSeq && !(payload.errors || []).length) {
         state.blocks = payload.blocks;
       }
-      if (window.KaruPages) window.KaruPages.unmountWithin(canvasRootEl);
-      canvasRootEl.innerHTML = payload.html || "";
-      ensureEmptyCanvasPlaceholder();
-      applySelectionHighlight();
-      if (window.KaruPages) window.KaruPages.mountAll(canvasRootEl);
+      drawCanvas(payload.html);
+      setErrors(payload.errors);
+      state.canvasStale = false;
       renderLayers();
       showError("");
     } catch (err) {
       showError(err.message);
     }
+  }
+
+  function drawCanvas(html) {
+    const active = document.activeElement;
+    const hadFocus = Boolean(active && canvasRootEl.contains && canvasRootEl.contains(active));
+    if (window.KaruPages) window.KaruPages.unmountWithin(canvasRootEl);
+    canvasRootEl.innerHTML = html || "";
+    ensureEmptyCanvasPlaceholder();
+    applySelectionHighlight();
+    if (window.KaruPages) window.KaruPages.mountAll(canvasRootEl);
+    const next = state.focusAfterRender || state.selectedId;
+    state.focusAfterRender = null;
+    const target = next ? canvasBlock(next) : null;
+    if (target && hadFocus && target.focus) target.focus();
   }
 
   function scheduleSingleBlockRender(blockId) {
@@ -330,6 +496,11 @@
       state.renderTimer = null;
       const loc = findLocation(state.blocks, blockId);
       if (!loc) return;
+      // A canvas that could not be drawn may miss other blocks too.
+      if (state.canvasStale) {
+        syncCanvasFromServer();
+        return;
+      }
       try {
         const payload = await apiJson(urls.render_block, "POST", { block: loc.block });
         if (reqSeq !== state.blockRenderSeq || canvasSeq !== state.renderSeq) return;
@@ -347,6 +518,7 @@
             if (window.KaruPages) window.KaruPages.mountAll(replacement);
           }
         }
+        setErrors(payload.errors, blockIds(loc.block));
         showError("");
       } catch (err) {
         showError(err.message);
@@ -376,7 +548,8 @@
         blocks: state.blocks,
       });
       state.saving = false;
-      if (payload.version !== undefined) state.page.version = Number(payload.version);
+      if (payload.version !== undefined) state.page.version = toVersion(payload.version);
+      showSessionBanner(false);
       if (state.editSeq === savedEditSeq) {
         state.page.title = payload.title;
         state.page.slug = payload.slug;
@@ -406,6 +579,8 @@
         saveStateEl.classList.add("is-error");
       }
       showError(err.message);
+      state.retrySave = Boolean(err.signedOut);
+      if (err.data) showRefusedBlock(err.data);
       return false;
     }
   }
@@ -424,7 +599,7 @@
       state.page.has_unpublished_changes = Boolean(payload.has_unpublished_changes);
       if (payload.publish_at !== undefined) state.page.publish_at = payload.publish_at || "";
       if (payload.unpublish_at !== undefined) state.page.unpublish_at = payload.unpublish_at || "";
-      if (payload.version !== undefined) state.page.version = Number(payload.version);
+      if (payload.version !== undefined) state.page.version = toVersion(payload.version);
       state.page.public_url = payload.public_url;
       syncPageMetaUI();
       refreshHistoryIfVisible();
@@ -443,7 +618,7 @@
       state.page.has_unpublished_changes = Boolean(payload.has_unpublished_changes);
       if (payload.publish_at !== undefined) state.page.publish_at = payload.publish_at || "";
       if (payload.unpublish_at !== undefined) state.page.unpublish_at = payload.unpublish_at || "";
-      if (payload.version !== undefined) state.page.version = Number(payload.version);
+      if (payload.version !== undefined) state.page.version = toVersion(payload.version);
       state.page.public_url = payload.public_url;
       syncPageMetaUI();
       refreshHistoryIfVisible();
@@ -616,7 +791,8 @@
     markDirty(true);
     setActiveTab("block");
     renderInspector();
-    syncCanvasFromServer();
+    openDrawer("");
+    syncCanvasFromServer().then(() => revealBlock(fresh.id));
   }
 
   // ===================== DRAG & DROP ON CANVAS =====================
@@ -771,7 +947,19 @@
       performDrop(dragPayload, target.parentId, target.slotName, target.index);
     });
 
+    // The canvas shows the page: following a link there would leave the editor.
+    canvasRootEl.addEventListener("submit", (ev) => ev.preventDefault());
+    canvasRootEl.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      const target = ev.target;
+      if (!target.classList || !target.classList.contains("kp-canvas-block")) return;
+      ev.preventDefault();
+      selectBlock(target.dataset.blockId);
+      if (isNarrow()) openDrawer("inspector");
+    });
+
     canvasRootEl.addEventListener("click", (ev) => {
+      if (ev.target.closest("a[href]")) ev.preventDefault();
       const actionBtn = ev.target.closest("[data-action]");
       if (actionBtn) {
         ev.preventDefault();
@@ -786,6 +974,10 @@
       if (blockEl) {
         ev.stopPropagation();
         selectBlock(blockEl.dataset.blockId);
+        if (isNarrow()) {
+          openDrawer("inspector");
+          revealBlock(blockEl.dataset.blockId);
+        }
       } else {
         selectBlock(null);
       }
@@ -919,6 +1111,8 @@
       state.selectedId = copy.id;
     } else if (action === "delete") {
       pushHistory();
+      const neighbour = loc.list[loc.index + 1] || loc.list[loc.index - 1];
+      state.focusAfterRender = neighbour ? neighbour.id : null;
       loc.list.splice(loc.index, 1);
       if (state.selectedId === blockId) state.selectedId = null;
     } else {
@@ -1047,6 +1241,7 @@
     actionsRow.appendChild(delBtn);
 
     tabBlockEl.appendChild(actionsRow);
+    markErrors();
   }
 
   let activeMediaCallback = null;
@@ -1057,9 +1252,7 @@
     mediaModalEl.classList.remove("kp-hidden");
     mediaModalBodyEl.textContent = labels.uploading || "Loading…";
     try {
-      const res = await fetch(urls.media, { headers: { Accept: "application/json" } });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+      const payload = await getJson(urls.media);
       const items = payload.items || [];
       mediaModalBodyEl.textContent = "";
       if (!items.length) {
@@ -1101,17 +1294,8 @@
     if (!urls.media_upload) throw new Error("Media upload endpoint is unavailable.");
     const formData = new FormData();
     formData.append("file", file);
-    const res = await fetch(urls.media_upload, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "X-CSRF-Token": csrfToken,
-      },
-      body: formData,
-    });
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(payload.error || `Upload failed (${res.status})`);
-    return payload.item;
+    const res = await server.send(urls.media_upload, { method: "POST", body: formData });
+    return (await readJson(res)).item;
   }
 
   function wrapTextareaSelection(ta, before, after, placeholder, onChange) {
@@ -1124,9 +1308,11 @@
     onChange(ta.value);
   }
 
-  function buildScalarControl(prop, currentVal, onChange, idSuffix = "") {
+  function buildScalarControl(prop, currentVal, onChange, idSuffix = "", path = "") {
     const group = document.createElement("div");
     group.className = "kp-prop-group";
+    // Where the server says a refused value is, such as "stars" or "items.0.url".
+    group.dataset.prop = path || prop.name;
     const inputId = idSuffix ? `kp-prop-${prop.name}-${idSuffix}` : `kp-prop-${prop.name}`;
 
     if (prop.kind === "boolean") {
@@ -1321,6 +1507,7 @@
   function buildItemsControl(blockId, initialItems, prop) {
     const wrap = document.createElement("div");
     wrap.className = "kp-prop-group";
+    wrap.dataset.prop = prop.name;
 
     const head = document.createElement("div");
     head.className = "kp-items-head";
@@ -1441,7 +1628,8 @@
               markDirty(true);
               scheduleSingleBlockRender(blockId);
             },
-            `${prop.name}-${index}`
+            `${prop.name}-${index}`,
+            `${prop.name}.${index}.${field.name}`
           )
         );
       }
@@ -1501,9 +1689,7 @@
   async function loadSyncedSlugs() {
     if (!syncedSlugsListEl || !urls.synced_blocks) return;
     try {
-      const res = await fetch(urls.synced_blocks, { headers: { Accept: "application/json" } });
-      if (!res.ok) return;
-      const payload = await res.json().catch(() => ({}));
+      const payload = await getJson(urls.synced_blocks);
       syncedSlugsListEl.textContent = "";
       for (const item of payload.items || []) {
         const opt = document.createElement("option");
@@ -1726,19 +1912,34 @@
           return;
         }
         state.dirty = false;
+        draft.clear();
       });
     }
+
+    if (sessionRetryBtn) sessionRetryBtn.addEventListener("click", () => retryAfterSignIn());
+    for (const btn of document.querySelectorAll("button[data-drawer]")) {
+      btn.addEventListener("click", () => {
+        openDrawer(editorEl.dataset.drawer === btn.dataset.drawer ? "" : btn.dataset.drawer);
+      });
+    }
+    for (const btn of document.querySelectorAll("[data-drawer-close]")) {
+      btn.addEventListener("click", () => openDrawer(""));
+    }
+    window.addEventListener("pagehide", () => draft.flush());
 
     // Warn before leaving the Studio with unsaved edits.
     if (typeof window.addEventListener === "function") {
       window.addEventListener("beforeunload", (ev) => {
         if (!state.dirty) return;
+        draft.flush();
         ev.preventDefault();
         ev.returnValue = labels.leave_warning || "You have unsaved changes.";
       });
     }
 
     document.addEventListener("keydown", (ev) => {
+      // Nothing behind the question about unsaved changes may be edited.
+      if (draftModalEl && !draftModalEl.classList.contains("kp-hidden")) return;
       const mod = ev.metaKey || ev.ctrlKey;
       if (mod && ev.key.toLowerCase() === "s") {
         ev.preventDefault();
@@ -1755,6 +1956,7 @@
       if (inField) return;
 
       if (ev.key === "Escape") {
+        openDrawer("");
         selectBlock(null);
         return;
       }
@@ -1783,7 +1985,11 @@
         pasteCopiedBlock();
         return;
       }
-      if ((ev.key === "Delete" || ev.key === "Backspace") && state.selectedId) {
+      // Only on the canvas (or with nothing focused), never from a toolbar button.
+      const onCanvas =
+        ev.target === document.body ||
+        Boolean(canvasRootEl.contains && canvasRootEl.contains(ev.target));
+      if ((ev.key === "Delete" || ev.key === "Backspace") && state.selectedId && onCanvas) {
         ev.preventDefault();
         handleBlockAction(state.selectedId, "delete");
         return;
@@ -1819,9 +2025,7 @@
   async function loadSnapshots() {
     if (!historyListEl || !urls.snapshots) return;
     try {
-      const res = await fetch(urls.snapshots, { headers: { Accept: "application/json" } });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+      const payload = await getJson(urls.snapshots);
       renderSnapshots(payload.snapshots || []);
     } catch (err) {
       showError(err.message);
@@ -1920,6 +2124,8 @@
       labels.confirm_restore ||
       "Restore this snapshot? Your current page state will be snapshotted first.";
     if (!window.confirm(msg)) return;
+    // Save first, so that the snapshot of the current state holds the latest edits.
+    if (state.dirty && !(await savePage())) return;
     btn.disabled = true;
     btn.textContent = labels.restoring || "Restoring…";
     try {
@@ -1942,7 +2148,7 @@
       state.page.has_unpublished_changes = Boolean(payload.has_unpublished_changes);
       if (payload.publish_at !== undefined) state.page.publish_at = payload.publish_at || "";
       if (payload.unpublish_at !== undefined) state.page.unpublish_at = payload.unpublish_at || "";
-      if (payload.version !== undefined) state.page.version = Number(payload.version);
+      if (payload.version !== undefined) state.page.version = toVersion(payload.version);
       state.page.public_url = payload.public_url || null;
       state.blocks = payload.blocks || [];
       state.selectedId = null;
@@ -1951,11 +2157,9 @@
       resetTypingHistory();
       updateHistoryButtons();
 
-      if (window.KaruPages) window.KaruPages.unmountWithin(canvasRootEl);
-      canvasRootEl.innerHTML = payload.html || "";
-      ensureEmptyCanvasPlaceholder();
-      applySelectionHighlight();
-      if (window.KaruPages) window.KaruPages.mountAll(canvasRootEl);
+      drawCanvas(payload.html);
+      setErrors([]);
+      state.canvasStale = false;
 
       renderInspector();
       renderLayers();
@@ -1973,6 +2177,53 @@
     }
   }
 
+  // ===================== UNSAVED DRAFT =====================
+
+  function offerDraft() {
+    const found = draft.read();
+    if (!found || !draftModalEl) return;
+    const same =
+      JSON.stringify(found.blocks) === JSON.stringify(state.blocks) &&
+      DRAFT_FIELDS.every((name) => found.page[name] === state.page[name]);
+    if (same) {
+      draft.clear();
+      return;
+    }
+    const when = formatTimestamp(new Date(found.time).toISOString());
+    draftMessageEl.textContent = (labels.draft_found || "Unsaved changes from {time}.").replace(
+      "{time}",
+      when
+    );
+    if (String(found.version) !== String(state.page.version)) {
+      draftStaleEl.textContent = labels.draft_stale || "";
+      draftStaleEl.classList.remove("kp-hidden");
+    }
+    const close = () => {
+      draftModalEl.classList.add("kp-hidden");
+      editorEl.inert = false;
+    };
+    draftRestoreBtn.addEventListener("click", () => {
+      close();
+      pushHistory();
+      for (const name of DRAFT_FIELDS) {
+        if (found.page[name] !== undefined) state.page[name] = found.page[name];
+      }
+      state.blocks = found.blocks;
+      markDirty(true);
+      syncPageMetaUI();
+      renderInspector();
+      renderLayers();
+      syncCanvasFromServer();
+    });
+    draftDiscardBtn.addEventListener("click", () => {
+      close();
+      draft.clear();
+    });
+    editorEl.inert = true;
+    draftModalEl.classList.remove("kp-hidden");
+    draftRestoreBtn.focus();
+  }
+
   // ===================== BOOTSTRAP =====================
 
   renderPalette();
@@ -1984,4 +2235,5 @@
   updateHistoryButtons();
   syncPageMetaUI();
   loadSyncedSlugs();
+  offerDraft();
 })();

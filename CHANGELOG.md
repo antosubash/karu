@@ -14,10 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Page builder:** synced sections are edited in the visual editor instead of as JSON. The builder's `POST /synced-blocks/{id}/update` form route is now `PUT /synced-blocks/{id}` with a JSON body.
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Fixed
 
+- **Page builder:** editing a synced section no longer opens with its name, slug and description blank.
+- **Page builder:** when the session ends, the editor asks you to sign in again and retry, and unsaved changes are kept in the browser and offered back after a reload.
+- **Page builder:** a refused value (such as a number out of range) is shown on its block and field. The other blocks are still drawn, and a refused save says which block it is about.
+- **Page builder:** the editor and its lists fit phones and tablets, and blocks can be focused and selected with the keyboard. Delete and Backspace remove a block only from the canvas.
 - **Admin:** `admin:members` now formats membership timestamps with `display.text_of()` instead of raw microsecond ISO strings.
 - **CLI:** `default_commands()` now registers `ai:prune` only when `pydantic_ai` (`karu[ai]`) is installed, matching the optional-extra gating of `sqlalchemy` commands.
 - **Localization:** `i18n:extract` no longer reports untranslated counts as needing translation for English source locales, matching `i18n:check`.

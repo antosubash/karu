@@ -25,9 +25,12 @@ async def store(request: Request) -> Response:
             {"error": _("Expected a JSON object with a 'block' object.")}, status=422
         )
     settings = services_of(Settings)
+    issues: list[BlockValidationError] = []
     try:
-        validated = validate_block(payload["block"], settings.registry)
+        validated = validate_block(payload["block"], settings.registry, issues=issues)
     except BlockValidationError as exc:
         return json_response({"error": str(exc), "field": exc.field}, status=422)
     html: Markup = await render_single_block(validated, editing=True, registry=settings.registry)
-    return json_response({"block": validated, "html": str(html)})
+    return json_response(
+        {"block": validated, "html": str(html), "errors": [issue.payload() for issue in issues]}
+    )

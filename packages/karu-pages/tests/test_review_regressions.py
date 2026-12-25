@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 from karu import Options, dates, db
-from pages_app import Browser, app_options, create_user, sign_in
+from pages_app import Browser, app_options, create_user, extract_meta_csrf, sign_in
 
 import karu_pages
 from karu_pages import (
@@ -159,17 +159,12 @@ async def test_synced_block_update_duplicate_slug_returns_422() -> None:
 
         edit_page = await client.get(f"/builder/synced-blocks/{beta_id}/edit")
         edit_page.assert_status(200)
-        csrf = _csrf(edit_page.text)
+        csrf = extract_meta_csrf(edit_page.text)
 
-        clash = await client.post(
-            f"/builder/synced-blocks/{beta_id}/update",
-            data={
-                "_token": csrf,
-                "name": "Beta",
-                "slug": "alpha",
-                "description": "",
-                "blocks_json": "[]",
-            },
+        clash = await client.put(
+            f"/builder/synced-blocks/{beta_id}",
+            json={"title": "Beta", "slug": "alpha", "description": "", "blocks": []},
+            headers={"X-CSRF-Token": csrf},
         )
         clash.assert_status(422)
         assert "already uses this slug" in clash.text
@@ -542,6 +537,7 @@ def test_editor_js_typing_undo_escape_and_inline_cancel() -> None:
         pytest.skip("node is not installed")
 
     editor_js = Path(__file__).resolve().parents[1] / "src" / "karu_pages" / "assets" / "editor.js"
+    safety_js = editor_js.with_name("editor_safety.js")
     script = """
     const fs = require("fs");
     const vm = require("vm");
@@ -702,7 +698,10 @@ def test_editor_js_typing_undo_escape_and_inline_cancel() -> None:
       }),
       setTimeout, clearTimeout, console,
     };
-    vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), sandbox);
+    vm.createContext(sandbox);
+    for (const path of process.argv.slice(1)) {
+      vm.runInContext(fs.readFileSync(path, "utf8"), sandbox);
+    }
 
     const findInput = () =>
       tabBlock.children.flatMap((c) => c.children).find((c) => c.tagName === "INPUT");
@@ -748,7 +747,7 @@ def test_editor_js_typing_undo_escape_and_inline_cancel() -> None:
     console.log("EDITOR_JS_OK");
     """
     proc = subprocess.run(  # noqa: S603
-        [node_bin, "-e", script, str(editor_js)],
+        [node_bin, "-e", script, str(safety_js), str(editor_js)],
         capture_output=True,
         text=True,
         check=False,

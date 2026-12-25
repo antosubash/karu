@@ -130,6 +130,7 @@ def _builder_routes(router: Router) -> None:
 def _private_builder_routes(router: Router) -> None:
     """Every builder route sits behind Authenticate + RequireEditorAccess."""
     router.get("/", pages.index).name("index")
+    router.get("/session", sessions.show).name("session.show")
     router.get("/new", pages.create).name("create")
     router.post("/new", pages.store).name("store")
     router.get("/export", exports.index).name("exports.index")
@@ -143,9 +144,7 @@ def _private_builder_routes(router: Router) -> None:
     router.get("/synced-blocks/new", synced_blocks.create).name("synced_blocks.create")
     router.post("/synced-blocks/new", synced_blocks.store).name("synced_blocks.store")
     router.get("/synced-blocks/{synced_block}/edit", synced_blocks.edit).name("synced_blocks.edit")
-    router.post("/synced-blocks/{synced_block}/update", synced_blocks.update).name(
-        "synced_blocks.update"
-    )
+    router.put("/synced-blocks/{synced_block}", synced_blocks.update).name("synced_blocks.update")
     router.post("/synced-blocks/{synced_block}/delete", synced_blocks.destroy).name(
         "synced_blocks.destroy"
     )

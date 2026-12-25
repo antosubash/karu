@@ -6,7 +6,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
-__all__ = ["OpenAPIConfig", "OpenAPIMeta", "merge_meta"]
+__all__ = ["BODILESS_STATUSES", "OpenAPIConfig", "OpenAPIMeta", "merge_meta"]
+
+#: Statuses whose response never has a body.
+BODILESS_STATUSES = frozenset({204, 205, 304})
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +65,13 @@ class OpenAPIMeta:
     operation_id: str | None = None
     security: tuple[Mapping[str, tuple[str, ...]], ...] | None = None
     include_in_schema: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.response is not None and self.response_status in BODILESS_STATUSES:
+            raise ValueError(
+                f"A {self.response_status} response has no body: remove response= or give it "
+                "another response_status=."
+            )
 
 
 def normalize_security(

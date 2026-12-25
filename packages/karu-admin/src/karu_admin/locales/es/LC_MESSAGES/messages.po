@@ -11,9 +11,17 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
+#: views/workflows/show.html
+msgid "A step that is running now still finishes. The steps after it don't run."
+msgstr "Un paso que se está ejecutando ahora termina. Los siguientes no se ejecutan."
+
 #: views/layout.html views/page.html
 msgid "Admin"
 msgstr "Administración"
+
+#: handlers/workflows.py
+msgid "All"
+msgstr "Todas"
 
 #: handlers/changes.py
 msgid "Another record already has one of these values."
@@ -27,7 +35,7 @@ msgstr "Otro registro tiene ahora uno de sus valores."
 msgid "App"
 msgstr "Aplicación"
 
-#: views/jobs/show.html
+#: views/jobs/show.html views/workflows/show.html
 msgid "Arguments"
 msgstr "Argumentos"
 
@@ -35,9 +43,21 @@ msgstr "Argumentos"
 msgid "Back to the overview"
 msgstr "Volver al resumen"
 
-#: views/records/form.html
+#: views/records/form.html views/workflows/show.html
 msgid "Cancel"
 msgstr "Cancelar"
+
+#: views/workflows/show.html
+msgid "Cancel this run"
+msgstr "Cancelar esta ejecución"
+
+#: handlers/workflows.py
+msgid "Cancelled"
+msgstr "Cancelada"
+
+#: views/workflows/index.html
+msgid "Changed at"
+msgstr "Modificado el"
 
 #: views/records/index.html
 msgid "Current"
@@ -63,7 +83,7 @@ msgstr "Eliminar este registro"
 msgid "Deleted"
 msgstr "Eliminados"
 
-#: handlers/schedule.py
+#: handlers/schedule.py handlers/workflows.py
 msgid "Done"
 msgstr "Terminada"
 
@@ -80,15 +100,19 @@ msgstr "Editar {key}"
 msgid "Email address"
 msgstr "Correo electrónico"
 
+#: views/workflows/show.html
+msgid "Ended at"
+msgstr "Terminado el"
+
 #: views/dashboard.html
 msgid "Environment"
 msgstr "Entorno"
 
-#: views/jobs/index.html views/jobs/show.html
+#: views/jobs/index.html views/jobs/show.html views/workflows/show.html
 msgid "Error"
 msgstr "Error"
 
-#: handlers/schedule.py
+#: handlers/schedule.py handlers/workflows.py
 msgid "Failed"
 msgstr "Falló"
 
@@ -99,6 +123,10 @@ msgstr "Falló el"
 #: views/jobs/index.html views/jobs/show.html views/layout.html
 msgid "Failed jobs"
 msgstr "Trabajos fallidos"
+
+#: views/workflows/show.html
+msgid "History"
+msgstr "Historial"
 
 #: views/jobs/index.html
 msgid "Job"
@@ -125,6 +153,10 @@ msgstr "Con retraso"
 msgid "Menu"
 msgstr "Menú"
 
+#: views/workflows/show.html
+msgid "Name"
+msgstr "Nombre"
+
 #: handlers/schedule.py
 msgid "Never"
 msgstr "Nunca"
@@ -133,7 +165,7 @@ msgstr "Nunca"
 msgid "New record"
 msgstr "Nuevo registro"
 
-#: views/records/index.html
+#: views/records/index.html views/workflows/index.html
 msgid "Next"
 msgstr "Siguiente"
 
@@ -152,6 +184,10 @@ msgstr "Sin acceso"
 #: handlers/schedule.py
 msgid "No run yet"
 msgstr "Sin ejecuciones aún"
+
+#: views/workflows/index.html
+msgid "No runs here."
+msgstr "No hay ejecuciones aquí."
 
 #: views/jobs/show.html
 msgid "Not shown, because a queued mail can have private links in it."
@@ -187,7 +223,7 @@ msgstr "Resumen"
 msgid "Page {page} of {last}"
 msgstr "Página {page} de {last}"
 
-#: views/records/index.html
+#: views/records/index.html views/workflows/index.html
 msgid "Pages"
 msgstr "Páginas"
 
@@ -195,7 +231,7 @@ msgstr "Páginas"
 msgid "Password"
 msgstr "Contraseña"
 
-#: views/records/index.html
+#: views/records/index.html views/workflows/index.html
 msgid "Previous"
 msgstr "Anterior"
 
@@ -203,11 +239,19 @@ msgstr "Anterior"
 msgid "Queue"
 msgstr "Cola"
 
+#: handlers/workflows.py
+msgid "Queued"
+msgstr "En cola"
+
 #: views/records/show.html
 msgid "Restore"
 msgstr "Restaurar"
 
-#: views/schedule/index.html
+#: views/workflows/show.html
+msgid "Result"
+msgstr "Resultado"
+
+#: views/schedule/index.html views/workflows/show.html
 msgid "Run"
 msgstr "Ejecutar"
 
@@ -223,6 +267,10 @@ msgstr "Ejecutar ahora"
 #, python-brace-format
 msgid "Run {task} now"
 msgstr "Ejecutar {task} ahora"
+
+#: handlers/workflows.py
+msgid "Running"
+msgstr "En curso"
 
 #: handlers/schedule.py
 msgid "Running since"
@@ -264,9 +312,25 @@ msgstr "Otra persona acaba de cambiar este registro. Inténtalo de nuevo."
 msgid "Someone just started this task."
 msgstr "Alguien acaba de iniciar esta tarea."
 
+#: views/workflows/show.html
+msgid "Started at"
+msgstr "Iniciado el"
+
+#: views/workflows/show.html
+msgid "Started by"
+msgstr "Iniciado por"
+
+#: views/workflows/index.html views/workflows/show.html
+msgid "Status"
+msgstr "Estado"
+
 #: views/login.html
 msgid "Stay signed in"
 msgstr "Mantener la sesión iniciada"
+
+#: handlers/workflows.py
+msgid "Stopped halfway"
+msgstr "Interrumpida"
 
 #: views/schedule/index.html
 msgid "Task"
@@ -310,6 +374,23 @@ msgstr "El registro se ha guardado."
 msgid "The record needs a value that was left empty or isn't in this form."
 msgstr "El registro necesita un valor que quedó vacío o que no está en este formulario."
 
+#: handlers/workflows.py
+#, python-brace-format
+msgid "The run can't go on: {reason}"
+msgstr "La ejecución no puede continuar: {reason}"
+
+#: handlers/workflows.py
+msgid "The run goes on from the step that failed."
+msgstr "La ejecución continúa desde el paso que falló."
+
+#: handlers/workflows.py
+msgid "The run had ended already."
+msgstr "La ejecución ya había terminado."
+
+#: handlers/workflows.py
+msgid "The run is cancelled."
+msgstr "La ejecución está cancelada."
+
 #: handlers/schedule.py
 msgid "The task has started. Load this page again to see how it went."
 msgstr "La tarea ha comenzado. Vuelve a cargar esta página para ver cómo ha ido."
@@ -335,13 +416,33 @@ msgstr "Este campo no puede estar vacío."
 msgid "This value can't be read."
 msgstr "Este valor no se puede leer."
 
+#: views/workflows/show.html
+msgid "Try again"
+msgstr "Intentar de nuevo"
+
 #: views/jobs/index.html views/jobs/show.html
 msgid "Unreadable job"
 msgstr "Trabajo ilegible"
 
-#: views/schedule/index.html
+#: handlers/workflows.py
+msgid "Waiting"
+msgstr "En espera"
+
+#: views/workflows/show.html
+msgid "What"
+msgstr "Qué"
+
+#: views/schedule/index.html views/workflows/show.html
 msgid "When"
 msgstr "Cuándo"
+
+#: views/workflows/index.html
+msgid "Workflow"
+msgstr "Flujo de trabajo"
+
+#: views/layout.html views/workflows/index.html views/workflows/show.html
+msgid "Workflows"
+msgstr "Flujos de trabajo"
 
 #: display.py
 msgid "Yes"

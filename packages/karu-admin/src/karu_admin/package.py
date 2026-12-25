@@ -42,7 +42,7 @@ class AdminPackage:
     """Who may use the panel, given the signed-in user. By default whom ``admin:grant`` let in."""
 
     can_operate: Rule = no_one
-    """Who may see and run failed jobs and scheduled tasks. By default nobody."""
+    """Who may see and run failed jobs, scheduled tasks and workflows. By default nobody."""
 
     session: StartSession = field(default_factory=StartSession)
     """The same as in the app's own middleware, if that gives ``StartSession`` a store."""

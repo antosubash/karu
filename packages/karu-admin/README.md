@@ -120,6 +120,8 @@ AdminPackage(can_operate=lambda user: user.is_owner)
 
 **Schedule** lists the scheduled tasks with their next run and how the last one went, which the package stores in the table `admin_task_runs`. A task without filters such as `weekdays()` is marked as late when it should have run again at least five minutes ago, for example because `schedule:work` isn't running. A task that the scheduler never ran isn't marked. A run whose process was killed says that it is still running until the task is late or runs again. **Run now** runs a task in the web process that got the click, due or not, so keep long work in a queued job. A second click within ten seconds is refused, and after that `without_overlapping()` decides, as in the schedule. Both work across processes only with a shared cache such as Redis. Tasks that share one name can't be run here.
 
+**Workflows** is in the menu of an app that has some. It lists the runs by status. Each has a page with its arguments, its result and the history of its steps, without what the steps returned: `workflow:inspect` shows that. A run that failed, was cancelled or lost its worker can go on from the step that failed, and one that hasn't ended can be cancelled. Arguments and results can hold private data, as those of jobs do.
+
 ## Who may use it
 
 | Command | What it does |

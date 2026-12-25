@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any
 
 from karu import require_app
 from karu.errors import NotFoundError
@@ -16,7 +13,7 @@ from karu.web import Request, Response, redirect
 
 from karu_admin.display import text_of
 from karu_admin.pages import page
-from karu_admin.privacy import without_secrets
+from karu_admin.privacy import json_without_secrets, without_secrets
 from karu_admin.urls import address
 
 _LIST_LENGTH = 100
@@ -64,7 +61,7 @@ async def show(request: Request) -> Response:
             "tool": "jobs",
             "job": job,
             "failed_at": text_of(job.failed_at),
-            "arguments": None if _is_karus_own(job) else _as_text(job.arguments),
+            "arguments": None if _is_karus_own(job) else json_without_secrets(job.arguments),
             "exception": _error_text(job, job.exception),
             "retry_url": address("jobs.store", connection, job.uuid),
             "forget_url": address("jobs.destroy", connection, job.uuid),
@@ -103,10 +100,6 @@ def _error_text(job: FailedJob, text: str) -> str:
     if _is_karus_own(job):
         text = _QUOTED_INPUT.sub("input_value=…", text)
     return str(without_secrets(text))
-
-
-def _as_text(arguments: Mapping[str, Any]) -> str:
-    return json.dumps(without_secrets(dict(arguments)), indent=2, ensure_ascii=False)
 
 
 def _queue() -> QueueManager:

@@ -1,0 +1,39 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Workflows") }}{% endblock %}
+{% block content %}
+<nav class="kinds" aria-label="{{ _('Status') }}">
+  {% for tab in tabs %}
+  <a href="{{ tab.url }}"{% if tab.open %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+  {% endfor %}
+</nav>
+{% if rows %}
+<div class="scroll" role="region" aria-label="{{ _('Workflows') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Workflow") }}</th>
+        <th scope="col">{{ _("Status") }}</th>
+        <th scope="col">{{ _("Changed at") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><a href="{{ row.url }}">{{ row.name }}</a></td>
+        <td class="text">{{ row.status }}{% if row.waits_for %} · {{ row.waits_for }}{% endif %}{% if row.error %}<div class="wrong">{{ row.error }}</div>{% endif %}</td>
+        <td>{{ row.updated_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">{{ _("No runs here.") }}</p>
+{% endif %}
+{% if previous or next %}
+<nav class="pages" aria-label="{{ _('Pages') }}">
+  {% if previous %}<a rel="prev" href="{{ previous }}">{{ _("Previous") }}</a>{% endif %}
+  {% if next %}<a rel="next" href="{{ next }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

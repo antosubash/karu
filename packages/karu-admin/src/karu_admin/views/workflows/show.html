@@ -1,0 +1,47 @@
+{% extends "admin::layout" %}
+{% block title %}{{ run.name }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ route_path('admin.workflows.index') }}">{{ _("Workflows") }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<dl class="record">
+  <div><dt>{{ _("Run") }}</dt><dd class="code">{{ run.id }}</dd></div>
+  <div><dt>{{ _("Status") }}</dt><dd>{{ row.status }}{% if row.waits_for %} · {{ row.waits_for }}{% endif %}</dd></div>
+  {% if row.error %}<div><dt>{{ _("Error") }}</dt><dd class="code">{{ row.error }}</dd></div>{% endif %}
+  {% if parent_url %}<div><dt>{{ _("Started by") }}</dt><dd><a href="{{ parent_url }}">{{ run.parent_run_id }}</a></dd></div>{% endif %}
+  <div><dt>{{ _("Started at") }}</dt><dd>{{ created_at }}</dd></div>
+  {% if completed_at %}<div><dt>{{ _("Ended at") }}</dt><dd>{{ completed_at }}</dd></div>{% endif %}
+  <div><dt>{{ _("Arguments") }}</dt><dd class="code">{{ payload }}</dd></div>
+  {% if result %}<div><dt>{{ _("Result") }}</dt><dd class="code">{{ result }}</dd></div>{% endif %}
+</dl>
+{% if can_retry %}
+<form class="actions" method="post" action="{{ route_path('admin.workflows.store', run.id) }}">
+  {{ csrf_field() }}
+  <button type="submit">{{ _("Try again") }}</button>
+</form>
+{% endif %}
+{% if can_cancel %}
+<form class="actions" method="post" action="{{ route_path('admin.workflows.destroy', run.id) }}">
+  {{ csrf_field() }}
+  <details>
+    <summary>{{ _("Cancel") }}</summary>
+    <p>{{ _("A step that is running now still finishes. The steps after it don't run.") }}</p>
+    <button class="danger" type="submit">{{ _("Cancel this run") }}</button>
+  </details>
+</form>
+{% endif %}
+{% if events %}
+<h2>{{ _("History") }}</h2>
+<div class="scroll" role="region" aria-label="{{ _('History') }}" tabindex="0">
+  <table>
+    <thead><tr><th scope="col">{{ _("What") }}</th><th scope="col">{{ _("Name") }}</th><th scope="col">{{ _("When") }}</th></tr></thead>
+    <tbody>
+      {% for event in events %}
+      <tr><td class="code">{{ event.kind }}</td><td>{{ event.key }}</td><td>{{ event.at }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

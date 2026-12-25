@@ -84,12 +84,14 @@ async def open_session(db: Any, *, read_only: bool) -> AsyncGenerator[AsyncSessi
         and not is_sqlite_memory(unquote(str(db.primary_engine.url)))
     ):
         opened = _read_connection(db)
+        fresh_read = True
     else:
         opened = db.transaction()
+        fresh_read = False
     with contextlib.suppress(_RolledBackError):
         async with (
             opened as tx,
-            _refuse_writes(tx) if read_only else contextlib.nullcontext(),
+            _refuse_writes(tx, fresh_read=fresh_read) if read_only else contextlib.nullcontext(),
             _bind(tx) as session,
         ):
             yield session
@@ -108,7 +110,7 @@ async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
 
 
 @contextlib.asynccontextmanager
-async def _refuse_writes(tx: TransactionScope) -> AsyncGenerator[None]:
+async def _refuse_writes(tx: TransactionScope, *, fresh_read: bool = False) -> AsyncGenerator[None]:
     """Let the database refuse every change on this connection until the block ends."""
     conn = tx.conn
     if conn.dialect.name == "postgresql":
@@ -129,7 +131,7 @@ async def _refuse_writes(tx: TransactionScope) -> AsyncGenerator[None]:
             await conn.invalidate(exc)  # or its next user could not write
             raise
 
-    already = await (await driver.execute("PRAGMA query_only")).fetchone()
+    already = (0,) if fresh_read else await (await driver.execute("PRAGMA query_only")).fetchone()
     try:
         await driver.execute("PRAGMA query_only = ON")
         yield

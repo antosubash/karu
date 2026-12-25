@@ -18,6 +18,7 @@ __all__ = [
     "configure_sqlite_events",
     "finish_even_if_cancelled",
     "is_sqlite_memory",
+    "skip_sqlite_begin",
 ]
 
 MEMORY_POOL_TIMEOUT = 30.0
@@ -32,6 +33,13 @@ async def begin_as_writer(conn: AsyncConnection) -> AsyncConnection:
     the option.
     """
     return await conn.execution_options(**{_BEGIN_OPTION: "BEGIN IMMEDIATE"})
+
+
+async def skip_sqlite_begin(conn: AsyncConnection) -> AsyncConnection:
+    """Skip explicit ``BEGIN`` for a single standalone read-only SQLite statement."""
+    if not hasattr(conn, "execution_options"):
+        return conn
+    return await conn.execution_options(**{_BEGIN_OPTION: None})
 
 
 async def finish_even_if_cancelled(cleanup: Coroutine[Any, Any, None]) -> None:
@@ -84,9 +92,9 @@ def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
         try:
             cursor.execute("PRAGMA foreign_keys = ON")
             if not memory:
+                cursor.execute("PRAGMA busy_timeout = 5000")
                 cursor.execute("PRAGMA journal_mode = WAL")
                 cursor.execute("PRAGMA synchronous = NORMAL")
-                cursor.execute("PRAGMA busy_timeout = 5000")
         finally:
             cursor.close()
 
@@ -94,8 +102,11 @@ def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
     def _on_begin(conn: Any) -> None:
         if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
             return
+        begin_sql = conn.get_execution_options().get(_BEGIN_OPTION, "BEGIN")
+        if begin_sql is None:
+            return
         # Explicit BEGIN enables transactional DDL in SQLite.
-        conn.exec_driver_sql(conn.get_execution_options().get(_BEGIN_OPTION, "BEGIN"))
+        conn.exec_driver_sql(begin_sql)
 
     @event.listens_for(engine.sync_engine, "before_cursor_execute", retval=True)
     def _on_execute(

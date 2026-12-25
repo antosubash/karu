@@ -121,6 +121,7 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
         ("password={'dev': env('X')}.get(mode, 'hunter2')", f"password={R}"),
         ("credentials=[<User O'Brien>, (1), 'a]b hunter2']", f"credentials={R}"),
         ("'cookie=None.get(m, 'a'; 'hunter2'}", f"'cookie={R}"),
+        (r"credentials=['p\'q]w hunter2', 'x']", f"credentials={R}"),
         # Source lines in a traceback
         ("login(password=get(str(x)) or 'hunter2')\nb", f"login(password={R}\nb"),
         ("login(password=get(x) or 'hunter2')", f"login(password={R})"),
@@ -237,6 +238,7 @@ class _Named(enum.Enum):
     SECRET = b"hunter2"
     API_KEY = "hunter2-app-secret"
     DB_PASSWORD = "hunter2_password"
+    TOKEN = "hunter2_token"
     USER_TOKEN = uuid.UUID("6f1c2d3e-0000-4000-8000-1234567890ab")
 
 
@@ -297,6 +299,26 @@ def test_a_key_that_refuses_to_be_compared_can_be_logged() -> None:
     assert scrub_value({Column(): 3, "a": 1}) == {"User.posts": 3, "a": 1}
 
 
+@pytest.mark.parametrize(
+    "rest",
+    ["  File \"/b.py\", line 9, in connect\nSyntaxError: unmatched ']'", "ValueError: 1) no"],
+)
+def test_a_call_that_is_cut_off_leaves_the_rest_of_the_traceback(rest: str) -> None:
+    line = f"  connect(credentials=[(user, pw),\n{rest}"
+    assert scrub_value(line) == f"  connect(credentials={R}\n{rest}"
+
+
+def test_a_member_whose_class_replaces_its_name_can_be_logged() -> None:
+    class Code(enum.IntEnum):
+        OK = 1
+
+        @property
+        def name(self) -> Any:
+            return 5
+
+    assert scrub_value([Code.OK]) == [Code.OK]
+
+
 def test_names_that_an_app_adds_also_cover_longer_names() -> None:
     assert is_secret_key("user_pin", extra_secret_keys=["pin"])
     assert is_secret_key("userPin", extra_secret_keys=["pin"])
@@ -322,7 +344,8 @@ def test_names_of_nested_fields_are_secret() -> None:
     ):
         assert is_secret_key(name), name
     assert is_secret_key("pin", extra_secret_keys=["pin\n"])
-    assert is_secret_key("signing_key", extra_secret_keys=["signing key"])
+    for name in ("signing key", "signing_key", "Signing Key"):
+        assert is_secret_key(name, extra_secret_keys=["signing key"]), name
     assert is_secret_key("password[0]")
     for name in ("password.length", "/oauth/token", "POST /password", "Enter a valid token"):
         assert not is_secret_key(name), name

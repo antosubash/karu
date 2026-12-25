@@ -28,6 +28,7 @@ _HELPERS = {
     "_NONE_RE",
     "_OPENING_BRACKET_RE",
     "_OPENING_QUOTE_RE",
+    "_OTHER_LINE_RE",
     "_PART_END_RE",
     "_QUERY_VALUE_RE",
     "_QUOTED_VALUE_RE",

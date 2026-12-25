@@ -79,9 +79,9 @@ def normalize_key(key: str) -> str:
 
 
 def normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
-    return frozenset(
-        name for key in extra_secret_keys if key and (name := normalize_key(key.replace(" ", "_")))
-    )
+    # An app can use ``signing key`` for both ``signing key`` and ``signing_key``.
+    spellings = [text for key in extra_secret_keys if key for text in (key, key.replace(" ", "_"))]
+    return frozenset(name for text in spellings if (name := normalize_key(text)))
 
 
 def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
@@ -175,6 +175,8 @@ _OPENING_BRACKET_RE = re.compile(r"[\w.]*[(\[{]")
 _FLAT_RE = re.compile(r"[^()\[\]{}]*+[)\]}]")
 _OPENING_BRACKETS = ("(", "[", "{")
 _CLOSING_BRACKETS = (")", "]", "}")
+# A line of a traceback that isn't part of a collection: a frame, or the error.
+_OTHER_LINE_RE = re.compile(r'[ |+]*File "|[A-Za-z]')
 _MAX_NESTED_LINES = 20
 _MAX_NESTED_LENGTH = 2_000
 # What a value goes on with in source code: ``api_key: str | None = 'x'`` and ``f(x) or 'y'``.
@@ -322,7 +324,8 @@ def _find_object_end(text: str, start: int) -> int:
     flat = _FLAT_RE.match(text, opening.end())
     if flat is None:
         return _find_nested_end(text, opening.end())
-    if any(flat[0].count(quote) % 2 for quote in "'\""):  # the bracket is in a string: ['p]w']
+    # The bracket can be in a string: ['p]w']. An escaped quote says nothing about that.
+    if "\\" in flat[0] or any(flat[0].count(quote) % 2 for quote in "'\""):
         return max(flat.end(), _find_nested_end(text, opening.end()))
     return flat.end()
 
@@ -348,7 +351,8 @@ def _find_nested_end(text: str, start: int) -> int:
         if depth <= 0:
             return end
         position = end + 1
-        if position - start > _MAX_NESTED_LENGTH or position > len(text):
+        is_over = position - start > _MAX_NESTED_LENGTH or position > len(text)
+        if is_over or _OTHER_LINE_RE.match(text, position):
             break
     return len(text) if first_end is None else first_end
 

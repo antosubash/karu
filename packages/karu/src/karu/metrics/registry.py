@@ -178,6 +178,12 @@ class Gauge(_ScalarMetric):
         with self._lock:
             self._values[key] = float(value)
 
+    def remove(self, **labels: Any) -> None:
+        """Stop reporting a value that isn't known any more."""
+        key = _normalize_label_values(self.label_names, labels)
+        with self._lock:
+            self._values.pop(key, None)
+
     def inc(self, amount: float = 1.0, **labels: Any) -> None:
         key = _normalize_label_values(self.label_names, labels)
         with self._lock:

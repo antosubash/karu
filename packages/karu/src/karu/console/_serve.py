@@ -10,8 +10,8 @@ import signal
 import socket
 import sys
 import threading
-from collections.abc import Callable, Generator
-from typing import Any
+from collections.abc import AsyncGenerator, Callable, Generator
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import uvicorn
@@ -26,6 +26,7 @@ __all__ = [
     "HOST_OPTION",
     "GracefulServer",
     "build_uvicorn_config",
+    "serve_in_background",
     "shown_host",
     "url_host",
 ]
@@ -113,6 +114,57 @@ def _redacted_last_resort() -> Generator[None]:
         yield
     finally:
         log.removeHandler(handler)
+
+
+class _BackgroundServer(uvicorn.Server):
+    """A server beside other work in the process, which handles the stop signals itself."""
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Generator[None]:
+        yield
+
+
+@contextlib.asynccontextmanager
+async def serve_in_background(
+    app: Any, *, host: str, port: int, lifespan: Literal["on", "off"], timeout: float = 10.0
+) -> AsyncGenerator[int]:
+    """Serve an ASGI app until the block exits; yield the port, which is a free one for port 0.
+
+    An address that can't be used raises ``OSError``.
+    """
+    ipv6 = ":" in host
+    with socket.create_server(
+        (host, port),
+        family=socket.AF_INET6 if ipv6 else socket.AF_INET,
+        dualstack_ipv6=ipv6 and socket.has_dualstack_ipv6(),
+    ) as sock:
+        config = uvicorn.Config(
+            app,
+            lifespan=lifespan,
+            proxy_headers=False,
+            log_config=None,
+            log_level="warning",
+            access_log=False,
+        )
+        server = _BackgroundServer(config)
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(timeout):
+                while not server.started:
+                    if task.done():
+                        task.result()
+                        raise RuntimeError("The server stopped while it was starting.")
+                    await asyncio.sleep(0.01)
+            yield int(sock.getsockname()[1])
+        finally:
+            server.should_exit = True
+            try:
+                await asyncio.wait_for(task, timeout=timeout)
+            except TimeoutError:
+                server.force_exit = True
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
 
 class GracefulServer(uvicorn.Server):

@@ -241,7 +241,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `max_upload_bytes` | `5242880` | Maximum uploaded image size in bytes (5 MB) |
 | `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching) |
 | `default_locale` | `"en"` | Default locale tag for new pages and public fallback |
-| `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/` |
+| `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/`. Remove the app's own `/` route first: two routes for one address stop startup |
 | `enable_sitemap` | `True` | Serves `{public_path}/sitemap.xml` for published indexable pages |
 | `allowed_embed_hosts` | YouTube, Vimeo, Loom | HTTPS hostnames allowed for `video` iframe embeds and CSP `frame-src` |
 | `per_page` | `25` | Default page size for paginated builder tables |

@@ -203,11 +203,20 @@ def validate_routes(
                 errors.append(
                     ValueError(
                         f"Conflicting routes for [{', '.join(shared_methods)}]: "
-                        f"{first.pattern.raw!r} and {second.pattern.raw!r}."
+                        f"{_described(first)} and {_described(second)}."
                     )
                 )
 
     return compiled, errors
+
+
+def _described(route: CompiledRoute) -> str:
+    """The route as an error names it: its path, then its handler and name."""
+    fn = route.handler
+    where = getattr(fn, "__module__", None) or type(fn).__module__
+    what = getattr(fn, "__qualname__", None) or type(fn).__qualname__
+    named = f", named {route.name!r}" if route.name else ""
+    return f"{route.pattern.raw!r} ({where}.{what}{named})"
 
 
 def _domain_matches(route_domain: str, hostname: str) -> bool:

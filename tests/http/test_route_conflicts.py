@@ -77,3 +77,15 @@ def test_a_constraint_function_is_not_asked_at_startup() -> None:
         _app(web)
 
     assert "/items/new" not in str(error.value)
+
+
+def test_a_conflict_says_which_two_routes_they_are() -> None:
+    def web(r: Any) -> None:
+        r.get("/", _ok).name("home")
+        r.get("/", _ok)
+
+    with pytest.raises(StartupError) as error:
+        _app(web)
+
+    ours = f"'/' ({__name__}._ok"
+    assert f"{ours}, named 'home') and {ours})" in str(error.value)

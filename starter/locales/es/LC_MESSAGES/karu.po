@@ -492,6 +492,9 @@ msgstr "Contenido demasiado grande"
 msgid "Please confirm."
 msgstr "Confirma, por favor."
 
+msgid "Please log in to continue."
+msgstr "Inicia sesión para continuar."
+
 msgid "Presence channels need an authenticated member id."
 msgstr "Los canales de presencia necesitan un miembro autenticado."
 

@@ -228,7 +228,7 @@ Console commands (always registered on `default_commands()`; database-backed sto
 
 ## Rate Limiting (`karu.rate`)
 
-Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `request.ip_network`, or a custom `key_fn`). Routes with the same limit share one count per client, and different limits are counted apart:
+Apply fixed-window rate limiting with `Throttle` middleware. It counts by signed-in user, for guests by IP network (`request.ip_network`, with **IPv6 `/64` grouping**), or by a custom `key_fn`. Put it after `Authenticate()`, because a user who isn't signed in yet counts as a guest. Pass `key_fn=lambda request: request.ip_network` to count everyone by network. Routes with the same limit share one count per client, and different limits are counted apart:
 
 ```python
 from karu.rate import Throttle

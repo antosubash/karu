@@ -10,6 +10,7 @@ from karu._internal.errors import HttpError, TooManyAttemptsError
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.base import Next
 from karu.rate.limiter import RateLimiter, clamp_decay
+from karu.reverb.access import current_user_key
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -18,8 +19,17 @@ __all__ = ["Throttle"]
 type KeyFn = Callable[[Request], str]
 
 
+def _visitor_key(request: Request) -> str:
+    """Name the signed-in user, or else the visitor's network."""
+    signed_in = current_user_key()
+    return f"user:{signed_in}" if signed_in else request.ip_network
+
+
 class Throttle:
-    """Apply fixed-window rate limiting by IP network, key_fn, or a named limiter rule."""
+    """Apply fixed-window rate limiting by signed-in user or IP network, or by your own key.
+
+    It counts by user only when it runs after the middleware that signs the user in.
+    """
 
     def __init__(
         self,
@@ -69,7 +79,7 @@ class Throttle:
         return app_limiter
 
     def _identity(self, request: Request) -> str:
-        return self._key_fn(request) if self._key_fn is not None else request.ip_network
+        return self._key_fn(request) if self._key_fn is not None else _visitor_key(request)
 
     def _resolve_key(self, request: Request) -> str:
         # The limit is part of the key: throttles with different limits must not share a window.

@@ -72,7 +72,7 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 
 ## Rate Limiting (`karu.rate`) & Hashing (`karu.hash`)
 
-- **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows keyed by client IP network with **IPv6 `/64` grouping** (`request.ip_network`) or a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
+- **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows, counted by signed-in user when it comes after `Authenticate()`, else by IP network (`request.ip_network`), or by a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
 - **Password hashing:** `app.hasher` (`Hasher`) defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`make`, `check`, `needs_rehash`, `dummy_check`, `close`). Install `karu[bcrypt]` for bcrypt. Enforce `PasswordRule` and `MAX_PASSWORD_BYTES`.
 
 ## Auth, Policies & OAuth2 (`karu.auth`, `karu.auth.social`)

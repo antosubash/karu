@@ -386,16 +386,10 @@ async def _homepage_claims(
     holders: dict[str, set[str]] = {}
     for locale, slug in (await session.execute(stmt)).all():
         holders.setdefault(locale, set()).add(slug)
-    # One per language, the last one that goes live if a bundle names several.
-    chosen: dict[str, tuple[bool, str]] = {}
-    for entry in entries:
-        live = _effective_status(entry["status"], status_policy) == "published"
-        if entry["is_homepage"] and (live or not chosen.get(entry["locale"], (False, ""))[0]):
-            chosen[entry["locale"]] = (live, entry["slug"])
     settled: list[dict[str, Any]] = []
     takeovers: set[tuple[str, str]] = set()
     for entry in entries:
-        claims = chosen.get(entry["locale"], (False, None))[1] == entry["slug"]
+        claims = bool(entry["is_homepage"])
         if claims and holders.get(entry["locale"], set()) - {entry["slug"]}:
             live = _effective_status(entry["status"], status_policy) == "published"
             claims = live and mode != "create_only"

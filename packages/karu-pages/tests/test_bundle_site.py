@@ -396,23 +396,17 @@ async def test_a_failure_after_the_commit_keeps_the_images(
         assert len(await _media()) == 2
 
 
-@pytest.mark.parametrize("existing", [False, True])
-async def test_a_bundle_naming_two_homepages_leaves_one(existing: bool) -> None:
-    def entry(slug: str, status: str = "published") -> dict[str, Any]:
-        return {"slug": slug, "title": "New", "status": status, "is_homepage": True, "blocks": []}
+async def test_a_bundle_naming_two_homepages_for_a_language_is_refused() -> None:
+    def entry(slug: str, locale: str = "en") -> dict[str, Any]:
+        return {"slug": slug, "locale": locale, "title": "New", "is_homepage": True, "blocks": []}
 
-    bundle = {
-        "format": "karu-pages",
-        "version": 2,
-        "pages": [entry("a"), entry("home"), entry("b"), entry("c", "draft")],
-    }
+    bundle = {"format": "karu-pages", "version": 2, "pages": [entry("a"), entry("b")]}
     async with _site():
-        if existing:
-            await _add(_home([]))
-        report = await import_bundle(bundle)
-        marked = [slug for slug in ("a", "home", "b", "c") if (await _page(slug)).is_homepage]
-        assert marked == ["b"]
-        assert report.homepages == (("b",) if existing else ())
+        with pytest.raises(BundleError) as refused:
+            await import_bundle(bundle)
+        assert "second homepage" in refused.value.errors[0]
+        bundle["pages"] = [entry("a"), entry("b", "es")]
+        assert (await import_bundle(bundle)).created == ("a", "b")
 
 
 def test_a_bundle_without_images_can_be_checked_outside_an_app() -> None:

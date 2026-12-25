@@ -194,7 +194,7 @@ python main.py pages:rollback imp_20261225093500_a1b2c3d4
 
 A bundle holds the pages (with their status, canonical URL and homepage mark), the synced sections and the images. An import gives the images new addresses in the app it goes into, and reuses an image that is already there. An export of selected pages carries only the sections and images those pages show. Bundles from older versions still import; they change neither the canonical URL nor the homepage.
 
-An import only fills in a canonical URL where a page has none. It gives the homepage mark but never just removes it, and moves it only for a page that goes live (never with `create_only`). With `--published-only`, pages are exported as visitors see them.
+An import only fills in a canonical URL where a page has none. A bundle marks at most one homepage per language. An import gives the mark but never just removes it, and moves it only for a page that goes live (never with `create_only`). With `--published-only`, pages are exported as visitors see them.
 
 Redirects, form messages, snapshots and schedules are not in a bundle. A synced section has no drafts, so before an import replaces one it keeps the old one as a copy, and an import as drafts leaves existing sections alone. A rollback brings back page content, not the sections or which page is the homepage. The web import is held to the app's upload limit (`max_upload_bytes` in the server settings), so import a site with many images with `pages:import`.
 

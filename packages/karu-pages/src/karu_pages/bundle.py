@@ -94,6 +94,7 @@ def parse_site(
 
     errors: list[str] = []
     seen_keys: set[tuple[str, str]] = set()
+    homepages: set[str] = set()
     parsed: list[dict[str, Any]] = []
 
     for index, entry in enumerate(raw_pages):
@@ -194,6 +195,11 @@ def parse_site(
                 errors.append(f"{label} ({slug}): canonical_url must be a safe URL.")
                 continue
         is_homepage = entry.get("is_homepage")
+        if is_homepage:
+            if loc in homepages:
+                errors.append(f"{label} ({slug}): a second homepage for the language {loc!r}.")
+                continue
+            homepages.add(loc)
 
         parsed.append(
             {

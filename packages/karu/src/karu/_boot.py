@@ -18,7 +18,7 @@ from karu.options import Options
 from karu.package import Registrar
 from karu.routing.matcher import CompiledRouter, validate_routes
 from karu.routing.router import Router
-from karu.web.errors import Errors
+from karu.web.errors import Errors, combine_error_renderers, combine_error_reporters
 
 __all__ = [
     "build_middleware_stacks",
@@ -44,22 +44,25 @@ def normalize_log_handlers(
 
 
 def merge_errors(configs: Sequence[Errors], override: Errors | None) -> Errors | None:
-    items = [c for c in configs if c is not None]
-    if override is not None:
-        items.append(override)
+    pkg_items = [c for c in configs if c is not None]
+    items = [*pkg_items, override] if override is not None else pkg_items
     if not items:
         return None
     ignored: list[type[BaseException]] = []
-    report = render = None
     for cfg in items:
         for exc_type in cfg.ignore:
             if exc_type not in ignored:
                 ignored.append(exc_type)
-        if cfg.report is not None:
-            report = cfg.report
-        if cfg.render is not None:
-            render = cfg.render
-    return Errors(ignore=tuple(ignored), report=report, render=render)
+    reporters = [cfg.report for cfg in items if cfg.report is not None]
+    renderers = [
+        *([] if override is None or override.render is None else [override.render]),
+        *(cfg.render for cfg in pkg_items if cfg.render is not None),
+    ]
+    return Errors(
+        ignore=tuple(ignored),
+        report=combine_error_reporters(reporters),
+        render=combine_error_renderers(renderers),
+    )
 
 
 def _build_cors(options: Options, cfg: Config) -> HandleCORS:

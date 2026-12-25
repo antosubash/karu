@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,6 +38,8 @@ __all__ = [
     "SECRET_HEADERS",
     "Errors",
     "bad_render_result",
+    "combine_error_renderers",
+    "combine_error_reporters",
     "field_errors",
     "handle_error",
     "is_server_error",
@@ -185,6 +187,30 @@ def render_error(
     return resp
 
 
+async def _invoke_report(hook: ErrorReportHook, exc: BaseException, request: Request) -> None:
+    try:
+        res = hook(exc, request)
+        if inspect.isawaitable(res):
+            await res
+    except Exception as report_exc:
+        await request.report(report_exc, phase="errors.report")
+
+
+def combine_error_reporters(hooks: Sequence[ErrorReportHook]) -> ErrorReportHook | None:
+    """Compose multiple ``Errors.report`` hooks so each runs isolated from failures in others."""
+    items = tuple(hooks)
+    if not items:
+        return None
+    if len(items) == 1:
+        return items[0]
+
+    async def _report_all(exc: BaseException, request: Request) -> None:
+        for hook in items:
+            await _invoke_report(hook, exc, request)
+
+    return _report_all
+
+
 async def report_error(
     request: Request, exc: BaseException, errors_cfg: Errors | None = None
 ) -> None:
@@ -194,12 +220,7 @@ async def report_error(
     if errors_cfg is None or errors_cfg.report is None:
         await request.report(exc, phase="http", method=request.method, path=request.path)
         return
-    try:
-        res = errors_cfg.report(exc, request)
-        if inspect.isawaitable(res):
-            await res
-    except Exception as report_exc:
-        await request.report(report_exc, phase="errors.report")
+    await _invoke_report(errors_cfg.report, exc, request)
 
 
 def bad_render_result(rendered: object) -> TypeError:
@@ -207,6 +228,47 @@ def bad_render_result(rendered: object) -> TypeError:
     return TypeError(
         f"Errors(render=...) returned {type(rendered).__name__} instead of a Response or None."
     )
+
+
+async def _invoke_render(
+    hook: ErrorRenderHook, request: Request, exc: BaseException
+) -> Response | None:
+    try:
+        rendered = hook(request, exc)
+        if inspect.isawaitable(rendered):
+            rendered = await rendered
+    except ClientDisconnectedError:
+        raise
+    except HttpError as raised:
+        if raised is not exc:
+            raise
+        return None
+    except Exception as render_exc:  # a broken hook must not hide later hooks or default output
+        await request.report(render_exc, phase="errors.render")
+        return None
+    if isinstance(rendered, Response):
+        return rendered
+    if rendered is not None:
+        await request.report(bad_render_result(rendered), phase="errors.render")
+    return None
+
+
+def combine_error_renderers(hooks: Sequence[ErrorRenderHook]) -> ErrorRenderHook | None:
+    """Compose multiple ``Errors.render`` hooks, returning the first ``Response`` produced."""
+    items = tuple(hooks)
+    if not items:
+        return None
+    if len(items) == 1:
+        return items[0]
+
+    async def _render_first(request: Request, exc: BaseException) -> Response | None:
+        for hook in items:
+            rendered = await _invoke_render(hook, request, exc)
+            if rendered is not None:
+                return rendered
+        return None
+
+    return _render_first
 
 
 async def _note_and_report(request: Request, exc: BaseException, errors_cfg: Errors | None) -> None:
@@ -231,21 +293,12 @@ async def handle_error(
 
     if errors_cfg is not None and errors_cfg.render is not None:
         try:
-            rendered = errors_cfg.render(request, exc)
-            if inspect.isawaitable(rendered):
-                rendered = await rendered
-        except ClientDisconnectedError:
-            raise
+            rendered = await _invoke_render(errors_cfg.render, request, exc)
         except HttpError as raised:
-            if raised is not exc:
-                exc = raised
-                await _note_and_report(request, exc, errors_cfg)
-        except Exception as render_exc:  # a broken hook must not replace the error response
-            await request.report(render_exc, phase="errors.render")
+            exc = raised
+            await _note_and_report(request, exc, errors_cfg)
         else:
-            if isinstance(rendered, Response):
-                return rendered
             if rendered is not None:
-                await request.report(bad_render_result(rendered), phase="errors.render")
+                return rendered
 
     return render_error(request, exc, debug=debug)

@@ -347,3 +347,131 @@ def test_error_views_of_an_unknown_namespace_stop_the_app() -> None:
 
 async def _never(request: Request) -> Response:
     raise NotImplementedError
+
+
+async def test_multiple_error_reporters_all_run_and_stay_isolated() -> None:
+    seen: list[str] = []
+
+    def pkg_a_report(exc: BaseException, request: Request) -> None:
+        seen.append(f"a:{type(exc).__name__}")
+        raise RuntimeError("reporter a broke")
+
+    async def pkg_b_report(exc: BaseException, request: Request) -> None:
+        seen.append(f"b:{request.path}")
+
+    def app_report(exc: BaseException, request: Request) -> None:
+        seen.append(f"app:{exc}")
+
+    class _PkgA:
+        def register(self, r: Any) -> None:
+            r.errors(Errors(report=pkg_a_report))
+
+    class _PkgB:
+        def register(self, r: Any) -> None:
+            r.errors(Errors(report=pkg_b_report))
+
+    async def boom(request: Request) -> Response:
+        raise ValueError("kaboom")
+
+    stream = io.StringIO()
+    options = Options(
+        env=read_testing_env({"APP_DEBUG": "false"}),
+        packages=(_PkgA(), _PkgB()),
+        routes=Routes(web=lambda r: r.get("/boom", boom)),
+        errors=Errors(report=app_report),
+    )
+    async with TestClient(options) as client:
+        client.app.logger = create_logger(LogConfig(format="json"), stream=stream)
+        (await client.get("/boom", headers=_JSON)).assert_status(500)
+
+    assert seen == ["a:ValueError", "b:/boom", "app:kaboom"]
+    assert "reporter a broke" in stream.getvalue()
+
+
+async def test_multiple_error_renderers_try_app_first_then_packages() -> None:
+    calls: list[str] = []
+
+    def pkg_a_render(request: Request, exc: BaseException) -> Response | None:
+        calls.append("pkg_a")
+        if request.path.startswith("/billing"):
+            return html("pkg_a", status=404)
+        if request.path == "/broken-pkg":
+            raise RuntimeError("pkg_a render broke")
+        return None
+
+    async def pkg_b_render(request: Request, exc: BaseException) -> Response | None:
+        calls.append("pkg_b")
+        if request.path in ("/admin", "/broken-pkg"):
+            return html("pkg_b", status=404)
+        return None
+
+    def app_render(request: Request, exc: BaseException) -> Any:
+        calls.append("app")
+        if request.path == "/billing/override":
+            return html("app_override", status=404)
+        if request.path == "/app-bad-result":
+            return "not-a-response"
+        return None
+
+    class _PkgA:
+        def register(self, r: Any) -> None:
+            r.errors(Errors(render=pkg_a_render))
+
+    class _PkgB:
+        def register(self, r: Any) -> None:
+            r.errors(Errors(render=pkg_b_render))
+
+    async def missing(request: Request) -> Response:
+        raise NotFoundError()
+
+    def routes(r: Router) -> None:
+        for path in (
+            "/billing/override",
+            "/billing/one",
+            "/admin",
+            "/broken-pkg",
+            "/app-bad-result",
+            "/plain",
+        ):
+            r.get(path, missing)
+
+    stream = io.StringIO()
+    options = Options(
+        env=read_testing_env({"APP_DEBUG": "false"}),
+        packages=(_PkgA(), _PkgB()),
+        routes=Routes(web=routes),
+        errors=Errors(render=app_render),
+    )
+    async with TestClient(options) as client:
+        client.app.logger = create_logger(LogConfig(format="json"), stream=stream)
+
+        calls.clear()
+        assert (await client.get("/billing/override", headers=_HTML)).text == "app_override"
+        assert calls == ["app"]
+
+        calls.clear()
+        assert (await client.get("/billing/one", headers=_HTML)).text == "pkg_a"
+        assert calls == ["app", "pkg_a"]
+
+        calls.clear()
+        assert (await client.get("/admin", headers=_HTML)).text == "pkg_b"
+        assert calls == ["app", "pkg_a", "pkg_b"]
+
+        # A broken earlier renderer is reported and does not hide later renderers
+        calls.clear()
+        assert (await client.get("/broken-pkg", headers=_HTML)).text == "pkg_b"
+        assert calls == ["app", "pkg_a", "pkg_b"]
+
+        # A renderer returning a wrong type is reported and falls through cleanly
+        calls.clear()
+        (await client.get("/app-bad-result", headers=_JSON)).assert_status(404)
+        assert calls == ["app", "pkg_a", "pkg_b"]
+
+        # When all renderers return None, the default renderer answers
+        calls.clear()
+        (await client.get("/plain", headers=_JSON)).assert_status(404)
+        assert calls == ["app", "pkg_a", "pkg_b"]
+
+    logs = stream.getvalue()
+    assert "pkg_a render broke" in logs
+    assert "returned str instead of a Response or None" in logs

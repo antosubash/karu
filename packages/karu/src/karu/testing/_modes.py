@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 from collections.abc import Callable, MutableMapping
 from datetime import datetime, timedelta
 from typing import Any, NoReturn, Self
 
 from karu._internal.clock import FrozenClock
 from karu.auth.contracts import user_type_name
-from karu.auth.via import ACT_AS_USER_SCOPE_KEY, principal_id
+from karu.auth.via import ACT_AS_USER_SCOPE_KEY
 from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
@@ -70,10 +69,10 @@ def coerce_travel(value: Any) -> timedelta | datetime:
 def _auth_id(user: Any) -> int | str:
     if isinstance(user, (int, str)) and not isinstance(user, bool):
         return user
-    with contextlib.suppress(TypeError):
-        found = principal_id(user)
-        if isinstance(found, (int, str)) and not isinstance(found, bool):
-            return found
+    auth_id = getattr(user, "auth_id", None)
+    found = auth_id() if callable(auth_id) else getattr(user, "id", None)
+    if isinstance(found, (int, str)) and not isinstance(found, bool):
+        return found
     raise TypeError(
         "acting_as() expects a user with an auth_id() method or an int/str `id`, "
         f"a raw user id, or None; got {type(user).__name__}."

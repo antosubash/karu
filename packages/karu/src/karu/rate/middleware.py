@@ -121,6 +121,8 @@ class Throttle:
             for name, value in limit_headers.items():
                 exc.headers.setdefault(name, value)
             raise
+        if "x-ratelimit-limit" in resp.headers:  # a throttle after this one, closer to the client
+            return resp
         for name, value in limit_headers.items():
             resp = resp.with_header(name, value)
         return resp

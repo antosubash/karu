@@ -6,7 +6,8 @@ import asyncio
 import contextlib
 import time
 from collections.abc import AsyncGenerator, Callable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from argon2.exceptions import VerificationError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, Options, Routes, inertia, orm
+from karu._internal.clock import FrozenClock
 from karu.auth import (
     Authenticate,
     LoggedIn,
@@ -36,6 +38,7 @@ from karu.auth.social.oauth import PENDING_LOGIN_SESSION_KEY
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr, generate_key
 from karu.db import DB, open_db
+from karu.db.errors import DBError
 from karu.db.tx import is_writer_forced
 from karu.routing import Router
 from karu.schema import Schema
@@ -45,6 +48,7 @@ from karu.session import (
     create_sessions_table,
 )
 from karu.testing import TestClient
+from karu.testing.services import require_postgres
 from karu.web import (
     Request,
     Response,
@@ -969,19 +973,99 @@ async def test_argon2_without_memory_is_an_error_not_a_wrong_password(
             await site.app.hasher.check(PASSWORD, hashed)
 
 
-async def test_requesting_a_reset_link_twice_at_once_keeps_one_token(tmp_path: Any) -> None:
-    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'reset.db'}")))
+@pytest.fixture(params=["sqlite", "postgresql"])
+async def reset_db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncGenerator[DB]:
+    """A database with ``reset_tokens``, where requests really run at the same time."""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'reset.db'}"
+    if request.param == "postgresql":
+        url = require_postgres()
+    db = open_db(DatabaseConfig(url=SecretStr(url)))
     try:
-        async with _site() as site:
-            await create_password_reset_tokens_table(Schema(db))
-            broker = PasswordBroker(db, site.users, site.app.hasher)
-            sent = await asyncio.gather(
-                *(broker.send_reset_link("ada@example.com") for _ in range(6))
-            )
-            assert sent == [True] * 6
-            assert await db.table("password_reset_tokens").count() == 1
+        await Schema(db).drop_if_exists("reset_tokens")
+        await create_password_reset_tokens_table(Schema(db), table="reset_tokens")
+        yield db
+        await Schema(db).drop_if_exists("reset_tokens")
     finally:
         await db.close()
+
+
+async def test_an_address_gets_one_reset_link_a_minute(reset_db: DB) -> None:
+    tokens: list[str] = []
+    async with _site() as site:
+        clock = FrozenClock(datetime(2026, 6, 1, tzinfo=UTC))
+
+        def broker(**options: Any) -> PasswordBroker[Any]:
+            return PasswordBroker(
+                reset_db,
+                site.users,
+                site.app.hasher,
+                table="reset_tokens",
+                clock=clock,
+                on_send_reset=lambda _user, token, _url: tokens.append(token),
+                **options,
+            )
+
+        async def ask(times: int, **options: Any) -> list[bool]:
+            email = "ada@example.com"
+            return await asyncio.gather(
+                *(broker(**options).send_reset_link(email) for _ in range(times))
+            )
+
+        assert sorted(await ask(6)) == [False] * 5 + [True]
+        clock.travel(timedelta(seconds=59))
+        assert await ask(1) == [False]
+        assert len(tokens) == 1
+
+        clock.travel(timedelta(seconds=1))
+        assert sorted(await ask(6)) == [False] * 5 + [True]
+        assert await ask(6, resend_seconds=0) == [True] * 6
+        assert await reset_db.table("reset_tokens").count() == 1
+
+        clock.travel(timedelta(seconds=30))
+        assert await ask(2, resend_seconds=30) in ([True, False], [False, True])
+        # A request that sends nothing keeps the link that was sent.
+        assert await broker().reset("ada@example.com", tokens[-1], "brand-new-password")
+
+
+async def test_a_reset_mail_that_fails_can_be_sent_again_at_once(reset_db: DB) -> None:
+    tokens: list[str] = []
+
+    def send(_user: Any, token: str, _url: str) -> None:
+        tokens.append(token)
+        if len(tokens) < 3:
+            raise ConnectionError("the mail server's answer got lost")
+
+    def no_route(_token: str) -> str:
+        raise LookupError("no such route")
+
+    async with _site() as site:
+        email = "ada@example.com"
+        broker = PasswordBroker(
+            reset_db, site.users, site.app.hasher, table="reset_tokens", on_send_reset=send
+        )
+        with pytest.raises(LookupError):
+            await broker.send_reset_link(email, no_route)
+        with pytest.raises(ConnectionError):
+            await broker.send_reset_link(email)
+        assert await broker.reset(email, tokens[0], "brand-new-password")
+        with pytest.raises(ConnectionError):
+            await broker.send_reset_link(email)
+        assert await broker.send_reset_link(email)
+        assert not await broker.send_reset_link(email)
+
+
+async def test_a_failed_reset_mail_reports_its_own_error(reset_db: DB) -> None:
+    async def send(*_args: Any) -> None:
+        await reset_db.table("no_such_table").insert({"id": 1})
+
+    async with _site() as site:
+        broker = PasswordBroker(
+            reset_db, site.users, site.app.hasher, table="reset_tokens", on_send_reset=send
+        )
+        with pytest.raises(DBError, match="no_such_table"):
+            async with reset_db.transaction():
+                await broker.send_reset_link("ada@example.com")
+        assert await reset_db.table("reset_tokens").count() == 0
 
 
 async def test_verifying_an_email_is_stored() -> None:

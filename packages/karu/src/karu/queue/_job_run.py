@@ -39,6 +39,7 @@ from karu.queue.contracts import (
     runs_inline,
 )
 from karu.queue.job import FunctionJob, job_middleware_of
+from karu.tracing.context import parse_traceparent, set_trace_context
 
 __all__ = ["JobRun"]
 
@@ -76,17 +77,16 @@ class JobRun:
     async def execute(self, *, rethrow: bool = False) -> Any:
         """Run the job in its own unit and tracing span, and return the job's result."""
         attrs = queue_span_attrs(self.envelope)
-        async with (
-            enter_unit(self.manager.app, clock=self.manager.clock) as unit,
-            queue_tracer(self.manager).start_span("queue.process", attrs) as span,
-        ):
-            # What the job dispatches is its own to handle, even if it runs after a commit.
-            with after_commit_callbacks(False):
-                error = await self._process(unit)
-            if error is not None:
-                span.record_exception(error)
-                if rethrow:
-                    raise error
+        async with enter_unit(self.manager.app, clock=self.manager.clock) as unit:
+            set_trace_context(parse_traceparent(self.envelope.traceparent))
+            async with queue_tracer(self.manager).start_span("queue.process", attrs) as span:
+                # What the job dispatches is its own to handle, even if it runs after a commit.
+                with after_commit_callbacks(False):
+                    error = await self._process(unit)
+                if error is not None:
+                    span.record_exception(error)
+                    if rethrow:
+                        raise error
         return self.result
 
     async def _process(self, unit: Any) -> BaseException | None:

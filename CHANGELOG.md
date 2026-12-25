@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Admin:** list tables line up with their headings, and pages have a side margin on phones. Cards on phones are shorter, because they leave out empty fields.
+- **Tracing:** a queued job now continues the trace of the code that dispatched it, instead of starting a new one, and forwards its `traceparent` on outbound requests. The `queue.dispatch` and `queue.process` spans have the job's ID in `messaging.message.id`.
 - **Errors:** 403, 419 and 429 error pages, including `errors/` views and the Inertia `Error` page, get a message in plain words. Expired and throttled pages have a "Try again" link, also in the `Error` page of new apps; `errors/` views get it as `retry_url`.
 - **Metrics:** `karu_db_pool_overflow` is `0` for a pool that isn't full, instead of a negative number.
 - **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.

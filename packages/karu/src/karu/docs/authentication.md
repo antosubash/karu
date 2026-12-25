@@ -2,7 +2,7 @@
 
 Sign-up, login, logout, email verification and password reset for an app made by `karu new` with React pages. Karu has the parts; the handlers, pages and routes are yours. Follow the steps in order, and the app's own tests pass at the end.
 
-The reference for each part is in [Validation and Security](validation-and-security.md#authentication--authorization-karuauth). In an app made with `--api`, answer in JSON instead of rendering pages. With `--ssr`, render templates and put `{{ csrf_field() }}` in each form. Both need a `User` model first.
+The reference for each part is in [Validation and Security](validation-and-security.md#authentication--authorization-karuauth). With `--ssr`, add a `User` model, render templates and put `{{ csrf_field() }}` in each form. This guide is not for an app made with `--api`, which has no sessions: it signs requests in with [tokens](validation-and-security.md#authentication--authorization-karuauth) (`via()`).
 
 ## What the new app already has
 
@@ -89,13 +89,17 @@ def _web_routes(router: Router) -> None:
 
 def _guest_routes(router: Router) -> None:
     router.get("/register", registrations.create).name("register")
-    router.post("/register", registrations.store).middleware(Throttle(5, 60))
+    router.post("/register", registrations.store).middleware(Throttle(5, 60, prefix="register"))
     router.get("/login", sessions.create).name("login")
     router.post("/login", sessions.store).middleware(Throttle(20, 60))
     router.get("/forgot-password", password_resets.create).name("password.request")
-    router.post("/forgot-password", password_resets.store).middleware(Throttle(5, 60))
+    router.post("/forgot-password", password_resets.store).middleware(
+        Throttle(5, 60, prefix="forgot-password")
+    )
     router.get("/reset-password/{token}", password_resets.edit).name("password.reset")
-    router.post("/reset-password", password_resets.update).middleware(Throttle(5, 60))
+    router.post("/reset-password", password_resets.update).middleware(
+        Throttle(5, 60, prefix="reset-password")
+    )
 
 
 def _member_routes(router: Router) -> None:
@@ -518,13 +522,16 @@ export default function Index() {
 from __future__ import annotations
 
 from karu import require_app
-from karu.auth import PasswordBroker
+from karu.auth import PasswordBroker, hash_email
 from karu.mail import make_password_reset_sender
 
 
 async def send_password_reset_link(email: str) -> None:
-    """Queue the mail, or do nothing when nobody has this address."""
+    """Queue the mail, or do nothing for an unknown address or one that just got a link."""
     app = require_app()
+    once = await app.rate_limiter.attempt(f"password-reset:{hash_email(email)}", 1, 60)
+    if not once.allowed:
+        return
     sender = make_password_reset_sender(app.mail, queue=True)
     broker = PasswordBroker(app.db, app.users, app.hasher, on_send_reset=sender)
     await broker.send_reset_link(
@@ -620,7 +627,7 @@ async def update(request: Request) -> Response:
     return redirect("/login", status=303)
 ```
 
-The answer is the same for an address without an account, and with a queue driver other than `sync` the mail is sent later, so neither the text nor the time tells them apart. A link works once, for an hour. A changed password ends every login of the account.
+The answer is the same for an address without an account, and with a queue driver other than `sync` the mail is sent later, so neither the text nor the time tells them apart. A link works once, for an hour, and a new one replaces it, so an address gets at most one a minute, whoever asks. A changed password ends every login of the account.
 
 `resources/js/pages/PasswordResets/Create.tsx`
 
@@ -836,6 +843,7 @@ async def test_the_mailed_link_changes_the_password(client: TestClient) -> None:
         user = await UserFactory().create()
         with client.fake_mail() as mail, client.without_csrf():
             await client.post("/forgot-password", data={"email": user.email})
+            await client.post("/forgot-password", data={"email": user.email})  # too soon: no mail
             [message] = mail.queued_messages()
             assert isinstance(message, Message)
             url = re.search(r"http\S+", message.text or "")
@@ -885,4 +893,4 @@ uv run python main.py serve
 
 With `APP_ENV=local` and the default `MAIL_MAILER=log`, the text of each mail, with its link, is printed where `serve` runs. Open `/register` and follow the link. Set `APP_URL` to the address you browse, such as `http://localhost:8000`, or the link leads to a host where you aren't logged in.
 
-The default `QUEUE_DRIVER=sync` sends a queued mail during the request. In production, use another queue driver and run `queue:work`, and see [Mail](integrations-and-io.md#mail-karumail) for SMTP.
+The default `QUEUE_DRIVER=sync` sends a queued mail during the request. A mail server that fails then fails the request too: a new account exists and is signed in, and the user can ask for the link again. In production, use another queue driver and run `queue:work`, and see [Mail](integrations-and-io.md#mail-karumail) for SMTP.

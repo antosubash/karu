@@ -67,6 +67,7 @@ def _text(t: Blueprint) -> ColumnDef:
         ("2026-01-01 25:00:00", lambda t: t.datetime("v")),
         ("2026-01-01 24:00:00x", lambda t: t.datetime("v")),
         ("2026-01-02 03:04:05x", lambda t: t.date("v")),
+        ("9999-12-31T23:59:59-05:00", lambda t: t.date("v")),
         ("noon", lambda t: t.time("v")),
         ("{oops", lambda t: t.json("v")),
     ],
@@ -85,6 +86,7 @@ async def test_text_that_does_not_fit_stops_the_change(db: DB, value: str, new: 
     [
         ("42", lambda t: t.integer("v"), 42),
         ("12.5", lambda t: t.decimal("v"), Decimal("12.50")),
+        ("3.14159265358979323846", lambda t: t.decimal("v"), Decimal("3.14")),
         ("2026-01-02", lambda t: t.date("v"), date(2026, 1, 2)),
         ("2026-01-02T00:00:00+00:00", lambda t: t.date("v"), date(2026, 1, 2)),
         ("2026-01-02 03:04:05", lambda t: t.datetime("v"), datetime(2026, 1, 2, 3, 4, 5)),
@@ -146,15 +148,40 @@ async def test_using_says_how_to_convert(db: DB) -> None:
 
 
 async def test_using_may_contain_a_percent_sign(db: DB) -> None:
-    using = "CASE WHEN v LIKE '%5%' THEN 1 ELSE 0 END"
-    assert await _change(db, _text, "152", lambda t: t.integer("v").default(0), using) == 1
+    using = "CASE WHEN v LIKE '%5%' THEN 1 END"
+    assert await _change(db, _text, "152", lambda t: t.integer("v"), using) == 1
 
 
 async def test_text_with_more_digits_than_sqlite_keeps_is_refused(sqlite_db: DB) -> None:
-    for value, digits in (("12345678901234567890", (20, 0)), ("1234567890.1234567891", (20, 10))):
+    for value, digits in (("12345678901234567891", (20, 0)), ("1234567890.1234567891", (20, 10))):
         await Schema(sqlite_db).drop_if_exists("changes")
         with pytest.raises(DBError, match="not a valid decimal"):
             await _change(sqlite_db, _text, value, lambda t, d=digits: t.decimal("v", *d))
+
+
+async def test_using_keeps_the_day_of_a_moment(db: DB) -> None:
+    moment = datetime(2026, 1, 2, 3)
+    day = await _change(db, lambda t: t.datetime("v"), moment, lambda t: t.date("v"), "v")
+    assert day == date(2026, 1, 2)
+
+
+@pytest.mark.parametrize("kind", ["date", "datetime", "time"])
+async def test_a_change_that_keeps_the_type_keeps_every_value(sqlite_db: DB, kind: str) -> None:
+    db, s = sqlite_db, Schema(sqlite_db)
+    await s.create("changes", lambda t: (t.id(), getattr(t, kind)("v")))
+    await db.exec("INSERT INTO changes (v) VALUES ('soon')")
+    await s.alter("changes", lambda t: getattr(t, kind)("v").nullable().change())
+    assert await db.scalar("SELECT v FROM changes") == "soon"
+    with pytest.raises(DBError, match="such as 'soon'"):
+        await s.alter("changes", lambda t: t.decimal("v").change())
+
+
+async def test_a_column_name_may_end_in_an_underscore(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("changes", lambda t: (t.id(), t.string("type_")))
+    await sqlite_db.table("changes").insert({"type_": "12.5"})
+    await s.alter("changes", lambda t: t.decimal("type_").change())
+    assert await sqlite_db.table("changes").value("type_") == Decimal("12.50")
 
 
 async def test_what_using_gives_is_checked(sqlite_db: DB) -> None:

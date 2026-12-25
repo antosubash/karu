@@ -89,6 +89,13 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
                 f"{', '.join(methods)}. Register it outside the shareable() group."
             )
         )
+    if route.is_shareable and route.is_precognitive:
+        errors.append(
+            ValueError(
+                f"Route {route.uri!r} is both shareable() and precognitive(). Live validation "
+                "answers one visitor, so put it on a route of its own."
+            )
+        )
     try:
         pattern = parse_pattern(route.uri)
     except ValueError as exc:

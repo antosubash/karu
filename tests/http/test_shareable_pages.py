@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from karu import Options, Routes, inertia
+from karu import App, Options, Routes, StartupError, inertia
 from karu.auth import Authenticate, set_current_user, user, via, with_user
 from karu.config import DatabaseConfig, SecretStr
 from karu.config.env import read_testing_env
@@ -32,6 +32,7 @@ from karu.session import (
 )
 from karu.testing import TestClient, TestResponse
 from karu.web import Request, Response, abort, back, json_response, stream, text
+from karu.web.asgi import mark_private
 
 PUBLIC = "public, max-age=60"
 VIEWS = {
@@ -493,6 +494,7 @@ async def test_inertia_headers_alone_cannot_shape_a_cached_page(client: TestClie
         "X-Inertia-Partial-Component": "Home",
         "X-Inertia-Partial-Data": "nothing",
         "Precognition": "true",
+        "X-Requested-With": "XMLHttpRequest",
     }
     seen = (await client.get("/shared/headers", headers=sneaky)).assert_ok().json()
     assert set(seen) == set(plain)
@@ -531,3 +533,24 @@ async def test_a_guarded_page_is_private_and_global_set_locale_varies_on_languag
         _assert_not_shared(members.assert_ok())
         assert "cdn-cache-control" not in members.headers
         _assert_public(await client.get("/open"))
+
+
+def test_a_shareable_route_cannot_be_precognitive() -> None:
+    def routes(r: Router) -> None:
+        r.shareable().get("/search", _ok).precognitive()
+
+    with pytest.raises(StartupError, match="precognitive"):
+        App(Options(env=read_testing_env({}), routes=Routes(web=routes)))
+
+
+async def test_cache_headers_for_cdns_go_but_page_assembly_stays() -> None:
+    response = (
+        text("hi")
+        .with_header("X-Accel-Expires", "600")
+        .with_header("Surrogate-Control", 'content="ESI/1.0"')
+        .with_header("CDN-Cache-Control", "max-age=600")
+    )
+    private = mark_private(response)
+    assert private.headers["surrogate-control"] == 'content="ESI/1.0"'
+    assert "x-accel-expires" not in private.headers
+    assert "cdn-cache-control" not in private.headers

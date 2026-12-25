@@ -11,6 +11,16 @@ if TYPE_CHECKING:
 __all__ = ["RequestExtMixin"]
 
 
+class UnreadOnShareable(str):
+    """A ``Vary`` name for a cookie that a ``shareable()`` route never gets to read.
+
+    It goes again when the route turns out to be one. Other ``Vary`` entries stay, since the
+    code that added them may have read the cookie already.
+    """
+
+    __slots__ = ()
+
+
 class RequestExtMixin:
     """Slotted helper methods mixed into Request to keep web/request.py modular and compact."""
 

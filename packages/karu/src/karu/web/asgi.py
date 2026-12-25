@@ -88,8 +88,11 @@ def drop_cdn_headers(resp: Response) -> Response:
     """Remove headers that a CDN obeys instead of ``Cache-Control``."""
     names = [
         name
-        for name in resp.headers
-        if name.lower().endswith("cdn-cache-control") or name.lower() == "surrogate-control"
+        for name, value in resp.headers.items()
+        if name.lower().endswith("cdn-cache-control")
+        or name.lower() == "x-accel-expires"
+        # Surrogate-Control also turns on page assembly (content="ESI/1.0"), which caches nothing.
+        or (name.lower() == "surrogate-control" and "max-age" in value.lower())
     ]
     if not names:
         return resp

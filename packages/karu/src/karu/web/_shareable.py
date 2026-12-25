@@ -33,7 +33,10 @@ def hide_visitor(request: Request) -> None:
 
     def decides_the_page(name: str) -> bool:
         # Without X-Inertia these still shape a full page, which a cache would then keep.
-        return not inertia and name.startswith(("x-inertia", "precognition"))
+        # X-Requested-With turns expects_json() on, and with it which answer a cache keeps.
+        return not inertia and (
+            name == "x-requested-with" or name.startswith(("x-inertia", "precognition"))
+        )
 
     def finish(response: Response) -> Response:
         if inertia:

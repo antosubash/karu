@@ -85,7 +85,13 @@ class Karu(AbstractCapability[Any]):
         app = require_app("ai.Karu()")
         timeout = app.config.ai.timeout
         settings = request_context.model_settings or {}
-        if timeout > 0 and "request_timeout" not in settings:
+        model = request_context.model
+        # Request settings beat a model's own, those of a FallbackModel's models included.
+        own = (model, *getattr(model, "models", ()))
+        chosen = "request_timeout" in settings or any(
+            "request_timeout" in (each.settings or {}) for each in own
+        )
+        if timeout > 0 and not chosen:
             settings = {**settings, "request_timeout": timeout}
             request_context = replace(request_context, model_settings=settings)
         fake = app.ai.intercept(ctx, request_context.messages)

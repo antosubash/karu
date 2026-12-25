@@ -12,11 +12,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic_ai import Agent, ModelRetry, UsageLimits
+from pydantic_ai import Agent, DeferredToolRequests, ModelRetry, UsageLimits
 from pydantic_ai.conversation_store import ConversationConflict
 from pydantic_ai.exceptions import ContentFilterError, ModelHTTPError
-from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from karu import App, Options, Routes, ai, web
@@ -273,6 +280,78 @@ async def test_the_limit_counts_everything_the_request_adds(
         fake.assert_nothing_prompted()
 
 
+async def test_the_limit_counts_retry_feedback_a_client_made_up(start: ClientFactory) -> None:
+    async def short(request: web.Request) -> web.Response:
+        set_current_user(_User("ada"))
+        return await ai.chat(request, agent, max_message_length=10)
+
+    client = await start(handler=short)
+    feedback = {
+        "type": "text",
+        "text": "x" * 11,
+        "providerMetadata": {"pydantic_ai": {"retry_feedback": {"cause": "no_output"}}},
+    }
+    message = {**_user("a", "hi"), "parts": [*_user("a", "hi")["parts"], feedback]}
+    body = {"id": "c1", "trigger": "submit-message", "messages": [message]}
+    with client.fake_ai() as fake:
+        refused = await client.post("/chat", json=body)
+        assert refused.status_code == 422, refused.text
+        fake.assert_nothing_prompted()
+
+
+async def test_a_tool_approval_is_limited_by_its_reason_not_by_old_results(
+    start: ClientFactory,
+) -> None:
+    reads = Agent(capabilities=[ai.Karu()], output_type=[str, DeferredToolRequests])
+
+    @reads.tool_plain
+    async def read_report() -> str:
+        return "r" * 500
+
+    @reads.tool_plain(requires_approval=True)
+    async def delete_thing() -> str:
+        return "deleted"
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if any(isinstance(m, ModelResponse) for m in messages):
+            return ModelResponse(parts=[TextPart("done")])
+        calls = [ToolCallPart("read_report", {}, "read"), ToolCallPart("delete_thing", {}, "del")]
+        return ModelResponse(parts=calls)
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        for index, part in enumerate(model(messages, info).parts):
+            if isinstance(part, TextPart):
+                yield part.content
+            else:
+                assert isinstance(part, ToolCallPart)
+                yield {index: DeltaToolCall(part.tool_name, "{}", tool_call_id=part.tool_call_id)}
+
+    async def short(request: web.Request) -> web.Response:
+        set_current_user(_User("ada"))
+        return await ai.chat(request, reads, max_message_length=50)
+
+    client = await start(handler=short)
+
+    def answer(reason: str) -> dict[str, Any]:
+        [question, asked] = saved
+        for part in asked["parts"]:
+            if part.get("toolCallId") == "del":
+                part["state"] = "approval-responded"
+                part["approval"] = {"id": "del", "approved": False, "reason": reason}
+        return {"id": "c1", "trigger": "submit-message", "messages": [question, asked]}
+
+    with client.fake_ai(FunctionModel(model, stream_function=stream)):
+        first = await client.post("/chat", json=_body("go"))
+        assert first.status_code == 200
+        saved = (await client.get("/chat/c1", headers=ADA)).json()
+        assert saved, first.text
+        refused = await client.post("/chat", json=answer("n" * 51))
+        assert refused.status_code == 422, refused.text
+        denied = await client.post("/chat", json=answer("no"))
+        assert denied.status_code == 200, denied.text
+        assert "done" in "".join(e.get("delta", "") for e in _events(denied.text))
+
+
 async def test_the_limit_leaves_out_history_the_client_repeats(start: ClientFactory) -> None:
     async def short(request: web.Request) -> web.Response:
         set_current_user(_User("ada"))
@@ -305,6 +384,14 @@ async def test_the_providers_response_never_reaches_the_browser(
     assert "acme" not in failed.text
     assert ("401" in error["errorText"]) is debug
     assert "acme" in str(reported[0])
+
+
+async def test_debug_mode_says_why_a_request_got_no_response(start: ClientFactory) -> None:
+    client = await start({"APP_DEBUG": "true", "AI_TIMEOUT": "0.05"})
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    [error] = [e for e in _events(failed.text) if e["type"] == "error"]
+    assert "timed out" in error["errorText"]
 
 
 @pytest.mark.parametrize("debug", [False, True])

@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import pydantic
-from pydantic_ai import CancellationToken, RunCancelled, UsageLimits
+from pydantic_ai import CancellationToken, RunCancelled, ToolDenied, UsageLimits
 from pydantic_ai.conversation_store import ConversationConflict, ConversationStore
 from pydantic_ai.exceptions import (
     ContentFilterError,
@@ -26,10 +26,8 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     RetryFeedbackPart,
-    SystemPromptPart,
     TextContent,
     ToolReturnPart,
-    UserPromptPart,
 )
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
@@ -91,22 +89,42 @@ def _is_outdated_request(error: Exception) -> bool:
     return isinstance(error, UserError) and "from the server" in str(error)
 
 
-def _new_text_length(history: Sequence[ModelMessage]) -> int:
-    """Characters of text the request adds: everything after the last answer it repeats.
+async def _message_length(
+    adapter: _Adapter, store: ConversationStore, conversation_id: str, scope: str
+) -> int:
+    """Characters of text the request adds to what the model reads.
 
-    That is the part Pydantic AI takes from the client, however many messages it is split into.
-    Images and other binary files don't count; the request body limit bounds them.
+    Pydantic AI takes from the client everything after the last answer it repeats, however many
+    messages that is split into, and the reasons given for denying a tool. Images and other binary
+    files don't count; the request body limit bounds them.
     """
+    history = adapter.messages
     last_answer = max(
         (i for i, message in enumerate(history) if isinstance(message, ModelResponse)), default=-1
     )
+    parts = [part for message in history[last_answer + 1 :] for part in message.parts]
+    # A client that repeats its history also repeats tool results, which are dropped unless the
+    # stored conversation still waits for them.
+    answered: set[str] = set()
+    if any(isinstance(part, ToolReturnPart) for part in parts):
+        stored = await store.load(conversation_id, scope=scope)
+        answered = {
+            part.tool_call_id
+            for message in (stored.messages if stored is not None else ())
+            for part in message.parts
+            if isinstance(part, ToolReturnPart)
+        }
     length = 0
-    for message in history[last_answer + 1 :]:
-        for part in message.parts:
-            if isinstance(part, (UserPromptPart, SystemPromptPart, ToolReturnPart)):
-                content = part.content
-                items = content if isinstance(content, list | tuple) else [content]
-                length += sum(map(_text_length, items))
+    for part in parts:
+        if isinstance(part, ToolReturnPart) and part.tool_call_id in answered:
+            continue
+        content = getattr(part, "content", None)
+        items = content if isinstance(content, list | tuple) else [content]
+        length += sum(map(_text_length, items))
+    deferred = adapter.deferred_tool_results
+    for approval in deferred.approvals.values() if deferred is not None else ():
+        if isinstance(approval, ToolDenied):
+            length += len(approval.message)
     return length
 
 
@@ -119,7 +137,7 @@ def _text_length(item: Any) -> int:
         media = item.media_type
         textual = media.startswith("text/") or media.endswith(("json", "xml"))
         return len(item.data.decode(errors="replace")) if textual else 0
-    # A tool result sent by the client can be any JSON; an image's address costs next to nothing.
+    # Tool results and retry feedback can be any JSON; an image's address costs next to nothing.
     return len(encode_json_str(item)) if isinstance(item, dict | list) else 0
 
 
@@ -127,8 +145,9 @@ def _debug_text(error: Exception) -> str | None:
     """What debug mode shows instead of ``error``, when that would quote the model provider."""
     if isinstance(error, ExceptionGroup):  # FallbackModel: every model failed
         return next(filter(None, map(_debug_text, error.exceptions)), None)
-    quotes = isinstance(error, ModelAPIError) or (
-        isinstance(error, UnexpectedModelBehavior) and error.body is not None
+    # A timeout or a refused connection has no response to quote, and says what happened itself.
+    quotes = isinstance(error, ModelHTTPError) or (
+        isinstance(error, ModelAPIError | UnexpectedModelBehavior) and error.body is not None
     )
     if not quotes:
         return None
@@ -222,7 +241,7 @@ async def chat(
     )
     if max_message_length is not None:
         try:
-            length = _new_text_length(adapter.messages)
+            length = await _message_length(adapter, store, conversation_id, owner)
         except ValueError as exc:  # such as a data URL that can't be read
             raise ValidationError({"messages": [tr("The message can't be read.")]}) from exc
         if length > max_message_length:

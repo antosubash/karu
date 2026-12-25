@@ -16,6 +16,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic_ai import Agent, ModelRequestTimeout
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
@@ -168,6 +169,18 @@ def test_boot_validates_ai_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
     with pytest.raises(StartupError, match=r"karu\[ai\]"):
         _app({"AI_MODEL": "anthropic:claude-sonnet-5-6"})
+
+
+async def test_the_timeout_of_a_fallback_models_own_models_wins(make_app: AppFactory) -> None:
+    async def slow(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        await asyncio.sleep(0.2)
+        return ModelResponse(parts=[TextPart("ok")])
+
+    own: Any = {"request_timeout": 5}
+    both = FallbackModel(FunctionModel(slow, settings=own), FunctionModel(slow, settings=own))
+    app = make_app({"AI_TIMEOUT": "0.05"}, ai_model=both)
+    async with app.scope():
+        assert (await support.run("hi")).output == "ok"
 
 
 async def test_agent_keeps_the_model_it_names(make_app: AppFactory) -> None:

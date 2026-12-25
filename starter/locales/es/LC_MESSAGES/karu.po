@@ -557,6 +557,13 @@ msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
 msgid "The conversation id is invalid."
 msgstr "El identificador de la conversación no es válido."
 
+#, python-brace-format
+msgid "The message is longer than {max} characters."
+msgstr "El mensaje supera los {max} caracteres."
+
+msgid "The message can't be read."
+msgstr "No se puede leer el mensaje."
+
 msgid "The field is invalid."
 msgstr "El campo no es válido."
 

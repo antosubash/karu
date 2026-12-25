@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 __all__ = [
     "DB_CHOICES",
     "GITIGNORE",
@@ -200,15 +198,12 @@ def env_example_content(
 ) -> str:
     """``.env.example`` with the chosen services set, so a fresh clone knows what it needs."""
     slug = app_name.lower().replace("-", "_")
-    for name, value in {**_service_settings(slug, db=db, redis=redis), **extra}.items():
-        # Keep a comment after the value: it may warn about what setting it does.
-        found = re.search(rf"(?m)^(?:# )?{name}=\S*(?P<comment>[ \t]+#.*)?$", example)
-        if found is None:
-            example += f"{name}={value}\n"
-        else:
-            line = f"{name}={value}{found['comment'] or ''}"
-            example = example[: found.start()] + line + example[found.end() :]
-    return example
+    settings = {**_service_settings(slug, db=db, redis=redis), **extra}
+    if not settings:
+        return example
+    # Added after the commented defaults, which keep their explanations and warnings.
+    lines = "".join(f"{name}={value}\n" for name, value in settings.items())
+    return f"{example}\n# What this app was created with\n{lines}"
 
 
 def readme_services(app_name: str, *, db: str, redis: bool) -> str:

@@ -150,9 +150,9 @@ def test_env_example_and_readme_name_the_chosen_services(tmp_path: Path, kind: s
     example = (target / ".env.example").read_text(encoding="utf-8").splitlines()
     assert "DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/my_shop" in example
     assert "REDIS_URL=redis://127.0.0.1:6379/0" in example
-    openapi = [line for line in example if line.startswith("OPENAPI_ENABLED=true")]
-    assert bool(openapi) == (kind == "api")
-    assert all("anyone who can reach them" in line for line in openapi)
+    assert ("OPENAPI_ENABLED=true" in example) == (kind == "api")
+    if kind == "api":
+        assert any("anyone who can reach them" in line for line in example)
     readme = (target / "README.md").read_text(encoding="utf-8")
     assert "queue:work" in readme
     assert "PostgreSQL database named `my_shop`" in readme

@@ -436,6 +436,8 @@ def test_make_model_hides_password_and_queued_listeners_type_check(tmp_path: Pat
         "Account",
         "password",
         "password_hash:string?",
+        "api_password:text",
+        "has_password",
         "customer_email",
         "-f",
     )
@@ -446,6 +448,8 @@ def test_make_model_hides_password_and_queued_listeners_type_check(tmp_path: Pat
     assert (
         "password_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)" in model
     )
+    assert "api_password: Mapped[str] = mapped_column(info=orm.HIDDEN)" in model
+    assert "    has_password: Mapped[bool]\n" in model
 
     factory_path = target / "app/database/factories/account_factory.py"
     factory = factory_path.read_text(encoding="utf-8")

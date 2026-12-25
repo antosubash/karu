@@ -48,7 +48,7 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 
 `public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default. The captured `{path:path}` is resolved from the public root, so on `"/static/{path:path}"` the URL is `/static/js/app.js`; when the route is mounted at an allowed directory itself (`"/js/{path:path}"`), the captured path is relative to it and `/js/app.js` serves `public/js/app.js`. Its `404`s carry `X-Karu-Reason: asset-prefix-not-allowed` (path outside `allow_prefixes`) or `asset-not-found` in debug/testing.
 
-> **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` (plus optional session loading with `via(lambda r: r.app.session_guard.authenticate_request(r)).optional()` so public pages populate `auth_user()` when signed in without blocking guests) on `stacks.web` in `Options(middleware=...)`. Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
+> **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` in `Options(middleware=...)`. When your app configures `Options(users=ModelUsers(...))`, also add `via(lambda r: r.app.session_guard.authenticate_request(r)).optional()` so public pages populate `auth_user()` for signed-in visitors without blocking guests (`app.session_guard` raises `RuntimeError` if `Options.users` is not set). Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
 >
 > **Error responses bypass `stacks.web`:** Unmatched `404` responses and global-middleware errors (`400`/`403`) run outside `stacks.web` so invalid hosts or 404 scans never create sessions or run auth lookups. On shared error layouts, expect `auth_user()` to be `None` and `csrf_field()` to emit `value=""` (omit CSRF forms inside error views).
 >
@@ -56,21 +56,24 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 
 ```python
 from karu import Options
-from karu.auth import via
+from karu.auth import ModelUsers, via
 from karu.middleware import MiddlewareStacks
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+
+from app.models import User
 
 
 def configure_middleware(stacks: MiddlewareStacks) -> None:
     stacks.web.append(
         EncryptCookies(),
         StartSession(),
+        # Optional: populates auth_user() on public pages (requires Options(users=...)).
         via(lambda r: r.app.session_guard.authenticate_request(r)).optional(),
         ValidateCSRFToken(),
     )
 
 
-options = Options(middleware=configure_middleware)
+options = Options(middleware=configure_middleware, users=ModelUsers(User))
 ```
 
 ## Vite Integration (`karu.vite`)

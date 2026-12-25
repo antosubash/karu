@@ -164,7 +164,7 @@ class Field:
         """Its lines in a model."""
         python = f"{self._kind.python} | None" if self.nullable else self._kind.python
         args = [f'ForeignKey("{self.target.table}.id")'] if self.target else []
-        if self.target is None and _is_hidden_field(self.name):
+        if self.target is None and self.type in {"string", "text"} and _is_hidden_field(self.name):
             args.append("info=orm.HIDDEN")
         args += ["default=None"] if self.nullable else []
         value = f" = mapped_column({', '.join(args)})" if args else ""

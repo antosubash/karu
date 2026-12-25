@@ -157,7 +157,7 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 
 ## JSON encoding (`karu.jsonlib`)
 
-`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `MISSING` values, omitted `Hidden` entries (dropped from dicts, dataclasses, and lists; refused as dict keys), and a fail-closed `TypeError` for `SecretStr` and `Encrypted` values. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
+`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `MISSING` values, omitted `Hidden` entries (dropped across containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and encoded as `null` at top level), and a fail-closed `TypeError` for `SecretStr` and `Encrypted` values. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 
@@ -245,7 +245,7 @@ plaintext = crypt.decrypt_string(ciphertext)
 
 - Key generation: `generate_key() -> str` (256-bit base64).
 - Operations: `encrypt`, `decrypt`, `encrypt_string`, `decrypt_string`, `current()`, `Encrypter`.
-- Wrappers: `Encrypted` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden` (redacted in logs/repr; omitted from JSON dicts, dataclasses, and lists).
+- Wrappers: `Encrypted` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden` (redacted in logs/repr; omitted across JSON containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and `null` at top level).
 - Errors: `CryptError`, `DecryptError`, `InvalidPayloadError`, `MissingKeyError`.
 
 ## Utility Modules

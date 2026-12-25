@@ -43,7 +43,7 @@ export default defineConfig({
 
 ## Head Tags & JSON-LD (`karu.head`)
 
-Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`, `tags`). Pass it as `render(..., head=Head(...))`; with `serverHead: true` in `resources/js/inertia.ts`, later visits update the document's head too. The prop name `head` is reserved for this.
+Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`, `tags`). Pass it as `render(..., head=Head().title(...))`; with `serverHead: true` in `resources/js/inertia.ts`, later visits update the document's head too. The prop name `head` is reserved for this.
 
 - Security guards: `guard_head`, `guard_text`, `guard_url`.
 - Structured data (`karu.head.jsonld`): `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.

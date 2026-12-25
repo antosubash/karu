@@ -2,7 +2,7 @@
 
 An admin panel for [Karu](https://github.com/antosubash/karu) apps. It needs no frontend build, so it works in every app that has users, also in one made with `karu new --api`.
 
-It is an early version: people can be let in and sign in, and the first page shows what is running.
+It is an early version: people can be let in and sign in, and look through the app's models.
 
 ## Add it to an app
 
@@ -26,6 +26,35 @@ karu admin:grant ada@example.com
 
 Nobody can use the panel until you do this. If there is no account with that address, the command asks for a name and a password and creates one. It can do that for models that build on `orm.Model`. In an app with other models, create the account first. Open `/admin` and sign in.
 
+## Show your models
+
+The panel shows the models that you list, and no others:
+
+```python
+from karu_admin import AdminPackage, Resource
+
+AdminPackage(
+    resources=(
+        Resource(Note),
+        Resource(User, columns=(User.name, User.email), can_view=lambda user: user.is_owner),
+    )
+)
+```
+
+Each gets a list that can be searched, sorted and paged through, and a page for every record. A reference to another listed model is a link.
+
+| Option | What it sets |
+| --- | --- |
+| `columns` | The columns of the list. By default the first six |
+| `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key |
+| `label` | The heading. Write `gettext_noop("Notes")` to translate it with your app |
+| `name` | The name in the address. By default the table's |
+| `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability` |
+
+**What is never shown:** columns marked with `info=orm.HIDDEN` and `orm.EncryptedText` columns. The panel doesn't read them from the database, sort by them or search in them. A column with a name like `password_hash` or `api_token` that isn't marked is left out too, unless you list it in `columns`. Listing a hidden column stops the app at startup.
+
+A model needs a primary key of one column, which addresses show. Records that were deleted with `orm.SoftDeletes` are left out.
+
 ## Who may use it
 
 | Command | What it does |
@@ -48,6 +77,7 @@ The list of members then only counts if your function asks for it with `await is
 
 ## What it brings
 
+- **Option `resources`:** the models to show.
 - **Option `path`:** the address of the panel, `/admin` by default.
 - **Option `can_enter`:** who may use it.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.

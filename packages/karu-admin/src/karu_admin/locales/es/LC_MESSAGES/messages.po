@@ -35,17 +35,55 @@ msgstr "Correo electrónico"
 msgid "Environment"
 msgstr "Entorno"
 
+#: views/layout.html
+msgid "Menu"
+msgstr "Menú"
+
+#: views/records/index.html
+msgid "Next"
+msgstr "Siguiente"
+
+#: display.py
+msgid "No"
+msgstr "No"
+
 #: views/errors/403.html
 msgid "No access"
 msgstr "Sin acceso"
 
-#: views/dashboard.html
+#: views/records/index.html
+msgid "Open"
+msgstr "Abrir"
+
+#: views/records/index.html
+#, python-brace-format
+msgid "Open {key}"
+msgstr "Abrir {key}"
+
+#: views/dashboard.html views/layout.html
 msgid "Overview"
 msgstr "Resumen"
+
+#: views/records/index.html
+#, python-brace-format
+msgid "Page {page} of {last}"
+msgstr "Página {page} de {last}"
+
+#: views/records/index.html
+msgid "Pages"
+msgstr "Páginas"
 
 #: views/login.html
 msgid "Password"
 msgstr "Contraseña"
+
+#: views/records/index.html
+msgid "Previous"
+msgstr "Anterior"
+
+#: views/records/index.html
+msgid "Search"
+msgstr "Buscar"
 
 #: views/errors/403.html views/login.html
 msgid "Sign in"
@@ -67,7 +105,27 @@ msgstr "Mantener la sesión iniciada"
 msgid "These credentials don't match an account."
 msgstr "Estos datos no corresponden a ninguna cuenta."
 
+#: display.py
+msgid "Yes"
+msgstr "Sí"
+
 #: views/errors/403.html
 msgid "Your account can't use this page. Ask an administrator, or sign in with another account."
 msgstr "Tu cuenta no puede usar esta página. Consulta a un administrador o inicia sesión con otra cuenta."
+
+#: display.py
+#, python-brace-format
+msgid "{n} byte"
+msgid_plural "{n} bytes"
+msgstr[0] "{n} byte"
+msgstr[1] "{n} de bytes"
+msgstr[2] "{n} bytes"
+
+#: views/records/index.html
+#, python-brace-format
+msgid "{n} record"
+msgid_plural "{n} records"
+msgstr[0] "{n} registro"
+msgstr[1] "{n} de registros"
+msgstr[2] "{n} registros"
 

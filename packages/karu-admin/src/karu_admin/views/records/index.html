@@ -1,0 +1,48 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _(section.label) }}{% endblock %}
+{% from "admin::records/_cell" import cell %}
+{% block content %}
+{% if section.search %}
+<form class="search" role="search" method="get" action="{{ route_path('admin.records.index', section.name) }}">
+  <label for="q">{{ _("Search") }}</label>
+  <input id="q" name="q" type="search" maxlength="200" value="{{ term }}">
+  {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+  <button type="submit">{{ _("Search") }}</button>
+</form>
+{% endif %}
+<p class="count">{{ ngettext("{n} record", "{n} records", records.total) }}</p>
+{% if records.items %}
+<div class="scroll" role="region" aria-label="{{ _(section.label) }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col"><span class="unseen">{{ _("Open") }}</span></th>
+        {% for field in section.listed %}
+        {% set active = sorted_by and sorted_by.name == field.name %}
+        <th scope="col"{% if active %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}>
+          {%- if field.sortable -%}
+          <a href="{{ link(sort=('-' if active and not descending else '') ~ field.name) }}">{{ field.label }}{% if active %} <span aria-hidden="true">{{ "↓" if descending else "↑" }}</span>{% endif %}</a>
+          {%- else -%}{{ field.label }}{%- endif -%}
+        </th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for record in records.items %}
+      <tr>
+        <td><a href="{{ record.url }}" aria-label="{{ _('Open {key}', key=record.key) }}">{{ _("Open") }}</a></td>
+        {% for value in record.cells %}<td>{{ cell(value) }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% if records.last_page > 1 %}
+<nav class="pages" aria-label="{{ _('Pages') }}">
+  {% if records.previous_page %}<a rel="prev" href="{{ link(sort=sort, page=records.previous_page) }}">{{ _("Previous") }}</a>{% endif %}
+  <span>{{ _("Page {page} of {last}", page=records.current_page, last=records.last_page) }}</span>
+  {% if records.next_page %}<a rel="next" href="{{ link(sort=sort, page=records.next_page) }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

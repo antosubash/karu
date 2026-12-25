@@ -1,0 +1,1 @@
+{% macro cell(value) %}{% if value.text == "" %}<span class="empty">—</span>{% elif value.url %}<a href="{{ value.url }}">{{ value.text }}</a>{% else %}{{ value.text }}{% endif %}{% endmacro %}

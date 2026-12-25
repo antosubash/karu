@@ -20,6 +20,9 @@ msgstr "Una conversación nueva necesita un mensaje."
 msgid "Authentication required."
 msgstr "Debes iniciar sesión."
 
+msgid "Back home"
+msgstr "Volver al inicio"
+
 msgid "Bad Request"
 msgstr "Solicitud incorrecta"
 
@@ -36,6 +39,12 @@ msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
 
 msgid "Chat requests must be application/json."
 msgstr "Los mensajes del chat deben enviarse como application/json."
+
+msgid "Choose a new password"
+msgstr "Elegir una contraseña nueva"
+
+msgid "Confirm that this email address is yours."
+msgstr "Confirma que esta dirección de correo es tuya."
 
 msgid "Conflict"
 msgstr "Conflicto"
@@ -125,6 +134,15 @@ msgstr "Este campo es obligatorio"
 
 msgid "Forbidden"
 msgstr "Acceso prohibido"
+
+msgid "If that wasn't you, ignore this mail. Your password stays the same."
+msgstr "Si no has sido tú, ignora este correo. Tu contraseña no cambia."
+
+msgid "If the button doesn't work, open this address:"
+msgstr "Si el botón no funciona, abre esta dirección:"
+
+msgid "If you didn't create an account, ignore this mail."
+msgstr "Si no has creado una cuenta, ignora este correo."
 
 msgid "Input should be None"
 msgstr "El valor debe estar vacío"
@@ -529,6 +547,9 @@ msgstr "Restablecer contraseña"
 msgid "SQLite has no columns for a time interval."
 msgstr "SQLite no tiene columnas para un intervalo de tiempo."
 
+msgid "Service Unavailable"
+msgstr "Servicio no disponible"
+
 msgid "Set items should be hashable"
 msgstr "Los elementos del conjunto no son válidos"
 
@@ -537,6 +558,9 @@ msgstr "La firma ha caducado."
 
 msgid "Signed Content-Type header mismatch."
 msgstr "La cabecera Content-Type no coincide con la firmada."
+
+msgid "Someone asked for a new password for your account."
+msgstr "Alguien ha pedido una contraseña nueva para tu cuenta."
 
 msgid "Something went wrong while answering. Please try again."
 msgstr "Algo ha ido mal al responder. Vuelve a intentarlo."
@@ -584,18 +608,18 @@ msgstr "El cursor no corresponde a la columna de orden de esta lista."
 msgid "The cursor doesn't name a row."
 msgstr "El cursor no señala ninguna fila."
 
-#, python-brace-format
-msgid "The message is longer than {max} characters."
-msgstr "El mensaje supera los {max} caracteres."
-
-msgid "The message can't be read."
-msgstr "No se puede leer el mensaje."
-
 msgid "The field is invalid."
 msgstr "El campo no es válido."
 
 msgid "The given data was invalid."
 msgstr "Los datos enviados no son válidos."
+
+msgid "The message can't be read."
+msgstr "No se puede leer el mensaje."
+
+#, python-brace-format
+msgid "The message is longer than {max} characters."
+msgstr "El mensaje supera los {max} caracteres."
 
 msgid "The model declined to answer this message."
 msgstr "El modelo no ha querido responder a este mensaje."
@@ -681,6 +705,10 @@ msgid "The {field} must be a file of type: {types}."
 msgstr "{field} debe ser un archivo de tipo: {types}."
 
 #, python-brace-format
+msgid "The {field} must be a valid email address."
+msgstr "El campo {field} debe ser una dirección de correo válida."
+
+#, python-brace-format
 msgid "The {field} must be a valid file."
 msgstr "{field} debe ser un archivo válido."
 
@@ -721,6 +749,9 @@ msgstr "No tienes permiso para suscribirte a este canal."
 msgid "This conversation is out of date. Reload it and try again."
 msgstr "Esta conversación no está actualizada. Recárgala y vuelve a intentarlo."
 
+msgid "This is the code to choose a new password:"
+msgstr "Este es el código para elegir una contraseña nueva:"
+
 msgid "This link is invalid or has expired."
 msgstr "Este enlace no es válido o ha caducado."
 
@@ -734,18 +765,11 @@ msgstr "Esta página ha caducado. Vuelve a intentarlo."
 msgid "Timezone offset of {tz_expected} required, got {tz_actual}"
 msgstr "La zona horaria debe ser {tz_expected}, no {tz_actual}"
 
-#, python-brace-format
-msgid "Too many attempts. Please wait {seconds} s and try again."
-msgstr "Demasiados intentos. Espera {seconds} s y vuelve a intentarlo."
-
-msgid "Too many attempts. Please wait a moment and try again."
-msgstr "Demasiados intentos. Espera un momento y vuelve a intentarlo."
-
 msgid "Too Many Requests"
 msgstr "Demasiadas solicitudes"
 
-msgid "Back home"
-msgstr "Volver al inicio"
+msgid "Too many attempts. Please wait a moment and try again."
+msgstr "Demasiados intentos. Espera un momento y vuelve a intentarlo."
 
 msgid "Try again"
 msgstr "Volver a intentarlo"
@@ -808,6 +832,9 @@ msgstr "La verificación necesita una aplicación activa."
 msgid "Verify Email Address"
 msgstr "Verifica tu correo electrónico"
 
+msgid "Verify email address"
+msgstr "Verificar la dirección de correo"
+
 #, python-brace-format
 msgid ""
 "Verify your email address by visiting:\n"
@@ -818,6 +845,9 @@ msgstr ""
 
 msgid "WebSocket handshake rejected."
 msgstr "Conexión WebSocket rechazada."
+
+msgid "You don't have access to this page."
+msgstr "No tienes acceso a esta página."
 
 #, python-brace-format
 msgid "Your password reset token is: {token}"
@@ -854,9 +884,7 @@ msgstr[0] "Debe haber como máximo {max_length} elemento, no {actual_length}"
 msgstr[1] "Debe haber como máximo {max_length} elementos, no {actual_length}"
 msgstr[2] "Debe haber como máximo {max_length} elementos, no {actual_length}"
 
-msgid "You don't have access to this page."
-msgstr "No tienes acceso a esta página."
-
 #, python-brace-format
 msgid "{model} not found."
 msgstr "{model}: no encontrado."
+

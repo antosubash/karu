@@ -7,10 +7,14 @@ from pathlib import Path
 
 import pytest
 
+from karu import Options
+from karu.brand import Brand, ColorPair, ColorValue, ThemeTokens
+from karu.config.env import read_testing_env
 from karu.mail.auth_emails import make_password_reset_sender, make_verification_sender
 from karu.mail.manager import Mailer
 from karu.mail.message import Address
 from karu.mail.transports import MemoryTransport
+from karu.testing import TestClient
 from karu.view.engine import ViewEngine
 
 
@@ -56,10 +60,12 @@ async def test_password_reset_sender_url_and_token_fallback() -> None:
     assert first.subject == "Reset Now"
     assert first.all_recipients() == ("alice@example.test",)
     assert first.text is not None and "https://app.test/reset/tok-123" in first.text
-    assert first.html is None
+    assert first.html is not None and 'href="https://app.test/reset/tok-123"' in first.html
 
     assert second.all_recipients() == ("bob@example.test",)
     assert second.text is not None and "tok-456" in second.text
+    assert second.html is not None and "tok-456" in second.html
+    assert "<a " not in second.html
 
 
 async def test_password_reset_sender_renders_html_template(tmp_path: Path) -> None:
@@ -97,7 +103,7 @@ async def test_verification_sender_text_and_html_template(tmp_path: Path) -> Non
     assert len(transport.messages) == 2
     plain_msg, html_msg = transport.messages
     assert plain_msg.subject == "Verify Email Address"
-    assert plain_msg.html is None
+    assert plain_msg.html is not None and 'href="https://app.test/verify/1"' in plain_msg.html
     assert plain_msg.text is not None and "https://app.test/verify/1" in plain_msg.text
 
     assert html_msg.subject == "Confirm Account"
@@ -129,3 +135,88 @@ async def test_auth_email_senders_reject_users_without_email() -> None:
 
     with pytest.raises(ValueError, match="Cannot determine email address"):
         await verify_sender(_AttrUser(""), "https://app.test/verify")
+
+
+@pytest.mark.parametrize(
+    ("accent", "expected"),
+    [
+        (ColorPair("#990000", "#ff9999"), "#990000"),
+        ("oklch(45% 0.2 25)", "#0b6072"),  # many mail apps only know plain colors
+    ],
+)
+async def test_auth_emails_have_the_name_and_light_colors_of_the_brand(
+    accent: ColorValue, expected: str
+) -> None:
+    brand = Brand(name="Bread & Co", tokens=ThemeTokens(accent=accent))
+    async with TestClient(Options(env=read_testing_env({}), brand=brand)) as client:
+        with client.fake_mail() as mail:
+            async with client.app.scope():
+                send = make_verification_sender(client.app.mail)
+                await send(_AttrUser("ada@example.test"), "https://app.test/v?a=1&b=2")
+        page = mail.sent_messages()[0].html or ""
+    assert "Bread &amp; Co" in page
+    assert f'<td bgcolor="{expected}"' in page
+    assert 'href="https://app.test/v?a=1&amp;b=2"' in page
+    assert "light-dark(" not in page
+    assert "oklch(" not in page
+    assert "<style" not in page
+
+
+async def _mail_of(brand: Brand, locale: str = "en", subject: str | None = None) -> str:
+    async with TestClient(
+        Options(env=read_testing_env({"APP_LOCALE": locale}), brand=brand)
+    ) as client:
+        with client.fake_mail() as mail:
+            async with client.app.scope():
+                send = make_verification_sender(client.app.mail, subject=subject)
+                await send(_AttrUser("ada@example.test"), "https://app.test/v")
+        return mail.sent_messages()[0].html or ""
+
+
+@pytest.mark.parametrize(
+    ("tokens", "ink", "surface", "accent"),
+    [
+        # The accent can't be used, the dark surfaces can.
+        (
+            ThemeTokens(
+                bg="#111",
+                surface="#181818",
+                ink="#eee",
+                ink_muted="#bbb",
+                border="#333",
+                accent="oklch(80% 0.1 200)",
+                color_scheme="dark",
+            ),
+            "#eee",
+            "#181818",
+            "#0b6072",
+        ),
+        # One border can't be used, so all colors of the page are Karu's.
+        (
+            ThemeTokens(
+                surface="#181818",
+                ink="#eee",
+                border="rgb(51 51 51)",
+                accent="#6fc9dc",
+                on_accent="#000",
+            ),
+            "#10201f",
+            "#ffffff",
+            "#6fc9dc",
+        ),
+    ],
+)
+async def test_auth_emails_replace_colors_that_belong_together(
+    tokens: ThemeTokens, ink: str, surface: str, accent: str
+) -> None:
+    page = await _mail_of(Brand(tokens=tokens))
+    assert f'bgcolor="{surface}" style="border' in page
+    assert f'<a href="https://app.test/v" dir="ltr" style="color:{ink};' in page
+    assert f'<td bgcolor="{accent}"' in page
+
+
+async def test_auth_emails_escape_the_subject_and_follow_the_direction_of_the_language() -> None:
+    page = await _mail_of(Brand(), "ar", subject="Verify <b>now</b>")
+    assert "Verify &lt;b&gt;now&lt;/b&gt;" in page and "<b>" not in page
+    assert '<table role="presentation" dir="rtl"' in page
+    assert '<td align="right">' in page

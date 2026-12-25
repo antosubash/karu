@@ -7,14 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+
+## [0.0.4] - 2026-12-25
+
+`karu` and `karu-admin` were published as 0.0.4. `karu-pages` was not, because its code did not change.
+
 ### Added
 
 - **AI:** added SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (lazily exported from `karu.ai`) mapped to `ai_conversations` and `ai_messages` for ORM queries and `karu-admin` resources.
 - **Validation:** added the built-in `Email` validation rule (`karu.validation.Email`, backed by `karu.mail.Address`, with `allow_local=False` by default and no extra dependencies).
-
-### Changed
-
-- **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Fixed
 
@@ -95,5 +99,6 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.4]: https://github.com/antosubash/karu/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3
 [0.0.1]: https://github.com/antosubash/karu/releases/tag/v0.0.1

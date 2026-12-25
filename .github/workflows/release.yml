@@ -161,6 +161,41 @@ jobs:
           print(f"Release version: {expected} (tag {tag}, bumped={bumped})")
           '
 
+      - name: Name the release in CHANGELOG.md
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 -c '
+          import datetime, os, re
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          path = Path("CHANGELOG.md")
+          text = path.read_text(encoding="utf-8")
+
+          def section(name):
+              found = re.search(rf"(?ms)^## \[{re.escape(name)}\][^\n]*\n(.*?)(?=^## \[|^\[[^\]\n]+\]:|\Z)", text)
+              return found and found.group(1).strip()
+
+          if section(version) is None:
+              # A tag already points at its commit, so nothing can be added to it.
+              if os.environ["EVENT_NAME"] != "workflow_dispatch":
+                  raise SystemExit(f"CHANGELOG.md has no section for {version}")
+              if not section("Unreleased"):
+                  raise SystemExit("CHANGELOG.md has nothing under [Unreleased] to release")
+              previous = re.search(r"(?m)^## \[(\d[^\]]*)\]", text)
+              today = datetime.datetime.now(datetime.UTC).date().isoformat()
+              text = text.replace("## [Unreleased]\n", f"## [Unreleased]\n\n## [{version}] - {today}\n", 1)
+              if previous:
+                  url = "https://github.com/antosubash/karu/compare"
+                  link = f"[{version}]: {url}/v{previous.group(1)}...v{version}\n"
+                  text = re.sub(r"(?m)^(?=\[\d[^\]]*\]:)", lambda _: link, text, count=1)
+              path.write_text(text, encoding="utf-8")
+          elif not section(version):
+              raise SystemExit(f"The CHANGELOG.md section for {version} is empty")
+          '
+
       - name: Update lockfile after version bump
         if: ${{ steps.meta.outputs.bumped == 'true' }}
         run: uv lock
@@ -287,17 +322,19 @@ jobs:
       - name: Commit and push version bump
         id: commit_bump
         env:
-          BUMPED: ${{ steps.meta.outputs.bumped }}
+          EVENT_NAME: ${{ github.event_name }}
           DRY_RUN: ${{ inputs.dry_run }}
           TAG_NAME: ${{ steps.meta.outputs.tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "$BUMPED" = "true" ] && [ "$DRY_RUN" != "true" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" != "true" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add pyproject.toml packages/*/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock
-            git commit -m "chore(release): ${TAG_NAME}"
-            git push origin "HEAD:${REF_NAME}"
+            git add CHANGELOG.md pyproject.toml packages/*/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(release): ${TAG_NAME}"
+              git push origin "HEAD:${REF_NAME}"
+            fi
           fi
           echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 

@@ -374,6 +374,17 @@ MIGRATION = Migration(name="m<time>_create_api_tokens", up=up)
 
 With `users_table`, a token can belong to a user, and deleting the user deletes their tokens. Pass `user_key="uuid"` or `"ulid"` if that is what the table's `id` is. Leave `users_table` out in an app without users.
 
+An app made with `karu new --api` has this table already, without users, and routes that need a token. When you add a `users` table later, let tokens belong to users with another migration (`t.uuid("user_id")` or `t.ulid("user_id")` if that is what the `id` of your users is):
+
+```python
+def _owner(t: Blueprint) -> None:
+    t.foreign_id("user_id").nullable().index().constrained("users", on_delete="cascade")
+
+
+async def up(schema: Schema) -> None:
+    await schema.alter("api_tokens", _owner)
+```
+
 Sign requests in with `via(api_token)`, and name what a route needs with `RequireTokenScopes`:
 
 ```python

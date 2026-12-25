@@ -387,6 +387,24 @@ async def test_an_owner_is_never_taken_for_another_with_the_same_id(db: DB) -> N
     assert await tokens.all() == [mine]
 
 
+async def test_a_table_without_users_can_get_them_later(db: DB) -> None:
+    schema = Schema(db)
+    await create_api_tokens_table(schema, table="later")
+    tokens = ApiTokens(db, ModelUsers(Person, db=db), table="later")
+    program = (await tokens.create("program", scopes=["*"])).token
+
+    def _owner(t: Blueprint) -> None:
+        t.foreign_id("user_id").nullable().index().constrained("people", on_delete="cascade")
+
+    await schema.alter("later", _owner)
+    ada = await _add(db, Person(email="ada"))
+    mine = (await tokens.create("t", user=ada, scopes=["*"])).token
+    assert await tokens.all() == [mine, program]
+    assert await tokens.all(owner=ada) == [mine]
+    await db.table("people").where("id", ada.id).delete()
+    assert await tokens.all() == [program]
+
+
 async def test_deleting_a_user_deletes_their_tokens(db: DB) -> None:
     tokens = ApiTokens(db, ModelUsers(Person, db=db))
     ada = await _add(db, Person(email="ada"))

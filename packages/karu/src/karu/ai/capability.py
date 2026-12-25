@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, Instrumentation
 
 from karu._internal.scope import current_app, current_tx, require_app
+from karu.ai._support import AIError
 from karu.tracing.context import active_tracer
 
 if TYPE_CHECKING:
@@ -34,11 +35,21 @@ def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
 
 
 def _has_own_timeout(model: Model) -> bool:
-    """Whether the model sets ``request_timeout`` itself; for a FallbackModel, all of its models."""
+    """Whether the model sets ``request_timeout`` itself; for a FallbackModel, all of its models.
+
+    Request settings beat a model's own, so there is none that could bound only the models of a
+    FallbackModel that lack one. A mix is refused instead of overriding the ones that are set.
+    """
     models = getattr(model, "models", None)
-    if models:
-        return all(map(_has_own_timeout, models))
-    return "request_timeout" in (model.settings or {})
+    if not models:
+        return "request_timeout" in (model.settings or {})
+    own = [_has_own_timeout(each) for each in models]
+    if any(own) and not all(own):
+        raise AIError(
+            "Some models of this FallbackModel set `request_timeout` and some don't. Set it on "
+            "every one or on none, or set it in the agent's model_settings."
+        )
+    return all(own)
 
 
 class Karu(AbstractCapability[Any]):

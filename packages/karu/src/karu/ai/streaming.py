@@ -16,7 +16,6 @@ from pydantic_ai.conversation_store import ConversationConflict, ConversationSto
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
-    ModelConnectionError,
     ModelHTTPError,
     ModelRequestTimeout,
     UnexpectedModelBehavior,
@@ -111,7 +110,11 @@ async def _message_length(
     waiting: set[str] = set()
     if any(isinstance(part, ToolReturnPart) for part in parts):
         stored = await store.load(conversation_id, scope=scope)
-        waiting = _unanswered_calls(stored.messages if stored is not None else ())
+        if stored is not None:
+            waiting = _unanswered_calls(stored.messages)
+            # A call that waits for approval takes no result from the client.
+            if (deferred_calls := stored.deferred_tool_requests) is not None:
+                waiting &= {call.tool_call_id for call in deferred_calls.calls}
     length = 0
     for part in parts:
         if isinstance(part, ToolReturnPart) and part.tool_call_id not in waiting:
@@ -158,20 +161,15 @@ def _debug_text(error: Exception) -> str | None:
     """What debug mode shows instead of ``error``, when that would quote the model provider."""
     if isinstance(error, ExceptionGroup):  # FallbackModel: every model failed
         return next(filter(None, map(_debug_text, error.exceptions)), None)
-    # A timeout or a failed connection has no response to quote, and says what happened itself.
-    # Other errors without a body can still carry the provider's words.
-    unanswered = (
-        isinstance(error, ModelRequestTimeout | ModelConnectionError)
-        and not isinstance(error, ModelHTTPError)
-        and error.body is None
-    )
-    quotes = (isinstance(error, ModelAPIError) and not unanswered) or (
+    # Only Karu's own timeout is sure to hold none of the provider's words: some providers put
+    # them in the message of a connection error, or send no body with them.
+    quotes = (isinstance(error, ModelAPIError) and not isinstance(error, ModelRequestTimeout)) or (
         isinstance(error, UnexpectedModelBehavior) and error.body is not None
     )
     if not quotes:
         return None
     status = f" (status {error.status_code})" if isinstance(error, ModelHTTPError) else ""
-    return f"{type(error).__name__}{status} from the model provider. The log has its response."
+    return f"{type(error).__name__}{status} from the model provider. The log has the details."
 
 
 class _EventStream(VercelAIEventStream[Any, Any]):

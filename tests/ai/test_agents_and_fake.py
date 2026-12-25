@@ -15,7 +15,6 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic_ai import Agent, ModelRequestTimeout
-from pydantic_ai.exceptions import FallbackExceptionGroup
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -184,14 +183,14 @@ async def test_the_timeout_of_a_fallback_models_own_models_wins(make_app: AppFac
         assert (await support.run("hi")).output == "ok"
 
 
-async def test_a_fallback_model_stays_bounded_when_one_model_has_no_timeout(
+async def test_a_fallback_model_with_a_timeout_on_only_some_models_is_refused(
     make_app: AppFactory,
 ) -> None:
-    own: Any = {"request_timeout": 5}
-    one = FallbackModel(FunctionModel(_hang, settings=own), FunctionModel(_hang))
-    app = make_app({"AI_TIMEOUT": "0.05"}, ai_model=one)
+    own: Any = {"request_timeout": 600}
+    mixed = FallbackModel(FunctionModel(_hang, settings=own), FunctionModel(_hang))
+    app = make_app(ai_model=mixed)
     async with app.scope():
-        with pytest.raises(FallbackExceptionGroup):
+        with pytest.raises(ai.AIError, match="every one or on none"):
             await support.run("hi")
 
 

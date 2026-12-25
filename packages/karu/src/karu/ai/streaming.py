@@ -16,7 +16,9 @@ from pydantic_ai.conversation_store import ConversationConflict, ConversationSto
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
+    ModelConnectionError,
     ModelHTTPError,
+    ModelRequestTimeout,
     UnexpectedModelBehavior,
     UserError,
 )
@@ -27,6 +29,7 @@ from pydantic_ai.messages import (
     ModelResponse,
     RetryFeedbackPart,
     TextContent,
+    ToolCallPart,
     ToolReturnPart,
 )
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
@@ -103,29 +106,39 @@ async def _message_length(
         (i for i, message in enumerate(history) if isinstance(message, ModelResponse)), default=-1
     )
     parts = [part for message in history[last_answer + 1 :] for part in message.parts]
-    # A client that repeats its history also repeats tool results, which are dropped unless the
-    # stored conversation still waits for them.
-    answered: set[str] = set()
+    # A client that repeats its history also repeats tool results. They are dropped unless the
+    # stored conversation still waits for that very call.
+    waiting: set[str] = set()
     if any(isinstance(part, ToolReturnPart) for part in parts):
         stored = await store.load(conversation_id, scope=scope)
-        answered = {
-            part.tool_call_id
-            for message in (stored.messages if stored is not None else ())
-            for part in message.parts
-            if isinstance(part, ToolReturnPart)
-        }
+        waiting = _unanswered_calls(stored.messages if stored is not None else ())
     length = 0
     for part in parts:
-        if isinstance(part, ToolReturnPart) and part.tool_call_id in answered:
+        if isinstance(part, ToolReturnPart) and part.tool_call_id not in waiting:
             continue
         content = getattr(part, "content", None)
         items = content if isinstance(content, list | tuple) else [content]
         length += sum(map(_text_length, items))
-    deferred = adapter.deferred_tool_results
-    for approval in deferred.approvals.values() if deferred is not None else ():
-        if isinstance(approval, ToolDenied):
-            length += len(approval.message)
+    # Conflicting answers to one approval are reported by the run, inside the stream.
+    with contextlib.suppress(UserError):
+        deferred = adapter.deferred_tool_results
+        for approval in deferred.approvals.values() if deferred is not None else ():
+            if isinstance(approval, ToolDenied):
+                length += len(approval.message)
     return length
+
+
+def _unanswered_calls(history: Sequence[ModelMessage]) -> set[str]:
+    """The ids of the last answer's tool calls that have no result yet."""
+    calls: set[str] = set()
+    for message in history:
+        if isinstance(message, ModelResponse):
+            calls = {part.tool_call_id for part in message.parts if isinstance(part, ToolCallPart)}
+        else:
+            calls -= {
+                part.tool_call_id for part in message.parts if isinstance(part, ToolReturnPart)
+            }
+    return calls
 
 
 def _text_length(item: Any) -> int:
@@ -145,9 +158,15 @@ def _debug_text(error: Exception) -> str | None:
     """What debug mode shows instead of ``error``, when that would quote the model provider."""
     if isinstance(error, ExceptionGroup):  # FallbackModel: every model failed
         return next(filter(None, map(_debug_text, error.exceptions)), None)
-    # A timeout or a refused connection has no response to quote, and says what happened itself.
-    quotes = isinstance(error, ModelHTTPError) or (
-        isinstance(error, ModelAPIError | UnexpectedModelBehavior) and error.body is not None
+    # A timeout or a failed connection has no response to quote, and says what happened itself.
+    # Other errors without a body can still carry the provider's words.
+    unanswered = (
+        isinstance(error, ModelRequestTimeout | ModelConnectionError)
+        and not isinstance(error, ModelHTTPError)
+        and error.body is None
+    )
+    quotes = (isinstance(error, ModelAPIError) and not unanswered) or (
+        isinstance(error, UnexpectedModelBehavior) and error.body is not None
     )
     if not quotes:
         return None
@@ -241,10 +260,10 @@ async def chat(
     )
     if max_message_length is not None:
         try:
-            length = await _message_length(adapter, store, conversation_id, owner)
+            _ = adapter.messages  # parsed once, and kept for the run
         except ValueError as exc:  # such as a data URL that can't be read
             raise ValidationError({"messages": [tr("The message can't be read.")]}) from exc
-        if length > max_message_length:
+        if await _message_length(adapter, store, conversation_id, owner) > max_message_length:
             too_long = tr("The message is longer than {max} characters.", max=max_message_length)
             raise ValidationError({"messages": [too_long]})
     token = CancellationToken()

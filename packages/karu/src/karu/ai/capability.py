@@ -33,6 +33,14 @@ def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
     return require_app("ai.Karu()").ai.select_model(ctx.model)
 
 
+def _has_own_timeout(model: Model) -> bool:
+    """Whether the model sets ``request_timeout`` itself; for a FallbackModel, all of its models."""
+    models = getattr(model, "models", None)
+    if models:
+        return all(map(_has_own_timeout, models))
+    return "request_timeout" in (model.settings or {})
+
+
 class Karu(AbstractCapability[Any]):
     """Run an agent with the running App's model, API keys, tracer and test fake.
 
@@ -85,13 +93,11 @@ class Karu(AbstractCapability[Any]):
         app = require_app("ai.Karu()")
         timeout = app.config.ai.timeout
         settings = request_context.model_settings or {}
-        model = request_context.model
-        # Request settings beat a model's own, those of a FallbackModel's models included.
-        own = (model, *getattr(model, "models", ()))
-        chosen = "request_timeout" in settings or any(
-            "request_timeout" in (each.settings or {}) for each in own
-        )
-        if timeout > 0 and not chosen:
+        if (
+            timeout > 0
+            and "request_timeout" not in settings
+            and not _has_own_timeout(request_context.model)
+        ):
             settings = {**settings, "request_timeout": timeout}
             request_context = replace(request_context, model_settings=settings)
         fake = app.ai.intercept(ctx, request_context.messages)

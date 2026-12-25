@@ -352,6 +352,49 @@ async def test_a_tool_approval_is_limited_by_its_reason_not_by_old_results(
         assert "done" in "".join(e.get("delta", "") for e in _events(denied.text))
 
 
+@pytest.mark.parametrize("call", ["read", "never-stored"])
+async def test_the_limit_leaves_out_results_nothing_waits_for(
+    start: ClientFactory, call: str
+) -> None:
+    """The browser keeps the tool result of a run that failed, which the server did not save."""
+
+    async def short(request: web.Request) -> web.Response:
+        set_current_user(_User("ada"))
+        return await ai.chat(request, agent, max_message_length=10)
+
+    client = await start(handler=short)
+    part = {"type": "tool-read", "toolCallId": call, "state": "output-available"}
+    history = [
+        _user("a", "go"),
+        {"id": "b", "role": "assistant", "parts": [{**part, "input": {}, "output": "r" * 50}]},
+        _user("c", "retry"),
+    ]
+    body = {"id": "c1", "trigger": "submit-message", "messages": history}
+    with client.fake_ai("ok"):
+        response = await client.post("/chat", json=body)
+    assert response.status_code == 200, response.text
+
+
+async def test_conflicting_approvals_are_an_error_in_the_stream(client: TestClient) -> None:
+    def part(approved: bool) -> dict[str, Any]:
+        return {
+            "type": "tool-drop",
+            "toolCallId": "d",
+            "state": "approval-responded",
+            "input": {},
+            "approval": {"id": "d", "approved": approved},
+        }
+
+    with client.fake_ai("ok"):
+        first = await client.post("/chat", json=_body("go"), headers=ADA)
+        assert first.status_code == 200
+        answer = {"id": "b", "role": "assistant", "parts": [part(True), part(False)]}
+        body = {**_body("x"), "messages": [answer]}
+        response = await client.post("/chat", json=body, headers=ADA)
+    assert response.status_code == 200, response.text
+    assert [e for e in _events(response.text) if e["type"] == "error"]
+
+
 async def test_the_limit_leaves_out_history_the_client_repeats(start: ClientFactory) -> None:
     async def short(request: web.Request) -> web.Response:
         set_current_user(_User("ada"))

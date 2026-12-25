@@ -42,23 +42,76 @@ def printable(text: str) -> str:
     return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
 
 
+def _unwrap_group(lines: list[str]) -> list[str]:
+    own = takewhile(lambda line: line.startswith(("  | ", "  |")), lines)
+    return [line[4:] for line in own]
+
+
+def _is_chain_boundary(lines: list[str], index: int) -> bool:
+    return (
+        not lines[index]
+        and index + 3 < len(lines)
+        and lines[index + 1] in _CHAINED
+        and not lines[index + 2]
+    )
+
+
+def _extract_block(block: list[str]) -> list[str]:
+    first_line = block[0]
+    if _HEADER.match(first_line):
+        after = block[1:]
+        if first_line.lstrip().startswith("+"):  # a group, whose lines are in a frame
+            after = _unwrap_group(after)
+        first = next((i for i, line in enumerate(after) if line[:1].strip()), None)
+        return after[first:] if first is not None else block[-1:]
+    if first_line.startswith(("  | ", "  |")):
+        return _unwrap_group(block)
+    return block
+
+
 def error_message(raw: Any) -> str:
     """The error of a stored exception: what follows the frames of its last traceback."""
-    lines = [line.rstrip() for line in printable(str(raw or "")).strip().splitlines()]
-    # Any other line like this belongs to a message that quotes a traceback.
-    starts = [
-        i
-        for i, line in enumerate(lines)
-        if _HEADER.match(line) and (i == 0 or (i > 1 and lines[i - 2] in _CHAINED))
-    ]
-    if starts:
-        after = lines[starts[-1] + 1 :]
-        if lines[starts[-1]].lstrip().startswith("+"):  # a group, whose lines are in a frame
-            own = takewhile(lambda line: line.startswith(("  | ", "  |")), after)
-            after = [line[4:] for line in own]
-        first = next((i for i, line in enumerate(after) if line[:1].strip()), None)
-        lines = after[first:] if first is not None else lines[-1:]
-    return "\n".join(lines).strip() or "-"
+    lines = [line.rstrip() for line in printable(str(raw or "")).splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines:
+        return "-"
+
+    start = 0
+    i = 0
+    n = len(lines)
+    while i < n:
+        if i == start and _HEADER.match(lines[i]):
+            is_group = lines[i].lstrip().startswith("+")
+            i += 1
+            if is_group:
+                while i < n and (lines[i].startswith("  ") or not lines[i]):
+                    if _is_chain_boundary(lines, i):
+                        break
+                    i += 1
+            else:
+                while i < n and not lines[i][:1].strip():
+                    i += 1
+        elif i == start and lines[i].startswith(("  | ", "  |")):
+            while i < n and (lines[i].startswith("  ") or not lines[i]):
+                if _is_chain_boundary(lines, i):
+                    break
+                i += 1
+
+        # Once a message quotes a traceback, any chained header inside it belongs to that quote.
+        quoted = False
+        while i < n:
+            if not quoted and _is_chain_boundary(lines, i):
+                start = i + 3
+                i = start
+                break
+            if "Traceback (most recent call last):" in lines[i]:
+                quoted = True
+            i += 1
+
+    return "\n".join(_extract_block(lines[start:])).strip() or "-"
 
 
 def _summarize_exception(raw: Any, max_len: int = 60) -> str:

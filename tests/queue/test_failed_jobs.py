@@ -188,14 +188,35 @@ def _raise_group() -> None:
         raise ExceptionGroup("two\nthings", [ValueError("a"), TypeError("b")]) from exc
 
 
+def _raise_after_group() -> None:
+    try:
+        raise ExceptionGroup("two\n\nthings", [ValueError("a")])
+    except ExceptionGroup as exc:
+        raise RuntimeError("after group") from exc
+
+
 def _raise_quoting() -> None:
     raise ValueError("remote:\nTraceback (most recent call last):\n  File x\nFoo: y")
+
+
+def _raise_quoting_chained() -> None:
+    import traceback
+
+    try:
+        try:
+            raise ZeroDivisionError("division by zero")
+        except ZeroDivisionError as exc:
+            raise ValueError("inner cause") from exc
+    except ValueError:
+        embedded = traceback.format_exc()
+        raise RuntimeError(f"worker failed:\n{embedded}") from None
 
 
 @pytest.mark.parametrize(
     ("fail", "error"),
     [
         (_raise_group, "ExceptionGroup: two\nthings (2 sub-exceptions)"),
+        (_raise_after_group, "RuntimeError: after group"),
         (
             _raise_quoting,
             "ValueError: remote:\nTraceback (most recent call last):\n  File x\nFoo: y",
@@ -203,7 +224,44 @@ def _raise_quoting() -> None:
     ],
 )
 def test_the_error_is_the_one_that_was_raised(fail: Callable[[], None], error: str) -> None:
-    with pytest.raises((ExceptionGroup, ValueError)) as caught:
+    with pytest.raises((ExceptionGroup, ValueError, RuntimeError)) as caught:
         fail()
     job = FailedJob.from_record({"exception": format_job_exception(caught.value)})
     assert job.error == error
+
+
+def test_quoted_chained_traceback_keeps_outer_error() -> None:
+    from karu.queue._failed_fmt import format_failed_records
+
+    with pytest.raises(RuntimeError) as caught:
+        _raise_quoting_chained()
+    raw = format_job_exception(caught.value)
+    job = FailedJob.from_record({"exception": raw})
+    assert job.error.startswith("RuntimeError: worker failed:")
+    (row,) = format_failed_records([{"uuid": "u", "exception": raw}])
+    assert row["exception"] == "RuntimeError: worker failed:"
+
+
+async def test_task_group_and_unraised_exception_group_summaries() -> None:
+    import asyncio
+
+    from karu.queue._failed_fmt import format_failed_records
+
+    async def boom() -> None:
+        raise ValueError("inner boom")
+
+    with pytest.raises(ExceptionGroup) as caught:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(boom())
+
+    raw = format_job_exception(caught.value)
+    (row,) = format_failed_records([{"uuid": "u", "exception": raw}])
+    assert row["exception"] == "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)"
+
+    unraised = ExceptionGroup("unhandled errors in a TaskGroup", [ValueError("x")])
+    raw_unraised = format_job_exception(unraised)
+    (row_unraised,) = format_failed_records([{"uuid": "u", "exception": raw_unraised}])
+    assert (
+        row_unraised["exception"]
+        == "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)"
+    )

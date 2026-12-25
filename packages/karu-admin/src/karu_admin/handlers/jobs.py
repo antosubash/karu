@@ -11,12 +11,12 @@ from typing import Any
 from karu import require_app
 from karu.errors import NotFoundError
 from karu.i18n import gettext as _
-from karu.log import scrub_value
 from karu.queue import FailedJob, Failer, QueueError, QueueManager
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import text_of
 from karu_admin.pages import page
+from karu_admin.privacy import without_secrets
 from karu_admin.urls import address
 
 _LIST_LENGTH = 100
@@ -102,16 +102,11 @@ def _is_karus_own(job: FailedJob) -> bool:
 def _error_text(job: FailedJob, text: str) -> str:
     if _is_karus_own(job):
         text = _QUOTED_INPUT.sub("input_value=…", text)
-    return str(_scrub(text))
+    return str(without_secrets(text))
 
 
 def _as_text(arguments: Mapping[str, Any]) -> str:
-    return json.dumps(_scrub(dict(arguments)), indent=2, ensure_ascii=False)
-
-
-def _scrub(value: Any) -> Any:  # noqa: ANN401 - whatever a job was given
-    """Leave out what the app's log leaves out."""
-    return scrub_value(value, extra_secret_keys=require_app("karu_admin").options.log_secret_keys)
+    return json.dumps(without_secrets(dict(arguments)), indent=2, ensure_ascii=False)
 
 
 def _queue() -> QueueManager:

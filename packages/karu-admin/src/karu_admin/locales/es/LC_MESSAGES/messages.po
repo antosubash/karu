@@ -63,6 +63,10 @@ msgstr "Eliminar este registro"
 msgid "Deleted"
 msgstr "Eliminados"
 
+#: handlers/schedule.py
+msgid "Done"
+msgstr "Terminada"
+
 #: views/records/show.html
 msgid "Edit"
 msgstr "Editar"
@@ -84,6 +88,10 @@ msgstr "Entorno"
 msgid "Error"
 msgstr "Error"
 
+#: handlers/schedule.py
+msgid "Failed"
+msgstr "Falló"
+
 #: views/jobs/index.html views/jobs/show.html
 msgid "Failed at"
 msgstr "Falló el"
@@ -100,9 +108,26 @@ msgstr "Trabajo"
 msgid "Kind of records"
 msgstr "Tipo de registros"
 
+#: views/schedule/index.html
+msgid "Last run"
+msgstr "Última ejecución"
+
+#: views/schedule/index.html
+#, python-brace-format
+msgid "Last worked {when}"
+msgstr "Funcionó por última vez: {when}"
+
+#: views/schedule/index.html
+msgid "Late"
+msgstr "Con retraso"
+
 #: views/layout.html
 msgid "Menu"
 msgstr "Menú"
+
+#: handlers/schedule.py
+msgid "Never"
+msgstr "Nunca"
 
 #: views/records/form.html views/records/index.html
 msgid "New record"
@@ -112,6 +137,10 @@ msgstr "Nuevo registro"
 msgid "Next"
 msgstr "Siguiente"
 
+#: views/schedule/index.html
+msgid "Next run"
+msgstr "Próxima ejecución"
+
 #: display.py
 msgid "No"
 msgstr "No"
@@ -119,6 +148,10 @@ msgstr "No"
 #: views/errors/403.html
 msgid "No access"
 msgstr "Sin acceso"
+
+#: handlers/schedule.py
+msgid "No run yet"
+msgstr "Sin ejecuciones aún"
 
 #: views/jobs/show.html
 msgid "Not shown, because a queued mail can have private links in it."
@@ -174,13 +207,34 @@ msgstr "Cola"
 msgid "Restore"
 msgstr "Restaurar"
 
+#: views/schedule/index.html
+msgid "Run"
+msgstr "Ejecutar"
+
 #: views/jobs/show.html
 msgid "Run it again"
 msgstr "Ejecutar de nuevo"
 
+#: views/schedule/index.html
+msgid "Run now"
+msgstr "Ejecutar ahora"
+
+#: views/schedule/index.html
+#, python-brace-format
+msgid "Run {task} now"
+msgstr "Ejecutar {task} ahora"
+
+#: handlers/schedule.py
+msgid "Running since"
+msgstr "En curso desde"
+
 #: views/records/form.html
 msgid "Save"
 msgstr "Guardar"
+
+#: views/layout.html views/schedule/index.html
+msgid "Schedule"
+msgstr "Programación"
 
 #: views/records/index.html
 msgid "Search"
@@ -198,13 +252,25 @@ msgstr "Cerrar sesión"
 msgid "Skip to the content"
 msgstr "Saltar al contenido"
 
+#: views/schedule/index.html
+msgid "Some tasks should have run again since. Is schedule:work running?"
+msgstr "Algunas tareas ya deberían haberse ejecutado de nuevo. ¿Está en marcha schedule:work?"
+
 #: handlers/changes.py handlers/deletions.py
 msgid "Someone else changed this record just now. Try again."
 msgstr "Otra persona acaba de cambiar este registro. Inténtalo de nuevo."
 
+#: handlers/schedule.py
+msgid "Someone just started this task."
+msgstr "Alguien acaba de iniciar esta tarea."
+
 #: views/login.html
 msgid "Stay signed in"
 msgstr "Mantener la sesión iniciada"
+
+#: views/schedule/index.html
+msgid "Task"
+msgstr "Tarea"
 
 #: handlers/changes.py
 #, python-brace-format
@@ -244,6 +310,10 @@ msgstr "El registro se ha guardado."
 msgid "The record needs a value that was left empty or isn't in this form."
 msgstr "El registro necesita un valor que quedó vacío o que no está en este formulario."
 
+#: handlers/schedule.py
+msgid "The task has started. Load this page again to see how it went."
+msgstr "La tarea ha comenzado. Vuelve a cargar esta página para ver cómo ha ido."
+
 #: views/jobs/index.html
 #, python-brace-format
 msgid "The {name} queue connection doesn't keep the jobs that fail. Use the database or Redis to see them here."
@@ -268,6 +338,10 @@ msgstr "Este valor no se puede leer."
 #: views/jobs/index.html views/jobs/show.html
 msgid "Unreadable job"
 msgstr "Trabajo ilegible"
+
+#: views/schedule/index.html
+msgid "When"
+msgstr "Cuándo"
 
 #: display.py
 msgid "Yes"
@@ -318,4 +392,12 @@ msgid_plural "{n} records"
 msgstr[0] "{n} registro"
 msgstr[1] "{n} de registros"
 msgstr[2] "{n} registros"
+
+#: views/schedule/index.html
+#, python-brace-format
+msgid "{n} scheduled task"
+msgid_plural "{n} scheduled tasks"
+msgstr[0] "{n} tarea programada"
+msgstr[1] "{n} tareas programadas"
+msgstr[2] "{n} tareas programadas"
 

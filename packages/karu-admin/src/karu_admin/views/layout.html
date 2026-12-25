@@ -17,6 +17,7 @@
       {% endfor %}
       {% if can_operate %}
       <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
+      <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>
       {% endif %}
     </ul>
   </nav>

@@ -10,6 +10,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
+from karu.scaffold._admin import USER_FILES_FROM_REACT, add_admin, readme_admin
 from karu.scaffold._api_template import API_TEMPLATE_FILES
 from karu.scaffold._auth import AUTH_FILES_FROM_REACT, add_auth, readme_accounts
 from karu.scaffold._common import (
@@ -157,6 +158,7 @@ def scaffold_app(
     jinja: bool = False,
     ssr: bool = False,
     auth: bool = False,
+    admin: bool = False,
     karu_source: str | None = "auto",
     db: str = "sqlite",
     redis: bool = False,
@@ -165,9 +167,9 @@ def scaffold_app(
 
     ``karu_source`` picks where the app installs karu from (see
     :func:`karu.scaffold.source.resolve_karu_source`); ``auth`` adds sign-up, login, email
-    verification and password reset; ``db`` (``sqlite``/``postgres``) and
-    ``redis`` choose the ``karu[...]`` extras and seed ``.env``. ``ssr`` is the old name of
-    ``jinja``.
+    verification and password reset; ``admin`` the panel of ``karu-admin``;
+    ``db`` (``sqlite``/``postgres``) and ``redis`` choose the ``karu[...]`` extras and seed
+    ``.env``. ``ssr`` is the old name of ``jinja``.
     """
     jinja = jinja or ssr
     if api and jinja:
@@ -177,10 +179,13 @@ def scaffold_app(
     valid_name = _validate_name(name)
     extras = karu_extras(db, redis=redis)
     source = resolve_karu_source(karu_source)
+    packages = ("karu-admin",) if admin else ()
     parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
     target = (parent / valid_name).resolve()
     if target.parent != parent:
         raise ValueError(f"Target path escapes destination directory: {name!r}.")
+
+    sources = source_toml(source, target, packages=packages)
 
     if target.exists():
         if not target.is_dir():
@@ -209,8 +214,13 @@ def scaffold_app(
         description = "{{app_name}} built with Karu"
     if auth:
         add_auth(files("karu").joinpath("_auth_template"), target, react=not jinja)
+    if admin:
+        has_users = auth or not (api or jinja)
+        if not has_users:
+            _copy_paths(template_root, target, replacements, USER_FILES_FROM_REACT)
+        add_admin(target, has_users=has_users, api=api)
     _write_template_files(target, container_files(frontend=not (api or jinja)), replacements)
-    pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
+    pyproject = render_pyproject(description, extras=extras, packages=packages, sources=sources)
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
     # Settings an API app starts with on a developer's machine; production sets its own.
     extra = {"OPENAPI_ENABLED": "true"} if api else {}
@@ -227,6 +237,8 @@ def scaffold_app(
     with (target / "README.md").open("a", encoding="utf-8") as readme:
         if auth:
             readme.write(readme_accounts())
+        if admin:
+            readme.write(readme_admin())
         readme.write(readme_services(valid_name, db=db, redis=redis))
     env = env_file_content(valid_name, generate_key(), db=db, redis=redis, extra=extra)
     _write_env_file(target / ".env", env, force=force)

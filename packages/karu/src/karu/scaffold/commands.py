@@ -72,6 +72,9 @@ class NewCommand:
             is_flag=True,
             help="Add sign-up, login, email verification and password reset pages.",
         ),
+        click.Option(
+            ["--admin"], is_flag=True, help="Add the admin panel of karu-admin, at /admin."
+        ),
         ValueOption(
             ["--db"],
             type=click.Choice(DB_CHOICES),
@@ -97,6 +100,7 @@ class NewCommand:
                 api=api,
                 jinja=jinja,
                 auth=c.params["auth"],
+                admin=c.params["admin"],
                 karu_source=c.params["karu_source"],
                 db=c.params["db"],
                 redis=c.params["redis"],
@@ -122,6 +126,7 @@ class NewCommand:
             steps.append("pnpm install && pnpm run build")
         steps += [
             "uv run python main.py migrate",
+            *(["uv run python main.py admin:grant you@example.com"] if c.params["admin"] else []),
             "uv run python main.py serve",
             *(["uv run python main.py queue:work"] if c.params["redis"] else []),
             "uv run pytest",

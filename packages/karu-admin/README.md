@@ -6,6 +6,8 @@ Admins look through the app's models and add, change, delete and restore records
 
 ## Add it to an app
 
+A new app can have it from the start: `karu new my-app --admin`. To add it to an app you have:
+
 ```bash
 uv add karu-admin
 ```

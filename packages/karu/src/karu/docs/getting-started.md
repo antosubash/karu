@@ -32,6 +32,7 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | `--jinja` | Server-rendered Jinja2 HTML app (formerly `--ssr`, which still works) with sessions, CSRF, `karu.head`, and `public_asset_handler` (no Node required) |
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
 | `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--jinja` app (see [Build Login](authentication.md)) |
+| `--admin` | Adds the [`karu-admin`](https://github.com/antosubash/karu/blob/main/packages/karu-admin/README.md) panel at `/admin`, in any kind of app. Let someone in with `uv run python main.py admin:grant <email>` |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
 | `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |

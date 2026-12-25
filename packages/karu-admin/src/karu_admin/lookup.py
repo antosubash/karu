@@ -10,8 +10,10 @@ from karu.auth import authorize
 from karu.errors import NotFoundError
 from karu.web import Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from karu_admin.display import key_from
+from karu_admin.fields import Field
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
 
@@ -26,10 +28,14 @@ async def find_section(request: Request) -> Section:
 
 
 async def find_record(
-    session: AsyncSession, section: Section, request: Request, *, deleted: bool = False
+    session: AsyncSession, section: Section, request: Request, *fields: Field, deleted: bool = False
 ) -> Any:  # noqa: ANN401 - one of the app's models
-    """Return the whole model, to change it or to ask a rule about it."""
-    query = among(sa.select(section.model), section, deleted=deleted)
+    """Return the whole model, to change it or to ask a rule about it.
+
+    A column that the model loads later comes along if it is among ``fields``.
+    """
+    query = sa.select(section.model).options(*(undefer(field.column) for field in fields))
+    query = among(query, section, deleted=deleted)
     return await orm.from_key(
         session, query, key_from(request.path_value("record")), by=section.key
     )

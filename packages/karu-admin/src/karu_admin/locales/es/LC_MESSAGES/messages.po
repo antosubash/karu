@@ -88,13 +88,17 @@ msgstr "Nuevo registro"
 msgid "Next"
 msgstr "Siguiente"
 
-#: display.py views/records/form.html
+#: display.py
 msgid "No"
 msgstr "No"
 
 #: views/errors/403.html
 msgid "No access"
 msgstr "Sin acceso"
+
+#: handlers/changes.py
+msgid "Nothing was changed."
+msgstr "No se ha cambiado nada."
 
 #: handlers/changes.py
 msgid "One of these values refers to a record that doesn't exist."
@@ -186,7 +190,15 @@ msgstr "Estos datos no corresponden a ninguna cuenta."
 msgid "This can't be undone."
 msgstr "Esto no se puede deshacer."
 
-#: display.py views/records/form.html
+#: forms.py
+msgid "This field can't be empty."
+msgstr "Este campo no puede estar vacío."
+
+#: forms.py
+msgid "This value can't be read."
+msgstr "Este valor no se puede leer."
+
+#: display.py
 msgid "Yes"
 msgstr "Sí"
 

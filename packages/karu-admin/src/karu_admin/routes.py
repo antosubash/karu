@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 from karu.auth import Authenticate, via
 from karu.i18n import SetLocale
-from karu.middleware import CacheHeaders, SecurityHeaders
+from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
@@ -37,6 +37,7 @@ def routes_at(path: str, session: StartSession) -> Callable[[Router], None]:
             via(signed_in_user).optional(),
             SetLocale(),  # after the user, who can have a preferred language
             ValidateCSRFToken(),
+            PreventStaleDatabaseReads(),  # a record that was just saved may not be in a replica yet
         ).group(_pages)
 
     return register

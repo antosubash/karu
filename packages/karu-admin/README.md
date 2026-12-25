@@ -80,7 +80,7 @@ A rule about a record makes the panel read the whole record on its page, also th
 
 ### Add and edit
 
-The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are saved, so two admins can change different fields of a record at once.
+The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are checked and saved, so two admins can change different fields of a record at once, and an old value that breaks a newer rule doesn't stand in the way.
 
 To check more, or to ask for fewer fields, write the form yourself. Its fields have the names of the model's columns:
 
@@ -97,7 +97,7 @@ class PostForm(BaseModel):
 Resource(Post, form=PostForm, can_create=anyone, can_edit=anyone)
 ```
 
-The app doesn't start if the form has other fields, or lacks one that the constructor needs. The panel saves what the form returns, so code that must run on every change belongs in the model's events.
+The app doesn't start if the form has other fields, or lacks one that the constructor needs. Your form gets real values, such as a list for a JSON column and a time with its zone, and it always gets every field, because one of its rules may compare two of them. An empty field gets the form's default. What the form returns is saved, also in fields that nobody touched, except for the primary key, which stays as it is. Who may save is up to `can_create` and `can_edit`, so the form can't have an `authorize()`. Code that must run on every change belongs in the model's events.
 
 ### Delete and restore
 

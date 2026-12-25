@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from enum import Enum
-from typing import Any
+from html import unescape
+from typing import Any, Self
 from uuid import UUID
 
 import pytest
@@ -17,8 +18,8 @@ from admin_app import Base, Browser, User, app_options
 from karu import db, orm
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, undefer
 
 from karu_admin import AdminPackage, Resource, anyone
 from karu_admin.resources import sections_of
@@ -122,6 +123,7 @@ def _define_words(t: Blueprint) -> None:
 async def _create_tables(schema: Schema) -> None:
     await schema.create("events", _define_events)
     await schema.create("words", _define_words)
+    await schema.create("boxes", _define_boxes)
 
 
 TABLES = Migration(name="m5_create_events", up=_create_tables)
@@ -149,15 +151,21 @@ async def _event() -> Event:
 
 def _values(page: Any) -> dict[str, str]:
     """Return what the browser would send if nobody touched the form."""
-    found = dict(re.findall(r'<input id="field-\w+" name="(\w+)"[^>]*value="([^"]*)"', page.text))
+    inputs = r'<input (?:id="field-\w+"|type="hidden") name="(\w+)"[^>]*value="([^"]*)"'
+    found = dict(re.findall(inputs, page.text))
     areas = re.findall(r'<textarea id="field-\w+" name="(\w+)"[^>]*>\n([^<]*)<', page.text)
-    found |= {name: text.replace("\n", "\r\n").replace("&#34;", '"') for name, text in areas}
+    found |= {name: text.replace("\n", "\r\n") for name, text in areas}
     for name, body in re.findall(
         r'<select id="field-\w+" name="(\w+)".*?>(.*?)</select>', page.text, re.S
     ):
         chosen = re.search(r'value="([^"]*)" selected', body)
         found[name] = chosen[1] if chosen else ""
-    return found
+    return {name: unescape(text) for name, text in found.items()}
+
+
+async def _save(client: Browser, url: str, **changed: str) -> Any:
+    """Open the form, type into it and press the button."""
+    return await client.post(url, data=_values(await client.get(url)) | changed)
 
 
 async def test_a_record_is_added(database: str) -> None:
@@ -213,10 +221,10 @@ async def test_what_is_left_empty_gets_its_default(database: str) -> None:
         ({"ratio": "inf"}, "finite number"),
         ({"level": "9"}, "Input should be"),
         ({"room": "huge"}, "Input should be"),
-        ({"starts_at": "soon"}, "valid datetime"),
-        ({"starts_at": "9999-12-31T23:59-01:00"}, "out of range"),
+        ({"starts_at": "soon"}, "can't be read"),
+        ({"starts_at": "9999-12-31T23:59-01:00"}, "can't be read"),
         ({"code": "x"}, "valid UUID"),
-        ({"tags": "{"}, "Invalid JSON"),
+        ({"tags": "{"}, "can't be read"),
         ({"host_id": "7"}, "The selected"),
     ],
 )
@@ -224,9 +232,7 @@ async def test_wrong_values_come_back_with_a_message(wrong: dict[str, str], said
     panel = (Resource(Event, **OPEN), Resource(User))
     async with _open("sqlite+aiosqlite:///:memory:", *panel) as client:
         sent = {**MINIMAL, "notes": "Kept", **wrong}
-        (await client.get(NEW)).assert_ok()
-        done = await client.post(NEW, data=sent)
-        page = await client.get(done.assert_redirect(NEW).headers["location"])
+        page = (await client.post(NEW, data=sent)).assert_status(422)
         page.assert_see_text(said).assert_see("Kept").assert_see('aria-invalid="true"')
         assert (await _event()).title == "none"
 
@@ -239,9 +245,8 @@ async def test_what_the_database_refuses_comes_back_too(database: str) -> None:
             (MINIMAL, "Another record already has one of these values"),
             ({**other, "host_id": "7"}, "refers to a record that doesn't exist"),
         ):
-            done = await client.post(NEW, data=sent)
-            (await client.get(NEW)).assert_see_text(said).assert_see(sent["title"])
-            done.assert_redirect()
+            page = (await client.post(NEW, data=sent)).assert_status(422)
+            page.assert_see_text(said).assert_see(sent["title"])
         assert (await _event()).id == 1
 
 
@@ -332,22 +337,179 @@ class EventForm(BaseModel):
             raise ValueError("Be polite.")
         return value.title()
 
-    @field_validator("level", mode="before")
-    @classmethod
-    def _read_level(cls, value: Any) -> Any:
-        return int(value) if isinstance(value, str) else value
-
 
 async def test_an_app_can_bring_its_own_form(database: str) -> None:
     async with _open(database, Resource(Event, form=EventForm, **OPEN)) as client:
         page = (await client.get(NEW)).assert_ok().assert_dont_see('name="notes"')
         assert _values(page)["seats"] == "1"
-        (await client.post(NEW, data={"title": "damn", "level": "1"})).assert_redirect()
-        (await client.get(NEW)).assert_see_text("Be polite.")
+        page = (await client.post(NEW, data={"title": "damn", "level": "1"})).assert_status(422)
+        page.assert_see_text("Be polite.")
         sent = {"title": "tea", "seats": "2", "level": "2", "room": "big"}
         (await client.post(NEW, data=sent)).assert_redirect("/admin/data/events/show/1")
         event = await _event()
         assert (event.title, event.seats, event.level) == ("Tea", 2, Level.HIGH)
+
+
+class Box(Base):
+    """Has the columns that an app's form gets wrong most easily."""
+
+    __tablename__ = "boxes"
+
+    code: Mapped[str] = mapped_column(sa.String(20), primary_key=True)
+    label: Mapped[str]
+    size: Mapped[int]
+    settings: Mapped[Any] = mapped_column(orm.Json)
+    opened_at: Mapped[datetime | None] = mapped_column(default=None)
+    weight: Mapped[Decimal | None] = mapped_column(default=None)
+    story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
+    slug: Mapped[str] = mapped_column(default="")
+
+
+def _define_boxes(t: Blueprint) -> None:
+    t.string("code", 20).primary()
+    t.string("label")
+    t.integer("size")
+    t.json("settings")
+    t.timestamp_tz("opened_at").nullable()
+    t.decimal("weight", 14, 4).nullable()
+    t.text("story").nullable()
+    t.string("slug")
+
+
+class BoxForm(BaseModel):
+    code: str
+    label: str
+    size: int = Field(default=3, ge=1)
+    settings: dict[str, int]
+    opened_at: datetime | None = None
+    slug: str = ""
+
+    @model_validator(mode="after")
+    def _set_slug(self) -> Self:
+        self.slug = self.label.lower()
+        return self
+
+
+BOX = "/admin/data/boxes/edit/a"
+
+
+@asynccontextmanager
+async def _with_a_box(
+    url: str, *, size: int = 5, **settings: Any
+) -> AsyncGenerator[tuple[Browser, Callable[[], Awaitable[Box]]]]:
+    async def read() -> Box:
+        async with db.session() as session:
+            query = sa.select(Box).options(undefer(Box.story))
+            return (await session.scalars(query)).one()
+
+    async with _open(url, Resource(Box, **OPEN, **settings), APP_TIMEZONE="Asia/Tokyo") as client:
+        async with db.session() as session:
+            opened = datetime(2026, 7, 1, tzinfo=UTC)
+            session.add(Box(code="a", label="One", size=size, settings={"x": 1}, opened_at=opened))
+        yield client, read
+
+
+async def test_two_people_can_change_different_fields(database: str) -> None:
+    async with _with_a_box(database) as (client, read):
+        first = _values(await client.get(BOX))
+        (await _save(client, BOX, size="9")).assert_redirect()
+        (await client.post(BOX, data=first | {"label": "Two"})).assert_redirect()
+        box = await read()
+        assert (box.label, box.size) == ("Two", 9)
+
+
+async def test_a_mistake_does_not_lose_what_was_typed(database: str) -> None:
+    async with _with_a_box(database) as (client, read):
+        story = "A long story. " * 1000
+        page = await _save(client, BOX, story=story, label="Two", size="big")
+        page.assert_status(422).assert_see(story.strip()).assert_see('value="big"')
+        again = _values(page)
+        (await client.post(BOX, data=again | {"size": "7"})).assert_redirect()
+        box = await read()
+        assert (box.label, box.size, box.story) == ("Two", 7, story.strip())
+
+
+async def test_an_untouched_form_says_so(database: str) -> None:
+    async with _with_a_box(database) as (client, _read):
+        done = await _save(client, BOX)
+        page = await client.get(done.assert_redirect().headers["location"])
+        page.assert_see_text("Nothing was changed.").assert_dont_see("The record is saved.")
+
+
+@pytest.mark.parametrize(
+    ("wrong", "said"),
+    [({"settings": "null"}, "This field can't be empty."), ({"settings": ""}, "can't be empty")],
+)
+async def test_json_null_is_not_a_value(database: str, wrong: dict[str, str], said: str) -> None:
+    async with _with_a_box(database) as (client, read):
+        (await _save(client, BOX, **wrong)).assert_status(422).assert_see_text(said)
+        assert (await read()).settings == {"x": 1}
+
+
+async def test_the_table_decides_how_many_digits_there_are(database: str) -> None:
+    async with _with_a_box(database) as (client, read):
+        (await _save(client, BOX, weight="1234567890.1234")).assert_redirect()
+        assert (await read()).weight == Decimal("1234567890.1234")
+
+
+async def test_a_value_that_only_the_type_refuses(database: str) -> None:
+    async with _with_a_box(database) as (client, _read):
+        page = await _save(client, BOX, weight="12345678901234567890.123456789")
+        page.assert_status(422).assert_see_text("The database can't store one of these values.")
+
+
+async def test_an_old_value_that_is_wrong_now_can_stay(database: str) -> None:
+    async with _open(database, Resource(Event, **OPEN)) as client:
+        async with db.session() as session:
+            session.add(Event(title="Old", seats=1, level=Level.LOW, room="big"))
+            await session.flush()
+            await session.execute(sa.text("UPDATE events SET room = 'big', title = ''"))
+        (await _save(client, EDIT, seats="3")).assert_redirect("/admin/data/events/show/1")
+        event = await _event()
+        assert (event.title, event.seats) == ("", 3)
+
+
+async def test_a_form_of_the_app_gets_real_values(database: str) -> None:
+    async with _with_a_box(database, form=BoxForm) as (client, read):
+        page = (await client.get(BOX)).assert_dont_see('name="code"')
+        sent = _values(page)
+        assert sent["opened_at"] == "2026-07-01T09:00:00"
+        done = await client.post(
+            BOX, data=sent | {"label": "Two", "opened_at": "2026-07-02T09:00", "code": "b"}
+        )
+        done.assert_redirect("/admin/data/boxes/show/a")
+        box = await read()
+        assert (box.code, box.label, box.slug) == ("a", "Two", "two")
+        assert box.opened_at == datetime(2026, 7, 2, tzinfo=UTC)
+        assert (box.settings, box.size) == ({"x": 1}, 5)
+
+        new = {"code": "c", "label": "Three", "settings": '{"y": 2}', "size": "", "opened_at": ""}
+        done = await client.post("/admin/data/boxes/new", data=new)
+        done.assert_redirect("/admin/data/boxes/show/c")
+        async with db.session() as session:
+            made = await session.get_one(Box, "c")
+            assert (made.size, made.settings, made.opened_at) == (3, {"y": 2}, None)
+
+
+async def test_a_form_of_the_app_names_the_part_of_a_field(database: str) -> None:
+    async with _with_a_box(database, form=BoxForm) as (client, _read):
+        page = await _save(client, BOX, settings='{"x": "many"}')
+        page.assert_status(422).assert_see('aria-describedby="field-settings-problem"')
+
+
+class Filled(Base):
+    """Has a default that only the database knows, so the constructor asks for a value."""
+
+    __tablename__ = "filled"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    state: Mapped[str] = mapped_column(server_default="new")
+
+
+def test_what_the_constructor_needs_is_required() -> None:
+    form = sections_of([Resource(Filled, can_create=anyone)])["filled"].create_form
+    assert form is not None
+    assert [(item.name, item.required) for item in form.inputs] == [("state", True)]
 
 
 def test_a_model_without_the_constructor_of_karu() -> None:
@@ -365,11 +527,20 @@ class HiddenField(BaseModel):
     door_code: str
 
 
+class OwnRule(BaseModel):
+    title: str
+
+    @classmethod
+    def authorize(cls) -> bool:
+        return True
+
+
 @pytest.mark.parametrize(
     ("resource", "problem"),
     [
         (Resource(Closed, can_create=anyone), "its constructor needs 'secret'"),
         (Resource(Event, form=NoSuchField, can_edit=anyone), "is not a column of Event"),
+        (Resource(Event, form=OwnRule, can_edit=anyone), "use can_edit="),
         (Resource(Event, form=HiddenField, can_edit=anyone), "is not a column of Event"),
     ],
 )

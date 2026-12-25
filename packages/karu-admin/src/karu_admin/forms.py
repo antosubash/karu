@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -15,17 +16,11 @@ from uuid import UUID
 import sqlalchemy as sa
 from karu import jsonlib
 from karu.dates import app_timezone, local
-from karu.validation import FieldRule, validate_request
+from karu.i18n import gettext as _
+from karu.orm import Numeric
+from karu.validation import FieldRule, ValidationError, validate
 from karu.web import Request
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    BeforeValidator,
-    StringConstraints,
-    ValidationInfo,
-    create_model,
-    field_validator,
-)
+from pydantic import AfterValidator, BaseModel, create_model
 from pydantic import Field as Limits
 from pydantic_core import PydanticKnownError, PydanticUndefined
 
@@ -34,7 +29,7 @@ from karu_admin.fields import Field, plain_type
 __all__ = ["Form", "Input", "build", "form_of"]
 
 
-_NOTHING = inspect.Parameter.empty
+_LEAVE_OUT = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +45,18 @@ class Input:
 
     required: bool
     nullable: bool
-    choices: tuple[str, ...] = ()
+    choices: Mapping[str, Any]
     default: Any = None
+    blank: Any = None
+    """What an empty field means. ``_LEAVE_OUT`` is for a field that then gets its default."""
+
+    is_fixed: bool = False
+    """Whether the app's own form has the field, but the record keeps its value."""
+
+    @property
+    def name(self) -> str:
+        """Return the name of the column, which the form and its errors use."""
+        return self.field.name
 
     def text(self, value: Any) -> str:  # noqa: ANN401 - whatever a column holds
         """Return a value as the page writes it into the form."""
@@ -73,15 +78,22 @@ class Input:
             case _:
                 return str(value)
 
-    def is_same(self, one: Any, other: Any) -> bool:  # noqa: ANN401
-        """Return whether two values look the same in the form.
+    def read(self, text: str) -> Any:  # noqa: ANN401 - for Pydantic to check
+        """Return what a text from the form stands for, where Pydantic can't know it."""
+        if not text.strip():
+            return self.blank
+        text = text.replace("\r\n", "\n")  # how browsers send a line break
+        if self.kind == "json":
+            return jsonlib.loads(text)
+        if self.kind == "datetime-local":
+            return self._moment(datetime.fromisoformat(text))
+        return self.choices.get(text, text)
 
-        A browser sends a value back without its microseconds, or with other line breaks. Saving
-        that would change a field that nobody touched.
-        """
-        return _with_plain_lines(self.text(one)).strip() == (
-            _with_plain_lines(self.text(other)).strip()
-        )
+    def _moment(self, value: datetime) -> datetime:
+        """Read a time without a zone as the page shows it, in the time zone of the app."""
+        moment = value if value.tzinfo else value.replace(tzinfo=app_timezone())
+        moment = moment.astimezone(UTC)
+        return moment if plain_type(self.field.column).timezone else moment.replace(tzinfo=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,17 +102,95 @@ class Form:
 
     model: type[BaseModel]
     inputs: tuple[Input, ...]
+    is_own: bool
+    """Whether the app wrote the model. It then sees every field, also if only one changed."""
 
-    async def read(self, request: Request, *rules: FieldRule) -> dict[str, Any]:
-        """Validate what the browser sent, and return the values by the name of their column.
+    async def read_new(
+        self, request: Request, sent: Mapping[str, str], *rules: FieldRule
+    ) -> dict[str, Any]:
+        """Validate a new record, and return its values by the name of their column.
 
-        A field that was left empty is not among them if its column has a default.
+        A field that was left empty is not among them if it has a default.
         """
-        sent = await validate_request(request, self.model, *rules)
-        values = [(item, getattr(sent, item.attribute)) for item in self.inputs]
+        given = _read_all(self.inputs, sent)
+        checked = await validate(self.model, given, *rules, request=request)
         return {
-            item.field.name: value for item, value in values if value is not None or item.nullable
+            item.name: self._checked_value(item, checked)
+            for item in self.inputs
+            if item.name in given or self.is_own
         }
+
+    async def read_changes(
+        self,
+        request: Request,
+        sent: Mapping[str, str],
+        shown: Mapping[str, str],
+        record: object,
+        *rules: FieldRule,
+    ) -> dict[str, Any]:
+        """Validate the fields that someone changed, and return the values to save.
+
+        ``shown`` is what ``marks()`` returned for the page. A field that nobody touched is neither
+        checked nor saved: its value can be older than the form's rules, or someone else can have
+        changed it since.
+        """
+        touched = [
+            item
+            for item in self.inputs
+            if item.name in sent and not item.is_fixed and _is_touched(item, sent, shown)
+        ]
+        given = _read_all(touched, sent)
+        if self.is_own:
+            others = [item for item in self.inputs if item not in touched]
+            texts = {item.name: item.text(getattr(record, item.name)) for item in others}
+            given |= _read_all(others, texts)
+        checked = await validate(self.model, given, *rules, request=request)
+        values = {}
+        for item in self.inputs if self.is_own else touched:
+            if item.is_fixed:
+                continue
+            value = self._checked_value(item, checked)
+            # The app's own form can change a field that nobody touched, such as a slug.
+            if item in touched or item.text(value) != item.text(getattr(record, item.name)):
+                values[item.name] = value
+        return values
+
+    @staticmethod
+    def _checked_value(item: Input, checked: BaseModel) -> Any:  # noqa: ANN401
+        value = getattr(checked, item.attribute)
+        if value is None and not item.nullable:
+            raise ValidationError({item.name: [_("This field can't be empty.")]})
+        return value
+
+    def marks(self, record: object) -> dict[str, str]:
+        """Return a short mark of each value that the page shows, to tell later what was touched."""
+        return {item.name: _mark(item.text(getattr(record, item.name))) for item in self.inputs}
+
+
+def _read_all(inputs: Iterable[Input], texts: Mapping[str, str]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    errors: dict[str, list[str]] = {}
+    for item in inputs:
+        try:
+            value = item.read(texts.get(item.name, ""))
+        except (ValueError, OverflowError):
+            errors[item.name] = [_("This value can't be read.")]
+        else:
+            if value is not _LEAVE_OUT:
+                values[item.name] = value
+    if errors:
+        raise ValidationError(errors)
+    return values
+
+
+def _is_touched(item: Input, sent: Mapping[str, str], shown: Mapping[str, str]) -> bool:
+    return _mark(sent[item.name]) != shown.get(item.name)
+
+
+def _mark(text: str) -> str:
+    """Return the same mark for a text and what a browser and Karu make of it on the way back."""
+    plain = text.replace("\r\n", "\n").strip()
+    return hashlib.sha256(plain.encode(errors="replace")).hexdigest()[:16]
 
 
 def form_of(
@@ -115,8 +205,8 @@ def form_of(
     if own is None:
         form = _derived_form(model, known.values(), creating=creating)
     else:
-        form = Form(own, tuple(_own_input(model, own, known, name) for name in own.model_fields))
-    asked = {item.field.name for item in form.inputs}
+        form = _own_form(model, own, known, creating=creating)
+    asked = {item.name for item in form.inputs}
     if creating and (missing := sorted(_needed(model) - asked)):
         raise ValueError(
             f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
@@ -138,7 +228,6 @@ def build(model: type[Any], values: Mapping[str, Any]) -> Any:  # noqa: ANN401
 def _derived_form(model: type[Any], fields: Iterable[Field], *, creating: bool) -> Form:
     inputs: list[Input] = []
     types: dict[str, Any] = {}
-    blanks: dict[str, str | None] = {}
     for field in fields:
         column = _column(model, field.name)
         if column is None or not _is_for_people(model, field.name, column, creating=creating):
@@ -146,63 +235,56 @@ def _derived_form(model: type[Any], fields: Iterable[Field], *, creating: bool) 
         if (described := _describe(field)) is None:
             continue
         kind, annotation, choices = described
-        default = _default(column)
-        has_default = column.default is not None or column.server_default is not None
-        if (parameters := _parameters(model)) is not None:
-            has_default = (
-                has_default or parameters[field.name].default is not inspect.Parameter.empty
-            )
-        optional = column.nullable or (creating and has_default)
-        blank = "" if default == "" else None  # such a column is never NULL, but can be empty
+        default, blank = _default(column), None
+        if not column.nullable and default == "":
+            blank = ""  # such a column is never NULL, but can be empty
+        elif not column.nullable and creating and _has_default(model, field.name, column):
+            blank = _LEAVE_OUT
         item = Input(
             field=field,
             kind=kind,
             attribute=f"value_{field.name}",  # a plain name could be one of Pydantic's own
-            required=not optional and blank is None,
+            required=not column.nullable and blank is None,
             nullable=bool(column.nullable),
             choices=choices,
             default=default,
+            blank=blank,
         )
         inputs.append(item)
-        accepted = annotation | None if optional else annotation
-        default = Limits(alias=field.name, default=... if item.required else blank)
-        types[item.attribute] = (accepted, default)
-        blanks[item.attribute] = blank
-    labels = {item.field.name: item.field.label for item in inputs}
-
-    class DerivedForm(BaseModel):
-        @classmethod
-        def labels(cls) -> dict[str, str]:
-            return labels
-
-        @field_validator("*", mode="before")
-        @classmethod
-        def replace_blank(cls, value: Any, info: ValidationInfo) -> Any:  # noqa: ANN401
-            return blanks[info.field_name or ""] if value in ("", None) else value
-
-    made = create_model(f"{model.__name__}Form", __base__=DerivedForm, **types)
-    return Form(made, tuple(inputs))
+        accepted = annotation | None if column.nullable else annotation
+        types[item.attribute] = (accepted, Limits(alias=field.name, default=None))
+    labels = {item.name: item.field.label for item in inputs}
+    base = type("Labelled", (BaseModel,), {"labels": classmethod(lambda _cls: labels)})
+    made = create_model(f"{model.__name__}Form", __base__=base, **types)
+    return Form(made, tuple(inputs), is_own=False)
 
 
-def _own_input(model: type[Any], own: type[BaseModel], known: dict[str, Field], name: str) -> Input:
-    info, column = own.model_fields[name], None
-    if name in known:
-        column = _column(model, name)
-    if column is None:
-        raise ValueError(f"{own.__name__}.{name} is not a column of {model.__name__} to show.")
-    if info.validation_alias not in (None, name):
-        raise ValueError(f"{own.__name__}.{name} has an alias. Forms of the panel use names.")
-    kind, _annotation, choices = _describe(known[name]) or ("text", Any, ())
-    default = _default(column) if info.default is PydanticUndefined else info.default
-    return Input(
-        field=known[name],
-        kind=kind,
-        attribute=name,
-        required=info.is_required(),
-        nullable=bool(column.nullable),
-        choices=choices,
-        default=default,
-    )
+def _own_form(
+    model: type[Any], own: type[BaseModel], known: Mapping[str, Field], *, creating: bool
+) -> Form:
+    if hasattr(own, "authorize"):
+        raise ValueError(f"The panel doesn't ask {own.__name__}.authorize(): use can_edit=.")
+    inputs = []
+    for name, info in own.model_fields.items():
+        column = _column(model, name) if name in known else None
+        if column is None:
+            raise ValueError(f"{own.__name__}.{name} is not a column of {model.__name__} to show.")
+        if info.validation_alias not in (None, name):
+            raise ValueError(f"{own.__name__}.{name} has an alias. Forms of the panel use names.")
+        kind, _annotation, choices = _describe(known[name]) or ("text", Any, {})
+        item = Input(
+            field=known[name],
+            kind=kind,
+            attribute=name,
+            required=info.is_required(),
+            nullable=bool(column.nullable),
+            choices=choices,
+            default=_default(column) if info.default is PydanticUndefined else info.default,
+            blank=None if info.is_required() else _LEAVE_OUT,
+            is_fixed=column.primary_key and not creating,
+        )
+        inputs.append(item)
+    return Form(own, tuple(inputs), is_own=True)
 
 
 def _column(model: type[Any], name: str) -> sa.Column[Any] | None:
@@ -237,80 +319,58 @@ def _needed(model: type[Any]) -> set[str]:
     return {name for name, p in (_parameters(model) or {}).items() if p.default is p.empty}
 
 
+def _has_default(model: type[Any], name: str, column: sa.Column[Any]) -> bool:
+    """Return whether a new record can be made without a value for the column."""
+    if _parameters(model) is not None:
+        return name not in _needed(model)
+    return column.default is not None or column.server_default is not None
+
+
 def _default(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - whatever a column holds
     default = column.default
     return default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
 
 
-def _describe(field: Field) -> tuple[str, Any, tuple[str, ...]] | None:
+def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
     """Return how to ask for a value, what Pydantic accepts, and the choices, if any.
 
     None is for a type that the form has no field for, such as a file in the database.
     """
-    kind = plain_type(field.column)
+    kind = field.column.type if isinstance(field.column.type, Numeric) else plain_type(field.column)
     if isinstance(kind, sa.JSON):
-        return "json", Annotated[Any, BeforeValidator(_read_json)], ()
+        return "json", Any, {}
     if isinstance(kind, sa.Enum) and not kind.enum_class:
-        names = tuple(kind.enums)
-        return "choice", Annotated[str, AfterValidator(partial(_one_of, names))], names
+        names = {name: name for name in kind.enums}
+        return "choice", Annotated[str, AfterValidator(partial(_one_of, tuple(names)))], names
     try:
         python = field.column.type.python_type
     except NotImplementedError:
         return None
     if issubclass(python, Enum):
-        members = {str(member.value): member for member in python}
-        pick = BeforeValidator(lambda value: members.get(value, value))
-        return "choice", Annotated[python, pick], tuple(members)
+        return "choice", python, {str(member.value): member for member in python}
     if python is bool:
-        return "choice", bool, ("true", "false")
+        return "choice", bool, {"true": True, "false": False}
     if python is str:
-        limits = StringConstraints(max_length=kind.length)
-        return "text", Annotated[str, limits, BeforeValidator(_with_plain_lines)], ()
+        return "text", Annotated[str, Limits(max_length=kind.length)], {}
     if python is int:
         small, big = isinstance(kind, sa.SmallInteger), isinstance(kind, sa.BigInteger)
         limit = 2 ** (15 if small else 63 if big else 31)
-        return "number", Annotated[int, Limits(ge=-limit, le=limit - 1)], ()
+        return "number", Annotated[int, Limits(ge=-limit, le=limit - 1)], {}
     if python is Decimal:
+        # A plain ``Mapped[Decimal]`` doesn't say how many digits the table has.
         digits = Limits(max_digits=kind.precision, decimal_places=kind.scale)
-        return "decimal", Annotated[Decimal, digits], ()
-    if python is datetime:
-        aware = AfterValidator(partial(_read_moment, keep_zone=bool(kind.timezone)))
-        return "datetime-local", Annotated[datetime, aware], ()
+        return "decimal", Annotated[Decimal, digits], {}
     simple: dict[type[Any], tuple[str, Any]] = {
         float: ("decimal", Annotated[float, Limits(allow_inf_nan=False)]),
+        datetime: ("datetime-local", datetime),
         date: ("date", date),
         time: ("time", time),
         UUID: ("line", UUID),
     }
-    return (*simple[python], ()) if python in simple else None
+    return (*simple[python], {}) if python in simple else None
 
 
 def _one_of(choices: tuple[str, ...], value: str) -> str:
     if value not in choices:
-        expected = ", ".join(map(repr, choices))
-        raise PydanticKnownError("enum", {"expected": expected})
+        raise PydanticKnownError("enum", {"expected": ", ".join(map(repr, choices))})
     return value
-
-
-def _read_moment(value: datetime, *, keep_zone: bool) -> datetime:
-    """Read a time without a zone as the page shows it, in the time zone of the app."""
-    try:
-        moment = value if value.tzinfo else value.replace(tzinfo=app_timezone())
-        moment = moment.astimezone(UTC)
-    except OverflowError as exc:
-        raise PydanticKnownError("datetime_parsing", {"error": "year is out of range"}) from exc
-    return moment if keep_zone else moment.replace(tzinfo=None)
-
-
-def _read_json(value: Any) -> Any:  # noqa: ANN401
-    if not isinstance(value, str):
-        return value
-    try:
-        return jsonlib.loads(value)
-    except ValueError as exc:
-        raise PydanticKnownError("json_invalid", {"error": str(exc)}) from exc
-
-
-def _with_plain_lines(text: Any) -> Any:  # noqa: ANN401
-    """Undo how browsers send line breaks."""
-    return text.replace("\r\n", "\n") if isinstance(text, str) else text

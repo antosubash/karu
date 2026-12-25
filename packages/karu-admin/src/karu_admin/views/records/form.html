@@ -5,35 +5,33 @@
 <h1>{{ self.title() }}</h1>
 {% endblock %}
 {% block content %}
-{% set problem = error("record") or error("__root__") %}
-{% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+{% for problem in problems %}<p class="problem" role="alert">{{ problem }}</p>{% endfor %}
 <form class="edit" method="post" action="{{ send_to }}">
   {{ csrf_field() }}
+  {% if marks.value %}<input type="hidden" name="{{ marks.name }}" value="{{ marks.value }}">{% endif %}
   {% for item in inputs %}
   {% set id = "field-" ~ item.name %}
-  {% set wrong = error(item.name) %}
-  {% set value = old(item.name, item.value) or "" %}
-  {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.required %} required{% endif %}{% if wrong %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
+  {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.required %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
   <label for="{{ id }}">{{ item.label }}{% if not item.required %} <span class="optional">{{ _("optional") }}</span>{% endif %}</label>
   {% if item.kind == "choice" %}
   <select {{ common }}>
-    {% if not item.required or not value %}<option value=""></option>{% endif %}
-    {% for choice in item.choices %}
-    <option value="{{ choice }}"{% if choice == value %} selected{% endif %}>{{ {"true": _("Yes"), "false": _("No")}[choice] if item.choices == ("true", "false") else choice }}</option>
+    {% if not item.required or item.value not in item.choices %}<option value=""></option>{% endif %}
+    {% for value, name in item.choices.items() %}
+    <option value="{{ value }}"{% if value == item.value %} selected{% endif %}>{{ name }}</option>
     {% endfor %}
   </select>
   {% elif item.kind in ("text", "json") %}
   {# Browsers leave out the first line break. #}
-  <textarea {{ common }} rows="{{ 6 if item.long or item.kind == 'json' else 1 }}"{% if item.kind == "json" %} class="code" spellcheck="false"{% endif %}>
-{{ value }}</textarea>
+  <textarea {{ common }} rows="{{ 6 if item.long else 1 }}"{% if item.kind == "json" %} class="code" spellcheck="false"{% endif %}>
+{{ item.value }}</textarea>
   {% elif item.kind in ("number", "decimal") %}
-  <input {{ common }} type="number" step="{{ '1' if item.kind == 'number' else 'any' }}" value="{{ value }}">
+  <input {{ common }} type="number" step="{{ '1' if item.kind == 'number' else 'any' }}" value="{{ item.value }}">
   {% elif item.kind == "line" %}
-  <input {{ common }} type="text" value="{{ value }}">
+  <input {{ common }} type="text" value="{{ item.value }}">
   {% else %}
-  <input {{ common }} type="{{ item.kind }}"{% if item.kind != "date" %} step="1"{% endif %} value="{{ value }}">
+  <input {{ common }} type="{{ item.kind }}"{% if item.kind != "date" %} step="1"{% endif %} value="{{ item.value }}">
   {% endif %}
-  {% if wrong %}<p class="wrong" id="{{ id }}-problem">{{ wrong }}</p>{% endif %}
+  {% if item.problems %}<p class="wrong" id="{{ id }}-problem">{{ item.problems | join(" ") }}</p>{% endif %}
   {% endfor %}
   <p class="buttons"><button type="submit">{{ _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></p>
 </form>

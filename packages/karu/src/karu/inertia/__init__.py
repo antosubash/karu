@@ -38,6 +38,7 @@ from karu.inertia.render import (
     validate_inertia_location,
 )
 from karu.inertia.ssr import SSRClient, SSRResponse
+from karu.session.session import HISTORY_OWNER_KEY
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -63,6 +64,7 @@ __all__ = [
     "ScrollProp",
     "always",
     "broadcast_live",
+    "clear_history",
     "deep_merge",
     "defer",
     "flash",
@@ -141,6 +143,17 @@ def flash(key: str, value: Any, *, request: Request | None = None) -> None:
     """Flash an Inertia flash prop onto the active request's session."""
     req = _resolve_request("inertia.flash", request)
     _manager_for(req, "inertia.flash").flash(key, value, request=req)
+
+
+def clear_history(*, request: Request | None = None) -> None:
+    """Make the next Inertia page clear the browser's encrypted history.
+
+    This happens by itself when another user signs in, or nobody is signed in any more.
+    """
+    req = _resolve_request("inertia.clear_history", request)
+    if req.session is None:
+        raise KaruError("inertia.clear_history() requires an active session on the request.")
+    req.session.forget(HISTORY_OWNER_KEY)
 
 
 def location(url: str, *, request: Request | None = None) -> Response:

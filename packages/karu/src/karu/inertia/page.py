@@ -7,6 +7,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.json import prepare_for_json
+from karu.auth.via import user
+from karu.dates import now as karu_now
 from karu.inertia.live import LiveProp
 from karu.inertia.props import (
     AlwaysProp,
@@ -19,6 +21,8 @@ from karu.inertia.props import (
     resolve_expires_ms,
 )
 from karu.inertia.props import preserve_big_integers as _stringify_big_ints
+from karu.reverb.access import current_user_key
+from karu.session.session import HISTORY_OWNER_KEY
 
 if TYPE_CHECKING:
     from karu.head.head import Head
@@ -27,6 +31,8 @@ if TYPE_CHECKING:
 __all__ = ["INERTIA_FLASH_KEY", "Page", "relative_url", "resolve_page_dict"]
 
 INERTIA_FLASH_KEY = "_inertia_flash"
+_GUEST = "guest"  # whose pages, when nobody is signed in
+_REPEAT_SECONDS = 30.0
 # Visitors choose the paths, and checking one takes time that grows with the square of its depth.
 _MAX_PATH_DEPTH = 32
 
@@ -130,6 +136,42 @@ def _take_session_flash(request: Request) -> dict[str, Any]:
         return {}
     flashed = sess.pull(INERTIA_FLASH_KEY)
     return dict(flashed) if isinstance(flashed, Mapping) else {}
+
+
+def _shows_private_page(request: Request) -> bool:
+    """Whether the page is for a signed-in user, in a browser that can encrypt its history.
+
+    Browsers have no encryption on plain http, except for ``localhost``, and Inertia's client
+    stops navigating when it can't encrypt. They send ``Sec-Fetch-Site`` only where they have it,
+    which also tells about https that ends at a proxy.
+    """
+    return user() is not None and (request.is_secure or "sec-fetch-site" in request.headers)
+
+
+def _clears_history(request: Request) -> bool:
+    """Whether the pages in the browser's history are someone else's, or of a session that is gone.
+
+    The session keeps whose they are. So a logout, another login, an expired session and a deleted
+    account all count, whatever ended the login.
+    """
+    sess = request.session
+    if sess is None:
+        return False
+    current = current_user_key() if user() is not None else _GUEST
+    known = sess.get(HISTORY_OWNER_KEY)
+    now = karu_now().timestamp()
+    if known is not None:
+        if current == _GUEST and sess.user_id is not None:
+            return False  # signed in, but nothing on this route asked who it is
+        if known["user"] == current:
+            # The client ignores a page when the visitor has clicked on meanwhile: tell it again.
+            return current == _GUEST and now - known["since"] < _REPEAT_SECONDS
+    headers = request.headers
+    prefetch = "prefetch" in f"{headers.get('purpose', '')} {headers.get('sec-purpose', '')}"
+    partial = "x-inertia-partial-component" in headers
+    if not prefetch and not partial and request.method == "GET":  # else the client may drop it
+        sess.put(HISTORY_OWNER_KEY, {"user": current, "since": now})
+    return True
 
 
 def relative_url(request: Request) -> str:
@@ -331,7 +373,7 @@ async def resolve_page_dict(
     *,
     shared_props: Mapping[str, Any],
     default_version: str,
-    default_encrypt_history: bool = False,
+    default_encrypt_history: bool | None = None,
 ) -> dict[str, Any]:
     """Resolve an Inertia v3 page object honoring partial, deferred, merge, scroll, and once."""
     resolver = _PropResolver(request, page.component)
@@ -362,10 +404,10 @@ async def resolve_page_dict(
     if flash_data:
         payload["flash"] = flash_data
 
-    encrypt_hist = default_encrypt_history if page.encrypt_history is None else page.encrypt_history
-    if encrypt_hist:
+    encrypt = default_encrypt_history if page.encrypt_history is None else page.encrypt_history
+    if _shows_private_page(request) if encrypt is None else encrypt:
         payload["encryptHistory"] = True
-    if page.clear_history:
+    if _clears_history(request) or page.clear_history:
         payload["clearHistory"] = True
     if page.preserve_fragment:
         payload["preserveFragment"] = True

@@ -208,7 +208,8 @@ class InertiaConfig:
     ssr_url: str = "http://127.0.0.1:13714/render"
     ssr_timeout: float = 2.0
     devtools_hosts: tuple[str, ...] = ()
-    encrypt_history: bool = False
+    encrypt_history: bool | None = None
+    """``None`` encrypts the pages of signed-in users."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,7 +364,11 @@ def from_env(env: Env) -> Config:
             ssr_url=env.string("INERTIA_SSR_URL", base.inertia.ssr_url),
             ssr_timeout=env.duration("INERTIA_SSR_TIMEOUT", base.inertia.ssr_timeout),
             devtools_hosts=env.list_("INERTIA_DEVTOOLS_HOSTS", base.inertia.devtools_hosts),
-            encrypt_history=env.bool_("INERTIA_ENCRYPT_HISTORY", base.inertia.encrypt_history),
+            encrypt_history=(
+                env.bool_("INERTIA_ENCRYPT_HISTORY")
+                if env.get("INERTIA_ENCRYPT_HISTORY", "").strip()
+                else base.inertia.encrypt_history
+            ),
         ),
         filesystems=filesystems_from_env(env),
         mail=mail_from_env(env),

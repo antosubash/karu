@@ -30,6 +30,7 @@ from karu.hash.hasher import Hasher
 from karu.rate.limiter import RateLimiter
 from karu.reverb.access import identity_key, user_key
 from karu.session.session import (
+    HISTORY_OWNER_KEY,
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
     Session,
@@ -232,6 +233,7 @@ class SessionGuard[U: Authenticatable]:
             with reading_from_primary():
                 found = await self._load_user(sess.user_id)
         if not isinstance(found, Authenticatable):
+            sess.forget(HISTORY_OWNER_KEY)  # deleted, so the next page clears what the browser has
             return None
         if self._holds_login(request, sess, found):
             return found

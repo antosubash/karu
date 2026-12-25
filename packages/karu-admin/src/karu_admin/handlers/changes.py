@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+import inspect
+from collections.abc import Mapping
 from typing import Any
 
+import sqlalchemy as sa
 from karu import db, jsonlib, services_of
 from karu.auth import authorize
 from karu.db import (
@@ -29,6 +30,7 @@ from karu_admin.accounts import (
     keeps_accounts,
     refusal,
 )
+from karu_admin.columns import single_lines
 from karu_admin.display import key_text, text_of
 from karu_admin.forms import Form, Input
 from karu_admin.history import of_record
@@ -60,8 +62,10 @@ async def store(request: Request) -> Response:
     try:
         values = await form.read_new(request, sent, *_rules(section, form))
         async with db.session() as session:
-            with _refusals():
+            try:
                 record = section.model(**values)
+            except ValueError as exc:
+                raise ValidationError(_at_field(section.model, values, exc)) from exc
             session.add(record)
             await session.flush()
             if await is_protected(record, operator=operator):
@@ -104,8 +108,10 @@ async def update(request: Request) -> Response:
             rules = _rules(section, form)
             values = await form.read_changes(request, sent, _shown(sent), record, *rules)
             for name, value in values.items():
-                with _refusals(name):
+                try:
                     setattr(record, name, value)
+                except ValueError as exc:
+                    raise ValidationError({name: [_refusal(exc)]}) from exc
             if values:
                 session.add(of_record("record.update", section, record, values))
                 await session.flush()
@@ -122,14 +128,33 @@ async def update(request: Request) -> Response:
     return redirect(address("records.show", section.name, key_text(key)), status=303)
 
 
-@contextmanager
-def _refusals(name: str = "") -> Generator[None]:
-    """Show what the model itself says about a value, such as in a method with ``@validates``."""
-    try:
-        yield
-    except ValueError as exc:
-        problem = _("The app refused this: {reason}", reason=str(exc))
-        raise ValidationError({name: [problem]}) from exc
+def _refusal(exc: ValueError) -> str:
+    """Say what the model itself says about a value, such as in a method with ``@validates``."""
+    return _("The app refused this: {reason}", reason=str(exc))
+
+
+def _at_field(
+    model: type[Any], values: Mapping[str, Any], refused: ValueError
+) -> dict[str, list[str]]:
+    """Say what the constructor refused at the field that it was about.
+
+    The constructor doesn't name the field, so its assignments are repeated on a record of
+    their own, up to the first that is refused. Only the very same message counts, so that
+    nothing is said which the constructor didn't say.
+    """
+    record = sa.inspect(model).class_manager.new_instance()
+    named = inspect.signature(model).parameters
+    in_order = [name for name in named if name in values]
+    for name in in_order + [name for name in values if name not in named]:
+        try:
+            setattr(record, name, values[name])
+        except ValueError as exc:
+            if str(exc) == str(refused):
+                return {name: [_refusal(refused)]}
+            break
+        except Exception:  # it needs a whole record, so it can't be asked
+            break
+    return {"": [_refusal(refused)]}
 
 
 def _given(form: Form | None) -> Form:
@@ -176,7 +201,13 @@ async def _show_form(
         _described(item, texts.get(item.name, ""), by_name[item.name], creating=key is None)
         for item in form.inputs
     ]
+    single = await single_lines(section, form.inputs)
     for item, shown in zip(form.inputs, inputs, strict=True):
+        # An <input> drops line breaks, also a lone "\r".
+        if (
+            item.name in single and not shown["long"] and "\r" not in shown["value"]
+        ):  # a textarea keeps what is long already
+            shown["kind"] = "line"
         await _offer(item, shown)
     title = "" if key is None else (await titles_of(section, [key])).get(key, text_of(key))
     return await page(

@@ -1,0 +1,118 @@
+"""The failed jobs, and what an admin can do about them."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+from admin_app import Browser, User, app_options
+from karu import db
+from karu.queue import JobEnvelope, MemoryDriver, job
+
+from karu_admin import AdminPackage, anyone
+
+PAGE = "/admin/jobs"
+
+
+@job(name="send_invoice", tries=1)
+async def send_invoice(number: int, api_token: str = "") -> None:
+    raise ValueError(f"no invoice {number}")
+
+
+@asynccontextmanager
+async def _open(can_operate: Any = anyone, driver: str = "memory") -> AsyncGenerator[Browser]:
+    panel = AdminPackage(can_enter=anyone, can_operate=can_operate)
+    options = app_options(panel, DB_URL="sqlite+aiosqlite:///:memory:", QUEUE_DRIVER=driver)
+    options = dataclasses.replace(options, jobs=(send_invoice,))
+    async with Browser(options) as client, client.refresh_database():
+        async with db.session() as session:
+            session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
+        client.acting_as(ada)
+        with client.without_csrf():
+            yield client
+
+
+def _driver(client: Browser) -> MemoryDriver:
+    return client.app.queue.use("memory")
+
+
+async def _fail(client: Browser) -> str:
+    """Let a job fail for good, and return the address of its page."""
+    driver, arguments = _driver(client), {"number": 7, "api_token": "t0ps3cret"}
+    await driver.push(JobEnvelope(id="", job_name="send_invoice", payload=arguments))
+    taken = await driver.pop(("default",))
+    assert taken is not None
+    error = ValueError("no invoice 7, password=hunter2")
+    return f"{PAGE}/memory/{await driver.fail(*taken, error, connection='memory')}"
+
+
+async def test_a_failed_job_is_listed_and_shown_without_secrets() -> None:
+    async with _open() as client:
+        (await client.get("/admin")).assert_see(f'href="{PAGE}"')
+        (await client.get(PAGE)).assert_see_text("0 failed jobs")
+        address = await _fail(client)
+        page = (await client.get(PAGE)).assert_ok().assert_see(f'href="{address}"')
+        page.assert_see_text("1 failed job").assert_see("send_invoice").assert_see("no invoice 7")
+        page.assert_dont_see("hunter2").assert_see('aria-current="page">Failed jobs')
+        page = (await client.get(address)).assert_ok().assert_see("no invoice 7")
+        page.assert_see("&#34;number&#34;: 7").assert_dont_see("hunter2").assert_dont_see(
+            "t0ps3cret"
+        )
+
+
+async def test_a_failed_job_runs_again() -> None:
+    async with _open() as client:
+        address = await _fail(client)
+        done = (await client.post(f"{address}/retry")).assert_redirect(PAGE)
+        page = await client.get(done.headers["location"])
+        page.assert_see_text("The job is back on its queue").assert_see_text("0 failed jobs")
+        assert await client.app.queue.pending_count(connection="memory") == 1
+        (await client.post(f"{address}/retry")).assert_not_found()
+
+
+async def test_a_job_that_cannot_run_again_says_why() -> None:
+    async with _open() as client:
+        address = await _fail(client)
+        record = await _driver(client).find_failed(address.rsplit("/", 1)[1])
+        assert record is not None
+        _driver(client)._failed[record["uuid"]] = record | {"connection": "gone"}
+        (await client.post(f"{address}/retry")).assert_redirect(PAGE)
+        (await client.get(PAGE)).assert_see_text("The job can't run again").assert_see("gone")
+
+
+async def test_a_failed_job_is_deleted() -> None:
+    async with _open() as client:
+        address = await _fail(client)
+        (await client.post(f"{address}/delete")).assert_redirect(PAGE)
+        (await client.get(PAGE)).assert_see_text("The failed job is deleted")
+        for gone in (address, f"{PAGE}/nope/x", f"{PAGE}/sync/x"):
+            (await client.get(gone)).assert_not_found()
+
+
+async def test_only_the_newest_are_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("karu_admin.handlers.jobs._LIST_LENGTH", 2)
+    async with _open() as client:
+        first, *others = [await _fail(client) for _number in range(3)]
+        page = await client.get(PAGE)
+        page.assert_see_text("3 failed jobs · the newest 2 are shown").assert_dont_see(first)
+        for address in others:
+            page.assert_see(address)
+
+
+async def test_nobody_sees_them_until_the_app_says_so() -> None:
+    async with _open(AdminPackage().can_operate) as client:
+        address = await _fail(client)
+        (await client.get("/admin")).assert_dont_see(PAGE)
+        for gone in (PAGE, address):
+            (await client.get(gone)).assert_forbidden()
+        for action in ("retry", "delete"):
+            (await client.post(f"{address}/{action}")).assert_forbidden()
+        assert await client.app.queue.failed_count(connection="memory") == 1
+
+
+async def test_an_app_whose_queue_keeps_no_failed_jobs() -> None:
+    async with _open(driver="sync") as client:
+        (await client.get(PAGE)).assert_see_text("The sync queue connection doesn't keep")

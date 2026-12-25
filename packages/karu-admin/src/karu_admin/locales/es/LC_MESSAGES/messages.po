@@ -27,6 +27,10 @@ msgstr "Otro registro tiene ahora uno de sus valores."
 msgid "App"
 msgstr "Aplicación"
 
+#: views/jobs/show.html
+msgid "Arguments"
+msgstr "Argumentos"
+
 #: views/errors/4xx.html
 msgid "Back to the overview"
 msgstr "Volver al resumen"
@@ -43,9 +47,13 @@ msgstr "Actuales"
 msgid "Debug mode is on in production. It shows visitors details of errors: set APP_DEBUG=false."
 msgstr "El modo de depuración está activo en producción y muestra a los visitantes detalles de los errores: configura APP_DEBUG=false."
 
-#: views/records/show.html
+#: views/jobs/show.html views/records/show.html
 msgid "Delete"
 msgstr "Eliminar"
+
+#: views/jobs/show.html
+msgid "Delete this failed job"
+msgstr "Eliminar este trabajo fallido"
 
 #: views/records/show.html
 msgid "Delete this record"
@@ -71,6 +79,22 @@ msgstr "Correo electrónico"
 #: views/dashboard.html
 msgid "Environment"
 msgstr "Entorno"
+
+#: views/jobs/index.html views/jobs/show.html
+msgid "Error"
+msgstr "Error"
+
+#: views/jobs/index.html views/jobs/show.html
+msgid "Failed at"
+msgstr "Falló el"
+
+#: views/jobs/index.html views/jobs/show.html views/layout.html
+msgid "Failed jobs"
+msgstr "Trabajos fallidos"
+
+#: views/jobs/index.html
+msgid "Job"
+msgstr "Trabajo"
 
 #: views/records/index.html
 msgid "Kind of records"
@@ -138,9 +162,17 @@ msgstr "Contraseña"
 msgid "Previous"
 msgstr "Anterior"
 
+#: views/jobs/index.html views/jobs/show.html
+msgid "Queue"
+msgstr "Cola"
+
 #: views/records/show.html
 msgid "Restore"
 msgstr "Restaurar"
+
+#: views/jobs/show.html
+msgid "Run it again"
+msgstr "Ejecutar de nuevo"
 
 #: views/records/form.html
 msgid "Save"
@@ -179,6 +211,19 @@ msgstr "La aplicación no lo aceptó: {reason}"
 msgid "The database can't store one of these values."
 msgstr "La base de datos no puede guardar uno de estos valores."
 
+#: handlers/jobs.py
+msgid "The failed job is deleted."
+msgstr "El trabajo fallido se ha eliminado."
+
+#: handlers/jobs.py
+#, python-brace-format
+msgid "The job can't run again: {reason}"
+msgstr "El trabajo no puede ejecutarse de nuevo: {reason}"
+
+#: handlers/jobs.py
+msgid "The job is back on its queue."
+msgstr "El trabajo está de nuevo en su cola."
+
 #: handlers/deletions.py
 msgid "The record is deleted."
 msgstr "El registro se ha eliminado."
@@ -195,11 +240,16 @@ msgstr "El registro se ha guardado."
 msgid "The record needs a value that was left empty or isn't in this form."
 msgstr "El registro necesita un valor que quedó vacío o que no está en este formulario."
 
+#: views/jobs/index.html
+#, python-brace-format
+msgid "The {name} queue connection doesn't keep the jobs that fail. Use the database or Redis to see them here."
+msgstr "La conexión de cola {name} no guarda los trabajos que fallan. Usa la base de datos o Redis para verlos aquí."
+
 #: handlers/sessions.py
 msgid "These credentials don't match an account."
 msgstr "Estos datos no corresponden a ninguna cuenta."
 
-#: views/records/show.html
+#: views/jobs/show.html views/records/show.html
 msgid "This can't be undone."
 msgstr "Esto no se puede deshacer."
 
@@ -210,6 +260,10 @@ msgstr "Este campo no puede estar vacío."
 #: forms.py
 msgid "This value can't be read."
 msgstr "Este valor no se puede leer."
+
+#: views/jobs/index.html views/jobs/show.html
+msgid "Unreadable job"
+msgstr "Trabajo ilegible"
 
 #: display.py
 msgid "Yes"
@@ -232,6 +286,11 @@ msgstr "opcional"
 msgid "optional, otherwise {value}"
 msgstr "opcional, si no {value}"
 
+#: views/jobs/index.html
+#, python-brace-format
+msgid "the newest {n} are shown"
+msgstr "se muestran los {n} más recientes"
+
 #: display.py
 #, python-brace-format
 msgid "{n} byte"
@@ -240,6 +299,14 @@ msgstr[0] "{n} byte"
 msgstr[1] "{n} de bytes"
 msgstr[2] "{n} bytes"
 
+#: views/jobs/index.html
+#, python-brace-format
+msgid "{n} failed job"
+msgid_plural "{n} failed jobs"
+msgstr[0] "{n} trabajo fallido"
+msgstr[1] "{n} de trabajos fallidos"
+msgstr[2] "{n} trabajos fallidos"
+
 #: views/records/index.html
 #, python-brace-format
 msgid "{n} record"
@@ -247,4 +314,3 @@ msgid_plural "{n} records"
 msgstr[0] "{n} registro"
 msgstr[1] "{n} de registros"
 msgstr[2] "{n} registros"
-

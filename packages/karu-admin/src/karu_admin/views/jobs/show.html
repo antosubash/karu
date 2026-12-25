@@ -1,0 +1,26 @@
+{% extends "admin::layout" %}
+{% block title %}{{ job.job_name or _("Unreadable job") }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ route_path('admin.jobs.index') }}">{{ _("Failed jobs") }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<dl class="record">
+  <div><dt>{{ _("Queue") }}</dt><dd>{{ job.queue }}</dd></div>
+  <div><dt>{{ _("Failed at") }}</dt><dd>{{ failed_at }}</dd></div>
+  <div><dt>{{ _("Arguments") }}</dt><dd class="code">{{ arguments }}</dd></div>
+  <div><dt>{{ _("Error") }}</dt><dd class="code">{{ exception }}</dd></div>
+</dl>
+<form class="actions" method="post" action="{{ retry_url }}">
+  {{ csrf_field() }}
+  <button type="submit">{{ _("Run it again") }}</button>
+</form>
+<form class="actions" method="post" action="{{ forget_url }}">
+  {{ csrf_field() }}
+  <details>
+    <summary>{{ _("Delete") }}</summary>
+    <p>{{ _("This can't be undone.") }}</p>
+    <button class="danger" type="submit">{{ _("Delete this failed job") }}</button>
+  </details>
+</form>
+{% endblock %}

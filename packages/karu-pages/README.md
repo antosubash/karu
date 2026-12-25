@@ -251,10 +251,10 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 
 ## Contact form
 
-A published page with a `form` block is the same for every visitor, like any other: it sets no cookie, and browsers and proxies can cache it. There is no CSRF token. Instead, a submission is refused (`403`) when the browser says that it comes from another website. A form on a page of your own, rendered with `render_page`, is checked the same way.
+A published page with a `form` block is the same for every visitor, like any other: it sets no cookie, and browsers and proxies can cache it. There is no CSRF token. Instead, a submission is refused (`403`) when the browser says that it comes from another website. Forms are sent to the built-in pages, so they need `public_path`; with `public_path=None` they go nowhere. A form on a route of your own that uses `render_page` is sent there too, and a refused one is shown on the built-in page, in `public_template`.
 
 - A field that is wrong is marked, and what was typed stays.
-- One network can send 10 messages in 10 minutes. Change it with `form_throttle=Throttle(5, 60, prefix="contact")`, or turn it off with `form_throttle=None`. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one.
+- One network gets 10 attempts in 10 minutes, refused ones included. Change it with `form_throttle=Throttle(5, 60, prefix="contact")`, or turn it off with `form_throttle=None`. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one.
 - `form_notify="team@example.com"` mails each new message to that address, through your app's mailer and queue.
 - A `public_template` of your own must load `pages.css`, which shows the success message. It can't use `csrf_field()`, as published pages have no session.
 

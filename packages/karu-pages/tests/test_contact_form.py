@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,6 +13,7 @@ from karu.rate import Throttle
 from karu.testing.mail import MailFake
 from pages_app import Browser, app_options
 
+import karu_pages
 from karu_pages import FormSubmission, Page, PagesPackage
 
 SEND = "/pages/_forms/contact/hello?locale=en"
@@ -197,3 +200,18 @@ async def test_the_apps_own_address_is_accepted_behind_a_proxy() -> None:
 
         headers = {"origin": "https://shop.example.com"}
         (await client.post(SEND, data=FILLED, headers=headers)).assert_status(303)
+
+
+async def test_the_cached_page_is_in_its_own_language_whoever_asked_first() -> None:
+    blocks = [{"id": "contact", "type": "form", "props": {"success_message": "", "fields": []}}]
+    options = app_options(PagesPackage(), APP_LOCALE="en")
+    options = replace(options, locales_path=str(Path(karu_pages.__file__).parent / "locales"))
+    async with Browser(options) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            session.add(Page(title="Hello", slug="hello", status="published", blocks=blocks))
+
+        for language in ("es", "en"):
+            shown = await client.get(
+                "/pages/hello?locale=en", headers={"accept-language": language}
+            )
+            shown.assert_ok().assert_see("Thanks! Your message has been received.")

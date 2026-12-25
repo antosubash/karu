@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 import sqlalchemy as sa
 from karu import db, require_app, services_of
 from karu.db import NotFoundError
-from karu.i18n import current_locale
+from karu.i18n import current_locale, use_locale
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, redirect
@@ -193,7 +193,10 @@ async def _render_page_with_types(
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
     types_tok = _RENDERED_TYPES.set(rendered_types)
     try:
-        content = await render_blocks(blocks, editing=False, registry=settings.registry)
+        # The blocks' own texts are in the page's language, whoever asks: the page is cached
+        # and shared. A language the app lacks leaves the default one.
+        with use_locale(settings.default_locale), use_locale(page.locale):
+            content = await render_blocks(blocks, editing=False, registry=settings.registry)
     finally:
         _RENDERED_TYPES.reset(types_tok)
         _CURRENT_PAGE_LOCALE.reset(loc_tok)

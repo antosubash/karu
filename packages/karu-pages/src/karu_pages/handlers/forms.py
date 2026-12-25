@@ -70,7 +70,7 @@ async def store(request: Request) -> Response:
         if request.expects_json():
             raise
         values = await _typed_values(request, _fields(props))
-        message = _("Too many messages were sent. Please wait a few minutes and try again.")
+        message = _("Too many attempts were made. Please wait a few minutes and try again.")
         resp = await _show_again(
             request, page, FormState(form_id, values=values, message=message), status=429
         )

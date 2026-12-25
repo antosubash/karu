@@ -60,6 +60,23 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 | `2` | Invalid CLI argument or option |
 | `130` | `SIGINT` before startup completed |
 
+## Containers
+
+`karu new` writes a `Dockerfile` and a `.dockerignore`. The image installs the app's dependencies, builds the React assets where the app has any, and runs `serve` as an unprivileged user.
+
+```bash
+docker build -t my-app .
+docker run --env-file production.env my-app python main.py migrate
+docker run --env-file production.env -p 8000:8000 my-app
+```
+
+- `.env` and files ending in `.env`, such as `production.env`, are left out of the image. Give the settings as environment variables: at least `APP_KEY`, `APP_URL` and, for an app with a database, `DB_URL`. Keep `production.env` out of git and out of the folder you build from.
+- Commit `uv.lock` and `pnpm-lock.yaml`, so that an image has the versions you tested.
+- A file written in the container is lost with it. Use PostgreSQL, or mount a volume at `/app/storage` for SQLite and local uploads.
+- A package that the app installs from a folder beside it, such as one made by `make:package`, is outside the build folder. Publish it, or build from the parent folder and change the `COPY` lines to match.
+- The image has no Node, so it can't run React server-side rendering. Leave `INERTIA_SSR_ENABLED` off, or run the renderer in a container of its own.
+- Run `queue:work` and `schedule:work` from the same image, as `docker run ... my-app python main.py queue:work`.
+
 ## Production Security Checklist
 
 1. **Environment and key:**

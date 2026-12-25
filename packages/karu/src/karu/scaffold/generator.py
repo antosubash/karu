@@ -20,6 +20,7 @@ from karu.scaffold._common import (
     readme_services,
     render_pyproject,
 )
+from karu.scaffold._container import container_files
 from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
 from karu.scaffold.source import resolve_karu_source, source_toml
 
@@ -194,6 +195,7 @@ def scaffold_app(
         description = "{{app_name}} built with Karu"
     if auth:
         add_auth(files("karu").joinpath("_auth_template"), target, react=not ssr)
+    _write_template_files(target, container_files(frontend=not (api or ssr)), replacements)
     pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
     # Settings an API app starts with on a developer's machine; production sets its own.

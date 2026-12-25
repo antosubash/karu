@@ -11,11 +11,13 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 from karu import (
     _boot,
+    _boot_checks,
     _boot_frontend,
     _boot_lifecycle,
     _boot_queue,
     _boot_runtime,
     _boot_services,
+    _boot_state_checks,
     _boot_tools,
     _boot_tracing,
 )
@@ -125,6 +127,7 @@ class App(
         except (KaruError, ValueError) as exc:
             errors.append(exc)
 
+        errors.extend(_boot_checks.missing_extras(opts, self.config, self.env, registrar))
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
@@ -185,6 +188,7 @@ class App(
         self._started = False
         self.serving = False  # True in a process that answers requests
         self._undo_log_forwarding: Callable[[], None] | None = None
+        _boot_checks.warn_setting_names(self)
         self._kernel = Kernel(
             self,
             compiled_router,
@@ -269,6 +273,8 @@ class App(
         try:
             await self._startup()
             _boot_lifecycle.warn_wildcard_proxies(self)
+            _boot_checks.warn_risky_settings(self)
+            await _boot_state_checks.warn_about_state(self)
             self.start_ticks("serve")
             self.serving = True
         except BaseException:  # also a cancelled startup, which never reaches _shutdown

@@ -200,6 +200,20 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `metrics` | `METRICS_ENABLED` (`False`), `METRICS_PATH` (`"/metrics"`), `METRICS_AUTH_TOKEN` (`""`) |
 | `openapi` | `OPENAPI_ENABLED` (`False`), `OPENAPI_TITLE` (`""`), `OPENAPI_VERSION` (`"1.0.0"`), `OPENAPI_PATH` (`"/openapi.json"`), `OPENAPI_DOCS_PATH` (`"/docs"`), `OPENAPI_SCALAR_PATH` (`"/scalar"`) |
 
+## Startup checks
+
+The app checks its setup when it starts, so that a mistake is not first seen by a visitor.
+
+It refuses to start when a setting needs a package that is not installed, such as `CACHE_DRIVER=redis` without `karu[redis]`. It warns, and carries on, about:
+
+- a variable that is nearly the name of a setting, such as `QUEUE_DRVER`, and an `APP_ENV` such as `dev`
+- an empty `APP_KEY`
+- metrics with several workers, because each process counts only its own requests
+- outside `local` and `testing`: `SESSION_SECURE_COOKIE=false` and a mailer that delivers nothing
+- in production: API documentation or metrics that anyone can read
+
+The server, `queue:work` and `schedule:work` also warn when the database or Redis does not answer within a few seconds, when migrations have not run and when a database driver's table is missing. A new app therefore starts before its first `migrate`. With the `Routes(ready=...)` probe on, pending migrations answer `503`, so run `migrate` before new processes are expected to take traffic. None of these checks run when `APP_ENV=testing`.
+
 ## Structured Logging (`karu.log`)
 
 Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic secret redaction (`SECRET_KEYS`, `REDACTED`, `scrub_processor`, `scrub_value`, `is_secret_key`, `is_refused_secret`). A key is secret when it is in `SECRET_KEYS` or ends in such a name (`db_password`, `github_token`). Dataclasses, Pydantic models and the text of other objects are redacted too.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import click
 
+from karu._boot_state_checks import warn_about_state
 from karu._internal.json import encode_json_str
 from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
@@ -77,6 +78,8 @@ class QueueWorkCommand:
             server_cfg = getattr(getattr(c.app, "config", None), "server", None)
             raw_cfg_timeout = getattr(server_cfg, "shutdown_timeout", None)
             shutdown_timeout = float(raw_cfg_timeout) if raw_cfg_timeout is not None else None
+        if self.with_ticks(c):  # a one-shot run would repeat the warnings every time
+            await warn_about_state(c.app)
         stop_event = getattr(c.app, "stop_event", None)
         worker = Worker(
             manager,

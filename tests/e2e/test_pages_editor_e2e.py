@@ -116,7 +116,9 @@ async def test_editor_keeps_work_through_refused_values_sign_out_and_reload(tmp_
         page.on("dialog", lambda dialog: dialog.accept())
         await page.reload()
         await expect(blocks).to_have_count(3)
-        await page.click("#kp-draft-restore")
+        # The question can be answered with the keyboard alone.
+        await expect(page.locator("#kp-draft-restore")).to_be_focused()
+        await page.keyboard.press("Enter")
         await expect(blocks).to_have_count(4)
 
         # On a phone every control stays on screen.

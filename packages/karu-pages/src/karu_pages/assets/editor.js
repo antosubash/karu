@@ -1961,8 +1961,9 @@
 
     document.addEventListener("keydown", (ev) => {
       // Locked while restoring, and behind the question about unsaved changes.
+      // Other keys stay native, so that the question can be answered with the keyboard.
       if (editorEl && editorEl.inert) {
-        ev.preventDefault();
+        if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") ev.preventDefault();
         return;
       }
       const mod = ev.metaKey || ev.ctrlKey;
@@ -1981,10 +1982,8 @@
       if (inField) return;
 
       // Shortcuts act on the block that has the focus, not on one selected earlier.
-      const focused =
-        ev.target.classList && ev.target.classList.contains("kp-canvas-block")
-          ? ev.target.dataset.blockId
-          : null;
+      const holder = ev.target.closest ? ev.target.closest(".kp-canvas-block") : null;
+      const focused = holder ? holder.dataset.blockId : null;
       const moving = ["Tab", "Shift", "Control", "Meta", "Alt", "Escape"].includes(ev.key);
       if (focused && focused !== state.selectedId && !moving) selectBlock(focused);
 
@@ -2161,6 +2160,8 @@
     if (editorEl) editorEl.inert = true;
     try {
       // Save first, so that the snapshot of the current state holds the latest edits.
+      // A save already on its way must answer before the restore replaces the version.
+      if (pendingSave) await pendingSave;
       if (state.dirty && !(await savePage())) return;
       await applySnapshot(snap, btn);
     } finally {

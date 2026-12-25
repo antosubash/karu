@@ -90,26 +90,30 @@ async def _emit(app: Any, label: str, event: Any) -> None:
 
 
 async def _run_one(app: Any, task: ScheduledTask, label: str, level: str) -> TaskOutcome:
-    t0 = time.perf_counter()
+    started_at, t0 = app.clock.now(), time.perf_counter()
     _log(app, level, "schedule.task.starting", task=label)
-    await _emit(app, label, ScheduledTaskStarting(task=task))
+    await _emit(app, label, ScheduledTaskStarting(task=task, started_at=started_at))
     try:
         with _own_cancellation_fails():
             async with app.scope():
                 await invoke_task(app, task)
     except Exception as exc:
-        return await _failed(app, task, label, exc, t0)
+        return await _failed(app, task, label, exc, started_at, t0)
     duration_ms = (time.perf_counter() - t0) * 1000.0
-    await _emit(app, label, ScheduledTaskFinished(task=task, duration_ms=duration_ms))
+    await _emit(
+        app, label, ScheduledTaskFinished(task=task, duration_ms=duration_ms, started_at=started_at)
+    )
     _log(app, level, "schedule.task.finished", task=label, duration_ms=round(duration_ms, 2))
     return TaskOutcome(label, "done", duration_ms)
 
 
 async def _failed(
-    app: Any, task: ScheduledTask, label: str, error: Exception, t0: float
+    app: Any, task: ScheduledTask, label: str, error: Exception, started_at: datetime, t0: float
 ) -> TaskOutcome:
     duration_ms = (time.perf_counter() - t0) * 1000.0
-    event = ScheduledTaskFailed(task=task, error=error, duration_ms=duration_ms)
+    event = ScheduledTaskFailed(
+        task=task, error=error, duration_ms=duration_ms, started_at=started_at
+    )
     await _emit(app, label, event)
     await app.error_reporter.report(error, phase="schedule", task=label)
     _log(app, "warning", "schedule.task.failed", task=label, duration_ms=round(duration_ms, 2))
@@ -119,14 +123,14 @@ async def _failed(
 async def _run_if_due(
     app: Any, task: ScheduledTask, key: str, current: datetime, level: str
 ) -> TaskOutcome | None:
-    t0 = time.perf_counter()
+    started_at, t0 = app.clock.now(), time.perf_counter()
     try:
         with _own_cancellation_fails():
             async with app.scope():
                 if not await task.is_due(current):
                     return None
     except Exception as exc:  # a filter; the other tasks must still run
-        return await _failed(app, task, task.display_name(), exc, t0)
+        return await _failed(app, task, task.display_name(), exc, started_at, t0)
     return await run_task(app, task, key, current=current, level=level)
 
 
@@ -140,12 +144,12 @@ async def run_task(
 ) -> TaskOutcome:
     """Run a task unless a guard is in the way. ``current`` is the minute it was scheduled for."""
     label = task.display_name()
-    t0 = time.perf_counter()
+    started_at, t0 = app.clock.now(), time.perf_counter()
     try:
         with _own_cancellation_fails():
             lock, reason = await acquire_schedule_guards(app, task, key, current)
     except Exception as exc:  # the cache; the other tasks must still run
-        return await _failed(app, task, label, exc, t0)
+        return await _failed(app, task, label, exc, started_at, t0)
     if reason:
         await _emit(app, label, ScheduledTaskSkipped(task=task, reason=reason))
         _log(app, level, "schedule.task.skipped", task=label, reason=reason)

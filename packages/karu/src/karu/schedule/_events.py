@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,6 +27,7 @@ class ScheduledTaskStarting:
     """Dispatched immediately before a scheduled task runs."""
 
     task: ScheduledTask
+    started_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +36,8 @@ class ScheduledTaskFinished:
 
     task: ScheduledTask
     duration_ms: float
+    started_at: datetime
+    """The same as in the ``ScheduledTaskStarting`` of this run."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +47,7 @@ class ScheduledTaskFailed:
     task: ScheduledTask
     error: BaseException
     duration_ms: float
+    started_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,6 +9,7 @@ from typing import Any, Literal, Self
 
 from karu._internal.callables import callable_name
 from karu._internal.checks import positive_seconds
+from karu._internal.signals import keep_signal_handlers
 from karu.dates._tz import resolve_timezone
 from karu.queue.job import job_name_of
 from karu.schedule._events import (
@@ -221,10 +222,18 @@ class ScheduledTask:
                 return False
         return True
 
-    def next_due(self, now: datetime) -> datetime:
-        """Next run time, as an aware datetime in the task's timezone."""
+    def next_due(self, now: datetime) -> datetime | None:
+        """Next run time, as an aware datetime in the task's timezone.
+
+        None for a date that never comes, such as 30 February.
+        """
         croniter = require_croniter()
-        result: datetime = croniter(self.expr, self._local(now)).get_next(datetime)
+        from croniter import CroniterBadDateError
+
+        try:
+            result: datetime = croniter(self.expr, self._local(now)).get_next(datetime)
+        except CroniterBadDateError:
+            return None
         return result
 
 
@@ -300,8 +309,8 @@ class Schedule:
     def key_of(self, task: ScheduledTask) -> str:
         """Return what tells the task apart from the others, the same in every process.
 
-        This is its ``display_name()``, with a number after it if an earlier task without a
-        ``name()`` has the same.
+        This is its ``name()``, so tasks that share one can't be told apart. Without a name it is
+        its ``display_name()``, with a number after it if an earlier task has the same.
         """
         for key, known in self._keyed_tasks():
             if known is task:
@@ -316,7 +325,8 @@ class Schedule:
         """
         from karu.schedule import _runner
 
-        return await _runner.run_task(app, task, self.key_of(task))
+        with keep_signal_handlers():
+            return await _runner.run_task(app, task, self.key_of(task))
 
     async def run_due_report(
         self, app: Any, *, now: datetime | None = None, printed: bool = False

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,9 +12,11 @@ from typing import Any
 import pytest
 
 from karu import App, Options, require_app
+from karu._internal.signals import stop_on_signals
 from karu.config import read_testing_env
-from karu.schedule import Schedule, ScheduledTaskStarting
+from karu.schedule import Schedule, ScheduledTaskFinished, ScheduledTaskStarting
 from karu.schedule.commands import _run_every_minute
+from karu.testing import CommandTester
 
 NOW = datetime(2026, 3, 2, 9, 15, tzinfo=UTC)
 ran: list[Any] = []
@@ -327,3 +331,42 @@ async def test_listeners_can_use_the_app() -> None:
     async with app:
         await app.schedule.run_due(app, now=NOW)
     assert ran == [app]
+
+
+async def test_a_task_that_runs_now_leaves_the_signals_to_the_web_server() -> None:
+    async def work() -> None:
+        with stop_on_signals(asyncio.Event()):  # as queue:work does
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    before = signal.signal(signal.SIGTERM, lambda *_args: ran.append("server"))
+    try:
+        app = _app(lambda s: s.call(work).monthly())
+        async with app:
+            outcome = await app.schedule.run_task(app, app.schedule.tasks[0])
+        os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert outcome.status == "done"
+    assert ran == ["server", "server"]
+
+
+async def test_the_events_of_a_run_name_its_start() -> None:
+    def register(r: Any) -> None:
+        r.listen(ScheduledTaskStarting, lambda e: ran.append(e.started_at))
+        r.listen(ScheduledTaskFinished, lambda e: ran.append(e.started_at))
+
+    app = _app(lambda s: s.call(int).every_minute(), register=register)
+    async with app:
+        await app.schedule.run_due(app, now=NOW)
+    assert len(ran) == 2
+    assert ran[0] == ran[1]
+
+
+async def test_a_date_that_never_comes() -> None:
+    app = _app(lambda s: s.call(print).cron("0 0 30 2 *").name("by hand"))
+    async with app:
+        assert app.schedule.tasks[0].next_due(NOW) is None
+        result = await CommandTester(app).run("schedule:list")
+        assert "never" in result.output
+        result = await CommandTester(app).run("schedule:list", "--json")
+        assert '"next_due":null' in result.output.replace(" ", "")

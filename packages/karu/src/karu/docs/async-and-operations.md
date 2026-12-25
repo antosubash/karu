@@ -321,7 +321,7 @@ def define_schedule(s: Schedule) -> None:
 
 `ScheduledTask` timing & guard methods: `timezone(tz)`, `cron(expr)`, `every_minute`, `every_five_minutes`, `every_ten_minutes`, `every_fifteen_minutes`, `every_thirty_minutes`, `hourly`, `hourly_at(minute)`, `daily`, `daily_at(time_str)`, `weekly`, `weekly_on(day, time_str="00:00")`, `monthly`, `weekdays`, `weekends`, `between(start, end)`, `when(pred)`, `skip(pred)`, `without_overlapping(expires_after=3600.0)`, `on_one_server()`, `name(label)`, `description(text)`. Inspect registered entries via `schedule.tasks`; each `ScheduledTask` exposes `target`, `expr`, and `description_text` (not `label` or `expression`).
 
-Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`, `ScheduledTaskSkipped` (`task`, `reason`).
+Events: `ScheduledTaskStarting` (`task`, `started_at`), `ScheduledTaskFinished` (also `duration_ms`), `ScheduledTaskFailed` (also `error`), `ScheduledTaskSkipped` (`task`, `reason`). The events of one run have the same `started_at`.
 
 `s.call(fn, *args, **kwargs)` runs `fn(*args, **kwargs)` (sync or async) inside a fresh `app.scope()`, so `require_app()`, `karu.db.current()` and models work there. `s.job(JobClass)` dispatches a new job each run; `s.command(name, *args)` runs a console command (non-zero exit = failure).
 
@@ -337,7 +337,7 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 **Outcomes.** `await app.schedule.run_due_report(app)` runs every due task and returns a `ScheduleRunReport` (`ran`, `failed`, `skipped` name lists, `ok`, and `outcomes` with `status`, `duration_ms`, `error`, `reason`); `run_due()` returns just the `ran` names. A task skipped because another server already ran it this minute (`on_one_server()`) or because its previous run still holds the lock (`without_overlapping()`) is reported as skipped with that reason, not as "not due". Task errors also go to the app error reporter.
 
-**One task now.** `await app.schedule.run_task(app, task)` runs one entry of `app.schedule.tasks`, due or not, and returns its `TaskOutcome`. Its events, logs and `without_overlapping()` work as in the schedule, while `when()`, `between()` and `on_one_server()` don't count. `app.schedule.key_of(task)` gives a text that tells the task apart from the others in every process, for example to store its last run.
+**One task now.** `await app.schedule.run_task(app, task)` runs one entry of `app.schedule.tasks`, due or not, and returns its `TaskOutcome`. Its events, logs and `without_overlapping()` work as in the schedule, while `when()`, `between()` and `on_one_server()` don't count. `app.schedule.key_of(task)` gives a text that tells the task apart from the others in every process, for example to store its last run. Tasks that share a `name(...)` have the same key. A command that runs this way leaves the signal handlers of the process alone, so it is safe in a web server.
 
 ### Running workers and process signals
 

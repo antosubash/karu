@@ -114,7 +114,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         '    return json_response({"status": "ok", "app": "{{app_name}}"})\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,
-    "tests/feature/test_api.py": (
+    "tests/feature/test_ping.py": (
         '"""Feature tests for the {{app_name}} JSON API."""\n\n'
         "from __future__ import annotations\n\n"
         "from karu.testing import TestClient\n\n\n"

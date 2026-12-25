@@ -17,6 +17,7 @@ from karu.schema._sqlite import (
     sqlite_has_referencing_fks,
     sqlite_needs_rebuild,
 )
+from karu.schema._sqlite_sql import unique_constraints
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import IndexDef
 from karu.schema.ops import (
@@ -84,11 +85,15 @@ class Schema:
 
     async def _alter_sqlite(self, bp: Blueprint) -> None:
         hint, tx = f"ALTER TABLE {bp.table}", self.db.active_tx()
-        if tx is None and sqlite_needs_rebuild(bp):
+        rebuilds = await self.db._run_read(
+            lambda c: c.run_sync(sqlite_needs_rebuild, bp), sql_hint=hint, force_writer=True
+        )
+        # Another table's key may need a unique rule, which only this transaction checks.
+        if tx is None and (rebuilds or bp.dropped_uniques):
             async with self.transaction():
                 await self._run_ddl(lambda sc: alter_sqlite_sync(sc, bp), hint)
             return
-        if tx is not None and sqlite_needs_rebuild(bp):
+        if tx is not None and rebuilds:
             declared = [*bp.foreign_keys, *(col.fk_ref for col in bp.columns if col.fk_ref)]
             fk_on = bool((await tx.conn.exec_driver_sql("PRAGMA foreign_keys")).scalar())
             if fk_on and (
@@ -196,6 +201,14 @@ class Schema:
         tbl = validate_identifier(table)
         return await self._inspect(
             lambda i: [dict(idx) for idx in i.get_indexes(tbl)], f"LIST INDEXES {tbl}"
+        )
+
+    async def unique_constraints(self, table: str) -> list[dict[str, Any]]:
+        """List the unique constraints. ``indexes()`` lists the unique indexes."""
+        tbl = validate_identifier(table)
+        return await self._inspect(
+            lambda i: unique_constraints(i.bind, tbl),
+            f"LIST UNIQUE CONSTRAINTS {tbl}",
         )
 
     async def foreign_keys(self, table: str) -> list[dict[str, Any]]:

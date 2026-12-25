@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from karu._internal.fs import resolve_app_root
 from karu.console.command import ConsoleContext
-from karu.scaffold._make_base import SimpleMake
+from karu.scaffold import _stubs
+from karu.scaffold._make_base import SimpleMake, import_path, module_defining, snake_case
 
 __all__ = [
     "MakeMailCommand",
@@ -23,19 +27,20 @@ from karu.notification import Notification
 
 
 class {name}(Notification):
-    """Multi-channel notification sent via ``await karu.notification.send(user, {name}())``."""
+    """Sent with ``await notification.send(user, {name}())``."""
 
-    def via(self, notifiable: Any) -> tuple[str, ...]:
+    def via(self, notifiable: object) -> tuple[str, ...]:
         del notifiable
         return ("mail", "database")
 
-    def to_mail(self, notifiable: Any) -> Email:
+    def to_mail(self, notifiable: object) -> Email:
         del notifiable
-        return Email().subject("{title}").text("Hello from {name}.")
+        email = Email().subject("{title}")
+        return email.text("Say what happened.")
 
-    def to_database(self, notifiable: Any) -> dict[str, Any]:
+    def to_database(self, notifiable: object) -> dict[str, Any]:
         del notifiable
-        return {{"type": "{snake}", "message": "{title}"}}
+        return {{"message": "{title}"}}
 '''
 
 _WORKFLOW_STUB = '''"""{name} durable workflow."""
@@ -48,7 +53,7 @@ from karu.workflow import Workflow, WorkflowContext
 
 
 class {name}(Workflow):
-    """Register in app/bootstrap.py: ``Options(workflows=({name},))``."""
+    """Listed in `WORKFLOWS`; its steps must be safe to repeat."""
 
     name = "{snake}"
 
@@ -73,40 +78,29 @@ class {name}:
     subject: str = "{title}"
 
     def build(self) -> Email:
-        return Email().subject(self.subject).text("Hello from {name}.")
+        return Email().subject(self.subject).text("Say what happened.")
 '''
 
-_POLICY_STUB = '''"""{name} authorization policy."""
+_POLICY_STUB = '''"""Who may do what with a {resource}. A guest never may."""
 
 from __future__ import annotations
 
-from typing import Any
+from karu import auth
 
-from karu.auth import Ability, Decision, allow, deny
-
-
-def _owns_{resource_slug}(user: Any, resource: Any) -> Decision:
-    owner_id = getattr(resource, "user_id", None)
-    user_id = getattr(user, "id", None)
-    if owner_id is not None and owner_id == user_id:
-        return allow()
-    return deny("You do not own this {resource}.")
+{imports}
 
 
-def _can_create_{resource_slug}(user: Any) -> Decision:
-    return allow() if user is not None else deny()
+def _may_change(user: User, {target}: {model}) -> bool:
+    """Nobody, until you say who, e.g. ``{example}``."""
+    del user, {target}
+    return False
 
 
 class {name}:
-    """Fail-closed authorization abilities for {resource}.
+    """Check one with ``await auth.authorize({name}.update, {target})``."""
 
-    Usage: ``await karu.auth.authorize({name}.update, resource)``.
-    """
-
-    view = Ability(_owns_{resource_slug}, name="{resource_slug}.view")
-    create = Ability(_can_create_{resource_slug}, name="{resource_slug}.create")
-    update = Ability(_owns_{resource_slug}, name="{resource_slug}.update")
-    delete = Ability(_owns_{resource_slug}, name="{resource_slug}.delete")
+    update = auth.Ability(_may_change, user_type=User, name="{module}.update")
+    delete = auth.Ability(_may_change, user_type=User, name="{module}.delete")
 '''
 
 
@@ -119,8 +113,7 @@ class MakeNotificationCommand(SimpleMake):
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c
-        title = snake.replace("_", " ").title()
-        return _NOTIFICATION_STUB.format(name=name, snake=snake, title=title)
+        return _NOTIFICATION_STUB.format(name=name, title=snake.replace("_", " ").capitalize())
 
 
 class MakeWorkflowCommand(SimpleMake):
@@ -129,10 +122,26 @@ class MakeWorkflowCommand(SimpleMake):
     name = "make:workflow"
     description = "Create a durable Workflow class under app/workflows."
     directory = "app/workflows"
+    registry = "WORKFLOWS"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c
-        return _WORKFLOW_STUB.format(name=name, snake=snake.removesuffix("_workflow") or snake)
+        return _WORKFLOW_STUB.format(name=name, snake=snake)
+
+    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
+        root = resolve_app_root(c.app)
+        init = path.parent / "__init__.py"
+        if path.parent.resolve() == self.default_dir(root).resolve() and not init.read_bytes():
+            init.write_text(_stubs.WORKFLOWS_INIT, encoding="utf-8")
+        if not super().register(c, path, name):
+            return False
+        bootstrap = root / "app" / "bootstrap.py"
+        if bootstrap.is_file() and "WORKFLOWS" not in bootstrap.read_text(encoding="utf-8"):
+            c.info(
+                "Pass the tuple once, in app/bootstrap.py: Options(workflows=WORKFLOWS) "
+                "(from app.workflows import WORKFLOWS)"
+            )
+        return True
 
     def hint(self, name: str, snake: str) -> str | None:
         return (
@@ -141,27 +150,56 @@ class MakeWorkflowCommand(SimpleMake):
 
 
 class MakeMailCommand(SimpleMake):
-    """Generate a Mailable class under app/mail."""
+    """Generate a Mailable class under app/mails."""
 
     name = "make:mail"
-    description = "Create a Mailable class under app/mail."
-    directory = "app/mail"
+    description = "Create a Mailable class under app/mails."
+    directory = "app/mails"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c
-        title = snake.replace("_", " ").title()
+        title = snake.replace("_", " ").capitalize()
         return _MAIL_STUB.format(name=name, title=title)
 
 
 class MakePolicyCommand(SimpleMake):
-    """Generate an authorization Policy class under app/policies."""
+    """Generate the policy of a model, next to that model."""
 
     name = "make:policy"
-    description = "Create an authorization Policy class under app/policies."
-    directory = "app/policies"
+    description = "Create a model's authorization policy under app/models."
+    directory = "app/models"
+
+    def full_name(self, name: str) -> str:
+        return f"{name.removesuffix('Policy') or name}Policy"
+
+    def refusal(self, c: ConsoleContext, name: str) -> str | None:
+        for needed in (name.removesuffix("Policy"), "User"):
+            if module_defining(self._models(c), needed) is None:
+                return f"A policy needs the {needed} model. Create it first: make:model {needed}"
+        return None
+
+    def _models(self, c: ConsoleContext) -> Path:
+        return resolve_app_root(c.app) / "app" / "models"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        del c
-        resource_slug = snake.removesuffix("_policy") or snake
-        resource = resource_slug.replace("_", " ")
-        return _POLICY_STUB.format(name=name, resource=resource, resource_slug=resource_slug)
+        module, model = snake.removesuffix("_policy"), name.removesuffix("Policy")
+        about_user = model == "User"  # what may one user do with another user?
+        target = "other" if about_user else module
+        modules: dict[str, set[str]] = {}
+        for needed in (model, "User"):
+            found = module_defining(self._models(c), needed)
+            path = import_path("app.models", found or snake_case(needed))
+            modules.setdefault(path, set()).add(needed)
+        imports = [
+            f"from {path} import {', '.join(sorted(names))}"
+            for path, names in sorted(modules.items())
+        ]
+        return _POLICY_STUB.format(
+            name=name,
+            model=model,
+            module=module,
+            imports="\n".join(imports),
+            target=target,
+            example="other.id == user.id" if about_user else f"{module}.user_id == user.id",
+            resource=module.replace("_", " "),
+        )

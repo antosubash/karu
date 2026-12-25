@@ -54,7 +54,7 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
     assert (target / ".env.example").is_file()
     assert (target / "app" / "bootstrap.py").is_file()
     assert (target / "app" / "routes" / "api.py").is_file()
-    assert (target / "tests" / "feature" / "test_api.py").is_file()
+    assert (target / "tests" / "feature" / "test_ping.py").is_file()
     assert not (target / "package.json").exists()
     assert not (target / "vite.config.ts").exists()
     assert not (target / "tsconfig.json").exists()

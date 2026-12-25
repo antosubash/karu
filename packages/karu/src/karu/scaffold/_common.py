@@ -23,6 +23,30 @@ _DEV_DEPENDENCIES = (
     "ty>=0.0.29",
 )
 
+_LINT_RULES = """\
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF",  # errors, bugs, security, modern Python
+    "ANN",  # every function says what it takes and returns
+    "ASYNC",  # nothing blocks the event loop
+    "N",  # Python's naming rules
+    "TID251",  # the calls banned below
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now".msg = "Use karu.dates.now(), which tests can control."
+"datetime.datetime.today".msg = "Use karu.dates.now(), which tests can control."
+"datetime.datetime.utcnow".msg = "Use karu.dates.now(), which tests can control."
+"datetime.date.today".msg = "Use karu.dates.today(), which tests can control."
+"os.environ".msg = "Read settings from Env, in Services.build or a package's register()."
+"os.getenv".msg = "Read settings from Env, in Services.build or a package's register()."
+"dotenv.load_dotenv".msg = "Karu reads .env itself."
+"alembic.op".msg = "Change tables with karu.schema in a migration."
+"sqlalchemy.ext.asyncio.create_async_engine".msg = "Open sessions with karu.db.session()."
+"sqlalchemy.ext.asyncio.async_sessionmaker".msg = "Open sessions with karu.db.session()."
+"starlette.middleware".msg = "Write middleware as a class with handle(request, next)."
+"""
+
 GITIGNORE = (
     ".env\n"
     "__pycache__/\n"
@@ -110,8 +134,7 @@ def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str)
         "line-length = 100\n"
         'target-version = "py312"\n'
         "\n"
-        "[tool.ruff.lint]\n"
-        'select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]\n'
+        f"{_LINT_RULES}"
         "\n"
         "[tool.ruff.lint.per-file-ignores]\n"
         '"tests/**/*.py" = ["S101", "S105", "S106"]\n'

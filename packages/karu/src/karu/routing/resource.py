@@ -10,7 +10,7 @@ from karu._internal.strings import simple_singularize
 if TYPE_CHECKING:
     from karu.routing.router import Handler, Route, Router
 
-__all__ = ["register_resource", "register_singleton", "singularize"]
+__all__ = ["RESOURCE_ACTIONS", "register_resource", "register_singleton", "singularize"]
 
 type _Verb = tuple[str, tuple[str, ...], str]
 
@@ -23,6 +23,8 @@ _RESOURCE_VERBS: tuple[_Verb, ...] = (
     ("update", ("PUT", "PATCH"), "/{param}"),
     ("destroy", ("DELETE",), "/{param}"),
 )
+
+RESOURCE_ACTIONS = tuple(action for action, _, _ in _RESOURCE_VERBS)
 
 _SINGLETON_VERBS: tuple[_Verb, ...] = (
     ("show", ("GET", "HEAD"), ""),

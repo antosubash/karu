@@ -239,7 +239,7 @@ def test_scaffold_ssr_mode_and_cli_flag(tmp_path: Path) -> None:
         "        home.assert_ok()\n"
         "        home.assert_see('Welcome to blog_ssr')\n"
         "        home.assert_see('name=\"_token\"')\n"
-        "        home.assert_dont_see('value=\"\"')\n"
+        '        home.assert_dont_see(\'name="_token" value=""\')\n'
         "        css = await client.get('/static/css/app.css')\n"
         "        css.assert_ok()\n"
         "        assert 'text/css' in css.headers.get('content-type', '')\n"

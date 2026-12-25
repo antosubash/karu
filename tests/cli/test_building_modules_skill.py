@@ -1,0 +1,161 @@
+"""The module standard: its skill's examples, and the check that apps run on themselves."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import pytest
+from scaffolded_apps import assert_checks_pass, cli, run
+
+from app.bootstrap import create_options
+from karu import App
+from karu.scaffold import scaffold_app
+from karu.testing.contracts import contract_app_structure
+
+# These tests start several programs one after another, which takes long on a slow machine.
+pytestmark = pytest.mark.timeout(600)
+
+SKILL = Path(__file__).parents[2] / "starter/.agents/skills/building-modules"
+EXAMPLE = re.compile(r"^`([^`\n]+)`\n\n```(?:python|tsx)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+
+
+def _snippet(text: str, intro: str) -> str:
+    return text.split(intro, 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+
+
+@pytest.mark.docs
+def test_the_example_module_works_in_a_new_app(tmp_path: Path) -> None:
+    text = (SKILL / "examples.md").read_text(encoding="utf-8")
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    commands = re.findall(r"^uv run python main\.py (make:.*)$", text, re.MULTILINE)
+    assert len(commands) == 13
+    for command in commands:
+        done = cli(target, *command.split())
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    examples = EXAMPLE.findall(text)
+    assert len(examples) == 18
+    for name, code in examples:
+        if "<time>" in name:
+            (path,) = target.glob(name.replace("<time>", "*"))
+            code = code.replace(name.rpartition("/")[2].removesuffix(".py"), path.stem)
+        else:
+            path = target / name
+        assert path.is_file() or "/actions/" in name, f"the commands did not make {name}"
+        path.write_text(code, encoding="utf-8")
+
+    web = target / "app/routes/web.py"
+    routes = web.read_text(encoding="utf-8").split("def _web_routes", 1)[0]
+    routes = routes.replace(
+        "greetings, not_found,", "greetings, not_found, posts, published_posts,"
+    )
+    routes = routes.replace(
+        "from karu.config import Config",
+        "from karu.auth import Authenticate\nfrom karu.config import Config",
+    )
+    web.write_text(routes + _snippet(text, "In `app/routes/web.py`"), encoding="utf-8")
+    api = target / "app/routes/api.py"
+    routes = api.read_text(encoding="utf-8").replace("import ping", "import api_posts, ping")
+    api.write_text(routes + _snippet(text, "In `app/routes/api.py`"), encoding="utf-8")
+
+    assert_checks_pass(target)
+
+
+@pytest.mark.parametrize("kind", ["react", "ssr", "api"])
+def test_every_kind_of_new_app_has_the_standards_and_follows_them(
+    tmp_path: Path, kind: str
+) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=kind == "api", ssr=kind == "ssr")
+    agents = (target / "AGENTS.md").read_text(encoding="utf-8")
+    assert "{{" not in agents
+    assert "building-modules" in agents
+    assert (target / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
+    assert (target / ".agents/skills/building-modules/examples.md").is_file()
+    assert (target / ".agents/skills/inertia-frontend").is_dir() == (kind == "react")
+    assert ("pnpm" in agents) == (kind == "react")
+    assert_checks_pass(target)
+
+
+def test_the_starter_follows_the_standards() -> None:
+    # Its tests are in this repository, and its login answers a single-page client in one file.
+    exempt = ["app/handlers/auth.py", "tests/feature"]
+    contract_app_structure(App(create_options()), exempt=exempt)
+    with pytest.raises(AssertionError, match=r"app/services\.py: remove it from exempt"):
+        contract_app_structure(App(create_options()), exempt=[*exempt, "app/services.py"])
+
+
+BROKEN = {
+    "app/actions/import_posts.py": "import a_package_that_is_missing",
+    "app/events/post_read.py": (
+        "from app.events.example_event import ExampleEvent\nclass PostRead(ExampleEvent): ..."
+    ),
+    "app/utils.py": "",
+    "app/helpers/text.py": "",
+    "app/actions/send_report.py": "def send_report() -> None: ...",
+    "app/agents/helper.py": "",
+    "app/commands/clean_up.py": "class CleanUp:\n    async def handle(self): ...",
+    "app/commands/tidy.py": "",
+    "app/database/factories/post.py": "",
+    "app/database/migrations/create_posts.py": "",
+    "app/database/migrations/m20270101000000_create_posts.py": "MIGRATION = None",
+    "app/database/seeders/post_seeder.py": "",
+    "app/events/post_seen.py": (
+        "from dataclasses import dataclass\n@dataclass\nclass PostSeen: ..."
+    ),
+    "app/handlers/drafts.py": (
+        "from karu import inertia\nfrom karu.view import view\n"
+        "async def index(request):\n    return await inertia.render('Drafts/Index')\n"
+        "async def show(request, draft):\n    return view('pages/drafts/show')\n"
+        "async def publish(request): ..."
+    ),
+    "app/handlers/empty.py": "",
+    "app/jobs/count_posts.py": "class CountPosts:\n    async def handle(self): ...",
+    "app/jobs/sum_posts.py": "",
+    "app/listeners/log_post.py": "async def log_post(event): ...",
+    "app/listeners/tell.py": "def tell(event): ...",
+    "app/mails/digest.py": "class Digest: ...",
+    "app/models/post.py": "class Post: ...",
+    "app/models/post_policy.py": "class PostPolicy: ...",
+    "app/notifications/hello.py": "class Hello: ...",
+    "app/routes/admin.py": "",
+    "app/workflows/review.py": "class Review: ...",
+}
+
+
+RIGHT = {
+    "app/actions/tidy_up.py": "def _tidy_up() -> None: ...\nasync def tidy_up() -> None: ...",
+    "app/models/refund_policy.py": (
+        "from karu import orm\nfrom sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column\n"
+        "class _Base(orm.Model, DeclarativeBase): ...\n"
+        "class RefundPolicy(_Base):\n    __tablename__ = 'refund_policies'\n"
+        "    id: Mapped[int] = mapped_column(primary_key=True)"
+    ),
+    "app/models/__init__.py": "__all__ = ['RefundPolicy']",
+}
+
+
+def test_the_check_names_every_file_that_differs(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for name, code in (BROKEN | RIGHT).items():
+        path = target / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(code, encoding="utf-8")
+    done = run([sys.executable, "-m", "pytest", "-q", "tests/test_standards.py"], target)
+    assert done.returncode == 1
+    found = dict[str, str]()
+    for path, advice in re.findall(r"E +- (\S+): (.*)", done.stdout):
+        found[path] = f"{found.get(path, '')}{advice}\n"
+    tests = {"tests/feature/test_drafts.py", "tests/feature/test_empty.py"}
+    assert found.keys() == BROKEN.keys() | tests, done.stdout
+    assert "ModuleNotFoundError" in found["app/actions/import_posts.py"]
+    drafts = found["app/handlers/drafts.py"]
+    assert "not publish; use a sub-resource" in drafts
+    assert "no route leads to index" in drafts
+    assert "async def show(request: Request) -> Response" in drafts
+    assert "missing: resources/js/pages/Drafts/Index.tsx" in drafts
+    assert "missing: resources/views/pages/drafts/show.html" in drafts
+    assert "in COMMANDS" in found["app/commands/clean_up.py"]
+    assert "in JOBS" in found["app/jobs/count_posts.py"]
+    assert "in LISTENERS" in found["app/listeners/log_post.py"]

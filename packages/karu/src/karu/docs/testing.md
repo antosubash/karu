@@ -149,6 +149,25 @@ disk.assert_exists("reports/5.csv")
 
 A forgotten `with` fails instead of letting the real service run: after `client.fake_http()` without one, the client's next request (or `scope()`, `command()`, `tick()`, `websocket()`, `seed_once()`, `refresh_database()`, or leaving the client) raises `RuntimeError`, and so does an assertion on a fake that was never entered. This holds for `client.lottery()` and `client.refresh_database()` too. Rules such as `fake()` and `prevent_stray_requests()` can be added before the block. `client.fake_disk()` replaces the app's default disk, or the one you name, and `as` gives the `StorageFake`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
+## An App's Own Structure
+
+`contract_app_structure(app)` checks that every file under `app/` is in the standard place, has the standard shape and is used: a handler has a route and a feature test, a job is in `JOBS`, a page that a handler renders exists. It lists every problem at once, with what to do about it. New apps call it in `tests/test_standards.py`:
+
+```python
+from karu.testing import TestClient
+from karu.testing.contracts import contract_app_structure
+
+
+async def test_the_app_follows_its_standards(client: TestClient) -> None:
+    contract_app_structure(client.app, exempt=())
+```
+
+To add it to an older app, list what differs in `exempt`, as paths from the app's root such as `"app/policies"`, and shorten the list as you go. An entry that hides nothing fails the test too.
+
+## A Package's Own Structure
+
+`await contract_package(MyPackage())` registers a [package](structure-and-config.md#modular-packages-package-registrar-and-builder) on an app of its own and checks that it can't clash with an app or another package: the names of its settings, commands, routes, migrations, tables and channels start with the package's name, and no table points to a table of the app. Pass the settings that the package needs with `env={"BILLING_KEY": "test"}`. Its migrations run on an in-memory SQLite database unless `env` has another `DB_URL`; use an empty one.
+
 ## Contract Suites (`karu.testing.contracts`)
 
 Reusable backend-agnostic contract suites verify driver and fake parity across SQLite, PostgreSQL, local/memory/S3 storage, and models:

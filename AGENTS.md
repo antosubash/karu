@@ -72,19 +72,21 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 
 - Keep each pull request small and about one thing.
 - Title it as a conventional commit, such as `fix(queue): ...`.
+- **Every pull request** — code, docs, tests, config, or CI — must be reviewed against [`REVIEW.md`](REVIEW.md) before opening and before merging. Never merge a pull request until its final diff has passed a clean [`REVIEW.md`](REVIEW.md) review with its summary posted as a PR comment.
 - Never publish a release without the maintainer's go-ahead.
 - Releases are patch releases unless the maintainer names another bump. Run the release workflow with its default, `patch`, and don't write a changelog section, guide or dependency minimum that needs any other number. PyPI never takes a file name twice, so a number that was once published stays used: the workflow lists them and skips them.
 
 ## Review and Ship
 
-Do this after writing code, without waiting to be asked:
+Do this for **every** pull request (code, docs, tests, config, or CI), without waiting to be asked:
 
-1. **Review** the whole change as [`REVIEW.md`](REVIEW.md) says. If your tool has a code review command, use it, and judge what it finds by that file. If it has none, read `git diff origin/main...HEAD` and the code around each change yourself.
-2. **Fix** the Important findings and run the checks under [Commands](#commands) that apply.
-3. **Open or update the pull request**, wait for every check to pass, and mark it ready for review.
-4. **Squash merge** it as soon as the review is done and every check is green. For now this needs no approval, also for changes to login or security, stored data or migrations, and CI or release workflows.
+1. **Read [`REVIEW.md`](REVIEW.md) and review before opening.** Review the full diff against the base branch (`origin/main` by default) and the surrounding code using [`REVIEW.md`](REVIEW.md). Use a separate reviewer subagent (with fresh context) or your tool's code review command when available, and judge every finding strictly by [`REVIEW.md`](REVIEW.md); if neither is available, read `git diff origin/main...HEAD` (or `git diff <base>...HEAD` for a stacked PR) and the code around each change yourself.
+2. **Fix and repeat rounds as needed.** Fix every Important finding (and every other instance of the same bug), run the checks under [Commands](#commands) that apply, and repeat the review rounds as [`REVIEW.md`](REVIEW.md) specifies (at most three rounds) until a round reports no Important findings.
+3. **Open or update the pull request and post the review summary.** Open the pull request, wait for every CI check to pass, and mark it ready for review. Post a comment on the pull request summarizing the [`REVIEW.md`](REVIEW.md) review (round number, Important findings fixed or plainly that none were found, and any Nits or Pre-existing notes — never posting details of an unfixed security hole, per [`REVIEW.md`](REVIEW.md)).
+4. **Re-review follow-up commits before merging.** If any commit is pushed after opening (for example, to fix CI, address feedback, or resolve a rebase) or you are merging an existing pull request, review the new or unreviewed diff against [`REVIEW.md`](REVIEW.md), fix any Important findings and repeat until clean (per step 2), and post the updated review summary comment on the pull request before merging.
+5. **Squash merge** only after the final diff has a clean [`REVIEW.md`](REVIEW.md) review summary posted on the pull request and every CI check is green. For now this needs no approval, also for changes to login or security, stored data or migrations, and CI or release workflows.
 
-For a stack of pull requests, review each one on its own diff, then merge the stack as one: point the top one at `main`, squash merge it, and close the others with a link to it.
+For a stack of pull requests, review each one on its own diff and post its [`REVIEW.md`](REVIEW.md) review summary on each PR, then merge the stack as one: point the top one at `main`, squash merge it, and close the others with a link to it.
 
 ## Choosing a Model
 

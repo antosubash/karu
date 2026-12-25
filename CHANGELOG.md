@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--reload` for `serve`, `queue:work`, `schedule:work` and `reverb:start`.
 - Startup checks warn about misspelled settings, unrun migrations, missing driver tables, unreachable services and risky production settings.
+- With `APP_ENV=local` or `testing`, or `APP_DEBUG=true`, a template that shows or loops over a missing variable logs a `view.undefined` warning. `set_locale()` with an unknown language says how to add it.
 - `queue:show <uuid>` prints a failed job with its whole traceback.
 - `assert_query_count()` and `record_queries()`, `TestResponse.chat_text()`, and `acting_as()` for `via()` guards.
 
@@ -72,12 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** HTML pages get `Content-Security-Policy: base-uri 'self'; object-src 'none'` and `Permissions-Policy: camera=(), geolocation=(), microphone=()`. A header that a response already has is kept.
 - **Breaking:** `request.validate()` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`.
 - **Breaking:** a missing or empty field says `The {field} field is required.`. Translate the new sentence and update tests. An empty upload has the error type `file_type`, so move a `messages()` entry for its `value_error` to that key.
-- **Breaking:** form and query keys with brackets (`tags[]`, `user[name]`, `items[0][name]`) give lists and objects. They were silently ignored. If you worked around this with aliases such as `tags[]`, use the plain name.
+- **Breaking:** form and query keys with brackets (`tags[]`, `user[name]`, `items[0][name]`) give lists and objects. They were silently ignored. If you worked around this with aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`.
 - **Breaking:** a page number below 1 or past the largest offset is a `400`.
 - **Breaking:** `Response` takes its fields by name: write `Response(body=data)`.
 - **Breaking:** `router.resource()` and `singleton()` need a handler for every action that `only=` or `except_=` doesn't leave out, and refuse unknown action names.
 - **Breaking:** a handler or fallback that returns something other than a `Response` raises a `TypeError` that says so.
-- **Breaking:** OpenAPI `operationId`s are the route names. Regenerate your clients.
+- **Breaking:** OpenAPI `operationId`s are the route names, and routes with several methods keep the method in the id. Regenerate your clients.
+- OpenAPI operations get a default tag from the route name or path; `.openapi(tags=[])` leaves it out.
 - A missing row (`get_one()`, `one()`) answers `404` and a duplicate unique value `409`, instead of `500`.
 - A `fallback()` inside a route group runs behind the group's middleware. Put it in your web group to give the 404 page the visitor's language and session.
 - `Throttle` after `Authenticate()` counts signed-in users one by one. Pass `key_fn=lambda request: request.ip_network` to count by network as before.
@@ -88,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** on SQLite, the query builder returns `Decimal` for decimal columns and their totals, as on PostgreSQL. In JSON, that is text (`"19.90"`).
 - **Breaking:** SQLite refuses a decimal that is too large for its column or has more than 15 digits, a fraction or text for an integer, and text for a number. Saving an unknown enum value raises on both databases.
 - **Breaking:** `primary()`, `unique()` and `index()` take the name of the rule only as `name=`.
-- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored, and rules on columns the table doesn't have.
+- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. `create()` and `alter()` refuse rules, indexes and changes on columns the table doesn't have.
 
 **Jobs, workflows, broadcasting and AI**
 
@@ -96,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** on the `sync` queue, a job that fails after a commit is reported and no longer raises.
 - **Breaking:** `schedule:work` and `schedule:list` refuse unknown command and job names.
 - **Breaking:** `ctx.parallel()` needs a `key=` in any task other than the one that runs the workflow or step, such as under `asyncio.gather()`. To continue a run that is under way, give every `ctx.parallel()` there its old group number as the key (`key="1"` for `parallel:1`).
-- A broadcast that can't be sent is reported and not raised. Use `app.broadcaster.publish_message()` or `broadcast_queued = True` if you relied on the exception.
+- A broadcast that can't be sent is reported and not raised. If you relied on the exception, call `app.broadcaster.publish_message()`. A queued event (`broadcast_queued = True`) is tried again by a worker, and raises only when it can't be queued inside a transaction.
 - **Breaking for custom broadcast code:** a `BroadcastDriver` needs `end_access(user, channel)`, a `BroadcastRecorder` `record_ended_access(user, channel)`, `ChannelAuthSigner.sign()` takes `access=`, and `verify()` returns the `Access` or `None`.
 - An error in `on_message` keeps the WebSocket open and answers `karu:error`. A client that keeps sending more than 20 frames a second is read more slowly (`serve(max_frames_per_second=...)`). Live props spread their reloads on busy channels.
 - **Breaking:** `ai.chat()` refuses messages over 32,000 characters (`max_message_length=`), a request to a model may take 100 seconds (`AI_TIMEOUT`), the app refuses to start when the named AI provider is unknown or not installed, and a `FallbackModel` with `request_timeout` on only some models raises unless `AI_TIMEOUT=0`.

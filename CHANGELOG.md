@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `app.http.public_only()` makes a client for URLs that users supply: it connects to public addresses only.
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes a user's database notifications.
 - `make_password_reset_sender()` and `make_verification_sender()` take `queue=True`.
+- `PasswordBroker(resend_seconds=60)` sets how long an address waits for its next password reset link.
 - The `karu[webhooks]` extra and a guide section on signing and checking webhooks.
 - **Languages:** template filters and `karu.i18n.format_*` functions that format dates and numbers for the current language (with `karu[i18n]`), and `text_direction()`.
 - **Feature flags:** `Rollout(percent)`, and `IdentifyVisitor` with `feature.visitor(request)` for signed-out visitors.
@@ -105,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Storage, mail and operations**
 
+- `PasswordBroker.send_reset_link()` sends at most one link a minute to an address, and returns `False` for a request that comes sooner. Answer the same whether it returns `True` or `False`, and tell people to wait a minute before they ask again. `resend_seconds=0` sends every time; if your app limits this itself, you can remove that limit.
 - **Breaking:** the app doesn't start when a private disk is mounted at another path than its URL setting, or an `http://` S3 endpoint lacks `S3_ALLOW_HTTP=true`. Public files are sent with `Cache-Control: public, max-age=3600` (`STORAGE_PUBLIC_CACHE_CONTROL`).
 - `Client.retry()` raises `HttpRetryWarning` on a `POST` or `PATCH`, which is sent once. Pass `allow_non_idempotent=True` or `False`. Test runs that turn warnings into errors fail on it.
 - With `APP_ENV=local`, the `log` mailer prints message bodies to stderr, so that you can open verification and reset links.

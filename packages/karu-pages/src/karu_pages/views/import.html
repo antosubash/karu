@@ -47,8 +47,23 @@
           {{ _("Unchanged:") }} <strong>{{ report.unchanged | length }}</strong> ·
           {{ _("Skipped:") }} <strong>{{ report.skipped | length }}</strong>
         </p>
+        <p class="kp-muted">
+          {{ _("Synced sections to create or update:") }}
+          <strong>{{ (report.synced_created | length) + (report.synced_updated | length) }}</strong> ·
+          {{ _("Images to add:") }} <strong>{{ report.media_added }}</strong> ·
+          {{ _("Images already here:") }} <strong>{{ report.media_reused }}</strong>
+        </p>
+        {% if report.homepages %}
+        <p class="kp-muted">{{ _("These pages take over as the homepage:") }} {{ report.homepages | join(", ") }}</p>
+        {% endif %}
+        {% if report.synced_updated %}
+        <p class="kp-muted">{{ _("A copy is kept of each synced section this replaces:") }} {{ report.synced_updated | join(", ") }}</p>
+        {% endif %}
+        {% if report.synced_skipped %}
+        <p class="kp-muted">{{ _("Synced sections left as they are:") }} {{ report.synced_skipped | join(", ") }}</p>
+        {% endif %}
       </div>
-      <form method="post" action="{{ route_path('pages.imports.store') }}">
+      <form method="post" action="{{ route_path('pages.imports.store') }}" enctype="multipart/form-data">
         {{ csrf_field() }}
         <input type="hidden" name="intent" value="apply">
         <input type="hidden" name="mode" value="{{ mode }}">
@@ -133,7 +148,7 @@
     <input id="kp-import-file" name="bundle_file" type="file" accept=".json,application/json">
 
     <label for="kp-import-json">{{ _("Or paste bundle JSON") }}</label>
-    <textarea id="kp-import-json" name="bundle_json" rows="10" class="kp-code-area" placeholder='{"format": "karu-pages", "version": 1, "pages": [...]}'>{{ bundle_text }}</textarea>
+    <textarea id="kp-import-json" name="bundle_json" rows="10" class="kp-code-area" placeholder='{"format": "karu-pages", "version": 2, "pages": [...]}'>{{ bundle_text }}</textarea>
 
     <div class="kp-form-actions">
       <button class="kp-ui-btn kp-ui-btn-primary" type="submit" name="intent" value="preview">{{ _("Preview changes (dry run)") }}</button>

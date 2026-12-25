@@ -15,7 +15,13 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, json_response, redirect
 
-from karu_pages.blocks import BlockValidationError, is_valid_slug, normalize_slug, validate_blocks
+from karu_pages.blocks import (
+    BlockValidationError,
+    is_valid_slug,
+    normalize_slug,
+    references_section,
+    validate_blocks,
+)
 from karu_pages.caching import bump_cache_generation
 from karu_pages.events import SyncedBlockSaved, emit
 from karu_pages.models import SyncedBlock
@@ -118,7 +124,7 @@ async def update(request: Request) -> Response:
         blocks = validate_blocks(payload.get("blocks"), registry)
     except BlockValidationError as exc:
         return json_response(exc.payload(), status=422)
-    if _references_slug(blocks, slug):
+    if references_section(blocks, slug):
         return json_response({"error": _("A synced section cannot embed itself.")}, status=422)
 
     current = user()
@@ -192,18 +198,6 @@ def _validate_fields(name: str, slug: str) -> str:
     if not is_valid_slug(slug) or "/" in slug:
         return _("Use lowercase letters, numbers, and hyphens for the synced section slug.")
     return ""
-
-
-def _references_slug(blocks: list[dict[str, Any]], target: str) -> bool:
-    for block in blocks:
-        if block.get("type") == "synced-block":
-            ref = normalize_slug(str(block.get("props", {}).get("synced_slug", "")))
-            if ref == target:
-                return True
-        for children in (block.get("slots") or {}).values():
-            if isinstance(children, list) and _references_slug(children, target):
-                return True
-    return False
 
 
 def _item_id(request: Request) -> int:

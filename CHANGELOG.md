@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The first release of **Karu** in its new numbering: a full-stack, async-first web framework for Python 3.12+, with an optional admin panel. It is experimental. APIs can change without notice, and it is not meant for production use.
 
+Earlier releases, up to 0.2.2, were removed. An app that requires one of them, such as `karu>=0.2.2`, has to lower that to `>=0.0.1` and run `uv lock` again.
+
 ### Framework
 
 - **HTTP:** routing, middleware with security headers, signed URLs, cookies, server-sent events, WebSockets, health and readiness probes, shareable pages that caches can keep, and OpenAPI 3.1 documents made from your routes.
@@ -18,7 +20,7 @@ The first release of **Karu** in its new numbering: a full-stack, async-first we
 - **Security:** Pydantic v2 validation, sessions, login, email verification, password reset, social login, authorization, rate limiting, hashing and encryption. Log lines, error pages and traces redact secrets.
 - **Frontend:** Inertia v3 with React, Vite and Tailwind, live props, server-side rendering, and Jinja2 templates.
 - **Background work:** queues, events, scheduling and durable workflows.
-- **Communication:** mail, notifications, webhooks and broadcasting over Karu's own WebSocket server.
+- **Communication:** mail, notifications and broadcasting over Karu's own WebSocket server.
 - **AI:** Pydantic AI agents, streamed chat and saved conversations.
 - **More:** cache, file storage, feature flags, localization with gettext, an HTTP client, logs, metrics and tracing.
 

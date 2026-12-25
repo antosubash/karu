@@ -1,5 +1,7 @@
 # Karu Test Suite Audit & Cleanup Plan (`v0.2.0`)
 
+> A dated record. Its version numbers are from before the numbering restarted at 0.0.1.
+
 > **Status (`v0.2.0`):** Completed the domain-based `tests/` taxonomy migration, standardized `require_postgres()` / `require_redis()` skips, switched CI PostgreSQL to `pgvector/pgvector:pg17` with live Postgres/pgvector coverage, expanded driver contract suites (`FailoverStore`, `PgVectorSearchEngine`), added Playwright browser E2E (`tests/e2e/`) + CI `e2e` job and `--cov=karu` reporting, expanded utility module unit tests and optional-extra isolation tests, and expanded `release.yml` with bare-wheel, `_starter_template`, and `pytest` verification gates. Sections 1–3 below record the original `v0.0.2` baseline findings and completed checklist items.
 
 Baseline audit of the original **110 `test_*.py` files** (**939 test functions**, **36,191 LOC**) in `tests/`.

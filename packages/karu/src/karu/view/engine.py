@@ -131,12 +131,26 @@ class _WarnUndefined(jinja2.Undefined):
         return False  # otherwise Python asks __len__, which warns
 
 
+_RESOLVED_CACHE_MAX = 1024
+
+
 class _KaruLoader(BaseLoader):
     """Jinja2 loader supporting dot-notation, namespaces, app overrides, and containment."""
 
-    def __init__(self, views_dir: Path, namespaces: dict[str, Path]) -> None:
+    def __init__(
+        self,
+        views_dir: Path,
+        namespaces: dict[str, Path],
+        *,
+        cache_resolved: bool = False,
+    ) -> None:
         self._views_dir = views_dir
         self._namespaces = namespaces
+        self._cache_resolved = cache_resolved
+        self._resolved: dict[str, Path] = {}
+
+    def clear_cache(self) -> None:
+        self._resolved.clear()
 
     def _search_roots(self, ns: str | None) -> list[Path]:
         if ns is None:
@@ -147,6 +161,8 @@ class _KaruLoader(BaseLoader):
         return roots
 
     def resolve(self, template: str) -> Path | None:
+        if self._cache_resolved and (cached := self._resolved.get(template)) is not None:
+            return cached
         parsed = _parse_template_name(template)
         if parsed is None:
             return None
@@ -160,6 +176,10 @@ class _KaruLoader(BaseLoader):
             for rel in candidates:
                 found = resolve_static_file(root, rel, block_dotfiles=False)
                 if found is not None:
+                    if self._cache_resolved:
+                        if len(self._resolved) >= _RESOLVED_CACHE_MAX:
+                            self._resolved.pop(next(iter(self._resolved)))
+                        self._resolved[template] = found
                     return found
         return None
 
@@ -223,7 +243,12 @@ class ViewEngine:
         self._views_dir = Path(views_dir)
         self._namespaces: dict[str, Path] = {}
         self._shared: dict[str, Any] = {}
-        self._loader = _KaruLoader(self._views_dir, self._namespaces)
+        auto_reload = app_env == "local" or debug
+        self._loader = _KaruLoader(
+            self._views_dir,
+            self._namespaces,
+            cache_resolved=not auto_reload,
+        )
         base_autoescape = select_autoescape(["html", "xml", "jinja", "jinja2"])
 
         def _autoescape(template_name: str | None) -> bool:
@@ -238,7 +263,7 @@ class ViewEngine:
         self.env = Environment(
             loader=self._loader,
             enable_async=False,
-            auto_reload=(app_env == "local" or debug),
+            auto_reload=auto_reload,
             # Wraps select_autoescape after resolving dot-notation names to real filenames.
             autoescape=_autoescape,  # noqa: S701
             undefined=(
@@ -254,6 +279,7 @@ class ViewEngine:
     def register_namespace(self, ns: str, path: str | Path) -> None:
         valid_ns = validate_namespace(ns)
         self._namespaces[valid_ns] = Path(path)
+        self._loader.clear_cache()
 
     def namespaces(self) -> dict[str, Path]:
         return dict(self._namespaces)

@@ -57,11 +57,17 @@ __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
 _FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
 
-_MAY_NEED_TRIMMING_RE = re.compile(
-    rb'""|" | "|\\[tnrfu]'
+_UNSAFE_RAW_JSON_BYTES_RE = re.compile(
+    rb"\\[tnrfu]"
     # What else str.strip() removes, in UTF-8: U+0085, U+00A0, U+1680, U+2000 to U+200A,
     # U+2028, U+2029, U+202F, U+205F and U+3000.
     rb"|\xc2[\x85\xa0]|\xe1\x9a\x80|\xe2\x80[\x80-\x8a\xa8\xa9\xaf]|\xe2\x81\x9f|\xe3\x80\x80"
+)
+
+# Matches a JSON byte sequence where every string literal is non-empty and has no leading or
+# trailing ASCII whitespace/control bytes, while allowing structural whitespace outside quotes.
+_SAFE_JSON_STRINGS_RE = re.compile(
+    rb'[^"]*(?:"(?![\x00-\x20])(?:[^"\\]|\\.)+(?<![\x00-\x20])"[^"]*)*'
 )
 
 
@@ -92,11 +98,13 @@ def _has_custom_transform(request: Any) -> bool:
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     """Return True when raw JSON bytes can go directly into pydantic-core validate_json()."""
     transforms = getattr(request, "_transforms", ())
+    if not transforms:
+        return True
     if _has_custom_transform(request):
         return False
-    if any(getattr(getattr(fn, "__self__", None), "_except", ()) for fn in transforms):
+    if _UNSAFE_RAW_JSON_BYTES_RE.search(raw_bytes) is not None:
         return False
-    return not transforms or _MAY_NEED_TRIMMING_RE.search(raw_bytes) is None
+    return b'"' not in raw_bytes or _SAFE_JSON_STRINGS_RE.fullmatch(raw_bytes) is not None
 
 
 def _locate_field(*args: Any) -> list[FieldTarget]:
@@ -422,10 +430,12 @@ async def validate_request[T](
         repeatable = payload.keys()
     elif is_json:
         raw = await request.body()
+        raw_query = getattr(request, "raw_query", None)
+        has_query = bool(raw_query) if isinstance(raw_query, bytes) else bool(request.query_params)
         if not raw:
             payload = await request.all_input()
             repeatable = payload.keys()
-        elif not request.query_params and can_use_raw_json_fast_path(request, raw):
+        elif not has_query and can_use_raw_json_fast_path(request, raw):
             payload = raw
         elif isinstance(body := await request.json(), Mapping):
             payload = await request.all_input()

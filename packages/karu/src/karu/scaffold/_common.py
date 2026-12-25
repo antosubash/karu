@@ -146,20 +146,23 @@ def karu_extras(db: str, *, redis: bool) -> tuple[str, ...]:
     return (db, "schedule", "redis") if redis else (db, "schedule")
 
 
-def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str) -> str:
+def render_pyproject(
+    description: str, *, extras: tuple[str, ...], packages: tuple[str, ...] = (), sources: str
+) -> str:
     """Render a standalone ``pyproject.toml`` (deps, uv source, pytest/ruff/ty config)."""
     dev_dependencies = list(_DEV_DEPENDENCIES)
     if "sqlite" not in extras:
         # Tests run on in-memory SQLite unless tests/conftest.py names another database.
         dev_dependencies[0] = "karu[sqlite,testing]"
     dev = ", ".join(f'"{dep}"' for dep in dev_dependencies)
+    dependencies = ", ".join(f'"{dep}"' for dep in (f"karu[{','.join(extras)}]", *packages))
     return (
         "[project]\n"
         'name = "{{app_slug}}"\n'
         'version = "0.1.0"\n'
         f'description = "{description}"\n'
         'requires-python = ">=3.12"\n'
-        f'dependencies = ["karu[{",".join(extras)}]"]\n'
+        f"dependencies = [{dependencies}]\n"
         "\n"
         "[dependency-groups]\n"
         f"dev = [{dev}]\n"

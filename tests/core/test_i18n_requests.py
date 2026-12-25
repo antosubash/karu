@@ -630,7 +630,10 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
         await client.get("/", headers=ES)
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419
-        assert expired.inertia_page()["props"]["message"] == "El token CSRF no coincide."
+        assert (
+            expired.inertia_page()["props"]["message"]
+            == "Esta página ha caducado. Vuelve a intentarlo."
+        )
         back_redirect = await client.post(
             "/notes",
             headers={**ES, **client.inertia_headers(), "Referer": "http://localhost/notes"},
@@ -640,8 +643,12 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
         assert back_redirect.headers.get("x-csrf-error") == "token-mismatch"
         await client.app.migrator().run()
         back = await client.get("/notes", headers={**ES, **client.inertia_headers()})
-        assert back.inertia_page()["flash"]["error"] == "El token CSRF no coincide."
-        assert back.inertia_page()["props"]["errors"] == {"_csrf": ["El token CSRF no coincide."]}
+        assert (
+            back.inertia_page()["flash"]["error"] == "Esta página ha caducado. Vuelve a intentarlo."
+        )
+        assert back.inertia_page()["props"]["errors"] == {
+            "_csrf": ["Esta página ha caducado. Vuelve a intentarlo."]
+        }
 
 
 class _Address(BaseModel):

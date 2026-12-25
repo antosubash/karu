@@ -32,6 +32,7 @@ from karu.i18n import (
     preferred_locale,
     remember_locale,
     set_locale,
+    text_direction,
     use_locale,
 )
 from karu.i18n._pydantic import translate_pydantic
@@ -326,6 +327,19 @@ async def test_pages_receive_the_catalog_once_per_language(client: TestClient) -
     assert switched.json()["props"]["i18n"]["locale"] == "en"
 
 
+async def test_a_right_to_left_language_reaches_the_template_and_the_page(
+    options: Options, tmp_path: Path
+) -> None:
+    (tmp_path / "views" / "app.html").write_text(
+        '<html lang="{{ locale() }}" dir="{{ text_direction() }}">{{ inertia_body }}</html>'
+    )
+    write_po(tmp_path / "locales", "ar", pair("Save", "\u062d\u0641\u0638"), "frontend")
+    async with TestClient(options) as client:
+        arabic = await client.get("/page", headers={"Accept-Language": "ar"})
+    assert '<html lang="ar" dir="rtl">' in arabic.text
+    assert arabic.inertia_page()["props"]["i18n"]["dir"] == "rtl"
+
+
 async def test_an_app_without_locales_shares_no_prop(options: Options) -> None:
     async with TestClient(dataclasses.replace(options, locales_path=None)) as client:
         assert "i18n" not in (await client.get("/page")).inertia_page()["props"]
@@ -513,6 +527,29 @@ async def test_auth_emails_use_the_users_language(options: Options) -> None:
         await send(_Person(preferred_locale="es"), "tok", "https://app.test/reset")
         await send(_Person(), "tok", "https://app.test/reset")
     assert [m.subject for m in transport.messages] == ["Restablecer contraseña", "Reset Password"]
+
+
+@pytest.mark.parametrize(
+    ("locale", "direction"),
+    [
+        ("en", "ltr"),
+        ("ar", "rtl"),
+        ("he_IL", "rtl"),
+        ("fa-IR", "rtl"),
+        ("pa-Arab", "rtl"),
+        ("pa_IN", "ltr"),
+        ("az-Latn", "ltr"),
+        ("ku-Latn", "ltr"),
+        ("ar.UTF-8", "rtl"),
+        ("ar-u-nu-latn", "rtl"),
+        ("pa_PK", "rtl"),
+        ("ks", "rtl"),
+        ("ks_IN@devanagari", "ltr"),
+        ("ar_EG.UTF-8@latin", "ltr"),
+    ],
+)
+def test_text_direction_follows_the_script_then_the_language(locale: str, direction: str) -> None:
+    assert text_direction(locale) == direction
 
 
 def test_preferred_locale_reads_attributes_methods_and_mappings() -> None:

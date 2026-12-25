@@ -66,18 +66,19 @@ function Conversation({
           <div>
             <Link
               href="/"
-              className="text-xs font-medium tracking-wide text-emerald-400 hover:text-emerald-300"
+              className="text-xs font-medium tracking-wide text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300"
             >
-              ← {_("Back to Welcome")}
+              <span aria-hidden="true" className="inline-block rtl:rotate-180">←</span>{" "}
+              {_("Back to Welcome")}
             </Link>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
               {_("Chat")}
             </h1>
           </div>
           <button
             type="button"
             onClick={startOver}
-            className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300 hover:border-slate-500"
+            className="rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-slate-500"
           >
             {_("New chat")}
           </button>
@@ -86,10 +87,10 @@ function Conversation({
         {configured ? null : (
           <div
             role="status"
-            className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+            className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
           >
             {_("No AI model is set up yet. Install a provider, for example:")}{" "}
-            <code>uv add 'pydantic-ai-slim[anthropic]'</code>
+            <code dir="ltr">uv add 'pydantic-ai-slim[anthropic]'</code>
             <br />
             {_("Then set AI_MODEL and the provider's API key in .env.")}
           </div>
@@ -97,7 +98,7 @@ function Conversation({
 
         <section aria-live="polite" className="flex-1 space-y-4">
           {messages.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
+            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-600 dark:text-slate-400">
               {_("Ask something about your notes.")}
             </div>
           ) : (
@@ -111,10 +112,11 @@ function Conversation({
                 <article
                   key={message.id}
                   data-role={message.role}
+                  dir="auto" // the writer's own language, whatever the page's is
                   className={
                     message.role === "user"
-                      ? "ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm leading-relaxed text-emerald-50"
-                      : "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-sm leading-relaxed text-slate-200"
+                      ? "ms-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm leading-relaxed text-emerald-950 dark:text-emerald-50"
+                      : "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 px-4 py-3 text-sm leading-relaxed text-slate-800 dark:text-slate-200"
                   }
                 >
                   {text || _("Thinking…")}
@@ -126,14 +128,14 @@ function Conversation({
         </section>
 
         {error ? (
-          <p role="alert" className="mt-4 text-sm font-medium text-rose-400">
+          <p role="alert" className="mt-4 text-sm font-medium text-rose-600 dark:text-rose-400">
             {error}
           </p>
         ) : null}
 
         <form
           onSubmit={handleSubmit}
-          className="sticky bottom-0 mt-6 flex gap-3 bg-slate-950 py-4"
+          className="sticky bottom-0 mt-6 flex gap-3 bg-slate-50 py-4 dark:bg-slate-950"
         >
           <label htmlFor="chat-message" className="sr-only">
             {_("Message")}
@@ -141,16 +143,17 @@ function Conversation({
           <input
             id="chat-message"
             value={draft}
+            dir="auto"
             onChange={(e) => setDraft(e.target.value)}
             autoComplete="off"
             placeholder={_("Which notes mention shipping?")}
-            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            className="min-w-0 flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
           {busy ? (
             <button
               type="button"
               onClick={stop}
-              className="rounded-xl border border-slate-600 px-5 py-2.5 text-sm font-semibold text-slate-200 hover:border-slate-400"
+              className="rounded-xl border border-slate-400 dark:border-slate-600 px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:border-slate-500 dark:hover:border-slate-400"
             >
               {_("Stop")}
             </button>

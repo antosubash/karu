@@ -16,6 +16,7 @@ from karu._internal.scope import (
     override_locale,
     require_unit,
 )
+from karu.i18n._direction import TextDirection, direction_of
 from karu.i18n.catalog import normalize_locale
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ __all__ = [
     "placeholders",
     "preferred_locale",
     "set_locale",
+    "text_direction",
     "tr",
     "translate_detail",
     "trn",
@@ -90,6 +92,11 @@ def current_locale() -> str:
         return chosen
     translations = get_translations()
     return translations.default if translations is not None else "en"
+
+
+def text_direction(locale: str | None = None) -> TextDirection:
+    """``"rtl"`` or ``"ltr"``: which way ``locale``, or the current language, is written."""
+    return direction_of(locale or current_locale())
 
 
 def set_locale(locale: str) -> None:

@@ -143,6 +143,9 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ),
     "tests/conftest.py": TESTS_CONFTEST,
     "public/css/app.css": (
+        ":root {\n"
+        "  color-scheme: light dark; /* as the system is set */\n"
+        "}\n"
         "body {\n"
         "  font-family: system-ui, sans-serif;\n"
         "  margin: 0;\n"
@@ -156,7 +159,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ),
     "resources/views/layouts/base.html": (
         "<!doctype html>\n"
-        '<html lang="{{ locale() }}">\n'
+        '<html lang="{{ locale() }}" dir="{{ text_direction() }}">\n'
         "<head>\n"
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -173,8 +176,8 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     "resources/views/pages/home.html": (
         '{% extends "layouts/base.html" %}\n'
         "{% block content %}\n"
-        "  <h1>Welcome to {{ app_name }}</h1>\n"
-        "  <p>Pure-Python Jinja2 SSR powered by Karu.</p>\n"
+        '  <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>\n'
+        '  <p>{{ _("Pure-Python Jinja2 SSR powered by Karu.") }}</p>\n'
         "  {% if flash('status') %}<p>{{ flash('status') }}</p>{% endif %}\n"
         "  {% if error('name') %}<p>{{ error('name') }}</p>{% endif %}\n"
         '  <form method="post" action="/">\n'

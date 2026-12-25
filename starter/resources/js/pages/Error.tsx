@@ -12,14 +12,14 @@ export default function ErrorPage({ status, message }: ErrorProps) {
     <>
       <Head title={_("{status} — Error", { status })} />
       <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-6 py-16 text-center">
-        <div className="w-full rounded-3xl border border-slate-800 bg-slate-900/70 p-10 shadow-2xl">
-          <p className="text-sm font-semibold tracking-widest text-emerald-400">
+        <div className="w-full rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-10 shadow-2xl">
+          <p className="text-sm font-semibold tracking-widest text-emerald-700 dark:text-emerald-400">
             HTTP {status}
           </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white">
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
             {_("Something went wrong")}
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-400">
+          <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
             {message || _("The requested page could not be rendered.")}
           </p>
           <div className="mt-8">

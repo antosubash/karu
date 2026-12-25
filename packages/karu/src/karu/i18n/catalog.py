@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from karu._internal.json import encode_json_str
 from karu._internal.quality import split_quality
+from karu.i18n._direction import direction_of
 from karu.i18n._plurals import plural_table
 from karu.i18n._po import (
     TranslationFileError,
@@ -278,7 +279,12 @@ def _chain(catalogs: Iterable[gettext.GNUTranslations]) -> gettext.NullTranslati
 def _frontend_prop(
     locale: str, locales: Sequence[str], catalogs: list[dict[str, Any]]
 ) -> tuple[str, dict[str, Any]]:
-    payload = {"locale": locale, "locales": list(locales), "catalogs": catalogs}
+    payload = {
+        "locale": locale,
+        "dir": direction_of(locale),
+        "locales": list(locales),
+        "catalogs": catalogs,
+    }
     digest = hashlib.sha256(encode_json_str(payload).encode()).hexdigest()[:12]
     return f"i18n:{locale}:{digest}", payload
 

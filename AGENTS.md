@@ -2,6 +2,8 @@
 
 Karu *(கரு)* is a full-stack, async-first Python web framework.
 
+These are the rules for every coding agent, and for people. Keep them here and in [`REVIEW.md`](REVIEW.md). A file for one tool (`CLAUDE.md`, `GEMINI.md`) only imports this one.
+
 Karu follows a reference framework, linked in [`README.md`](README.md), for features, structure, vocabulary, and defaults. Do not name it anywhere else in this repository. Read [`docs/principles.md`](docs/principles.md) before designing or changing a feature, and record any deliberate difference there.
 
 ## Architecture: Hybrid ("Karu Spine + Best-in-Class Engines")
@@ -34,9 +36,18 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Lint: `uv run ruff check .`
 - Format check / fix: `uv run ruff format --check .` / `uv run ruff format .`
 - Type check: `uv run ty check packages/karu/src packages/karu-admin tests starter`
-- Run all tests: `uv run pytest -n 4`
+- Run all tests: `uv run pytest -n 4` (build the starter frontend first, see below)
+- Build the starter frontend: `pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build`
+- Run the starter app: `uv run python starter/main.py migrate`, then `uv run python starter/main.py serve`
 - Run the documentation tests: `uv run pytest -m docs`
 - Compare the speed of a change: `uv run python benchmarks/request_cpu.py --save before.json`, then `--compare before.json`
+
+## Test Setup
+
+- Without the built starter frontend, the tests in `tests/frontend/test_starter_frontend.py` fail on a missing Vite manifest.
+- Tests that need PostgreSQL, Redis, S3 or a mail server are skipped unless their `KARU_TEST_*` variables are set, so a local pass doesn't cover them. `.github/workflows/ci.yml` has the services and values CI uses.
+- Warnings are errors, and tests run in random order.
+- The skills in `starter/.agents/skills/` and `packages/karu/src/karu/_starter_template/.agents/skills/` must stay identical.
 
 ## Which Tests to Run
 
@@ -47,6 +58,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 
 ## Conventions
 
+- Do things Python's way. Follow the conventions of the language and its ecosystem (PEPs, standard library and packaging idioms) instead of copying the habits of the reference framework.
 - Target **Python 3.12+** using PEP 695 generics and `type` aliases; keep I/O APIs consistently `async def`.
 - Use runtime class arguments (e.g., `karu.builder(registrar, Checks)`, `karu.services_of(Services)`, `auth.user(User)`), never erased type aliases.
 - Read current time via `karu.dates.now()` (backed by the scope's controllable `Clock`), never `datetime.now()` directly.
@@ -58,6 +70,26 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 ## Pull Requests
 
 - Keep each pull request small and about one thing.
-- Review it as [`REVIEW.md`](REVIEW.md) says: one full review, at most three rounds, and only Important findings block.
-- Wait for the maintainer's approval before merging a change to login or security, stored data or migrations, or CI and release workflows. Squash merge the rest once the review is done and every check is green.
+- Title it as a conventional commit, such as `fix(queue): ...`.
 - Never publish a release without the maintainer's go-ahead.
+
+## Review and Ship
+
+Do this after writing code, without waiting to be asked:
+
+1. **Review** the whole change as [`REVIEW.md`](REVIEW.md) says. If your tool has a code review command, use it, and judge what it finds by that file. If it has none, read `git diff origin/main...HEAD` and the code around each change yourself.
+2. **Fix** the Important findings and run the checks under [Commands](#commands) that apply.
+3. **Open or update the pull request**, wait for every check to pass, and mark it ready for review.
+4. **Squash merge** it as soon as the review is done and every check is green. For now this needs no approval, also for changes to login or security, stored data or migrations, and CI or release workflows.
+
+For a stack of pull requests, review each one on its own diff, then merge the stack as one: point the top one at `main`, squash merge it, and close the others with a link to it.
+
+## Choosing a Model
+
+If your tool lets you pick a model, for itself or for a subagent, pick by what the work needs, not the strongest one for everything. The Claude models are examples of each size.
+
+| Size | For | Example |
+| --- | --- | --- |
+| Small | searches, lookups and mechanical edits | Haiku |
+| Medium, the default | ordinary features, fixes, tests, docs and reviews | Sonnet |
+| Strongest | architecture and design, security, concurrency, stored data and migrations, and problems the medium one couldn't solve | Opus |

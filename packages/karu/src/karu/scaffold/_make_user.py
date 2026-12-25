@@ -44,6 +44,12 @@ USER_METHODS = '''
         self.remember_token_hash = token
 '''
 
+# What USER_METHODS defines or calls in the class body. A field of that name would replace it.
+_TAKEN = frozenset(
+    {"validates", "auth_email", "has_verified_email", "mark_email_as_verified"}
+    | {"auth_id", "auth_password", "remember_token", "set_remember_token"}
+)
+
 USER_FACTORY_STATES = '''
     def unverified(self) -> Self:
         """A user who hasn't opened the link in the mail yet."""
@@ -52,7 +58,7 @@ USER_FACTORY_STATES = '''
 
 USER_HINT = (
     "Let users sign in with Options(users=ModelUsers(User, "
-    'remember_token_col="remember_token_hash")) in app/bootstrap.py.'
+    'remember_token_col="remember_token_hash")) in app/bootstrap.py, with # noqa: S106.'
 )
 
 
@@ -64,6 +70,9 @@ def user_fields(extra: Sequence[Field]) -> list[Field]:
     own = {field.name: field for field in _FIELDS}
     fields = list(_FIELDS)
     for field in extra:
+        for used in (field.name, field.relation):
+            if used in _TAKEN or (used == field.relation and used in own):
+                raise ValueError(f"A User can't have a field {used!r}: the login uses that name.")
         fixed = own.get(field.name)
         if fixed is None:
             fields.append(field)

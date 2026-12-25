@@ -132,9 +132,11 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
     if name == "User":
         imports.add("from karu.dates import now")
         typing, states = "TYPE_CHECKING, Any, Self", USER_FACTORY_STATES
-        about = (
-            "``await UserFactory().create()`` saves a verified user. The empty password fits no\n"
-            "    login: to sign in through a form, pass ``password=await app.hasher.make(...)``."
+        if not needed:
+            about = "``await UserFactory().create()`` saves a verified user."
+        about += (
+            "\n\n    The empty password fits no login: to sign in through a form, pass\n"
+            "    ``password=await app.hasher.make(...)``."
         )
     return _stubs.FACTORY.format(
         name=name,

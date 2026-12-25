@@ -59,9 +59,30 @@ def test_make_model_user_writes_a_user_that_can_sign_in(tmp_path: Path) -> None:
     assert _methods(target / "app/models/user.py") == _methods(ready / "app/models/user.py")
 
 
-def test_make_model_user_refuses_another_shape_for_the_logins_columns(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("field", "advice"),
+    [
+        ("email:string?", "email:string already"),
+        ("remember_token:string?", "the login uses that name"),
+        ("auth_id:int", "the login uses that name"),
+        ("validates", "the login uses that name"),
+        ("email:Team", "the login uses that name"),
+    ],
+)
+def test_make_model_user_refuses_what_would_break_the_login(
+    tmp_path: Path, field: str, advice: str
+) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, ssr=True)
-    done = cli(target, "make:model", "User", "email:string?")
+    assert cli(target, "make:model", "Team").returncode == 0
+    done = cli(target, "make:model", "User", field)
     assert done.returncode == 1
-    assert "email:string already" in " ".join((done.stdout + done.stderr).split())
+    assert advice in " ".join((done.stdout + done.stderr).split())
     assert not (target / "app/models/user.py").exists()
+
+
+def test_a_user_factory_says_which_parent_it_needs(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, ssr=True)
+    assert cli(target, "make:model", "Team").returncode == 0
+    assert cli(target, "make:model", "User", "team:Team", "-f").returncode == 0
+    factory = (target / "app/database/factories/user_factory.py").read_text(encoding="utf-8")
+    assert "``create()`` needs team_id." in factory

@@ -58,9 +58,12 @@ Sessions live in a cookie by default, so they need no table. `SESSION_DRIVER=dat
 
 ## The user model
 
-To verify addresses, `User` needs the three methods of `MustVerifyEmail`. Add them to `app/models/user.py`, and import `now` from `karu.dates`:
+To verify addresses, `User` needs the three methods of `MustVerifyEmail`. Add them to the class in `app/models/user.py`, and import `now` from `karu.dates`:
 
 ```python
+class User(orm.Timestamps, Base):
+    # ... what is there already ...
+
     def auth_email(self) -> str:
         return self.email
 

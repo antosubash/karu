@@ -51,7 +51,8 @@ def test_the_guide_works_in_a_new_app(tmp_path: Path) -> None:
 
     user = target / "app/models/user.py"
     _replace(user, "from karu import orm\n", "from karu import orm\nfrom karu.dates import now\n")
-    methods = _snippet(text, "the three methods of `MustVerifyEmail`")
+    example = _snippet(text, "the three methods of `MustVerifyEmail`")
+    methods = "    def " + example.split("    def ", 1)[1]
     _replace(user, "    def auth_id(self)", f"{methods}\n    def auth_id(self)")
 
     web = target / "app/routes/web.py"

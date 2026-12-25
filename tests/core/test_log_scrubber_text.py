@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import io
+import itertools
 import json
 import re
 import time
@@ -83,7 +84,16 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
         ('/x?token=hunter2#top', f"/x?token={R}#top"),
         ("a &password: hunter2 &password= hunter2", f"a &password: {R} &password= {R}"),
         ("/x?" + "y" * 70 + "_token=hunter2", "/x?" + "y" * 70 + f"_token={R}"),
+        ("token=f(x);password='b hunter2'", f"token={R}"),
+        ("token=f(x);password: hunter2", f"token={R} {R}"),
+        ("/login?a=1&password=#hunter2 failed", f"/login?a=1&password={R} failed"),
+        ("/x?api key=hunter2&a=1", f"/x?api key={R}&a=1"),
+        ("/x?password=&page=1&token=hunter2", f"/x?password=&page=1&token={R}"),
+        ("Bad 'cookie={'sid': 'hunter2'}': unknown", f"Bad 'cookie={R}': unknown"),
+        ("'cookie=Cookie('sid', 'hunter2') failed'", f"'cookie={R}'"),
+        ("/x?token=b'x'hunter2&a=1", f"/x?token={R}&a=1"),
         # Source lines in a traceback
+        ("password = token = value = 'a hunter2'", f"password = {R}"),
         ("api_key: Optional[str] = 'a hunter2'", f"api_key: {R}"),
         ("password=ab(c)-hunter2 b=1", f"password={R} b=1"),
         ("if password == 'hunter2':", f"if password == {R}:"),
@@ -126,6 +136,29 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
 def test_secrets_are_redacted_and_the_rest_stays(text: str, shown: str) -> None:
     assert scrub_value(text) == shown
     assert "hunter2" not in scrub_value(text)
+
+
+_FORMS = (
+    "password=S", "password: S", "password='b S'", 'api_key = "b S"', "x-api-key:S", "f(token=S)",
+    "{'password': 'S'}", '{"password": "b S"}', r'{\"token\": \"b S\"}', "('password', 'S')",
+    "token=f('S')", "credentials=['a', 'S']", "credentials={'a': ('S',)}", "password: str = 'b S'",
+    "Cookie: a=1; b=S", "'Cookie: a=1; b=S'", "Authorization: Digest a='b', c=\"S\"",
+    "cookie={'sid': 'S'}", "/x?token=S&a=1", "/x?user%5Bpassword%5D=S", "/x?a=%3Ftoken%3DS",
+    "--password S", "['--password', 'S']", "[b'cookie', b'S']", "https://u:S@h/", "https://S@h/",
+    "redis://u:a@S@h", "Bearer S",
+)  # fmt: skip
+_BETWEEN = (" ", "\n", ";", ",", ", ", ".", "/", "-", ": ", "=", "&", "'", '"', "' ", '": ', "\\")
+
+
+@pytest.mark.parametrize("before", ["", "'", "Bad credentials: ", "x = ("])
+def test_one_form_never_uncovers_another(before: str) -> None:
+    """Each form hides its secret alone, so it must also do so next to any other form."""
+    for first, between, second in itertools.product(_FORMS, _BETWEEN, _FORMS):
+        if between == "-" and second.startswith("--"):
+            continue  # ``x---password`` is another name
+        text = before + first.replace("S", "hunter1") + between + second.replace("S", "hunter2")
+        shown = scrub_value(text)
+        assert "hunter" not in shown, (text, shown)
 
 
 def test_json_that_was_encoded_several_times_is_redacted() -> None:
@@ -263,7 +296,8 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
         "\\", "password ", "password=\\'", "\\'password\\'", "'password': ", "password: a,", "%25",
         "%3D", "token%3D", "a-", "--token ", "https://a", "cookie: =\"", "cookie: a='", "cookie:",
         "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t", "25",
-        "token:cookie:", "'password\":", "'password': ", "'''cookie://", "cookie=\\'a\\'x\n", 
+        "token:cookie:", "[b'password', ", "password=;", "password={'token': ",
+        "'password\":", "'password': ", "'''cookie://", "cookie=\\'a\\'x\n",
         "cookie='''a''' x\n",
         "\"cookie: a=\"", "a;password='", "password=';", "'a=", "password: a| b",
         "'cookie:",

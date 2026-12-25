@@ -232,7 +232,7 @@ class MakeHandlerCommand(SimpleMake):
             route = f'router.get("/{slug}", {path.stem}.index).name("api.{slug}.index")'
         else:
             routes = "web"
-            route = f'router.resource("{slug}", {path.stem})'
+            route = f'router.resource("{slug}", {path.stem}, only=["index"])'
         c.info(f"Route it, e.g. in app/routes/{routes}.py: {route}")
         c.info(f"Then test it: make:test {name}")
         return True

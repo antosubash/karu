@@ -14,6 +14,7 @@ __all__ = [
     "build_translations",
     "init_frontend_state",
     "reset_frontend_state",
+    "warn_weak_colors",
 ]
 
 
@@ -43,6 +44,17 @@ def build_brand(app: Any) -> Any:
             f"got {type(resolved).__name__}."
         )
     return resolved.with_default_name(app.config.app.name)
+
+
+def warn_weak_colors(app: Any) -> None:
+    """In debug mode, warn about brand colors that are too hard to read."""
+    if not app.config.app.debug or str(app.config.app.env).strip().lower() == "testing":
+        return
+    from karu._boot_lifecycle import log_app_warning
+    from karu.brand.contrast import contrast_problems
+
+    if problems := contrast_problems(app.brand.tokens):
+        log_app_warning(app.logger, "brand.low_contrast", "; ".join(problems) + ".")
 
 
 def build_translations(app: Any, registrar: Any) -> Any:

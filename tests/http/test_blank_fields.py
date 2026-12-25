@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import Annotated, Any, Literal
 
 import pytest
@@ -12,7 +11,8 @@ from karu import App, Options, Routes
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient
-from karu.validation import Confirmed, ValidationError, field, validate
+from karu.validation import Confirmed, ValidationError, field, validate, validator
+from karu.validation._blank import with_defaults
 from karu.validation.validator import _Input
 from karu.web import Request, Response, json_response
 
@@ -167,16 +167,20 @@ async def test_a_blank_entry_of_a_dict_or_list_is_not_dropped() -> None:
     assert list(caught.value.errors) == ["by.a"]
 
 
-async def test_many_blank_rows_are_read_in_one_pass() -> None:
-    env = read_testing_env({"APP_KEY": generate_key()})
-    rows: list[dict[str, Any]] = [{"name": "x", "note": None} for _ in range(20_000)]
-    async with App(Options(env=env)) as app, app.scope():
-        started = time.perf_counter()
-        read = await validate(
-            _Rows,
-            _blank_input({"rows": rows}, {f"rows.{index}.note" for index in range(len(rows))}),
-        )
-    assert len(read.rows) == len(rows) and time.perf_counter() - started < 3
+async def test_many_blank_rows_are_read_in_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    passes: list[int] = []
+
+    def counted(*args: Any) -> Any:
+        passes.append(1)
+        return with_defaults(*args)
+
+    monkeypatch.setattr(validator, "with_defaults", counted)
+    rows = [{"name": "x", "note": None} for _ in range(2_000)]
+    blanks = {f"rows.{index}.note" for index in range(len(rows))}
+    read = await _validated(_Rows, {"rows": rows}, blanks)
+    assert len(read.rows) == len(rows)
+    assert len(passes) == 1
+    assert rows[0]["note"] is None  # the input is copied, not changed
 
 
 async def test_old_input_keeps_a_lone_list_value_beside_a_blank_field() -> None:

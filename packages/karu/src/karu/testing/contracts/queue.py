@@ -31,7 +31,8 @@ def _make_envelope(
 async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> None:
     """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed.
 
-    ``Renewer``, ``waiting_since()`` and ``latest_failed()`` are checked too if the driver has them.
+    ``Renewer``, ``waiting_since()``, ``latest_failed()`` and ``failed_count()`` are checked
+    too if the driver has them.
     """
     other_queue = f"{queue}_other"
     if isinstance(driver, Sizer):
@@ -208,6 +209,9 @@ async def _check_latest_failed(driver: Any, queue: str) -> None:
         uuids.append(await driver.fail(*popped, ValueError("contract"), connection="contract"))
         await asyncio.sleep(0.01)
     older, newer = uuids
+    if hasattr(driver, "failed_count"):
+        stored = len(await driver.failed_jobs())
+        check(await driver.failed_count() == stored, "failed_count() must count the failed jobs")
     both = [record["uuid"] for record in await driver.latest_failed(2)]
     check(both == [newer, older], "latest_failed() must return the newest first")
     one = [record["uuid"] for record in await driver.latest_failed(1)]

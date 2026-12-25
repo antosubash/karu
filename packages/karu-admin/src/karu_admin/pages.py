@@ -15,17 +15,33 @@ from karu_admin.settings import Settings
 
 async def page(template: str, data: Mapping[str, Any], *, status: int = 200) -> Response:
     """Render ``admin::<template>`` with a menu of what the user may see."""
+    return await render(f"admin::{template}", data, status=status)
+
+
+async def render(template: str, data: Mapping[str, Any], *, status: int) -> Response:
+    """Render any template that extends ``admin::layout``, with what the layout needs."""
+    return view(template, {**data, **await frame()}, status=status)
+
+
+async def frame() -> dict[str, Any]:
+    """Return what the layout needs, such as the menu of what the user may see."""
     app, settings = require_app("karu_admin"), services_of(Settings)
     menu = [section for section in settings.sections.values() if await allows(section.can_view)]
     can_operate = await allows(settings.can_operate)
-    frame = {
+    root = app.urls.route_path("admin.dashboard").rstrip("/")
+    added = [
+        {"name": name, "label": one.label, "url": f"{root}/{name}"}
+        for name, one in settings.pages.items()
+        if await allows(one.can_view)
+    ]
+    return {
         "menu": menu,
         "can_operate": can_operate,
         "has_workflows": bool(app.workflows.registered_workflows()),
         "has_features": bool(app.features.defined_names()),
         "builder_path": _builder_path(),
+        "added_pages": added,
     }
-    return view(f"admin::{template}", {**data, **frame}, status=status)
 
 
 def _builder_path() -> str:

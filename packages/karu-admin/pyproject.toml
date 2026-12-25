@@ -48,6 +48,7 @@ packages = ["src/karu_admin"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = ["docs: tests that read the README; CI runs only these for a docs change"]
 pythonpath = ["src"]
 
 [tool.ruff]

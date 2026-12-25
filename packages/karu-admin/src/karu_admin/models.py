@@ -33,6 +33,8 @@ class AdminTaskRun(Base):
     task: Mapped[str]
     status: Mapped[str]
     started_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    seen_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    """When the scheduler last started, ended or skipped the task."""
     succeeded_at: Mapped[datetime | None] = mapped_column(UtcDateTime, default=None)
     duration_ms: Mapped[float | None] = mapped_column(default=None)
     error: Mapped[str | None] = mapped_column(default=None)

@@ -7,6 +7,7 @@ from datetime import UTC
 
 from karu import require_app
 from karu.background import background
+from karu.dates import now
 from karu.errors import NotFoundError
 from karu.i18n import gettext as _
 from karu.schedule import ScheduledTask
@@ -25,7 +26,7 @@ _SECOND_PRESS = 10.0
 async def index(_request: Request) -> Response:
     """List the tasks in the order of the schedule."""
     app = require_app("karu_admin")
-    runs, now = await last_runs(), app.clock.now()
+    runs = await last_runs()
     keys = Counter(task_id(task) for task in app.schedule.tasks)
     rows: list[dict[str, object]] = []
     problems = [without_secrets(text) for text in app.schedule.unknown_targets(app)]
@@ -39,12 +40,12 @@ async def index(_request: Request) -> Response:
                 "cron": task.expr,
                 "timezone": str(task.tz) if task.tz is not UTC else "",
                 "filters": ", ".join(task.filter_labels),
-                "next": text_of(task.next_due(now)),
+                "next": text_of(task.next_due(now())) or _("Never"),
                 "run": run,
                 "status": _status_text(run),
                 "started_at": text_of(run.started_at) if run else "",
                 "succeeded_at": text_of(run.succeeded_at) if run else "",
-                "late": run is not None and is_late(task, run, now),
+                "late": run is not None and is_late(task, run),
                 # Tasks of the same name can't be told apart.
                 "run_url": address("schedule.store", key) if keys[key] == 1 else "",
             }

@@ -125,6 +125,10 @@ msgstr "Con retraso"
 msgid "Menu"
 msgstr "Menú"
 
+#: handlers/schedule.py
+msgid "Never"
+msgstr "Nunca"
+
 #: views/records/form.html views/records/index.html
 msgid "New record"
 msgstr "Nuevo registro"

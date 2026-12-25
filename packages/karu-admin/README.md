@@ -17,7 +17,7 @@ Options(
 )
 ```
 
-The panel signs people in with the app's own users, so `Options(users=...)` must be set, and `APP_KEY` too. Then create its table and let someone in:
+The panel signs people in with the app's own users, so `Options(users=...)` must be set, and `APP_KEY` too. Then create its tables and let someone in:
 
 ```bash
 karu migrate
@@ -118,7 +118,7 @@ AdminPackage(can_operate=lambda user: user.is_owner)
 
 **Failed jobs** lists the 100 newest jobs that failed for good, on every queue connection that keeps them. Each has a page with its arguments and the whole traceback, and can be run again or deleted there. Values with a name like `password` or `token` are left out, as in the log, and so are those that you name in `log_secret_keys`. The arguments of Karu's own jobs aren't shown at all, because a queued mail can have a password reset link in it, and neither are the values that a validation error quotes from them. Other errors, and the arguments of your own jobs, can still hold private data, so choose well who may look. For all jobs at once, use `queue:retry all` and `queue:flush`, with `--connection=` for another than the default.
 
-**Schedule** lists the scheduled tasks with their next run and how the last one went, which the package stores in the table `admin_task_runs`. A task without filters such as `weekdays()` is marked as late when it should have run again at least five minutes ago, for example because `schedule:work` isn't running. A task that never ran isn't marked. **Run now** runs a task in the web process that got the click, due or not, so keep long work in a queued job. A second click within ten seconds is refused, and after that `without_overlapping()` decides, as in the schedule. Both work across processes only with a shared cache such as Redis. Tasks that share one name can't be run here.
+**Schedule** lists the scheduled tasks with their next run and how the last one went, which the package stores in the table `admin_task_runs`. A task without filters such as `weekdays()` is marked as late when it should have run again at least five minutes ago, for example because `schedule:work` isn't running. A task that never ran isn't marked. A run whose process was killed says that it is still running until the task is late or runs again. **Run now** runs a task in the web process that got the click, due or not, so keep long work in a queued job. A second click within ten seconds is refused, and after that `without_overlapping()` decides, as in the schedule. Both work across processes only with a shared cache such as Redis. Tasks that share one name can't be run here.
 
 ## Who may use it
 
@@ -148,6 +148,6 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `can_operate`:** who may see and use the pages about the running app.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
 - **Routes:** everything under `path`. They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them.
-- **A table:** `admin_members`.
+- **Two tables:** `admin_members`, and `admin_task_runs` for the last run of each scheduled task. The scheduler writes to the second one.
 - **Languages:** English and Spanish. The panel shows a language that the app has turned on, and the app can [change any text](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/localization.md#packages).
 - **Files:** a stylesheet, served as a vendor asset.

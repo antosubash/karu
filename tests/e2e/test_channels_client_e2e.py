@@ -209,3 +209,93 @@ async def test_live_props_and_channels_share_one_socket(
     await page.evaluate("window.stopLive()")
     await _until(lambda: app.reverb.connection_count() == 0)
     assert page_errors == []
+
+
+_LIVE_BESIDE_A_CHANNEL = """() => {
+    window.seen = { live: 0, connected: [] };
+    window.other = window.karu.karuChannels().channel("other");
+    window.live = window.karu.karuLive();
+    window.live.onStatusChange((connected) => window.seen.connected.push(connected));
+    window.watch = () => (window.stopLive = window.live.subscribe(
+        { type: "public", name: "board" }, "Moved", () => (window.seen.live += 1)));
+    window.watch();
+}"""
+
+
+async def _drop_sockets(app: App) -> None:
+    for connection in list(app.reverb._by_socket.values()):
+        await connection.ws.close()
+    await _until(lambda: app.reverb.connection_count() == 0)
+
+
+@pytest.mark.e2e
+async def test_live_props_opened_after_an_unseen_outage_are_reloaded(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+    client_bundle: Path,
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await _open(page, f"{base_url}/", client_bundle)
+    await page.evaluate(_LIVE_BESIDE_A_CHANNEL)
+    await _sees(page, "String(window.seen.connected) === 'true'")
+
+    # No live props while the connection drops, so Inertia hears nothing of it.
+    await page.evaluate("window.stopLive()")
+    await _drop_sockets(app)
+    await page.wait_for_timeout(100)
+    await page.evaluate("void window.watch()")
+    await _sees(page, "window.seen.live === 1")
+    assert page_errors == []
+
+
+@pytest.mark.e2e
+async def test_leaving_live_props_while_disconnected_reports_no_connection(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+    client_bundle: Path,
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await _open(page, f"{base_url}/", client_bundle)
+    await page.evaluate(_LIVE_BESIDE_A_CHANNEL)
+    await _sees(page, "String(window.seen.connected) === 'true'")
+
+    await _drop_sockets(app)
+    await _sees(page, "String(window.seen.connected) === 'true,false'")
+    await page.evaluate("window.stopLive()")
+    assert await page.evaluate("String(window.seen.connected)") == "true,false"
+    await page.evaluate("void window.watch()")
+    await _sees(page, "String(window.seen.connected) === 'true,false,true'")
+    assert await page.evaluate("window.seen.live") == 0  # Inertia reloads on the report
+    assert page_errors == []
+
+
+@pytest.mark.e2e
+async def test_a_handler_that_throws_stops_neither_the_others_nor_the_socket(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+    client_bundle: Path,
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    app.reverb.authorize("presence-room.{id}", lambda _r, id: {"id": 1, "info": {"name": "Ada"}})
+    await _open(page, f"{base_url}/", client_bundle)
+    await page.evaluate(
+        """() => {
+            window.seen = { events: 0, rosters: [] };
+            const channels = window.karu.karuChannels();
+            const fail = () => { throw new Error("boom"); };
+            channels.presence("room.1").onMembers(fail).listen("Moved", fail);
+            channels.presence("room.1")
+                .onMembers((members) => window.seen.rosters.push(members.length))
+                .listen("Moved", () => (window.seen.events += 1));
+        }"""
+    )
+    await _sees(page, "String(window.seen.rosters) === '1'")
+    await _drop_sockets(app)
+    await _sees(page, "String(window.seen.rosters) === '1,0,1'")
+    async with app.scope():
+        await app.broadcaster.publish(["presence-room.1"], "Moved", {})
+    await _sees(page, "window.seen.events === 1")
+    assert page_errors and all("boom" in error for error in page_errors)

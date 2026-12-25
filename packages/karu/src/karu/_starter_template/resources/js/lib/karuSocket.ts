@@ -75,6 +75,15 @@ function isRefusal(error: unknown): boolean {
   return status < 500 && status !== 429;
 }
 
+/** Runs an app's callback, so that one that throws doesn't stop the others or the socket. */
+export function safely(callback: () => void): void {
+  try {
+    callback();
+  } catch (error) {
+    reportError(error);
+  }
+}
+
 function createSocket(url: string, authEndpoint: string): KaruSocket {
   const channels = new Map<string, ChannelState>();
   let socket: WebSocket | null = null;
@@ -90,7 +99,7 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
 
   const each = (state: ChannelState, call: (subscriber: Subscriber) => void): void => {
     for (const subscriber of [...state.subscribers]) {
-      call(subscriber);
+      safely(() => call(subscriber));
     }
   };
 
@@ -178,8 +187,14 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
     const name = frame.channel ?? "";
     const state = channels.get(name);
     if (!state) {
+      if (!name && frame.event === "karu:error") {
+        console.warn("The server rejected a message.", frame.data); // such as a bad channel name
+      }
       return;
     }
+    // The server confirms a channel before it sends anything on it, so what comes earlier
+    // belongs to a subscription that was left.
+    const isStale = (): boolean => state.status !== "joined";
     switch (frame.event) {
       case "karu_internal:subscription_succeeded": {
         const { retried, reconnected } = state;
@@ -197,14 +212,23 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
         refuse(name, state, frame.data);
         break;
       case "karu_internal:member_added":
+        if (isStale()) {
+          break;
+        }
         state.members.set(String(frame.data?.id), frame.data?.info);
         announceMembers(state);
         break;
       case "karu_internal:member_removed":
+        if (isStale()) {
+          break;
+        }
         state.members.delete(String(frame.data?.id));
         announceMembers(state);
         break;
       default:
+        if (isStale()) {
+          break;
+        }
         each(state, (subscriber) =>
           subscriber.message?.(frame.event ?? "", frame.data, frame.spread),
         );
@@ -227,19 +251,23 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
       }
       socket = null;
       socketId = null;
-      // The server closes a socket when its user's access ends, so nothing it told us still holds.
-      for (const state of channels.values()) {
-        state.status = "pending";
-        state.retried = false;
-        forgetMembers(state);
-        each(state, (subscriber) => subscriber.disconnected?.());
-      }
       const delay = retryDelay(failedAttempts);
       failedAttempts += 1;
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = undefined;
         connect();
       }, delay);
+      // Last, because a callback may join or leave. The server closes a socket when its user's
+      // access ends, so nothing it told us still holds.
+      const lost = [...channels.values()];
+      for (const state of lost) {
+        state.status = "pending";
+        state.retried = false;
+      }
+      for (const state of lost) {
+        forgetMembers(state);
+        each(state, (subscriber) => subscriber.disconnected?.());
+      }
     });
   };
 
@@ -282,9 +310,9 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
       } else if (state.status === "joined") {
         queueMicrotask(() => {
           if (joinedState.status === "joined" && joinedState.subscribers.has(subscriber)) {
-            subscriber.joined?.(false, false);
+            safely(() => subscriber.joined?.(false, false));
             if (name.startsWith("presence-")) {
-              subscriber.members?.(roster(joinedState));
+              safely(() => subscriber.members?.(roster(joinedState)));
             }
           }
         });
@@ -295,11 +323,13 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
           return;
         }
         channels.delete(name);
-        if (channels.size === 0) {
-          close();
-        } else {
-          send("karu:unsubscribe", { channel: name });
-        }
+        send("karu:unsubscribe", { channel: name });
+        // Not at once: an effect that runs again leaves and joins in the same tick.
+        queueMicrotask(() => {
+          if (channels.size === 0) {
+            close();
+          }
+        });
       };
     },
 

@@ -1,4 +1,4 @@
-import { karuSocket, type KaruSocketOptions, type Member, type Subscriber } from "./karuSocket";
+import { karuSocket, safely, type KaruSocketOptions, type Member, type Subscriber } from "./karuSocket";
 
 export type { Member };
 
@@ -49,20 +49,20 @@ export function karuChannels(options: KaruSocketOptions = {}): KaruChannels {
       refused(reason) {
         refused = { reason };
         for (const handler of refusals) {
-          handler(reason);
+          safely(() => handler(reason));
         }
       },
       message(event, data) {
         for (const [wanted, handler] of events) {
           if (wanted === null ? !/^karu(_internal)?:/.test(event) : wanted === event) {
-            handler(event, data);
+            safely(() => handler(event, data));
           }
         }
       },
       members(current) {
         members = current as Member<Info>[];
         for (const handler of watchers) {
-          handler(members);
+          safely(() => handler(members));
         }
       },
     };

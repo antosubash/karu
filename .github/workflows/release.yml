@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0 # with the tags, to see what changed since the last release
+          fetch-depth: 0 # with the tags, to see if the admin panel changed
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
@@ -144,20 +144,50 @@ jobs:
           print(f"Release version: {expected} (tag {tag}, bumped={bumped})")
           '
 
-      # Against HEAD, so without the new version number. A release that couldn't publish the panel
-      # has no tag, so its changes count again.
-      - name: See if the admin panel changed since the last release
+      - name: See if the admin panel changed since the last version of it on PyPI
         id: admin
         env:
-          TAG_NAME: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          last="$(git describe --tags --abbrev=0 --match 'v*' --exclude "$TAG_NAME" HEAD)"
-          changed=true
-          if git diff --quiet "$last" HEAD -- packages/karu-admin ':!packages/karu-admin/tests'; then
-            changed=false
-          fi
-          echo "Admin panel changed since $last: $changed"
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          python3 -c '
+          import json, os, re, subprocess, urllib.error, urllib.request
+          from pathlib import Path
+
+          PANEL, MANIFEST = "packages/karu-admin", "packages/karu-admin/pyproject.toml"
+
+          def order(version):
+              *numbers, kind, count = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?", version).groups()
+              return [int(n) for n in numbers], kind or "z", int(count or 0)
+
+          def without_versions(manifest):  # each release changes them
+              return re.sub(r"(?m)^(version = |dependencies = \[\"karu\[[^\]]*\]>=).*$", r"\1", manifest)
+
+          def last_published(version):
+              try:
+                  with urllib.request.urlopen("https://pypi.org/pypi/karu-admin/json", timeout=30) as reply:
+                      releases = json.load(reply)["releases"]
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      return None
+                  raise
+              known = [v for v, files in releases.items() if files and order(v) < order(version)]
+              if order(version)[1] == "z":  # who installs a final release never got a pre-release
+                  known = [v for v in known if order(v)[1] == "z"]
+              return max(known, key=order, default=None)
+
+          def changed_since(tag):
+              diff = ["git", "diff", "--quiet", tag, "HEAD", "--", PANEL]
+              if subprocess.run([*diff, f":!{MANIFEST}", f":!{PANEL}/tests"]).returncode:
+                  return True  # also when the tag is missing
+              old = subprocess.run(["git", "show", f"{tag}:{MANIFEST}"], capture_output=True, text=True, check=True)
+              return without_versions(old.stdout) != without_versions(Path(MANIFEST).read_text("utf-8"))
+
+          last = last_published(os.environ["VERSION"])
+          changed = last is None or changed_since(f"v{last}")
+          print(f"Admin panel changed since {last}: {changed}")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
+              fh.write(f"changed={str(changed).lower()}\n")
+          '
 
       - name: Update lockfile after version bump
         if: ${{ steps.meta.outputs.bumped == 'true' }}

@@ -68,7 +68,7 @@ Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...
 
 - Core & frontend: `docs:search <query> [--limit=<n>]`, `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `cache:clear [store]`, `cache:prune [store]`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
 - Database (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:check`, `migrate:fresh --force`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`
-- Queues, workflows & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `workflow:recover`, `workflow:prune`, `schedule:list`, `schedule:run`, `schedule:work`
+- Queues, workflows & scheduler: `queue:work`, `queue:failed`, `queue:show`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `workflow:recover`, `workflow:prune`, `schedule:list`, `schedule:run`, `schedule:work`
 
 - Generators: `make:model <Name> [-m] [-f]`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `make:handler`, `make:test`, `make:event`, `make:listener <Name> --event=<Event>`, `make:command`, `make:seeder`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (app-relative output, `--force` to overwrite)
 

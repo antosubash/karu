@@ -274,12 +274,38 @@ class Schedule:
             seen[label] += 1
         return keyed
 
-    async def run_due_report(self, app: Any, *, now: datetime | None = None) -> ScheduleRunReport:
-        """Run every due task; the report lists each as done, failed, or skipped (+ reason)."""
+    def unknown_targets(self, app: Any) -> list[str]:
+        """Say which scheduled commands and jobs don't exist, and so would fail when due."""
+        from karu.console._click import unknown_command_message
+        from karu.console.runner import Console
+
+        commands = Console(app=app, commands=app.commands).commands
+        problems: list[str] = []
+        for task in self._tasks:
+            if task.kind == "command" and str(task.target) not in commands:
+                problems.append(unknown_command_message(str(task.target), commands))
+            # A factory has no ``handle``: what it builds is only known when it runs.
+            elif (
+                task.kind == "job"
+                and hasattr(task.target, "handle")
+                and not app.queue.registry.knows(task.target)
+            ):
+                problems.append(
+                    f"Unknown job: {job_name_of(task.target)}. Add it to the app's jobs."
+                )
+        return problems
+
+    async def run_due_report(
+        self, app: Any, *, now: datetime | None = None, printed: bool = False
+    ) -> ScheduleRunReport:
+        """Run every due task; the report lists each as done, failed, or skipped (+ reason).
+
+        Pass ``printed=True`` if you show the report: its runs are then logged at debug only.
+        """
         from karu.schedule._runner import run_due_tasks
 
         current = now if now is not None else app.clock.now()
-        return await run_due_tasks(app, self._keyed_tasks(), current)
+        return await run_due_tasks(app, self._keyed_tasks(), current, printed=printed)
 
     async def run_due(self, app: Any, *, now: datetime | None = None) -> list[str]:
         """Run every due task and return the names that completed successfully."""

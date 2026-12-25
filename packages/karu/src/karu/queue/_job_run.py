@@ -13,7 +13,12 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from karu._internal.callables import await_if_needed
-from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
+from karu._internal.scope import (
+    _find_reporter,
+    after_commit_callbacks,
+    enter_unit,
+    set_hidden_log_attrs,
+)
 from karu._internal.signals import being_cancelled
 from karu.metrics.collectors import record_queue_job
 from karu.queue._debounce import claim_debounced
@@ -75,17 +80,23 @@ class JobRun:
             enter_unit(self.manager.app, clock=self.manager.clock) as unit,
             queue_tracer(self.manager).start_span("queue.process", attrs) as span,
         ):
-            if self.envelope.locale is not None:
-                unit.locale = self.manager.app.translations.match(self.envelope.locale)
-            error = await self._attempt(unit)
-            if self.outcome != "released":
-                label = "processed" if self.outcome == "succeeded" else "failed"
-                record_queue_job(self.manager.app, self.envelope.queue, label)
+            # What the job dispatches is its own to handle, even if it runs after a commit.
+            with after_commit_callbacks(False):
+                error = await self._process(unit)
             if error is not None:
                 span.record_exception(error)
                 if rethrow:
                     raise error
         return self.result
+
+    async def _process(self, unit: Any) -> BaseException | None:
+        if self.envelope.locale is not None:
+            unit.locale = self.manager.app.translations.match(self.envelope.locale)
+        error = await self._attempt(unit)
+        if self.outcome != "released":
+            label = "processed" if self.outcome == "succeeded" else "failed"
+            record_queue_job(self.manager.app, self.envelope.queue, label)
+        return error
 
     async def _attempt(self, unit: Any) -> BaseException | None:
         envelope = self.envelope

@@ -35,6 +35,7 @@ __all__ = [
     "SystemClock",
     "UnitScope",
     "after_commit",
+    "after_commit_callbacks",
     "bind_tx",
     "change_locale",
     "chosen_locale",
@@ -47,6 +48,7 @@ __all__ = [
     "get_attr_without_masking",
     "get_hidden_log_attrs",
     "get_log_attrs",
+    "is_after_commit",
     "is_tx_suppressed",
     "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
@@ -126,6 +128,24 @@ _hidden_log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar(
 _locale_override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "karu_locale_override", default=None
 )
+
+
+_committed: contextvars.ContextVar[bool] = contextvars.ContextVar("karu_committed", default=False)
+
+
+def is_after_commit() -> bool:
+    """Whether the data is committed and this runs as a callback of that commit."""
+    return _committed.get()
+
+
+@contextlib.contextmanager
+def after_commit_callbacks(running: bool = True) -> Generator[None]:
+    """Mark the block as after-commit callbacks, or with ``False`` as a unit of work of its own."""
+    token = _committed.set(running)
+    try:
+        yield
+    finally:
+        _committed.reset(token)
 
 
 def current_unit() -> UnitScope | None:
@@ -311,6 +331,7 @@ def snapshot_for_finish() -> contextvars.Context:
     """Copy the current ContextVar mapping with active and test DB tx maps cleared."""
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
+    snap.run(_committed.set, False)
     snap.run(_clear_tx_maps)
     return snap
 
@@ -330,6 +351,7 @@ def create_background_context(unit: UnitScope) -> contextvars.Context:
     snap.run(_clear_tx_maps)
     snap.run(_unit_scope.set, bg_unit)
     snap.run(_locale_override.set, None)
+    snap.run(_committed.set, False)
     snap.run(reset_computing_chain)
     return snap
 

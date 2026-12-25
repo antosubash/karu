@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol, overload
 
 from karu._internal.callables import await_if_needed
-from karu._internal.payload import from_payload, to_payload
+from karu._internal.payload import check_payload, from_payload, to_payload
 from karu.queue._job_options import (
     _UNSET,
     apply_class_options,
@@ -219,6 +219,13 @@ class JobRegistry:
     def is_registered(self, job_name: str) -> bool:
         return job_name in self._jobs
 
+    def knows(self, job_cls_or_instance: Any) -> bool:
+        """Whether this job's class is registered, under whatever name."""
+        cls = job_cls_or_instance
+        if not inspect.isclass(cls):
+            cls = type(cls)
+        return cls in self._names or self.is_registered(job_name_of(cls))
+
     def names(self) -> tuple[str, ...]:
         return tuple(self._jobs)
 
@@ -246,7 +253,12 @@ class JobRegistry:
             raise UnknownJobError(
                 f"Job {candidate!r} is not registered in the QueueManager allowlist."
             )
-        return name, to_payload(job_obj, excluded=True)
+        payload = to_payload(job_obj, excluded=True)
+        try:
+            check_payload(self._jobs[name], payload)
+        except TypeError as exc:
+            raise TypeError(f"Job {name!r} can't be queued: {exc}") from None
+        return name, payload
 
     def function_name(self, fn: Any) -> str | None:
         """Return the allowlisted name of a registered function (or ``@job`` function class)."""

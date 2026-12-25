@@ -42,6 +42,9 @@ async def test_schedule_work_handles_sigterm() -> None:
             return datetime.now(UTC)
 
     class _Sched:
+        def unknown_targets(self, app: object) -> list[str]:
+            return []
+
         async def run_due_report(self, app: object) -> object:
             from karu.schedule import ScheduleRunReport
 

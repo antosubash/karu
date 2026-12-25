@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from karu._internal.scope import current_tx
+from karu._internal.scope import after_commit_callbacks, current_tx
 from karu.db.errors import DBError, TransactionConcurrencyError, translate_db_error
 from karu.db.tx_context import (
     bind_db_tx,
@@ -263,7 +263,9 @@ async def open_savepoint(
     """Open a task-owned nested SAVEPOINT on an active TransactionScope."""
     flushed: list[AfterCommitFn] = []
     async with existing.turn(), _savepoint(existing, flushed):
-        yield existing
+        # What runs in here isn't committed yet, also when a commit callback opened it.
+        with after_commit_callbacks(False):
+            yield existing
     await run_after_commit([*existing.observer_hooks("on_release"), *flushed])
 
 
@@ -319,7 +321,8 @@ async def open_root_tx(
     callbacks: list[AfterCommitFn] = []
     try:
         try:
-            yield tx
+            with after_commit_callbacks(False):
+                yield tx
             await sa_tx.commit()
             callbacks = tx.pop_commit()
         except BaseException as exc:

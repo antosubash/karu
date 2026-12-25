@@ -88,7 +88,10 @@ def _address(action: str, name: str) -> str:
 
 
 def _manager() -> FeatureManager:
-    return require_app("karu_admin").features
+    features = require_app("karu_admin").features
+    if not features.defined_names():
+        raise NotFoundError  # the app may not have the table either
+    return features
 
 
 def _find(request: Request) -> str:

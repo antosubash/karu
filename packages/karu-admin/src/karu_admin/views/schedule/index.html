@@ -40,7 +40,7 @@
             {{ csrf_field() }}
             <button class="quiet" type="submit" aria-label="{{ _('Run {task} now', task=row.name) }}">{{ _("Run now") }}</button>
           </form>
-          {% endif %}
+          {% else %}<span class="empty">—</span>{% endif %}
         </td>
       </tr>
       {% endfor %}

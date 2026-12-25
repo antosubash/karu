@@ -158,6 +158,10 @@ msgstr "Título"
 msgid "Too many messages. Wait a minute and try again."
 msgstr "Demasiados mensajes. Espera un minuto y vuelve a intentarlo."
 
+#: resources/js/pages/Error.tsx
+msgid "Try again"
+msgstr "Volver a intentarlo"
+
 #: resources/js/pages/Chat.tsx
 msgid "Which notes mention shipping?"
 msgstr "¿Qué notas hablan de publicar?"

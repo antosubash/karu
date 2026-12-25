@@ -10,13 +10,46 @@ from typing import Any
 
 from karu._internal.errors import HttpError
 from karu._internal.scope import get_attr_without_masking
+from karu.i18n._translate import tr, translate_detail
+from karu.web.redirect import is_safe_redirect
 from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.response import html as html_response
 
-__all__ = ["error_view_names", "render_error_view"]
+__all__ = ["error_view_names", "render_error_view", "retry_url", "visitor_message"]
 
 _logger = logging.getLogger("karu.web")
+
+
+def visitor_message(error: HttpError) -> str:
+    """What the HTML page for ``error`` tells the visitor, translated.
+
+    A status phrase says nothing to a visitor. An app's own message is shown as it is.
+    """
+    match error.status_code, error.detail:
+        case 403, "Forbidden":
+            return tr("You don't have access to this page.")
+        case 429, "Too Many Requests":
+            return tr("Too many attempts. Please wait a moment and try again.")
+        case _:
+            return translate_detail(error)
+
+
+def retry_url(request: Request, status: int) -> str | None:
+    """Where the page for an expired (419) or throttled (429) request sends the visitor.
+
+    A page that was only read is asked for again. After a form, it is the page with the form, so
+    only a ``Referer`` of this site counts: the form's own address may not answer a ``GET``.
+    """
+    if status not in (419, 429):
+        return None
+    if request.method in ("GET", "HEAD"):
+        return request.full_url
+    scheme = "https" if request.is_secure else "http"
+    referer = request.headers.get("referer", "")
+    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+        return referer
+    return None
 
 
 def error_view_names(status: int, namespace: str = "") -> tuple[str, ...]:
@@ -31,8 +64,9 @@ def render_error_view(
     """Render the first existing error template, or None to use Karu's built-in page.
 
     The template receives ``status``, ``message`` (the public detail), ``reason`` (the
-    ``X-Karu-Reason`` code or None) and ``exception`` (``HttpError`` instances only; never
-    an unexpected exception, so tracebacks and secrets cannot leak into a themed page).
+    ``X-Karu-Reason`` code or None), ``retry_url`` (see ``retry_url()``, or None) and
+    ``exception`` (``HttpError`` instances only; never an unexpected exception, so tracebacks
+    and secrets cannot leak into a themed page).
     """
     app = request.app
     if app is None:
@@ -51,6 +85,7 @@ def render_error_view(
             "status": status,
             "message": detail,
             "reason": request.reason,
+            "retry_url": retry_url(request, status),
             "exception": exc if isinstance(exc, HttpError) else None,
         }
         try:

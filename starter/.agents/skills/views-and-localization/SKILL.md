@@ -20,7 +20,7 @@ Karu renders Jinja2 synchronously (`enable_async=False`) via `app.views` (`ViewE
 
 - Built-in request-scoped template globals: `csrf_token()`, `csrf_field()`, `method_field(verb)`, `old(key, default="")`, `flash(key, default=None)`, `errors(bag="default")`, `error(key, bag="default")`, `route(name, *params, **named)`, `route_path(name, *params, **named)`, `auth_user(cls=None)`, `vendor_asset(ns, path)`, `head`, `locale()`, `text_direction()`, `_` / `gettext`, `ngettext`, `pgettext`, `npgettext`.
 - Embed JSON safely in `<script>` or single-quoted attributes with `{{ state|json }}` (never add `|safe`; refuses `SecretStr` and escapes `<`, `>`, `&`, `'`).
-- Custom HTML error templates: place `errors/<status>.html` or `errors/<N>xx.html` in `VIEWS_PATH` (default `resources/views`). Unmatched 404s and global errors run outside `stacks.web`, so omit CSRF forms inside error views.
+- Custom HTML error templates: place `errors/<status>.html` or `errors/<N>xx.html` in `VIEWS_PATH` (default `resources/views`). Unmatched 404s and global errors run outside `stacks.web`, so omit CSRF forms inside error views. The view gets `status`, `message`, `reason`, `retry_url` (set for some 419 and 429 pages; link it as "Try again") and `exception`.
 - Customize Jinja filters/globals via `Options(configure_views=fn)`.
 - Serve plain static files safely from `public/` via `karu.web.public_asset_handler(PUBLIC_ROOT)` (defaults to `allow_prefixes=("css/", "js/", "images/", "fonts/")`, blocks dotfiles, adds `nosniff` and sandbox CSP).
 - Publish package templates and vendor assets with `uv run python main.py vendor:publish [--namespace=<ns>] [--force]`.

@@ -235,7 +235,8 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
         "\\", "password ", "password=\\'", "\\'password\\'", "'password': ", "password: a,", "%25",
         "%3D", "token%3D", "a-", "--token ", "https://a", "cookie: =\"", "cookie: a='", "cookie:",
         "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t", "25",
-        "token:cookie:", "'''cookie://", "a;password='", "password=';", "'a=", "password: a| b", "'cookie:",
+        "token:cookie:", "'''cookie://", "a;password='", "password=';", "'a=", "password: a| b",
+        "'cookie:",
         "'password=", "password:password=", "password=f(", "a;password=x(", "password=\'\'\'",
     ],
 )  # fmt: skip

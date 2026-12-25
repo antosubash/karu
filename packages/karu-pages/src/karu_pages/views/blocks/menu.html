@@ -1,0 +1,21 @@
+<nav class="kp-block kp-container kp-menu" aria-label="{{ props.label or _('Main menu') }}">
+  {% if props.show_brand and (brand.logo or brand.name) %}
+  {% set mark %}
+    {% if brand.logo %}
+    <picture>
+      {% if brand.logo_dark %}<source srcset="{{ brand.logo_dark }}" media="(prefers-color-scheme: dark)">{% endif %}
+      <img src="{{ brand.logo }}" alt="{{ brand.name }}">
+    </picture>
+    {% else %}{{ brand.name }}{% endif %}
+  {% endset %}
+  {% if home_url %}<a class="kp-menu-brand" href="{{ home_url }}">{{ mark }}</a>
+  {% else %}<span class="kp-menu-brand">{{ mark }}</span>{% endif %}
+  {% endif %}
+  <ul class="kp-menu-list">
+    {% for item in props['items'] %}
+    {% if item.label and item.url %}
+    <li><a href="{{ item.url }}"{% if item.url in current_paths %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
+    {% endif %}
+    {% endfor %}
+  </ul>
+</nav>

@@ -1076,3 +1076,7 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   .kp-layer-btn.is-selected,
   .kp-canvas-block.is-selected { border-color: Highlight; }
 }
+
+.kp-empty-card + .kp-table-wrap {
+  margin-top: 1rem;
+}

@@ -11,14 +11,24 @@ import sqlalchemy as sa
 
 from karu_pages.blocks import normalize_slug
 from karu_pages.bundle_report import ImportReport
+from karu_pages.chrome import REGIONS, is_region, region_slugs
 from karu_pages.models import SyncedBlock
 
 
-def sections_used(content: Any, sections: Sequence[SyncedBlock]) -> list[SyncedBlock]:  # noqa: ANN401
+def sections_used(
+    content: Sequence[Mapping[str, Any]], sections: Sequence[SyncedBlock]
+) -> list[SyncedBlock]:
     """Return the synced sections ``content`` shows, also through other sections."""
     by_slug = {item.slug: item for item in sections}
     used: set[str] = set()
-    pending = [content]
+    pending: list[Any] = [content]
+    # The site header and footer show on every page, without being named in one.
+    for locale in {str(page["locale"]) for page in content}:
+        for region in REGIONS:
+            slug = next((s for s in region_slugs(region, locale) if s in by_slug), None)
+            if slug is not None and slug not in used:
+                used.add(slug)
+                pending.append(by_slug[slug].blocks)
     while pending:
         value = pending.pop()
         if isinstance(value, Mapping):
@@ -60,7 +70,8 @@ async def sync_sections(
         slug = entry["slug"]
         current = existing.get(slug)
         if current is None:
-            if mode != "update_only":
+            # A header or footer shows on every page at once, so it can't wait as a draft.
+            if mode != "update_only" and not (status_policy == "draft" and is_region(slug)):
                 created.append(slug)
                 if not report.dry_run:
                     session.add(SyncedBlock(**entry, author_id=actor_id))

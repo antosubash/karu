@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,15 @@ from karu.console._click import ValueOption
 from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
+from karu.scaffold._fields import (
+    FIELD_HELP,
+    MODEL_NAMES,
+    Field,
+    Target,
+    find_target,
+    import_lines,
+    parse_fields,
+)
 from karu.scaffold._make_base import (
     CLASS_NAME_RE,
     SimpleMake,
@@ -22,6 +32,7 @@ from karu.scaffold._make_base import (
     is_keyword,
     make_params,
     module_defining,
+    package_of,
     snake_case,
     target_dir,
     uses_flat_layout,
@@ -54,13 +65,61 @@ __all__ = [
 ]
 
 
+def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[str]) -> str:
+    related = [field.type for field in fields if field.target is not None]
+    orm = "from sqlalchemy.orm import Mapped, mapped_column"
+    if related:
+        orm = f"from sqlalchemy import ForeignKey\n{orm}, relationship"
+    lines = []
+    for field in fields:
+        options = ""
+        if related.count(field.type) > 1:  # which of the columns is this relation's?
+            options += f"foreign_keys=[{field.name}], "
+        if field.type == name:
+            options += f'remote_side="{name}.id", '
+        lines.append(field.model(options))
+    standard = import_lines(line for field in fields for line in field.imports())
+    return _stubs.MODEL.format(
+        name=name,
+        table=table,
+        python_imports=f"{standard}\n" if standard else "",
+        sqlalchemy_imports=f"{orm}\n",
+        model_imports=import_lines(imports),
+        fields="".join(lines),
+    )
+
+
+def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
+    entries = [entry for field in fields if (entry := field.factory()) is not None]
+    definition = f"        return {{{', '.join(entries)}}}\n"
+    if len(definition) > 100:
+        lines = "".join(f"            {entry},\n" for entry in entries)
+        definition = f"        return {{\n{lines}        }}\n"
+    if "fake." not in definition:
+        definition = f"        del fake\n{definition}"
+    needed = [f.name for f in fields if f.target is not None and not f.nullable]
+    about = f"``await {name}Factory().count(3).create_many()`` saves three."
+    if needed:
+        about = f"``create()`` needs {' and '.join(needed)}."
+    imports = {line for field in fields for line in field.factory_imports()}
+    return _stubs.FACTORY.format(
+        name=name,
+        model_module=module,
+        python_imports=import_lines(line for line in imports if "karu" not in line),
+        karu_imports=import_lines(line for line in imports if "karu" in line),
+        about=about,
+        definition=definition,
+    )
+
+
 class MakeModelCommand:
     """Generate a model, optionally with its create-table migration and factory."""
 
     name = "make:model"
     with_startup_hooks = False
-    description = "Create a model class."
+    description = f"Create a model class. {FIELD_HELP}"
     params = make_params(
+        click.Argument(["fields"], nargs=-1),
         click.Option(["-m", "--migration"], is_flag=True, help="Also create its migration."),
         click.Option(["-f", "--factory"], is_flag=True, help="Also create its factory."),
         ValueOption(["--table"], help="Table name, instead of the plural of the model's."),
@@ -73,27 +132,43 @@ class MakeModelCommand:
         snake = snake_case(name)
         table = c.params["table"] or plural(snake)
         models_dir = target_dir(c, "app/models")
+        root = resolve_app_root(c.app)
+        custom = c.params["directory"] is not None
+        package = package_of(models_dir, root) if custom else "app.models"
+        imports: set[str] = set()
+
+        def find(target: str) -> Target:
+            if target == name:
+                return Target(name, table)
+            found, folder = find_target(target, [models_dir, root / "app" / "models"])
+            path = import_path(package if folder == models_dir else "app.models", found.module)
+            imports.add(f"from {path} import {target}")
+            return found
+
+        try:
+            fields = parse_fields(c.params["fields"] or ["name"], find, taken=MODEL_NAMES)
+        except ValueError as exc:
+            c.error(str(exc))
+            return 1
         app_dir = models_dir.parent
         base = models_dir / "base.py"
         if not base.exists() and not write_new_file(c, base, _stubs.MODEL_BASE):
             return 1
-        if not write_new_file(
-            c, models_dir / f"{snake}.py", _stubs.MODEL.format(name=name, table=table)
-        ):
+        source = _model_source(name, table, fields, imports)
+        if not write_new_file(c, models_dir / f"{snake}.py", source):
             return 1
-        module = f"app.models.{snake}"
+        module = import_path(package, snake)
         self._export(c, models_dir, module, name)
         if c.params["factory"]:
-            factory = _stubs.FACTORY.format(name=name, model_module=module)
+            factory = _factory_source(name, module, fields)
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
             if not write_new_file(c, factory_path, factory):
                 return 1
         if c.params["migration"]:
             clock = getattr(c.app, "clock", None)
             now = clock.now() if clock is not None else date_now()
-            columns = '    t.string("name", 255)\n'
             directory = database_dir(app_dir, "migrations")
-            return generate_migration(c, directory, f"create_{table}", now, columns=columns)
+            return generate_migration(c, directory, f"create_{table}", now, fields=fields)
         return 0
 
     def _export(self, c: ConsoleContext, models_dir: Path, module: str, name: str) -> None:

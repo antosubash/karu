@@ -420,8 +420,8 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 
 | Command | Writes |
 | --- | --- |
-| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (a SQLAlchemy model with `id`/`name`/timestamps, and `app/models/base.py` if it is missing), exported from `app/models/__init__.py`; `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
-| `make:migration <name>` | `app/database/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/database/migrations/__init__.py` |
+| `make:model <Name> [field:type ...] [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (a SQLAlchemy model with `id`, the [fields](#fields-of-a-model) or `name`, and timestamps, and `app/models/base.py` if it is missing), exported from `app/models/__init__.py`; `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
+| `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`, with the given [fields](#fields-of-a-model) or `<col>`. Added columns may be empty, because older rows have no value for them. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `make:handler <Name>` | `app/handlers/<snake>.py` with an `index` handler. With pages in `resources/js/pages/` it renders `<Name>/Index` and writes that page, with `resources/views/layouts/base.html` it does the same with `pages/<snake>/index`, and otherwise, or when the name starts with `Api`, it answers in JSON. Prints the route to add |
 | `make:test <Name>` | `tests/feature/test_<snake>.py` using the `client` fixture from `tests/conftest.py`, or `TestClient(create_options())` when there is none |
 | `make:event <Name>` | `app/events/<snake>.py` frozen dataclass |
@@ -433,3 +433,13 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 | `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, pass that tuple to `Options(workflows=WORKFLOWS)` |
 | `make:mail <Name>` | `app/mails/<snake>.py` `Mailable` class |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with a `<Model>Policy` class whose abilities allow nobody until you write them. Needs that model and `User` |
+
+### Fields of a model
+
+```bash
+python main.py make:model Post author:User title body:text 'published_at?' -m -f
+```
+
+Each field is `name:type`, and the model, its migration and its factory all get it. The types are `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date` and `datetime`. Without one the name decides: `published_at` is a `datetime`, `starts_on` a `date`, `is_open` a `bool`, `views_count` an `int`, and most others a `string`. End the field with `?` when it may be empty, in quotes because some shells expand it.
+
+The name of a model as the type makes a relation: `author:User` writes the column `author_id` with an index and a foreign key to `users`, and the relation `author`.

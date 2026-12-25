@@ -3,19 +3,32 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+
+import click
 
 from karu._internal.fs import resolve_app_root
 from karu.console.command import ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._common import MIGRATIONS_INIT
+from karu.scaffold._fields import (
+    TABLE_NAMES,
+    Field,
+    find_target,
+    guess_fields,
+    model_folders,
+    parse_fields,
+)
 from karu.scaffold._make_base import (
     database_dir,
     display_path,
     ensure_package,
     make_params,
+    package_of,
     snake_case,
 )
 from karu.scaffold._registry import append_entry
@@ -27,16 +40,25 @@ _CREATE_RE = re.compile(r"^create_(\w+?)(?:_table)?$")
 _ALTER_RE = re.compile(r"^add_(\w+?)_to_(\w+?)(?:_table)?$")
 
 
-def _render(snake: str, full_name: str) -> str:
+def _render(snake: str, full_name: str, fields: Sequence[Field]) -> str:
     created = _CREATE_RE.match(snake)
     if created:
         return _stubs.MIGRATION_CREATE.format(
-            snake=snake, full_name=full_name, table=created.group(1), columns=""
+            snake=snake,
+            full_name=full_name,
+            table=created.group(1),
+            columns="".join(field.migration() for field in fields),
         )
     altered = _ALTER_RE.match(snake)
     if altered:
+        fields = fields or guess_fields(altered.group(1).split("_and_"))
+        # Rows that are already there have no value for a new column.
+        added = [replace(field, nullable=True) for field in fields]
         return _stubs.MIGRATION_ALTER.format(
-            snake=snake, full_name=full_name, column=altered.group(1), table=altered.group(2)
+            snake=snake,
+            full_name=full_name,
+            columns="".join(field.migration() for field in added),
+            table=altered.group(2),
         )
     return _stubs.MIGRATION_BLANK.format(snake=snake, full_name=full_name)
 
@@ -55,7 +77,7 @@ def _unique_stamp(directory: Path, start: datetime) -> str:
 
 
 def create_migration_file(
-    directory: Path, snake: str, *, now: datetime, columns: str = ""
+    directory: Path, snake: str, *, now: datetime, fields: Sequence[Field] = ()
 ) -> tuple[Path, str]:
     """Write a new migration module and return ``(path, full_name)``.
 
@@ -67,22 +89,8 @@ def create_migration_file(
         raise FileExistsError(f"A migration named {snake!r} already exists: {clash.name}")
     full_name = f"m{_unique_stamp(directory, now)}_{snake}"
     path = directory / f"{full_name}.py"
-    created = _CREATE_RE.match(snake)
-    if created and columns:
-        source = _stubs.MIGRATION_CREATE.format(
-            snake=snake, full_name=full_name, table=created.group(1), columns=columns
-        )
-    else:
-        source = _render(snake, full_name)
-    path.write_text(source, encoding="utf-8")
+    path.write_text(_render(snake, full_name, fields), encoding="utf-8")
     return path, full_name
-
-
-def _package_of(directory: Path, root: Path | None) -> str:
-    resolved = directory.resolve()
-    if root is not None and resolved.is_relative_to(root.resolve()):
-        return ".".join(resolved.relative_to(root.resolve()).parts)
-    return ".".join(resolved.parts[-2:])
 
 
 def register_migration(
@@ -98,7 +106,7 @@ def register_migration(
     if not init.exists():
         init.write_text(MIGRATIONS_INIT, encoding="utf-8")
     text = init.read_text(encoding="utf-8")
-    package = _package_of(directory, root)
+    package = package_of(directory, root)
     alias = snake.upper()
     if re.search(rf"\b{alias}\b", text):  # imported, defined or listed under that name
         alias = f"{alias}_{full_name[1:15]}"
@@ -122,7 +130,7 @@ class MakeMigrationCommand:
     name = "make:migration"
     with_startup_hooks = False
     description = "Create a new timestamped migration file (create_<table> / add_<col>_to_<t>)."
-    params = make_params()
+    params = make_params(click.Argument(["fields"], nargs=-1))
 
     async def handle(self, c: ConsoleContext) -> int:
         raw_name: str = c.params["name"]
@@ -130,20 +138,33 @@ class MakeMigrationCommand:
         if not snake:
             c.error(f"Invalid migration name {raw_name!r}; use letters, digits, and underscores.")
             return 1
+        if c.params["fields"] and not (_ALTER_RE.match(snake) or _CREATE_RE.match(snake)):
+            c.error("Fields need a name like create_posts or add_slug_to_posts.")
+            return 1
+        try:
+            folders = model_folders(resolve_app_root(c.app))
+            fields = parse_fields(
+                c.params["fields"],
+                lambda model: find_target(model, folders)[0],
+                taken=TABLE_NAMES if _CREATE_RE.match(snake) else (),
+            )
+        except ValueError as exc:
+            c.error(str(exc))
+            return 1
         clock = getattr(c.app, "clock", None)
         now = clock.now() if clock is not None else date_now()
         app_dir = resolve_app_root(c.app) / "app"
         directory = c.params["directory"] or database_dir(app_dir, "migrations")
-        return generate_migration(c, directory, snake, now)
+        return generate_migration(c, directory, snake, now, fields=fields)
 
 
 def generate_migration(
-    c: ConsoleContext, directory: Path, snake: str, now: datetime, *, columns: str = ""
+    c: ConsoleContext, directory: Path, snake: str, now: datetime, *, fields: Sequence[Field] = ()
 ) -> int:
     """Create + register a migration, reporting on ``c``; returns the exit code."""
     try:
-        path, full_name = create_migration_file(directory, snake, now=now, columns=columns)
-    except FileExistsError as exc:
+        path, full_name = create_migration_file(directory, snake, now=now, fields=fields)
+    except (FileExistsError, ValueError) as exc:
         c.error(str(exc))
         return 1
     c.info(f"Created migration {display_path(path, c)}")

@@ -34,7 +34,7 @@ TEMPLATE_SKILLS_DIR = (
     REPO_ROOT / "packages" / "karu" / "src" / "karu" / "_starter_template" / ".agents" / "skills"
 )
 DOCS_DIR = REPO_ROOT / "packages" / "karu" / "src" / "karu" / "docs"
-_PYTHON_FENCE_RE = re.compile(r"```python\n(.*?)\n```", re.DOTALL)
+_PYTHON_FENCE_RE = re.compile(r"^( *)```python\n(.*?)^\1```", re.DOTALL | re.MULTILINE)
 
 EXPECTED_DOCS = (
     "ai.md",
@@ -355,7 +355,7 @@ def test_docs_python_fenced_blocks_compile() -> None:
     for doc_path in sorted(DOCS_DIR.glob("*.md")):
         text = doc_path.read_text(encoding="utf-8")
         for idx, match in enumerate(_PYTHON_FENCE_RE.finditer(text), start=1):
-            snippet = match.group(1)
+            snippet = textwrap.dedent(match.group(2))
             label = f"{doc_path.name}#block-{idx}"
             try:
                 compile(snippet, label, "exec")

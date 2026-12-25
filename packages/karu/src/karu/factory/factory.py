@@ -6,7 +6,7 @@ import contextlib
 import copy
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from karu._internal.hashable import hashable_key
 from karu._internal.models import is_mapped
@@ -21,6 +21,9 @@ from karu.factory._helpers import (
 )
 from karu.strings.case import snake
 from karu.strings.inflect import singular
+
+if TYPE_CHECKING:
+    from faker import Faker
 
 __all__ = ["Factory"]
 
@@ -56,7 +59,17 @@ def _infer_fk(target: Any, relation: str | None = None) -> str:
 
 
 class Factory[M]:
-    """Immutable fluent factory producing model instances or raw table rows."""
+    """Makes models, or rows of a table, with made-up values. Every method returns a new factory.
+
+    >>> class PostFactory(Factory[Post]):
+    ...     model = Post
+    ...
+    ...     def definition(self, fake: Faker) -> dict[str, Any]:
+    ...         return {"title": fake.sentence(), "body": fake.paragraph()}
+
+    ``await PostFactory().create(title="Hello")`` saves one, ``.count(3).create_many()`` saves
+    three, and ``make()`` and ``make_many()`` don't save. ``fake`` is a Faker instance.
+    """
 
     model: type[Any] | None = None
     table: str | None = None
@@ -99,7 +112,8 @@ class Factory[M]:
     ) -> Factory[dict[str, Any]]:
         return cast(Factory[dict[str, Any]], cls(table=table, definition_fn=definition, pk=pk))
 
-    def definition(self, fake: Any) -> dict[str, Any]:
+    def definition(self, fake: Faker) -> dict[str, Any]:
+        """The values of one row. Leave out what the caller has to give, such as a foreign key."""
         if self._definition_fn is not None:
             return dict(self._definition_fn(fake))
         raise NotImplementedError(
@@ -113,11 +127,17 @@ class Factory[M]:
         return clone
 
     def count(self, n: int) -> Self:
+        """How many :meth:`make_many` and :meth:`create_many` return."""
         if isinstance(n, bool) or n < 0:
             raise ValueError(f"Factory count must be >= 0, got {n!r}.")
         return self._clone(_count=n)
 
     def state(self, overrides_or_fn: StateItem | None = None, /, **kwargs: Any) -> Self:
+        """Change values, e.g. ``state(published_at=now())``, or by position with
+        ``state(lambda index: {"title": f"Post {index}"})``.
+
+        Give a usual state a name: ``def published(self) -> Self: return self.state(...)``.
+        """
         states = list(self._states)
         if overrides_or_fn is not None:
             states.append(overrides_or_fn)
@@ -128,14 +148,17 @@ class Factory[M]:
         return self._clone(_states=tuple(states))
 
     def sequence(self, *items: SequenceItem) -> Self:
+        """Take turns: ``count(4).sequence({"role": "admin"}, {"role": "member"})``."""
         if not items:
             raise ValueError("sequence() requires at least one item.")
         return self._clone(_sequence=tuple(items))
 
     def with_seed(self, seed: int) -> Self:
+        """Make the same values each time."""
         return self._clone(_seed=seed)
 
     def unique(self, field_name: str) -> Self:
+        """Never repeat a value of this field within one ``create_many()`` or ``make_many()``."""
         if field_name in self._unique_fields:
             return self._clone()
         return self._clone(_unique_fields=(*self._unique_fields, field_name))
@@ -148,6 +171,11 @@ class Factory[M]:
         foreign_key: str | None = None,
         parent_pk: str | None = None,
     ) -> Self:
+        """Give each row a parent, one that exists or one that a factory makes for all of them.
+
+        ``PostFactory().for_parent(user)`` sets ``user_id``, from the name of the parent's class.
+        ``PostFactory().for_parent(UserFactory(), relation="author")`` sets ``author_id``.
+        """
         spec = _ParentSpec(parent_or_factory, relation, foreign_key, parent_pk)
         return self._clone(_parents=(*self._parents, spec))
 
@@ -159,6 +187,11 @@ class Factory[M]:
         relation: str | None = None,
         foreign_key: str | None = None,
     ) -> Self:
+        """Also make ``count`` children of each row, when it is saved.
+
+        ``UserFactory().has(PostFactory(), 3, relation="author")`` saves a user with three posts
+        whose ``author_id`` is the user. Without ``relation`` it is ``user_id``.
+        """
         if isinstance(count, bool) or count < 0:
             raise ValueError(f"has() count must be >= 0, got {count!r}.")
         spec = _HasSpec(child_factory, count=count, relation=relation, foreign_key=foreign_key)
@@ -192,10 +225,18 @@ class Factory[M]:
 
     def _instantiate(self, attrs: dict[str, Any]) -> M:
         if self._model is not None:
-            return cast(M, _new_model(self._model, attrs))
+            try:
+                return cast(M, _new_model(self._model, attrs))
+            except TypeError as exc:
+                exc.add_note(f"{self._label()} gave {sorted(attrs)}; compare it with the model.")
+                raise
         if self._table is not None:
             return cast(M, dict(attrs))
         raise TypeError("Factory must specify a model or table.")
+
+    def _label(self) -> str:
+        own = type(self).__qualname__
+        return own if type(self) is not Factory else f"The factory of {self._model!r}"
 
     def make(self, overrides_map: Mapping[str, Any] | None = None, /, **overrides: Any) -> M:
         """Build one ``M``; after ``count(n)`` use :meth:`make_many` (list form deprecated)."""

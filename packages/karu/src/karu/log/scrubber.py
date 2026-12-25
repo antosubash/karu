@@ -23,6 +23,7 @@ from karu.log._secret_text import (
     SECRET_KEYS,
     names_secret,
     normalize_extra_keys,
+    normalize_key,
     redact_text,
 )
 
@@ -154,9 +155,7 @@ class _Scrubber:
         repeats: Counter[str] = Counter()
         for k, item in fields.items():
             name = self.scrub_key(k)
-            # Compare text only: a column, for example, refuses to be compared.
-            is_same = isinstance(k, str) and name == k
-            if isinstance(name, str) and not is_same and name in shown:
+            if isinstance(name, str) and name in shown:
                 name = _next_free_key(name, shown, repeats)
             shown[name] = self.scrub(item, key=_key_text(k), parents=inside)
         return shown
@@ -181,12 +180,16 @@ class _Scrubber:
     def _scrub_member(self, member: Enum, parents: tuple[int, ...]) -> Any:
         """Return ``member`` itself, unless its value holds a secret or its name says so."""
         value = member.value
+        if self._names_secret(member.name):
+            # ``PASSWORD = "password"`` names a field, and ``TOKEN = 2`` is one of several kinds.
+            is_name = isinstance(value, str) and (
+                normalize_key(value) in SECRET_KEYS | {normalize_key(member.name)}
+            )
+            is_number = isinstance(value, int) and abs(value) < 1000
+            if not is_name and not is_number:
+                return REDACTED
         if isinstance(value, _PLAIN_TYPES):
             return member
-        # ``PASSWORD = "password"`` names a field.
-        is_name = isinstance(value, str) and self._names_secret(value)
-        if self._names_secret(member.name) and not is_name:
-            return REDACTED
         before = value if isinstance(value, str) else repr(value)
         cleaned = self.scrub(value, parents=parents)
         shown = cleaned if isinstance(cleaned, str) else repr(cleaned)

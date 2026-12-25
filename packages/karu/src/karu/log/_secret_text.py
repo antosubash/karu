@@ -8,7 +8,14 @@ from functools import lru_cache
 
 from karu._internal.password_fields import PASSWORD_FIELDS
 
-__all__ = ["REDACTED", "SECRET_KEYS", "names_secret", "normalize_extra_keys", "redact_text"]
+__all__ = [
+    "REDACTED",
+    "SECRET_KEYS",
+    "names_secret",
+    "normalize_extra_keys",
+    "normalize_key",
+    "redact_text",
+]
 
 REDACTED = "[REDACTED]"
 
@@ -50,18 +57,21 @@ SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
 _SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in SECRET_KEYS)
 # In names such as ``dbPassword`` and ``AWSSecretKey``.
 _WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-# In ``x-api-key``, and in ``user[password]``, which a URL writes as ``user%5Bpassword%5D``.
-_SEPARATOR_RE = re.compile(r"(?:%[0-9a-f]{2}|[\W_])+")
-_PART_END_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[^\w-])+")
+# In ``x-api-key``, and in ``user[password]``, which a URL writes as ``user%5Bpassword%5D``. Not a
+# "/" or a space, so that a path or a sentence that ends in ``token`` isn't a name.
+_SEPARATOR_RE = re.compile(r"(?:%[0-9a-f]{2}|[-_.\[\]])+")
+_PART_END_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[.\[\]])+")
+# In ``password[0]`` and ``token[]``.
+_INDEX_RE = re.compile(r"(?:\[\d{0,9}\]|%5B\d{0,9}%5D){1,4}\Z", re.IGNORECASE)
 _MAX_CACHED_NAME = 64
 
 
-def _normalize_key(key: str) -> str:
-    return _SEPARATOR_RE.sub("_", key.lower()).strip("_")
+def normalize_key(key: str) -> str:
+    return _SEPARATOR_RE.sub("_", key.lower().replace(" key", "_key")).strip("_: ")
 
 
 def normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
-    return frozenset(name for key in extra_secret_keys if key and (name := _normalize_key(key)))
+    return frozenset(name for key in extra_secret_keys if key and (name := normalize_key(key)))
 
 
 def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
@@ -72,12 +82,13 @@ def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
 
 @lru_cache(maxsize=1024)
 def _is_secret_name(key: str, extra_keys: frozenset[str]) -> bool:
+    key = _INDEX_RE.sub("", key)
     suffixes = (*_SECRET_KEY_SUFFIXES, *(f"_{name}" for name in extra_keys))
     last_part = next(filter(None, reversed(_PART_END_RE.split(key))), "")  # of ``card[pin]``
     return any(
         name in SECRET_KEYS or name in extra_keys or name.endswith(suffixes)
         for text in (key, last_part)
-        for name in (_normalize_key(text), _normalize_key(_WORD_START_RE.sub("_", text)))
+        for name in (normalize_key(text), normalize_key(_WORD_START_RE.sub("_", text)))
     )
 
 
@@ -109,7 +120,7 @@ _QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]++)=")
 # further encoding turns the ``%`` into ``%25``.
 _ENCODED_NAME_RE = re.compile(
     r"""(?:%(?:25){0,8}[0-9A-F]{2}|(?<![\w%-]))([\w-]++)
-        (?:(?:%(?:25){0,8}(?:5D|2[27]))++(?:%(?:25){0,8}3[AD]|=)|%(?:25){0,8}3[AD])""",
+        (?:(?:%(?:25){0,8}(?:5B\d*+%(?:25){0,8}5D|5D|2[27]))++(?:%(?:25){0,8}3[AD]|=)|%(?:25){0,8}3[AD])""",
     re.VERBOSE | re.IGNORECASE,
 )
 # The start of an option in a command. A password such as ``-hunter2`` isn't one.
@@ -119,7 +130,7 @@ _FIELD_NAME_RE = re.compile(
     rf"""
     # password=x, x-api-key: x, user[password]=x and API key: x
     (?<![\w-])((?:(?i:access|api|app|private|secret)[ ](?=(?i:key)\b))?[\w-]++)
-        \]?[^\S\n]*+(?:[:!]=|=>|==?=?|:)[^\S\n]*+
+        (?:\[\d*+\]|\])*+[^\S\n]*+(?:[:!]=|=>|==?=?|:)[^\S\n]*+
     # --password x
     | (?<![\w-])(--[\w-]++)[ \t]++(?!{_OPTION})(?=\S)
     # 'password': 'x', also in JSON inside a string, and config['password'] = 'x'
@@ -134,28 +145,38 @@ _FIELD_NAME_RE = re.compile(
 
 # Punctuation ends a bare value only when no more of the value, or another field, follows it.
 _INSIDE_VALUE = r"(?=[\w!@#$%^*+~])(?!amp;|[\w-]{1,64}\]?[ ]?[=:])"
-# A string that was cut off runs to the end of the line, so that the rest of a traceback stays
-# readable. An escaped one ends at a quote with as many backslashes as it started with.
+# A string that was cut off runs to the end of the line, and a long one stops at a frame, so that
+# the rest of a traceback stays readable. An escaped one ends at a quote with as many backslashes
+# as it started with.
+_IN_LONG_STRING = r'(?:(?!\n[ |+]*File ").)*?'
 _QUOTED = (
-    r"""(?i:[rbuf]{0,2})(?:\'{3}.*?\'{3}|"{3}.*?"{3}|(?:\'{3}|"{3})[^\n]*"""
+    r"""(?i:[rbuf]{0,2})(?:"""
+    rf"""\'{{3}}{_IN_LONG_STRING}\'{{3}}|"{{3}}{_IN_LONG_STRING}"{{3}}|(?:\'{{3}}|"{{3}})[^\n]*"""
     r"""|'(?:[^'\\]|\\.)*+'|"(?:[^"\\]|\\.)*+"|(\\++)(['"]).*?(?<!\\)\1\2|\\*+['"][^\n]*)"""
 )
 _IN_QUERY = rf"(?:[^&#\s'\"]|['\"]{_INSIDE_VALUE})"
 _QUERY_VALUE_RE = re.compile(rf"{_QUOTED}{_IN_QUERY}*+|{_IN_QUERY}++", re.DOTALL)
-_BRACKETED = r"[^()\[\]{}]"
-for _ in range(3):  # how deep a collection over several lines can be
-    _BRACKETED = rf"(?:[^()\[\]{{}}]|[(\[{{]{_BRACKETED}*+[)\]}}])"
-_CALL_OR_COLLECTION = rf"[\w.]*[(\[{{](?:{_BRACKETED}*+[)\]}}]|[^\n]*)"
 _BARE = rf"(?:[^\s,)\]}}&'\"]|[,&'\")\]}}]{_INSIDE_VALUE})++"
-_ENCLOSED_VALUE_RE = re.compile(rf"{_QUOTED}|{_CALL_OR_COLLECTION}(?:{_BARE})?", re.DOTALL)
+_QUOTED_VALUE_RE = re.compile(_QUOTED, re.DOTALL)
 _BARE_VALUE_RE = re.compile(_BARE)
-# The rest of ``api_key: str | None = 'x'`` after ``str``.
-_ANNOTATED_RE = re.compile(r"[ \t]*+(?:\|[ \t]*+[\w.\[\]]++[ \t]*+)*+=[ \t]*+")
+_OPENING_BRACKET_RE = re.compile(r"[\w.]*[(\[{]")
+# Brackets in a string don't count.
+_TO_NEXT_BRACKET_RE = re.compile(
+    r"""(?:(\\++)(['"])[^\n]*?(?<!\\)\1\2|'(?:[^'\\\n]|\\.)*+'|"(?:[^"\\\n]|\\.)*+"|[^()\[\]{}'"])*+"""
+    r"([()\[\]{}])"
+)
+_CLOSING = {"(": ")", "[": "]", "{": "}"}
+_MAX_NESTED = 16
+_LINE_RE = re.compile(r"[^\n]*")
+# What a value goes on with in source code: ``api_key: str | None = 'x'`` and ``f(x) or 'y'``.
+_CONTINUED_RE = re.compile(r"[ \t]*+(?:=(?!=)|[|+%]|(?:or|and|if|else)\b)[ \t]*+")
+# ``password: |`` in YAML, with the value on the lines below.
+_BLOCK_RE = re.compile(r"[|>][-+\d]{0,2}[ \t]*+(?=\n)")
 # ``Cookie: a=1; b=2`` and ``Authorization: Digest user="x", response="y"`` take the whole line,
 # but in ``f(cookie=make(a), b=1)`` the value ends before the comma.
 _HEADER_NAMES = ("authorization", "cookie")
-_HEADER_OBJECT_RE = re.compile(rf"None|{_QUOTED}|{_CALL_OR_COLLECTION}", re.DOTALL)
 _HEADER_OBJECT_END_RE = re.compile(r"[ \t]*+(?:[,)\]}\r\n]|\Z)")
+_NONE_RE = re.compile(r"None\b")
 _OPENING_QUOTE_RE = re.compile(r"\\{0,64}['\"]\Z")
 
 # Every match of a pattern above has one of these characters, which
@@ -247,28 +268,72 @@ def _find_fields(text: str, extra_keys: frozenset[str]) -> Iterator[_Span]:
 
 def _find_value_end(text: str, field: re.Match[str]) -> int:
     """Where the value of ``field`` ends; the end of ``field`` when it has none."""
-    end = field.end()
+    start = field.end()
     if field.lastindex != 1:
-        return _match_end(end, text, _ENCLOSED_VALUE_RE, _BARE_VALUE_RE)
+        return _find_one_end(text, start)
     if field[1].lower().endswith(_HEADER_NAMES):
         return _find_header_end(text, field)
+    if block := _BLOCK_RE.match(text, start):
+        return _find_block_end(text, field.start(), block.end())
     # A collection isn't part of a URL, as in ``x&credentials=['a', 'b']``.
-    if text[max(0, field.start() - 1)] in "?&" and text[end : end + 1] not in ("[", "{", "("):
-        end = _match_end(end, text, _QUERY_VALUE_RE, _ENCLOSED_VALUE_RE, _BARE_VALUE_RE)
+    in_query = text[max(0, field.start() - 1)] in "?&" and text[start : start + 1] not in _CLOSING
+    if in_query and (value := _QUERY_VALUE_RE.match(text, start)):
+        end = value.end()
     else:
-        end = _match_end(end, text, _ENCLOSED_VALUE_RE, _BARE_VALUE_RE)
-    while end > field.end() and (default := _ANNOTATED_RE.match(text, end)):
-        end = _match_end(default.end(), text, _ENCLOSED_VALUE_RE, _BARE_VALUE_RE)
+        end = _find_one_end(text, start)
+    while end > start and (operator := _CONTINUED_RE.match(text, end)):
+        start = operator.end()
+        end = _find_one_end(text, start)
     return end
 
 
-def _match_end(start: int, text: str, *patterns: re.Pattern[str]) -> int:
-    """Where the first of ``patterns`` that matches at ``start`` ends, or ``start``."""
-    return next((found.end() for p in patterns if (found := p.match(text, start))), start)
+def _find_one_end(text: str, start: int) -> int:
+    end = _find_object_end(text, start)
+    # After a string nothing follows, but after a call it can, as in ``make(a).key``.
+    if end > start and text[end - 1] not in _CLOSING.values():
+        return end
+    bare = _BARE_VALUE_RE.match(text, end)
+    return bare.end() if bare else end
+
+
+def _find_object_end(text: str, start: int) -> int:
+    """Where a string, a call or a collection ends, or ``start`` when none starts there."""
+    if quoted := _QUOTED_VALUE_RE.match(text, start):
+        return quoted.end()
+    opening = _OPENING_BRACKET_RE.match(text, start)
+    if opening is None:
+        return start
+    line = _LINE_RE.match(text, opening.end())
+    end_of_line = line.end() if line else len(text)
+    is_call = opening.end() > start + 1
+    expected = [_CLOSING[opening[0][-1]]]
+    position = opening.end()
+    while expected:
+        found = _TO_NEXT_BRACKET_RE.match(text, position)
+        if found is None or len(expected) > _MAX_NESTED:
+            return end_of_line
+        bracket, position = found[3], found.end()
+        if bracket in _CLOSING:
+            if is_call:  # source code, where more of the secret can follow
+                return end_of_line
+            expected.append(_CLOSING[bracket])
+        elif bracket != expected.pop():
+            return end_of_line
+    return position
+
+
+def _find_block_end(text: str, start: int, end: int) -> int:
+    """Where the lines below ``end`` stop that are indented more than the line of ``start``."""
+    line_start = text.rfind("\n", 0, start) + 1
+    indent = start - line_start - len(text[line_start:start].lstrip(" \t"))
+    lines = re.compile(rf"(?:\n[ \t]*+(?=\n)|\n[ \t]{{{min(indent, 1000) + 1},}}[^\n]*)*+")
+    block = lines.match(text, end)
+    return block.end() if block else end
 
 
 def _find_header_end(text: str, field: re.Match[str]) -> int:
-    end = _match_end(field.end(), text, _HEADER_OBJECT_RE)
+    none = _NONE_RE.match(text, field.end())
+    end = none.end() if none else _find_object_end(text, field.end())
     if end > field.end() and _HEADER_OBJECT_END_RE.match(text, end):
         return end
     line = r"[^\r\n]*+"
@@ -280,4 +345,5 @@ def _find_header_end(text: str, field: re.Match[str]) -> int:
             rf"(?:={mark}(?:(?!{mark})[^\r\n])*+{mark}"
             rf"|(?!(?<!\\){mark}(?!\w))[^\r\n])*+"
         )
-    return _match_end(end, text, re.compile(line))
+    rest = re.compile(line).match(text, end)
+    return rest.end() if rest else end

@@ -17,18 +17,23 @@ op: Any = importlib.import_module("re._constants")
 
 # These read a name or a value that another pattern found, or decide on the shortcut itself.
 _HELPERS = {
-    "_WORD_START_RE",
-    "_SEPARATOR_RE",
+    "OPTION_RE",
+    "_BARE_VALUE_RE",
+    "_BLOCK_RE",
+    "_CONTINUED_RE",
+    "_HEADER_OBJECT_END_RE",
+    "_INDEX_RE",
+    "_LINE_RE",
+    "_MAY_HOLD_SECRET_RE",
+    "_NONE_RE",
+    "_OPENING_BRACKET_RE",
+    "_OPENING_QUOTE_RE",
     "_PART_END_RE",
     "_QUERY_VALUE_RE",
-    "OPTION_RE",
-    "_ENCLOSED_VALUE_RE",
-    "_BARE_VALUE_RE",
-    "_ANNOTATED_RE",
-    "_HEADER_OBJECT_RE",
-    "_HEADER_OBJECT_END_RE",
-    "_OPENING_QUOTE_RE",
-    "_MAY_HOLD_SECRET_RE",
+    "_QUOTED_VALUE_RE",
+    "_SEPARATOR_RE",
+    "_TO_NEXT_BRACKET_RE",
+    "_WORD_START_RE",
 }
 _SEARCHES = {
     name: pattern

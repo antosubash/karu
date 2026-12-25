@@ -89,6 +89,17 @@ async def test_debug_answers_hide_the_secrets_that_the_log_hides() -> None:
             assert "marlin" not in text
 
 
+async def test_debug_answers_hide_the_parts_of_a_login() -> None:
+    async def boom(request: Request) -> Response:
+        raise RuntimeError("no user for abc123, session s3ss10n is gone")
+
+    options = _options(lambda r: r.get("/boom", boom), env={"APP_DEBUG": "true"})
+    headers = {**_JSON, "Authorization": "Bearer abc123", "Cookie": "a=1; sid=s3ss10n"}
+    async with TestClient(options) as client:
+        text = (await client.get("/boom", headers=headers)).text
+        assert "no user for [REDACTED], session [REDACTED] is gone" in text
+
+
 async def test_a_header_cannot_uncover_a_secret_on_the_debug_page() -> None:
     async def boom(request: Request) -> Response:
         raise RuntimeError("password=abc-hunter2")

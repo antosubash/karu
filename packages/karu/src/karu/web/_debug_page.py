@@ -39,6 +39,7 @@ SECRET_HEADERS: frozenset[str] = frozenset(
     }
 )
 
+_MIN_SECRET_LENGTH = 6
 _RIGHT_TO_LEFT = frozenset({"ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"})
 _STYLE = (
     "<style>:root{color-scheme:light dark}"
@@ -82,6 +83,11 @@ def scrub_secret_text(text: str, request: Request) -> str:
     """Redact secrets in ``text``, including the request's own secret header values."""
     keys = _app_secret_keys(request)
     values = {str(val) for key, val in request.headers.items() if _is_secret_header(key, keys)}
+    # An error can name only the token, or only the value of one cookie.
+    parts = [c.partition("=")[2] for c in request.headers.get("cookie", "").split(";")]
+    parts.append(request.headers.get("authorization", "").partition(" ")[2])
+    # A shorter one is in many words, and is no secret.
+    values.update(part.strip() for part in parts if len(part.strip()) >= _MIN_SECRET_LENGTH)
     return redact_text(text, normalize_extra_keys(keys), also=values)
 
 

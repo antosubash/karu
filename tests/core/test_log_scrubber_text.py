@@ -92,7 +92,20 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
         ("Bad 'cookie={'sid': 'hunter2'}': unknown", f"Bad 'cookie={R}': unknown"),
         ("'cookie=Cookie('sid', 'hunter2') failed'", f"'cookie={R}'"),
         ("/x?token=b'x'hunter2&a=1", f"/x?token={R}&a=1"),
+        ("x(credentials=[('a', 'p)w'), ('b', 'hunter2')], c=1)", f"x(credentials={R}, c=1)"),
+        ("x(credentials={'a': ('b', 'p)w'), 'c': 'hunter2'}, d=1)", f"x(credentials={R}, d=1)"),
+        ("x(cookie=[('a', 'p)w'), ('sid', 'hunter2')])", f"x(cookie={R})"),
+        ("credentials=['p)w', 'hunter2'] b", f"credentials={R} b"),
+        ("credentials=['a', (1], 'hunter2'\nb", f"credentials={R}\nb"),
+        (r'\"credentials\": [\"p]w\", \"hunter2\"], \"a\": 1', rf'\"credentials\": {R}, \"a\": 1'),
+        ("token[]=hunter2 password[0]=hunter2", f"token[]={R} password[0]={R}"),
+        ("/x?token%5B%5D=hunter2&password[0]=hunter2", f"/x?token%5B%5D={R}&password[0]={R}"),
+        ("a:\n  password: |\n    hunter2\n\n    hunter2\n  b: 1", f"a:\n  password: {R}\n  b: 1"),
         # Source lines in a traceback
+        ("login(password=get(str(x)) or 'hunter2')\nb", f"login(password={R}\nb"),
+        ("login(password=get(x) or 'hunter2')", f"login(password={R})"),
+        ("password = 'a' + 'hunter2' if x else 'hunter2'", f"password = {R}"),
+        ('token="""\n  File "a.py", line 1\n    x"""', f'token={R}\n  File "a.py", line 1\n    x"""'),
         ("password = token = value = 'a hunter2'", f"password = {R}"),
         ("api_key: Optional[str] = 'a hunter2'", f"api_key: {R}"),
         ("password=ab(c)-hunter2 b=1", f"password={R} b=1"),
@@ -199,26 +212,29 @@ class _Setting(enum.StrEnum):
     LINK = "/reset?token=hunter2"
 
 
-class _Binary(enum.Enum):
+class _Named(enum.Enum):
     SECRET = b"hunter2"
+    API_KEY = "hunter2-app-secret"
+    DB_PASSWORD = 90210
 
 
 class _Plain(enum.Enum):
     PASSWORD = "password"  # the name of a field, not a secret
-    NUMBER = 3
+    TOKEN = 3
     PAIR = (1, "b")
 
 
 def test_enum_members_and_paths_are_redacted() -> None:
     values = [
         _Url.CACHE,
-        _Binary.SECRET,
+        *_Named,
         *_Setting,
         Path("/x?token=hunter2"),
         PurePosixPath("password=hunter2"),
     ]
     assert "hunter2" not in repr(scrub_value(values))
     assert "hunter2" not in repr([scrub_value(value) for value in values])
+    assert "90210" not in repr(scrub_value(values))
     kept = [*_Plain, Path("/srv/app")]
     assert all(scrub_value(value) is value for value in kept)
 
@@ -237,6 +253,7 @@ def test_keys_of_a_mapping_are_redacted() -> None:
 def test_keys_that_differ_only_in_their_secret_are_all_kept() -> None:
     shown = scrub_value({"/x?token=a": 1, "/x?token=b": 2, "/x?token=c": 3})
     assert shown == {f"/x?token={R}": 1, f"/x?token={R} (2)": 2, f"/x?token={R} (3)": 3}
+    assert scrub_value({"token=a": 1, f"token={R}": 2}) == {f"token={R}": 1, f"token={R} (2)": 2}
     stream = io.StringIO()
     create_logger(LogConfig(format="json"), stream=stream).info("x", **{"token=a": 1, "token=b": 2})
     line = json.loads(stream.getvalue())
@@ -269,7 +286,10 @@ def test_names_of_nested_fields_are_secret() -> None:
     assert is_secret_key("card[pin]", extra_secret_keys=["pin"])
     assert is_secret_key("пин", extra_secret_keys=["пин"])
     assert not is_secret_key("имя", extra_secret_keys=["пин", "--"])
-    assert not is_secret_key("password.length")
+    assert is_secret_key("token[]")
+    assert is_secret_key("password[0]")
+    for name in ("password.length", "/oauth/token", "POST /password", "Enter a valid token"):
+        assert not is_secret_key(name), name
 
 
 def test_a_secret_option_of_a_command_is_redacted() -> None:
@@ -296,7 +316,9 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
         "\\", "password ", "password=\\'", "\\'password\\'", "'password': ", "password: a,", "%25",
         "%3D", "token%3D", "a-", "--token ", "https://a", "cookie: =\"", "cookie: a='", "cookie:",
         "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t", "25",
-        "token:cookie:", "[b'password', ", "password=;", "password={'token': ",
+        "token:cookie:", "password=[", "password=['", "password=[ '", "password: |\n ",
+        "password=a or ", "password=f(x) + ", "[]", "%5B%5D", "password=('a' ", "[b'password', ",
+        "password=;", "password={'token': ",
         "'password\":", "'password': ", "'''cookie://", "cookie=\\'a\\'x\n",
         "cookie='''a''' x\n",
         "\"cookie: a=\"", "a;password='", "password=';", "'a=", "password: a| b",

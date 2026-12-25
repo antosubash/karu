@@ -245,7 +245,7 @@ uv run python main.py admin:grant ada@example.com
 - **Model CRUD:** Search, sort, paginate, create, edit, soft-delete, and restore listed `Resource` models. Columns marked `info=orm.HIDDEN` and `orm.EncryptedText` are never queried, shown, or edited.
 - **Operational pages (`can_operate`):** "Needs attention" overview, failed queue jobs (inspect/retry/delete), scheduled tasks (next run, late detection, run now), durable workflows (inspect/retry/cancel), cache stores (clear), feature flags (override/reset), and audit history.
 - **Admin CLI commands:**
-  - `admin:grant <email>` — grant panel access (creates the user if missing for `orm.Model` apps)
+  - `admin:grant <email>` — grant panel access (offers to create the user if missing, for `orm.Model` apps)
   - `admin:revoke <email>` — revoke access immediately
   - `admin:members` — list granted admins
   - `admin:check [--mail=<addr>]` — check for failed jobs, pending migrations, late tasks, or failed workflows (exits `1` if issues exist; schedule with `--mail=` for alerting)

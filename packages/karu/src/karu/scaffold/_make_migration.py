@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Sequence
 from dataclasses import replace
@@ -20,6 +21,7 @@ from karu.scaffold._fields import (
     Field,
     find_target,
     guess_fields,
+    import_lines,
     model_folders,
     parse_fields,
 )
@@ -33,7 +35,12 @@ from karu.scaffold._make_base import (
 )
 from karu.scaffold._registry import append_entry
 
-__all__ = ["MakeMigrationCommand", "create_migration_file", "register_migration"]
+__all__ = [
+    "MakeMigrationCommand",
+    "add_table_migration",
+    "create_migration_file",
+    "register_migration",
+]
 
 _MIGRATION_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 _CREATE_RE = re.compile(r"^create_(\w+?)(?:_table)?$")
@@ -77,7 +84,12 @@ def _unique_stamp(directory: Path, start: datetime) -> str:
 
 
 def create_migration_file(
-    directory: Path, snake: str, *, now: datetime, fields: Sequence[Field] = ()
+    directory: Path,
+    snake: str,
+    *,
+    now: datetime,
+    fields: Sequence[Field] = (),
+    source: str | None = None,
 ) -> tuple[Path, str]:
     """Write a new migration module and return ``(path, full_name)``.
 
@@ -89,7 +101,8 @@ def create_migration_file(
         raise FileExistsError(f"A migration named {snake!r} already exists: {clash.name}")
     full_name = f"m{_unique_stamp(directory, now)}_{snake}"
     path = directory / f"{full_name}.py"
-    path.write_text(_render(snake, full_name, fields), encoding="utf-8")
+    text = _render(snake, full_name, fields) if source is None else source.format(name=full_name)
+    path.write_text(text, encoding="utf-8")
     return path, full_name
 
 
@@ -151,19 +164,66 @@ class MakeMigrationCommand:
         except ValueError as exc:
             c.error(str(exc))
             return 1
-        clock = getattr(c.app, "clock", None)
-        now = clock.now() if clock is not None else date_now()
         app_dir = resolve_app_root(c.app) / "app"
         directory = c.params["directory"] or database_dir(app_dir, "migrations")
-        return generate_migration(c, directory, snake, now, fields=fields)
+        return generate_migration(c, directory, snake, _now(c), fields=fields)
+
+
+def add_table_migration(c: ConsoleContext, module: str, function: str, ready_made: str) -> None:
+    """Add the migration ``function`` of ``module``, unless the app has its tables already.
+
+    A generated class needs those tables. An app has them when its code calls ``function``, or
+    Karu's ``ready_made`` migration.
+    """
+    app_dir = resolve_app_root(c.app) / "app"
+    if any(_uses(path, {function, ready_made}) for path in app_dir.rglob("*.py")):
+        return
+    title = function.replace("_", " ").capitalize()
+    imports = import_lines(
+        [
+            "from karu.migrate import Migration",
+            "from karu.schema import Schema",
+            f"from {module} import {function}",
+        ]
+    )
+    source = _stubs.MIGRATION_TABLES.format(title=title, imports=imports, function=function)
+    directory = database_dir(app_dir, "migrations")
+    generate_migration(c, directory, function, _now(c), source=source)
+
+
+def _uses(path: Path, names: set[str]) -> bool:
+    """Whether the code at ``path`` names one of ``names``. A comment or docstring doesn't count."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return False
+    return any(
+        (isinstance(node, ast.Name) and node.id in names)
+        or (isinstance(node, ast.Attribute) and node.attr in names)
+        or (isinstance(node, ast.alias) and node.name in names)
+        for node in ast.walk(tree)
+    )
+
+
+def _now(c: ConsoleContext) -> datetime:
+    clock = getattr(c.app, "clock", None)
+    return clock.now() if clock is not None else date_now()
 
 
 def generate_migration(
-    c: ConsoleContext, directory: Path, snake: str, now: datetime, *, fields: Sequence[Field] = ()
+    c: ConsoleContext,
+    directory: Path,
+    snake: str,
+    now: datetime,
+    *,
+    fields: Sequence[Field] = (),
+    source: str | None = None,
 ) -> int:
     """Create + register a migration, reporting on ``c``; returns the exit code."""
     try:
-        path, full_name = create_migration_file(directory, snake, now=now, fields=fields)
+        path, full_name = create_migration_file(
+            directory, snake, now=now, fields=fields, source=source
+        )
     except (FileExistsError, ValueError) as exc:
         c.error(str(exc))
         return 1

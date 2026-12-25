@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 __all__ = [
     "COMMAND",
     "EVENT",
     "FACTORY",
-    "HANDLER_JSON",
     "HANDLER_PAGE",
     "HANDLER_VIEW",
     "LISTENER",
     "MIGRATION_ALTER",
     "MIGRATION_BLANK",
     "MIGRATION_CREATE",
+    "MIGRATION_TABLES",
     "MODEL",
     "MODELS_INIT",
     "MODEL_BASE",
@@ -23,6 +25,7 @@ __all__ = [
     "TEST_WITH_CLIENT",
     "VIEW",
     "WORKFLOWS_INIT",
+    "json_handler",
 ]
 
 MODEL_BASE = '''"""The base class of every model in this app."""
@@ -139,23 +142,53 @@ async def up(schema: Schema) -> None:
 MIGRATION = Migration(name="{full_name}", up=up)
 '''
 
+# The doubled braces are filled in last, with the name of the migration.
+MIGRATION_TABLES = '''"""{title}."""
+
+from __future__ import annotations
+
+{imports}
+
+async def up(schema: Schema) -> None:
+    """{title}, where they are missing."""
+    await {function}(schema)
+
+
+MIGRATION = Migration(name="{{name}}", up=up)
+'''
+
 _HANDLER_HEAD = '''"""The {slug} resource, routed in app/routes/{routes}.py."""
 
 from __future__ import annotations
 
 '''
 
-HANDLER_JSON = (
-    _HANDLER_HEAD
-    + '''from karu.web import Request, Response, json_response
+# Each action's docstring, what it returns and the response function that this needs.
+_JSON_ACTIONS = {
+    "index": ("List {slug}.", 'json_response({{"items": []}})', "json_response"),
+    "store": ("Create one of {slug}.", "created({{}})", "created"),
+    "show": ("Show one of {slug}.", "json_response({{}})", "json_response"),
+    "update": ("Change one of {slug}.", "json_response({{}})", "json_response"),
+    "destroy": ("Delete one of {slug}.", "no_content()", "no_content"),
+}
 
 
-async def index(request: Request) -> Response:
-    """List {slug}."""
+def json_handler(slug: str, actions: Sequence[str]) -> str:
+    """The module of a JSON handler with ``actions``."""
+    used = sorted({_JSON_ACTIONS[action][2] for action in actions})
+    head = _HANDLER_HEAD.format(slug=slug, routes="api")
+    imports = f"from karu.web import {', '.join(['Request', 'Response', *used])}\n"
+    functions = [
+        f'''async def {action}(request: Request) -> Response:
+    """{about.format(slug=slug)}"""
     del request
-    return json_response({{"items": []}})
+    return {result.format()}
 '''
-)
+        for action in actions
+        for about, result, _ in (_JSON_ACTIONS[action],)
+    ]
+    return f"{head}{imports}\n\n" + "\n\n".join(functions)
+
 
 HANDLER_PAGE = (
     _HANDLER_HEAD
@@ -302,10 +335,9 @@ async def _run(db: DB) -> None:
 
 WORKFLOWS_INIT = '''"""Durable workflows. Pass the tuple to `Options(workflows=WORKFLOWS)`.
 
-`python main.py make:workflow <Name>` adds new ones to this tuple. Runs are kept in tables of their
-own: add `workflows_migration()` from `karu.workflow` to `Options(migrations=...)`. To sleep, a
-workflow needs `queue:work` and `QUEUE_DRIVER=redis`, or `database` with a migration that calls
-`create_queue_tables(schema)` from `karu.queue`.
+`python main.py make:workflow <Name>` adds new ones to this tuple, and the first time a migration
+for the tables that keep the runs. To sleep, a workflow needs `queue:work` and `QUEUE_DRIVER=redis`,
+or `database` with a migration that calls `create_queue_tables(schema)` from `karu.queue`.
 """
 
 from __future__ import annotations

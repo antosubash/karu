@@ -10,11 +10,13 @@ __all__ = [
     "PUSH_SCRIPT",
     "RELEASE_SCRIPT",
     "RENEW_SCRIPT",
+    "WAITING_SCRIPT",
 ]
 
-# KEYS: [payload_key, ready_list, delayed_zset, attempts_hash]
-# ARGV: [job_id, payload_json, available_at_str, now_str, attempts_str]
+# KEYS: [payload_key, ready_list, delayed_zset, attempts_hash, queue_names_set]
+# ARGV: [job_id, payload_json, available_at_str, now_str, attempts_str, queue_name]
 PUSH_SCRIPT = """
+redis.call('SADD', KEYS[5], ARGV[6])
 redis.call('SET', KEYS[1], ARGV[2])
 local attempts = tonumber(ARGV[5]) or 0
 if attempts > 0 then
@@ -30,6 +32,20 @@ else
   redis.call('ZADD', KEYS[3], available_at, ARGV[1])
 end
 return 1
+"""
+
+# The first job of each kind, which has waited the longest. It forgets the name of an empty queue.
+# KEYS: [ready_list, delayed_zset, reserved_zset, queue_names_set]
+# ARGV: [payload_prefix, queue_name]
+WAITING_SCRIPT = """
+local ready = redis.call('LINDEX', KEYS[1], 0)
+local delayed = redis.call('ZRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+local reserved = redis.call('ZRANGE', KEYS[3], 0, 0, 'WITHSCORES')
+if not ready and #delayed == 0 and #reserved == 0 then
+  redis.call('SREM', KEYS[4], ARGV[2])
+end
+local raw = ready and redis.call('GET', ARGV[1] .. ready)
+return { raw or '', delayed[2] or '', reserved[2] or '' }
 """
 
 # KEYS: [ready_list, delayed_zset, reserved_zset, owners_hash, attempts_hash]

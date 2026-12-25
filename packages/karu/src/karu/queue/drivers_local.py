@@ -83,6 +83,8 @@ class MemoryDriver:
 
     async def push(self, envelope: JobEnvelope) -> str:
         job_id = envelope.id or uuid.uuid4().hex
+        if envelope.available_at <= 0:
+            envelope = replace(envelope, available_at=now_ts(self._clock))
         item = _MemItem(job_id=job_id, envelope=envelope)
         self._queues.setdefault(envelope.queue, deque()).append(item)
         return job_id
@@ -147,6 +149,25 @@ class MemoryDriver:
 
     async def size(self, queue: str = "default") -> int:
         return len(self._queues.get(queue, ()))
+
+    async def waiting_since(self) -> dict[str, float]:
+        """Return since when each queue has a job that a worker could take. See ``Sizer``."""
+        now = now_ts(self._clock)
+        times = [
+            (item.envelope.queue, item.envelope.available_at)
+            for items in self._queues.values()
+            for item in items
+        ]
+        times += [
+            (item.envelope.queue, item.reserved_at + self._retry_after)
+            for item in self._reserved.values()
+            if item.reserved_at is not None
+        ]
+        waiting: dict[str, float] = {}
+        for queue, since in times:
+            if since <= now:
+                waiting[queue] = min(since, waiting.get(queue, since))
+        return waiting
 
     async def failed_count(self) -> int:
         return len(self._failed)

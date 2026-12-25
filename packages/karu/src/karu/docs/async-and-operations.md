@@ -172,6 +172,7 @@ Drivers exported by `karu.queue`:
 `QueueManager` (`app.queue`) supports:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
+- What waits: `pending_count(queue)`, and `waiting_since()`, which returns since when each queue has had a job that no worker took, for example `{"mail": datetime(...)}`. A time long ago means that `queue:work` doesn't run for that queue or can't keep up. Jobs delayed until later, and queues where nothing waits, are left out. On Redis, a queue counts from the first job that this version of Karu puts on it.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
 - Batch lookup: `await app.queue.batches.find(batch_id)` returns the `Batch` (or `None`) with `total_jobs`, `pending_jobs`, `failed_jobs`, `progress()`, `finished()`, `cancelled()`; `await app.queue.batches.cancel(batch_id)` cancels it.
 - The `sync` queue runs each job of a `bulk` or batch, then raises the first error. A batch with `allow_failures=True` doesn't raise.

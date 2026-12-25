@@ -19,6 +19,7 @@ from karu.config import DatabaseConfig, HashingConfig
 from karu.db import DB, open_db
 from karu.hash.hasher import Hasher
 from karu.mail.transports import LogTransport, MemoryTransport
+from karu.queue import JobEnvelope
 from karu.queue.database import DatabaseDriver, create_queue_tables
 from karu.queue.drivers_local import MemoryDriver
 from karu.schema.runner import Schema
@@ -169,6 +170,13 @@ async def test_queue_contract_redis() -> None:
     try:
         prefix = f"karu_q_contract_{uuid.uuid4().hex[:8]}:"
         await contract_queue_driver(RedisDriver(client, prefix=prefix))
+        driver = RedisDriver(client, prefix=prefix)
+        assert await driver.waiting_since() == {}
+        assert await client.smembers(f"{prefix}queue_names") == set()  # empty queues are forgotten
+        await driver.push(JobEnvelope(id="1", job_name="broken", payload={}))
+        await client.set(f"{prefix}payload:1", "{")
+        assert "default" in await driver.waiting_since()
+        await driver.clear()
     finally:
         await client.aclose()
 

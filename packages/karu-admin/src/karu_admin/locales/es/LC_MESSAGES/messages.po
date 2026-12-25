@@ -47,6 +47,10 @@ msgstr "Argumentos"
 msgid "Back to the overview"
 msgstr "Volver al resumen"
 
+#: views/caches/index.html views/layout.html
+msgid "Cache"
+msgstr "Caché"
+
 #: views/records/form.html views/workflows/show.html
 msgid "Cancel"
 msgstr "Cancelar"
@@ -66,6 +70,19 @@ msgstr "Cambiar"
 #: views/workflows/index.html
 msgid "Changed at"
 msgstr "Modificado el"
+
+#: views/caches/index.html
+msgid "Clear"
+msgstr "Vaciar"
+
+#: views/caches/index.html
+msgid "Clear this store"
+msgstr "Vaciar este almacén"
+
+#: views/caches/index.html
+#, python-brace-format
+msgid "Clear {store}"
+msgstr "Vaciar {store}"
 
 #: views/workflows/show.html
 msgid "Continue"
@@ -100,9 +117,21 @@ msgstr "Eliminar este registro"
 msgid "Deleted"
 msgstr "Eliminados"
 
+#: handlers/caches.py
+#, python-brace-format
+msgid "Deleted {n} entry of {store}."
+msgid_plural "Deleted {n} entries of {store}."
+msgstr[0] "Se eliminó {n} entrada de {store}."
+msgstr[1] "Se eliminaron {n} de entradas de {store}."
+msgstr[2] "Se eliminaron {n} entradas de {store}."
+
 #: handlers/schedule.py handlers/workflows.py
 msgid "Done"
 msgstr "Terminada"
+
+#: views/caches/index.html
+msgid "Each process has its own: this clears one of them."
+msgstr "Cada proceso tiene la suya: esto vacía una de ellas."
 
 #: views/records/show.html
 msgid "Edit"
@@ -160,6 +189,10 @@ msgid_plural "Jobs have waited for more than 5 minutes on {n} queues: {names}. I
 msgstr[0] "Hay trabajos que esperan desde hace más de 5 minutos en {n} cola: {names}. ¿Está en marcha queue:work?"
 msgstr[1] "Hay trabajos que esperan desde hace más de 5 minutos en {n} de colas: {names}. ¿Está en marcha queue:work?"
 msgstr[2] "Hay trabajos que esperan desde hace más de 5 minutos en {n} colas: {names}. ¿Está en marcha queue:work?"
+
+#: views/caches/index.html
+msgid "Kind"
+msgstr "Tipo"
 
 #: views/records/index.html
 msgid "Kind of records"
@@ -386,6 +419,10 @@ msgstr "Mantener la sesión iniciada"
 msgid "Stopped halfway"
 msgstr "Interrumpida"
 
+#: views/caches/index.html
+msgid "Store"
+msgstr "Almacén"
+
 #: views/features/index.html
 msgid "Switched here"
 msgstr "Cambiada aquí"
@@ -502,6 +539,10 @@ msgstr "Estos datos no corresponden a ninguna cuenta."
 #: views/jobs/show.html views/records/show.html
 msgid "This can't be undone."
 msgstr "Esto no se puede deshacer."
+
+#: views/caches/index.html
+msgid "This deletes everything in the store, also what isn't only there for speed: the counters of the sign-in limit, and notes that keep a job or task from running twice. The app may be slow until the store is filled again."
+msgstr "Esto elimina todo lo que hay en el almacén, también lo que no está solo por rapidez: los contadores del límite de inicios de sesión y las notas que evitan que un trabajo o una tarea se ejecute dos veces. La aplicación puede ir lenta hasta que el almacén se llene de nuevo."
 
 #: forms.py
 msgid "This field can't be empty."

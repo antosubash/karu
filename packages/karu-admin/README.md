@@ -124,6 +124,8 @@ They also see on the first page what **needs attention**: migrations that haven'
 
 **Workflows** is in the menu of an app that has some. It lists the runs by status. Each has a page with its arguments, its result and the history of its steps, without what the steps returned: `workflow:inspect` shows that. A run that failed or was cancelled can continue from the step that ended it, and so can one that lost its worker or its job. One that hasn't ended can be cancelled. Arguments and results can hold private data, as those of jobs do.
 
+**Cache** lists the cache stores, and clears one as `cache:clear` does. That also deletes what isn't only there for speed: the counters that limit sign-ins, and notes that keep something from being done twice: a debounced job, a task with `on_one_server()`, and a sign-in with another service. Locks that are held stay. What is in a store isn't shown.
+
 **Feature flags** is in the menu of an app that has some. It shows the rule of each flag in the app's code. Turning a flag on or off here is an [override](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/integrations-and-io.md#feature-flags-karufeature): every check gets that answer, also for visitors and in a `Rollout`, until someone gives the decision back to the rule. A flag with other values than true and false also becomes plain true or false for that time. Use a store that all processes share: `FEATURE_STORE=database`.
 
 ## Who may use it

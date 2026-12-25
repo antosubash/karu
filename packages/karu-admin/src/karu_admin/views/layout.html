@@ -18,6 +18,7 @@
       {% if can_operate %}
       <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
       <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>
+      <li><a href="{{ route_path('admin.caches.index') }}"{% if tool == "caches" %} aria-current="page"{% endif %}>{{ _("Cache") }}</a></li>
       {% if has_workflows %}
       <li><a href="{{ route_path('admin.workflows.index') }}"{% if tool == "workflows" %} aria-current="page"{% endif %}>{{ _("Workflows") }}</a></li>
       {% endif %}

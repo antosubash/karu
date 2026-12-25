@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Console:** `c.secret("Password")` asks a question in a command without showing what is typed.
+- **Auth:** `ModelUsers` has `model`, `email_field` and `password_field`, so that a package can create a user in any app.
+
 ## [0.2.2] - 2026-12-25
 
 `0.2.2` fixes the problems that turned up while building sample apps on `0.2.1`, and adds written and checked standards for modules and packages, code generators that write wired and typed code, server-side rendering and `--reload`.

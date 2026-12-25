@@ -255,3 +255,9 @@ async def test_a_column_that_does_not_exist(handle: DB) -> None:
     bob = await _add(handle, Guest(email="bob@x.test", pw_hash="$first"))
     with pytest.raises(ValueError, match="Guest has no column 'remember_token'"):
         await ModelUsers(Guest, password_col="pw_hash", db=handle).update_remember_token(bob, "x")
+
+
+def test_a_provider_says_how_to_create_its_users() -> None:
+    users = ModelUsers(Member, password_col="pw_hash", remember_token_col="rem_tok")
+    assert users.model is Member
+    assert (users.email_field, users.password_field) == ("email", "pw_hash")

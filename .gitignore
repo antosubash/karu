@@ -33,3 +33,5 @@ storage/framework/sessions/*
 .DS_Store
 .idea/
 .vscode/
+# The default database, when a command runs from this folder
+/storage/

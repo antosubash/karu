@@ -116,7 +116,7 @@ Some pages are about the app itself and not its records. Nobody sees them until 
 AdminPackage(can_operate=lambda user: user.is_owner)
 ```
 
-**Failed jobs** lists the 100 newest jobs that failed for good, on every queue connection that keeps them. Each has a page with its arguments and the whole traceback, and can be run again or deleted there. Values with a name like `password` or `token` are left out, as in the log, and so are those that you name in `log_secret_keys`. The arguments of Karu's own jobs aren't shown at all, because a queued mail can have a password reset link in it. The arguments and errors of your own jobs can still hold private data, so choose well who may look. For all jobs at once, use `queue:retry all` and `queue:flush`, with `--connection=` for another than the default.
+**Failed jobs** lists the 100 newest jobs that failed for good, on every queue connection that keeps them. Each has a page with its arguments and the whole traceback, and can be run again or deleted there. Values with a name like `password` or `token` are left out, as in the log, and so are those that you name in `log_secret_keys`. The arguments of Karu's own jobs aren't shown at all, because a queued mail can have a password reset link in it, and neither are the values that a validation error quotes from them. Other errors, and the arguments of your own jobs, can still hold private data, so choose well who may look. For all jobs at once, use `queue:retry all` and `queue:flush`, with `--connection=` for another than the default.
 
 ## Who may use it
 

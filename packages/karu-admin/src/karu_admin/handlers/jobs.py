@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,8 @@ from karu_admin.urls import address
 
 _LIST_LENGTH = 100
 _LONG_AGO = datetime.min.replace(tzinfo=UTC)
+# Pydantic quotes the start and the end of what it was given in its errors.
+_QUOTED_INPUT = re.compile(r"input_value=.*(?=, input_type=)")
 
 
 async def index(_request: Request) -> Response:
@@ -40,7 +43,7 @@ async def index(_request: Request) -> Response:
             "url": address("jobs.show", name, job.uuid),
             "name": job.job_name,
             "queue": job.queue,
-            "error": _scrub(job.error).splitlines()[0],
+            "error": _error_text(job, job.error).splitlines()[0],
             "failed_at": text_of(job.failed_at),
         }
         for name, job in found[:_LIST_LENGTH]
@@ -61,8 +64,8 @@ async def show(request: Request) -> Response:
             "tool": "jobs",
             "job": job,
             "failed_at": text_of(job.failed_at),
-            "arguments": None if job.job_name.startswith("karu.") else _as_text(job.arguments),
-            "exception": _scrub(job.exception),
+            "arguments": None if _is_karus_own(job) else _as_text(job.arguments),
+            "exception": _error_text(job, job.exception),
             "retry_url": address("jobs.store", connection, job.uuid),
             "forget_url": address("jobs.destroy", connection, job.uuid),
         },
@@ -89,6 +92,17 @@ async def destroy(request: Request) -> Response:
         raise NotFoundError
     request.session.flash("admin_status", _("The failed job is deleted."))
     return redirect(address("jobs.index"), status=303)
+
+
+def _is_karus_own(job: FailedJob) -> bool:
+    """Tell whether Karu made the job, such as a queued mail, which can have private links in it."""
+    return job.job_name.startswith("karu.")
+
+
+def _error_text(job: FailedJob, text: str) -> str:
+    if _is_karus_own(job):
+        text = _QUOTED_INPUT.sub("input_value=…", text)
+    return str(_scrub(text))
 
 
 def _as_text(arguments: Mapping[str, Any]) -> str:

@@ -11,6 +11,7 @@ import pytest
 from admin_app import Browser, User, app_options
 from karu import db
 from karu.queue import JobEnvelope, MemoryDriver, job
+from pydantic import TypeAdapter, ValidationError
 
 from karu_admin import AdminPackage, anyone
 
@@ -41,13 +42,18 @@ def _driver(client: Browser) -> MemoryDriver:
     return client.app.queue.use("memory")
 
 
-async def _fail(client: Browser, name: str = "send_invoice", **arguments: Any) -> str:
+async def _fail(
+    client: Browser,
+    name: str = "send_invoice",
+    error: Exception | None = None,
+    **arguments: Any,
+) -> str:
     """Let a job fail for good, and return the address of its page."""
     driver = _driver(client)
     await driver.push(JobEnvelope(id="", job_name=name, payload=arguments))
     taken = await driver.pop(("default",))
     assert taken is not None
-    error = ValueError("no invoice 7, password=hunter2, national_id=12345")
+    error = error or ValueError("no invoice 7, password=hunter2, national_id=12345")
     return f"{PAGE}/memory/{await driver.fail(*taken, error, connection='memory')}"
 
 
@@ -69,9 +75,13 @@ async def test_a_failed_job_is_listed_and_shown_without_secrets() -> None:
 
 async def test_a_queued_mail_keeps_its_links_to_itself() -> None:
     async with _open() as client:
-        address = await _fail(client, "karu.mail.send", text="Open /reset-password/t0ps3cret")
+        mail = {"text": "Open /reset-password/t0ps3cret"}
+        with pytest.raises(ValidationError, match="t0ps3cret") as quoted:
+            TypeAdapter(int).validate_python(mail)
+        address = await _fail(client, "karu.mail.send", quoted.value, **mail)
         page = (await client.get(address)).assert_ok().assert_see_text("Not shown, because")
-        page.assert_dont_see("t0ps3cret").assert_see("Run it again")
+        page.assert_dont_see("t0ps3cret").assert_see("Run it again").assert_see("int_type")
+        (await client.get(PAGE)).assert_dont_see("t0ps3cret")
 
 
 async def test_an_unreadable_job_can_only_be_deleted() -> None:

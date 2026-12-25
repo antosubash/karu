@@ -9,7 +9,20 @@ from karu.broadcast.contracts import BroadcastMessage
 from karu.broadcast.history import LocalHistory
 from karu.reverb import ChannelHub, is_internal_event
 
-__all__ = ["LocalDriver", "LogDriver", "NullDriver", "deliver_locally"]
+__all__ = [
+    "UNSHARED",
+    "LocalDriver",
+    "LogDriver",
+    "NullDriver",
+    "UnsharedDriver",
+    "deliver_locally",
+]
+
+UNSHARED = (
+    "BROADCAST_DRIVER is not set, and the default 'local' driver only reaches sockets in its own "
+    "process, while the server runs several workers. Set BROADCAST_DRIVER=redis so every worker "
+    "receives every broadcast, or BROADCAST_DRIVER=null to send none."
+)
 
 
 async def deliver_locally(hub: ChannelHub, message: BroadcastMessage) -> int:
@@ -52,6 +65,18 @@ class LocalDriver:
 
     async def end_access(self, user: str, channel: str | None) -> None:
         """Nothing to do: there are no other nodes."""
+
+
+class UnsharedDriver(LocalDriver):
+    """``local`` by default in a server with several workers: refuses to publish.
+
+    Startup can't tell whether an app broadcasts on public channels, so one that names no driver
+    and registers no channel starts, and its first broadcast or socket fails instead of working
+    in one worker only.
+    """
+
+    async def publish(self, message: BroadcastMessage) -> None:
+        raise RuntimeError(UNSHARED)
 
 
 class LogDriver:

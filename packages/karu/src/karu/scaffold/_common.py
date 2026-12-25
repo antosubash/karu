@@ -8,6 +8,7 @@ __all__ = [
     "MAIN_PY",
     "MIGRATIONS_INIT",
     "TESTS_CONFTEST",
+    "agents_tokens",
     "env_file_content",
     "karu_extras",
     "render_pyproject",
@@ -97,6 +98,32 @@ TESTS_CONFTEST = (
     "    async with TestClient(create_options(env)) as test_client:\n"
     "        yield test_client\n"
 )
+
+
+# What AGENTS.md says about each kind of app: summary, frontend files, frontend commands.
+_AGENTS_TEXT = {
+    "react": (
+        "A full-stack Karu application with an Inertia, React, TypeScript and Tailwind frontend.",
+        "- `resources/js/pages/`: Inertia React pages.\n",
+        "- Check and build the frontend: `pnpm run types:check` and `pnpm run build`\n",
+    ),
+    "ssr": (
+        "A Karu application that renders its pages on the server with Jinja2 templates.",
+        "- `resources/views/`: page templates and their layout. `public/` has the static files.\n",
+        "",
+    ),
+    "api": ("A headless JSON API built with Karu.", "", ""),
+}
+
+
+def agents_tokens(kind: str) -> dict[str, str]:
+    """The parts of ``AGENTS.md`` that differ between the kinds of app."""
+    summary, files, commands = _AGENTS_TEXT[kind]
+    return {
+        "{{agents_summary}}": summary,
+        "{{agents_frontend_files}}\n": files,
+        "{{agents_frontend_commands}}\n": commands,
+    }
 
 
 def karu_extras(db: str, *, redis: bool) -> tuple[str, ...]:

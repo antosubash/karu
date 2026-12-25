@@ -1,6 +1,6 @@
 # Testing
 
-`karu.testing` provides zero-global-state test clients, database rollback isolation, Inertia assertions, 13 subsystem fakes, and reusable driver contract suites.
+`karu.testing` provides zero-global-state test clients, database rollback isolation, Inertia assertions, subsystem fakes, and reusable driver contract suites.
 
 ## 3-Tier HTTP Testing
 
@@ -45,12 +45,14 @@ async def test_over_tcp() -> None:
 - Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Request modes: `acting_as(user)` and `without_csrf()` (see below).
+- Bodies are keyword arguments: `post(url, data=...)` sends a form, `json=...` or `post_json(url, data)` sends JSON.
 - Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name=None)`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, `fake_workflows()`, `lottery(sequence)`.
 - WebSockets: `async with client.websocket(path, headers=None, cookies=None, timeout=5.0) as ws:` drives a WebSocket route in-process (sends the client's cookie jar, so session auth applies) with `send_text`/`send_json`/`send_bytes`, `receive`/`receive_text`/`receive_json`, and `close(code)`. A server close (or a rejected handshake on enter) raises `WebSocketClosed` with `.code`.
 
 `TestResponse` assertions:
 
 - Status & headers: `assert_status`, `assert_ok`, `assert_created`, `assert_no_content`, `assert_not_found`, `assert_forbidden`, `assert_unauthorized`, `assert_redirect`, `assert_header`, `assert_cookie`.
+- AI chat: `chat_text()` returns the answer of an `ai.chat()` stream with its pieces joined (`assert "42" in res.chat_text()`); `assert_see` reads the raw stream, where the answer is split. A stream that reports an error fails.
 - Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json` (exact), `assert_json_subset(expected, path=None)` (recursive: objects may have extra keys, lists match element-wise), `assert_json_fragment(mapping)` (some object anywhere in the body contains it), `assert_json_path(path, value)`, `assert_json_missing_path(path)`, `assert_json_count(n, path=None)`.
 - Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors(fields=None, *, status=422, bag="default", response_key="errors")`, `assert_session_has`, **`assert_inertia(component=None)`** (supports `.where(...)`, `.flash(...)`, `.has_live(key, *, channel=None, event=None)` for `karu.inertia.live()` props, where `channel` includes its `private-` or `presence-` prefix, `.props`, and `.page`).
 - **JSON paths** are dotted strings (`"data.items.0.id"`); escape a literal dot with a backslash (`r"errors.lines\.1\.account_id"`) or pass a list (`["errors", "lines.1.account_id"]`, integers index lists). `assert_validation_errors(response_key=...)` takes the same path for custom error envelopes (`response_key="error.fields"`; `None` when the body itself is the errors map).
@@ -77,6 +79,8 @@ async with TestClient(app) as client:
 ```
 
 - `acting_as(user)` counts as a login for that class of user only, so a guard for another class refuses it; a raw id counts for every guard. It seeds `session.user_id` for each request in `StartSession`, so your real guard (`Authenticate(guard)`, `SessionGuard.authenticate_request`) resolves the user with no login round trip. It needs `StartSession` in the route's middleware stack, is applied immediately (call `acting_as(None)` to clear) and also works as a context manager that restores the previous identity. The identity is never persisted to the session store, so clearing it logs the client out again. Objects without `auth_id()` raise `TypeError`.
+- **Token and other `via()` guards:** when no resolver finds a user, `acting_as(user)` logs in with the object you pass, so no real token is needed. A `via()` guard can't tell which type it expects, so pass what your resolver returns; a raw id can't log in to it. A token that a resolver accepts still wins.
+- A request can be chained on either: `await client.without_csrf().post_json("/submit", {})`. For both at once, write `with client.without_csrf(), client.acting_as(user):`. Outside a `with` block, the setting stays on for later requests.
 - `without_csrf()` skips `ValidateCSRFToken` only while active (context manager; applied immediately). CSRF stays enforced by default so security tests remain honest. Both modes travel as ASGI scope flags set only by `TestClient`; a real server never sets them.
 
 ## `RefreshDatabase`
@@ -111,13 +115,13 @@ async def client():
 >
 > Under `client.refresh_database()` (one shared test-wrapping transaction) concurrent requests (e.g. `asyncio.gather` of several `client.get(...)`) are **serialized** on that transaction: each statement or transaction waits for the previous one. Requests that wait for each other in another way, such as with a lock, fail after 30 seconds. Outside the test transaction, two tasks sharing one transaction connection is app misuse and still raises `TransactionConcurrencyError`.
 
-## All 12 Built-In Fakes
+## Built-In Fakes
 
 | Fake | `TestClient` Helper | Key Assertion Methods |
 | --- | --- | --- |
 | `EventFake` | `with client.fake_events(except_=()) as fake:` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
 | `QueueFake` | `with client.fake_queue() as fake:` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times`, `assert_listener_queued(listener, pred=None)`, `assert_listener_not_queued`; read back with `pushed(Cls=None)`, `queued_listeners(listener=None)` |
-| `StorageFake` | `fake = client.fake_disk()` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
+| `StorageFake` | `with client.fake_disk() as disk:` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
 | `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` (or `karu.testing.fake_broadcast(app_or_client)`) | `assert_broadcast(EventCls or name, on=None, times=None, where=None, queued=None, except_socket=None)`, `assert_broadcast_on(channel, event=None)`, `assert_not_broadcast`, `assert_nothing_broadcast`, `broadcasts(event=None, on=None)`, `assert_disconnected(user)`, `assert_removed_from(channel, user)` |
@@ -134,7 +138,35 @@ To read what a mail contained (for example a link to follow), use `sent()`: `[ma
 
 `MailFake` predicates (`assert_sent(pred)`, `assert_queued(Cls, pred)`, …) receive a view of the *built* message: `m.subject`, `m.to`, `m.cc`, `m.html`, `m.has_to(email)`, … come from the resolved `Message` (so `lambda m: m.subject == "Welcome"` works for a plain `Email()`), while attributes the message lacks fall through to your `Mailable` (`m.order`), and `isinstance(m, MyMailable)` still holds.
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, and `fake_workflows()` (also `async with`) are context managers; `fake_disk()` installs the fake immediately on `app.storage`, in place of the app's default disk or the one you name. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
+**Every fake takes effect only inside `with` (or `async with`)**, and is removed when the block ends; its assertions keep working afterwards:
+
+```python
+with client.fake_queue() as queue, client.fake_disk() as disk:
+    (await client.post_json("/reports", {"month": 5})).assert_created()
+queue.assert_pushed(BuildReport)
+disk.assert_exists("reports/5.csv")
+```
+
+A forgotten `with` fails instead of letting the real service run: after `client.fake_http()` without one, the client's next request (or `scope()`, `command()`, `tick()`, `websocket()`, `seed_once()`, `refresh_database()`, or leaving the client) raises `RuntimeError`, and so does an assertion on a fake that was never entered. This holds for `client.lottery()` and `client.refresh_database()` too. Rules such as `fake()` and `prevent_stray_requests()` can be added before the block. `client.fake_disk()` replaces the app's default disk, or the one you name, and `as` gives the `StorageFake`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
+
+## An App's Own Structure
+
+`contract_app_structure(app)` checks that every file under `app/` is in the standard place, has the standard shape and is used: a handler has a route and a feature test, a job is in `JOBS`, a page that a handler renders exists. It lists every problem at once, with what to do about it. New apps call it in `tests/test_standards.py`:
+
+```python
+from karu.testing import TestClient
+from karu.testing.contracts import contract_app_structure
+
+
+async def test_the_app_follows_its_standards(client: TestClient) -> None:
+    contract_app_structure(client.app, exempt=())
+```
+
+To add it to an older app, list what differs in `exempt`, as paths from the app's root such as `"app/policies"`, and shorten the list as you go. An entry that hides nothing fails the test too.
+
+## A Package's Own Structure
+
+`await contract_package(MyPackage())` registers a [package](structure-and-config.md#modular-packages-package-registrar-and-builder) on an app of its own and checks that it can't clash with an app or another package: the names of its settings, commands, routes, migrations, tables and channels start with the package's name, and no table points to a table of the app. Pass the settings that the package needs with `env={"BILLING_KEY": "test"}`. Its migrations run on an in-memory SQLite database unless `env` has another `DB_URL`; use an empty one.
 
 ## Contract Suites (`karu.testing.contracts`)
 
@@ -155,7 +187,7 @@ Reusable backend-agnostic contract suites verify driver and fake parity across S
 ## Live-service tests and multi-node harness
 
 - **Skip, don't fail:** `karu.testing.require_redis()` / `require_postgres()` return `$KARU_TEST_REDIS_URL` / `$KARU_TEST_POSTGRES_URL` (or `pytest.skip` with a reason naming the variable when it is unset or the port is unreachable); `service_reachable(url)` is the underlying TCP probe. Both take an optional `default` URL used when the env var is unset (`require_postgres("postgresql://karu:karu@127.0.0.1:5432/app_test")`); the probe is TCP-only, so a reachable server with wrong credentials or database fails rather than skips. `WebSocketClosed` and `WebSocketSession` are imported from `karu.testing`. The framework's own `tests/conftest.py` also converts "connection refused" failures to live services into skips, so a clone without Redis/Postgres runs green.
-- **`two_apps(options=None, *, env=None, redis_url=None, db_url=None)`** boots two independent `App`/`TestClient` nodes (`AppPair`, unpackable as `a, b`) that share Redis (`redis_url` also selects `CACHE_DRIVER=redis`) and/or a database. Use it for cross-process behaviour: queues, locks, rate limits, caches, broadcasting. For presence across nodes set `env={"BROADCAST_DRIVER": "redis", "BROADCAST_PREFIX": "<unique>"}`, call `await a.app.broadcaster.start()` on each node, and simulate a crashed node with `await b.app.broadcaster.driver.presence.abandon()` followed by `a.travel(ttl + 1)` and `await a.app.broadcaster.driver.presence.sweep()`.
+- **`two_apps(options=None, *, env=None, redis_url=None, db_url=None)`** boots two independent `App`/`TestClient` nodes (`AppPair`, unpackable as `a, b`) that share Redis (`redis_url` also selects `CACHE_DRIVER=redis` and `BROADCAST_DRIVER=redis`) and/or a database. Use it for cross-process behaviour: queues, locks, rate limits, caches, broadcasting. For presence across nodes set `redis_url` and `env={"BROADCAST_PREFIX": "<unique>"}`, call `await a.app.broadcaster.start()` on each node, and simulate a crashed node with `await b.app.broadcaster.driver.presence.abandon()` followed by `a.travel(ttl + 1)` and `await a.app.broadcaster.driver.presence.sweep()`.
 
 ```python
 from karu.testing import require_redis, two_apps

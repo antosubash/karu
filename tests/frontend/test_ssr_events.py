@@ -199,6 +199,8 @@ async def test_view_helpers_and_configure_views(tmp_path: Path) -> None:
         after = await client.get("/form", headers=_HTML_ACCEPT)
         after.assert_ok().assert_see("<span id='flash'>Saved!</span>")
         after.assert_see("<span id='errs'>1</span>")
+        # The box was sent empty, so neither the default nor the word None comes back.
+        after.assert_see("<span id='old'></span>")
 
 
 def test_method_field_rejects_invalid_verbs_and_route_requires_scope(

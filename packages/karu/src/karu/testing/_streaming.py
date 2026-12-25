@@ -5,30 +5,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, MutableMapping
-from dataclasses import dataclass
 from typing import Any
 
 import httpx2
 
-from karu._internal.json import decode_json
+from karu.testing._sse import ServerSentEvent, SSEParser, split_lines
 from karu.testing.web import TestResponse
 
 __all__ = ["ServerSentEvent", "StreamingTestResponse", "open_stream"]
 
 type ASGIApp = Callable[[MutableMapping[str, Any], Any, Any], Awaitable[None]]
-
-
-@dataclass(frozen=True, slots=True)
-class ServerSentEvent:
-    """One parsed SSE frame (``event`` defaults to ``"message"`` per the SSE spec)."""
-
-    data: str = ""
-    event: str = "message"
-    id: str | None = None
-    retry: int | None = None
-
-    def json(self) -> Any:
-        return decode_json(self.data)
 
 
 class _QueueStream(httpx2.AsyncByteStream):
@@ -58,28 +44,19 @@ class StreamingTestResponse(TestResponse):
 
     async def sse(self) -> AsyncIterator[ServerSentEvent]:
         """Yield parsed Server-Sent Events as they arrive (comments are skipped)."""
-        data: list[str] = []
-        fields: dict[str, str] = {}
-        async for line in self._response.aiter_lines():
-            if line == "":
-                if data or fields:
-                    retry = fields.get("retry", "")
-                    yield ServerSentEvent(
-                        data="\n".join(data),
-                        event=fields.get("event") or "message",
-                        id=fields.get("id"),
-                        retry=int(retry) if retry.isdigit() else None,
-                    )
-                data, fields = [], {}
-                continue
-            if line.startswith(":"):
-                continue
-            name, _, value = line.partition(":")
-            value = value.removeprefix(" ")
-            if name == "data":
-                data.append(value)
-            elif name in ("event", "id", "retry"):
-                fields[name] = value
+        parser = SSEParser()
+        rest = ""
+        async for text in self._response.aiter_text():
+            rest += text
+            held = "\r" if rest.endswith("\r") else ""  # its "\n" may be in the next piece
+            *lines, rest = split_lines(rest.removesuffix(held))
+            rest += held
+            for line in lines:
+                if (event := parser.feed(line)) is not None:
+                    yield event
+        for line in split_lines(rest)[:-1]:  # an unfinished line is not an event's end
+            if (event := parser.feed(line)) is not None:
+                yield event
 
 
 def _asgi_scope(request: httpx2.Request) -> dict[str, Any]:

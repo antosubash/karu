@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from pydantic import PlainValidator, WithJsonSchema
+from pydantic_core import PydanticCustomError
 from starlette.datastructures import UploadFile
 
 from karu.i18n._translate import tr, trn
@@ -18,6 +19,9 @@ __all__ = ["FileRule", "ImageRule", "UploadFile", "UploadedFile", "sniff_mime"]
 
 
 def _ensure_upload(value: Any) -> UploadFile:
+    if value is None:  # an error that reads as "the field is required"
+        message = tr("The value must be an uploaded file.")
+        raise PydanticCustomError("file_type", "{message}", {"message": message})
     if not isinstance(value, UploadFile):
         raise ValueError(tr("The value must be an uploaded file."))
     return value

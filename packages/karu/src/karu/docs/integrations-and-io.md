@@ -4,6 +4,40 @@
 
 Access disks through `app.storage` (`StorageManager`): `register(name, disk, default=False)`, `has(name)`, `names()`, `disk(name=None)`, `fake(name=None)`.
 
+### Using a disk
+
+```python
+from karu.storage import store_upload
+from karu.validation import UploadedFile
+
+
+class Avatar(BaseModel):
+    photo: UploadedFile
+
+
+async def save_avatar(request: Request) -> Response:
+    data = await request.validate(Avatar)
+    path = await store_upload(data.photo, "avatars", disk="public")  # "avatars/3f9c….png"
+    url = request.app.storage.disk("public").url(path)  # "/storage/avatars/3f9c….png"
+    return json_response({"path": path, "url": url})
+```
+
+Keep the `path` in your database. `store_upload()` never uses the client's filename as the name, so uploads can't overwrite each other. The extension follows the content where Karu can tell the type. Otherwise the client's extension is kept only if it is a known harmless one, such as `.csv` or `.docx`, so HTML, SVG, scripts and unknown types are stored without one. Without `disk=` it uses the default disk. It doesn't limit the type or size: validate those with `FileRule` or `ImageRule`.
+
+| Method | What it does |
+|---|---|
+| `await disk.put(path, data)`, `await disk.put_stream(path, chunks)` | Write `bytes` or `str`, or an async iterator of bytes. An existing file is replaced. |
+| `await disk.get(path)`, `disk.get_stream(path)` | Read it whole, or in chunks with `async for`. |
+| `await disk.exists(path)`, `await disk.stat(path)` | Whether it is there; its size, type and time. |
+| `await disk.delete(path)` | Remove it. A missing file is no error. |
+| `await disk.copy(src, dst)`, `await disk.move(src, dst)` | Copy or rename on the same disk. |
+| `await disk.list(prefix)` | The paths under a prefix. |
+| `disk.url(path)` | The plain URL, for a public disk. |
+| `disk.temporary_url(path, expires_in)` | A signed link: `.url` of the result. |
+| `disk.temporary_upload_url(path, expires_in)` | A signed `PUT` for the client to upload to. |
+
+In a handler, `request.app.storage.disk()` is the default disk and `request.app.storage.disk("public")` a named one.
+
 ### Local Disk (`LocalDisk`)
 
 Strictly confined to `root` using `dir_fd` + `O_NOFOLLOW` to prevent symlink escapes and path traversal:
@@ -14,7 +48,7 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
-- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, also behind a CDN.
+- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, or startup fails for a private disk and warns for a public one (unless the setting is a full URL, which a CDN may map).
 - **Nested roots:** by default `storage/app/public`, the root of `public`, is inside `storage/app`, the root of `local`. Keys under `public/` on the `local` disk are therefore the files of the `public` disk. Don't use them for private files, or set `STORAGE_LOCAL_ROOT` to a folder of its own.
 - **Your own disks:** pass `encrypter=` so the disk can sign URLs. The name you register it under (or `name=`) is part of the signature, so a URL signed for one disk is refused by the other. A disk that you mount or sign with but don't register needs `name=` for this.
 - **Content types:** a local disk has nowhere to keep the `content_type` given to `put()`, `put_stream()` or a signed upload, so it serves files by their extension. Use a key with the right extension.
@@ -25,7 +59,7 @@ Use `mount_storage_routes()` or `return await disk_file(..., request=request)` /
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
 - `Accept-Ranges: bytes` (when size is known), quoted `ETag` (when metadata provides one), and `Last-Modified` (when metadata provides one).
-- `Cache-Control: private, no-cache` for a disk that isn't public, so a CDN or proxy can't keep serving a file after its signed URL expired.
+- `Cache-Control: private, no-cache` for a disk that isn't public, so a CDN or proxy can't keep serving a file after its signed URL expired. Public files get `public, max-age=3600`; set `STORAGE_PUBLIC_CACHE_CONTROL` (or `cache_control=` of your own disk) to change it.
 - `charset=utf-8` for `text/*` types that don't name a charset.
 - When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_stream(path, start=..., end=...)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
 - Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
@@ -50,7 +84,9 @@ s3 = S3Disk(
 )
 ```
 
-`S3Disk` imports `obstore` lazily so bare installs never require it.
+`S3Disk` imports `obstore` lazily so bare installs never require it. An `http://` endpoint needs `S3_ALLOW_HTTP=true`.
+
+**The public disk in a bucket:** with `STORAGE_PUBLIC_DRIVER=s3`, `disk("public")` is an `S3Disk` on `S3_BUCKET`, under `S3_PUBLIC_PREFIX` (`public`), so code that uses the disk doesn't change. Set `STORAGE_PUBLIC_URL` to the CDN or public address of the bucket's root; the prefix is added to it. Karu sets no access rules: allow public reads of that prefix in the bucket or CDN. The `s3` disk uses the whole bucket, including that prefix, so keep private files out of it. Files that are already on local disk aren't copied.
 
 > **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
 >
@@ -85,8 +121,8 @@ resp = await (
 Exports:
 
 - Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
-- Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
-- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx2 behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
+- Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `public_only`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
+- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx2 behaviour). For URLs that users supply, use `public_only()` as below.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
@@ -114,6 +150,30 @@ async def proxy_events(request: Request) -> Response:
 
 **Retries.** `retry(3)` repeats `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` requests. A `POST` or `PATCH` may have taken effect before it failed, so it is sent once and Karu raises `HttpRetryWarning`. Pass `retry(3, allow_non_idempotent=True)` when the receiver can take the same request twice, for example because you send an idempotency key, or `allow_non_idempotent=False` to keep sending it once without the warning.
 
+### URLs that users supply
+
+When users register the URL, such as a webhook address, it can point at your own network: at `localhost`, a database, or your cloud provider's metadata service. `public_only()` returns a client that refuses every connection to an address that is not on the public internet:
+
+```python
+from karu import httpclient
+
+hooks = httpclient.public_only().timeout(10.0).max_response_bytes(64_000)
+try:
+    await hooks.post(url, json=payload)
+except httpclient.BlockedAddressError:
+    ...  # permanent: disable the webhook rather than retry it
+```
+
+The check is made as each connection is opened, on the addresses that are then dialled. So it holds for redirects and for a name whose DNS answer changes, and one private address among a name's answers refuses the name. In local development, allow your own receiver with `public_only(allow=["127.0.0.0/8"])`, taken from a setting that production doesn't have.
+
+Know its limits:
+
+- Your own public addresses are still reachable, on any port. Keep firewall rules on outgoing traffic as a second layer.
+- It connects directly and ignores `HTTP_PROXY`. Where all traffic has to go through a proxy, make the proxy enforce the rule.
+- It works on this client only, not on your own `httpx2` clients, and can't be combined with `with_transport()`.
+- Don't show a connection error to the person who supplied the URL: it tells them what exists.
+- Build the client once, reuse it, and `close()` it when the app shuts down. It has its own connections, so closing it leaves those of `app.http` open.
+
 ### Signed webhooks
 
 To let a receiver check that a webhook came from your app, install `karu[webhooks]` and sign it with [`standardwebhooks`](https://pypi.org/project/standardwebhooks/). Sign the exact bytes that you send, so pass them as `content=`, not `json=`:
@@ -126,6 +186,9 @@ from standardwebhooks import Webhook
 from karu import dates, httpclient, jsonlib
 
 
+hooks = httpclient.public_only()  # users supply the URL: see above
+
+
 async def deliver(url: str, secret: str, payload: dict[str, object]) -> None:
     message_id, now = f"msg_{uuid4().hex}", dates.now()
     body = jsonlib.dumps_bytes(payload)
@@ -135,7 +198,7 @@ async def deliver(url: str, secret: str, payload: dict[str, object]) -> None:
         "webhook-timestamp": str(int(now.timestamp())),
         "webhook-signature": Webhook(secret).sign(message_id, now, body),
     }
-    response = await httpclient.post(url, content=body, headers=headers)
+    response = await hooks.post(url, content=body, headers=headers)
     response.ensure_successful()
 ```
 
@@ -219,6 +282,10 @@ variant = await feature.for_scope(current_user).value("pricing-tier")
 - **Everyone at once:** when a rollout is finished, `await feature.for_everyone().activate("new-checkout")` (optionally with a `value`), `.deactivate(name)` or `.forget(name)` changes every scope with a stored value and returns how many. `activate` and `deactivate` skip scopes that were never checked, which still run the resolver, so update the resolver too.
 - **Your own store:** a custom `FeatureStore` needs `get`, `set`, `add` (store only if absent, and say whether it did), `update_all`, `delete`, `purge` and `stored_names`; check it with `contract_feature_store`.
 
+### Rollouts
+
+`Rollout(percent)` turns a flag on for a share of scopes, such as users: `features={"redesign": Rollout(10)}`. A scope keeps its answer between requests, raising the percentage only adds scopes, and nothing is written to the store. A check without a scope is off (and logged) unless the percentage is 100. `activate()` still decides for one scope, but `for_everyone()` only reaches scopes with a stored value: to switch a rollout off, set it to `Rollout(0)`. Call a `Rollout` inside a resolver with your own `salt`: `Rollout(10, salt="redesign")(scope)`.
+
 ## Notifications (`karu.notification`)
 
 Multi-channel notifications (`app.notifications` / `karu.notification.send(...)`, `send_now(...)`):
@@ -299,7 +366,15 @@ result = await app.search.query("articles", "python").where("tag", "guide").face
 - **What gets indexed:** a model's document is what its `to_searchable_array()` returns, minus hidden and encrypted fields, which are dropped on every path (automatic sync, `search.index()` and `search:import`). Only the document's own keys are filtered, so choose fields explicitly when you nest related records. To index something derived from a private field, put it under another key. Plain mappings passed to `search.index()` keep all their fields. Documents and filters are stored and compared as JSON: a `Decimal` becomes a number (a fraction keeps about 15 digits), and a `UUID` or `datetime` becomes text (in UTC if it has a time zone), so you can filter with the Python value. NaN and infinity become null, and are refused in filters.
 - **What `search:import` loads:** the model's `all_searchable()` (or `all()`) classmethod if it has one, otherwise every row that is not soft-deleted, as model objects, read `--chunk` rows at a time. A loader can be an async generator, to avoid holding all records in memory. A registered class that does not implement `Searchable` and has no loader is refused.
 - **Automatic sync:** creating, updating, deleting or restoring a registered model updates its index after the transaction commits. The row is saved by then, so an engine error is reported to the error reporter and doesn't fail the write. With `SEARCH_QUEUE=<queue name>`, a job reads the row again from the app's default database and indexes what it finds, so late or repeated jobs can't bring back old data. Records saved in another database are indexed right away, without the queue. Register every model class you want synced. A subclass is indexed as each of its parents that is registered, without the subclass's own search methods, so mark private fields as hidden on the registered class. A subclass with a table of its own (concrete inheritance) has to be registered itself.
-- **Relations of SQLAlchemy models:** a sync reads the row again after the commit, and `search:import` reads all rows. Both load all columns, and only the relations that are always loaded, so give a relation that `to_searchable_array()` uses `relationship(lazy="selectin")`.
+- **Related records:** name the relations that `to_searchable_array()` reads, and a change to one of those records indexes the model again:
+
+  ```python
+  class Article(Base):
+      __search_relations__: ClassVar = ("translations", "author", "tags", "comments.author")
+  ```
+
+  A sync and `search:import` load the named relations, whatever their `lazy=` is (a model's own `all_searchable()` or `all()` loader has to load them itself). Any saved change to a related record indexes every model that reaches it, so for one that many share, such as an author, set `SEARCH_QUEUE`: the work then runs in jobs of 20 records instead of in the request. A name that isn't a relation stops startup. Only changes that a session saves are seen, as for model events: not bulk `update()` or `delete()` statements, nor rows that the database changes itself, as with `ON DELETE CASCADE`. A relation that you don't name is neither watched nor loaded, so give it `relationship(lazy="selectin")` if the document reads it.
+- **Fields that text doesn't match:** every text and number of a document is searched. List fields that are only there to filter or sort by in `__search_filter_only__`, such as `("status", "locale")`, so that a search for "published" doesn't find every published record. Each name must be a key of `to_searchable_array()`. Run `search:import` after changing it.
 - **Engines** (`SEARCH_DRIVER`, or `Options(search_engine=...)` to pass arguments):
   - `NullSearchEngine` (`null`, the default) stores and finds nothing.
   - `MemorySearchEngine` (`memory`) keeps documents in the process, for tests and development.

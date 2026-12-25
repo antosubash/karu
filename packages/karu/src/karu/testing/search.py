@@ -14,7 +14,7 @@ from karu.search.types import (
     extract_document,
     resolve_index_name,
 )
-from karu.testing._fakes import InstalledFake
+from karu.testing._fakes import InstalledFake, track
 
 __all__ = ["SearchFake", "fake_search"]
 
@@ -58,6 +58,8 @@ class _RecordingSearchEngine:
 
 class SearchFake(InstalledFake):
     """Swap an App's SearchManager with a recording MemorySearchEngine (sync or async)."""
+
+    reads = ("indexed", "deleted", "flushed", "searched")
 
     def __init__(self, app_or_client: Any) -> None:
         self._app = getattr(app_or_client, "app", app_or_client)
@@ -164,4 +166,4 @@ class SearchFake(InstalledFake):
 
 def fake_search(app_or_client: Any) -> SearchFake:
     """Create a ``SearchFake`` context manager bound to ``app_or_client``."""
-    return SearchFake(app_or_client)
+    return track(app_or_client, SearchFake(app_or_client), "fake_search")

@@ -46,7 +46,7 @@ Key exports in `karu.validation`:
 2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`), with the key the client sent when the field has an alias.
 3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts, and also checks items that a validator built from other input). `Confirmed` always compares what the client sent. The rules run in Python for each item, so a `*` stands for at most 1,000 items, and a longer list is an error. To allow more, declare it with `Field(max_length=5000)` on every list in the path. Rules are skipped for paths (and their children) that already failed Phase 1. A rule may name a field by its own name or its alias. `rules()` must return `field(...)` rules; anything else raises `TypeError`.
 
-`Unique` and `Exists` take a table name or a model class: `Unique(User, ignore=user)`. With a class, `column` and the keys of `where` are the model's field names. Soft-deleted rows count, because a unique index in the database counts them too. For a subclass that shares a table, `Exists` wants a row of that class, and `Unique` looks at all rows of the table. To leave them out, add `where={"deleted_at": None}`.
+`Unique` and `Exists` take a table name or a model class: `Unique(User, ignore=user)`. With a class, `column` and the keys of `where` are the model's field names, and `column` is the name of the validated field unless you pass it: `field("assignee_id", Exists(User, column="id"))`. Soft-deleted rows count, because a unique index in the database counts them too. For a subclass that shares a table, `Exists` wants a row of that class, and `Unique` looks at all rows of the table. To leave them out, add `where={"deleted_at": None}`.
 
 A field that accepts `None` skips `In`, `Contains`, `Confirmed`, `Password`, `Unique`, `Exists` and the file rules when its value is `None`. `RequiredIf`, `RequiredWithout` and `CurrentPassword` still run. In `RequiredIf("items.*.type", "gift")`, `*` means the same item as in the rule's own path.
 
@@ -77,6 +77,10 @@ class CreateBooking(BaseModel):
 ```
 
 `messages()` keys are tried in order `"<field path>.<pydantic error type>"`, `"<field path>"`, then `"<pydantic error type>"` (e.g. `missing`, `int_parsing`, `string_too_short`); `:attribute` is replaced by the `labels()` entry (or the path). They apply to Phase 1 (Pydantic) errors; Phase 2 rules supply their own messages (most built-ins accept `message=`).
+
+A field that is missing, or empty where a value is needed, says `The {field} field is required.`, with the `labels()` entry or the path. Translate that sentence to translate the message. A `messages()` entry for the field or the error type still wins.
+
+`request.validate()` on a `POST`, `PUT`, `PATCH` or `DELETE` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`. When the query of a `GET` fails and there is no page to go back to (an address that was typed or linked to), the answer is a `422` page instead of a redirect.
 
 ### Writing rules
 

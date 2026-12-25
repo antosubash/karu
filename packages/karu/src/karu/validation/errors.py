@@ -56,6 +56,8 @@ class ValidationError(_BaseValidationError):
             scrub_old_input(old_input, dont_flash=self.dont_flash) if old_input is not None else {}
         )
         self.precognitive: bool = precognitive
+        #: Whether it is the query of a ``GET`` that failed, not a form sent from a page.
+        self.of_query: bool = False
         super().__init__(errors, bag=bag, detail=detail)
         merged_headers: dict[str, str] = dict(headers) if headers else {}
         if precognitive:

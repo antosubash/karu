@@ -33,6 +33,7 @@ class MemoryDisk(ServedDisk):
         base_url: str = "",
         encrypter: EncrypterProtocol | None = None,
         clock: Clock | None = None,
+        cache_control: str = "",
     ) -> None:
         super().__init__(
             name=name,
@@ -41,6 +42,7 @@ class MemoryDisk(ServedDisk):
             base_url=base_url,
             encrypter=encrypter,
             clock=clock,
+            cache_control=cache_control,
         )
         self._files: dict[str, tuple[bytes, str, datetime, str]] = {}
 

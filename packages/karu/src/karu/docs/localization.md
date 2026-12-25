@@ -103,6 +103,21 @@ A 404 or 405 for an address without a route skips the route middleware. New apps
 
 `current_locale()` returns the current language, and `set_locale("es")` changes it for the rest of the request, job or command. `use_locale("es")` changes it inside a `with` block only, without affecting other tasks of the same request. It ignores `None` and languages the app doesn't have, so you can pass a saved preference as it is.
 
+## Dates and numbers
+
+Templates have filters that write a value the way the current language does, with [Babel](https://babel.pocoo.org) (in `karu[i18n]`):
+
+```jinja
+{{ post.published_at|dateformat("long") }}   {# 2. März 2026 #}
+{{ post.published_at|datetimeformat }}       {# 02.03.2026, 00:30:00 #}
+{{ post.published_at|timeformat("short") }}  {# 00:30 #}
+{{ order.total|currencyformat("EUR") }}      {# 1.234,50 € #}
+{{ stats.views|decimalformat }}              {# 12.345 #}
+{{ stats.share|percentformat }}              {# 25 %, for 0.25 #}
+```
+
+In Python, `karu.i18n` has the same as `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal` and `format_percent`. Moments are shown in `APP_TIMEZONE`, and a naive `datetime` is read as UTC. A missing value such as `None` raises instead of being formatted, so write `{% if post.published_at %}` around optional ones. `karu.number` doesn't depend on the language.
+
 ## Jobs, emails and notifications
 
 - A queued job runs in the language that was active when it was dispatched. Background work keeps the language of its request.
@@ -145,7 +160,7 @@ export default function Orders({ count, name }: { count: number; name: string })
 }
 ```
 
-Use the browser's `Intl` for dates, numbers and currencies. Everything in `frontend.po` is visible to visitors, so don't put private text there.
+In React, use the browser's `Intl` for dates, numbers and currencies. Everything in `frontend.po` is visible to visitors, so don't put private text there.
 
 ## Packages
 

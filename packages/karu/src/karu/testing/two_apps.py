@@ -34,7 +34,8 @@ async def two_apps(
 ) -> AsyncGenerator[AppPair]:
     """Yield two ``TestClient`` nodes, each with its own ``App``, scopes, clock and pools.
 
-    ``redis_url`` points both nodes at the same Redis (and selects ``CACHE_DRIVER=redis``);
+    ``redis_url`` points both nodes at the same Redis (and selects ``CACHE_DRIVER=redis`` and
+    ``BROADCAST_DRIVER=redis``);
     ``db_url`` shares one database (use a file SQLite or Postgres URL; ``:memory:`` is private
     per node). ``options`` may be an ``Options`` or a zero-arg factory (called once per node,
     use it when the options hold per-node state such as drivers). Extra ``env`` entries apply
@@ -48,6 +49,7 @@ async def two_apps(
     if redis_url is not None:
         merged.setdefault("REDIS_URL", redis_url)
         merged.setdefault("CACHE_DRIVER", "redis")
+        merged.setdefault("BROADCAST_DRIVER", "redis")
     if db_url is not None:
         merged.setdefault("DB_URL", db_url)
 

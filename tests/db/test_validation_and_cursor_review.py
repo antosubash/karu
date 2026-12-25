@@ -23,6 +23,7 @@ from karu.db.errors import DBError
 from karu.pagination import (
     Cursor,
     InvalidCursorError,
+    InvalidPageError,
     cursor_paginate_query,
     paginate_query,
     simple_paginate_query,
@@ -374,8 +375,8 @@ async def test_bad_cursors_are_client_errors(db: DB) -> None:
         assert caught.value.status_code == 400
 
 
-def _raw_cursor(value: Any) -> str:
-    return base64.urlsafe_b64encode(json.dumps({"v": [value], "n": True}).encode()).decode()
+def _raw_cursor(*values: Any) -> str:
+    return base64.urlsafe_b64encode(json.dumps({"v": values, "n": True}).encode()).decode()
 
 
 async def test_cursors_that_do_not_fit_the_column_are_client_errors(db: DB) -> None:
@@ -392,13 +393,23 @@ async def test_cursors_that_do_not_fit_the_column_are_client_errors(db: DB) -> N
             await cursor_paginate_query(db.table("rows_t"), cursor=_raw_cursor(value))
 
 
-async def test_huge_page_numbers_give_an_empty_page(db: DB) -> None:
+@pytest.mark.parametrize("page", [0, -1, 10**20])
+async def test_a_page_the_database_cannot_reach_is_a_client_error(db: DB, page: int) -> None:
     await db.exec("CREATE TABLE rows_t (id INTEGER)")
-    await db.table("rows_t").insert({"id": 1})
-    page = await paginate_query(db.table("rows_t"), page=10**20)
-    assert (page.items, page.total, page.next_page) == ([], 1, None)
-    simple = await simple_paginate_query(db.table("rows_t"), page=10**20)
-    assert (simple.items, simple.has_more_pages) == ([], False)
+    for paginate in (paginate_query, simple_paginate_query):
+        with pytest.raises(InvalidPageError) as error:
+            await paginate(db.table("rows_t"), page=page)
+        assert error.value.status_code == 400
+
+
+@pytest.mark.parametrize("values", [[None], [None, None], ["a", None]])
+async def test_a_cursor_that_names_no_row_is_refused(db: DB, values: list[object]) -> None:
+    await db.exec("CREATE TABLE rows_t (id INTEGER, title TEXT)")
+    order = "title" if len(values) == 2 else "id"
+    with pytest.raises(InvalidCursorError):
+        await cursor_paginate_query(
+            db.table("rows_t"), order_column=order, cursor=_raw_cursor(*values)
+        )
 
 
 @pytest.mark.parametrize("columns", [("reads.title", "readers.id"), ("reads.*",)])
@@ -562,3 +573,25 @@ async def test_a_distinct_join_must_select_what_it_is_sorted_by(db: DB) -> None:
         await cursor_paginate_query(query, order_column="people.name")
     page = await cursor_paginate_query(query, order_column="people.name", tie_breaker=None)
     assert page.items == [{"name": "n1"}, {"name": "n2"}]
+
+
+async def test_a_cursor_may_end_in_a_null_from_a_joined_table(db: DB) -> None:
+    await db.exec("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT)")
+    await db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, post_id INTEGER)")
+    for number in (1, 2):
+        await db.table("posts").insert({"id": number, "title": f"t{number}"})
+    joined = db.table("posts").left_join("notes", "notes.post_id", "=", "posts.id")
+    query = joined.select("posts.title")
+
+    first = await cursor_paginate_query(
+        query, order_column="posts.title", tie_breaker="notes.id", per_page=1
+    )
+    second = await cursor_paginate_query(
+        query,
+        order_column="posts.title",
+        tie_breaker="notes.id",
+        per_page=1,
+        cursor=first.next_cursor,
+    )
+
+    assert [row["title"] for row in second.items] == ["t2"]

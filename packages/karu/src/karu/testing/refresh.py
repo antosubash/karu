@@ -30,6 +30,8 @@ async def seed_once(
     mute_events: bool = False,
 ) -> list[str]:
     """Run seeders at most once per DB instance (tracked on db._karu_seeded)."""
+    if (require := getattr(app_or_db, "_require_fakes_entered", None)) is not None:
+        require()  # seeders must not reach the real service a forgotten ``with`` left in place
     app, db = _resolve_app_and_db(app_or_db)
     if getattr(db, "_karu_seeded", False):
         return []
@@ -84,6 +86,15 @@ class RefreshDatabase:
     ``fresh=True`` drops all tables and re-runs migrations on first use of each database.
     """
 
+    entered = False
+    helper = "refresh_database"
+
+    def never_entered(self) -> str:
+        return (
+            "client.refresh_database() was never entered, so nothing was migrated or rolled back. "
+            "Write `async with client.refresh_database():`."
+        )
+
     def __init__(
         self,
         app_or_db: Any,
@@ -109,6 +120,7 @@ class RefreshDatabase:
     async def __aenter__(self) -> Any:
         from karu.db.tx_context import bind_test_tx
 
+        self.entered = True
         app, db = _resolve_app_and_db(self._target)
         db.strip_replicas()
         await _migrate(app, db, self._migrations, fresh=self._fresh)

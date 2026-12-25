@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Never
 from urllib.parse import urlsplit
 
 import httpx2
@@ -107,6 +107,15 @@ _FAKE_IMAGES: dict[str, tuple[bytes, str]] = {
 }
 
 
+def refuse_positional_body(method: str, body: tuple[object, ...]) -> None:
+    """Name the two ways to send a body when one was passed by position."""
+    if body:
+        raise TypeError(
+            f"{method}() takes the body by keyword: data=... for a form, json=... for JSON, "
+            f"or call {method}_json(url, data)."
+        )
+
+
 def fake_file(
     name: str,
     content: bytes | str = b"fake-file-content",
@@ -148,28 +157,32 @@ class PrecognitionClient:
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         return await self._client.request(method, url, **self._merge_headers(kwargs))
 
-    async def post(self, url: str, **kwargs: Any) -> TestResponse:
+    async def post(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("post", body)
         return await self.request("POST", url, **kwargs)
 
     async def post_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """POST JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
         return await self.post(url, **build_post_json_kwargs(data, kwargs))
 
-    async def put(self, url: str, **kwargs: Any) -> TestResponse:
+    async def put(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("put", body)
         return await self.request("PUT", url, **kwargs)
 
     async def put_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """PUT JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
         return await self.put(url, **build_post_json_kwargs(data, kwargs))
 
-    async def patch(self, url: str, **kwargs: Any) -> TestResponse:
+    async def patch(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("patch", body)
         return await self.request("PATCH", url, **kwargs)
 
     async def patch_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """PATCH JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
         return await self.patch(url, **build_post_json_kwargs(data, kwargs))
 
-    async def delete(self, url: str, **kwargs: Any) -> TestResponse:
+    async def delete(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("delete", body)
         return await self.request("DELETE", url, **kwargs)
 
     async def delete_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:

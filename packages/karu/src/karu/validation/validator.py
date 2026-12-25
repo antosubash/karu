@@ -15,6 +15,7 @@ from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
 from karu._internal.annotations import adapter_for, field_infos
+from karu._internal.errors import BadRequestError, HttpError
 from karu._internal.json import decode_json
 from karu._internal.password_fields import spelling
 from karu._internal.scope import current_unit, get_attr_without_masking
@@ -53,6 +54,8 @@ from karu.validation.rules_builtin import Confirmed
 
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
+
+_FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
 
 _MAY_NEED_TRIMMING_RE = re.compile(
     rb'""|" | "|\\[tnrfu]'
@@ -398,6 +401,14 @@ async def validate_request[T](
     if bag == "default":
         bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
     is_json = not query_only and request.is_json
+    reads_body = not query_only and request.method not in ("GET", "HEAD")
+    other_type = reads_body and not is_json and request.content_type not in _FORM_TYPES
+    if other_type and await request.peek_body(1):  # which would be ignored
+        raise HttpError(
+            "The request body must be JSON or a form.",
+            status_code=415,
+            reason="unsupported-media-type",
+        )
 
     payload: Any
     repeatable: Collection[str] = ()
@@ -425,11 +436,20 @@ async def validate_request[T](
         payload = await request.all_input()
         repeatable = payload.keys()
 
-    return await validate(
-        cls,
-        _Input(payload, is_json and not _has_custom_transform(request), repeatable),
-        *inline_rules,
-        bag=bag,
-        request=request,
-        final=final,
-    )
+    try:
+        return await validate(
+            cls,
+            _Input(payload, is_json and not _has_custom_transform(request), repeatable),
+            *inline_rules,
+            bag=bag,
+            request=request,
+            final=final,
+        )
+    except ValidationError as exc:
+        if isinstance(payload, bytes) and "__root__" in exc.errors:
+            try:
+                decode_json(payload)
+            except ValueError:
+                raise BadRequestError("Invalid JSON request body.") from exc
+        exc.of_query = request.method in ("GET", "HEAD")
+        raise

@@ -59,7 +59,7 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | --- | --- | --- |
 | `EventFake` | `with client.fake_events(except_=()) as fake:` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
 | `QueueFake` | `with client.fake_queue() as fake:` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times`, `assert_listener_queued(handler, pred=None)` |
-| `StorageFake` | `fake = client.fake_disk()` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ `Disk` API) |
+| `StorageFake` | `with client.fake_disk() as disk:` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ `Disk` API) |
 | `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` | `assert_broadcast`, `assert_broadcast_on`, `assert_not_broadcast`, `assert_nothing_broadcast` |
@@ -70,7 +70,7 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `AIFake` | `with client.fake_ai("answer") as fake:` | `prompts`, `assert_prompted`, `assert_not_prompted`, `assert_nothing_prompted` |
 | `WorkflowFake` | `with client.fake_workflows() as fake:` | `started`, `signaled`, `cancelled`, `assert_started`, `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, and `fake_workflows()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, `fake_disk()` and `fake_workflows()` take effect only inside `with` (the client fails the next request otherwise); drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

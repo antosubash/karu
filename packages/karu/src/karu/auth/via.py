@@ -23,6 +23,8 @@ type AuthResolver = Callable[[Request], Awaitable[Any] | Any]
 
 AUTH_USER_SCOPE_KEY = "karu_auth_user"
 AUTH_VIA_REMEMBER_SCOPE_KEY = "karu_auth_via_remember"
+# Set in the ASGI scope by ``TestClient.acting_as()`` only; no server or request can set it.
+ACT_AS_USER_SCOPE_KEY = "karu.act_as_user"
 _logger = logging.getLogger("karu.auth")
 
 __all__ = [
@@ -207,6 +209,9 @@ class ViaGuard:
             if candidate is not None:
                 resolved = candidate
                 break
+        # A session fallback with a session already answered for acting_as(), type check included.
+        if resolved is None and not (self.accepts_session and request.session is not None):
+            resolved = request.scope.get(ACT_AS_USER_SCOPE_KEY)
         if resolved is not None:
             set_current_user(resolved)
         elif not self._optional:

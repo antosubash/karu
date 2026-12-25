@@ -190,7 +190,7 @@ class ViaGuard:
         """Return a new ViaGuard that falls back to a SessionGuard's authenticate_request."""
 
         async def _session_fallback(request: Request) -> Any:
-            if request.session is None:
+            if request.session is None and not request.is_shareable:
                 _logger.warning(
                     "ViaGuard.or_session() fell back to session auth, but request.session is None; "
                     "add EncryptCookies() and StartSession() to this route or stack."

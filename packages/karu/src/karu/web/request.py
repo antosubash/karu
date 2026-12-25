@@ -232,6 +232,8 @@ class Request(RequestExtMixin):
     def make_shareable(self, headers: Headers) -> None:
         """Go on with ``headers``, the ones that don't tell visitors apart, and no cookies."""
         self._is_shareable = True
+        # Global middleware such as SetLocale ran before the route was known.
+        self._vary = tuple(h for h in self._vary if h.lower() != "cookie")
         self._headers, self._cookies = headers, {}
         self._scope = {**self._scope, "headers": headers.raw}
 

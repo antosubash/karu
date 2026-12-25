@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from karu import Options, Routes, inertia
-from karu.auth import set_current_user, user, via, with_user
+from karu.auth import Authenticate, set_current_user, user, via, with_user
 from karu.config import DatabaseConfig, SecretStr
 from karu.config.env import read_testing_env
 from karu.cookie import new as new_cookie
@@ -482,3 +482,52 @@ def test_a_route_can_leave_a_shareable_group() -> None:
     router.shareable().group(pages)
     router.compile()
     assert [route.is_shareable for route in router.routes] == [True, False, False]
+
+
+# --- review findings ---------------------------------------------------------------------------
+
+
+async def test_inertia_headers_alone_cannot_shape_a_cached_page(client: TestClient) -> None:
+    plain = (await client.get("/shared/headers")).json()
+    sneaky = {
+        "X-Inertia-Partial-Component": "Home",
+        "X-Inertia-Partial-Data": "nothing",
+        "Precognition": "true",
+    }
+    seen = (await client.get("/shared/headers", headers=sneaky)).assert_ok().json()
+    assert set(seen) == set(plain)
+
+
+class _HeaderGuard:
+    async def authenticate_request(self, request: Request) -> _Member | None:
+        return _Member() if request.headers.get("x-member") else None
+
+
+async def _members(_request: Request) -> Response:
+    return text("members only").with_header("CDN-Cache-Control", "max-age=600")
+
+
+async def test_a_guarded_page_is_private_and_global_set_locale_varies_on_language_only(
+    tmp_path: Path,
+) -> None:
+    def routes(r: Router) -> None:
+        cached = CacheHeaders(cache_control=PUBLIC)
+        r.shareable().get("/members", _members).middleware(cached, Authenticate(_HeaderGuard()))
+        r.shareable().get("/open", _ok).middleware(cached)
+
+    def stacks(s: MiddlewareStacks) -> None:
+        s.global_.append(SetLocale())
+
+    locales = tmp_path / "locales" / "es" / "LC_MESSAGES"
+    locales.mkdir(parents=True)
+    options = Options(
+        env=read_testing_env({}),
+        locales_path=str(tmp_path / "locales"),
+        routes=Routes(web=routes),
+        middleware=stacks,
+    )
+    async with TestClient(options) as client:
+        members = await client.get("/members", headers={"X-Member": "1"})
+        _assert_not_shared(members.assert_ok())
+        assert "cdn-cache-control" not in members.headers
+        _assert_public(await client.get("/open"))

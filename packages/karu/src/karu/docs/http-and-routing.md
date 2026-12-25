@@ -333,7 +333,7 @@ A `shareable()` route is answered as if nobody was signed in, whoever asks:
 
 What to do in your app:
 
-- **Keep forms on pages of their own.** The CSRF token belongs to a session, so `csrf_token()` and `csrf_field()` raise an error on a shareable page. An Inertia form can't be detected: its first submit would be a `419`, because no `XSRF-TOKEN` cookie was set. Visiting any other page first, also by an Inertia link, sets it.
+- **Keep forms on pages of their own.** The CSRF token belongs to a session, so `csrf_token()` and `csrf_field()` raise an error on a shareable page. That includes error views and layouts shown there: with a form in them, Karu falls back to its plain error page. An Inertia form can't be detected: its first submit would be a `419`, because no `XSRF-TOKEN` cookie was set. Visiting any other page first, also by an Inertia link, sets it.
 - **Don't tell visitors apart in some other way,** such as by `request.ip` or a header of your own, like one that a login proxy adds. Karu doesn't take those off. Global middleware runs before the route is known and still sees everything.
 - **Configure the CDN to follow `Vary`.** `SetLocale()` varies pages by `Accept-Language`, and Inertia by `X-Inertia`. Many CDNs ignore `Vary` by default: add both headers to the cache key, or put the language in the URL and don't cache requests with `X-Inertia`. Karu answers those with `no-store`.
 

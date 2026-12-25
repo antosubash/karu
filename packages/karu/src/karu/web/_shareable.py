@@ -7,7 +7,7 @@ from starlette.datastructures import Headers
 from karu._internal.response_hooks import add_response_hook
 from karu._internal.scope import USER_WAS_BOUND_EXTRA, require_unit
 from karu.log.scrubber import is_secret_key
-from karu.web.asgi import mark_private
+from karu.web.asgi import drop_cdn_headers, mark_private
 from karu.web.errors import SECRET_HEADERS
 from karu.web.request import Request
 from karu.web.response import Response
@@ -29,14 +29,24 @@ def hide_visitor(request: Request) -> None:
     """
     unit = require_unit("shareable()")
 
+    inertia = request.is_inertia
+
+    def decides_the_page(name: str) -> bool:
+        # Without X-Inertia these still shape a full page, which a cache would then keep.
+        return not inertia and name.startswith(("x-inertia", "precognition"))
+
     def finish(response: Response) -> Response:
-        if request.is_inertia:
+        if inertia:
             # Headers that name props change the answer, and caches don't tell those apart.
-            return response.with_header("Cache-Control", "no-store")
+            return drop_cdn_headers(response).with_header("Cache-Control", "no-store")
         if request.session is not None or unit.get_extra(USER_WAS_BOUND_EXTRA):
             return mark_private(response)
         return response
 
-    raw = [(k, v) for k, v in request.headers.raw if not _tells_who(k.decode("latin-1").lower())]
+    raw = [
+        (k, v)
+        for k, v in request.headers.raw
+        if not (_tells_who(name := k.decode("latin-1").lower()) or decides_the_page(name))
+    ]
     request.make_shareable(Headers(raw=raw))
     add_response_hook(unit, finish)

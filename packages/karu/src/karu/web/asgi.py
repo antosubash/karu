@@ -84,8 +84,24 @@ def keep_cookies_private(resp: Response) -> Response:
     return mark_private(resp)
 
 
+def drop_cdn_headers(resp: Response) -> Response:
+    """Remove headers that a CDN obeys instead of ``Cache-Control``."""
+    names = [
+        name
+        for name in resp.headers
+        if name.lower().endswith("cdn-cache-control") or name.lower() == "surrogate-control"
+    ]
+    if not names:
+        return resp
+    headers = resp.headers.mutablecopy()
+    for name in names:
+        del headers[name]
+    return resp._clone(headers=headers)
+
+
 def mark_private(resp: Response) -> Response:
     """Keep shared caches away from a response that was made for one visitor."""
+    resp = drop_cdn_headers(resp)
     directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
     # private="Field" only covers that field, so it is no protection for the cookie
     if directives.get("private") == "" or "no-store" in directives:

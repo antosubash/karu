@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from karu._internal.errors import ForbiddenError, UnauthorizedError
+from karu._internal.scope import USER_WAS_BOUND_EXTRA, current_unit
 from karu.auth.contracts import MustVerifyEmail
 from karu.auth.via import apply_pending_auth_cookies, user
 from karu.middleware.base import Next
@@ -22,10 +23,13 @@ async def _authenticated_user(guard: Any, request: Request) -> Any | None:
     another guard, with another type of user.
     """
     if guard is not None:
-        return await guard.authenticate_request(request)
-    current = user()
-    if current is None and getattr(request.app, "users", None) is not None:
-        current = await request.app.session_guard.authenticate_request(request)
+        current = await guard.authenticate_request(request)
+    else:
+        current = user()
+        if current is None and getattr(request.app, "users", None) is not None:
+            current = await request.app.session_guard.authenticate_request(request)
+    if current is not None and (unit := current_unit()) is not None:
+        unit.set_extra(USER_WAS_BOUND_EXTRA, True)  # the answer is for them, bound or not
     return current
 
 

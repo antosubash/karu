@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.handlers import api_notes, auth, welcome
+from app.handlers import api_notes, auth, ping
 from karu.auth import Authenticate
 from karu.config import Config
 from karu.i18n import SetLocale
@@ -13,7 +13,7 @@ from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 def register(router: Router, cfg: Config) -> None:
     """Register stateless JSON routes and session authentication."""
     del cfg
-    router.get("/ping", welcome.ping).name("api.ping")
+    router.get("/ping", ping.show).name("api.ping")
     router.get("/notes", api_notes.index).name("api.notes.index")
     router.get("/notes/{note}", api_notes.show).name("api.notes.show")
     router.post("/notes", api_notes.store).name("api.notes.store")

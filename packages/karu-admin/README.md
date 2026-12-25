@@ -189,7 +189,105 @@ Each problem is mailed when it appears, and then once a day while it lasts. When
 
 **Feature flags** is in the menu of an app that has some. It shows the rule of each flag in the app's code. Turning a flag on or off here is an [override](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/integrations-and-io.md#feature-flags-karufeature): every check gets that answer, also for visitors and in a `Rollout`, until someone gives the decision back to the rule. A flag with other values than true and false also becomes plain true or false for that time. Use a store that all processes share: `FEATURE_STORE=database`.
 
-**History** lists who changed what in the panel: records that were added, changed, deleted or restored, and what was done on the pages above. `admin:grant` and `admin:revoke` are in it too, as done by a command. A change of a record is saved together with its entry, or neither is. Other actions can't be saved together with theirs: if the entry fails, the action stays, and the error goes to the app's error reporter. For a workflow run the entry says what someone asked for, even if it was refused or came too late. The entry has the names of the changed fields and not their values, which could be private and would outlive the record. Operators see the entries of every model, also of those that `can_view` hides from them. Changes that the app or other tools make aren't in it. It grows until you delete the oldest entries, for example with `s.command("admin:prune-history", "--days=365").daily()` in the schedule.
+**History** lists who changed what in the panel: records that were added, changed, deleted or restored, and what was done on the pages above and on [your own](#add-your-own-pages). `admin:grant` and `admin:revoke` are in it too, as done by a command. A change of a record is saved together with its entry, or neither is. Other actions can't be saved together with theirs: if the entry fails, the action stays, and the error goes to the app's error reporter. For a workflow run the entry says what someone asked for, even if it was refused or came too late. The entry has the names of the changed fields and not their values, which could be private and would outlive the record. Operators see the entries of every model, also of those that `can_view` hides from them, and those of added pages whose `can_view` shuts them out. Changes that the app or other tools make aren't in it. It grows until you delete the oldest entries, for example with `s.command("admin:prune-history", "--days=365").daily()` in the schedule.
+
+## Add your own pages
+
+Your app, or another package, can put pages of its own in the panel. This one lets operators change a greeting:
+
+```python
+# greeting.py
+from typing import Annotated
+
+from karu.i18n import gettext as _
+from karu.i18n import gettext_noop
+from karu.routing import Router
+from karu.web import Request, Response, redirect
+from karu_admin import AdminPages, page, record_change
+from pydantic import BaseModel, StringConstraints
+
+
+class GreetingForm(BaseModel):
+    greeting: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+async def index(request: Request) -> Response:
+    greeting = await request.app.cache.get("greeting", "")
+    return await page("greeting", {"greeting": greeting})
+
+
+async def update(request: Request) -> Response:
+    form = await request.validate(GreetingForm)
+    await request.app.cache.put("greeting", form.greeting)
+    changed = (gettext_noop("Text"),)
+    await record_change("greeting", gettext_noop("Changed the greeting"), "Home", fields=changed)
+    request.session.flash("admin_status", _("The greeting was saved."))
+    return redirect(request.app.urls.route_path("admin.greeting.index"), status=303)
+
+
+def routes(router: Router) -> None:
+    router.get("/", index).name("index")
+    router.post("/", update).name("update")
+
+
+greeting_pages = AdminPages(name="greeting", label=gettext_noop("Greeting"), routes=routes)
+```
+
+The template goes in the app's `views/greeting.html`:
+
+```html
+{% extends "admin::layout" %}
+{% block title %}{{ _("Greeting") }}{% endblock %}
+{% block content %}
+<form class="edit" method="post" action="{{ route_path('admin.greeting.update') }}">
+  {{ csrf_field() }}
+  <label for="greeting">{{ _("Text") }}</label>
+  <input id="greeting" name="greeting" required value="{{ old('greeting', greeting) }}">
+  {% if error("greeting") %}<p class="wrong">{{ error("greeting") }}</p>{% endif %}
+  <div class="buttons"><button type="submit">{{ _("Save") }}</button></div>
+</form>
+{% endblock %}
+```
+
+Then give the pages to the panel:
+
+```python
+from greeting import greeting_pages
+
+AdminPackage(pages=(greeting_pages,), can_operate=lambda user: user.is_owner)
+```
+
+| `AdminPages` | What it sets |
+| --- | --- |
+| `name` | The address, `/admin/<name>`. Lowercase letters, digits, `-` and `_`, starting with a letter. `-` and `_` can't be doubled or last. The names that the panel uses itself, such as `data` or `jobs`, are taken |
+| `label` | What the menu calls the pages. Write `gettext_noop("Teams")` to translate it |
+| `routes` | A function that registers the pages on a `Router`, with paths relative to `/admin/<name>`. It needs a page at `/`, which the menu links to. Route names start with `admin.<name>.` |
+| `can_view` | Who may use them: a function or an `Ability`. By default whom `can_operate` lets in |
+
+A mistake in these stops the app at startup.
+
+**What protects them:** all that protects the panel's own pages. That is the sign-in, `can_enter`, the CSRF check, the content policy, no caching, and the panel's error pages. `can_view` is asked on every request, so your handlers don't ask it again. It can only narrow who gets in: `can_enter` counts first. Check in the handler what depends on a record. The app's own middleware doesn't run, and a route can't use `without()`, `stack()`, `shareable()` or a WebSocket.
+
+**Templates** extend `admin::layout` and fill the blocks `title` and `content`. `page()` adds what the layout needs, and its values win over yours, such as `menu`. `view()` and `router.view()` show the menu on added pages too, but there your values win: don't pass one called `menu`, `added_pages`, `builder_path`, `can_operate`, `has_features`, `has_workflows` or `admin_here`. A package brings its templates with `r.views("teams", folder)`, renders them as `page("teams::index", ...)`, and brings its translations with `r.translations(folder)`. The content policy allows no scripts and no styles in the page, so use these classes of the panel's stylesheet:
+
+| For | Write |
+| --- | --- |
+| Heading | The `title` block is the page's `<h1>`. Use `<h2>` below it |
+| Table | `<div class="scroll"><table>` with `<thead>`, and `data-label="..."` on each `<td>` for small screens. `class="text"` on a cell with long text |
+| Form | `<form class="edit">` with `<label>` and fields, `<label class="check">` for a checkbox, `<p class="hint">` for help, `<p class="wrong">` for an error, `aria-invalid="true"` on a wrong field |
+| Buttons | `<div class="buttons">` around them. A `<button>`, or `class="button"` on a link. `class="quiet"` and `class="danger"` on a `<button>`. `<td class="row-buttons">` for those in a table |
+| Notice | `class="notice"` or `class="problem"` |
+| Other | `<dl class="record">` or `<dl class="facts">` for values, with a `<div>` around each `<dt>` and `<dd>`. `<p class="empty">` when there is nothing, `<nav class="pages">` for paging |
+
+**Messages** for the next page: `request.session.flash("admin_status", text)` for what worked, and `"admin_problem"` for what didn't. The layout shows them.
+
+**History:** `await record_change(name, action, target, fields=...)` adds an entry to **History**. `name` is that of the `AdminPages`. `action` and the names in `fields` are shown translated. `target` says what was changed. Never pass values of fields: they could be private, and the history outlives the record. Call it in the transaction of the change, so that both are saved or neither is:
+
+```python
+async with db.session() as session:
+    session.add(team)
+    await record_change("teams", gettext_noop("Added a team"), team.name)
+```
 
 ## Who may use it
 
@@ -220,6 +318,7 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `path`:** the address of the panel, `/admin` by default.
 - **Option `can_enter`:** who may use it.
 - **Option `can_operate`:** who may see and use the pages about the running app.
+- **Option `pages`:** [your own pages](#add-your-own-pages) in the panel.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
 - **Option `brand`:** an optional `karu.Brand` that styles the panel on its own. By default the panel inherits the app's `Options(brand=...)` — name, logo, favicon, and `--karu-*` theme tokens — while keeping its strict content policy (`img-src 'self' data:`, so serve panel logos and icons from the same origin) and mobile-first zero-script layout.
 - **Routes:** everything under `path` (`/admin` by default). They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them. Default resource slugs take the model's table name with `_` replaced by `-` (for example `blog_posts` -> `blog-posts`), unless `Resource(..., name=...)` sets another slug:

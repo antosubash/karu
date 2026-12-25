@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from functools import partial
 
 from karu.auth import Authenticate, via
 from karu.brand import ThemeStylesheet
@@ -13,6 +14,7 @@ from karu.routing import CompiledRouter, Handler, Router, compile_router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.web import MethodNotAllowedError, NotFoundError, Request, Response, render_error
 
+from karu_admin.extensions import AdminPages, page_routes
 from karu_admin.handlers import (
     caches,
     changes,
@@ -32,6 +34,7 @@ from karu_admin.middleware import (
     CheckSetupReadiness,
     RequireAccess,
     RequireOperator,
+    RequireViewer,
     signed_in_user,
 )
 from karu_admin.urls import login_address
@@ -48,6 +51,7 @@ def routes_at(
     session: StartSession,
     *,
     stylesheet: ThemeStylesheet | None = None,
+    pages: Sequence[AdminPages] = (),
 ) -> Callable[[Router], None]:
     """Return a function that registers the panel under ``path``.
 
@@ -65,8 +69,8 @@ def routes_at(
             router.get(stylesheet.path, _serve_admin_theme)
 
         panel_start = len(router.routes)
-        pages = router.prefix(path).name("admin.").error_views("admin")
-        base = pages.middleware(
+        panel = router.prefix(path).name("admin.").error_views("admin")
+        base = panel.middleware(
             SecurityHeaders(frame_options="DENY", content_security_policy=_CONTENT_POLICY),
             CacheHeaders(cache_control="no-store"),
             ApplyAdminBrand(),
@@ -79,7 +83,7 @@ def routes_at(
             ValidateCSRFToken(),
             PreventStaleDatabaseReads(),  # a record that was just saved may not be in a replica yet
         )
-        base.group(_pages)
+        base.group(partial(_pages, path=path, added=pages))
         if path.strip().strip("/"):
             matcher = compile_router(router.routes[panel_start:], health_path=None)
             base.middleware(Authenticate(redirect_to=login_address), RequireAccess()).get(
@@ -91,7 +95,7 @@ def routes_at(
     return register
 
 
-def _pages(router: Router) -> None:
+def _pages(router: Router, *, path: str, added: Sequence[AdminPages]) -> None:
     router.get("/login", sessions.create).name("login")
     router.post("/login", sessions.store).name("login.store")
     router.post("/logout", sessions.destroy).name("logout")
@@ -100,11 +104,11 @@ def _pages(router: Router) -> None:
         "setup.store"
     )
     router.middleware(Authenticate(redirect_to=login_address), RequireAccess()).group(
-        _private_pages
+        partial(_private_pages, path=path, added=added)
     )
 
 
-def _private_pages(router: Router) -> None:
+def _private_pages(router: Router, *, path: str, added: Sequence[AdminPages]) -> None:
     """Every page but the sign-in goes here, so that none can be left open by mistake."""
     router.get("/", dashboard.index).name("dashboard")
     router.get("/data/{section}", records.index).name("records.index")
@@ -117,6 +121,9 @@ def _private_pages(router: Router) -> None:
     router.post("/data/{section}/delete/{record}", deletions.store).name("deletions.store")
     router.post("/data/{section}/restore/{record}", deletions.destroy).name("deletions.destroy")
     router.middleware(RequireOperator()).group(_operator_pages)
+    for one in added:
+        address = "/".join(("", *filter(None, (path.strip().strip("/"), one.name))))
+        page_routes(router, one, RequireViewer(one.name), address)
 
 
 def _not_logout(value: str) -> bool:

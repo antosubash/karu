@@ -261,6 +261,8 @@ uv run python main.py admin:setup
   - `admin:check [--mail=<addr>]` — check for failed jobs, pending migrations, late tasks, or failed workflows (exits `1` if issues exist; schedule with `--mail=` for alerting)
   - `admin:prune-history --days=365` — prune old audit history entries
 
+Your app, or another package, can add pages of its own with `AdminPackage(pages=(AdminPages(name=..., label=..., routes=...),))`. They are under `/admin/<name>`, behind the sign-in and the CSRF check of the panel, and only whom `can_view` lets in (by default whom `can_operate` does) may use them.
+
 See `packages/karu-admin/README.md` for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
 
 ## Page Builder (`karu-pages`)

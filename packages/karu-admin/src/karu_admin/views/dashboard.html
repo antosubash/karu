@@ -24,7 +24,15 @@
   {% endfor %}
 </ul>
 {% endif %}
-{% if can_operate or menu %}
+{% if added_pages %}
+<h2>{{ _("More") }}</h2>
+<ul class="resource-links">
+  {% for item in added_pages %}
+  <li><a href="{{ item.url }}">{{ _(item.label) }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if can_operate or menu or added_pages %}
 <h2>{{ _("The app") }}</h2>
 {% endif %}
 <dl class="facts">

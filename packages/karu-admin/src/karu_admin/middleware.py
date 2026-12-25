@@ -8,6 +8,7 @@ from karu.middleware import Next
 from karu.view import share, view
 from karu.web import ForbiddenError, Request, Response, redirect
 
+from karu_admin.pages import frame
 from karu_admin.settings import Settings
 from karu_admin.setup import setup_state
 from karu_admin.urls import address
@@ -78,4 +79,21 @@ class RequireOperator:
 
     async def handle(self, request: Request, next: Next) -> Response:
         await authorize(services_of(Settings).can_operate)
+        return await next(request)
+
+
+class RequireViewer:
+    """Ask ``AdminPages(can_view=...)``, and share what the layout needs with their templates.
+
+    So a template also has the menu when it is rendered without ``karu_admin.page()``.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    async def handle(self, request: Request, next: Next) -> Response:
+        await authorize(services_of(Settings).pages[self._name].can_view)
+        for key, value in (await frame()).items():
+            share(key, value)
+        share("admin_here", self._name)
         return await next(request)

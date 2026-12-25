@@ -28,25 +28,32 @@
       <span class="brand-name">{{ _brand.name or _("Admin") }}</span>
       <button class="quiet menu-close" type="button" popovertarget="admin-nav" popovertargetaction="hide">{{ _("Close") }}</button>
     </div>
+    {# On added pages, a variable of theirs called section or tool marks nothing. #}
+    {% set here = admin_here | default("") %}
+    {% set section_here = "" if here else (section.name if section else "") %}
+    {% set tool_here = "" if here else tool %}
     <ul>
-      <li><a href="{{ route_path('admin.dashboard') }}"{% if not section and not tool %} aria-current="page"{% endif %}>{{ _("Overview") }}</a></li>
+      <li><a href="{{ route_path('admin.dashboard') }}"{% if not here and not section and not tool %} aria-current="page"{% endif %}>{{ _("Overview") }}</a></li>
       {% for item in menu %}
-      <li><a href="{{ route_path('admin.records.index', item.name) }}"{% if section and section.name == item.name %} aria-current="page"{% endif %}>{{ _(item.label) }}</a></li>
+      <li><a href="{{ route_path('admin.records.index', item.name) }}"{% if section_here == item.name %} aria-current="page"{% endif %}>{{ _(item.label) }}</a></li>
+      {% endfor %}
+      {% for item in added_pages %}
+      <li><a href="{{ item.url }}"{% if here == item.name %} aria-current="page"{% endif %}>{{ _(item.label) }}</a></li>
       {% endfor %}
       {% if builder_path %}
       <li><a href="{{ builder_path }}">{{ _("Page builder") }}</a></li>
       {% endif %}
       {% if can_operate %}
-      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
-      <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>
-      <li><a href="{{ route_path('admin.caches.index') }}"{% if tool == "caches" %} aria-current="page"{% endif %}>{{ _("Cache") }}</a></li>
+      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool_here == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
+      <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool_here == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>
+      <li><a href="{{ route_path('admin.caches.index') }}"{% if tool_here == "caches" %} aria-current="page"{% endif %}>{{ _("Cache") }}</a></li>
       {% if has_workflows %}
-      <li><a href="{{ route_path('admin.workflows.index') }}"{% if tool == "workflows" %} aria-current="page"{% endif %}>{{ _("Workflows") }}</a></li>
+      <li><a href="{{ route_path('admin.workflows.index') }}"{% if tool_here == "workflows" %} aria-current="page"{% endif %}>{{ _("Workflows") }}</a></li>
       {% endif %}
       {% if has_features %}
-      <li><a href="{{ route_path('admin.features.index') }}"{% if tool == "features" %} aria-current="page"{% endif %}>{{ _("Feature flags") }}</a></li>
+      <li><a href="{{ route_path('admin.features.index') }}"{% if tool_here == "features" %} aria-current="page"{% endif %}>{{ _("Feature flags") }}</a></li>
       {% endif %}
-      <li><a href="{{ route_path('admin.history.index') }}"{% if tool == "history" %} aria-current="page"{% endif %}>{{ _("History") }}</a></li>
+      <li><a href="{{ route_path('admin.history.index') }}"{% if tool_here == "history" %} aria-current="page"{% endif %}>{{ _("History") }}</a></li>
       {% endif %}
     </ul>
     <p class="menu-foot"><a href="/">{{ _("Back to site") }}</a></p>

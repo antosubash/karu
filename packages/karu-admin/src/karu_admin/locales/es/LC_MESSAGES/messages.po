@@ -995,3 +995,6 @@ msgstr "Volver al sitio"
 
 msgid "Resources"
 msgstr "Recursos"
+
+msgid "More"
+msgstr "Más"

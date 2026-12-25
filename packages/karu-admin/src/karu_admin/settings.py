@@ -13,6 +13,14 @@ from karu_admin.resources import Section
 
 
 @dataclass(frozen=True, slots=True)
+class AddedPages:
+    """What the panel needs on each request about pages from ``AdminPackage(pages=...)``."""
+
+    label: str
+    can_view: Ability[Any]
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     """Read it in a handler with ``services_of(Settings)``."""
 
@@ -24,6 +32,9 @@ class Settings:
 
     sections: Mapping[str, Section]
     """The models that the panel shows, by the name in their address."""
+
+    pages: Mapping[str, AddedPages]
+    """The added pages, by name."""
 
     brand: Brand | None = None
     """Optional panel-specific brand overriding ``app.brand``."""

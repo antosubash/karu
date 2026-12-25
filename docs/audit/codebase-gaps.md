@@ -1,5 +1,7 @@
 # Karu Codebase & Gap Audit (`v0.2.0`)
 
+> A dated record. Its version numbers are from before the numbering restarted at 0.0.1.
+
 Baseline audit of the Karu repository updated for `v0.2.0`.
 
 ## 1. Current Inventory

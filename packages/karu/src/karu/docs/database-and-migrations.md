@@ -255,7 +255,7 @@ What `using=` gives must fit the new type, too. But `CAST` in SQLite itself turn
 
 Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes (Karu shortens it when it has more than 63 characters). `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
 
-**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables that Karu 0.2.1 made have no such rules: see [below](#correcting-values-that-021-stored-on-sqlite).
+**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables made before Karu 0.0.1 have no such rules: see [below](#correcting-values-stored-on-sqlite).
 
 Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. A SQLite dump holds everything in the database. A PostgreSQL dump holds tables and indexes, but not views, triggers or functions; use `pg_dump` for those. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
 
@@ -277,9 +277,9 @@ migration = Migration(name="m20260101_create_posts", up=up)
 
 There is no `down()` on purpose: undoing a change to a table that is in use rarely brings its data back. Karu doesn't write migrations from your models either, so change both. To undo a migration that already ran, write a new one that reverses it. While you develop, change the migration and run `migrate:fresh`, which deletes all data.
 
-### Repairing rules that 0.2.1 made on one column
+### Repairing rules made on one column
 
-Karu 0.2.1 read `t.unique("article_id", "locale")` as a rule on `article_id` alone with the name `locale`, and `t.index("a", "b")` in the same way. A list (`t.unique(["a", "b"])`) was read correctly. New databases get the right rule from the same migration, but a database that already ran it keeps the wrong one. `migrate` warns about such rules, and `migrate:check` lists them. Repair them in a new migration that leaves correct databases alone:
+Before 0.0.1, Karu read `t.unique("article_id", "locale")` as a rule on `article_id` alone with the name `locale`, and `t.index("a", "b")` in the same way. A list (`t.unique(["a", "b"])`) was read correctly. New databases get the right rule from the same migration, but a database that already ran it keeps the wrong one. `migrate` warns about such rules, and `migrate:check` lists them. Repair them in a new migration that leaves correct databases alone:
 
 ```python
 from karu.schema import Schema
@@ -296,13 +296,13 @@ async def up(s: Schema) -> None:
 
 For `index`, use `drop_index("b")` and `index("a", "b")`.
 
-- PostgreSQL merges the unique rules that a new table has on the same column. So after `t.string("tenant").unique()`, `t.unique("tenant", "email")` and `t.unique("tenant", "slug")` in 0.2.1, only one rule on `tenant` exists. When you drop it, add all the rules that you meant.
+- PostgreSQL merges the unique rules that a new table has on the same column. So after `t.string("tenant").unique()`, `t.unique("tenant", "email")` and `t.unique("tenant", "slug")` before 0.0.1, only one rule on `tenant` exists. When you drop it, add all the rules that you meant.
 - Look at every `unique()` and `index()` with several names in your migrations, too: the check goes by the name of a column, so it misses a rule if that column was renamed or dropped later.
-- If the app has a schema dump, run `schema:dump` again after the repair. A dump made with 0.2.1 contains the wrong rule, and `migrate:fresh` loads it.
+- If the app has a schema dump, run `schema:dump` again after the repair. A dump made before 0.0.1 contains the wrong rule, and `migrate:fresh` loads it.
 
-### Correcting values that 0.2.1 stored on SQLite
+### Correcting values stored on SQLite
 
-Karu 0.2.1 let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
+Before 0.0.1, Karu let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
 
 ```sql
 SELECT id, price FROM orders WHERE typeof(price) = 'text' OR price <> round(price, 2);

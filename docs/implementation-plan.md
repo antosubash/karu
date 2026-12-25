@@ -40,7 +40,7 @@ The reference starter is a lean, batteries-included full-stack starter applicati
    - Because nothing lives in package globals, every test builds an independent `App` via `tests.New(t)` and runs in parallel with isolated routes, config, clock, sessions, and database transactions.
 
 2. **Explicit application wiring (`bootstrap/app.go`, `Options`)**
-   - `bootstrap/app.go` returns a single `Options` struct listing routes, middleware (four stacks: `Global`, `Web`, `API`, and `Reverb` for `reverb:start`), users, views, errors, password rules, head config, logger/log handlers, drivers, query listeners, cache/session stores, DB, migrations, schema dumps, seeders, morphs, searchable models, commands, listeners, features, mailers, jobs, workflows, `Register`, `Services`, queue connections, notification channels, social providers, HTTP client customizer, lottery, ticks, schedule, and tracer provider. Maintenance mode (`down`/`up`, `PreventRequestsDuringMaintenance`) was removed in `v0.3.0`.
+   - `bootstrap/app.go` returns a single `Options` struct listing routes, middleware (four stacks: `Global`, `Web`, `API`, and `Reverb` for `reverb:start`), users, views, errors, password rules, head config, logger/log handlers, drivers, query listeners, cache/session stores, DB, migrations, schema dumps, seeders, morphs, searchable models, commands, listeners, features, mailers, jobs, workflows, `Register`, `Services`, queue connections, notification channels, social providers, HTTP client customizer, lottery, ticks, schedule, and tracer provider. Maintenance mode (`down`/`up`, `PreventRequestsDuringMaintenance`) was removed.
    - Boot sequence:
      1. **Configuration**: Locate app root, read `.env` + environment, run `Configure(cfg, env)`.
      2. **Packages register**: Call each `Package.Register(registrar)` in listed order (running any child packages registered via `Registrar.Packages` right after their parent).
@@ -67,7 +67,7 @@ The reference starter is a lean, batteries-included full-stack starter applicati
 
 ## 2. Architectural Decisions — Approved Hybrid Stack
 
-Unlike Go (which has a broad stdlib for HTTP/SQL/logging/templates), Python excels through battle-tested, often Rust-accelerated ecosystem libraries. Karu therefore follows a **Hybrid ("Karu Spine + Best-in-Class Python Engines")** architecture with strict library boundaries. Following the 5-member Architecture Council review, full 60-package parity with the reference framework (126k LOC) is realistically estimated at **~45–75k Python LOC**; **`v0.1.0` (~15–25k LOC)** targets a cohesive full-stack core covering Phases 0–4 + core Phase 5a + core Phase 6, with `workflow`, embedded `reverb`, `feature`, `notification`, and database `search` following in **`v0.2.0`**. Full parity is no longer a goal; see [Scope](#scope).
+Unlike Go (which has a broad stdlib for HTTP/SQL/logging/templates), Python excels through battle-tested, often Rust-accelerated ecosystem libraries. Karu therefore follows a **Hybrid ("Karu Spine + Best-in-Class Python Engines")** architecture with strict library boundaries. Following the 5-member Architecture Council review, full 60-package parity with the reference framework (126k LOC) is realistically estimated at **~45–75k Python LOC**; **the core (~15–25k LOC)** targets a cohesive full-stack core covering Phases 0–4 + core Phase 5a + core Phase 6, with `workflow`, embedded `reverb`, `feature`, `notification`, and database `search` following later. Full parity is no longer a goal; see [Scope](#scope).
 
 | # | Decision | Approved Choice | Rationale |
 | --- | --- | --- | --- |
@@ -79,7 +79,7 @@ Unlike Go (which has a broad stdlib for HTTP/SQL/logging/templates), Python exce
 | 6 | **Database, Alembic, SQLite & ORM** | **SQLAlchemy Core + local Alembic `Operations(MigrationContext.configure(sync_conn))`** inside `run_sync` *(never global `alembic.op`)*, and SQLAlchemy ORM sessions through `db.session()`. Flyweight `sa.Table`/`sa.Column` registry, static CRUD fast paths, `= ANY(:ids)` on Postgres / `IN` on SQLite, `conn.stream()` for `cursor()`, `pool_pre_ping=True`, `async_creator` for dynamic DB passwords. SQLite uses `isolation_level = None` + `BEGIN` listeners + WAL + `busy_timeout=5000`. **Lost-connection retry policy:** auto-retry once on connection acquisition and read queries outside transactions; **never** silently replay ambiguous writes unless explicitly opted in as idempotent. `RefreshDatabase` exposes `as_committed` + `statement_savepoints` attributes and strips replicas. | Gets dialect compilation and SQLite table rebuilds without ORM session/identity-map traps, prevents `_compiled_cache` poisoning and silent duplicate writes, and keeps transactional tests faithful to production commit semantics. |
 | 7 | **Validation & JSON perf** | **Pydantic v2 (`pydantic-core`, Rust)** with Pydantic's `MISSING` for omitted keys, shared `karu._internal.json` encoder (`pydantic_core.to_json`/`from_json`), lazy `TrimStrings`/`ConvertEmptyStrings` registered on `Request` (avoids 10–20× JSON double-parsing via `str_strip_whitespace=True` feeding raw bytes to `validate_json()`), and two-phase validation (authz → sync `pydantic-core` → async DB `Unique`/`Exists` only on passing fields/containers). | Native Omitted vs explicit `null` support across `BaseModel`, `@dataclass`, `db.values()`, and `db.JSON`, with minimal CPU/allocation overhead. |
 | 8 | **Ecosystem engines & optional extras** | **Core:** `starlette`, `uvicorn[standard]` (`uvloop` + `httptools`), `pydantic`, `jinja2` (sync `enable_async=False`, `auto_reload=False` in prod), `httpx2`, `cryptography`, `argon2-cffi`, `python-dotenv` (`dotenv_values` only), `python-multipart`, `structlog` (per-`App` `wrap_logger`), `click`, `rich`. **Extras:** `[db]` (`sqlalchemy[asyncio]`, `alembic`), `[postgres]` (`psycopg[binary]`), `[sqlite]` (`aiosqlite`), `[redis]` (`redis>=5`), `[storage]` (`obstore`), `[mail]` (`aiosmtplib`), `[bcrypt]`, `[schedule]` (`croniter`), `[i18n]` (`babel`), `[social]` (`authlib`, `joserfc`), `[testing]` (`faker`), `[otel]` (`opentelemetry-*`). | Keeps base installs fast and lean while removing redundant `psycopg[pool]` and avoiding global library state. |
-| 9 | **What Karu builds custom** | `v0.1.0` core (~15–25k LOC): `App`/`Options`/`Package`/`Registrar`/`UnitScope`/fail-fast boot, pure ASGI `Kernel`/`Router`/`HandleCORS`/`TrustHosts`, stateless `@model.dataclass(kw_only=True, slots=True)` ORM (logical `DatabaseIdentity`, keyword-only `relation: str | None = None`), validation facade, `auth` & runtime `Ability[U]` policies, Inertia v3 + Vite + Head, `cache` (single-flight SWR `flexible()`, bounded LRU `memo()`), `queue`, `storage`, `httpclient`, `process`, `mail`, and 3-tier `karu.testing` fakes & contract suites. `v0.2.0` adds `workflow`, embedded `reverb`, `feature`, `notification`, and database `search`. | Ships a focused, production-hardened core first without compromising the cohesive full-stack vision. |
+| 9 | **What Karu builds custom** | Core (~15–25k LOC): `App`/`Options`/`Package`/`Registrar`/`UnitScope`/fail-fast boot, pure ASGI `Kernel`/`Router`/`HandleCORS`/`TrustHosts`, stateless `@model.dataclass(kw_only=True, slots=True)` ORM (logical `DatabaseIdentity`, keyword-only `relation: str | None = None`), validation facade, `auth` & runtime `Ability[U]` policies, Inertia v3 + Vite + Head, `cache` (single-flight SWR `flexible()`, bounded LRU `memo()`), `queue`, `storage`, `httpclient`, `process`, `mail`, and 3-tier `karu.testing` fakes & contract suites. A second group adds `workflow`, embedded `reverb`, `feature`, `notification`, and database `search`. | Ships a focused, production-hardened core first without compromising the cohesive full-stack vision. |
 
 ### Security Architecture Invariants
 
@@ -242,7 +242,7 @@ First, because it makes every later step smaller, and because everything here ex
 - Delete `karu.sms`, `karu.slack`, `queue/sqs.py`, `mail/ses.py`, the Resend transport, and the Meilisearch, Typesense, and Turbopuffer search engines with their shared HTTP code.
 - Delete what exists only for them: their `Options` and `Registrar` hooks, `app.sms` and `app.slack`, settings and environment variables, boot checks, the `sms` and `slack` notification channels, the Slack job, the fakes, contracts, tests, and the AWS request signing code.
 - Keep the `Transport`, queue `Driver`, `SearchEngine`, and `NotificationChannel` protocols, so an app can still add its own service.
-- Remove them from the README, the bundled guides, `.env.example`, and the unreleased `0.2.0` changelog entry. Record Resend, which shipped in `0.1.0`, as a breaking removal.
+- Remove them from the README, the bundled guides, `.env.example`, and the changelog.
 
 **Done when:** none of those names is left in the framework code, guides, or templates, and choosing a removed driver (such as `QUEUE_DRIVER=sqs`) stops startup with the usual "unsupported" error.
 
@@ -288,10 +288,10 @@ These were the open items in [`audit/test-suite-audit.md`](audit/test-suite-audi
 
 **Done when:** no unchecked item is left in the audit files.
 
-### Step 6: Release `0.2.0`
+### Step 6: Release
 
 - Check that the README, guides, and changelog match what is on `main`.
-- Do a dry run of the release workflow, then publish. Publishing to PyPI can't be undone, so it waits for the maintainer's go-ahead.
+- Do a dry run of the release workflow, then publish. Publishing to PyPI can't be undone, so it waits for the maintainer's go-ahead. Releases are patch releases unless the maintainer names another.
 
 **Done when:** `uvx karu new` with the published version creates an app that starts and passes its own tests.
 
@@ -301,8 +301,7 @@ These were the open items in [`audit/test-suite-audit.md`](audit/test-suite-audi
 
 What each phase delivered. Work that is left is in [Remaining work](#4-remaining-work).
 
-- **`v0.1.0`:** Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a, 8, the storage, HTTP client, process, and mail parts of Phase 6, and the broadcasting and tracing parts of Phase 7.
-- **`v0.2.1`:** workflows, notifications, live props, feature flags, and search.
+- Phases 0 to 8 below. Versions were restarted at `0.0.1`, so they aren't recorded per phase.
 
 ### Phase 0 — Workspace Skeleton, Tooling & CI Foundation *(Complete)*
 - **Deliverables**:
@@ -310,46 +309,46 @@ What each phase delivered. Work that is left is in [Remaining work](#4-remaining
   - Configured `ruff` (incl. `"S"`), `ty`, `pytest` (strict function loop scopes, `filterwarnings = ["error"]`, `pytest-randomly`, `pytest-timeout`, `pytest-cov`, `pytest-xdist`).
 - **Exit criteria**: `uv sync --dev`, `uv run karu --version`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check packages/karu/src tests starter`, and `uv run pytest` pass with zero warnings.
 
-### Phase 0.5 — Runtime Contracts, Internal Protocols & Typing Smoke Test *(Complete — `v0.1.0`)*
+### Phase 0.5 — Runtime Contracts, Internal Protocols & Typing Smoke Test *(Complete)*
 - **Deliverables**: `karu._internal` protocol layer preventing sibling import cycles (`errors`, `protocols` incl. `RouteKeyable` / `TelemetryTracer` no-op seams / `TransactionScopeProtocol` / `JsonSecretRefusal`, `scope` with `UnitScope` / `_tx_scope` / COW `_log_attrs` / `OnceStore` / `Finisher` / `after_commit` / `without_transaction`, `json` with `MISSING` / `SecretStr` / `html_safe_json_dumps()`, `hostpattern`, `routepattern` boot conflict matrix), plus `ty` PEP 695 generic typing smoke tests.
 - **Exit criteria**: Unit tests verify `Once` single-flight & mutual-cycle detection, `Finisher` ordering/replacement/re-register/post-close/`_tx_scope`-clearing, COW `TaskGroup` log-attr isolation, XSS escaping, `SecretStr` refusal, and route conflict matrix.
 
-### Phase 1 — Core Runtime, Config, Pure ASGI Kernel, Router, Middleware, CLI & 3-Tier Testing *(Complete — `v0.1.0`)*
+### Phase 1 — Core Runtime, Config, Pure ASGI Kernel, Router, Middleware, CLI & 3-Tier Testing *(Complete)*
 - **Packages**: `karu.dates`, `karu.strings` (lowercase ULID / UUIDv7 via `dates.now()` + `secrets`), `karu.config` (`dotenv_values` only, `SecretStr`, `SERVER_BODY_TIMEOUT`, `DB_STICKY=True`, `TRUSTED_PROXIES="*"` peer-only), `karu.log` (per-`App` `structlog.wrap_logger`, secret scrubber), `karu.crypt` (HKDF-SHA256 + AES-256-GCM + fail-closed `Encrypted[T]`/`Hidden[T]`), `karu.cookie` (cookie-name AAD, zero SHA-1), `karu.urls` (raw ASGI path/query verification, reject duplicate `signature`/`expires`), `karu.web` (pure ASGI `Kernel` + `lifespan`, single streaming `BoundedReceive` for `Limits.body`/`Limits.uploads`/`408`/64 KiB peek+replay, `ip_network`, `after_response`, safe `back()`, SSE with `aclosing` + `http.disconnect`), `karu.routing` (custom `Router`, `GET`/`HEAD`-only `fallback`, `RouteKeyable` named routes), `karu.middleware` (`TrustHosts`, custom `HandleCORS` with boot fail-fast validation, `SecurityHeaders`, `SpoofMethods`, lazy `TrimStrings`/`ConvertEmptyStrings` on form & JSON bodies with wildcard `except`, `CacheHeaders`, `ValidateSignature`), root `karu` (`App`, `Options`, `Registrar` + `packages()` + runtime `builder()`, `Package`, `once`/`once_for`, `on_finish`/`on_finish_for`, `background`, `services_of`, `StartupError`), `karu.console` (`help`, `list`, `serve` with `proxy_headers=False`, `route:list`, `key:generate`, `c.search`, `confirm_to_proceed` — `--isolated` deferred to Phase 3, `MiddlewareStacks.reverb` deferred to Phase 7), 3-tier `karu.testing` + `karu.testing.web` (`httpx2.ASGITransport` with explicit `async with app:`, direct ASGI harness, real `uvicorn --port 0` socket test), incremental `starter/` app, and hot-path benchmark.
 - **Exit criteria**: All 3 HTTP testing tiers, `asyncio.gather` multi-app isolation test, `starter/` tests, CLI checks, and benchmark pass cleanly; zero Starlette global/middleware leaks.
 
-### Phase 2a — Database Engine, Schema Builder, Forward-Only Migrations & Minimal Events *(Complete — `v0.1.0`)*
+### Phase 2a — Database Engine, Schema Builder, Forward-Only Migrations & Minimal Events *(Complete)*
 - **Packages**: `karu.db` (SQLAlchemy Core async engine, `sqlite` with `isolation_level = None` + `BEGIN` listeners + WAL + `busy_timeout=5000`, `postgres` in CI container, flyweight table registry, `async_creator` dynamic DB password callback, `pool_pre_ping=True`, auto-retry once on acquire/reads outside tx — never ambiguous writes, immutable `Query` builder, `conn.stream()` cursor, `= ANY(:ids)` / plain `IN`, nested savepoints, `in_transaction()`, `observe_transaction()`, `writer()`, read/write replicas + sticky writes, `JSON`, `Vector`, `QueryListener`), `karu.schema` (local Alembic `Operations(MigrationContext.configure(sync_conn))` inside `run_sync`, `Blueprint`, `PRAGMA defer_foreign_keys = ON`, introspection, `schema:dump`), `karu.migrate` (`migrate`, `migrate:fresh`, `migrate:status`, `make:migration`), `karu.number`, `karu.numeric`, minimal sync `karu.event` (`dispatch`/`listen`/`muted`), and `karu.testing.contracts` DB suite.
 - **Exit criteria**: Schema, migration, SQLite batch rebuild, replica/sticky-write, transaction observer, and read-retry contract suites pass on SQLite and PostgreSQL CI container.
 
-### Phase 2b — Stateless `@model.dataclass` ORM, Pagination, Factories, Seeding & `RefreshDatabase` *(Complete — `v0.1.0`)*
+### Phase 2b — Stateless `@model.dataclass` ORM, Pagination, Factories, Seeding & `RefreshDatabase` *(Complete)*
 - **Packages**: `karu.model` (`@model.dataclass(kw_only=True, slots=True)`, lightweight `model.Model` with logical `DatabaseIdentity`, keyword-only `relation: str | None = None`, int/UUIDv7/lowercase ULID PKs, all relationships incl. polymorphic & pivot models, `_where` / `with_required`, static CRUD fast paths, writer reads on `fresh`/`refresh`/scoped M2M writes/locking eager loads, mandatory lookup criteria, aggregates, hooks, events, `RouteKeyable` binding), `karu.pagination`, `karu.factory` (optional `faker`), `karu.seed` (`db:seed`), `karu.testing` (`RefreshDatabase` with `as_committed`, `statement_savepoints`, replica stripping + separate replica integration tests without `RefreshDatabase`).
 - **Exit criteria**: Full CRUD, relationship, pagination, factory, seeder, and `RefreshDatabase` suites pass identically on SQLite and PostgreSQL.
 
-### Phase 3 — Validation, Sessions, Cache, Redis, Auth & Authorization *(Complete — `v0.1.0`)*
+### Phase 3 — Validation, Sessions, Cache, Redis, Auth & Authorization *(Complete)*
 - **Packages**: `karu.validation` + `karu.validation.rule` (two-phase Pydantic v2 facade, `MISSING`, `Precognitive()`, lazy `TrimStrings` raw-bytes fast path, `model.UniqueRule`/`ExistsRule` skipped in failed containers, file/image MIME rules, error bags, old input flashing), `karu.session` (`memory`, `file`, `database` with separate `sessions` migration & unsigned `user_id`, `redis`, `StartSession`, `ValidateCSRFToken` `403` + `X-CSRF-Error: token-mismatch`, `EncryptCookies`, final 4096B cookie check), `karu.cache` (single-key envelope + single-flight SWR `flexible()`, bounded LRU `memo()`, Redis CI container, `cache:clear`/`cache:prune`), `karu.redis`, `karu.rate` (`Throttle`, IPv4 / IPv6 `/64`), `karu.console` `--isolated`/`Isolation`, `karu.hash` (dedicated bounded `ThreadPoolExecutor` for `argon2-cffi`, 1024B password cap, dummy check inside `attempt()` after `attempt_throttled()` throttle check), `karu.auth` (`Authenticatable`/`MustVerifyEmail`, `SessionGuard[U]`, `auth.via()`, hashed login throttle keys & `sha256(remember_token)`, fail-closed runtime `Ability[U]`/`GuestAbility[U]` policies, auth emails decoupled via callbacks/fakes until Phase 6, `auth.social` OAuth2 with `pendingLogin` binding + `follow_redirects=False` + HTTPS).
 - **Exit criteria**: Authenticated CRUD, Precognition, session rotation, `403` CSRF, IPv6 `/64` throttling, password reset, email verification, OAuth2 callback, and policy fail-closed tests pass (incl. Redis CI container).
 
-### Phase 4 — Views, Vite, Head Metadata, Inertia v3 & Full Starter App *(Complete — `v0.1.0`)*
+### Phase 4 — Views, Vite, Head Metadata, Inertia v3 & Full Starter App *(Complete)*
 - **Packages**: `karu.view` (sync Jinja2 `enable_async=False`, `auto_reload=False` in prod, namespaces + overrides + `vendor:publish`), `karu.vite` (`public/hot` gated to `APP_ENV == "local"`, manifest + CSP nonce), `karu.head` (+ `jsonld`, `html_safe_json_dumps()`, `guard_head`), `karu.inertia` (Inertia v3 protocol with `live()` following in Phase 7, `None` → `null`, flash, history encryption, SSR with title dedupe, DevTools gated to `APP_ENV == "local"`, error pages, `assert_inertia`).
 - **Starter app (`starter/`)**: Complete React + TypeScript + Tailwind + Inertia v3 + Vite skeleton mirroring the reference starter, plus `karu new <app>` verified from a built wheel outside the repo.
 - **Exit criteria**: Starter app boots via `python main.py serve` + Vite, passes Playwright browser QA, and `karu new` succeeds from the built wheel.
 
-### Phase 5 — Events, Tasks, Queues, Scheduler *(Complete — `v0.1.0`: 5a)* & Durable Workflows *(On `main` for `v0.2.0`: 5b)*
-- **Phase 5a (`v0.1.0`)**: Full `karu.event` (queued listeners, `event:list`, `EventFake`), `karu.task` (`asyncio.TaskGroup`, `Tick` / `TickRunner`), `karu.queue` (JSON-only + startup allowlists, `sync`, `database` with Postgres partial indexes & adaptive backoff, `redis`, `discard`, unique jobs with bounded default TTL, chains/batches, failed jobs, `queue:*`, `QueueFake`), `karu.schedule` (`croniter`, overlap locks, `schedule:*`).
-- **Phase 5b (`v0.2.0`)**: `karu.workflow` (CTE `Record()`, `UPDATE ... RETURNING *` `Claim()`, lazy replay JSON decode, `memory`/`database` stores, `WorkflowFake`).
+### Phase 5 — Events, Tasks, Queues, Scheduler *(Complete)* & Durable Workflows *(Complete)*
+- **Phase 5a**: Full `karu.event` (queued listeners, `event:list`, `EventFake`), `karu.task` (`asyncio.TaskGroup`, `Tick` / `TickRunner`), `karu.queue` (JSON-only + startup allowlists, `sync`, `database` with Postgres partial indexes & adaptive backoff, `redis`, `discard`, unique jobs with bounded default TTL, chains/batches, failed jobs, `queue:*`, `QueueFake`), `karu.schedule` (`croniter`, overlap locks, `schedule:*`).
+- **Phase 5b**: `karu.workflow` (CTE `Record()`, `UPDATE ... RETURNING *` `Claim()`, lazy replay JSON decode, `memory`/`database` stores, `WorkflowFake`).
 - **Exit criteria**: Queue worker retries/uniqueness/batches/graceful shutdown pass on SQLite, Postgres, and Redis; durable workflows (5b) survive simulated restarts identically on `memory` and `database`.
 
-### Phase 6 — Storage, HTTP Client, Process, Mail *(Complete — `v0.1.0` core)* & Notifications *(On `main` for `v0.2.0`)*
-- **Core (`v0.1.0`)**: `karu.storage` (symlink-safe `dir_fd`+`O_NOFOLLOW` local/public disk, `/storage` `CSP: sandbox; default-src 'none'` + `nosniff`, `obstore` S3 tested against **RustFS** — not `moto`, verified `obstore.sign()` headers, `StorageFake`), `karu.httpclient` (`httpx2.AsyncClient` + `HttpFake`), `karu.process` (`ProcessFake`), `karu.mail` (`log`/`smtp` via `aiosmtplib` + Mailpit container + `MailFake`).
-- **Extension (`v0.2.0`)**: `karu.notification` + fake.
+### Phase 6 — Storage, HTTP Client, Process, Mail *(Complete)* & Notifications *(Complete)*
+- **Core**: `karu.storage` (symlink-safe `dir_fd`+`O_NOFOLLOW` local/public disk, `/storage` `CSP: sandbox; default-src 'none'` + `nosniff`, `obstore` S3 tested against **RustFS** — not `moto`, verified `obstore.sign()` headers, `StorageFake`), `karu.httpclient` (`httpx2.AsyncClient` + `HttpFake`), `karu.process` (`ProcessFake`), `karu.mail` (`log`/`smtp` via `aiosmtplib` + Mailpit container + `MailFake`).
+- **Extension**: `karu.notification` + fake.
 - **Exit criteria**: Real-container integration tests pass against RustFS and Mailpit with matching `karu.testing.contracts` fake parity.
 
-### Phase 7 — Broadcasting (Reverb), Inertia Live Props, Feature Flags, Search & Tracing *(Broadcasting and tracing complete in `v0.1.0`; the rest on `main` for `v0.2.0`)*
+### Phase 7 — Broadcasting (Reverb), Inertia Live Props, Feature Flags, Search & Tracing *(Complete)*
 - **Packages**: `karu.broadcast` + `karu.reverb` (`MiddlewareStacks.reverb`, defaults `127.0.0.1` + `APP_URL` origin, bounded outbox dropping slow consumers, fail-fast on `workers > 1` without Redis pub/sub, reject `:` in `socket_id`/`channel_name`, untrusted `channel_data` hardening, `BroadcastFake`), `inertia.live()`, `karu.feature`, `karu.search` (`database`/`pgvector`/`memory`), `karu.tracing` (per-`App` OTel `TracerProvider`).
 - **Exit criteria**: Live WebSocket broadcast reaches a real browser; search and scoped feature flags pass integration tests.
 
-### Phase 8 — Complete Bundled Docs, Agent Skills, Benchmarks & Release Polish *(Complete — `v0.1.0`)*
+### Phase 8 — Complete Bundled Docs, Agent Skills, Benchmarks & Release Polish *(Complete)*
 - **Deliverables**: Version-matched Markdown documentation bundled inside the wheel (`packages/karu/src/karu/docs/*.md`), starter `.agents/skills/*`, cross-phase hot-path benchmark budgets, wheel-bundled `karu new` verification, full cross-DB CI matrix, `pip-audit`, and release packaging.
 
 ---

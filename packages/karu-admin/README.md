@@ -10,7 +10,7 @@ Admins look through the app's models and add, change, delete and restore records
 uv add karu-admin
 ```
 
-It has the same version as Karu, from the first release after 0.2.2 on. A release in which the panel didn't change leaves it out. Then turn it on:
+It has the same version as Karu. A release in which the panel didn't change leaves it out. Then turn it on:
 
 ```python
 from karu_admin import AdminPackage

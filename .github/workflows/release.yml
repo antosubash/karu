@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Version bump type (or 'custom' to specify/keep version)"
+        description: "Version bump type (leave at patch unless you mean otherwise). Numbers that were published before are skipped."
         required: true
         default: "patch"
         type: choice
@@ -62,6 +62,10 @@ jobs:
           import os, re, subprocess, tomllib
           from pathlib import Path
 
+          # PyPI never takes a file name twice, also after the release was deleted. These karu
+          # versions were published before the numbering started again at 0.0.1.
+          USED = {"0.0.2", "0.1.0", "0.2.1", "0.2.2"}
+
           event = os.environ["EVENT_NAME"]
           pkg_toml = Path("packages/karu/pyproject.toml")
           current = tomllib.loads(pkg_toml.read_text("utf-8"))["project"]["version"]
@@ -87,8 +91,19 @@ jobs:
                   else:
                       raise SystemExit(f"Unsupported bump type: {bump!r}")
 
+                  wanted = expected
+                  while expected in USED:
+                      major, minor, patch = (int(x) for x in expected.split("."))
+                      expected = f"{major}.{minor}.{patch + 1}"
+                  if expected != wanted:
+                      print(f"::notice::{wanted} was published before and PyPI refuses it, so this release is {expected}")
+
           if not re.fullmatch(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?", expected):
               raise SystemExit(f"Invalid version {expected!r}")
+          if expected in USED:
+              raise SystemExit(f"{expected} was published before, and PyPI never takes it again")
+          if expected == "0.0.0":  # what the repository says before its first release
+              raise SystemExit("0.0.0 is not a release: choose the patch bump")
 
           tag = f"v{expected}"
           if event == "workflow_dispatch" and os.environ.get("DRY_RUN") != "true":

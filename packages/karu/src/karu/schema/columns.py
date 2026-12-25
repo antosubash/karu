@@ -9,6 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from karu.db._decimal import fit, to_number
 from karu.db.dialect import VectorType, validate_identifier
 from karu.db.errors import DialectCapabilityError
 from karu.db.types import coerce_dialect_value
@@ -202,6 +203,10 @@ class ColumnDef:
         value = self.default_value
         if isinstance(value, Enum):
             value = value.value
+        if self.kind == "decimal" and value is not None:
+            value = fit(value, *self.digits)  # as an insert would round it
+            if dialect_name == "sqlite":
+                to_number(value)
         value = coerce_dialect_value(value, dialect_name)
         return None if value is None else sa.literal(value)
 

@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from copy import copy
 from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.sqlite import dml
 from sqlalchemy.dialects.sqlite.base import SQLiteCompiler
 from sqlalchemy.sql import operators
 from sqlalchemy.sql.elements import Grouping
 from sqlalchemy.sql.functions import Function
+from sqlalchemy.util import immutabledict
 
+from karu.db.types import to_sqlite_number
 from karu.numeric.decimal import parse
 
 __all__ = [
@@ -50,7 +54,7 @@ def fit(value: Any, precision: int, scale: int) -> Decimal:
 
 def to_number(value: Decimal) -> int | float:
     """Return the number that SQLite stores for a decimal, or refuse one it can't keep."""
-    number = _nearest(value)
+    number = to_sqlite_number(value)
     if (number if isinstance(number, int) else Decimal(repr(number))) != value:
         raise ValueError(
             f"SQLite keeps 15 digits of a decimal, so {value} would change. Use PostgreSQL for "
@@ -59,22 +63,12 @@ def to_number(value: Decimal) -> int | float:
     return number
 
 
-def _nearest(value: Decimal) -> int | float:
-    if value.adjusted() < 19 and value == value.to_integral_value() and abs(value) < 2**63:
-        return int(value)
-    return float(value)
-
-
 def from_number(value: float | str, scale: int) -> Decimal:
     """Return a stored number as a decimal with ``scale`` places, unless it has more of them."""
     number = parse(value)
     if number.adjusted() > 400:
         return number
-    if (exact := _round(number, scale)) == number:
-        return exact
-    # Arithmetic with floats leaves traces after the 15th digit.
-    clean = Decimal(f"{number:.15g}")
-    return exact if (exact := _round(clean, scale)) == clean else number
+    return exact if (exact := _round(number, scale)) == number else number
 
 
 def _is_exact(value: Decimal) -> bool:
@@ -90,7 +84,11 @@ def _calculate(work: Callable[..., Decimal], *, exact: bool) -> Callable[..., in
             return None
         numbers = [parse(value) for value in values]
         result = work(*numbers)
-        return to_number(result) if exact and all(map(_is_exact, numbers)) else _nearest(result)
+        return (
+            to_number(result)
+            if exact and all(map(_is_exact, numbers))
+            else to_sqlite_number(result)
+        )
 
     return run
 
@@ -118,7 +116,7 @@ class _Sum:
     def value(self) -> int | float | None:
         if not self.count:
             return None
-        return _nearest(self.total) if self.inexact else to_number(self.total)
+        return to_sqlite_number(self.total) if self.inexact else to_number(self.total)
 
     def finalize(self) -> int | float | None:
         return self.value()
@@ -126,7 +124,7 @@ class _Sum:
 
 class _Average(_Sum):
     def value(self) -> int | float | None:
-        return _nearest(self.total / self.count) if self.count else None
+        return to_sqlite_number(self.total / self.count) if self.count else None
 
 
 #: The number of arguments, the work, and whether to refuse a result with too many digits. Products
@@ -227,12 +225,32 @@ def fit_expressions(statement: Any) -> Any:
     """Round what an UPDATE or INSERT calculates for a decimal column, as PostgreSQL does."""
     if not isinstance(statement, sa.Update | sa.Insert):
         return statement
-    rounded = {
-        column: sa.func.decimal_round(value, column.type.scale)
-        for column, value in (statement._values or {}).items()
-        if is_decimal(column)
-        and getattr(column.type, "scale", None) is not None
-        and isinstance(value, sa.ClauseElement)
-        and not isinstance(value, sa.BindParameter)
-    }
-    return statement.values(rounded) if rounded else statement
+    model = statement._propagate_attrs.get("plugin_subject")
+    columns = statement.table.c if model is None else model.columns
+    clause = statement._post_values_clause
+
+    def fitted(values: Any) -> dict[Any, Any]:
+        return {key: _fit_expression(columns, key, value) for key, value in dict(values).items()}
+
+    changed = statement._generate()
+    if statement._values:
+        changed._values = immutabledict(fitted(statement._values))
+    if statement._multi_values:
+        changed._multi_values = tuple(
+            [fitted(row) if isinstance(row, dict) else row for row in rows]
+            for rows in statement._multi_values
+        )
+    if isinstance(clause, dml.OnConflictDoUpdate):
+        changed._post_values_clause = copy(clause)
+        changed._post_values_clause.update_values_to_set = fitted(clause.update_values_to_set)
+    return changed
+
+
+def _fit_expression(columns: Any, key: Any, value: Any) -> Any:
+    column = columns.get(key) if isinstance(key, str) else key
+    scale = getattr(getattr(column, "type", None), "scale", None)
+    if scale is None or not is_decimal(column) or not isinstance(value, sa.ClauseElement):
+        return value
+    if isinstance(value, sa.BindParameter) and value.type is column.type:
+        return value  # the type has rounded it
+    return sa.func.decimal_round(value, scale)

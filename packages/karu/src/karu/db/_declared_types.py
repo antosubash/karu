@@ -57,6 +57,14 @@ async def _declared_kinds(conn: Any, db: Any, table: str) -> dict[str, str | Dec
     return found
 
 
+async def _forget_outdated_kinds(conn: Any, db: Any) -> None:
+    """Forget the declared types if any program has changed the tables since they were read."""
+    version = (await conn.exec_driver_sql("PRAGMA schema_version")).scalar()
+    if version != db._declared_version:
+        db._declared_kinds.clear()
+        db._declared_version = version
+
+
 async def decimal_kind(conn: Any, db: Any, table: str, column: str) -> DecimalKind | None:
     """Return the digits of a decimal column on SQLite, or None for any other column."""
     if db.dialect.name != "sqlite":
@@ -69,7 +77,10 @@ async def fit_decimals(
     conn: Any, db: Any, table: str, rows: Sequence[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Round the values for decimal columns as PostgreSQL does, and refuse those that don't fit."""
-    kinds = await _declared_kinds(conn, db, table) if db.dialect.name == "sqlite" else {}
+    if db.dialect.name != "sqlite":
+        return list(rows)
+    await _forget_outdated_kinds(conn, db)
+    kinds = await _declared_kinds(conn, db, table)
     decimals = {name: kind for name, kind in kinds.items() if isinstance(kind, tuple)}
     return [
         {

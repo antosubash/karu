@@ -24,7 +24,6 @@ __all__ = [
     "EnumValue",
     "Json",
     "Numeric",
-    "SqliteInteger",
     "TimeOfDay",
     "UtcDateTime",
     "Uuid",
@@ -187,23 +186,6 @@ class _ComparedEnum(EnumValue):
             if isinstance(value, int if self.whole else str):
                 return value
             raise
-
-
-class SqliteInteger(sa.Integer):
-    """A whole number. SQLite itself would store any text in such a column."""
-
-    def bind_processor(self, dialect: sa.Dialect) -> Any:
-        del dialect
-
-        def process(value: Any) -> int | None:
-            if value is None or isinstance(value, int):
-                return value
-            number = parse(value)
-            if number != number.to_integral_value():
-                raise ValueError(f"{value!r} is not a whole number.")
-            return int(number)
-
-        return process
 
 
 def stored(column: Any, value: Any) -> Any:

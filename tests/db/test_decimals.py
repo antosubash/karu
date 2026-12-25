@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from decimal import Decimal
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import orm
@@ -16,6 +18,7 @@ from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db, raw
 from karu.migrate._checks import find_problems
+from karu.pagination import cursor_paginate_query
 from karu.schema import Blueprint, Schema
 
 
@@ -309,8 +312,16 @@ async def test_a_021_database_is_read_as_it_is_and_checked(sqlite_db: DB) -> Non
     )
     before = await db.select("SELECT *, typeof(price) FROM dec_items")
 
+    for total in ("sum", "avg", "max"):
+        with pytest.raises(DBError, match=r"dec_items\.price.*migrate:check"):
+            await getattr(db.table("dec_items"), total)("price")
     items = db.table("dec_items").order_by("id")
-    assert [str(price) for price in await items.pluck("price")] == ["19.90", "0.30", "abc", "5.00"]
+    assert [str(price) for price in await items.pluck("price")] == [
+        "19.90",
+        "0.30000000000000004",
+        "abc",
+        "5.00",
+    ]
     problems = await find_problems(db)
     assert len(problems) == 2
     assert "2 value(s) of 'price' are not a valid decimal(10, 2)" in problems[0]
@@ -325,10 +336,120 @@ async def test_a_021_database_is_read_as_it_is_and_checked(sqlite_db: DB) -> Non
     assert await db.select("SELECT *, typeof(price) FROM dec_items") == before
 
     # The repair that the guide shows.
-    await db.exec("UPDATE dec_items SET price = round(price, 2) WHERE typeof(price) = 'real'")
     await db.exec("UPDATE dec_items SET price = NULL, stock = NULL WHERE price = 'abc'")
-    assert await find_problems(db) == []
     await schema.alter("dec_items", lambda t: t.decimal("price").nullable().change())
+    assert await find_problems(db) == []
     assert await items.pluck("price") == [Decimal("19.9"), Decimal("0.3"), None, Decimal(5)]
     with pytest.raises(DBError):
         await db.exec("UPDATE dec_items SET price = 0.1 + 0.2")
+
+
+async def test_core_statements_round_what_they_calculate(db: DB) -> None:
+    await _fill(db, "10.05")
+    table, raised = Item.__table__, Item.price * Decimal("1.1")
+    assert isinstance(table, sa.Table)
+    literal = sa.literal(Decimal("1.005"))
+    async with db.session() as s:
+        await s.execute(sa.update(table).values(price=raised))
+        assert await s.scalar(sa.select(Item.price)) == Decimal("11.06")
+        await s.execute(sa.update(Item).values({"price": literal}))
+        assert await s.scalar(sa.select(Item.price)) == Decimal("1.01")
+        await s.execute(sa.insert(table).values([{"price": literal}, {"price": literal * 3}]))
+        prices = sa.select(Item.price).order_by(Item.id)
+        assert (await s.scalars(prices)).all() == [Decimal(n) for n in ("1.01", "1.01", "3.02")]
+        insert = sqlite.insert if db.dialect.name == "sqlite" else postgresql.insert
+        upsert = insert(table).values(id=1, price=Decimal("0.5"))
+        added = {"price": table.c.price * Decimal("1.5")}
+        await s.execute(upsert.on_conflict_do_update(index_elements=["id"], set_=added))
+        assert await s.scalar(prices) == Decimal("1.52")
+
+
+async def test_a_whole_decimal_divides_in_raw_sql(db: DB) -> None:
+    await _fill(db, "5.00")
+    half = await db.select("SELECT price / :n AS half FROM dec_items", {"n": Decimal(2)})
+    assert half[0]["half"] == 2.5
+
+
+async def test_a_default_is_rounded_or_refused(db: DB) -> None:
+    schema = Schema(db)
+    await schema.alter("dec_items", lambda t: t.decimal("rate").default(Decimal("0.125")))
+    await db.table("dec_items").insert({"id": 1})
+    assert await db.table("dec_items").value("rate") == Decimal("0.13")
+    with pytest.raises(ValueError, match="too large"):
+        await schema.alter("dec_items", lambda t: t.decimal("r", 3, 2).default(10))
+
+
+async def test_changing_a_column_to_a_decimal_rounds_it(db: DB) -> None:
+    schema = Schema(db)
+    await schema.alter("dec_items", lambda t: t.float_("size").nullable())
+    await db.table("dec_items").insert({"size": 0.1 + 0.2, "plain": Decimal("1.2350")})
+    await schema.alter(
+        "dec_items",
+        lambda t: (
+            t.decimal("size").nullable().change(),
+            t.decimal("plain", 10, 2).nullable().change(),
+        ),
+    )
+    row = await db.table("dec_items").first()
+    assert row is not None
+    assert [str(row["size"]), str(row["plain"])] == ["0.30", "1.24"]
+    await db.table("dec_items").insert({"plain": Decimal(99_999_999)})
+    with pytest.raises(DBError):
+        await schema.alter("dec_items", lambda t: t.decimal("plain", 5, 2).nullable().change())
+    assert await db.table("dec_items").max("plain") == 99_999_999
+
+
+async def test_a_calculated_column_has_no_rule(sqlite_db: DB) -> None:
+    db, schema = sqlite_db, Schema(sqlite_db)
+    await schema.create(
+        "t", lambda t: (t.id(), t.decimal("p"), t.decimal("total").generated_as("p * 1.1"))
+    )
+    await schema.alter("t", lambda t: t.decimal("total", 12, 2).nullable().change())
+    await db.table("t").insert({"p": Decimal("19.99")})
+
+
+async def test_a_renamed_column_keeps_its_rule_beside_a_new_one(sqlite_db: DB) -> None:
+    db, schema = sqlite_db, Schema(sqlite_db)
+    await schema.create("t", lambda t: (t.id(), t.decimal("a").nullable(), t.string("x")))
+    await schema.alter("t", lambda t: t.rename_column("a", "c"))
+    await schema.alter("t", lambda t: t.decimal("a").nullable())
+    await schema.alter("t", lambda t: t.string("x", 20).change())
+    for column in ("a", "c"):
+        with pytest.raises(DBError):
+            await db.table("t").insert({"x": "", column: raw("'abc'")})
+
+
+async def test_a_change_by_another_process_is_noticed(tmp_path: Path) -> None:
+    config = DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'app.db'}"))
+    app, migration = open_db(config), open_db(config)
+    try:
+        await Schema(app).create("t", lambda t: (t.id(), t.decimal("p", 10, 2)))
+        await app.table("t").insert({"p": 1})
+        await Schema(migration).alter("t", lambda t: t.decimal("p", 10, 4).change())
+        await app.table("t").insert({"p": Decimal("1.2345")})
+        assert await migration.table("t").max("p") == Decimal("1.2345")
+    finally:
+        await app.close()
+        await migration.close()
+
+
+async def test_a_cursor_passes_a_value_that_drifted(sqlite_db: DB) -> None:
+    db = sqlite_db
+    await db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, price NUMERIC(10, 2))")
+    await db.exec("INSERT INTO t (price) VALUES (0.1 + 0.2), (0.5), (0.7)")
+    seen, cursor = [], None
+    for _ in range(3):
+        page = await cursor_paginate_query(
+            db.table("t"), order_column="price", per_page=1, cursor=cursor
+        )
+        seen += [row["id"] for row in page.items]
+        cursor = page.next_cursor
+    assert seen == [1, 2, 3]
+    assert cursor is None
+
+
+async def test_a_key_that_is_not_a_number_finds_nothing(sqlite_db: DB) -> None:
+    await Schema(sqlite_db).create("dec_items", _items)
+    async with sqlite_db.session() as s:
+        for key in ("abc", "1e10000000"):
+            assert await s.get(Item, key) is None

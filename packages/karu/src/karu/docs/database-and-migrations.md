@@ -214,24 +214,24 @@ For `index`, use `drop_index("b")` and `index("a", "b")`.
 
 ### Correcting values that 0.2.1 stored on SQLite
 
-Karu 0.2.1 let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values, and reads such a sum as `Decimal("0.30")`. But comparisons in SQL still see the stored number. `migrate:check` counts the values that don't fit their column. Look at them first:
+Karu 0.2.1 let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
 
 ```sql
 SELECT id, price FROM orders WHERE typeof(price) = 'text' OR price <> round(price, 2);
 ```
 
-Then correct them in a migration, and declare the column again with `change()`, so that SQLite refuses such values from now on:
+Then declare the column again in a migration. `change()` rounds the numbers, as on PostgreSQL, and adds the rule, so that SQLite refuses such values from now on:
 
 ```python
 from karu.schema import Schema
 
 
 async def up(s: Schema) -> None:
-    await s.db.exec("UPDATE orders SET price = round(price, 2) WHERE typeof(price) = 'real'")
-    await s.alter("orders", lambda t: t.decimal("price", 10, 2).change())
+    await s.db.exec("UPDATE orders SET price = NULL WHERE price = ''")  # what fits your app
+    await s.alter("orders", lambda t: t.decimal("price", 10, 2).nullable().change())
 ```
 
-Decide yourself what a text value should become. `change()` on a column that still has one fails, and leaves the table as it was.
+Decide yourself what a text value should become. Until then, `sum()` and `avg()` of the column raise an error. `change()` on a column that still has a text value fails, and leaves the table as it was.
 
 Console commands (registered by `default_commands()` when `sqlalchemy` is installed):
 

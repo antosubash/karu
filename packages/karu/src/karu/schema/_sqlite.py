@@ -166,9 +166,11 @@ def _reflect(conn: Any, table: str, dropped: set[str], changed: set[str]) -> sa.
             found.constraints.remove(const)
     for chk in sa.inspect(conn).get_check_constraints(table):
         used = columns_in(chk["sqltext"])
-        outdated = _TYPE_CHECK.fullmatch(chk["name"] or "") and used & changed
-        if not used & dropped and not outdated:
-            check = sa.CheckConstraint(sql_text(chk["sqltext"]), name=chk["name"])
+        name, rule = chk["name"], _TYPE_CHECK.fullmatch(chk["name"] or "")
+        if rule:  # the column may have been renamed, and Alembic keeps one rule per name
+            name = next(f"karu_{c}_is_{rule[1]}" for c in stored if c.lower() in used)
+        if not used & dropped and not (rule and used & changed):
+            check = sa.CheckConstraint(sql_text(chk["sqltext"]), name=name)
             found.append_constraint(check)
     actions = {key.columns: key for key in _foreign_keys(conn, table).values()}
     keys = list(found.foreign_key_constraints)
@@ -198,6 +200,19 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
     return replay
 
 
+def _cast(column: sa.Column[Any], transfer: dict[str, Any], new: sa.types.TypeEngine[Any]) -> None:
+    """Say how a rebuild copies a column whose type changes."""
+    if isinstance(new, sa.Numeric) and not isinstance(new, sa.Float):
+        value = transfer["expr"]
+        is_number = sa.func.typeof(value).in_(["integer", "real"])
+        # PostgreSQL rounds the numbers, too. The column's rule refuses anything else.
+        transfer["expr"] = sa.case(
+            (is_number, sa.func.decimal_round(value, new.scale)), else_=value
+        )
+    elif column.type._type_affinity is not new._type_affinity and not isinstance(new, sa.JSON):
+        transfer["expr"] = sa.cast(transfer["expr"], new)
+
+
 @contextlib.contextmanager
 def _rebuild(
     ops: Operations, conn: Any, bp: Blueprint, *, dropped: Sequence[str] = ()
@@ -207,6 +222,7 @@ def _rebuild(
     The new table has them without constraints, so that SQLite can drop them itself. It refuses
     to when a view, a trigger or a generated column uses one. Yields the table as it was, too.
     """
+    ops.impl.cast_for_batch_migrate = _cast  # ty: ignore[invalid-assignment]
     table, gone = bp.table, {name.lower() for name in dropped}
     replay = _take_indexes_and_triggers(conn, table, gone)
     changed = {col.name for col in bp.columns if col.is_change}
@@ -297,5 +313,8 @@ def _add_by_rebuild(ops: Operations, conn: Any, bp: Blueprint) -> None:
                     new = sa.Column(new.name, new.type, computed._copy(), nullable=new.nullable)
                 batch.add_column(new)
         add_constraints(batch, bp, bp.uniques)
-        for check in type_checks(col for col in bp.columns if not _adds_natively(col)):
+        added = [col for col in bp.columns if not _adds_natively(col)]
+        for check in type_checks(
+            col for col in added if not col.is_change or stored.c[col.name].computed is None
+        ):
             batch.create_check_constraint(check_name(bp.table, check), sql_text(check.sql))

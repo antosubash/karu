@@ -71,6 +71,7 @@ class DB:
         self._observers: list[TransactionObserver] = list(observers)
         self._karu_migrated: bool = False
         self._declared_kinds: dict[str, dict[str, Any]] = {}
+        self._declared_version: int | None = None
 
     def strip_replicas(self) -> DB:
         """Drop read replicas so all reads route to the primary connection."""

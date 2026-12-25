@@ -6,7 +6,11 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from karu._internal.scope import require_app
-from karu.feature.commands import FeaturePurgeCommand
+from karu.feature.commands import (
+    FeatureOverrideCommand,
+    FeaturePurgeCommand,
+    FeatureResetCommand,
+)
 from karu.feature.manager import EveryoneFeatures, FeatureManager, ScopedFeatures
 from karu.feature.middleware import RequireFeature
 from karu.feature.rollout import Rollout
@@ -31,7 +35,9 @@ __all__ = [
     "EveryoneFeatures",
     "FeatureDefinition",
     "FeatureManager",
+    "FeatureOverrideCommand",
     "FeaturePurgeCommand",
+    "FeatureResetCommand",
     "FeatureResolver",
     "FeatureScope",
     "FeatureStore",

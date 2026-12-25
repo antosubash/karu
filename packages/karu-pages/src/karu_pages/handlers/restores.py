@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from karu import services_of
 from karu.auth import user
 from karu.i18n import gettext as _
 from karu.web import Request, Response, json_response, redirect
 
 from karu_pages.renderer import render_blocks
+from karu_pages.scheduling import format_instant
 from karu_pages.settings import Settings
 from karu_pages.snapshots import SnapshotRestoreError, restore_snapshot
 from karu_pages.urls import address, page_public_url, parse_positive_int64
@@ -48,8 +47,8 @@ async def store(request: Request) -> Response:
                 "status": page.status,
                 "is_published": page.is_published,
                 "has_unpublished_changes": page.has_unpublished_changes,
-                "publish_at": _format_dt_local(page.publish_at),
-                "unpublish_at": _format_dt_local(page.unpublish_at),
+                "publish_at": format_instant(page.publish_at),
+                "unpublish_at": format_instant(page.unpublish_at),
                 "version": page.version,
                 "public_url": page_public_url(page) if page.is_published else None,
                 "blocks": page.blocks or [],
@@ -63,9 +62,3 @@ async def store(request: Request) -> Response:
         _("Restored '%(title)s' from snapshot #%(id)d.", title=page.title, id=snapshot_id),
     )
     return redirect(address("edit", page.id), status=303)
-
-
-def _format_dt_local(dt: datetime | None) -> str:
-    if dt is None:
-        return ""
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M")

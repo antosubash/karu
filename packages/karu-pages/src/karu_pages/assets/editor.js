@@ -673,16 +673,20 @@
     const planned = [
       [state.page.publish_at, labels.publishes || "Publishes"],
       [state.page.unpublish_at, labels.unpublishes || "Unpublishes"],
-    ].find(([instant]) => instant);
-    pill.classList.toggle("kp-hidden", !planned);
-    if (!planned) return;
-    const [instant, label] = planned;
-    const when = new Date(instant);
-    const text = when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    const overdue = Date.now() - when.getTime() > 120000;
-    pill.textContent =
-      `${label} ${text}` +
-      (overdue ? `. ${labels.overdue || "Overdue: is schedule:work running?"}` : "");
+    ]
+      .filter(([instant]) => instant)
+      .map(([instant, label]) => [new Date(instant), label])
+      .sort(([first], [second]) => first - second);
+    pill.classList.toggle("kp-hidden", !planned.length);
+    const format = { dateStyle: "medium", timeStyle: "short" };
+    const parts = planned.map(
+      ([when, label]) => `${label} ${when.toLocaleString(undefined, format)}`
+    );
+    // The earliest date is the one a run that stopped would have missed.
+    if (planned.length && Date.now() - planned[0][0].getTime() > data.overdue_after_ms) {
+      parts.push(labels.overdue || "Overdue: is schedule:work running?");
+    }
+    pill.textContent = parts.join(" · ");
   }
 
   function syncPageMetaUI() {
@@ -708,8 +712,14 @@
     }
     if (pageNoindexInput) pageNoindexInput.checked = Boolean(state.page.noindex);
     if (pageHomepageInput) pageHomepageInput.checked = Boolean(state.page.is_homepage);
-    if (pagePublishAtInput) pagePublishAtInput.value = toLocalInput(state.page.publish_at);
-    if (pageUnpublishAtInput) pageUnpublishAtInput.value = toLocalInput(state.page.unpublish_at);
+    // Only when it differs: assigning would wipe a date that is half typed.
+    for (const [input, instant] of [
+      [pagePublishAtInput, state.page.publish_at],
+      [pageUnpublishAtInput, state.page.unpublish_at],
+    ]) {
+      const value = toLocalInput(instant);
+      if (input && input.value !== value) input.value = value;
+    }
     syncSchedulePill();
     if (statusPillEl) {
       statusPillEl.textContent = state.page.is_published

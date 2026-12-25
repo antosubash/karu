@@ -17,7 +17,7 @@ from karu_pages.settings import Settings
 from karu_pages.snapshots import prune_snapshots_for_pages, record_snapshot
 
 # `schedule:work` runs the pages every minute: a date passed longer ago than this was missed.
-_OVERDUE_AFTER = timedelta(minutes=2)
+OVERDUE_AFTER = timedelta(minutes=2)
 
 
 def format_instant(moment: datetime | None) -> str:
@@ -27,7 +27,7 @@ def format_instant(moment: datetime | None) -> str:
 
 def is_overdue(moment: datetime) -> bool:
     """Return whether a scheduled date passed without the scheduled run acting on it."""
-    return dates.now() - moment > _OVERDUE_AFTER
+    return dates.now() - moment > OVERDUE_AFTER
 
 
 @dataclass(frozen=True, slots=True)

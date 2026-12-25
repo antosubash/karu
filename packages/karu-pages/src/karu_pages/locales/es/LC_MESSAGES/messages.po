@@ -1358,4 +1358,4 @@ msgid "Overdue: is schedule:work running?"
 msgstr "Atrasada: ¿está en marcha schedule:work?"
 
 msgid "Times are in your time zone"
-msgstr "Las horas están en su zona horaria"
+msgstr "Las horas están en tu zona horaria"

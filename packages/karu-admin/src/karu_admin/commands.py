@@ -164,10 +164,11 @@ async def _create_user(c: ConsoleContext, users: Users[Any], email: str) -> Auth
         raise click.ClickException(f"No user has the address {email}. Create the account first.")
     if not _EMAIL.fullmatch(email):
         raise click.ClickException(f"{email!r} is not an email address.")
-    asked = _fields_to_ask(users)
-    if not c.confirm(f"No user has the address {email}. Create the account?", default=True):
+    texts, flags = _fields_to_ask(users)
+    if not c.confirm(f"No user has the address {email}. Create the account?", default=False):
         raise click.ClickException("Nobody was let in.")
-    values = {name: _answer(c, name.replace("_", " ").capitalize()) for name in asked}
+    values: dict[str, Any] = {name: _answer(c, _label(name)) for name in texts}
+    values |= {name: c.confirm(f"{_label(name)}?", default=False) for name in flags}
     password = c.secret("Password")
     if problems := _PASSWORD_RULE.validate(password):
         raise click.ClickException(" ".join(problems))
@@ -188,8 +189,9 @@ async def _create_user(c: ConsoleContext, users: Users[Any], email: str) -> Auth
     return found
 
 
-def _fields_to_ask(users: ModelUsers[Any]) -> list[str]:
-    """Return the text fields that a new user must have, besides the address and password.
+def _fields_to_ask(users: ModelUsers[Any]) -> tuple[list[str], list[str]]:
+    """Return the text and the yes-or-no fields that a new user must have, besides the address
+    and password.
 
     Only a model that names its fields in the constructor, such as an ``orm.Model``, can tell.
     """
@@ -200,20 +202,26 @@ def _fields_to_ask(users: ModelUsers[Any]) -> list[str]:
     required = [p.name for p in parameters if p.default is p.empty]
     given = {users.email_field, users.password_field}
     required = [name for name in required if name not in given]
-    other = [n for n in required if n not in columns or not _is_text(columns[n])]
+    texts = [n for n in required if n in columns and _type_of(columns[n]) is str]
+    flags = [n for n in required if n in columns and _type_of(columns[n]) is bool]
+    other = [n for n in required if n not in texts and n not in flags]
     if other:
         raise click.ClickException(
             f"A new {name} also needs {', '.join(other)}, which this command can't "
             "ask for. Create the account in the app first."
         )
-    return required
+    return texts, flags
 
 
-def _is_text(column: sa.Column[Any]) -> bool:
+def _type_of(column: sa.Column[Any]) -> type[Any] | None:
     try:
-        return column.type.python_type is str
+        return column.type.python_type
     except NotImplementedError:
-        return False
+        return None
+
+
+def _label(name: str) -> str:
+    return name.replace("_", " ").capitalize()
 
 
 def _answer(c: ConsoleContext, question: str) -> str:

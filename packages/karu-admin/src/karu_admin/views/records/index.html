@@ -29,8 +29,8 @@
         {% set active = sorted_by and sorted_by.name == field.name %}
         <th scope="col"{% if active %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}>
           {%- if field.sortable -%}
-          <a href="{{ link(sort=('-' if active and not descending else '') ~ field.name) }}">{{ field.label }}{% if active %} <span aria-hidden="true">{{ "↓" if descending else "↑" }}</span>{% endif %}</a>
-          {%- else -%}{{ field.label }}{%- endif -%}
+          <a href="{{ link(sort=('-' if active and not descending else '') ~ field.name) }}">{{ _(field.label) }}{% if active %} <span aria-hidden="true">{{ "↓" if descending else "↑" }}</span>{% endif %}</a>
+          {%- else -%}{{ _(field.label) }}{%- endif -%}
         </th>
         {% endfor %}
       </tr>

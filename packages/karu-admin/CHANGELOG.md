@@ -6,4 +6,5 @@
 - `admin:grant`, `admin:revoke` and `admin:members` decide who may use it. `AdminPackage(can_enter=...)` replaces them.
 - `AdminPackage(resources=(Resource(Post),))` lists the app's models with search, sorting and pages, and shows each record.
 - `Resource(Post, can_create=..., can_edit=...)` lets admins add and change records, in a form made from the model's columns.
+- `Resource(Post, fields=..., rules=..., labels=...)` chooses what the form asks for, what the app checks in it, and what the fields are called.
 - `Resource(Post, can_delete=...)` lets admins delete records, and restore those of models with `orm.SoftDeletes`.

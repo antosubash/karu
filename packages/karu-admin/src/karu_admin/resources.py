@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import KW_ONLY, dataclass
-from functools import partial
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass, field
 from itertools import combinations
 from typing import Any
 
@@ -13,6 +12,7 @@ from karu.auth import Ability
 from karu.log import is_secret_key
 from karu.orm import SoftDeletes, hidden_fields
 from karu.strings import snake
+from karu.validation import FieldRule
 from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
@@ -51,6 +51,18 @@ class Resource[M]:
     search: Sequence[InstrumentedAttribute[Any]] | None = None
     """The text columns that a search looks in. By default all of them; ``()`` for none."""
 
+    labels: Mapping[str, str] = field(default_factory=dict[str, str])
+    """What to call the fields, by their name: ``{"body": gettext_noop("Text")}``."""
+
+    fields: Sequence[InstrumentedAttribute[Any]] | None = None
+    """What the form asks for. By default all that the model's constructor takes."""
+
+    rules: Sequence[FieldRule] = ()
+    """What the app checks in the form, besides types and lengths: ``field("title", MinLen(3))``.
+
+    A rule runs when its field was filled in or changed, and sees only such fields.
+    """
+
     can_view: Rule = anyone
     """Who may see the model, out of those who may use the panel."""
 
@@ -79,6 +91,7 @@ class Section:
     fields: tuple[Field, ...]
     listed: tuple[Field, ...]
     search: tuple[InstrumentedAttribute[Any], ...]
+    rules: tuple[FieldRule, ...]
     can_view: Ability[Any]
     can_create: Ability[Any]
     can_edit: Ability[Any]
@@ -137,10 +150,12 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         )
     listed = [_checked(resource, attribute, hidden) for attribute in resource.columns]
     fields = {
-        attr.key: _field(attr.key, getattr(model, attr.key), by_table)
+        attr.key: _field(getattr(model, attr.key), resource.labels, by_table)
         for attr in mapper.column_attrs
         if attr.key not in hidden and (attr.key in listed or not _is_secret(attr))
     }
+    if unknown := sorted(resource.labels.keys() - fields.keys()):
+        raise ValueError(f"labels= names {unknown[0]!r}, which {model.__name__} doesn't show.")
     if resource.search is None:
         search = [f.column for f in fields.values() if _is_text(f.column)]
     else:
@@ -150,7 +165,7 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     deletes = resource.can_delete is not no_one
     if deletes:
         _check_deletion(mapper)
-    make_form = partial(form_of, model, fields.values())
+    create_form, edit_form = _forms(resource, fields, hidden)
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),
@@ -159,15 +174,37 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         fields=tuple(fields.values()),
         listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
         search=tuple(search),
+        rules=tuple(resource.rules),
         can_view=ability(resource.can_view),
         can_create=ability(resource.can_create),
         can_edit=ability(resource.can_edit),
         can_delete=ability(resource.can_delete),
-        create_form=make_form(creating=True) if resource.can_create is not no_one else None,
-        edit_form=make_form(creating=False) if resource.can_edit is not no_one else None,
+        create_form=create_form,
+        edit_form=edit_form,
         deletes=deletes,
         restores=deletes and issubclass(model, SoftDeletes),
     )
+
+
+def _forms(
+    resource: Resource[Any], fields: Mapping[str, Field], hidden: frozenset[str]
+) -> tuple[Form | None, Form | None]:
+    """Return the form for a new record and the one for changing it."""
+    name, asked = resource.model.__name__, list(fields)
+    if resource.fields is not None:
+        asked = [_checked(resource, attribute, hidden) for attribute in resource.fields]
+    known = [fields[key] for key in asked if key in fields]
+    forms = [
+        form_of(resource.model, known, creating=creating) if rule is not no_one else None
+        for creating, rule in ((True, resource.can_create), (False, resource.can_edit))
+    ]
+    inputs = {item.name for form in forms if form for item in form.inputs}
+    if resource.fields is not None and (missing := [key for key in asked if key not in inputs]):
+        raise ValueError(f"fields= lists {name}.{missing[0]}, which no form can change.")
+    names = [rule.name for rule in resource.rules]
+    if unknown := [key for key in names if key.split(".")[0] not in inputs]:
+        raise ValueError(f"rules= checks {unknown[0]!r}, which no form for a {name} asks for.")
+    return forms[0], forms[1]
 
 
 def _check_deletion(mapper: Mapper[Any]) -> None:
@@ -205,10 +242,12 @@ def _checked(
     return name
 
 
-def _field(name: str, column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]) -> Field:
+def _field(
+    column: InstrumentedAttribute[Any], labels: Mapping[str, str], by_table: dict[sa.Table, str]
+) -> Field:
     return Field(
-        name=name,
-        label=_label(name),
+        name=column.key,
+        label=labels.get(column.key) or _label(column.key),
         column=column,
         sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
         points_to=_points_to(column, by_table),

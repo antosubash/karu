@@ -32,6 +32,8 @@ __all__ = ["Form", "Input", "form_of"]
 
 
 _LEAVE_OUT = object()
+_HOOKS = {"authorize", "labels", "messages", "rules"}
+"""What Karu's validation calls on a model."""
 _FIXED = (str, int, float, Decimal, date, time, UUID, Enum)
 _EMPTY = "(empty)"
 """Stands for a choice that is an empty text, which would mean that nothing was chosen."""
@@ -99,6 +101,8 @@ class Input:
         plain = _with_plain_lines(text).strip()
         if self.kind in ("time", "datetime-local") and plain.count(":") == 2:
             plain = plain.removesuffix(":00")  # as browsers do
+        if self.kind == "decimal" and "." in plain and "e" not in plain.lower():
+            plain = plain.rstrip("0").rstrip(".")  # 1.50 is 1.5
         return hashlib.sha256(plain.encode(errors="replace")).hexdigest()[:16]
 
     def _moment(self, value: datetime) -> datetime:
@@ -125,18 +129,26 @@ class Form:
         return await self._read(request, self.inputs, sent, rules)
 
     async def read_changes(
-        self, request: Request, sent: Mapping[str, str], shown: Mapping[str, str], *rules: FieldRule
+        self,
+        request: Request,
+        sent: Mapping[str, str],
+        shown: Mapping[str, str],
+        record: object,
+        *rules: FieldRule,
     ) -> dict[str, Any]:
         """Validate the fields that someone changed, and return their values.
 
         ``shown`` is what ``marks()`` returned for the page. A field that nobody touched is neither
         checked nor saved: its value can be older than the form's rules, or someone else can have
-        changed it since.
+        changed it since. The same goes for one that has the new value already, such as after a
+        second click on the button.
         """
+        current = self.marks(record)
         touched = [
             item
             for item in self.inputs
-            if item.name in sent and item.mark(sent[item.name]) != shown.get(item.name)
+            if item.name in sent
+            and item.mark(sent[item.name]) not in (shown.get(item.name), current[item.name])
         ]
         return await self._read(request, touched, sent, rules)
 
@@ -159,7 +171,8 @@ class Form:
                     given[item.name] = value
         if errors:
             raise ValidationError(errors)
-        checked = await validate(self.model, given, *rules, request=request)
+        asked = [rule for rule in rules if rule.name.split(".")[0] in given]
+        checked = await validate(self.model, given, *asked, request=request)
         values = {i.name: getattr(checked, i.attribute) for i in self.inputs if i.name in given}
         needed = {item.name for item in self.inputs if not item.nullable}
         if empty := [name for name, value in values.items() if value is None and name in needed]:
@@ -184,6 +197,8 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     """
     inputs: list[Input] = []
     types: dict[str, Any] = {}
+    fields = list(fields)
+    names = {field.name for field in fields}
     for field in fields:
         column = _column(model, field.name)
         if column is None or not _is_for_people(model, field.name, column, creating=creating):
@@ -199,7 +214,7 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         item = Input(
             field=field,
             kind=kind,
-            attribute=f"value_{field.name}",  # a plain name could be one of Pydantic's own
+            attribute=_attribute(field.name, names),
             required=not column.nullable and blank is None,
             nullable=bool(column.nullable),
             choices=choices,
@@ -210,7 +225,11 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         accepted = annotation | None if column.nullable else annotation
         types[item.attribute] = (accepted, Limits(alias=field.name, default=None))
     labels = {item.name: item.field.label for item in inputs}
-    base = type("Labelled", (BaseModel,), {"labels": classmethod(lambda _cls: labels)})
+
+    def translate(_cls: type[BaseModel]) -> dict[str, str]:
+        return {name: _(label) for name, label in labels.items()}
+
+    base = type("Labelled", (BaseModel,), {"labels": classmethod(translate)})
     made = create_model(f"{model.__name__}Form", __base__=base, **types)
     if creating and (missing := sorted(_needed(model) - labels.keys())):
         raise ValueError(
@@ -218,6 +237,16 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
             "which the form doesn't have."
         )
     return Form(made, tuple(inputs))
+
+
+def _attribute(name: str, names: set[str]) -> str:
+    """Return the field's own name, for the app's rules, unless Pydantic or Karu uses it."""
+    if not (name.startswith("_") or name in _HOOKS or hasattr(BaseModel, name)):
+        return name
+    other = f"value_{name}"
+    while other in names:
+        other += "_"
+    return other
 
 
 def _column(model: type[Any], name: str) -> sa.Column[Any] | None:

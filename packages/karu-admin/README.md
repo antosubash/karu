@@ -48,11 +48,14 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 | `columns` | The columns of the list. By default the first six |
 | `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key |
 | `label` | The heading. Write `gettext_noop("Notes")` to translate it with your app |
+| `labels` | What to call the fields: `{"body": gettext_noop("Text")}`. By default made from their names |
 | `name` | The name in the address. By default the table's |
 | `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability` |
 | `can_create` | Who may add a record. By default nobody |
 | `can_edit` | Who may change a record. By default nobody |
 | `can_delete` | Who may delete a record. By default nobody |
+| `fields` | What the form asks for. By default all that the model's constructor takes |
+| `rules` | What your app checks in the form, besides types and lengths |
 
 **What is never shown:** columns marked with `info=orm.HIDDEN` and `orm.EncryptedText` columns. The panel doesn't read them from the database, sort by them or search in them. A column with a name like `password_hash` or `api_token` that isn't marked is left out too, unless you list it in `columns`. Listing a hidden column stops the app at startup.
 
@@ -81,9 +84,25 @@ A rule about a record makes the panel read the whole record on its page, also th
 
 The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are checked and saved, so two admins can change different fields of a record at once, and an old value that breaks a newer rule doesn't stand in the way.
 
+To ask for less or to check more, use `fields` and Karu's validation rules:
+
+```python
+Resource(
+    Post,
+    fields=(Post.title, Post.body),
+    rules=(field("title", MinLen(3), Unique(Post)),),
+    can_create=anyone,
+    can_edit=anyone,
+)
+```
+
+A rule runs when its field was filled in or changed. It sees only such fields, so it can't compare one with another. `Unique` and `Exists` need `column=` for a field with a name that Pydantic uses itself, such as `copy`.
+
+What must hold on every change that your app makes belongs in the model. If a method with `@validates` raises a `ValueError`, the form shows its text. For a rule between fields, use a CHECK constraint, because `@validates` sees one new value at a time.
+
 A field that is left empty on a new record gets the model's default. The form names it if it is a fixed value.
 
-Some columns are only shown: a time of day with a zone, a type that your app defines without a `python_type`, and `sa.JSON`, which stores an empty field as JSON's `null`. Use `orm.Json` or `sa.JSON(none_as_null=True)` instead. The app doesn't start if the model's constructor needs a value that the form can't ask for, such as one of these or a hidden column. Code that must run on every change belongs in the model's events.
+Some columns are only shown: a time of day with a zone, a type that your app defines without a `python_type`, and `sa.JSON`, which stores an empty field as JSON's `null`. Use `orm.Json` or `sa.JSON(none_as_null=True)` instead. The app doesn't start if the model's constructor needs a value that the form can't ask for, such as one of these or a hidden column.
 
 ### Delete and restore
 

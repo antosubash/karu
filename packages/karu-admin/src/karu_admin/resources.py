@@ -377,6 +377,11 @@ def _uploads(
         shown = fields.get(key)
         if shown is None or not _is_text(shown.column) or shown.column.foreign_keys:
             raise ValueError(f"uploads= needs a text column that the panel shows, not {name}.")
+        if isinstance(upload.rule, InTenant):
+            raise ValueError(
+                f"The Upload of {name} can't have in_tenant() as its rule, which only works in "
+                "rules=. Give it a FileRule."
+            )
         if folder := upload.directory.strip("/"):
             try:  # now, not at the first upload
                 normalize_storage_path(folder)

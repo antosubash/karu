@@ -77,6 +77,8 @@ async def store(request: Request) -> Response:
     tenant = await _chosen_tenant(request, section, form, sent)
     try:
         values = await form.read_new(request, sent, *await _rules(section, form, tenant))
+        if tenant is None and _asks_tenant(section, form):  # so in_tenant() checked nothing
+            raise ValidationError({section.tenant or "": [_("This value can't be read.")]})
         async with StoredFiles() as files:
             # Before the transaction: a slow upload must not keep other writers waiting.
             values = await files.store(form.uploads, values)
@@ -173,6 +175,11 @@ async def _chosen_tenant(
     return await form.read_one(request, section.tenant, texts.get(section.tenant, ""))
 
 
+def _asks_tenant(section: Section, form: Form) -> bool:
+    """Return whether a form has a field for the tenant, which only one for a new record has."""
+    return section.tenant is not None and section.tenant in {item.name for item in form.inputs}
+
+
 def _new_record(section: Section, values: Mapping[str, Any]) -> Any:  # noqa: ANN401 - a model
     """Call the model's constructor, which often doesn't take the tenant."""
     late = {
@@ -196,7 +203,7 @@ def _shares_tenant(section: Section, item: Input) -> bool:
 
 async def _needs_tenant_first(section: Section, form: Form) -> bool:
     """Return whether the choices of a field depend on the tenant, and that can be asked for."""
-    if section.tenant not in {item.name for item in form.inputs}:
+    if not _asks_tenant(section, form):
         return False
     for item in form.inputs:
         target = await named_target(item.field.points_to)
@@ -426,7 +433,7 @@ async def _rules(section: Section, form: Form, tenant: Any) -> list[FieldRule]: 
 
     The second needs the panel to have their model, or that to have a tenant as this one does.
     """
-    rules = section.rules if section.tenant is None else _rules_for(section, tenant)
+    rules = section.rules if section.tenant is None else _rules_for(section, form, tenant)
     sections = services_of(Settings).sections
     return [*rules] + [
         field(item.name, rule)
@@ -435,18 +442,20 @@ async def _rules(section: Section, form: Form, tenant: Any) -> list[FieldRule]: 
     ]
 
 
-def _rules_for(section: Section, tenant: Any) -> list[FieldRule]:  # noqa: ANN401 - of any type
+def _rules_for(section: Section, form: Form, tenant: Any) -> list[FieldRule]:  # noqa: ANN401
     """Return the app's rules for a record of this tenant.
 
-    Without a tenant the form is refused for that, and ``in_tenant()`` has nothing to ask.
+    A form that asks for the tenant is refused without one, so ``in_tenant()`` can wait. Any other
+    record without one is saved, so its rules have to run.
     """
+    waits = tenant is None and _asks_tenant(section, form)
     return [
         field(
             one.name,
             *(
                 AcrossTenants(rule.build(tenant)) if isinstance(rule, InTenant) else rule
                 for rule in one.rules
-                if tenant is not None or not isinstance(rule, InTenant)
+                if not (waits and isinstance(rule, InTenant))
             ),
         )
         for one in section.rules

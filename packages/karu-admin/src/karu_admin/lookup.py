@@ -11,13 +11,13 @@ from karu.db import DBError
 from karu.errors import NotFoundError
 from karu.web import Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload, undefer
+from sqlalchemy.orm import undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_from
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
-from karu_admin.tenants import across
+from karu_admin.tenants import across, without_tenants
 
 
 async def find_section(request: Request) -> Section:
@@ -43,12 +43,7 @@ async def find_record(
     """
     query = sa.select(section.model).options(undefer("*"))  # a rule may read any column
     if section.tenant is None:
-        # The app didn't say that a rule may see the rows of tenants that belong to this record.
-        relations = sa.inspect(section.model).relationships
-        owned = [r for r in relations if issubclass(r.mapper.class_, orm.TenantOwned)]
-        query = query.options(
-            *(lazyload(getattr(section.model, relation.key)) for relation in owned)
-        )
+        query = query.options(*without_tenants(section.model))
     if lock:
         query = query.with_for_update(of=sa.inspect(section.model).tables)
     query = among(query, section, deleted=deleted)

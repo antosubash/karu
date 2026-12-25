@@ -320,6 +320,13 @@ def form_of(
             f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
             "which the form doesn't have."
         )
+    if creating and tenant is not None and tenant not in labels:
+        column = _column(model, tenant)
+        if column is None or not _fills_tenant(model, tenant, column):
+            raise ValueError(
+                f"The panel can't create a {model.__name__}: it has no field that asks for "
+                f"{tenant!r}. Leave can_create= out."
+            )
     return Form(made, tuple(inputs))
 
 

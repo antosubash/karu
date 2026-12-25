@@ -17,7 +17,7 @@ from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.settings import Settings
-from karu_admin.tenants import deletes_of_tenants, save
+from karu_admin.tenants import save
 from karu_admin.titles import titles_of
 from karu_admin.urls import address
 
@@ -76,7 +76,8 @@ async def store(request: Request) -> Response:
             # What the relationships take with it, before the database is told.
             for gone in list(session.deleted):
                 await forbid_protected(gone, operator=operator)
-            await save(session, of_tenants=section.reads_tenants or deletes_of_tenants(session))
+            # Deleting for good also reads and changes what refers to the record, in every tenant.
+            await save(session, of_tenants=section.reads_tenants or bool(session.deleted))
     except (ForeignKeyViolationError, NotNullViolationError):
         request.session.flash("admin_problem", _("Other records still need this one."))
     except (DBError, StaleDataError) as exc:

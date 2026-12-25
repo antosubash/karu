@@ -174,17 +174,20 @@ AdminPackage(
 - **The list** shows the tenant's column, unless `columns` leaves it out. List the tenant's own model too, such as `Company`, to see names instead of keys.
 - **A new record** needs its tenant, so the form always asks for it, also if `fields` leaves it out. If the form can offer records of the same tenant by name, it asks for the tenant first.
 - **A saved record** keeps its tenant. The form shows it and can't change it, because the records that belong to this one would stay behind. Move them together in your app.
-- **A reference** to a record that has a tenant too must stay in the same tenant. The form offers only those, and refuses the key of another one, also for a model that the panel doesn't list. Tenants are the same kind unless their columns refer to different tables. The panel can't check a model without the mixin.
-- **`Unique` and `Exists`** in `rules` don't know the tenant of the record, so the app doesn't start with them. Wrap them in `in_tenant()`, which gives you its key. Such a rule sees all rows, so name the tenant in `where`. Leave `where` out only for a value that is unique among all tenants. A unique index still has the last word: the form says that another record has the value.
+- **A reference** to a record that has a tenant too must stay in the same tenant. The form offers only those, and refuses the key of another one, also for a model that the panel doesn't list. This holds for tenants of the same kind, such as companies. Two models with the same mixin have the same kind. Without that, the panel assumes the same kind too, unless the foreign keys of their tenants lead to different tables in the end. So give each kind a mixin of its own, and its column a foreign key. The panel can't check a model without the mixin.
+- **`Unique` and `Exists`** in `rules` don't know the tenant of the record, so the app doesn't start with them. Wrap them in `in_tenant()`, which gives you its key. It takes what `field()` takes, also a function, but doesn't work in an `Upload`. Such a rule sees all rows, so name the tenant in `where`. The key is `None` for a record without a tenant, and for a new one that is a tenant itself and gets its key when it is saved. Leave `where` out only for a value that is unique among all tenants. A unique index still has the last word: the form says that another record has the value.
 - **Deleting** a shared record also deletes what belongs to it in every tenant. The page says how many records that is. Give `can_delete` for such a model with care.
 
 **What your code sees:** the panel turns the filter off only for its own queries. `can_view` and the other rules, `rules`, and your model's constructor and `@validates` methods run with the filter on. A query for the rows of tenants there raises a `TenantError`, or finds those of the signed-in user's tenant. Use `orm.all_tenants()` in them if you need more. These run with the filter off:
 
-- your model's events, such as `before_create` and the listeners of `Created`, because they are part of saving. Name the record's own tenant in their queries. What they do after the commit, and the jobs they send, run with the filter on
+- your events, such as `before_create` and the listeners of `Created`, when the panel saves a record of a model with a tenant, or with a `column_property()` that reads the rows of tenants. They are part of saving. Name the record's own tenant in their queries
+- your events when the panel deletes a record of any model for good, because that can also change what belongs to it in every tenant
 - the rule that `in_tenant()` returns
 - `find_by_id()` of your `Options(users=...)`, when the panel asks whose account a record is
 
-A rule for a model without a tenant gets its record without the relations to models that have one.
+For other models, your events run with the filter on when a record is created, changed or restored, or when `orm.SoftDeletes` only sets a date. What events do after the commit, and the jobs they send, always run with the filter on.
+
+A rule for a model without a tenant gets its record without the relations that would load rows of tenants, also those that would do so through other relations. A `column_property()` of a child model that reads such rows is left out too. If the rule needs any of these, it can query them itself.
 
 ### Users are special
 

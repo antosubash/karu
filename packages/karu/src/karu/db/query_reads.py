@@ -5,11 +5,21 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from karu.db._declared_types import normalize_sqlite_rows
+from sqlalchemy.exc import OperationalError
+
+from karu.db._decimal import from_number
+from karu.db._declared_types import decimal_kind, normalize_sqlite_rows
 from karu.db.engine import fetch_all, fetch_scalar
+from karu.db.errors import DBError
 from karu.db.types import RawExpr
 
-__all__ = ["exec_aggregate", "exec_get", "exec_row", "query_has_raw_expr"]
+__all__ = [
+    "exec_aggregate",
+    "exec_column_aggregate",
+    "exec_get",
+    "exec_row",
+    "query_has_raw_expr",
+]
 
 
 def query_has_raw_expr(query: Any) -> bool:
@@ -52,6 +62,31 @@ async def exec_get(query: Any) -> list[dict[str, Any]]:
 
 async def exec_aggregate(query: Any, stmt: Any) -> Any:
     return await _read(query, stmt, lambda conn: fetch_scalar(conn, stmt))
+
+
+async def exec_column_aggregate(query: Any, col: str, build: Callable[[bool], Any]) -> Any:
+    """Run ``build(is_decimal)``. On SQLite, a decimal column needs exact arithmetic."""
+    table, _, name = col.rpartition(".")
+
+    async def _run(conn: Any) -> Any:
+        kind = None
+        if table in ("", query.table_name) and not query.unions and name not in raw_names:
+            kind = await decimal_kind(conn, query.db, query.table_name, name)
+        if kind is None:
+            return await fetch_scalar(conn, build(False))
+        try:
+            value = await fetch_scalar(conn, build(True))
+            return None if value is None else from_number(value, kind[1])
+        except (OperationalError, ValueError) as exc:
+            if isinstance(exc, OperationalError) and "user-defined" not in str(exc.orig):
+                raise
+            raise DBError(
+                f"SQLite can't calculate with {query.table_name}.{name}: a value is not a number, "
+                "which migrate:check would report, or the result has more than 15 digits."
+            ) from exc
+
+    raw_names = {c.sql.split()[-1].strip('"') for c in query.columns if isinstance(c, RawExpr)}
+    return await _read(query, build(False), _run)
 
 
 async def exec_row(query: Any, stmt: Any) -> Any:

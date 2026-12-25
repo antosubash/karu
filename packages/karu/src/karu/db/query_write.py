@@ -9,6 +9,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from karu.db._declared_types import decimal_kind, fit_decimals
 from karu.db.engine import exec_stmt
 from karu.db.query_clauses import _combine_wheres
 from karu.db.types import ExecResult, values
@@ -26,9 +27,13 @@ class QueryWriteMixin:
     ) -> ExecResult:
         row = _normalize_row(data)
         tbl = self._table_with((*row, *(returning or ())))
-        stmt = _returning(sa.insert(tbl).values(row), tbl, returning)
+
+        async def _run(conn: Any) -> ExecResult:
+            [fitted] = await fit_decimals(conn, self.db, self.table_name, [row])
+            return await exec_stmt(conn, _returning(sa.insert(tbl).values(fitted), tbl, returning))
+
         return await self.db._run_write(
-            lambda c: exec_stmt(c, stmt),
+            _run,
             sql_hint=f"INSERT INTO {self.table_name}",
             params_hint=row,
             idempotent=idempotent,
@@ -70,8 +75,10 @@ class QueryWriteMixin:
         payload = _normalize_row(data)
         if not payload:
             return 0
-        stmt = sa.update(self._table_with(payload)).values(payload)
-        return await self._write_matching(f"UPDATE {self.table_name}", stmt, payload, idempotent)
+        stmt = sa.update(self._table_with(payload))
+        return await self._write_matching(
+            f"UPDATE {self.table_name}", stmt, payload, idempotent, sets=payload
+        )
 
     async def increment(
         self: Any, col: str, amount: int | float | Decimal = 1, extra: Any = None
@@ -81,7 +88,9 @@ class QueryWriteMixin:
         tbl = self._table_with((col, *payload))
         payload[col] = tbl.c[col] + amount
         hint = f"UPDATE {self.table_name} ({col} += {amount})"
-        return await self._write_matching(hint, sa.update(tbl).values(payload), {"delta": amount})
+        return await self._write_matching(
+            hint, sa.update(tbl), {"delta": amount}, sets=payload, add=(col, amount)
+        )
 
     async def decrement(
         self: Any, col: str, amount: int | float | Decimal = 1, extra: Any = None
@@ -103,13 +112,14 @@ class QueryWriteMixin:
     async def _write_rows(
         self: Any, verb: str, stmt: Any, rows: list[dict[str, Any]], idempotent: bool
     ) -> ExecResult:
-        bound: list[dict[str, Any]] | None = rows
-        if any(isinstance(val, sa.ClauseElement) for row in rows for val in row.values()):
-            stmt, bound = stmt.values(rows), None  # SQL expressions can't be parameters
+        has_sql = any(isinstance(val, sa.ClauseElement) for row in rows for val in row.values())
 
         async def _run(conn: Any) -> ExecResult:
             if rows[0]:
-                return await exec_stmt(conn, stmt, bound)
+                fitted = await fit_decimals(conn, self.db, self.table_name, rows)
+                if has_sql:  # SQL expressions can't be parameters
+                    return await exec_stmt(conn, stmt.values(fitted))
+                return await exec_stmt(conn, stmt, fitted)
             # Without columns, a list of rows would set every known column to NULL.
             results = [await exec_stmt(conn, stmt.values({})) for _ in rows]
             returned = tuple(row for res in results for row in res.rows)
@@ -124,14 +134,32 @@ class QueryWriteMixin:
         )
 
     async def _write_matching(
-        self: Any, sql_hint: str, stmt: Any, params_hint: Any, idempotent: bool = False
+        self: Any,
+        sql_hint: str,
+        stmt: Any,
+        params_hint: Any,
+        idempotent: bool = False,
+        *,
+        sets: dict[str, Any] | None = None,
+        add: tuple[str, Any] | None = None,
     ) -> int:
+        """Run an UPDATE that ``sets`` columns, or a DELETE. ``add`` is a column and its change."""
         db = self.db
         predicate = _combine_wheres(self.wheres, db.registry, self.table_name, db.dialect)
         if predicate is not None:
             stmt = stmt.where(predicate)
+
+        async def _run(conn: Any) -> ExecResult:
+            if sets is None:
+                return await exec_stmt(conn, stmt)
+            changes = dict(sets)
+            if add and await decimal_kind(conn, db, self.table_name, add[0]):
+                changes[add[0]] = sa.func.decimal_add(stmt.table.c[add[0]], add[1])
+            [fitted] = await fit_decimals(conn, db, self.table_name, [changes])
+            return await exec_stmt(conn, stmt.values(fitted))
+
         res: ExecResult = await db._run_write(
-            lambda c: exec_stmt(c, stmt),
+            _run,
             sql_hint=sql_hint,
             params_hint=params_hint,
             idempotent=idempotent,

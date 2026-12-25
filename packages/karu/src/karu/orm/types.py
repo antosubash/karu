@@ -15,10 +15,19 @@ from sqlalchemy.types import TypeEngine, UserDefinedType
 from karu._internal.json import json_value
 from karu._internal.scope import current_unit
 from karu.crypt._columns import decrypt_text, encrypt_text
+from karu.db._decimal import fit, from_number, to_number
 from karu.db.types import coerce_dialect_value, to_sqlite_number
-from karu.numeric.decimal import from_db as decimal_from_db
+from karu.numeric.decimal import parse
 
-__all__ = ["EncryptedText", "EnumValue", "Json", "Numeric", "TimeOfDay", "UtcDateTime", "Uuid"]
+__all__ = [
+    "EncryptedText",
+    "EnumValue",
+    "Json",
+    "Numeric",
+    "TimeOfDay",
+    "UtcDateTime",
+    "Uuid",
+]
 
 
 class _SqliteText(UserDefinedType[str]):
@@ -120,7 +129,10 @@ class Json(sa.TypeDecorator[Any]):
 
 
 class EnumValue(sa.TypeDecorator[Enum]):
-    """An enum, stored as its value, as the query builder does. ``sa.Enum`` stores the name."""
+    """An enum, stored as its value, as the query builder does. ``sa.Enum`` stores the name.
+
+    A value that no member has is refused.
+    """
 
     impl = sa.String
     cache_ok = True
@@ -145,23 +157,35 @@ class EnumValue(sa.TypeDecorator[Enum]):
     def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
         return dialect.type_descriptor(sa.BigInteger() if self.whole else sa.String())
 
+    def coerce_compared_value(self, op: Any, value: Any) -> TypeEngine[Any]:
+        del op, value
+        return _ComparedEnum(self.enum_class)
+
     def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
         del dialect
         if value is None:
             return None
         if self.whole and isinstance(value, str):
             value = int(value)  # as a form sends it
-        try:
-            return self.enum_class(value).value
-        except ValueError:
-            # A pattern, or a value that no member has, is compared as it is, as sa.Enum does.
-            if isinstance(value, int if self.whole else str):
-                return value
-            raise
+        return self.enum_class(value).value
 
     def process_result_value(self, value: Any, dialect: sa.Dialect) -> Enum | None:
         del dialect
         return None if value is None else self.enum_class(value)
+
+
+class _ComparedEnum(EnumValue):
+    """A pattern, or a value that no member has, is compared as it is, as ``sa.Enum`` does."""
+
+    cache_ok = True
+
+    def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
+        try:
+            return super().process_bind_param(value, dialect)
+        except ValueError:
+            if isinstance(value, int if self.whole else str):
+                return value
+            raise
 
 
 def stored(column: Any, value: Any) -> Any:
@@ -209,38 +233,65 @@ def _encrypter() -> Any:
 
 
 class Numeric(sa.TypeDecorator[Decimal]):
-    """A ``Decimal``. ``sa.Numeric`` warns on SQLite, which has no exact numbers.
+    """An exact ``Decimal``, rounded to ``scale`` places when it is stored.
 
-    SQLite keeps about 15 digits. PostgreSQL keeps all of them.
+    SQLite holds up to 15 digits, and longer ones are refused. PostgreSQL holds all of them.
+    Give the digits that the table's column has. Without them, as in ``Mapped[Decimal]``, nothing
+    is rounded here: PostgreSQL rounds to its column, and SQLite refuses what doesn't fit.
     """
 
     impl = sa.Numeric
     cache_ok = True
     python_type = Decimal
 
-    def __init__(self, precision: int = 10, scale: int = 2) -> None:
-        super().__init__(precision, scale)
+    def __init__(self, precision: int | None = None, scale: int | None = None) -> None:
+        if precision is None and scale is not None:
+            raise ValueError("Numeric(scale=...) also needs the precision.")
         self.precision = precision
-        self.scale = scale
+        self.scale = 2 if precision is not None and scale is None else scale
+        super().__init__(*self._digits)
+
+    @property
+    def _digits(self) -> tuple[int, int]:
+        """What the column is taken to have, the same as ``decimal()`` in a migration."""
+        return (10, 2) if self.precision is None else (self.precision, self.scale or 0)
 
     def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
         return dialect.type_descriptor(
-            _SqliteText(f"NUMERIC({self.precision}, {self.scale})")
+            _SqliteText("NUMERIC({}, {})".format(*self._digits))
             if dialect.name == "sqlite"
-            else sa.Numeric(self.precision, self.scale)
+            else sa.Numeric(*self._digits)
         )
 
-    def process_bind_param(self, value: Decimal | None, dialect: sa.Dialect) -> Any:
-        if dialect.name != "sqlite" or not isinstance(value, Decimal):
+    def coerce_compared_value(self, op: Any, value: Any) -> TypeEngine[Any]:
+        del op, value
+        return _ComparedNumeric(self.precision, self.scale)
+
+    def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
+        if dialect.name != "sqlite" or value is None:
             return value
-        number = to_sqlite_number(value)  # text would be larger than any sum() or product
-        if number != value and value.copy_abs() < 2**63 and value == value.to_integral_value():
-            return int(value)  # SQLite keeps whole numbers of 64 bits, which a float rounds
-        return number
+        return to_number(parse(value) if self.precision is None else fit(value, *self._digits))
 
     def process_result_value(self, value: Any, dialect: sa.Dialect) -> Decimal | None:
-        del dialect
-        return None if value is None else decimal_from_db(value)
+        if value is None:
+            return None
+        return from_number(value, self._digits[1]) if dialect.name == "sqlite" else parse(value)
+
+
+class _ComparedNumeric(Numeric):
+    """The other side of a comparison or calculation, which isn't rounded to the column."""
+
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
+        if dialect.name == "sqlite":
+            return super().load_dialect_impl(dialect)
+        return dialect.type_descriptor(sa.Numeric())
+
+    def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
+        if dialect.name == "sqlite" and isinstance(value, Decimal):
+            return to_sqlite_number(value)
+        return value
 
 
 class TimeOfDay(sa.TypeDecorator[time]):

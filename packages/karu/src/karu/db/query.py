@@ -40,7 +40,13 @@ from karu.db.query_clauses import (
     select_aliases,
     validate_operator,
 )
-from karu.db.query_reads import exec_aggregate, exec_get, exec_row, query_has_raw_expr
+from karu.db.query_reads import (
+    exec_aggregate,
+    exec_column_aggregate,
+    exec_get,
+    exec_row,
+    query_has_raw_expr,
+)
 from karu.db.query_write import QueryWriteMixin, exec_chunk
 from karu.db.types import RawExpr, Vector, raw
 
@@ -377,12 +383,19 @@ class Query(QueryWriteMixin):
         if self._distinct and not (self.columns or self._group_by or self.unions):
             rows = rows.select(col)
 
-        def expr(inner: Any) -> Any:
-            if inner is None:
-                return fn(col_ref(self.db.registry, self.table_name, col))
-            return fn(rows._output_column(col, inner))
+        def build(is_decimal: bool) -> Any:
+            def expr(inner: Any) -> Any:
+                if inner is None:
+                    column = col_ref(self.db.registry, self.table_name, col)
+                else:
+                    column = rows._output_column(col, inner)
+                if is_decimal:
+                    column = sa.type_coerce(column, sa.Numeric(asdecimal=False))
+                return fn(column)
 
-        return await exec_aggregate(rows, rows._select_over(expr))
+            return rows._select_over(expr)
+
+        return await exec_column_aggregate(rows, col, build)
 
     async def count(self, col: str = "*") -> int:
         return int(await self._aggregate(sa.func.count, col) or 0)

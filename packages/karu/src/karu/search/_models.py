@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from karu._internal.models import is_mapped
+from karu._internal.scope import all_tenants
 
 __all__ = [
     "changed_relations",
@@ -140,7 +141,8 @@ def owner_keys(
             condition = attribute.any(condition) if relation.uselist else attribute.has(condition)
         # A trashed row still belongs to its owners.
         query = sa.select(*model_cls.__mapper__.primary_key).where(condition)
-        rows = session.execute(query.execution_options(with_trashed=True))
+        with all_tenants():
+            rows = session.execute(query.execution_options(with_trashed=True))
         found.update(tuple(row) for row in rows)
     return found
 
@@ -164,7 +166,7 @@ async def find_record(app: Any, db: Any, model_cls: type[Any], key: Any) -> Any:
     from karu.db import writer
     from karu.orm._records import find_by_key, relation_loads
 
-    with writer(db):  # a replica may not have the write yet
+    with all_tenants(), writer(db):  # a replica may not have the write yet
         load = relation_loads(search_relations(model_cls))
         return await find_by_key(db, model_cls, key, load=load)
 

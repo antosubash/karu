@@ -115,6 +115,54 @@ Put `init=False` on relations, so that creating a model doesn't replace what isn
 
 [SQLAlchemy's guide](https://docs.sqlalchemy.org/en/21/orm/) covers the rest: joins, aggregates, inheritance and bulk statements.
 
+### Rows of separate tenants
+
+In an app for several companies or teams, a query that forgets to filter shows one customer the data of another. `orm.TenantOwned` adds the filter for you, and raises an error where it can't. Make one mixin that knows who the current tenant is:
+
+```python
+from karu import auth, orm
+from sqlalchemy.orm import Mapped, mapped_column
+
+
+class CompanyOwned(orm.TenantOwned, kw_only=True, eq=False, repr=False):
+    __tenant_column__ = "company_id"
+    company_id: Mapped[int] = mapped_column(init=False)
+
+    @classmethod
+    def current_tenant(cls) -> int:
+        user = auth.user(User)
+        if user is None:
+            raise orm.TenantError("Nobody is signed in, so there is no company.")
+        return user.company_id
+
+
+class Invoice(CompanyOwned, Base):
+    __tablename__ = "invoices"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    total: Mapped[Decimal]
+```
+
+In every `db.session()`:
+
+- **Queries** of `Invoice` find only the invoices of the current company. So do relations, joins, subqueries, `session.get()`, and `update()` and `delete()` statements.
+- **New rows** get the current company. A row of another company can't be saved or deleted, also not by a relation's cascade, and a saved row can't move to another company.
+- **Without a company** they raise the `TenantError` of `current_tenant()`. This also happens in jobs and commands, so decide there which company they work for.
+- **Statements that can't be filtered** raise a `TenantError` that says what to write instead. Karu checks the finished SQL, so this includes what a relation or a `column_property()` adds. You meet it with `insert()`, `Invoice.__table__`, `sqlalchemy.orm.join()`, a `secondary=` table of a tenant, a full join, a `select()` as the value of an attribute, other models in the `where()` of an `update()` or `delete()` unless they are in a subquery, an `update()` with a list of rows, and an `update()` or `delete()` of a child model with a table of its own.
+- [`Unique` and `Exists`](validation-and-security.md#validation-karuvalidation) look only at the rows of the company. Check every id that a form sends with `Exists(Invoice, "id")`: a foreign key alone accepts the rows of another company.
+
+To reach the rows of all companies, such as for a report, say so:
+
+```python
+with orm.all_tenants():
+    async with db.session(read_only=True) as session:
+        total = await session.scalar(select(func.sum(Invoice.total)))
+```
+
+Jobs, background work and callbacks that the block starts don't inherit this. Search indexes are filled from the rows of all tenants.
+
+**What isn't filtered:** raw SQL, `db.table("invoices")`, names in quotes such as `Exists("invoices", "id")`, search results, files, cache entries and broadcast channels. Put the company's id in their conditions, paths, keys and names yourself. A model without the mixin isn't filtered either, so give it to every table with a tenant's data, also to one that only belongs to an invoice. Objects that you loaded before the tenant changed stay readable. `contract_tenant_owned` from `karu.testing.contracts` checks a mixin in your tests.
+
 ## Pagination (`karu.pagination`)
 
 `karu.pagination` exports:

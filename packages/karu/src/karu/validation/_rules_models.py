@@ -89,6 +89,15 @@ class ModelRows:
             return self
         return replace(self, conditions=(*self.conditions, sa.not_(sa.and_(*same))))
 
+    def _limits(self) -> list[Any]:
+        """Look only at the rows of the current tenant, if the model's rows have one."""
+        from karu.orm.tenants import TenantOwned, tenant_condition
+
+        if not issubclass(self.model, TenantOwned):
+            return []
+        condition = tenant_condition(self.model, self._column(self.model.__tenant_column__))
+        return [] if condition is None else [condition]
+
     async def exists(self) -> bool:
         return (await self._answers([self]))[0]
 
@@ -101,8 +110,9 @@ class ModelRows:
 
     async def _answers(self, queries: list[Self]) -> list[bool]:
         source = self.model if self.table is None else self.table
+        limits = self._limits()
         checks = [
-            sa.select(sa.literal(1)).select_from(source).where(*query.conditions).exists()
+            sa.select(sa.literal(1)).select_from(source).where(*query.conditions, *limits).exists()
             for query in queries
         ]
         stmt = sa.select(*(check.label(f"v{idx}") for idx, check in enumerate(checks)))

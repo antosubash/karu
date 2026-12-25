@@ -224,6 +224,8 @@ class Unique(_RowRule):
         names = [column, *self._where]
         if self._ignore_column != "id":
             names.append(self._ignore_column)
+        if tenant_column := getattr(model, "__tenant_column__", None):
+            names.append(tenant_column)
         return ModelRows.of_table(db, model, names)
 
     def _outcome(self, found: bool, ctx: ValidationContext) -> str | None:

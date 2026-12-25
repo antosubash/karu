@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import object_session, selectin_polymorphic, selectinload, undefer
 from sqlalchemy.orm.attributes import set_committed_value
 
+from karu._internal.scope import all_tenants
 from karu.orm.types import stored
 from karu.pagination.cursor import Cursor, InvalidCursorError
 
@@ -135,8 +136,10 @@ async def update_column(db: Any, record: Any, name: str, new: Any, *, old: Any =
     query = sa.update(table).where(*(col == value for col, value in key))
     if old is not None:
         query = query.where(column == old)
-    async with db.session() as session:
-        result = await session.execute(query.values({**kept, column: new}))
+    # The statement names the table, but only reaches the row of ``record``.
+    with all_tenants():
+        async with db.session() as session:
+            result = await session.execute(query.values({**kept, column: new}))
     if not result.rowcount:
         return False
     set_committed_value(record, name, new)  # so a later save of the object doesn't write it again

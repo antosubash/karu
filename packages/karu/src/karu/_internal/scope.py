@@ -39,6 +39,7 @@ __all__ = [
     "UnitScope",
     "after_commit",
     "after_commit_callbacks",
+    "all_tenants",
     "bind_tx",
     "change_locale",
     "chosen_locale",
@@ -51,6 +52,7 @@ __all__ = [
     "get_attr_without_masking",
     "get_hidden_log_attrs",
     "get_log_attrs",
+    "ignores_tenants",
     "is_after_commit",
     "is_tx_suppressed",
     "isolate_task_tx",
@@ -135,6 +137,9 @@ _locale_override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 
 _committed: contextvars.ContextVar[bool] = contextvars.ContextVar("karu_committed", default=False)
+_all_tenants: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "karu_all_tenants", default=False
+)
 
 
 def is_after_commit() -> bool:
@@ -150,6 +155,24 @@ def after_commit_callbacks(running: bool = True) -> Generator[None]:
         yield
     finally:
         _committed.reset(token)
+
+
+@contextlib.contextmanager
+def all_tenants() -> Generator[None]:
+    """Reach the rows of every tenant in the block, for models with ``orm.TenantOwned``.
+
+    Jobs, background work and callbacks that the block starts don't inherit this.
+    """
+    token = _all_tenants.set(True)
+    try:
+        yield
+    finally:
+        _all_tenants.reset(token)
+
+
+def ignores_tenants() -> bool:
+    """Return whether this runs inside ``all_tenants()``."""
+    return _all_tenants.get()
 
 
 def current_unit() -> UnitScope | None:
@@ -366,6 +389,7 @@ def snapshot_for_finish() -> contextvars.Context:
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
     snap.run(_committed.set, False)
+    snap.run(_all_tenants.set, False)
     snap.run(_clear_tx_maps)
     return snap
 
@@ -386,6 +410,7 @@ def create_background_context(unit: UnitScope) -> contextvars.Context:
     snap.run(_unit_scope.set, bg_unit)
     snap.run(_locale_override.set, None)
     snap.run(_committed.set, False)
+    snap.run(_all_tenants.set, False)
     snap.run(reset_computing_chain)
     return snap
 
@@ -412,6 +437,7 @@ async def enter_unit(
     db_map_var = None if preserve_tx else _loaded_db_tx_map_var()
     db_map_tok = db_map_var.set(()) if db_map_var is not None else None
     locale_token = _locale_override.set(None)
+    tenants_token = _all_tenants.set(False)
     log_token, hidden_token = _log_attrs.set(()), _hidden_log_attrs.set(())
     try:
         yield unit
@@ -423,6 +449,7 @@ async def enter_unit(
         finally:
             _hidden_log_attrs.reset(hidden_token)
             _log_attrs.reset(log_token)
+            _all_tenants.reset(tenants_token)
             _locale_override.reset(locale_token)
             if db_map_var is not None and db_map_tok is not None:
                 db_map_var.reset(db_map_tok)

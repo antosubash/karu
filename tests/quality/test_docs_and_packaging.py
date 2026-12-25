@@ -39,6 +39,7 @@ _PYTHON_FENCE_RE = re.compile(r"^( *)```python\n(.*?)^\1```", re.DOTALL | re.MUL
 EXPECTED_DOCS = (
     "ai.md",
     "async-and-operations.md",
+    "authentication.md",
     "database-and-migrations.md",
     "documentation.md",
     "frontend-and-inertia.md",

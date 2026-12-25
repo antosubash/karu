@@ -11,13 +11,14 @@
 3. [Database and Migrations](database-and-migrations.md) — `db` (`open_db`, query builder, transactions, sticky replicas, raw SQL), `schema` (`Schema`, `Blueprint`), and forward-only `migrate`.
 4. [Models and Factories](models-and-factories.md) — `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events, relations), `pagination`, `factory`, `seed`, `RefreshDatabase`.
 5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `MISSING`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
-6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
-7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
-8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`, `search:*` CLI).
-9. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
-10. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
-11. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
-12. [Upgrading](upgrading.md) — what to change in an app written for an earlier version.
+6. [Build Login](authentication.md) — sign-up, login, logout, email verification and password reset, step by step.
+7. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
+8. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
+9. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`, `search:*` CLI).
+10. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
+11. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
+12. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
+13. [Upgrading](upgrading.md) — what to change in an app written for an earlier version.
 
 ## Architecture Principles
 

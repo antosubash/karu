@@ -11,9 +11,12 @@ A package is a normal Python distribution with one class that registers everythi
 
 ## Layout
 
+Start with `uv run python main.py make:package announcements`. It writes the folder beside the app with a class that registers nothing yet, and its check. Then add the files you need:
+
 ```text
 karu-announcements/
   pyproject.toml            # distribution karu-announcements
+  CHANGELOG.md              # what changed in each version
   README.md                 # what it does, how to add it, its settings, options, commands and routes
   src/karu_announcements/
     __init__.py             # exports AnnouncementsPackage and what apps may import

@@ -391,6 +391,16 @@ def test_a_migration_name_gives_usable_columns_once(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8").count('t.string("note"') == 1
 
 
+def test_make_workflow_says_what_a_workflow_needs(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for step in (("Usual",), ("Elsewhere", "--dir=app/flows")):
+        done = cli(target, "make:workflow", *step)
+        said = " ".join((done.stdout + done.stderr).split())
+        assert done.returncode == 0, said
+        assert "add workflows_migration() from karu.workflow" in said
+        assert "QUEUE_DRIVER=redis, or database with a migration" in said
+
+
 def test_a_created_table_has_its_own_columns_once(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
     done = cli(target, "make:migration", "create_posts", "title", "created_at")

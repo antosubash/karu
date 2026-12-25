@@ -46,6 +46,7 @@ from karu.scaffold.make_extras import (
     MakePolicyCommand,
     MakeWorkflowCommand,
 )
+from karu.scaffold.make_package import MakePackageCommand
 from karu.strings.inflect import plural
 
 __all__ = [
@@ -57,6 +58,7 @@ __all__ = [
     "MakeMigrationCommand",
     "MakeModelCommand",
     "MakeNotificationCommand",
+    "MakePackageCommand",
     "MakePolicyCommand",
     "MakeSeederCommand",
     "MakeTestCommand",
@@ -411,4 +413,5 @@ def make_commands() -> tuple[Command, ...]:
         MakeWorkflowCommand(),
         MakeMailCommand(),
         MakePolicyCommand(),
+        MakePackageCommand(),
     )

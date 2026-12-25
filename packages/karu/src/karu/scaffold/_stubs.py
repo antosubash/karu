@@ -302,7 +302,10 @@ async def _run(db: DB) -> None:
 
 WORKFLOWS_INIT = '''"""Durable workflows. Pass the tuple to `Options(workflows=WORKFLOWS)`.
 
-`python main.py make:workflow <Name>` adds new ones to this tuple.
+`python main.py make:workflow <Name>` adds new ones to this tuple. Runs are kept in tables of their
+own: add `workflows_migration()` from `karu.workflow` to `Options(migrations=...)`. To sleep, a
+workflow needs `queue:work` and `QUEUE_DRIVER=redis`, or `database` with a migration that calls
+`create_queue_tables(schema)` from `karu.queue`.
 """
 
 from __future__ import annotations

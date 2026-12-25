@@ -6,6 +6,7 @@
     <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
   </div>
   <div class="kp-topbar-right">
+    {% if admin_path %}<a class="kp-ui-btn kp-ui-btn-ghost" href="{{ admin_path }}">{{ _("Admin") }}</a>{% endif %}
     <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
     <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
     <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>

@@ -1344,3 +1344,6 @@ msgstr "Se cerró tu sesión. Tus cambios siguen aquí: inicia sesión y reinté
 
 msgid "You have changes from {time} that were never saved."
 msgstr "Tienes cambios de {time} que no se guardaron."
+
+msgid "Admin"
+msgstr "Administración"

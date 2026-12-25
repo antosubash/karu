@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from enum import Enum
 from html import unescape
-from typing import Any, Self
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -18,7 +18,6 @@ from admin_app import Base, Browser, User, app_options
 from karu import db, orm
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, undefer
 
 from karu_admin import AdminPackage, Resource, anyone
@@ -326,34 +325,8 @@ async def test_nobody_may_change_anything_until_the_app_says_so(database: str) -
         (await client.get("/admin/data/events/edit/2")).assert_not_found()
 
 
-class EventForm(BaseModel):
-    title: str = Field(max_length=10)
-    seats: int = 1
-    level: Level = Level.LOW
-    room: str = "small"
-
-    @field_validator("title")
-    @classmethod
-    def _is_polite(cls, value: str) -> str:
-        if "damn" in value:
-            raise ValueError("Be polite.")
-        return value.title()
-
-
-async def test_an_app_can_bring_its_own_form(database: str) -> None:
-    async with _open(database, Resource(Event, form=EventForm, **OPEN)) as client:
-        page = (await client.get(NEW)).assert_ok().assert_dont_see('name="notes"')
-        assert _values(page)["seats"] == "1"
-        page = (await client.post(NEW, data={"title": "damn", "level": "1"})).assert_status(422)
-        page.assert_see_text("Be polite.")
-        sent = {"title": "tea", "seats": "2", "level": "2", "room": "big"}
-        (await client.post(NEW, data=sent)).assert_redirect("/admin/data/events/show/1")
-        event = await _event()
-        assert (event.title, event.seats, event.level) == ("Tea", 2, Level.HIGH)
-
-
 class Box(Base):
-    """Has the columns that an app's form gets wrong most easily."""
+    """Has the columns that a form gets wrong most easily."""
 
     __tablename__ = "boxes"
 
@@ -378,33 +351,19 @@ def _define_boxes(t: Blueprint) -> None:
     t.string("slug")
 
 
-class BoxForm(BaseModel):
-    code: str
-    label: str
-    size: int = Field(default=3, ge=1)
-    settings: dict[str, int]
-    opened_at: datetime | None = None
-    slug: str = ""
-
-    @model_validator(mode="after")
-    def _set_slug(self) -> Self:
-        self.slug = self.label.lower()
-        return self
-
-
 BOX = "/admin/data/boxes/edit/a"
 
 
 @asynccontextmanager
 async def _with_a_box(
-    url: str, *, size: int = 5, **settings: Any
+    url: str, *, size: int = 5
 ) -> AsyncGenerator[tuple[Browser, Callable[[], Awaitable[Box]]]]:
     async def read() -> Box:
         async with db.session() as session:
             query = sa.select(Box).options(undefer(Box.story))
             return (await session.scalars(query)).one()
 
-    async with _open(url, Resource(Box, **OPEN, **settings), APP_TIMEZONE="Asia/Tokyo") as client:
+    async with _open(url, Resource(Box, **OPEN), APP_TIMEZONE="Asia/Tokyo") as client:
         async with db.session() as session:
             opened = datetime(2026, 7, 1, tzinfo=UTC)
             session.add(Box(code="a", label="One", size=size, settings={"x": 1}, opened_at=opened))
@@ -472,73 +431,23 @@ async def test_an_old_value_that_is_wrong_now_can_stay(database: str) -> None:
         assert (event.title, event.seats) == ("", 3)
 
 
-async def test_a_form_of_the_app_gets_real_values(database: str) -> None:
-    async with _with_a_box(database, form=BoxForm) as (client, read):
-        page = (await client.get(BOX)).assert_dont_see('name="code"')
-        sent = _values(page)
-        assert sent["opened_at"] == "2026-07-01T09:00"
-        done = await client.post(
-            BOX, data=sent | {"label": "Two", "opened_at": "2026-07-02T09:00", "code": "b"}
-        )
-        done.assert_redirect("/admin/data/boxes/show/a")
-        box = await read()
-        assert (box.code, box.label, box.slug) == ("a", "Two", "two")
-        assert box.opened_at == datetime(2026, 7, 2, tzinfo=UTC)
-        assert (box.settings, box.size) == ({"x": 1}, 5)
-
-        new = {"code": "c", "label": "Three", "settings": '{"y": 2}', "size": "", "opened_at": ""}
-        done = await client.post("/admin/data/boxes/new", data=new)
-        done.assert_redirect("/admin/data/boxes/show/c")
+async def test_what_a_browser_cannot_show_stays(database: str) -> None:
+    async with _open(database, Resource(Event, **OPEN)) as client:
+        tags = '{"a": NaN}' if database.startswith("sqlite") else "null"
         async with db.session() as session:
-            made = await session.get_one(Box, "c")
-            assert (made.size, made.settings, made.opened_at) == (3, {"y": 2}, None)
-
-
-class Step(BaseModel):
-    x: int
-
-
-class StrictForm(BaseModel):
-    """Is wrong about which fields can be empty, and wants the right types."""
-
-    model_config = ConfigDict(strict=True)
-
-    code: str
-    label: str
-    size: int
-    settings: Step
-    weight: Decimal | None = None
-    story: str | None = None
-    slug: str | None = None
-
-
-async def test_a_form_of_the_app_changes_only_what_it_should(database: str) -> None:
-    async with _with_a_box(database, form=StrictForm) as (client, read):
-        async with db.session() as session:
-            await session.execute(sa.update(Box).values(story="One\r\nTwo", weight=Decimal("1.5")))
-        done = await _save(client, BOX)
-        page = await client.get(done.assert_redirect().headers["location"])
-        page.assert_see_text("Nothing was changed.")
-        (await _save(client, BOX, size="6", settings='{"x": 2}')).assert_redirect()
-        box = await read()
-        assert (box.size, box.settings, box.story, box.slug) == (6, {"x": 2}, "One\r\nTwo", "")
-
-        new = {"code": "c", "label": "Three", "settings": '{"x": 2}', "size": "1", "slug": ""}
-        (await client.post("/admin/data/boxes/new", data=new)).assert_redirect()
-        async with db.session() as session:
-            assert (await session.get_one(Box, "c")).slug == ""
+            ratio = float("inf")
+            session.add(Event(title="Odd", seats=1, level=Level.LOW, room="big", ratio=ratio))
+            await session.flush()
+            await session.execute(sa.text("UPDATE events SET tags = :tags"), {"tags": tags})
+        (await _save(client, EDIT, seats="2")).assert_redirect()
+        event = await _event()
+        assert (event.seats, event.ratio) == (2, float("inf"))
 
 
 async def test_the_page_after_a_save_reads_from_the_primary(database: str) -> None:
     async with _with_a_box(database) as (client, _read):
         done = await _save(client, BOX, size="6")
         assert "karu_db_sticky" in done.headers["set-cookie"]
-
-
-async def test_a_form_of_the_app_names_the_part_of_a_field(database: str) -> None:
-    async with _with_a_box(database, form=BoxForm) as (client, _read):
-        page = await _save(client, BOX, settings='{"x": "many"}')
-        page.assert_status(422).assert_see('aria-describedby="field-settings-problem"')
 
 
 class Filled(Base):
@@ -563,31 +472,6 @@ def test_a_model_without_the_constructor_of_karu() -> None:
     assert asked == {"name": True, "size": False}
 
 
-class NoSuchField(BaseModel):
-    nope: str
-
-
-class HiddenField(BaseModel):
-    door_code: str
-
-
-class OwnRule(BaseModel):
-    title: str
-
-    @classmethod
-    def authorize(cls) -> bool:
-        return True
-
-
-@pytest.mark.parametrize(
-    ("resource", "problem"),
-    [
-        (Resource(Closed, can_create=anyone), "its constructor needs 'secret'"),
-        (Resource(Event, form=NoSuchField, can_edit=anyone), "is not a column of Event"),
-        (Resource(Event, form=OwnRule, can_edit=anyone), "use can_edit="),
-        (Resource(Event, form=HiddenField, can_edit=anyone), "is not a column of Event"),
-    ],
-)
-def test_a_form_that_cannot_work_stops_the_start(resource: Resource[Any], problem: str) -> None:
-    with pytest.raises(ValueError, match=problem):
-        sections_of([resource])
+def test_a_form_that_cannot_work_stops_the_start() -> None:
+    with pytest.raises(ValueError, match="its constructor needs 'secret'"):
+        sections_of([Resource(Closed, can_create=anyone)])

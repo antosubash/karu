@@ -20,7 +20,7 @@ from karu.validation import Exists, FieldRule, ValidationError, field
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import key_text, text_of
-from karu_admin.forms import Form, Input, build
+from karu_admin.forms import Form, Input
 from karu_admin.lookup import find_record, find_section
 from karu_admin.pages import page
 from karu_admin.resources import Section
@@ -48,7 +48,7 @@ async def store(request: Request) -> Response:
     try:
         values = await form.read_new(request, sent, *_references(section, form))
         async with db.session() as session:
-            session.add(record := build(section.model, values))
+            session.add(record := section.model(**values))
             await session.flush()
             key = key_text(getattr(record, section.key.key))
     except (ValidationError, DBError) as exc:
@@ -83,7 +83,7 @@ async def update(request: Request) -> Response:
             await authorize(section.can_edit, record)
             form, key = _given(form), getattr(record, section.key.key)
             rules = _references(section, form)
-            values = await form.read_changes(request, sent, _shown(sent), record, *rules)
+            values = await form.read_changes(request, sent, _shown(sent), *rules)
             for name, value in values.items():
                 setattr(record, name, value)
     except (ValidationError, DBError) as exc:
@@ -130,14 +130,12 @@ async def _show_form(
     else:
         send_to = address("changes.update", section.name, key_text(key))
         back = address("records.show", section.name, key_text(key))
-    by_name = {item.name: [] for item in form.inputs if not item.is_fixed}
+    by_name = {item.name: [] for item in form.inputs}
     general: list[str] = []
     for path, messages in (problems or {}).items():
         by_name.get(path.split(".")[0], general).extend(messages)  # "tags.0" belongs to "tags"
     inputs = [
-        _described(item, texts.get(item.name, ""), by_name[item.name])
-        for item in form.inputs
-        if item.name in by_name
+        _described(item, texts.get(item.name, ""), by_name[item.name]) for item in form.inputs
     ]
     return await page(
         "records/form",

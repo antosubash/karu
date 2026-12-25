@@ -52,7 +52,6 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 | `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability` |
 | `can_create` | Who may add a record. By default nobody |
 | `can_edit` | Who may change a record. By default nobody |
-| `form` | Your own Pydantic model for adding and changing records |
 | `can_delete` | Who may delete a record. By default nobody |
 
 **What is never shown:** columns marked with `info=orm.HIDDEN` and `orm.EncryptedText` columns. The panel doesn't read them from the database, sort by them or search in them. A column with a name like `password_hash` or `api_token` that isn't marked is left out too, unless you list it in `columns`. Listing a hidden column stops the app at startup.
@@ -82,22 +81,7 @@ A rule about a record makes the panel read the whole record on its page, also th
 
 The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are checked and saved, so two admins can change different fields of a record at once, and an old value that breaks a newer rule doesn't stand in the way.
 
-To check more, or to ask for fewer fields, write the form yourself. Its fields have the names of the model's columns:
-
-```python
-class PostForm(BaseModel):
-    title: Annotated[str, StringConstraints(min_length=3, max_length=120)]
-    body: str = ""
-
-    @classmethod
-    def rules(cls) -> list[FieldRule]:
-        return [field("title", Custom(no_shouting))]
-
-
-Resource(Post, form=PostForm, can_create=anyone, can_edit=anyone)
-```
-
-The app doesn't start if the form has other fields, or lacks one that the constructor needs. Your form gets real values, such as a list for a JSON column, a `Decimal` or an `Enum`. A date with a time is in UTC, and has its zone if the column has one. The form always gets every field, because one of its rules may compare two of them. An empty field gets the form's default. What the form returns is saved, also in fields that nobody touched, except for the primary key, which stays as it is. Who may save is up to `can_create` and `can_edit`, so the form can't have an `authorize()`. Code that must run on every change belongs in the model's events.
+The app doesn't start if the constructor needs a value that the form can't ask for, such as a hidden column. Code that must run on every change belongs in the model's events.
 
 ### Delete and restore
 

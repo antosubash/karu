@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-from collections.abc import Callable, Iterable, Mapping
-from copy import deepcopy
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
@@ -24,11 +23,11 @@ from karu.validation import FieldRule, ValidationError, validate
 from karu.web import Request
 from pydantic import AfterValidator, BaseModel, create_model
 from pydantic import Field as Limits
-from pydantic_core import PydanticKnownError, PydanticUndefined
+from pydantic_core import PydanticKnownError
 
 from karu_admin.fields import Field, plain_type
 
-__all__ = ["Form", "Input", "build", "form_of"]
+__all__ = ["Form", "Input", "form_of"]
 
 
 _LEAVE_OUT = object()
@@ -48,16 +47,9 @@ class Input:
     required: bool
     nullable: bool
     choices: Mapping[str, Any]
-    convert: Callable[[str], Any]
     default: Any = None
     blank: Any = None
     """What an empty field means. ``_LEAVE_OUT`` is for a field that then gets its default."""
-
-    has_default: bool = False
-    """Whether a new record can be made without a value."""
-
-    is_fixed: bool = False
-    """Whether the app's own form has the field, but the record keeps its value."""
 
     @property
     def name(self) -> str:
@@ -95,12 +87,7 @@ class Input:
             return jsonlib.loads(text)
         if self.kind == "datetime-local":
             return self._moment(datetime.fromisoformat(text))
-        if self.choices:
-            return self.choices.get(text, text)
-        try:
-            return self.convert(text)
-        except (ValueError, ArithmeticError):
-            return text  # Pydantic explains best what is wrong with it
+        return self.choices.get(text, text)
 
     def mark(self, text: str) -> str:
         """Return the same mark for a text and for what comes back if nobody touches it."""
@@ -122,8 +109,6 @@ class Form:
 
     model: type[BaseModel]
     inputs: tuple[Input, ...]
-    is_own: bool
-    """Whether the app wrote the model. It then sees every field, also if only one changed."""
 
     async def read_new(
         self, request: Request, sent: Mapping[str, str], *rules: FieldRule
@@ -132,49 +117,49 @@ class Form:
 
         A field that was left empty is not among them if the model has a default for it.
         """
-        given = _read_all(self.inputs, sent)
-        checked = await validate(self.model, given, *rules, request=request)
-        values = {}
-        for item in self.inputs:
-            value = _value_of(item, checked)
-            if item.name not in given and (value is None or not self.is_own) and item.has_default:
-                continue
-            values[item.name] = _refuse_none(item, value)
-        return values
+        return await self._read(request, self.inputs, sent, rules)
 
     async def read_changes(
-        self,
-        request: Request,
-        sent: Mapping[str, str],
-        shown: Mapping[str, str],
-        record: object,
-        *rules: FieldRule,
+        self, request: Request, sent: Mapping[str, str], shown: Mapping[str, str], *rules: FieldRule
     ) -> dict[str, Any]:
-        """Validate the fields that someone changed, and return the values to save.
+        """Validate the fields that someone changed, and return their values.
 
         ``shown`` is what ``marks()`` returned for the page. A field that nobody touched is neither
         checked nor saved: its value can be older than the form's rules, or someone else can have
-        changed it since. Only the app's own form gets such a field, with the record's value.
+        changed it since.
         """
         touched = [
             item
             for item in self.inputs
-            if item.name in sent
-            and not item.is_fixed
-            and item.mark(sent[item.name]) != shown.get(item.name)
+            if item.name in sent and item.mark(sent[item.name]) != shown.get(item.name)
         ]
-        given = _read_all(touched, sent)
-        others = [item for item in self.inputs if item not in touched] if self.is_own else []
-        # A copy, or a form that changes a list in place would change the record as well.
-        given |= {item.name: deepcopy(getattr(record, item.name)) for item in others}
+        return await self._read(request, touched, sent, rules)
+
+    async def _read(
+        self,
+        request: Request,
+        inputs: Iterable[Input],
+        sent: Mapping[str, str],
+        rules: Iterable[FieldRule],
+    ) -> dict[str, Any]:
+        given: dict[str, Any] = {}
+        errors: dict[str, list[str]] = {}
+        for item in inputs:
+            try:
+                value = item.read(sent.get(item.name, ""))
+            except (ValueError, OverflowError):
+                errors[item.name] = [_("This value can't be read.")]
+            else:
+                if value is not _LEAVE_OUT:
+                    given[item.name] = value
+        if errors:
+            raise ValidationError(errors)
         checked = await validate(self.model, given, *rules, request=request)
-        values = {item.name: _refuse_none(item, _value_of(item, checked)) for item in touched}
-        for item in others:
-            # The app's own form can change a field that nobody touched, such as a slug.
-            value = _value_of(item, checked)
-            is_kept = item.is_fixed or (value is None and not item.nullable)
-            if not is_kept and value != getattr(record, item.name):
-                values[item.name] = value
+        values = {i.name: getattr(checked, i.attribute) for i in self.inputs if i.name in given}
+        if empty := [
+            i.name for i in self.inputs if values.get(i.name, i) is None and not i.nullable
+        ]:
+            raise ValidationError({name: [_("This field can't be empty.")] for name in empty})
         return values
 
     def marks(self, record: object) -> dict[str, str]:
@@ -182,72 +167,17 @@ class Form:
         return {i.name: i.mark(i.text(getattr(record, i.name))) for i in self.inputs}
 
 
-def _read_all(inputs: Iterable[Input], texts: Mapping[str, str]) -> dict[str, Any]:
-    values: dict[str, Any] = {}
-    errors: dict[str, list[str]] = {}
-    for item in inputs:
-        try:
-            value = item.read(texts.get(item.name, ""))
-        except (ValueError, OverflowError):
-            errors[item.name] = [_("This value can't be read.")]
-        else:
-            if value is not _LEAVE_OUT:
-                values[item.name] = value
-    if errors:
-        raise ValidationError(errors)
-    return values
-
-
 def _with_plain_lines(text: str) -> str:
     """Undo what browsers make of a line break, which they send as two characters."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _value_of(item: Input, checked: BaseModel) -> Any:  # noqa: ANN401
-    if item.kind == "json":  # the app's own form can have models inside
-        return checked.model_dump(mode="json", include={item.attribute})[item.attribute]
-    return getattr(checked, item.attribute)
-
-
-def _refuse_none(item: Input, value: Any) -> Any:  # noqa: ANN401
-    if value is None and not item.nullable:
-        raise ValidationError({item.name: [_("This field can't be empty.")]})
-    return value
-
-
-def form_of(
-    model: type[Any], fields: Iterable[Field], own: type[BaseModel] | None, *, creating: bool
-) -> Form:
-    """Return the form for a model: the app's own, or one for what the constructor takes.
+def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> Form:
+    """Return the form for what the constructor of a model takes.
 
     The constructor of an ``orm.Model`` leaves out what the app or the database fills in, such as
-    ``id`` and ``created_at``. A form that can't work raises a ``ValueError``.
+    ``id`` and ``created_at``. If it needs what the form can't ask for, this is a ``ValueError``.
     """
-    known = {field.name: field for field in fields}
-    if own is None:
-        form = _derived_form(model, known.values(), creating=creating)
-    else:
-        form = _own_form(model, own, known, creating=creating)
-    asked = {item.name for item in form.inputs}
-    if creating and (missing := sorted(_needed(model) - asked)):
-        raise ValueError(
-            f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
-            "which the form doesn't have."
-        )
-    return form
-
-
-def build(model: type[Any], values: Mapping[str, Any]) -> Any:  # noqa: ANN401
-    """Return a new record. An app's own form can have fields that the constructor doesn't take."""
-    parameters = _parameters(model)
-    taken = {name for name in values if parameters is None or name in parameters}
-    record = model(**{name: values[name] for name in taken})
-    for name in values.keys() - taken:
-        setattr(record, name, values[name])
-    return record
-
-
-def _derived_form(model: type[Any], fields: Iterable[Field], *, creating: bool) -> Form:
     inputs: list[Input] = []
     types: dict[str, Any] = {}
     for field in fields:
@@ -271,8 +201,6 @@ def _derived_form(model: type[Any], fields: Iterable[Field], *, creating: bool) 
             choices=choices,
             default=default,
             blank=blank,
-            convert=_converter(field),
-            has_default=_has_default(model, field.name, column),
         )
         inputs.append(item)
         accepted = annotation | None if column.nullable else annotation
@@ -280,37 +208,12 @@ def _derived_form(model: type[Any], fields: Iterable[Field], *, creating: bool) 
     labels = {item.name: item.field.label for item in inputs}
     base = type("Labelled", (BaseModel,), {"labels": classmethod(lambda _cls: labels)})
     made = create_model(f"{model.__name__}Form", __base__=base, **types)
-    return Form(made, tuple(inputs), is_own=False)
-
-
-def _own_form(
-    model: type[Any], own: type[BaseModel], known: Mapping[str, Field], *, creating: bool
-) -> Form:
-    if hasattr(own, "authorize"):
-        raise ValueError(f"The panel doesn't ask {own.__name__}.authorize(): use can_edit=.")
-    inputs = []
-    for name, info in own.model_fields.items():
-        column = _column(model, name) if name in known else None
-        if column is None:
-            raise ValueError(f"{own.__name__}.{name} is not a column of {model.__name__} to show.")
-        if info.validation_alias not in (None, name):
-            raise ValueError(f"{own.__name__}.{name} has an alias. Forms of the panel use names.")
-        kind, _annotation, choices = _describe(known[name]) or ("text", Any, {})
-        item = Input(
-            field=known[name],
-            kind=kind,
-            attribute=name,
-            required=info.is_required(),
-            nullable=bool(column.nullable),
-            choices=choices,
-            default=_default(column) if info.default is PydanticUndefined else info.default,
-            blank=None if info.is_required() else _LEAVE_OUT,
-            convert=_converter(known[name]),
-            has_default=_has_default(model, name, column),
-            is_fixed=column.primary_key and not creating,
+    if creating and (missing := sorted(_needed(model) - labels.keys())):
+        raise ValueError(
+            f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
+            "which the form doesn't have."
         )
-        inputs.append(item)
-    return Form(own, tuple(inputs), is_own=True)
+    return Form(made, tuple(inputs))
 
 
 def _column(model: type[Any], name: str) -> sa.Column[Any] | None:
@@ -394,22 +297,6 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
         UUID: ("line", UUID),
     }
     return (*simple[python], {}) if python in simple else None
-
-
-def _converter(field: Field) -> Callable[[str], Any]:
-    """Return what makes a text into the type of the column."""
-    converters: dict[type[Any], Callable[[str], Any]] = {
-        int: int,
-        float: float,
-        Decimal: Decimal,
-        date: date.fromisoformat,
-        time: time.fromisoformat,
-        UUID: UUID,
-    }
-    try:
-        return converters.get(field.column.type.python_type, str)
-    except NotImplementedError:
-        return str
 
 
 def _one_of(choices: tuple[str, ...], value: str) -> str:

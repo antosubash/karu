@@ -13,7 +13,6 @@ from karu.auth import Ability
 from karu.log import is_secret_key
 from karu.orm import SoftDeletes, hidden_fields
 from karu.strings import snake
-from pydantic import BaseModel
 from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
@@ -60,13 +59,6 @@ class Resource[M]:
 
     can_edit: Rule = no_one
     """Who may change a record, given the user and the record as it was."""
-
-    form: type[BaseModel] | None = None
-    """What may be sent to add or change a record, with the app's own checks.
-
-    Each field is named after one of the model. By default the panel makes a form from the columns
-    that the model's constructor takes.
-    """
 
     can_delete: Rule = no_one
     """Who may delete a record, given the user and the record, and restore it if that's possible.
@@ -158,7 +150,7 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     deletes = resource.can_delete is not no_one
     if deletes:
         _check_deletion(mapper)
-    make_form = partial(form_of, model, fields.values(), resource.form)
+    make_form = partial(form_of, model, fields.values())
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),

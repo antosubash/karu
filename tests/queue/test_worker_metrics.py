@@ -14,7 +14,12 @@ from console_helpers import console_ctx
 
 from karu import App, MetricsConfig, Options
 from karu.config.env import read_testing_env
-from karu.metrics.collectors import BuiltinMetrics, _sample_engine_pool, setup_app_metrics
+from karu.metrics.collectors import (
+    BuiltinMetrics,
+    _sample_engine_pool,
+    record_queue_job,
+    setup_app_metrics,
+)
 from karu.queue import Worker, job
 from karu.queue.commands import QueueWorkCommand
 from karu.testing import TestClient
@@ -174,6 +179,44 @@ async def test_an_unreachable_store_reports_nothing_instead_of_the_last_numbers(
                 body = await app.metrics.render_async()
             assert "karu_queue_failed_jobs{" not in body
             assert "karu_queue_depth{" not in body
+
+
+async def test_a_hanging_store_holds_a_scrape_up_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Hangs:
+        async def push(self, envelope: Any) -> None: ...
+
+        async def pending_count(self, queue: str) -> int:
+            await asyncio.sleep(60)
+            return 0
+
+    monkeypatch.setattr("karu.metrics.collectors._STORE_TIMEOUT", 0.2)
+    app = App(
+        Options(
+            env=read_testing_env({"QUEUE_DRIVER": "slow"}),
+            metrics=MetricsConfig(),
+            queue_connections={"slow": _Hangs()},
+        )
+    )
+    async with app:
+        assert app.metrics is not None
+        for number in range(20):
+            record_queue_job(app, f"q{number}", "dispatched")
+        async with asyncio.timeout(2):
+            assert "karu_queue_depth{" not in await app.metrics.render_async()
+
+
+async def test_a_server_that_does_not_start_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
+    def times_out(*_args: object, **_kwargs: object) -> None:
+        raise TimeoutError
+
+    monkeypatch.setattr("karu.metrics._server.serve_metrics", times_out)
+    app = _app(MetricsConfig())
+    async with app, app.scope():
+        ctx, out = console_ctx(app, ("--metrics-port", "0"), command=QueueWorkCommand())
+        assert await QueueWorkCommand().handle(ctx) == 1
+        assert "didn't start in time" in out.getvalue()
 
 
 def test_an_idle_pool_has_no_overflow() -> None:

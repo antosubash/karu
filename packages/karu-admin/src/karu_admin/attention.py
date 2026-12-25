@@ -20,7 +20,7 @@ __all__ = ["Problem", "find_problems"]
 
 _TIMEOUT = 3.0
 _RECENT = timedelta(days=7)
-_GRACE = timedelta(minutes=5)  # a busy queue may take a moment
+_BATCH = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +125,17 @@ async def _workflows(app: App) -> list[Problem]:
             failed,
         )
         problems.append(Problem(text, address("workflows.index") + "?status=failed"))
-    if await manager.store.list_stranded(overdue_since=now() - _GRACE, limit=1):
-        text = _("Some workflow runs should have gone on by now. Is queue:work running?")
-        problems.append(Problem(text, address("workflows.index")))
+    if await _has_abandoned_runs(app):
+        text = _("Some workflow runs lost their worker halfway. Is workflow:recover scheduled?")
+        problems.append(Problem(text, address("workflows.index") + "?status=running"))
     return problems
+
+
+async def _has_abandoned_runs(app: App) -> bool:
+    """Look at every run that is marked as running, which are about as many as there are workers."""
+    offset = 0
+    while runs := await app.workflows.list_runs(status="running", limit=_BATCH, offset=offset):
+        if any(run.is_abandoned(now()) for run in runs):
+            return True
+        offset += _BATCH
+    return False

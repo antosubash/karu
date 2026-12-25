@@ -347,8 +347,8 @@ msgid "Some tasks should have run again since. Is schedule:work running?"
 msgstr "Algunas tareas ya deberían haberse ejecutado de nuevo. ¿Está en marcha schedule:work?"
 
 #: attention.py
-msgid "Some workflow runs should have gone on by now. Is queue:work running?"
-msgstr "Algunas ejecuciones de flujos de trabajo ya deberían haber continuado. ¿Está en marcha queue:work?"
+msgid "Some workflow runs lost their worker halfway. Is workflow:recover scheduled?"
+msgstr "Algunas ejecuciones de flujos de trabajo perdieron su proceso a medias. ¿Está programado workflow:recover?"
 
 #: handlers/changes.py handlers/deletions.py
 msgid "Someone else changed this record just now. Try again."

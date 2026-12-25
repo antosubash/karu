@@ -90,14 +90,27 @@ async def test_every_problem_leads_to_its_page(database: str) -> None:
 async def test_late_tasks_and_runs_without_a_worker(database: str) -> None:
     async with _open(url=database) as client:
         await client.app.schedule.run_due(client.app)
-        await workflow.start(Order)
-        (await client.get("/admin")).assert_dont_see("queue:work")
+        run_id = await workflow.start(Order)
+        # As when the process of the worker is killed in the middle of the run.
+        await db.table("workflow_runs").where("id", run_id).update({"status": "running"})
         client.travel(timedelta(hours=3))
+        await client.app.workflows.recover()
         page = await client.get("/admin")
         page.assert_see_text("1 scheduled task is late. Is schedule:work running?")
-        page.assert_see_text(
-            "Some workflow runs should have gone on by now. Is queue:work running?"
-        )
+        page.assert_see_text("Some workflow runs lost their worker halfway.")
+
+
+async def test_old_and_many_runs_are_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(attention, "_BATCH", 2)
+    async with _open() as client:
+        lost, *others = [await workflow.start(Order) for _number in range(6)]
+        for run_id in others:  # held by a worker
+            assert await client.app.workflows.store.claim_run(run_id)
+        (await client.get("/admin")).assert_see_text(FINE)
+        await db.table("workflow_runs").where("id", lost).update({"status": "running"})
+        (await client.get("/admin")).assert_see_text("lost their worker halfway")
+        await db.table("workflow_runs").update({"status": "failed"})
+        (await client.get("/admin")).assert_see_text("6 workflow runs failed in the last 7 days.")
 
 
 async def test_migrations_that_have_not_run() -> None:

@@ -19,7 +19,7 @@ from karu_pages.models import Page, PageMenu
 from karu_pages.mounts import safe_json
 from karu_pages.navigation import MenuValidationError, validate_menu_items
 from karu_pages.settings import Settings
-from karu_pages.urls import address, parse_positive_int64
+from karu_pages.urls import address, admin_path, parse_positive_int64
 
 
 async def index(request: Request) -> Response:
@@ -56,13 +56,13 @@ async def index(request: Request) -> Response:
         {
             "paginator": paged,
             "locale_filter": locale_filter,
+            "admin_path": admin_path(request),
         },
     )
 
 
 async def create(request: Request) -> Response:
     """Render the form that creates a new navigation menu."""
-    del request
     settings = services_of(Settings)
     return view(
         "pages::menu_form",
@@ -70,6 +70,7 @@ async def create(request: Request) -> Response:
             "error": "",
             "values": {"locale": settings.default_locale},
             "default_locale": settings.default_locale,
+            "admin_path": admin_path(request),
         },
     )
 
@@ -113,7 +114,12 @@ async def store(request: Request) -> Response:
         }
         return view(
             "pages::menu_form",
-            {"error": error, "values": values, "default_locale": settings.default_locale},
+            {
+                "error": error,
+                "values": values,
+                "default_locale": settings.default_locale,
+                "admin_path": admin_path(request),
+            },
             status=422,
         )
 

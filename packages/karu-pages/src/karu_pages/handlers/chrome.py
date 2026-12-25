@@ -30,7 +30,7 @@ from karu_pages.models import SiteChrome
 from karu_pages.navigation import CHROME_KINDS
 from karu_pages.settings import Settings
 from karu_pages.studio import editor_view
-from karu_pages.urls import address, parse_positive_int64
+from karu_pages.urls import address, admin_path, parse_positive_int64
 
 
 async def index(request: Request) -> Response:
@@ -81,6 +81,7 @@ async def index(request: Request) -> Response:
             "paginator": paged,
             "kind_filter": kind_filter,
             "locale_filter": locale_filter,
+            "admin_path": admin_path(request),
         },
     )
 
@@ -101,6 +102,7 @@ async def create(request: Request) -> Response:
                 "starter": True,
             },
             "default_locale": settings.default_locale,
+            "admin_path": admin_path(request),
         },
     )
 
@@ -166,7 +168,12 @@ async def store(request: Request) -> Response:
         }
         return view(
             "pages::chrome_form",
-            {"error": error, "values": values, "default_locale": settings.default_locale},
+            {
+                "error": error,
+                "values": values,
+                "default_locale": settings.default_locale,
+                "admin_path": admin_path(request),
+            },
             status=422,
         )
 

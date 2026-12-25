@@ -227,6 +227,7 @@ The list of members then only counts if your function asks for it with `await is
   | Path (under `path`) | Route name | Page |
   | --- | --- | --- |
   | `/` | `admin.dashboard` | Overview |
+  | `/setup` | `admin.setup`, `admin.setup.store` | First-run setup wizard |
   | `/login`, `/logout` | `admin.login`, `admin.login.store`, `admin.logout` | Sign in and sign out |
   | `/data/{section}` | `admin.records.index` | List records |
   | `/data/{section}/show/{record}` | `admin.records.show` | Show a record |

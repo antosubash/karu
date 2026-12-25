@@ -138,12 +138,12 @@ def test_calculated_tokens_can_be_set() -> None:
         ThemeTokens(field_border="red; color: blue")
 
 
-def test_a_weak_brand_color_is_logged_in_debug_mode() -> None:
+async def test_a_weak_brand_color_is_logged_when_serving_in_debug_mode() -> None:
     weak = ThemeTokens(accent=ColorPair("#facc15", "#6fc9dc"))
     app, logger = _app({"APP_ENV": "local", "APP_DEBUG": "true"}, weak)
-    warn_weak_colors(app)
-    [(event, detail)] = logger.events
-    assert event == "brand.low_contrast"
+    await app._serve_startup()
+    await app.close()
+    [detail] = [detail for event, detail in logger.events if event == "brand.low_contrast"]
     assert "on_accent (#ffffff) on accent (#facc15)" in detail
 
 

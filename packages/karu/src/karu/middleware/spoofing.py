@@ -71,20 +71,22 @@ async def _extract_method_override(request: Request) -> str:
     if header_val:
         return header_val
 
-    content_type = request.headers.get("content-type", "")
-    if request.content_type == "application/x-www-form-urlencoded":
+    ct = request.content_type
+    if ct == "application/x-www-form-urlencoded":
         peeked = await request.peek_body(PEEK_LIMIT)
         found = _peek_urlencoded_method(peeked)
         if found:
             return found
-    elif request.content_type == "multipart/form-data":
-        boundary = _extract_boundary(content_type)
+    elif ct == "multipart/form-data":
+        boundary = _extract_boundary(request.headers.get("content-type", ""))
         if boundary is not None:
             peeked = await request.peek_body(PEEK_LIMIT)
             found = _peek_multipart_method(peeked, boundary)
             if found:
                 return found
 
+    if not request.raw_query:
+        return ""
     return request.query_params.get("_method", "").strip()
 
 

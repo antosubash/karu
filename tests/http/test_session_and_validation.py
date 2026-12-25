@@ -572,9 +572,23 @@ async def test_raw_json_fast_path(monkeypatch: pytest.MonkeyPatch) -> None:
             self._transforms = transforms
 
     trim = TrimStrings()
+    trim_except = TrimStrings(except_=["bio"])
     assert can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a":"hello"}')
+    assert can_use_raw_json_fast_path(
+        _ReqStub([trim._transform]), b'{"name": "first", "tags": ["a", "b"]}'
+    )
+    assert can_use_raw_json_fast_path(
+        _ReqStub([trim._transform]), b'{\n  "name": "hello world",\n  "quote": "x\\""\n}'
+    )
+    assert can_use_raw_json_fast_path(_ReqStub([trim_except._transform]), b'{"bio": "clean"}')
+    assert not can_use_raw_json_fast_path(_ReqStub([trim_except._transform]), b'{"bio": " raw "}')
     assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a":" hello "}')
+    assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a": " hello"}')
+    assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a": "hello "}')
     assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a":""}')
+    assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a": "hi\\n"}')
+    assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a": "\xc2\xa0hi"}')
+    assert not can_use_raw_json_fast_path(_ReqStub([trim._transform]), b'{"a": "unclosed')
     assert not can_use_raw_json_fast_path(_ReqStub([lambda _p, v: v]), b'{"a":"hello"}')
 
 

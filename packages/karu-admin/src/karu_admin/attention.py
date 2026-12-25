@@ -20,6 +20,7 @@ __all__ = ["Problem", "find_problems"]
 
 _TIMEOUT = 3.0
 _RECENT = timedelta(days=7)
+_PATIENCE = timedelta(minutes=5)
 _BATCH = 100
 
 
@@ -37,6 +38,7 @@ async def find_problems() -> list[Problem]:
     checks: list[tuple[str, Callable[[App], Awaitable[list[Problem]]]]] = [
         (_("the migrations"), _migrations),
         (_("the cache"), _cache),
+        (_("the queues"), _queues),
         (_("the failed jobs"), _failed_jobs),
         (_("the schedule"), _schedule),
         (_("the workflows"), _workflows),
@@ -72,6 +74,22 @@ async def _cache(app: App) -> list[Problem]:
     for name in app.cache.stores():
         await app.cache.use(name).get("karu_admin:overview")
     return []
+
+
+async def _queues(app: App) -> list[Problem]:
+    waiting: set[str] = set()
+    for connection in app.queue.driver_names():
+        since = await app.queue.waiting_since(connection=connection)
+        waiting |= {queue for queue, start in since.items() if start < now() - _PATIENCE}
+    if not waiting:
+        return []
+    text = ngettext(
+        "Jobs have waited for more than 5 minutes on {n} queue: {names}. Is queue:work running?",
+        "Jobs have waited for more than 5 minutes on {n} queues: {names}. Is queue:work running?",
+        len(waiting),
+        names=", ".join(sorted(waiting)),
+    )
+    return [Problem(text)]
 
 
 async def _failed_jobs(_app: App) -> list[Problem]:

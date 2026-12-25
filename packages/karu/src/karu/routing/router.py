@@ -52,7 +52,7 @@ class Router:
         timeout: float | None = None
         constraints: dict[str, Callable[[str], bool]] = {}
         json_only: bool | None = None
-        precognitive = False
+        precognitive = shareable = False
 
         for scope in self._scopes:
             if scope.prefix:
@@ -75,6 +75,8 @@ class Router:
                 json_only = scope.json_only
             if scope.precognitive is not None:
                 precognitive = scope.precognitive
+            if scope.shareable is not None:
+                shareable = scope.shareable
 
         where = f"{'/'.join(methods)} {uri}"
         kind = "WebSocket handler" if WEBSOCKET_METHOD in methods else "route handler"
@@ -93,6 +95,7 @@ class Router:
             route_constraints=constraints,
             is_json_only=json_only,
             is_precognitive=precognitive,
+            is_shareable=shareable,
             _name_prefix=name_prefix,
         )
         self._routes.append(route)
@@ -196,6 +199,9 @@ class Router:
 
     def precognitive(self, flag: bool = True) -> RouteGroup:
         return RouteGroup(self).precognitive(flag)
+
+    def shareable(self, flag: bool = True) -> RouteGroup:
+        return RouteGroup(self).shareable(flag)
 
     def resource(
         self,

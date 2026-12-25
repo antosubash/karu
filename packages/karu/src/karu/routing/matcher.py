@@ -60,6 +60,7 @@ class CompiledRoute:
     variants: tuple[tuple[Segment, ...], ...]
     specificity: tuple[int, int, tuple[int, ...], int]
     precognitive: bool = False
+    shareable: bool = False
     openapi: OpenAPIMeta | None = None
     param_types: Mapping[str, str] = field(default_factory=dict)
 
@@ -81,6 +82,13 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
     methods = tuple(dict.fromkeys(m.strip().upper() for m in route.methods if m.strip()))
     if not methods:
         errors.append(ValueError(f"Route {route.uri!r} declares no valid HTTP methods."))
+    if route.is_shareable and not {"GET", "HEAD"}.issuperset(methods):
+        errors.append(
+            ValueError(
+                f"Route {route.uri!r} is shareable(), which is for GET pages only, but answers "
+                f"{', '.join(methods)}. Register it outside the shareable() group."
+            )
+        )
     try:
         pattern = parse_pattern(route.uri)
     except ValueError as exc:
@@ -112,6 +120,7 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         variants=expand_optional_segments(pattern),
         specificity=specificity_key(pattern),
         precognitive=route.is_precognitive,
+        shareable=route.is_shareable,
         openapi=route.route_openapi,
         param_types=param_types,
     )

@@ -9,7 +9,7 @@ from jinja2 import Undefined, pass_context
 from jinja2.runtime import Context
 from markupsafe import Markup
 
-from karu._internal.errors import ScopeError
+from karu._internal.errors import KaruError, ScopeError
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
 from karu.i18n import (
@@ -36,7 +36,15 @@ __all__ = ["register_ssr_helpers"]
 
 def _csrf_token() -> str:
     sess = current_session()
-    return sess.token() if sess is not None else ""
+    if sess is not None:
+        return sess.token()
+    unit = current_unit()
+    if unit is not None and unit.request is not None and unit.request.is_shareable:
+        raise KaruError(
+            "csrf_token() and csrf_field() need a session, which a shareable() route doesn't have. "
+            "Move the form to a page of its own, or take shareable() off this route."
+        )
+    return ""
 
 
 def _csrf_field() -> Markup:

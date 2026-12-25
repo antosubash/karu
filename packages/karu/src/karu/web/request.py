@@ -89,7 +89,7 @@ class Request(RequestExtMixin):
         self._path_params: dict[str, str] = {}
         self._route_name = self._route_pattern = self._route_domain = ""
         self._json_only = json_only
-        self._json_loaded = self._precognitive = False
+        self._json_loaded = self._precognitive = self._is_shareable = False
         self._reason: str | None = None
         self._session: Any = None
         self._vary: tuple[str, ...] = ()
@@ -228,6 +228,12 @@ class Request(RequestExtMixin):
             self._receive.set_limit(cap)
         else:
             self._receive.check_limit()
+
+    def make_shareable(self, headers: Headers) -> None:
+        """Go on with ``headers``, the ones that don't tell visitors apart, and no cookies."""
+        self._is_shareable = True
+        self._headers, self._cookies = headers, {}
+        self._scope = {**self._scope, "headers": headers.raw}
 
     @property
     def content_type(self) -> str:

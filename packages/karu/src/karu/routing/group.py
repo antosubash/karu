@@ -64,6 +64,7 @@ class Route:
     route_openapi: OpenAPIMeta | None = None
     is_json_only: bool | None = None  # None: decided by the API prefix
     is_precognitive: bool = False
+    is_shareable: bool = False
     _name_prefix: str = ""
 
     def name(self, value: str) -> Self:
@@ -157,6 +158,11 @@ class Route:
         self.is_precognitive = flag
         return self
 
+    def shareable(self, flag: bool = True) -> Self:
+        """Answer without the visitor's session, cookies and login, so that caches can share it."""
+        self.is_shareable = flag
+        return self
+
 
 @dataclass(slots=True)
 class GroupScope:
@@ -173,6 +179,7 @@ class GroupScope:
     constraints: dict[str, Callable[[str], bool]] = field(default_factory=dict)
     json_only: bool | None = None
     precognitive: bool | None = None
+    shareable: bool | None = None
 
 
 class RouteGroup:
@@ -219,6 +226,9 @@ class RouteGroup:
 
     def precognitive(self, flag: bool = True) -> RouteGroup:
         return self._clone(precognitive=flag)
+
+    def shareable(self, flag: bool = True) -> RouteGroup:
+        return self._clone(shareable=flag)
 
     def group(self, fn: Callable[..., Any]) -> Router:
         return self._router._run_group(self._scope, fn)

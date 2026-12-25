@@ -61,7 +61,7 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
     assert not (target / "resources").exists()
 
     pyproject = (target / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'dependencies = ["karu[sqlite]"]' in pyproject
+    assert 'dependencies = ["karu[sqlite,schedule]"]' in pyproject
     assert 'pythonpath = ["."]' in pyproject
     assert "[tool.ruff]" in pyproject
     assert '__all__ = ["APP_ROOT", "create_app", "create_options"]' in (

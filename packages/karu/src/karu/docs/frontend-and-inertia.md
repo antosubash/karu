@@ -194,12 +194,13 @@ karu new my-app --ssr
 karu new my-app --api
 karu new my-app --dir=/path/to/parent --force
 karu new my-api --api --db=postgres --redis
+karu new my-app --no-git                  # don't run `git init`
 karu new my-app --karu-source=git+https://github.com/<owner>/karu.git@main
 ```
 
-**Installing karu.** When `karu new` runs from a source checkout (`--karu-source=auto`, the default), it writes `[tool.uv.sources] karu = { path = "<karu checkout>/packages/karu", editable = true }` (relative when the app lives inside the checkout); when run from an installed package, it installs `karu` from PyPI. `--karu-source` also accepts a path to a karu checkout, `git+<url>[@<rev>]` (with `subdirectory = "packages/karu"`) or `pypi` (no source override). The printed next steps (`uv sync`, `migrate`, `serve`, `pytest`) then work as-is.
+**Installing karu.** When `karu new` runs from a source checkout (`--karu-source=auto`, the default), it writes `[tool.uv.sources] karu = { path = "<karu checkout>/packages/karu", editable = true }` (relative when the app lives inside the checkout); when run from an installed package, it installs `karu` from PyPI. `--karu-source` also accepts a path to a karu checkout, `git+<url>[@<rev>]` (with `subdirectory = "packages/karu"`) or `pypi` (no source override). The printed next steps (`uv sync`, `migrate`, `serve`, `pytest`) then work as-is. `karu new` also runs `git init`, unless the app is inside a repository already.
 
-**Generated `pyproject.toml`.** Dependencies are `karu[<db>[,redis]]` from `--db=sqlite|postgres` (default `sqlite`) and `--redis` (which also seed `DB_URL` / `REDIS_URL` in `.env`); the dev group adds `karu[testing]` (Faker for factories), pytest, ruff and ty. It carries pytest, ruff lint rules and `[tool.ty.environment] root = ["."]`, so `ruff check`, `ty check` and `pytest` work standalone *and* inside another workspace (the app's `app` package never resolves to someone else's).
+**Generated `pyproject.toml`.** Dependencies are `karu[<db>,schedule[,redis]]` from `--db=sqlite|postgres` (default `sqlite`) and `--redis`. PostgreSQL and Redis set `DB_URL` / `REDIS_URL` in `.env` and `.env.example`; an `--api` app also sets `DB_URL` for SQLite, so that `/ready` checks it, and `OPENAPI_ENABLED=true`. The dev group adds `karu[testing]` (Faker for factories; `karu[sqlite,testing]` for PostgreSQL apps, whose tests run on SQLite unless told otherwise), pytest, ruff and ty. It carries pytest, ruff lint rules and `[tool.ty.environment] root = ["."]`, so `ruff check`, `ty check` and `pytest` work standalone *and* inside another workspace (the app's `app` package never resolves to someone else's).
 
 Every scaffold uses the same folders (see [Application layout](structure-and-config.md#application-layout)), with registry tuples such as `MIGRATIONS`, `COMMANDS` and `JOBS` that the `make:*` commands extend, and `create_options(env: Env | None = None)` passing `base_path=APP_ROOT` (so `.env` is read from the app even when run from elsewhere).
 

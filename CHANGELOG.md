@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cache:** clearing or pruning a `file` cache no longer holds up other requests while it deletes the files.
 - **Logging:** log lines and debug error pages redact secrets in more forms: `x-api-key=x`, `password: x`, JSON inside a string, whole `Cookie` and `Authorization` headers, `--password x`, encoded query strings, tokens in `https://` addresses, and in the keys, paths and enum members of logged values. Text such as `token: expired` therefore loses its next word.
 - **Errors:** debug error pages also hide the names in `Options(log_secret_keys=...)` and secrets in the `Referer` header.
 - **Logging:** a name in `log_secret_keys` also covers longer names that end in it, as the built-in names do: `pin` covers `user_pin`.

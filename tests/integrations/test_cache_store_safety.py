@@ -7,11 +7,13 @@ import contextlib
 import multiprocessing
 import os
 import shutil
+import threading
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pydantic import MISSING
@@ -323,3 +325,27 @@ async def test_redis_connections_close_all_when_one_fails() -> None:
         await conns.close()
     assert caught.group_contains(ConnectionError)
     assert healthy.closed
+
+
+@pytest.mark.parametrize("clean", [FileStore.flush, FileStore.prune])
+async def test_cleaning_a_file_cache_lets_others_go_on(
+    tmp_path: Path, clean: Callable[[FileStore], Awaitable[int]]
+) -> None:
+    store = FileStore(tmp_path)
+    for number in range(3):
+        await store.put(str(number), number, ttl=0.001)
+    await asyncio.sleep(0.01)
+    entered, leave = threading.Event(), threading.Event()
+    remove = Path.unlink
+
+    def slow(path: Path, *args: Any, **options: Any) -> None:
+        entered.set()
+        assert leave.wait(5), "the event loop was blocked"
+        remove(path, *args, **options)
+
+    with patch.object(Path, "unlink", slow):
+        cleaning = asyncio.ensure_future(clean(store))
+        while not entered.is_set():
+            await asyncio.sleep(0)
+        leave.set()
+        assert await cleaning == 3

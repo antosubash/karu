@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import math
 from collections.abc import Callable
@@ -105,9 +106,15 @@ class FileStore(BaseEnvelopeStore):
         return self._unlink(self._path(key))
 
     async def flush(self) -> int:
-        return sum(self._unlink(path) for path in self._root.glob("*.json"))
+        return await asyncio.to_thread(self._remove_all)  # there can be very many files
 
     async def prune(self) -> int:
+        return await asyncio.to_thread(self._remove_dead)
+
+    def _remove_all(self) -> int:
+        return sum(self._unlink(path) for path in self._root.glob("*.json"))
+
+    def _remove_dead(self) -> int:
         now = self._now()
         removed = 0
         for pattern, is_dead in (

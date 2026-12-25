@@ -412,6 +412,8 @@ async def test_inbox_validation_empty_drain_replay_and_list_runs_facade(tmp_path
                 assert drain_run.result == []
 
                 assert await karu.workflow.count_runs() == len(await karu.workflow.list_runs())
+                no_zone = datetime(2020, 1, 1)
+                assert await karu.workflow.count_runs(updated_since=no_zone) > 0
 
                 # karu.workflow.list_runs() accepts workflow_name and offset
                 filtered = await karu.workflow.list_runs(

@@ -165,7 +165,10 @@ async def count_runs(
     status: WorkflowStatus | None = None,
     updated_since: datetime | None = None,
 ) -> int:
-    """Count the active App's workflow runs, optionally those changed since a time."""
+    """Count the active App's workflow runs, optionally those changed since a time.
+
+    A time without a zone is in UTC.
+    """
     app = require_app("karu.workflow.count_runs")
     count: int = await app.workflows.count_runs(
         workflow_name=workflow_name, status=status, updated_since=updated_since

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from email.utils import format_datetime
 from typing import Any
@@ -18,7 +19,12 @@ from karu.view import view
 from karu.web import Request, Response, redirect
 from markupsafe import Markup
 
-from karu_pages.blocks import BlockValidationError, validate_prop_value, video_source_info
+from karu_pages.blocks import (
+    BlockValidationError,
+    normalize_locale,
+    validate_prop_value,
+    video_source_info,
+)
 from karu_pages.caching import (
     apply_public_cache_headers,
     compute_etag,
@@ -125,6 +131,19 @@ async def find_homepage(*, locale: str | None = None) -> Page | None:
         ).first()
 
 
+@contextmanager
+def _telling_the_locale(locale: str | None) -> Generator[None]:
+    """Tell the blocks rendered meanwhile that they belong to a page in ``locale``, if given."""
+    if not locale:
+        yield
+        return
+    token = _CURRENT_PAGE_LOCALE.set(locale)
+    try:
+        yield
+    finally:
+        _CURRENT_PAGE_LOCALE.reset(token)
+
+
 async def render_blocks(
     blocks: Sequence[Mapping[str, Any]],
     *,
@@ -139,16 +158,12 @@ async def render_blocks(
     """
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    token = _CURRENT_PAGE_LOCALE.set(locale) if locale else None
-    try:
+    with _telling_the_locale(locale):
         parts = [
             await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
             for block in blocks
             if isinstance(block, Mapping)
         ]
-    finally:
-        if token is not None:
-            _CURRENT_PAGE_LOCALE.reset(token)
     return Markup("\n").join(part for part in parts if part)
 
 
@@ -162,12 +177,8 @@ async def render_single_block(
     """Render a single block dict (including any nested slots) into HTML."""
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    token = _CURRENT_PAGE_LOCALE.set(locale) if locale else None
-    try:
+    with _telling_the_locale(locale):
         return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
-    finally:
-        if token is not None:
-            _CURRENT_PAGE_LOCALE.reset(token)
 
 
 async def _render_page_with_types(
@@ -568,7 +579,7 @@ async def _invoke_component(
 
 def _page_locale() -> str:
     """Return the language of the page whose blocks are being rendered."""
-    return _CURRENT_PAGE_LOCALE.get() or current_locale() or services_of(Settings).default_locale
+    return normalize_locale(_CURRENT_PAGE_LOCALE.get() or current_locale())
 
 
 def _split_paragraphs(text: str) -> list[str]:

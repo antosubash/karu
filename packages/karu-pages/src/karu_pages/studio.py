@@ -27,7 +27,9 @@ async def editor_view(
 ) -> Response:
     """Render the editor for one record, ``kind`` being ``page`` or ``synced``."""
     settings = services_of(Settings)
-    canvas_html = await render_blocks(blocks, editing=True, registry=settings.registry)
+    canvas_html = await render_blocks(
+        blocks, editing=True, registry=settings.registry, locale=record.get("locale")
+    )
     current = user()
     actor_id = current.auth_id() if current is not None else ""
     bootstrap = {

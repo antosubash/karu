@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import sqlalchemy as sa
 from karu.testing import TestClient
 from markupsafe import Markup
 from pages_app import Browser, app_options, create_user, sign_in
@@ -87,3 +88,15 @@ async def test_a_page_with_an_uncached_block_is_rendered_again() -> None:
 
         posts.append("Second post")
         (await client.get("/pages/welcome-en")).assert_ok().assert_see("Second post")
+
+
+async def test_the_editor_opens_with_the_language_of_the_page() -> None:
+    package = PagesPackage(can_edit=anyone, components=(_LANGUAGE,))
+    async with Browser(app_options(package)) as client, client.refresh_database():
+        await _publish(client, locale="ar", blocks=[{"id": "l1", "type": "language"}])
+        await create_user(client)
+        await sign_in(client)
+        async with client.app.db.session(read_only=True) as session:
+            page = (await session.scalars(sa.select(Page))).one()
+
+        (await client.get(f"/builder/{page.id}/edit")).assert_ok().assert_see("language:ar")

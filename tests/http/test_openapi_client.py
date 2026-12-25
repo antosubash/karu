@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, OpenAPIConfig, Options, Routes, orm
+from karu import App, OpenAPIConfig, Options, Routes, auth, orm
 from karu.auth import RequireVerifiedEmail, authorize
 from karu.openapi import generate_openapi
 from karu.pagination import CursorPaginator, Paginator
@@ -185,6 +185,13 @@ async def test_errors_are_listed_with_their_json() -> None:
     responses = doc["paths"]["/api/things/{id}"]["post"]["responses"]
     assert {"401", "403", "404", "422"} <= set(responses)
     assert _schema(responses["422"]) == "KaruValidationError"
+
+
+async def test_a_handler_that_needs_a_signed_in_user_lists_the_401() -> None:
+    async def profile(request: Request) -> Response:
+        return json_response({"id": auth.require_user().id})
+
+    assert _schema(_operation(profile)["responses"]["401"]) == "KaruError"
 
 
 async def _store_entry(request: Request) -> Response:

@@ -19,6 +19,7 @@ from typing import Any
 from karu._internal.annotations import declared_fields
 from karu._internal.errors import HttpError
 from karu.auth.policy import authorize
+from karu.auth.via import require_user
 from karu.validation.validator import validate_request
 from karu.web.response import Response, abort, created, html, json_response, no_content, text
 
@@ -252,6 +253,8 @@ class _Reader:
                 self.facts.raised.add(status)
         elif target is authorize:
             self.facts.raised.add(403)
+        elif target is require_user:
+            self.facts.raised.add(401)
         elif (inner := self._follow(function, call, target, depth)) is not None:
             self.read(inner, depth + 1)
 

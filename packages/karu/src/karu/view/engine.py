@@ -147,7 +147,11 @@ class _KaruLoader(BaseLoader):
         self._views_dir = views_dir
         self._namespaces = namespaces
         self._cache_resolved = cache_resolved
+        self._env: Environment | None = None
         self._resolved: dict[str, Path] = {}
+
+    def _caching(self) -> bool:
+        return not self._env.auto_reload if self._env is not None else self._cache_resolved
 
     def clear_cache(self) -> None:
         self._resolved.clear()
@@ -161,7 +165,10 @@ class _KaruLoader(BaseLoader):
         return roots
 
     def resolve(self, template: str) -> Path | None:
-        if self._cache_resolved and (cached := self._resolved.get(template)) is not None:
+        if not isinstance(template, str):
+            return None
+        caching = self._caching()
+        if caching and (cached := self._resolved.get(template)) is not None:
             return cached
         parsed = _parse_template_name(template)
         if parsed is None:
@@ -176,7 +183,7 @@ class _KaruLoader(BaseLoader):
             for rel in candidates:
                 found = resolve_static_file(root, rel, block_dotfiles=False)
                 if found is not None:
-                    if self._cache_resolved:
+                    if caching:
                         if len(self._resolved) >= _RESOLVED_CACHE_MAX:
                             self._resolved.pop(next(iter(self._resolved)))
                         self._resolved[template] = found
@@ -270,6 +277,7 @@ class ViewEngine:
                 _WarnUndefined if app_env in ("local", "testing") or debug else jinja2.Undefined
             ),
         )
+        self._loader._env = self.env
         register_ssr_helpers(self)
 
     @property
@@ -280,6 +288,8 @@ class ViewEngine:
         valid_ns = validate_namespace(ns)
         self._namespaces[valid_ns] = Path(path)
         self._loader.clear_cache()
+        if self.env.cache is not None:
+            self.env.cache.clear()
 
     def namespaces(self) -> dict[str, Path]:
         return dict(self._namespaces)

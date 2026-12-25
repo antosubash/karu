@@ -136,16 +136,24 @@ class TestViewEngine:
         _write(views_dir / "late.html", "<p>late</p>")
         assert prod.exists("late")
 
-        # Re-registering a namespace clears the cached path.
+        # Non-string / unhashable names return False rather than raising TypeError.
+        assert not prod.exists([])  # ty: ignore[invalid-argument-type]
+
+        # Re-registering a namespace clears both the resolved-path cache and Jinja2's cache.
         prod.register_namespace("ui", pkg_a)
-        assert prod._loader.resolve("ui::card") == (pkg_a / "card.html").resolve()
+        assert prod.render("ui::card") == "<div>a</div>"
         prod.register_namespace("ui", pkg_b)
-        assert prod._loader.resolve("ui::card") == (pkg_b / "card.html").resolve()
+        assert prod.render("ui::card") == "<div>b</div>"
+
+        # Enabling env.auto_reload after __init__ (e.g. configure_views) bypasses cached paths.
+        prod.env.auto_reload = True
+        _write(views_dir / "vendor" / "ui" / "card.html", "<div>live-override</div>")
+        assert prod.render("ui::card") == "<div>live-override</div>"
 
         # When auto_reload=True, resolved paths are never cached so overrides take effect.
         local = ViewEngine(views_dir, app_env="local")
         local.register_namespace("ui", pkg_a)
-        assert local.render("ui::card") == "<div>a</div>"
+        assert local.render("ui::card") == "<div>live-override</div>"
         _write(views_dir / "vendor" / "ui" / "card.html", "<div>override</div>")
         assert local.render("ui::card") == "<div>override</div>"
 

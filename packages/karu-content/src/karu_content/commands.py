@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.console import ConsoleContext
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.events import EntryPublished, emit
 from karu_content.models import ContentEntry, Subscriber
 from karu_content.newsletter import dispatch_issue
@@ -113,6 +114,7 @@ class PublishEntryCommand:
             entry.publish_at = None
             entry_id, title = entry.id, entry.title
             await session.flush()
+        await bump_content_cache_generation()
         await emit(EntryPublished(entry_id, col_slug, entry_slug, title))
         c.info(f"Published {col_slug}/{entry_slug}.")
         return 0

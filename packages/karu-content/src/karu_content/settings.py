@@ -25,6 +25,7 @@ class Settings:
     default_locale: str
     per_page: int
     feed_limit: int
+    cache_ttl: int
     enable_newsletter: bool
     newsletter_path: str
     require_double_opt_in: bool

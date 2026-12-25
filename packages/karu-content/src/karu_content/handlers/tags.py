@@ -10,6 +10,7 @@ from karu.strings import slug as slugify
 from karu.view import view
 from karu.web import Request, Response, redirect
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.handlers.entries import _studio_nav
 from karu_content.models import ContentTag
 from karu_content.urls import address, parse_positive_int64
@@ -58,6 +59,7 @@ async def store(request: Request) -> Response:
                 await session.flush()
     except UniqueViolationError:
         pass
+    await bump_content_cache_generation()
     return redirect(address("tags.index"), status=303)
 
 
@@ -70,4 +72,5 @@ async def destroy(request: Request) -> Response:
             raise NotFoundError(_("Tag not found."))
         await session.delete(tag)
         await session.flush()
+    await bump_content_cache_generation()
     return redirect(address("tags.index"), status=303)

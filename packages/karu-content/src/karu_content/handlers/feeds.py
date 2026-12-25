@@ -7,6 +7,14 @@ from karu.db import NotFoundError
 from karu.i18n import gettext as _
 from karu.web import Request, Response
 
+from karu_content.caching import (
+    apply_public_cache_headers,
+    cached_or_not_modified,
+    compute_etag,
+    matches_etag,
+    not_modified_response,
+    put_cached_payload,
+)
 from karu_content.feeds import render_atom, render_rss
 from karu_content.models import ContentEntry
 from karu_content.settings import Settings
@@ -33,6 +41,12 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     collection = settings.collection(collection_slug)
     if collection is None or not collection.feeds:
         raise NotFoundError(_("Feed not found."))
+
+    cache_key = f"feed:{collection.slug}:rss"
+    cached = await cached_or_not_modified(request, cache_key)
+    if cached is not None:
+        return cached
+
     site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
     entries = await _recent_entries(collection.slug, settings.feed_limit)
     xml = render_rss(
@@ -42,9 +56,13 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         feed_url=absolute_url(f"public.{collection.slug}.rss"),
         entries=entries,
     )
-    return Response(body=xml.encode("utf-8"), status=200).with_header(
-        "content-type", "application/rss+xml; charset=utf-8"
-    )
+    content_type = "application/rss+xml; charset=utf-8"
+    etag = compute_etag(xml)
+    await put_cached_payload(cache_key, {"body": xml, "etag": etag, "content_type": content_type})
+    if matches_etag(request, etag):
+        return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
+    resp = Response(body=xml.encode("utf-8"), status=200).with_header("content-type", content_type)
+    return apply_public_cache_headers(resp, etag=etag, cache_ttl=settings.cache_ttl)
 
 
 async def show(request: Request, *, collection_slug: str) -> Response:
@@ -53,6 +71,12 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     collection = settings.collection(collection_slug)
     if collection is None or not collection.feeds:
         raise NotFoundError(_("Feed not found."))
+
+    cache_key = f"feed:{collection.slug}:atom"
+    cached = await cached_or_not_modified(request, cache_key)
+    if cached is not None:
+        return cached
+
     site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
     entries = await _recent_entries(collection.slug, settings.feed_limit)
     xml = render_atom(
@@ -63,6 +87,10 @@ async def show(request: Request, *, collection_slug: str) -> Response:
         entries=entries,
         now=dates.now(),
     )
-    return Response(body=xml.encode("utf-8"), status=200).with_header(
-        "content-type", "application/atom+xml; charset=utf-8"
-    )
+    content_type = "application/atom+xml; charset=utf-8"
+    etag = compute_etag(xml)
+    await put_cached_payload(cache_key, {"body": xml, "etag": etag, "content_type": content_type})
+    if matches_etag(request, etag):
+        return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
+    resp = Response(body=xml.encode("utf-8"), status=200).with_header("content-type", content_type)
+    return apply_public_cache_headers(resp, etag=etag, cache_ttl=settings.cache_ttl)

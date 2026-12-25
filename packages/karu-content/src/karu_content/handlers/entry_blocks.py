@@ -10,6 +10,7 @@ from karu_pages import BlockValidationError, validate_blocks
 from karu_pages.settings import Settings as PagesSettings
 from karu_pages.studio import editor_view
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.models import ContentEntry
 from karu_content.urls import address, entry_public_url, parse_positive_int64
 
@@ -97,4 +98,5 @@ async def update(request: Request) -> Response:
         await session.flush()
         record = _entry_record(entry)
 
+    await bump_content_cache_generation()
     return json_response({"ok": True, "blocks": validated, **record})

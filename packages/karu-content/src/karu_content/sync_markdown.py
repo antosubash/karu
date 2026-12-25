@@ -16,6 +16,7 @@ from karu.db import UniqueViolationError
 from karu.strings import slug as slugify
 from karu_pages import normalize_locale, normalize_slug
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, safe_url, validate_custom_fields
 from karu_content.events import EntriesSynced, EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
@@ -270,6 +271,8 @@ async def sync_markdown_dir(
 
         await session.flush()
 
+    if created or updated or pruned:
+        await bump_content_cache_generation()
     for ev in newly_published:
         await emit(ev)
     await emit(EntriesSynced(created=created, updated=updated, skipped=skipped, pruned=pruned))

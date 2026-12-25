@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import sqlalchemy as sa
 from karu import dates, db
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.events import EntryPublished, emit
 from karu_content.models import ContentEntry
 
@@ -63,6 +64,8 @@ async def run_scheduled_publications() -> ScheduleReport:
         if published_events:
             await session.flush()
 
+    if published_events:
+        await bump_content_cache_generation()
     for event in published_events:
         await emit(event)
     return ScheduleReport(

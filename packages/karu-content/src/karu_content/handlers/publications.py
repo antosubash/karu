@@ -7,6 +7,7 @@ from karu.db import NotFoundError
 from karu.i18n import gettext as _
 from karu.web import Request, Response, json_response, redirect
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.events import EntryPublished, EntryUnpublished, emit
 from karu_content.models import ContentEntry
 from karu_content.urls import address, entry_public_url, parse_positive_int64
@@ -26,6 +27,7 @@ async def store(request: Request) -> Response:
         pub_url = entry_public_url(entry) or ""
         await session.flush()
 
+    await bump_content_cache_generation()
     await emit(EntryPublished(entry_id=entry_id, collection_slug=col_slug, slug=slug, title=title))
     if request.expects_json():
         return json_response(
@@ -50,6 +52,7 @@ async def destroy(request: Request) -> Response:
         col_slug, slug = entry.collection_slug, entry.slug
         await session.flush()
 
+    await bump_content_cache_generation()
     await emit(EntryUnpublished(entry_id=entry_id, collection_slug=col_slug, slug=slug))
     if request.expects_json():
         return json_response(

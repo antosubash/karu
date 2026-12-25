@@ -14,6 +14,7 @@ from karu.strings import slug as slugify
 from karu.view import view
 from karu.web import Request, Response, redirect
 
+from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, safe_url, validate_custom_fields
 from karu_content.events import EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
@@ -253,6 +254,7 @@ async def store(request: Request) -> Response:
         )
 
     if publish_now:
+        await bump_content_cache_generation()
         await emit(EntryPublished(entry_id, collection.slug, clean_slug, title))
     if body_format == "blocks":
         return redirect(address("entries.blocks.edit", entry_id), status=303)
@@ -376,6 +378,7 @@ async def update(request: Request) -> Response:
             form_action=address("entries.update", entry_id),
         )
 
+    await bump_content_cache_generation()
     return redirect(address("entries.edit", entry_id), status=303)
 
 
@@ -388,6 +391,7 @@ async def destroy(request: Request) -> Response:
             raise NotFoundError(_("Entry not found."))
         await session.delete(entry)
         await session.flush()
+    await bump_content_cache_generation()
     return redirect(address("index"), status=303)
 
 

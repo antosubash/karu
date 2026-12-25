@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import math
+from email.utils import format_datetime
 from typing import Any
 
 import sqlalchemy as sa
 from karu import db, services_of
 from karu.db import NotFoundError
+from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
 from karu_pages import render_blocks
 from karu_pages.settings import Settings as PagesSettings
 
+from karu_content.caching import (
+    apply_public_cache_headers,
+    cached_or_not_modified,
+    compute_etag,
+    matches_etag,
+    not_modified_response,
+    put_cached_payload,
+)
 from karu_content.collections import Collection
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
@@ -46,6 +56,20 @@ def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
     }
 
 
+def _blocks_are_cacheable(blocks: list[dict[str, Any]], registry: Any) -> bool:  # noqa: ANN401
+    """Return False if any block in ``blocks`` (recursively) declares ``cache=False``."""
+    for block in blocks:
+        comp = registry.get(str(block.get("type") or ""))
+        if comp is not None and not comp.cache:
+            return False
+        raw_slots = block.get("slots")
+        if isinstance(raw_slots, dict):
+            for nested in raw_slots.values():
+                if isinstance(nested, list) and not _blocks_are_cacheable(nested, registry):
+                    return False
+    return True
+
+
 async def index(request: Request, *, collection_slug: str) -> Response:
     """Render a paginated public collection index with optional tag and search filters."""
     settings = services_of(Settings)
@@ -56,6 +80,13 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         page = max(1, int(request.query_params.get("page", "1") or "1"))
     except ValueError:
         page = 1
+
+    ui_locale = (current_locale() or settings.default_locale).strip().lower()
+    cache_key = None if q else f"index:{collection.slug}:{ui_locale}:{tag_slug}:{page}"
+    if cache_key is not None:
+        cached = await cached_or_not_modified(request, cache_key)
+        if cached is not None:
+            return cached
 
     per_page = collection.per_page or settings.per_page
     stmt = ContentEntry.published(collection_slug=collection.slug)
@@ -133,7 +164,7 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         }
         for entry in entries
     ]
-    return view(
+    resp = view(
         "content::public/index",
         {
             **_public_chrome(request, collection),
@@ -146,6 +177,17 @@ async def index(request: Request, *, collection_slug: str) -> Response:
             "total": total,
         },
     )
+    if cache_key is not None:
+        html = resp.body.decode("utf-8")
+        etag = compute_etag(html)
+        await put_cached_payload(
+            cache_key,
+            {"body": html, "etag": etag, "content_type": "text/html; charset=utf-8"},
+        )
+        if matches_etag(request, etag):
+            return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
+        return apply_public_cache_headers(resp, etag=etag, cache_ttl=settings.cache_ttl)
+    return resp
 
 
 async def show(request: Request, *, collection_slug: str) -> Response:
@@ -155,6 +197,12 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     slug = request.path_value("slug").strip()
     requested_locale = request.query_params.get("locale", "").strip().lower()
     target_locale = requested_locale or settings.default_locale
+    ui_locale = (current_locale() or settings.default_locale).strip().lower()
+
+    cache_key = f"entry:{collection.slug}:{target_locale}:{ui_locale}:{slug}"
+    cached = await cached_or_not_modified(request, cache_key)
+    if cached is not None:
+        return cached
 
     async with db.session(read_only=True) as session:
         entry = (
@@ -185,8 +233,10 @@ async def show(request: Request, *, collection_slug: str) -> Response:
             ).all()
         )
 
+    cacheable = True
     if entry.is_visual:
         pages_settings = services_of(PagesSettings)
+        cacheable = _blocks_are_cacheable(entry.blocks or [], pages_settings.registry)
         body_html = await render_blocks(
             entry.blocks or [],
             editing=False,
@@ -196,7 +246,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     else:
         body_html = render_markdown(entry.body_markdown)
 
-    return view(
+    resp = view(
         "content::public/show",
         {
             **_public_chrome(request, collection),
@@ -206,6 +256,33 @@ async def show(request: Request, *, collection_slug: str) -> Response:
             "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
             "canonical_url": entry_absolute_url(entry, collection),
         },
+    )
+    html = resp.body.decode("utf-8")
+    etag = compute_etag(html)
+    last_modified = (
+        format_datetime(entry.updated_at, usegmt=True) if entry.updated_at is not None else None
+    )
+    if cacheable:
+        await put_cached_payload(
+            cache_key,
+            {
+                "body": html,
+                "etag": etag,
+                "last_modified": last_modified,
+                "content_type": "text/html; charset=utf-8",
+            },
+        )
+    if matches_etag(request, etag):
+        return not_modified_response(
+            etag=etag,
+            cache_ttl=settings.cache_ttl if cacheable else 0,
+            last_modified=last_modified,
+        )
+    return apply_public_cache_headers(
+        resp,
+        etag=etag,
+        cache_ttl=settings.cache_ttl if cacheable else 0,
+        last_modified=last_modified,
     )
 
 

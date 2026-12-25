@@ -66,6 +66,9 @@ class ContentPackage:
     feed_limit: int = 20
     """Maximum entries included in RSS 2.0 and Atom 1.0 feeds."""
 
+    cache_ttl: int = 300
+    """Public page and feed cache TTL in seconds via ``karu.cache`` (``0`` disables caching)."""
+
     enable_newsletter: bool = True
     """Enable public newsletter signups, double opt-in, unsubscribe, and issue sending."""
 
@@ -103,6 +106,8 @@ class ContentPackage:
             problems.append(ValueError("ContentPackage per_page must be between 1 and 100."))
         if self.feed_limit < 1 or self.feed_limit > 100:
             problems.append(ValueError("ContentPackage feed_limit must be between 1 and 100."))
+        if self.cache_ttl < 0:
+            problems.append(ValueError("ContentPackage cache_ttl must be >= 0."))
         if self.from_email is not None:
             try:
                 Address(self.from_email)
@@ -159,6 +164,7 @@ class ContentPackage:
             default_locale=clean_locale,
             per_page=self.per_page,
             feed_limit=self.feed_limit,
+            cache_ttl=self.cache_ttl,
             enable_newsletter=self.enable_newsletter,
             newsletter_path=nl_prefix,
             require_double_opt_in=self.require_double_opt_in,

@@ -728,6 +728,41 @@ def test_is_safe_redirect_and_back() -> None:
     assert resp.status == 302
     assert resp.headers["location"] == "/home"
 
+    resp_303_fallback = web.back(req, fallback="/home", status=303)
+    assert resp_303_fallback.status == 303
+    assert resp_303_fallback.headers["location"] == "/home"
+
+    ref_scope = _make_scope("POST", "/items", headers=[(b"referer", b"https://app.test/items/1")])
+    ref_req = web.Request(
+        ref_scope,
+        web.BoundedReceive(_make_receive([]), max_bytes=1024),
+        headers=Headers(raw=ref_scope["headers"]),
+        ip="1.2.3.4",
+        is_secure=True,
+        host="app.test",
+    )
+    resp_303_ref = web.back(ref_req, fallback="/home", status=303)
+    assert resp_303_ref.status == 303
+    assert resp_303_ref.headers["location"] == "https://app.test/items/1"
+
+    class _FakeSession:
+        def previous_url(self) -> str:
+            return "/prev-page"
+
+    sess_scope = _make_scope("POST", "/items")
+    sess_req = web.Request(
+        sess_scope,
+        web.BoundedReceive(_make_receive([]), max_bytes=1024),
+        headers=Headers(raw=[]),
+        ip="1.2.3.4",
+        is_secure=True,
+        host="app.test",
+    )
+    sess_req._session = _FakeSession()
+    resp_303_sess = web.back(sess_req, fallback="/home", status=303)
+    assert resp_303_sess.status == 303
+    assert resp_303_sess.headers["location"] == "/prev-page"
+
 
 def test_proxies_untrusted_wildcard_spoofed_host_and_ipv6_network() -> None:
     # Untrusted peer strips all forwarded headers

@@ -12,6 +12,7 @@ from karu.auth.contracts import (
     MustVerifyEmail,
     Users,
     authenticatable_type_error,
+    ensure_authenticatable_class,
 )
 from karu.db.connection import DB
 
@@ -23,7 +24,7 @@ def hash_remember_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-class ModelUsers[U]:
+class ModelUsers[U: Authenticatable]:
     """Users provider over a model class, storing SHA-256 remember token hashes.
 
     ``email_col`` and the others take the name of a column or of the model's field.
@@ -40,6 +41,7 @@ class ModelUsers[U]:
     ) -> None:
         self._model_cls = model_cls
         self._rows = UserRows(model_cls)
+        ensure_authenticatable_class(model_cls)
         self._email_field = self._rows.field(email_col)
         self._password_field = self._rows.field(password_col)
         self._remember_token_field = self._rows.field(remember_token_col)

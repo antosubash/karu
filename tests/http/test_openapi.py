@@ -415,3 +415,36 @@ async def test_multi_app_openapi_isolation() -> None:
     finally:
         await app_a.close()
         await app_b.close()
+
+
+async def test_vendor_asset_route_excluded_from_openapi(tmp_path: Any) -> None:
+    from karu import Registrar
+
+    assets_dir = tmp_path / "vendor_demo"
+    assets_dir.mkdir()
+    (assets_dir / "widget.js").write_text("console.log('hi');\n", encoding="utf-8")
+
+    class _DemoAssetsPackage:
+        def register(self, r: Registrar) -> None:
+            r.vendor_assets("demo", assets_dir)
+
+    def _api(router: Router) -> None:
+        router.get("/ping", _ok).openapi(summary="Ping")
+
+    app = App(
+        Options(
+            packages=(_DemoAssetsPackage(),),
+            routes=Routes(api=_api),
+            openapi=OpenAPIConfig(title="Demo App", version="1.0.0"),
+        )
+    )
+    async with TestClient(app) as client:
+        spec_resp = await client.get("/openapi.json")
+        assert spec_resp.status_code == 200
+        paths = spec_resp.json()["paths"]
+        assert "/api/ping" in paths
+        assert not any(p.startswith("/vendor/") for p in paths)
+
+        asset_resp = await client.get("/vendor/demo/widget.js")
+        assert asset_resp.status_code == 200
+        assert "console.log('hi');" in asset_resp.text

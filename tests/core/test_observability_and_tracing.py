@@ -895,3 +895,22 @@ async def test_observability_boundary_helpers_and_pending_count_collector() -> N
         assert 'karu_queue_depth{queue="default"} 7\n' in rendered
         app.queue.default_queue = "main"
         assert 'karu_queue_depth{queue="main"} 0\n' in await app.metrics.render_async()
+
+
+async def test_telemetry_tracer_reexported_from_karu_tracing() -> None:
+    import karu.tracing as tracing_mod
+    from karu._internal.protocols import TelemetryTracer as InternalTelemetryTracer
+    from karu.tracing import RecordingTracer, TelemetryTracer
+
+    assert "TelemetryTracer" in tracing_mod.__all__
+    assert TelemetryTracer is InternalTelemetryTracer
+
+    tracer: TelemetryTracer = RecordingTracer()
+    app = App(Options(env=_test_env(), tracer=tracer))
+    async with app:
+        assert isinstance(app.tracer, TelemetryTracer)
+        assert app.tracer is tracer
+
+    default_app = App(Options(env=_test_env()))
+    async with default_app:
+        assert isinstance(default_app.tracer, TelemetryTracer)

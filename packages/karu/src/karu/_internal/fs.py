@@ -107,7 +107,7 @@ def resolve_app_root(app: Any) -> Path:
     return Path(root) if root is not None else Path.cwd()
 
 
-def resolve_app_dir(app: Any, raw_path: str, *, fallback_cwd: bool = False) -> Path:
+def resolve_app_dir(app: Any, raw_path: str | Path, *, fallback_cwd: bool = False) -> Path:
     """Resolve ``raw_path`` against the app's configured root when relative."""
     path = Path(raw_path)
     if path.is_absolute():

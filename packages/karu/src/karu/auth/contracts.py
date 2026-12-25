@@ -10,6 +10,7 @@ __all__ = [
     "MustVerifyEmail",
     "Users",
     "authenticatable_type_error",
+    "ensure_authenticatable_class",
     "user_type_name",
 ]
 
@@ -22,10 +23,17 @@ _AUTHENTICATABLE_METHODS: tuple[str, ...] = (
 
 
 def authenticatable_type_error(obj: object) -> TypeError:
-    """Build a TypeError naming any missing Authenticatable protocol method(s) on obj."""
+    """Build a TypeError naming any missing Authenticatable protocol method(s) on obj or class."""
+    target_name = obj.__name__ if isinstance(obj, type) else type(obj).__name__
     missing = [name for name in _AUTHENTICATABLE_METHODS if not callable(getattr(obj, name, None))]
     detail = f" (missing: {', '.join(missing)})" if missing else ""
-    return TypeError(f"User {type(obj).__name__} must implement Authenticatable{detail}.")
+    return TypeError(f"User {target_name} must implement Authenticatable{detail}.")
+
+
+def ensure_authenticatable_class(model_cls: type[object]) -> None:
+    """Raise TypeError immediately when ``model_cls`` does not implement Authenticatable."""
+    if any(not callable(getattr(model_cls, name, None)) for name in _AUTHENTICATABLE_METHODS):
+        raise authenticatable_type_error(model_cls)
 
 
 def user_type_name(u: object) -> str:

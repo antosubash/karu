@@ -184,7 +184,11 @@ def register_and_validate_routes(
                 version=request.query_params.get("v", ""),
             )
 
-        router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path:path}", _serve_vendor_asset))
+        router.stack("bare").group(
+            lambda r: r.get("/vendor/{ns}/{path:path}", _serve_vendor_asset).openapi(
+                include_in_schema=False
+            )
+        )
 
     try:
         openapi_cfg = resolve_openapi_config(options, cfg)

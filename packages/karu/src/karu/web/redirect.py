@@ -90,12 +90,12 @@ def redirect_route(
     raise RuntimeError(f"Cannot resolve route {name!r}: active App has no urls or router.")
 
 
-def back(request: Request, fallback: str = "/") -> Response:
+def back(request: Request, fallback: str = "/", *, status: int = 302) -> Response:
     """Redirect to safe same-origin Referer, session previous URL, or fallback."""
     scheme = "https" if request.is_secure else "http"
     referer = request.headers.get("referer", "")
     if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
-        return redirect(referer)
+        return redirect(referer, status=status)
     sess = getattr(request, "session", None)
     prev_fn = getattr(sess, "previous_url", None) if sess is not None else None
     if callable(prev_fn):
@@ -103,10 +103,10 @@ def back(request: Request, fallback: str = "/") -> Response:
         if isinstance(prev_url, str) and is_safe_redirect(
             prev_url, allowed_host=request.host, allowed_scheme=scheme
         ):
-            return redirect(prev_url)
+            return redirect(prev_url, status=status)
     safe_fallback = (
         fallback
         if is_safe_redirect(fallback, allowed_host=request.host, allowed_scheme=scheme)
         else "/"
     )
-    return redirect(safe_fallback)
+    return redirect(safe_fallback, status=status)

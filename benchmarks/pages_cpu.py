@@ -55,6 +55,18 @@ class _BenchUser(_BenchBase):
     email: Mapped[str]
     password: Mapped[str] = mapped_column(default="")
 
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_password(self) -> str:
+        return self.password
+
+    def remember_token(self) -> str | None:
+        return None
+
+    def set_remember_token(self, token: str | None) -> None:
+        del token
+
 
 ROUNDS = 8
 ROUND_SECONDS = 0.2

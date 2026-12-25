@@ -1,5 +1,6 @@
 """Per-App tracing facade, RecordingTracer, and OpenTelemetry adapter for Karu."""
 
+from karu._internal.protocols import TelemetryTracer
 from karu.tracing.context import (
     TraceContext,
     active_traceparent,
@@ -16,6 +17,7 @@ __all__ = [
     "OTelTracer",
     "RecordedSpan",
     "RecordingTracer",
+    "TelemetryTracer",
     "TraceContext",
     "active_traceparent",
     "active_tracer",

@@ -271,3 +271,39 @@ async def test_a_provider_creates_users_in_its_own_database(handle: DB) -> None:
     found = await users.find_by_email("ada@x.test")
     assert found is not None
     assert (found.id, found.email, found.name) == (created.id, "ada@x.test", "Ada")
+
+
+def test_model_users_rejects_non_authenticatable_at_construction() -> None:
+    from typing import cast
+
+    class _PlainModel(Base):
+        __tablename__ = "sa_plain_non_auth"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        email: Mapped[str] = mapped_column(default="")
+
+    class _RememberColumnCollision(Base):
+        __tablename__ = "sa_remember_col_collision"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        remember_token: Mapped[str | None] = mapped_column(default=None)
+
+        def auth_id(self) -> int:
+            return self.id
+
+        def auth_password(self) -> str:
+            return "hash"
+
+        def set_remember_token(self, token: str | None) -> None:
+            self.remember_token = token
+
+    with pytest.raises(TypeError, match=r"User _PlainModel must implement Authenticatable") as exc1:
+        ModelUsers(cast(Any, _PlainModel))
+    for method in ("auth_id", "auth_password", "remember_token", "set_remember_token"):
+        assert method in str(exc1.value)
+
+    with pytest.raises(
+        TypeError, match=r"User _RememberColumnCollision must implement Authenticatable"
+    ) as exc2:
+        ModelUsers(cast(Any, _RememberColumnCollision))
+    assert "remember_token" in str(exc2.value)

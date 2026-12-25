@@ -470,3 +470,54 @@ def test_note_form_validation_edge_cases() -> None:
 
     padded = " " + ("a" * 120) + " "
     assert NoteForm.model_validate({"title": padded}).title == "a" * 120
+
+
+async def test_options_accepts_path_objects_and_list_processors(tmp_path: Path) -> None:
+    from karu.config import read_testing_env
+
+    views_dir = tmp_path / "views"
+    views_dir.mkdir()
+    (views_dir / "greet.html").write_text("Hello {{ name }}!", encoding="utf-8")
+
+    public_dir = tmp_path / "public"
+    (public_dir / "build").mkdir(parents=True)
+    (public_dir / "build" / "manifest.json").write_text(
+        '{"app.js": {"file": "assets/app.js", "isEntry": true}}', encoding="utf-8"
+    )
+
+    locales_dir = tmp_path / "locales"
+    en_dir = locales_dir / "en" / "LC_MESSAGES"
+    en_dir.mkdir(parents=True)
+    (en_dir / "messages.po").write_text(
+        'msgid ""\nmsgstr ""\n'
+        '"Content-Type: text/plain; charset=UTF-8\\n"\n'
+        '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"\n\n'
+        'msgid "welcome"\nmsgstr "Welcome from Path!"\n',
+        encoding="utf-8",
+    )
+
+    seen_events: list[str] = []
+
+    def _capture_processor(
+        _logger: Any, _method: str, event_dict: dict[str, Any]
+    ) -> dict[str, Any]:
+        seen_events.append(str(event_dict.get("event", "")))
+        return event_dict
+
+    processors = [_capture_processor]
+    app = App(
+        Options(
+            env=read_testing_env({"LOG_CHANNEL": "discard"}),
+            views_path=views_dir,
+            public_path=public_dir,
+            locales_path=locales_dir,
+            log_extra_processors=processors,
+        )
+    )
+    async with app:
+        assert app.views.render("greet.html", {"name": "Karu"}) == "Hello Karu!"
+        assert 'src="/build/assets/app.js"' in app.vite.tags("app.js")
+        assert app.translations.path == locales_dir
+        assert app.translations.catalog("en").gettext("welcome") == "Welcome from Path!"
+        app.logger.info("options.path_test")
+        assert "options.path_test" in seen_events

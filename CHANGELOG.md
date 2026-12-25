@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auth:** `ModelUsers[U: Authenticatable]` now bounds its generic type to `Authenticatable` and validates that the model class implements all `Authenticatable` methods immediately at construction time rather than failing on the first login request.
+- **OpenAPI:** the internal `/vendor/{ns}/{path:path}` asset route registered for packages with vendor assets is now excluded from generated OpenAPI schemas.
+- **Options:** widened `Options.views_path`, `Options.public_path`, and `Options.locales_path` to `str | Path | None` and `Options.log_extra_processors` to `Sequence[Any]`.
+- **Tracing:** re-exported `TelemetryTracer` from `karu.tracing`.
+- **Web:** `karu.web.back()` now accepts `*, status: int = 302` to match `redirect()` and `redirect_route()`.
+
 ## [0.0.3] - 2026-12-25
 
 ### Framework

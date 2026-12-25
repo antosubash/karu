@@ -14,9 +14,29 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
+#: app/bootstrap.py
+msgid "Body"
+msgstr "Texto"
+
+#: app/bootstrap.py
+msgid "Created at"
+msgstr "Creado el"
+
+#: app/bootstrap.py
+msgid "Email"
+msgstr "Correo electrónico"
+
+#: app/bootstrap.py
+msgid "Email verified at"
+msgstr "Correo verificado el"
+
 #: app/handlers/api_sessions.py
 msgid "Invalid credentials."
 msgstr "El correo o la contraseña no son correctos."
+
+#: app/bootstrap.py
+msgid "Name"
+msgstr "Nombre"
 
 #: app/handlers/notes.py
 msgid "Note saved."
@@ -34,9 +54,17 @@ msgstr "Página no encontrada."
 msgid "The email has already been taken."
 msgstr "Este correo ya está registrado."
 
+#: app/bootstrap.py
+msgid "Title"
+msgstr "Título"
+
 #: app/handlers/notes.py
 msgid "Title is required."
 msgstr "El título es obligatorio."
+
+#: app/bootstrap.py
+msgid "Updated at"
+msgstr "Actualizado el"
 
 #: app/bootstrap.py
 msgid "Users"

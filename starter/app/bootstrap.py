@@ -10,6 +10,7 @@ from app.database.seeders import SEEDERS
 from app.jobs import JOBS
 from app.listeners import LISTENERS
 from app.models import Note, User
+from app.models.note import BODY_LENGTH, TITLE_LENGTH
 from app.routes import api, channels, web
 from app.services import Services
 from karu import App, Options, Registrar, Routes
@@ -17,7 +18,8 @@ from karu.auth import ModelUsers
 from karu.config import Config, Env
 from karu.i18n import SetLocale, gettext_noop
 from karu.middleware import MiddlewareStacks
-from karu_admin import AdminPackage, Resource
+from karu.validation import MaxLen, field
+from karu_admin import AdminPackage, Resource, anyone
 
 STARTER_ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,10 +39,35 @@ def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:
 
 def _admin_panel() -> AdminPackage:
     """The panel at /admin, for the people let in with admin:grant."""
+    created_at, updated_at = gettext_noop("Created at"), gettext_noop("Updated at")
     return AdminPackage(
         resources=(
-            Resource(Note, label=gettext_noop("Notes")),
-            Resource(User, label=gettext_noop("Users"), columns=(User.name, User.email)),
+            Resource(
+                Note,
+                label=gettext_noop("Notes"),
+                labels={
+                    "title": gettext_noop("Title"),
+                    "body": gettext_noop("Body"),
+                    "created_at": created_at,
+                    "updated_at": updated_at,
+                },
+                rules=(field("title", MaxLen(TITLE_LENGTH)), field("body", MaxLen(BODY_LENGTH))),
+                can_create=anyone,
+                can_edit=anyone,
+                can_delete=anyone,
+            ),
+            Resource(
+                User,
+                label=gettext_noop("Users"),
+                labels={
+                    "name": gettext_noop("Name"),
+                    "email": gettext_noop("Email"),
+                    "email_verified_at": gettext_noop("Email verified at"),
+                    "created_at": created_at,
+                    "updated_at": updated_at,
+                },
+                columns=(User.name, User.email),
+            ),
         )
     )
 

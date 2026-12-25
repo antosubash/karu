@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.database.factories import NoteFactory, UserFactory
+from karu import db
 from karu.dates import now
 from karu.testing import TestClient
 
@@ -44,3 +45,22 @@ async def test_shows_notes_and_users_without_secrets(client: TestClient) -> None
         for page in (users, record):
             assert "a-secret-hash" not in page.text
             assert "another-secret-hash" not in page.text
+
+
+async def test_adds_changes_and_deletes_a_note_under_the_apps_rules(client: TestClient) -> None:
+    async with client.refresh_database():
+        member = await UserFactory().create(email="ada@example.com", email_verified_at=now())
+        (await client.command().run("admin:grant", "ada@example.com")).assert_success()
+        client.acting_as(member)
+        new = "/admin/data/notes/new"
+
+        with client.without_csrf():
+            for refused in ({"title": "x" * 121}, {"title": " "}):
+                (await client.post(new, data=refused)).assert_status(422)
+            (await client.post(new, data={"title": "Buy milk"})).assert_redirect()
+            note = (await db.table("notes").get())[0]
+            edit = f"/admin/data/notes/edit/{note['id']}"
+            (await client.post(edit, data={"title": "Buy bread", "body": ""})).assert_redirect()
+            assert (await db.table("notes").get())[0]["title"] == "Buy bread"
+            (await client.post(f"/admin/data/notes/delete/{note['id']}")).assert_redirect()
+        assert await db.table("notes").get() == []

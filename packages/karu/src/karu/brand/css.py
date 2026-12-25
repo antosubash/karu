@@ -128,7 +128,15 @@ def validate_color_scheme(value: str) -> str:
     return value
 
 
-def _css_color(value: ColorValue) -> str:
+# Tokens the stylesheet calculates, so that they follow an app's own colors.
+_FIELD_BORDER = "color-mix(in oklab, var(--karu-ink-muted) 72%, var(--karu-surface))"
+_ACCENT_SURFACE = "color-mix(in oklab, var(--karu-accent) 11%, var(--karu-surface))"
+_ACCENT_HOVER = "color-mix(in oklab, var(--karu-accent) 88%, var(--karu-ink))"
+
+
+def _css_color(value: ColorValue | None, calculated: str = "") -> str:
+    if value is None:
+        return calculated
     if isinstance(value, str):
         return value
     return f"light-dark({value.light}, {value.dark})"
@@ -150,6 +158,15 @@ def render_theme_css(tokens: ThemeTokens) -> bytes:
         f"  --karu-on-accent: {_css_color(tokens.on_accent)};",
         f"  --karu-danger: {_css_color(tokens.danger)};",
         f"  --karu-danger-surface: {_css_color(tokens.danger_surface)};",
+        f"  --karu-on-danger: {_css_color(tokens.on_danger)};",
+        f"  --karu-success: {_css_color(tokens.success)};",
+        f"  --karu-success-surface: {_css_color(tokens.success_surface)};",
+        f"  --karu-warning: {_css_color(tokens.warning)};",
+        f"  --karu-warning-surface: {_css_color(tokens.warning_surface)};",
+        f"  --karu-field-border: {_css_color(tokens.field_border, _FIELD_BORDER)};",
+        f"  --karu-accent-surface: {_css_color(tokens.accent_surface, _ACCENT_SURFACE)};",
+        f"  --karu-accent-hover: {_ACCENT_HOVER};",
+        "  --karu-focus: var(--karu-accent);",
         f"  --karu-radius: {tokens.radius};",
         f"  --karu-font-sans: {tokens.font_sans};",
         f"  --karu-font-mono: {tokens.font_mono};",

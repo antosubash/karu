@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **URLs:** `app.urls.route_path("posts.show", post)`, and `route_path()` in templates, give a route's address without the host. Links made with it stay on the host the visitor is on.
 - **Testing:** `karu.testing.postgres_schema()` gives a test an empty PostgreSQL schema of its own.
 
+### Changed
+
+- **Logging:** log lines cost less, because Karu no longer searches text for secrets that can't hold one. The access log line of a JSON request takes about a third of the time.
+
 ## [0.2.2] - 2026-12-25
 
 `0.2.2` fixes the problems that turned up while building sample apps on `0.2.1`, and adds written and checked standards for modules and packages, code generators that write wired and typed code, server-side rendering and `--reload`.

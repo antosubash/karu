@@ -6,7 +6,7 @@ import base64
 import json
 import struct
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -25,7 +25,9 @@ from karu_pages import (
     dumps_bundle,
     export_bundle,
     import_bundle,
+    parse_bundle,
 )
+from karu_pages.components import ComponentRegistry
 from karu_pages.media import media_disk, media_url, save_media_bytes
 
 
@@ -41,7 +43,7 @@ def _png(shade: int = 0) -> bytes:
 
 
 @asynccontextmanager
-async def _site() -> AsyncIterator[None]:
+async def _site() -> AsyncGenerator[None]:
     async with (
         Browser(app_options(PagesPackage(can_edit=anyone))) as client,
         client.refresh_database(),
@@ -190,12 +192,17 @@ async def test_careful_imports_leave_live_sections_and_the_homepage(
     async with _site():
         await _add(_section("nested", _text("Mine")))
         await _add(Page(title="Old", slug="old", locale="en", status="published", is_homepage=True))
-        report = await import_bundle(raw, **options)
+        report = await import_bundle(
+            raw,
+            mode=options.get("mode", "upsert"),
+            status_policy=options.get("status_policy", "preserve"),
+        )
         assert report.synced_skipped == ("nested",)
         assert (await _sections())["nested"].blocks[0]["props"]["text"] == "Mine"
+        assert not report.homepages
+        assert (await _page("old")).is_homepage
+        assert not (await _page("home")).is_homepage
         if "status_policy" in options:
-            assert (await _page("old")).is_homepage
-            assert not (await _page("home")).is_homepage
             assert (await import_bundle(raw, status_policy="draft")).unchanged == ("home",)
 
 
@@ -253,3 +260,109 @@ async def test_a_media_entry_that_is_not_an_image_of_a_page_is_refused(
         with pytest.raises(BundleError):
             await import_bundle(json.dumps(bundle))
         assert await _media() == []
+
+
+async def test_a_live_page_takes_over_the_homepage_and_the_preview_says_so() -> None:
+    raw = await _exported_site()
+    async with _site():
+        await _add(Page(title="Old", slug="old", locale="en", status="published", is_homepage=True))
+        assert (await import_bundle(raw, dry_run=True)).homepages == ("home",)
+        assert (await import_bundle(raw)).homepages == ("home",)
+        assert (await _page("home")).is_homepage
+        assert not (await _page("old")).is_homepage
+
+
+async def test_an_import_never_just_removes_a_homepage_or_replaces_a_canonical_url() -> None:
+    bundle = {
+        "format": "karu-pages",
+        "version": 2,
+        "pages": [
+            {
+                "slug": "home",
+                "title": "New title",
+                "status": "published",
+                "is_homepage": False,
+                "canonical_url": "https://staging.example.com/",
+                "blocks": [],
+            },
+            {"slug": "new", "title": "New", "status": "draft", "is_homepage": True, "blocks": []},
+        ],
+    }
+    async with _site():
+        await _add(_home([]))
+        await import_bundle(bundle)
+        page = await _page("home")
+        assert page.is_homepage
+        assert page.canonical_url == "https://example.com/"
+        assert not (await _page("new")).is_homepage
+
+
+async def test_a_listener_that_fails_after_the_import_keeps_its_images(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = await _exported_site()
+
+    async def fail(event: object) -> None:
+        raise RuntimeError("cdn down")
+
+    async with _site():
+        monkeypatch.setattr("karu_pages.sync.emit", fail)
+        with pytest.raises(RuntimeError, match="cdn down"):
+            await import_bundle(raw)
+        assert len(await _media()) == 2
+        for asset in await _media():
+            assert await media_disk().get(asset.storage_path)
+
+
+async def test_the_preview_sees_a_change_between_images_with_the_same_address() -> None:
+    async def site(shade: int) -> str:
+        asset = await save_media_bytes(filename="a.png", data=_png(shade))
+        await _add(_home([_image(media_url(asset.id))]))
+        return dumps_bundle(await export_bundle())
+
+    async with _site():
+        raw = await site(1)
+    async with _site():
+        await site(2)
+        assert (await import_bundle(raw, dry_run=True)).updated == ("home",)
+        assert (await import_bundle(raw)).updated == ("home",)
+
+
+async def test_an_image_named_by_its_builder_address_is_exported() -> None:
+    async with _site():
+        asset = await save_media_bytes(filename="a.png", data=_png())
+        await _add(_home([_image(f"/builder/media/{asset.id}/file")]))
+        bundle = await export_bundle()
+        assert bundle["media"][0]["urls"] == [f"/builder/media/{asset.id}/file"]
+
+
+async def test_sections_with_long_names_are_each_copied() -> None:
+    slugs = ["x" * 150 + end for end in ("a", "b")]
+    bundle = {
+        "format": "karu-pages",
+        "version": 2,
+        "pages": [],
+        "synced_blocks": [{"slug": slug, "name": "New", "blocks": []} for slug in slugs],
+    }
+    async with _site():
+        for slug in slugs:
+            await _add(SyncedBlock(name="Old", slug=slug, blocks=[]))
+        report = await import_bundle(bundle)
+        assert len(set(report.synced_backups)) == 2
+
+
+async def test_published_only_exports_what_visitors_see() -> None:
+    async with _site():
+        page = _home([_text("Draft edit")])
+        page.published_title = "Home"
+        page.published_description = ""
+        page.published_og_image = ""
+        page.published_blocks = [_text("Live")]
+        await _add(page)
+        bundle = await export_bundle(published_only=True)
+        assert bundle["pages"][0]["blocks"][0]["props"]["text"] == "Live"
+
+
+def test_a_bundle_without_images_can_be_checked_outside_an_app() -> None:
+    raw = {"format": "karu-pages", "version": 1, "pages": []}
+    assert parse_bundle(raw, ComponentRegistry([])) == []

@@ -15,11 +15,14 @@ from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
-from karu import db
+from karu import db, services_of
+from karu.db import NotFoundError
 from karu.storage import FileNotFoundOnDiskError
 
 from karu_pages.media import delete_media_asset, media_disk, media_url, save_media_bytes
 from karu_pages.models import MediaAsset
+from karu_pages.settings import Settings
+from karu_pages.urls import address
 
 # A path on this site, not the end of a longer one or of another site's address.
 _BEFORE = r"(?<![\w./:-])"
@@ -52,26 +55,38 @@ def map_strings(value: Any, change: Callable[[str], str]) -> Any:  # noqa: ANN40
     return value
 
 
-def rewrite(value: Any, addresses: Mapping[str, str]) -> Any:  # noqa: ANN401 - JSON
-    """Return ``value`` with each old address replaced by its new one, all at once."""
+def rewriter(addresses: Mapping[str, str]) -> Callable[[Any], Any]:
+    """Return a function replacing each old address in a JSON value by its new one."""
     if not addresses:
-        return value
+        return lambda value: value
     # One pass, so that a new address that equals another old one is not replaced again.
     longest_first = sorted(addresses, key=len, reverse=True)
     pattern = re.compile(_BEFORE + "(?:" + "|".join(map(re.escape, longest_first)) + r")(?![\w/])")
-    return map_strings(value, lambda text: pattern.sub(lambda m: addresses[m.group()], text))
+
+    def change(text: str) -> str:
+        return pattern.sub(lambda m: addresses[m.group()], text)
+
+    return lambda value: map_strings(value, change)
 
 
 def _references(content: Any) -> dict[int, set[str]]:  # noqa: ANN401 - JSON
     """Return the ids of the images that ``content`` names, with the addresses used."""
     found: dict[int, set[str]] = {}
-    # This app's own prefixes only: the id in another path is not one of these rows.
-    shapes = [media_url(0).replace("/0", r"/(\d+)", 1)]
+    # This app's own routes only: the id in another path is not one of these rows. Content can
+    # hold the builder's address from before the app had public pages.
+    routes = ["media.show"]
+    if services_of(Settings).public_path is not None:
+        routes.append("public.media.show")
+    shapes = []
+    for route in routes:
+        head, tail = address(route, 0).rsplit("/0", 1)
+        shapes.append(re.escape(head) + r"/(\d+)" + re.escape(tail))
     pattern = re.compile(_BEFORE + "(?:" + "|".join(shapes) + r")(?![\w/])")
 
     def note(text: str) -> str:
         for match in pattern.finditer(text):
-            found.setdefault(int(match.group(1)), set()).add(match.group())
+            number = next(group for group in match.groups() if group is not None)
+            found.setdefault(int(number), set()).add(match.group())
         return text
 
     map_strings(content, note)
@@ -158,4 +173,6 @@ async def add_media(
 async def remove_media(asset_ids: Iterable[int]) -> None:
     """Delete images added by an import that then failed."""
     for asset_id in asset_ids:
-        await delete_media_asset(asset_id)
+        # Already deleted by someone else: go on with the rest.
+        with contextlib.suppress(NotFoundError):
+            await delete_media_asset(asset_id)

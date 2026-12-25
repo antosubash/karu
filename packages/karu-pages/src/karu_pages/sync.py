@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -21,6 +20,7 @@ from karu_pages.bundle import (
     MAX_IMPORT_PAGES,
     BundleError,
     SiteBundle,
+    dumps_bundle,
     parse_bundle,
     parse_site,
     wrap_bundle,
@@ -30,7 +30,7 @@ from karu_pages.bundle_media import (
     export_media,
     find_existing,
     remove_media,
-    rewrite,
+    rewriter,
 )
 from karu_pages.bundle_report import ImportReport, PageDiff
 from karu_pages.bundle_sections import sections_used, sync_sections
@@ -63,9 +63,12 @@ IMPORT_MODES = ("upsert", "create_only", "update_only")
 STATUS_POLICIES = ("preserve", "draft")
 
 
-def serialize_page(page: Page) -> dict[str, Any]:
-    """Serialize one page to its portable, environment-independent dict form."""
-    return {
+def serialize_page(page: Page, *, live: bool = False) -> dict[str, Any]:
+    """Serialize one page to its portable, environment-independent dict form.
+
+    With ``live``, a published page is written as visitors see it, without later edits.
+    """
+    saved = {
         "slug": page.slug,
         "locale": page.locale,
         "title": page.title,
@@ -78,6 +81,14 @@ def serialize_page(page: Page) -> dict[str, Any]:
         "published_at": page.published_at.isoformat() if page.published_at else None,
         "blocks": page.blocks or [],
     }
+    if live and page.published_blocks is not None:
+        saved |= {
+            "title": page.published_title,
+            "description": page.published_description,
+            "og_image": page.published_og_image,
+            "blocks": page.published_blocks,
+        }
+    return saved
 
 
 async def export_bundle(
@@ -104,7 +115,8 @@ async def export_bundle(
         stmt = stmt.where(Page.status == "published")
 
     async with db.session(read_only=True) as session:
-        pages = [serialize_page(page) for page in (await session.scalars(stmt)).all()]
+        rows = (await session.scalars(stmt)).all()
+        pages = [serialize_page(page, live=published_only) for page in rows]
         sections = (await session.scalars(sa.select(SyncedBlock).order_by(SyncedBlock.slug))).all()
     everything = page_id is None and not slugs and not published_only
     if not everything:
@@ -123,11 +135,6 @@ async def export_bundle(
     if missing:
         bundle["missing_media"] = missing
     return bundle
-
-
-def dumps_bundle(bundle: Mapping[str, Any]) -> str:
-    """Serialize a bundle mapping to readable, diff-friendly JSON with trailing newline."""
-    return json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
 
 
 async def import_bundle(
@@ -155,7 +162,11 @@ async def import_bundle(
     reused = len(site.media) - len(new_media)
 
     added: list[int] = []
-    if not dry_run:
+    if dry_run:
+        # A stand-in that no stored content holds, so that the preview shows the change.
+        for number, item in enumerate(new_media):
+            addresses.update(dict.fromkeys(item.urls, f"new-image:{number}"))
+    else:
         new_addresses, added = await add_media(new_media, author_id=actor_id)
         addresses.update(new_addresses)
     try:
@@ -168,26 +179,43 @@ async def import_bundle(
             actor_id=actor_id,
         )
     except BaseException:
+        # Nothing was written, so nothing uses the new images.
         await remove_media(added)
         raise
+    if not dry_run:
+        await _announce(report, actor_id=actor_id)
     return replace(report, media_added=len(new_media), media_reused=reused)
+
+
+async def _announce(report: ImportReport, *, actor_id: str | None) -> None:
+    """Drop cached pages and tell listeners, once an import is saved."""
+    if report.created or report.updated or report.synced_created or report.synced_updated:
+        await bump_cache_generation()
+        await emit(
+            PagesImported(
+                created=report.created,
+                updated=report.updated,
+                skipped=report.skipped,
+                batch_id=report.batch_id,
+                actor_id=actor_id,
+            )
+        )
 
 
 def _with_addresses(site: SiteBundle, addresses: Mapping[str, str]) -> SiteBundle:
     """Return ``site`` with its images named as they are here."""
+    rewrite = rewriter(addresses)
     return SiteBundle(
         pages=[
             {
                 **page,
-                "blocks": rewrite(page["blocks"], addresses),
-                "og_image": rewrite(page["og_image"], addresses),
-                "canonical_url": rewrite(page["canonical_url"], addresses),
+                "blocks": rewrite(page["blocks"]),
+                "og_image": rewrite(page["og_image"]),
+                "canonical_url": rewrite(page["canonical_url"]),
             }
             for page in site.pages
         ],
-        synced_blocks=[
-            {**item, "blocks": rewrite(item["blocks"], addresses)} for item in site.synced_blocks
-        ],
+        synced_blocks=[{**item, "blocks": rewrite(item["blocks"])} for item in site.synced_blocks],
         media=site.media,
     )
 
@@ -208,7 +236,9 @@ async def _write_site(
     batch = new_batch_id("imp")
     if dry_run:
         async with db.session(read_only=True) as session:
-            entries = await _keep_homepages(session, entries, status_policy)
+            entries, takeovers = await _homepage_claims(
+                session, entries, mode=mode, status_policy=status_policy
+            )
             report = _plan_report(
                 entries,
                 await _load_existing_by_key(session, slugs),
@@ -218,7 +248,7 @@ async def _write_site(
                 batch_id=None,
                 snapshots_created=0,
             )
-            return await sync_sections(
+            report = await sync_sections(
                 session,
                 site.synced_blocks,
                 report,
@@ -227,11 +257,14 @@ async def _write_site(
                 batch=batch,
                 actor_id=actor_id,
             )
+            return _with_takeovers(report, takeovers)
 
     now = dates.now()
     try:
         async with db.session() as session:
-            entries = await _keep_homepages(session, entries, status_policy)
+            entries, takeovers = await _homepage_claims(
+                session, entries, mode=mode, status_policy=status_policy
+            )
             existing_by_key = await _load_existing_by_key(session, slugs)
             planned = _plan_report(
                 entries,
@@ -283,8 +316,7 @@ async def _write_site(
                     )
                 else:
                     page.version = (page.version or 1) + 1
-                # Only a page that goes live takes the homepage over from another one.
-                if entry["is_homepage"] and target_status == "published":
+                if key in takeovers:
                     await session.flush()
                     await session.execute(
                         sa.update(Page)
@@ -309,19 +341,8 @@ async def _write_site(
     except UniqueViolationError as exc:
         raise BundleError("Import conflicted with a concurrent page change; please retry.") from exc
 
-    if planned.created or planned.updated or planned.synced_created or planned.synced_updated:
-        await bump_cache_generation()
-        await emit(
-            PagesImported(
-                created=planned.created,
-                updated=planned.updated,
-                skipped=planned.skipped,
-                batch_id=batch_id,
-                actor_id=actor_id,
-            )
-        )
-
-    return replace(planned, batch_id=batch_id, snapshots_created=snapshots_created)
+    planned = replace(planned, batch_id=batch_id, snapshots_created=snapshots_created)
+    return _with_takeovers(planned, takeovers)
 
 
 def _apply(
@@ -336,10 +357,11 @@ def _apply(
     page.description = entry["description"]
     page.og_image = entry["og_image"]
     page.noindex = entry["noindex"]
-    if entry["canonical_url"] is not None:
+    # A canonical URL belongs to its site and no snapshot holds it: fill in, never replace.
+    if entry["canonical_url"] and not page.canonical_url:
         page.canonical_url = entry["canonical_url"]
-    if entry["is_homepage"] is not None:
-        page.is_homepage = entry["is_homepage"]
+    if entry["is_homepage"]:
+        page.is_homepage = True
     page.status = status
     page.blocks = entry["blocks"]
     page.published_at = published_at
@@ -349,24 +371,42 @@ def _apply(
     page.published_blocks = copy.deepcopy(entry["blocks"]) if live else None
 
 
-async def _keep_homepages(
+async def _homepage_claims(
     session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
     entries: Sequence[dict[str, Any]],
+    *,
+    mode: str,
     status_policy: str,
-) -> list[dict[str, Any]]:
-    """Return ``entries`` where no draft claims a homepage that another page holds."""
+) -> tuple[list[dict[str, Any]], set[tuple[str, str]]]:
+    """Settle which entries become a homepage, and which of those take it from another page.
+
+    An import only gives the mark. It takes it from a page only for one that goes live, and
+    not with ``create_only``, which changes no existing page.
+    """
     stmt = sa.select(Page.locale, Page.slug).where(Page.is_homepage.is_(True))
     holders: dict[str, set[str]] = {}
     for locale, slug in (await session.execute(stmt)).all():
         holders.setdefault(locale, set()).add(slug)
-    return [
-        {**entry, "is_homepage": None}
-        if entry["is_homepage"]
-        and _effective_status(entry["status"], status_policy) != "published"
-        and holders.get(entry["locale"], set()) - {entry["slug"]}
-        else entry
-        for entry in entries
-    ]
+    settled: list[dict[str, Any]] = []
+    takeovers: set[tuple[str, str]] = set()
+    for entry in entries:
+        claims = bool(entry["is_homepage"])
+        if claims and holders.get(entry["locale"], set()) - {entry["slug"]}:
+            live = _effective_status(entry["status"], status_policy) == "published"
+            claims = live and mode != "create_only"
+            if claims:
+                takeovers.add((entry["locale"], entry["slug"]))
+        settled.append({**entry, "is_homepage": claims})
+    return settled, takeovers
+
+
+def _with_takeovers(report: ImportReport, takeovers: set[tuple[str, str]]) -> ImportReport:
+    """Add to ``report`` the homepages that this import moves."""
+    written = (*report.created, *report.updated)
+    return replace(
+        report,
+        homepages=tuple(sorted({slug for _, slug in takeovers if slug in written})),
+    )
 
 
 async def _load_existing_by_key(
@@ -403,8 +443,8 @@ def _page_changed(page: Page, entry: Mapping[str, Any], target_status: str) -> b
         or page.description != entry["description"]
         or page.og_image != entry["og_image"]
         or page.noindex != entry["noindex"]
-        or (entry["canonical_url"] is not None and page.canonical_url != entry["canonical_url"])
-        or (entry["is_homepage"] is not None and page.is_homepage != entry["is_homepage"])
+        or bool(entry["canonical_url"] and not page.canonical_url)
+        or bool(entry["is_homepage"] and not page.is_homepage)
         or page.status != target_status
         or (page.blocks or []) != entry["blocks"]
     )

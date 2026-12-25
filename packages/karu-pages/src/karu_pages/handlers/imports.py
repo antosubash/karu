@@ -116,6 +116,8 @@ async def store(request: Request) -> Response:
         written=len(report.synced_created) + len(report.synced_updated),
         added=report.media_added,
     )
+    if report.homepages:
+        summary += " " + _("New homepage: %(slugs)s.", slugs=", ".join(report.homepages))
     if report.synced_skipped:
         summary += " " + _(
             "Synced sections left as they were: %(slugs)s.",

@@ -167,6 +167,8 @@ class ImportPagesCommand:
             f"updated={len(report.synced_updated)} skipped={len(report.synced_skipped)}; "
             f"images: added={report.media_added} reused={report.media_reused}."
         )
+        for slug in report.homepages:
+            c.info(f"{prefix}Page '{slug}' takes over as the homepage.")
         for slug in report.synced_skipped:
             c.info(f"Left synced section '{slug}' as it was.")
         for slug in report.synced_backups:

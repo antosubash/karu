@@ -54,6 +54,8 @@ class ImportReport:
     synced_skipped: tuple[str, ...] = ()
     synced_backups: tuple[str, ...] = ()
     """Copies of the synced sections as they were before this import overwrote them."""
+    homepages: tuple[str, ...] = ()
+    """Pages that become the homepage in place of another one."""
     media_added: int = 0
     media_reused: int = 0
 
@@ -74,6 +76,7 @@ class ImportReport:
             "synced_updated": list(self.synced_updated),
             "synced_skipped": list(self.synced_skipped),
             "synced_backups": list(self.synced_backups),
+            "homepages": list(self.homepages),
             "media_added": self.media_added,
             "media_reused": self.media_reused,
         }

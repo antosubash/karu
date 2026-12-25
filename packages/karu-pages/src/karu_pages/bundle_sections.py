@@ -79,7 +79,7 @@ async def sync_sections(
             continue
         updated.append(slug)
         if not report.dry_run:
-            suffix = f"-before-{batch}".replace("_", "-")
+            suffix = f"-before-{batch}-{current.id}".replace("_", "-")
             copy_slug = f"{slug[: 160 - len(suffix)]}{suffix}"
             session.add(
                 SyncedBlock(

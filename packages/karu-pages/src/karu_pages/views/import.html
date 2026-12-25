@@ -53,6 +53,9 @@
           {{ _("Images to add:") }} <strong>{{ report.media_added }}</strong> ·
           {{ _("Images already here:") }} <strong>{{ report.media_reused }}</strong>
         </p>
+        {% if report.homepages %}
+        <p class="kp-muted">{{ _("These pages take over as the homepage:") }} {{ report.homepages | join(", ") }}</p>
+        {% endif %}
         {% if report.synced_updated %}
         <p class="kp-muted">{{ _("A copy is kept of each synced section this replaces:") }} {{ report.synced_updated | join(", ") }}</p>
         {% endif %}

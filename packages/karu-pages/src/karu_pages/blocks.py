@@ -472,3 +472,16 @@ def _validate_items(
             )
         )
     return items
+
+
+def references_section(blocks: list[dict[str, Any]], target: str) -> bool:
+    """Return whether ``blocks`` show the synced section ``target``."""
+    for block in blocks:
+        if block.get("type") == "synced-block":
+            ref = normalize_slug(str(block.get("props", {}).get("synced_slug", "")))
+            if ref == target:
+                return True
+        for children in (block.get("slots") or {}).values():
+            if isinstance(children, list) and references_section(children, target):
+                return True
+    return False

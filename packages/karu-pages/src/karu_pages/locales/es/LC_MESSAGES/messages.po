@@ -1392,3 +1392,9 @@ msgstr "Secciones sincronizadas: %(written)d escritas. Imágenes: %(added)d aña
 
 msgid "Uploaded bundle exceeds the %(limit)d MB limit."
 msgstr "El paquete subido supera el límite de %(limit)d MB."
+
+msgid "These pages take over as the homepage:"
+msgstr "Estas páginas pasan a ser la página de inicio:"
+
+msgid "New homepage: %(slugs)s."
+msgstr "Nueva página de inicio: %(slugs)s."

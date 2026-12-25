@@ -17,6 +17,7 @@ from karu_pages.blocks import (
     is_valid_slug,
     normalize_locale,
     normalize_slug,
+    references_section,
     safe_url,
     validate_blocks,
 )
@@ -239,7 +240,7 @@ def _parse_synced(
         slug = normalize_slug(str(entry.get("slug") or ""))
         name = str(entry.get("name") or "").strip()
         description = str(entry.get("description") or "").strip()
-        if not is_valid_slug(slug) or slug in seen:
+        if not is_valid_slug(slug) or "/" in slug or slug in seen:
             errors.append(f"{label}: invalid or duplicate slug {slug!r}.")
             continue
         seen.add(slug)
@@ -251,6 +252,9 @@ def _parse_synced(
         except BlockValidationError as exc:
             errors.append(f"{label} ({slug}): {exc}")
             continue
+        if references_section(blocks, slug):
+            errors.append(f"{label} ({slug}): a synced section cannot embed itself.")
+            continue
         parsed.append({"slug": slug, "name": name, "description": description, "blocks": blocks})
     return parsed
 
@@ -258,6 +262,8 @@ def _parse_synced(
 def _parse_media(raw: Any, errors: list[str]) -> list[BundleMedia]:  # noqa: ANN401
     if not isinstance(raw, list) or len(raw) > MAX_IMPORT_MEDIA:
         errors.append(f"media must be a list of at most {MAX_IMPORT_MEDIA} entries.")
+        return []
+    if not raw:
         return []
     limit = services_of(Settings).max_upload_bytes
     parsed: list[BundleMedia] = []

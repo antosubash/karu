@@ -505,8 +505,9 @@ async def test_commands_manage_tokens(client: TestClient) -> None:
 
     [token] = await client.app.api_tokens.all()
     assert token.expires_at is not None and token.user_id == ada.id
-    assert (await console.run("token:revoke", str(token.id))).exit_code == 0
-    assert (await console.run("token:revoke", str(token.id))).exit_code == 1
+    assert token.id in listed  # whole, to copy it into token:revoke
+    assert (await console.run("token:revoke", token.id)).exit_code == 0
+    assert (await console.run("token:revoke", token.id)).exit_code == 1
     assert "No API tokens" in (await console.run("token:list")).output
     assert "Deleted 0" in (await console.run("token:prune", "--days=1")).output
     assert (await console.run("token:create", "t", "--scope=*", "--user=404")).exit_code == 1

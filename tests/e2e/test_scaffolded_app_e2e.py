@@ -138,6 +138,8 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await page.get_by_role("link", name="Log in").click()
 
         await page.get_by_role("link", name="Forgot your password?").click()
+        # The login page has an Email field too, so wait until it is gone.
+        await page.get_by_role("heading", name="Forgot your password?").wait_for()
         await fill(Email="ada@example.com")
         await press("Send me a link")
         await page.get_by_role("status").wait_for()

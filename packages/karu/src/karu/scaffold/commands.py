@@ -73,7 +73,7 @@ class NewCommand:
             help="Database driver: picks the karu[...] extra and seeds DB_URL in .env.",
         ),
         click.Option(
-            ["--redis"], is_flag=True, help="Add the karu[redis] extra and REDIS_URL to .env."
+            ["--redis"], is_flag=True, help="Add the karu[redis] extra, and queue jobs in Redis."
         ),
         ValueOption(["--karu-source"], default="auto", show_default=True, help=KARU_SOURCE_HELP),
         click.Option(["--no-git"], is_flag=True, help="Don't start a git repository."),
@@ -115,6 +115,7 @@ class NewCommand:
         steps += [
             "uv run python main.py migrate",
             "uv run python main.py serve",
+            *(["uv run python main.py queue:work"] if c.params["redis"] else []),
             "uv run pytest",
         ]
         for step in steps:

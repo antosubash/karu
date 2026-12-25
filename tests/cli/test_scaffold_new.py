@@ -110,8 +110,18 @@ def test_db_and_redis_flags_choose_extras_and_env(tmp_path: Path) -> None:
     env = (target / ".env").read_text(encoding="utf-8")
     assert "DB_URL=postgresql+psycopg://" in env
     assert "REDIS_URL=redis://" in env
+    assert "QUEUE_DRIVER=redis\n" in env
+    # The worker is a process of its own, so what it shares with the server has to be in Redis too.
+    assert "CACHE_DRIVER=redis\n" in env
+    assert "BROADCAST_DRIVER=redis\n" in env
     with pytest.raises(ValueError, match="--db"):
         scaffold_app("other", dest_dir=tmp_path, api=True, db="oracle")
+
+
+def test_without_redis_jobs_run_at_once(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    assert "\nQUEUE_DRIVER=" not in (target / ".env").read_text(encoding="utf-8")
+    assert "Jobs run at once" in (target / "README.md").read_text(encoding="utf-8")
 
 
 async def test_new_prints_working_next_steps(tmp_path: Path) -> None:
@@ -119,6 +129,7 @@ async def test_new_prints_working_next_steps(tmp_path: Path) -> None:
     assert code == 0, out
     assert "uv sync" in out
     assert "main.py migrate" in out
+    assert "queue:work" not in out
     assert "uv run pytest" in out
     assert str(KARU_PROJECT) in out  # tells the user where karu is installed from
 
@@ -143,6 +154,7 @@ def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
          "--karu-source", "pypi"],
     )  # fmt: skip
     assert res.exit_code == 0, res.output
+    assert "main.py queue:work" in res.output
     project = _pyproject(tmp_path / "clicked")["project"]
     assert project["dependencies"] == ["karu[postgres,schedule,redis]"]
 
@@ -156,12 +168,15 @@ def test_env_example_and_readme_name_the_chosen_services(tmp_path: Path, kind: s
     example = (target / ".env.example").read_text(encoding="utf-8").splitlines()
     assert "DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/my_shop" in example
     assert "REDIS_URL=redis://127.0.0.1:6379/0" in example
+    assert "QUEUE_DRIVER=redis" in example
     assert ("OPENAPI_ENABLED=true" in example) == (kind == "api")
     if kind == "api":
         assert any("anyone who can reach them" in line for line in example)
     readme = (target / "README.md").read_text(encoding="utf-8")
     assert "queue:work" in readme
     assert "PostgreSQL database named `my_shop`" in readme
+    assert "Jobs wait in Redis until `queue:work` runs them" in readme
+    assert "Jobs run at once" not in readme
     assert "docs_dir" in readme
     # Tests run on SQLite, which the postgres extra alone does not install.
     assert "karu[sqlite,testing]" in _pyproject(target)["dependency-groups"]["dev"]

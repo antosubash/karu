@@ -86,7 +86,23 @@ class Response:
             changes["headers"] = self.headers.mutablecopy()
         if "cookies" not in changes:
             changes["cookies"] = list(self.cookies)
-        return replace(self, **changes)
+        if type(self) is not Response:
+            return replace(self, **changes)
+        # Several middleware copy every response, and replace() takes three times as long.
+        copy = Response(
+            status=self.status,
+            headers=changes.pop("headers"),
+            body=self.body,
+            cookies=changes.pop("cookies"),
+            stream_factory=self.stream_factory,
+            file_path=self.file_path,
+            filename=self.filename,
+            content_disposition_type=self.content_disposition_type,
+            media_type=self.media_type,
+        )
+        for name, value in changes.items():
+            setattr(copy, name, value)
+        return copy
 
     def with_status(self, status: int) -> Response:
         return self._clone(status=status)
@@ -111,6 +127,10 @@ class Response:
     def with_vary(self, value: str) -> Response:
         """Add names to ``Vary``, separated by commas. Those it already has are left out."""
         updated = self.headers.mutablecopy()
+        if "," not in value and "vary" not in updated:
+            if name := value.strip():
+                updated.append("vary", name)
+            return self._clone(headers=updated)
         seen: set[str] = set()
         tokens: list[str] = []
         for raw in (*updated.getlist("vary"), value):

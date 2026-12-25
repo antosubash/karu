@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from karu import Registrar, require_app
+from karu.schedule import (
+    ScheduledTaskFailed,
+    ScheduledTaskFinished,
+    ScheduledTaskSkipped,
+    ScheduledTaskStarting,
+)
 from karu.session import StartSession
 
 from karu_admin.access import is_member
@@ -17,6 +23,7 @@ from karu_admin.resources import Resource, sections_of
 from karu_admin.routes import routes_at
 from karu_admin.rules import Rule, ability, no_one
 from karu_admin.settings import Settings
+from karu_admin.task_runs import on_failed, on_finished, on_skipped, on_starting
 
 _HERE = Path(__file__).parent
 
@@ -35,7 +42,7 @@ class AdminPackage:
     """Who may use the panel, given the signed-in user. By default whom ``admin:grant`` let in."""
 
     can_operate: Rule = no_one
-    """Who may see the failed jobs, and run them again or delete them. By default nobody."""
+    """Who may see and run failed jobs and scheduled tasks. By default nobody."""
 
     session: StartSession = field(default_factory=StartSession)
     """The same as in the app's own middleware, if that gives ``StartSession`` a store."""
@@ -53,6 +60,10 @@ class AdminPackage:
         r.vendor_assets("admin", _HERE / "assets")
         r.translations(_HERE / "locales")
         r.bare(routes_at(self.path, self.session))
+        r.listen(ScheduledTaskStarting, on_starting)
+        r.listen(ScheduledTaskFinished, on_finished)
+        r.listen(ScheduledTaskFailed, on_failed)
+        r.listen(ScheduledTaskSkipped, on_skipped)
         r.on_startup(_check_users)
 
 

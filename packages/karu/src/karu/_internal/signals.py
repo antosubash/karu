@@ -8,7 +8,13 @@ import signal
 from collections.abc import Generator
 from contextvars import ContextVar
 
-__all__ = ["being_cancelled", "clear_cancellation", "stop_on_signals", "wait_for_stop"]
+__all__ = [
+    "being_cancelled",
+    "clear_cancellation",
+    "keep_signal_handlers",
+    "stop_on_signals",
+    "wait_for_stop",
+]
 
 
 # The events that the signal handlers of an enclosing ``stop_on_signals`` set.
@@ -52,6 +58,25 @@ def stop_on_signals(stop_event: asyncio.Event | None) -> Generator[None]:
         _stop_events.reset(token)
         for sig in installed:
             loop.remove_signal_handler(sig)
+
+
+@contextlib.contextmanager
+def keep_signal_handlers() -> Generator[None]:
+    """Let ``stop_on_signals`` inside leave the handlers of the process alone.
+
+    For a command that runs within another program, such as a web server with its own handlers.
+    That one has to set the app's ``stop_event`` when it stops. Without such a program, or inside
+    another ``stop_on_signals``, this changes nothing.
+    """
+    has_none = signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    if has_none or _stop_events.get() is not None:
+        yield
+        return
+    token = _stop_events.set([])
+    try:
+        yield
+    finally:
+        _stop_events.reset(token)
 
 
 async def wait_for_stop(*events: asyncio.Event, delay: float) -> bool:

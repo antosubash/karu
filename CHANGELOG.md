@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Views:** a package can bring its own error pages. A route group with `.error_views("billing")` uses `billing::errors/<status>` and `billing::errors/<N>xx` before the app's error views.
 - **URLs:** `app.urls.route_path("posts.show", post)`, and `route_path()` in templates, give a route's address without the host. Links made with it stay on the host the visitor is on.
 - **Models:** `orm.hidden_fields(Post)` names the fields that must not be shown, for code that works with any model, and `orm.from_key(session, Post, text)` finds the record for a key that isn't in the route, or answers with a 404.
+- **Scheduler:** `app.schedule.run_task(app, task)` runs one task now, due or not, and `app.schedule.key_of(task)` names a task the same way in every process. Listeners of its events can use the database, also when your own code calls `run_due()`, and those events have `started_at` and `by_hand`. `next_due()` returns None for a date that never comes, such as 30 February, instead of raising an error that also broke `schedule:list`.
 - **Queues:** `app.queue.failed_jobs(limit=50)`, `find_failed()` and `forget_failed()` give typed `FailedJob` records with the job's name, arguments, error and time, on every connection that stores failed jobs.
 - **Testing:** `karu.testing.postgres_schema()` gives a test an empty PostgreSQL schema of its own.
 
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Logging:** log lines cost less, because Karu no longer searches text for secrets that can't hold one. The access log line of a JSON request takes about a third of the time.
 - **HTTP:** a small JSON request takes about 20% less time in Karu, which sets up a route's middleware once, finds routes without parameters directly, and copies response headers less often.
+- **HTTP:** JSON of plain rows is made about three times as fast, and each middleware that adds a header to a response costs less.
 - **Database:** `db.session()` costs less. A block that loads one row takes about 5% less time in Python.
 - **Database:** `db.table()` reads cost about 25% less time in Python when the app has run the same query before with other values.
 - **Database:** each statement of a session costs a little less time in Python.

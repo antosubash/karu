@@ -10,7 +10,7 @@ from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHea
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
-from karu_admin.handlers import changes, dashboard, deletions, jobs, records, sessions
+from karu_admin.handlers import changes, dashboard, deletions, jobs, records, schedule, sessions
 from karu_admin.middleware import RequireAccess, RequireOperator, signed_in_user
 from karu_admin.urls import login_address
 
@@ -72,3 +72,5 @@ def _operator_pages(router: Router) -> None:
     router.get("/jobs/{connection}/{job}", jobs.show).name("jobs.show")
     router.post("/jobs/{connection}/{job}/retry", jobs.store).name("jobs.store")
     router.post("/jobs/{connection}/{job}/delete", jobs.destroy).name("jobs.destroy")
+    router.get("/schedule", schedule.index).name("schedule.index")
+    router.post("/schedule/{task}/run", schedule.store).name("schedule.store")

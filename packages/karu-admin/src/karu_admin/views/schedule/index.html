@@ -1,0 +1,51 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Schedule") }}{% endblock %}
+{% block content %}
+{% for problem in problems %}
+<p class="problem" role="alert">{{ problem }}</p>
+{% endfor %}
+{% if rows | selectattr("late") | list %}
+<p class="problem" role="alert">{{ _("Some tasks should have run again since. Is schedule:work running?") }}</p>
+{% endif %}
+<p class="count">{{ ngettext("{n} scheduled task", "{n} scheduled tasks", rows | length) }}</p>
+{% if rows %}
+<div class="scroll" role="region" aria-label="{{ _('Schedule') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Task") }}</th>
+        <th scope="col">{{ _("When") }}</th>
+        <th scope="col">{{ _("Next run") }}</th>
+        <th scope="col">{{ _("Last run") }}</th>
+        <th scope="col"><span class="unseen">{{ _("Run") }}</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.name }}{% if row.description %}<div class="count">{{ row.description }}</div>{% endif %}</td>
+        <td><span class="code">{{ row.cron }}</span> {{ row.timezone }}{% if row.filters %}<div class="count">{{ row.filters }}</div>{% endif %}</td>
+        <td>{{ row.next }}</td>
+        <td class="text">
+          {{ row.status }} {{ row.started_at }}
+          {% if row.late %}<div class="wrong">{{ _("Late") }}</div>{% endif %}
+          {% if row.run and row.run.error %}
+          <div class="wrong">{{ row.run.error }}</div>
+          {% if row.succeeded_at %}<div class="count">{{ _("Last worked {when}", when=row.succeeded_at) }}</div>{% endif %}
+          {% endif %}
+        </td>
+        <td>
+          {% if row.run_url %}
+          <form method="post" action="{{ row.run_url }}">
+            {{ csrf_field() }}
+            <button class="quiet" type="submit" aria-label="{{ _('Run {task} now', task=row.name) }}">{{ _("Run now") }}</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

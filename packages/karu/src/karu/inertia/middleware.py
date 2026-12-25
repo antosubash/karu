@@ -16,6 +16,7 @@ from karu.i18n._translate import translate_detail
 from karu.inertia.page import relative_url
 from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
+from karu.web._error_views import retry_url, visitor_message
 from karu.web.errors import (
     Errors,
     bad_render_result,
@@ -163,10 +164,13 @@ class InertiaMiddleware:
                 for key, val in answer.headers.items():
                     resp = resp.with_header(key, val)
                 return resp
+            props = {"status": answer.status_code, "message": visitor_message(answer)}
+            if (retry := retry_url(request, answer.status_code)) is not None:
+                props["retry_url"] = retry
             resp = await mgr.render(
                 request,
                 mgr.error_component,
-                {"status": answer.status_code, "message": message},
+                props,
                 status=answer.status_code,
             )
             for key, val in answer.headers.items():

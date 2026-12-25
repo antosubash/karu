@@ -345,7 +345,8 @@ class Failer(Protocol):
 
     ``fail`` returns the failed job's UUID, or an empty string for a lapsed reservation.
     ``failed_jobs`` returns the oldest first. A driver that can do so without reading them all may
-    also have ``failed_count()``, and ``latest_failed(limit)``, which returns the newest first.
+    also have ``failed_count()``, which ``/metrics`` reports, and ``latest_failed(limit)``, which
+    returns the newest first.
     """
 
     async def fail(

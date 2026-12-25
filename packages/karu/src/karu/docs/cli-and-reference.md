@@ -62,7 +62,7 @@ Every command supports:
 
 | Command | Arguments / Flags | Description |
 | --- | --- | --- |
-| `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--shutdown-timeout=<sec>] [--quiet] [--reload]` | Process queued jobs in priority queue order |
+| `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--shutdown-timeout=<sec>] [--quiet] [--metrics-port=<port>] [--metrics-host=127.0.0.1] [--reload]` | Process queued jobs in priority queue order |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed jobs |
 | `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job's payload and traceback |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Re-queue one or all failed jobs |

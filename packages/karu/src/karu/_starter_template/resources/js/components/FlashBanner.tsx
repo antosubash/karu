@@ -1,14 +1,38 @@
 import type { ReactNode } from "react";
-import { usePage } from "@inertiajs/react";
+import { useEffect, useState } from "react";
+import { HttpNetworkError } from "@inertiajs/core";
+import { router, usePage } from "@inertiajs/react";
+import { useI18n } from "../hooks/useI18n";
 
 type FlashBannerProps = {
   children: ReactNode;
 };
 
-/** Default layout displaying flashed errors (such as a 419 page-expired form submit). */
+/** Whether the last visit got no answer, as when the server or the connection is down. */
+function useUnreachable(): boolean {
+  const [unreachable, setUnreachable] = useState(false);
+  useEffect(() => {
+    const stops = [
+      router.on("start", () => setUnreachable(false)),
+      router.on("networkError", (event) => {
+        // A page that fails to load arrives here too, and that is a bug, not the network.
+        if (event.detail.error instanceof HttpNetworkError) {
+          setUnreachable(true);
+        }
+      }),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+  return unreachable;
+}
+
+/** Default layout that shows flashed errors and a visit that could not reach the server. */
 export function FlashBanner({ children }: FlashBannerProps) {
+  const { _ } = useI18n();
   const { flash } = usePage();
-  const message = typeof flash.error === "string" && flash.error ? flash.error : null;
+  const message = useUnreachable()
+    ? _("The server could not be reached. Please try again.")
+    : flash.error;
 
   return (
     <>

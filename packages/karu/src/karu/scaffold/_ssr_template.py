@@ -244,7 +244,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "        schedule=schedule.register,\n"
         "        listeners=LISTENERS,\n"
         "        jobs=JOBS,\n"
-        "        routes=Routes(web=web.register, bare=web.register_bare),\n"
+        '        routes=Routes(web=web.register, bare=web.register_bare, ready="/ready"),\n'
         "        register=register,\n"
         "        middleware=_configure_middleware,\n"
         "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
@@ -308,6 +308,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu.testing import TestClient\n\n\n"
         "async def test_home_renders_a_csrf_protected_form(client: TestClient) -> None:\n"
         '    (await client.get("/up")).assert_ok()\n'
+        '    (await client.get("/ready")).assert_ok()\n'
         '    home = await client.get("/", headers={"Accept": "text/html"})\n'
         "    home.assert_ok()\n"
         '    home.assert_see("Welcome to {{app_name}}")\n'

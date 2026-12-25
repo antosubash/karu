@@ -12,7 +12,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from karu.i18n._translate import current_locale
+from karu.i18n._translate import current_locale, tr
 from karu.log._secret_text import normalize_extra_keys, redact_text
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web.request import Request
@@ -138,7 +138,9 @@ def _collapse_library_frames(text: str) -> str:
     return "".join(parts)
 
 
-def render_prod_html(status: int, detail: str, *, request: Request | None = None) -> Response:
+def render_prod_html(
+    status: int, detail: str, *, request: Request | None = None, retry: str | None = None
+) -> Response:
     """The page a visitor gets when the app has no ``errors/`` view for ``status``."""
     from karu.brand.middleware import theme_mode
 
@@ -162,13 +164,18 @@ def render_prod_html(status: int, detail: str, *, request: Request | None = None
         if sheet is not None
         else ""
     )
+    retry_link = (
+        f'<p><a href="{html.escape(retry, quote=True)}">{html.escape(tr("Try again"))}</a></p>'
+        if retry is not None
+        else ""
+    )
     body = (
         "<!doctype html>"
         f'<html lang="{html.escape(locale, quote=True)}" dir="{direction}"{theme_attr}><head>'
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         f"<title>{title}</title>{link_tag}{_STYLE}</head>"
-        f"<body><main><h1>{status}</h1><p>{safe_detail}</p></main></body></html>"
+        f"<body><main><h1>{status}</h1><p>{safe_detail}</p>{retry_link}</main></body></html>"
     )
     return html_response(body, status=status)
 

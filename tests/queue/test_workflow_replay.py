@@ -1654,14 +1654,14 @@ async def test_a_try_that_times_out_while_a_failure_in_it_is_saved_undoes_that_f
     async def slow_record(run_id: str, kind: str, *args: Any, **kwargs: Any) -> Any:
         if kind == "step_failed" and slow:
             slow.pop()
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(1.3)
         return await record(run_id, kind, *args, **kwargs)
 
     monkeypatch.setattr(flow.manager.store, "record_event", slow_record)
     work = flow.call("x", OSError("down"))
 
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
-        return await ctx.step("outer", lambda: ctx.step("x", work), tries=2, timeout=0.1)
+        return await ctx.step("outer", lambda: ctx.step("x", work), tries=2, timeout=1)
 
     run_id = await flow.start(body)
     await flow.work()
@@ -1902,7 +1902,7 @@ async def test_a_timeout_during_a_save_undoes_failures_at_every_depth(
     async def slow_record(run_id: str, kind: str, key: str, *args: Any, **kwargs: Any) -> Any:
         if kind == "step_failed" and "mid #" in key and slow:
             slow.pop()
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(1.3)
         return await record(run_id, kind, key, *args, **kwargs)
 
     monkeypatch.setattr(flow.manager.store, "record_event", slow_record)
@@ -1912,7 +1912,7 @@ async def test_a_timeout_during_a_save_undoes_failures_at_every_depth(
         async def mid() -> Any:
             return await ctx.step("x", work)
 
-        return await ctx.step("outer", lambda: ctx.step("mid", mid), tries=2, timeout=0.2)
+        return await ctx.step("outer", lambda: ctx.step("mid", mid), tries=2, timeout=1)
 
     run_id = await flow.start(body)
     await flow.work()

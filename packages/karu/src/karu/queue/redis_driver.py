@@ -18,6 +18,7 @@ from karu.queue._redis_scripts import (
     PUSH_SCRIPT,
     RELEASE_SCRIPT,
     RENEW_SCRIPT,
+    WAITING_SCRIPT,
 )
 from karu.queue.contracts import (
     JobEnvelope,
@@ -93,6 +94,9 @@ class RedisDriver:
         """Return a key for one ``ack()`` or ``fail()``, which only a resend of it finds set."""
         return f"{self._prefix}settled:{uuid.uuid4().hex}"
 
+    def _queue_names_k(self) -> str:
+        return f"{self._prefix}queue_names"
+
     def _failed_k(self) -> str:
         return f"{self._prefix}failed"
 
@@ -107,16 +111,18 @@ class RedisDriver:
         stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
         await self._client.eval(
             PUSH_SCRIPT,
-            4,
+            5,
             self._payload_k(job_id),
             self._ready_k(stored.queue),
             self._delayed_k(stored.queue),
             self._attempts_k(),
+            self._queue_names_k(),
             job_id,
             stored.to_json(),
             str(available_at),
             str(now),
             str(stored.attempts),
+            stored.queue,
         )
         return make_receipt(stored.queue, job_id, "")
 
@@ -211,6 +217,30 @@ class RedisDriver:
         ready = int(await self._client.llen(self._ready_k(queue)))
         delayed = int(await self._client.zcard(self._delayed_k(queue)))
         return ready + delayed
+
+    async def waiting_since(self) -> dict[str, float]:
+        """Return since when each queue has a job that a worker could take. See ``Sizer``."""
+        now = now_ts(self._clock)
+        waiting: dict[str, float] = {}
+        for name in await self._client.smembers(self._queue_names_k()):
+            queue = decode_redis_text(name)
+            ready, delayed, reserved = await self._client.eval(
+                WAITING_SCRIPT,
+                5,
+                self._ready_k(queue),
+                self._delayed_k(queue),
+                self._reserved_k(queue),
+                self._owners_k(queue),
+                self._queue_names_k(),
+                self._payload_prefix(),
+                queue,
+            )
+            times = [float(time) for time in (ready, delayed) if time]
+            if reserved:
+                times.append(float(reserved) + self._retry_after)
+            if times and (since := min(times)) <= now:
+                waiting[queue] = since
+        return waiting
 
     async def clear(self, queue: str = "default") -> int:
         """Delete the jobs that no worker is running; return how many there were."""

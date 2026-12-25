@@ -172,6 +172,7 @@ Drivers exported by `karu.queue`:
 `QueueManager` (`app.queue`) supports:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
+- What waits: `pending_count(queue)`, and `waiting_since()`, which returns since when each queue has had a job that no worker took, for example `{"mail": datetime(...)}`. A time long ago means that `queue:work` doesn't run for that queue or can't keep up. Jobs delayed until later, and queues where nothing waits, are left out. On Redis, a queue counts from the first job that this version of Karu puts on it.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
 - Batch lookup: `await app.queue.batches.find(batch_id)` returns the `Batch` (or `None`) with `total_jobs`, `pending_jobs`, `failed_jobs`, `progress()`, `finished()`, `cancelled()`; `await app.queue.batches.cancel(batch_id)` cancels it.
 - The `sync` queue runs each job of a `bulk` or batch, then raises the first error. A batch with `allow_failures=True` doesn't raise.
@@ -191,7 +192,7 @@ Passing an unregistered lambda, closure, bound method, or unregistered job raise
 
 **Sync jobs** run in a thread of their own. Python can't stop a thread, so after a timeout the job counts as failed while its thread runs on. Its next try waits at least `QUEUE_RETRY_AFTER`.
 
-**Custom drivers.** `ack()` and `release()` return `False` when the reservation has lapsed, and `fail()` returns an empty string. A driver whose `push()` runs the job itself sets `runs_inline = True`. Add `retry_after` and `renew(receipt_id)` (the `Renewer` protocol) to have reservations renewed. Check a driver with `karu.testing.contracts.contract_queue_driver`.
+**Custom drivers.** `ack()` and `release()` return `False` when the reservation has lapsed, and `fail()` returns an empty string. A driver whose `push()` runs the job itself sets `runs_inline = True`. Add `retry_after` and `renew(receipt_id)` (the `Renewer` protocol) to have reservations renewed. Check a driver with `contract_queue_driver` from `karu.testing.contracts`, and one that has `waiting_since()` also with `contract_lapsed_jobs`, given a `retry_after` below a second.
 
 Worker resilience: when the queue can't be reached, `queue:work` reports `queue.worker.poll_failed` and tries again, waiting up to 30 seconds between tries. It still exits with an error if the first poll fails, or with `--once` or `--stop-when-empty`. Once a job is acknowledged (or failed), post-processing — unique-lock release, chain advance, batch counters and callbacks, lifecycle events — is contained. Transient errors (for example SQLite `database is locked`) are retried up to three times, then reported as `queue.job.bookkeeping_failed`; the worker keeps running. If processing crashes before the job is settled (for example a `JobProcessing` listener raises), the error is reported as `queue.worker.job_crashed` and the job is released for retry, or failed once its tries are used up.
 - Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.

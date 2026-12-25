@@ -19,6 +19,7 @@ from karu.config import DatabaseConfig, HashingConfig
 from karu.db import DB, open_db
 from karu.hash.hasher import Hasher
 from karu.mail.transports import LogTransport, MemoryTransport
+from karu.queue import JobEnvelope
 from karu.queue.database import DatabaseDriver, create_queue_tables
 from karu.queue.drivers_local import MemoryDriver
 from karu.schema.runner import Schema
@@ -29,6 +30,7 @@ from karu.testing.contracts import (
     contract_cache_lock,
     contract_cache_store,
     contract_hasher,
+    contract_lapsed_jobs,
     contract_mail_transport,
     contract_queue_driver,
     contract_session_store,
@@ -169,7 +171,45 @@ async def test_queue_contract_redis() -> None:
     try:
         prefix = f"karu_q_contract_{uuid.uuid4().hex[:8]}:"
         await contract_queue_driver(RedisDriver(client, prefix=prefix))
+        driver = RedisDriver(client, prefix=prefix)
+        assert await driver.waiting_since() == {}
+        assert await client.smembers(f"{prefix}queue_names") == set()  # empty queues are forgotten
+        await driver.push(JobEnvelope(id="1", job_name="broken", payload={}))
+        await driver.push(JobEnvelope(id="2", job_name="done", payload={}))
+        await driver.push(JobEnvelope(id="3", job_name="waits", payload={}, available_at=1.5))
+        await client.set(f"{prefix}payload:1", "{")
+        await client.delete(f"{prefix}payload:2")
+        await client.hset(f"{prefix}owners:default", "3", "123")  # a worker runs a copy of it
+        assert await driver.waiting_since() == {"default": 1.5}
+        await driver.clear()
     finally:
+        await client.aclose()
+
+
+async def test_lapsed_jobs_memory() -> None:
+    await contract_lapsed_jobs(MemoryDriver(retry_after=0.2))
+
+
+async def test_lapsed_jobs_database(db_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    try:
+        await create_queue_tables(Schema(db))
+        await contract_lapsed_jobs(DatabaseDriver(db, retry_after=0.2))
+    finally:
+        await db.close()
+
+
+async def test_lapsed_jobs_redis() -> None:
+    import redis.asyncio as aioredis
+
+    from karu.queue.redis_driver import RedisDriver
+
+    client = aioredis.from_url(require_redis())
+    driver = RedisDriver(client, prefix=f"karu_q_{uuid.uuid4().hex[:8]}:", retry_after=0.2)
+    try:
+        await contract_lapsed_jobs(driver)
+    finally:
+        await driver.clear()
         await client.aclose()
 
 

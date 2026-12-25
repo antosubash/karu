@@ -14,6 +14,7 @@ from karu.testing.live import LiveServer, live_server
 from karu.testing.mail import MailFake
 from karu.testing.notification import NotificationFake, fake_notifications
 from karu.testing.process import ProcessFake
+from karu.testing.queries import assert_query_count, record_queries
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
 from karu.testing.search import SearchFake, fake_search
@@ -52,6 +53,7 @@ __all__ = [
     "WebSocketClosed",
     "WebSocketSession",
     "WorkflowFake",
+    "assert_query_count",
     "assert_translations_complete",
     "call_asgi",
     "fake_ai",
@@ -63,6 +65,7 @@ __all__ = [
     "fake_search",
     "fake_workflows",
     "live_server",
+    "record_queries",
     "require_postgres",
     "require_redis",
     "run_lifespan",

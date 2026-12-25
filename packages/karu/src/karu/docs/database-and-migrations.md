@@ -1,6 +1,6 @@
 # Database and Migrations
 
-Database features require `karu[sqlite]` or `karu[postgres]` (both include `sqlalchemy[asyncio]` and `alembic`). Karu uses **SQLAlchemy Core** and local Alembic `Operations` — never SQLAlchemy ORM or global `alembic.op`.
+Database features require `karu[sqlite]` or `karu[postgres]` (both include `sqlalchemy[asyncio]` and `alembic`). The query builder and migrations use **SQLAlchemy Core** and local Alembic `Operations`, never the global `alembic.op`. [Models](models-and-factories.md) are SQLAlchemy ORM classes.
 
 ## Opening a Database (`karu.db`)
 
@@ -58,6 +58,8 @@ How the builder treats a query:
 - `count()`, `sum()`, `avg()`, `min()`, `max()` and `exists()` cover the rows of distinct, grouped and union queries. `order_by()`, `limit()` and `offset()` on a union apply to the whole union.
 - `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` on a query with a join, union, `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. To change the first rows only, use `where_in("id", query.select("id").order_by("id").limit(100))`.
 - On SQLite, datetimes with a time zone are stored and compared in UTC, also as parameters of raw SQL.
+
+**Models and the query builder.** `db.table("posts")` works on the table, not on the model. So it also returns rows that `orm.SoftDeletes` marks as deleted, its `delete()` removes rows for good, its writes don't set `updated_at`, and it sends no model events. Add `.where_null("deleted_at")` and set `updated_at` yourself, or use a `select(Post)` or `update(Post)` in a [session](#sqlalchemy-sessions-dbsession), which do both.
 
 ### Decimals on SQLite
 
@@ -163,6 +165,8 @@ A rule without a name is called `uq_<table>_<columns>`, `idx_<table>_<columns>` 
 
 On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other changes, such as dropping a column or adding a constraint, rebuild the table with Alembic's `batch_alter_table` and keep its indexes, triggers, checks and generated columns. A migration on SQLite runs with foreign keys off and checks them before it commits, so a rebuild can't delete rows that reference the table. If the database already had rows with a missing parent, the migration fails only when it ends with more of them. For the same reason `ON DELETE CASCADE` doesn't run inside a migration: delete the child rows yourself, or the migration fails and is undone. Outside migrations, use `async with schema.transaction():` for the same behaviour; inside a plain `db.transaction()`, rebuilding a table that others reference is refused. Dropping a column also drops the indexes and checks that use it, on both databases. A table with a `COLLATE` clause can't be rebuilt, because the clause would be lost. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
 
+**Unique among rows that aren't deleted.** With soft deletes, a deleted row keeps its slug, so `t.string("slug").unique()` refuses a new row with the same one. Use a partial index instead, on both databases: `t.index("slug", unique=True, where="deleted_at IS NULL")`. The validation rule then needs the same condition: `Unique(Post, where={"deleted_at": None})`. `upsert()` can't find an existing row by such an index, and raises an error.
+
 **Changing a type** never loses a value without an error. If a value doesn't fit the new type, the migration stops and the table stays as it was. SQLite converts text that is exactly a number, date, time or JSON, and PostgreSQL asks how to convert text. Say it with `using=`, which takes the SQL for the new value and works on both:
 
 ```python
@@ -198,7 +202,7 @@ async def up(s: Schema) -> None:
 migration = Migration(name="m20260101_create_posts", up=up)
 ```
 
-To undo a migration that already ran, write a new one that reverses it. While you develop, change the migration and run `migrate:fresh`, which deletes all data.
+There is no `down()` on purpose: undoing a change to a table that is in use rarely brings its data back. Karu doesn't write migrations from your models either, so change both. To undo a migration that already ran, write a new one that reverses it. While you develop, change the migration and run `migrate:fresh`, which deletes all data.
 
 ### Repairing rules that 0.2.1 made on one column
 

@@ -345,24 +345,6 @@ async def destroy(request: Request) -> Response:
 
 `attempt_throttled()` counts failed tries for one address from one network, and takes as long for an unknown address as for a wrong password. `redirect_intended(request, fallback)` goes to the page that `Authenticate` turned the visitor away from. Keep the logout a `DELETE` that redirects to an Inertia page.
 
-The login page shows `flash.status`, so tell TypeScript about it:
-
-`resources/js/global.d.ts`
-
-```tsx
-// Karu flashes validation errors as Record<string, string[]> (every message per field), not
-// Inertia's default first-message strings; tell @inertiajs/core so `form.errors.email` is a
-// string[]. Add your shared props here too, e.g. `sharedPageProps: { auth: { user: User | null } }`.
-import "@inertiajs/core";
-
-declare module "@inertiajs/core" {
-  export interface InertiaConfig {
-    errorValueType: string[];
-    flashDataType: { status?: string };
-  }
-}
-```
-
 `resources/js/pages/Sessions/Create.tsx`
 
 ```tsx

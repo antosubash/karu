@@ -16,7 +16,6 @@ type NotesProps = {
 export default function Notes({ notes }: NotesProps) {
   const { _, ngettext } = useI18n();
   const { flash } = usePage();
-  const flashStatus = typeof flash.status === "string" ? flash.status : null;
   const form = useForm({ title: "", body: "" });
   const titleError = form.errors.title?.[0];
   const bodyError = form.errors.body?.[0];
@@ -51,8 +50,8 @@ export default function Notes({ notes }: NotesProps) {
           </span>
         </div>
 
-        {flashStatus ? (
-          <p role="status">{flashStatus}</p>
+        {flash.status ? (
+          <p role="status">{flash.status}</p>
         ) : null}
 
         <section className="rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">

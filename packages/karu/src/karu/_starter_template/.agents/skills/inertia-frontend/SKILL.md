@@ -73,7 +73,7 @@ async def dashboard(request: Request) -> Response:
 - Props are public: pass a response model with the fields the page needs, not a database model, which sends every column that isn't `orm.HIDDEN`.
 - Initial HTML responses embed the page payload in `<script data-page="app" type="application/json">...</script>` (escaped safely via `html_safe_json_dumps()`).
 - Prop helpers: `lazy`, `optional`, `always`, `defer`, `merge`, `deep_merge`, `once`, `scroll` (takes a cursor or offset paginator, or a callable returning one), `live` (`LiveProp`, `LIVE_EVENT_NAME`, `broadcast_live`), plus `preserve_big_integers` (`JS_MAX_SAFE_INT`).
-- TypeScript: Karu's `errors` prop is `Record<string, string[]>`; `resources/js/global.d.ts` augments `@inertiajs/core` (`errorValueType: string[]`), so render `form.errors.email?.[0]`. Add `sharedPageProps`/`flashDataType` there.
+- TypeScript: Karu's `errors` prop is `Record<string, string[]>`; `resources/js/global.d.ts` augments `@inertiajs/core` (`errorValueType: string[]`), so render `form.errors.email?.[0]`. Add `sharedPageProps` and more `flashDataType` keys than `error` and `status` there.
 - `render_errors=True` renders the `Error` page for HTML/Inertia requests but keeps JSON errors (and `X-Karu-Reason`) for JSON clients.
 - Shared data & errors/flash: `share`, `share_request`, `flash` (`INERTIA_FLASH_KEY`), `location` (`validate_inertia_location`). Ordinary validation errors redirect `303` and flash the `errors` prop when a session is attached and the request does not expect JSON (otherwise JSON/Precognition requests return `422`).
 - History: the pages of a signed-in user are encrypted in the browser's history and unreadable after a logout, if the logout leads to an Inertia page.

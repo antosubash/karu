@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -47,6 +48,7 @@ def test_the_example_module_works_in_a_new_app(tmp_path: Path) -> None:
         assert path.is_file() or "/actions/" in name, f"the commands did not make {name}"
         path.write_text(code, encoding="utf-8")
 
+    shutil.rmtree(target / "resources/js/pages/PublishedPosts")  # as the example says
     web = target / "app/routes/web.py"
     routes = web.read_text(encoding="utf-8").split("def _web_routes", 1)[0]
     routes = routes.replace(
@@ -128,6 +130,14 @@ BROKEN = {
     "app/notifications/hello.py": "class Hello: ...",
     "app/routes/admin.py": "",
     "app/workflows/review.py": "class Review: ...",
+    "app/blocks/quote.py": "Quote = object()",
+    "app/models/comment_policy.py": (
+        "from karu import auth\n"
+        "class CommentPolicy:\n"
+        "    update = auth.Ability(lambda user, row: False, name='comment.update')"
+    ),
+    "resources/js/pages/Old/Index.tsx": "export default function Old() { return null; }",
+    "resources/views/pages/old/index.html": "old",
 }
 
 
@@ -140,6 +150,23 @@ RIGHT = {
         "    id: Mapped[int] = mapped_column(primary_key=True)"
     ),
     "app/models/__init__.py": "__all__ = ['RefundPolicy']",
+    # A function and the class that it returns.
+    "app/actions/api_principal.py": (
+        "class ApiPrincipal: ...\n"
+        "async def api_principal() -> ApiPrincipal:\n    return ApiPrincipal()"
+    ),
+    "app/blocks/banner.py": "Banner = object()",
+    "app/actions/use_banner.py": (
+        "from app.blocks.banner import Banner\nasync def use_banner() -> object:\n    return Banner"
+    ),
+    # A part of a page, and the page that Karu renders for errors.
+    "resources/js/pages/Error.tsx": "export default function Error() { return null; }",
+    "resources/js/pages/Posts/_Row.tsx": "export default function Row() { return null; }",
+    "resources/js/pages/Posts/Index.tsx": 'import Row from "./_Row";\nexport default Row;',
+    "app/actions/show_posts.py": "async def show_posts() -> str:\n    return 'Posts/Index'",
+    "resources/views/pages/posts/_row.html": "row",
+    "resources/views/pages/posts/list.html": '{% include "pages/posts/_row.html" %}',
+    "app/actions/list_posts.py": "async def list_posts() -> str:\n    return 'pages.posts.list'",
 }
 
 
@@ -147,7 +174,7 @@ def test_the_check_names_every_file_that_differs(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
     for name, code in (BROKEN | RIGHT).items():
         path = target / name
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(code, encoding="utf-8")
     done = run([sys.executable, "-m", "pytest", "-q", "tests/test_standards.py"], target)
     assert done.returncode == 1

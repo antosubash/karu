@@ -170,7 +170,7 @@ A forgotten `with` fails instead of letting the real service run: after `client.
 
 ## An App's Own Structure
 
-`contract_app_structure(app)` checks that every file under `app/` is in the standard place, has the standard shape and is used: a handler has a route and a feature test, a job is in `JOBS`, a page that a handler renders exists. It lists every problem at once, with what to do about it. New apps call it in `tests/test_standards.py`:
+`contract_app_structure(app)` checks that every file under `app/` is in the standard place, has the standard shape and is used: a handler has a route and a feature test, a job is in `JOBS`, a page that a handler renders exists. A page or a `pages/` template that nothing names or imports is reported too, and so are a policy and a page builder block (in `app/blocks/`) that no other code mentions. It reads names from the code, so put a page whose name the code computes in `exempt`. It lists every problem at once, with what to do about it. New apps call it in `tests/test_standards.py`:
 
 ```python
 from karu.testing import TestClient

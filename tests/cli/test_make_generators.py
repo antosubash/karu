@@ -201,6 +201,25 @@ async def test_a_new_policy_allows_nobody(client: TestClient) -> None:
 """,
         encoding="utf-8",
     )
+    (app / "actions" / "may_update.py").write_text(
+        """\"\"\"Who may change what.\"\"\"
+
+from __future__ import annotations
+
+from karu import auth
+
+from app.models.blog_post import BlogPost
+from app.models.blog_post_policy import BlogPostPolicy
+from app.models.user import User
+from app.models.user_policy import UserPolicy
+
+
+async def may_update(post: BlogPost, other: User) -> None:
+    await auth.authorize(BlogPostPolicy.update, post)
+    await auth.authorize(UserPolicy.update, other)
+""",
+        encoding="utf-8",
+    )
     assert_checks_pass(target)
 
 

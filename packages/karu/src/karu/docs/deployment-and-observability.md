@@ -140,10 +140,12 @@ def record_checkout() -> None:
         metrics.counter("app_checkouts_total", "Completed checkouts").inc()
 ```
 
-- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, and queue dispatch/process/failure/depth counters.
+- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, `karu_queue_jobs_total` (by `queue` and `status`: `dispatched`, `processed`, `failed`), `karu_queue_depth`, and `karu_queue_failed_jobs`, the number of failed jobs that a queue connection has stored.
 - When `auth_token` is set, `/metrics` requires `Authorization: Bearer <token>`.
 - `/metrics` is excluded from OpenAPI schemas.
-- **Multi-worker note:** Each worker maintains its own in-process `MetricsRegistry`, so Karu warns when metrics are enabled with `WEB_CONCURRENCY > 1`.
+- **Queue workers:** Each process counts its own work, so the `processed` and `failed` counts are in the `queue:work` process and not in the web server's `/metrics`. Start the worker with `--metrics-port=9100` (and `--metrics-host=0.0.0.0` if Prometheus runs on another host), and let Prometheus scrape it as a second target. The path and token are the same as for the web server, so set `METRICS_AUTH_TOKEN` before you open the port to other hosts. Give each worker on one host its own port.
+- **Alert on failed jobs:** `karu_queue_failed_jobs` is counted in the store, so the web server reports it too, without a scrape of the workers: `karu_queue_failed_jobs > 0`. Every process that is scraped and reaches the store reports the same number, so use `max`, not `sum`. It covers the default queue connection and every other connection that several processes share, if the driver has `failed_count()`, as Karu's own do. `sync` and `discard` keep no failed jobs, and with `memory` each process only knows its own.
+- **Multi-worker note:** Each web worker maintains its own in-process `MetricsRegistry`, so Karu warns when metrics are enabled with `WEB_CONCURRENCY > 1`.
 
 ## OpenTelemetry Tracing (`karu.tracing`)
 

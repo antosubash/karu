@@ -28,7 +28,7 @@
       <tr>
         <td class="code" data-label="{{ _('Name') }}">{{ row.name }}</td>
         <td data-label="{{ _('The app\'s own rule') }}">{{ row.rule }}</td>
-        <td data-label="{{ _('Switched here') }}">{{ row.switched }}</td>
+        <td data-label="{{ _('Switched here') }}">{% if row.switched %}{{ row.switched }}{% else %}<span class="empty">—</span>{% endif %}</td>
         <td class="row-buttons" data-label="{{ _('Change') }}">
           {{ button(row.on_url, _("Turn on"), row.name) }}
           {{ button(row.off_url, _("Turn off"), row.name) }}

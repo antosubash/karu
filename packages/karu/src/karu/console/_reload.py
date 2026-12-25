@@ -61,7 +61,8 @@ def _child_settings(command: Command, c: ConsoleContext) -> tuple[dict[str, str]
     configured = c.app.config.server.shutdown_timeout
     if getattr(command, "manages_lifespan", False):
         drain = min(configured, _SERVER_DRAIN)
-        return {"SERVER_SHUTDOWN_TIMEOUT": str(drain)}, drain + _HOOK_GRACE
+        # Twice: open requests may take that long, and then background tasks again.
+        return {"SERVER_SHUTDOWN_TIMEOUT": str(drain)}, 2 * drain + _HOOK_GRACE
     # A worker gets the time it would get on any other stop, to finish its jobs.
     timeout = c.params.get("shutdown_timeout")
     return {}, (configured if timeout is None else timeout) + _HOOK_GRACE

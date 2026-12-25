@@ -15,20 +15,20 @@
     {{ csrf_field() }}
 
     <label for="title">{{ _("Title") }}</label>
-    <input id="title" name="title" type="text" value="{{ old('title') }}" required maxlength="255" placeholder="{{ _('e.g. Pricing') }}" autofocus>
-    {% if error("title") %}<p class="kp-field-error">{{ error("title") }}</p>{% endif %}
+    <input id="title"{% if error("title") %} aria-invalid="true" aria-describedby="title-error"{% endif %} name="title" type="text" value="{{ old('title') }}" required maxlength="255" placeholder="{{ _('e.g. Pricing') }}" autofocus>
+    {% if error("title") %}<p class="kp-field-error" id="title-error">{{ error("title") }}</p>{% endif %}
 
     <label for="slug">{{ _("URL slug") }} <span class="kp-optional">({{ _("optional") }})</span></label>
-    <input id="slug" name="slug" type="text" value="{{ old('slug') }}" maxlength="160" placeholder="{{ _('Leave empty to generate from title (e.g. docs/intro)') }}">
-    {% if error("slug") %}<p class="kp-field-error">{{ error("slug") }}</p>{% endif %}
+    <input id="slug"{% if error("slug") %} aria-invalid="true" aria-describedby="slug-error"{% endif %} name="slug" type="text" value="{{ old('slug') }}" maxlength="160" placeholder="{{ _('Leave empty to generate from title (e.g. docs/intro)') }}">
+    {% if error("slug") %}<p class="kp-field-error" id="slug-error">{{ error("slug") }}</p>{% endif %}
 
     <label for="locale">{{ _("Locale") }} <span class="kp-optional">({{ _("optional") }})</span></label>
-    <input id="locale" name="locale" type="text" value="{{ old('locale') or default_locale }}" maxlength="16" placeholder="en">
-    {% if error("locale") %}<p class="kp-field-error">{{ error("locale") }}</p>{% endif %}
+    <input id="locale"{% if error("locale") %} aria-invalid="true" aria-describedby="locale-error"{% endif %} name="locale" type="text" value="{{ old('locale') or default_locale }}" maxlength="16" placeholder="en">
+    {% if error("locale") %}<p class="kp-field-error" id="locale-error">{{ error("locale") }}</p>{% endif %}
 
     <label for="description">{{ _("Meta description") }} <span class="kp-optional">({{ _("optional") }})</span></label>
-    <textarea id="description" name="description" rows="2" maxlength="500" placeholder="{{ _('Short summary shown in search results') }}">{{ old('description') }}</textarea>
-    {% if error("description") %}<p class="kp-field-error">{{ error("description") }}</p>{% endif %}
+    <textarea id="description"{% if error("description") %} aria-invalid="true" aria-describedby="description-error"{% endif %} name="description" rows="2" maxlength="500" placeholder="{{ _('Short summary shown in search results') }}">{{ old('description') }}</textarea>
+    {% if error("description") %}<p class="kp-field-error" id="description-error">{{ error("description") }}</p>{% endif %}
 
     <fieldset class="kp-presets">
       <legend>{{ _("Starter template") }}</legend>

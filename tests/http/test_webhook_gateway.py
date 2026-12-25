@@ -19,6 +19,7 @@ from karu.cache import DatabaseStore, create_cache_tables
 from karu.config import DatabaseConfig
 from karu.config.env import Env
 from karu.config.models import from_env
+from karu.crypt import generate_key
 from karu.db import DBError, open_db
 from karu.docs import read_doc
 from karu.log import create_logger
@@ -34,6 +35,8 @@ from karu.web.response import json_response
 # ---------------------------------------------------------------------------
 # GW-001: Response(..., headers=dict) coerces to MutableHeaders
 # ---------------------------------------------------------------------------
+
+_KEY = generate_key()
 
 
 def test_response_coerces_plain_mapping_headers_to_mutable_headers() -> None:
@@ -212,7 +215,7 @@ async def test_wildcard_trusted_proxies_warns_in_production_only(
     default_prod_cfg = from_env(Env({"APP_ENV": "production"}))
     assert default_prod_cfg.server.trusted_proxies == ()
 
-    prod_cfg = from_env(Env({"APP_ENV": "production", "TRUSTED_PROXIES": "*"}))
+    prod_cfg = from_env(Env({"APP_ENV": "production", "APP_KEY": _KEY, "TRUSTED_PROXIES": "*"}))
     assert prod_cfg.server.trusted_proxies == ("*",)
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
@@ -225,7 +228,9 @@ async def test_wildcard_trusted_proxies_warns_in_production_only(
         for rec in caplog.records
     )
 
-    explicit_cfg = from_env(Env({"APP_ENV": "production", "TRUSTED_PROXIES": "127.0.0.1,::1"}))
+    explicit_cfg = from_env(
+        Env({"APP_ENV": "production", "APP_KEY": _KEY, "TRUSTED_PROXIES": "127.0.0.1,::1"})
+    )
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
         async with run_lifespan(

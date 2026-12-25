@@ -34,7 +34,7 @@ if __name__ == "__main__":
     karu.run(options)
 ```
 
-Save it as `main.py`, and `python main.py serve` starts it on port 8000.
+Save it as `main.py`, and `APP_ENV=local python main.py serve` starts it on port 8000. Without `APP_ENV`, Karu takes it to be in production and asks for an `APP_KEY`.
 
 ## What's Included
 

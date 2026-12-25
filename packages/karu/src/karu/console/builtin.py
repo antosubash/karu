@@ -229,6 +229,7 @@ class ServeCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()
+        c.app.check_production()  # before Uvicorn, which would exit with its own code
         cfg = c.app.config
         host = c.params["host"] or cfg.server.host
         port = cfg.server.port if c.params["port"] is None else c.params["port"]

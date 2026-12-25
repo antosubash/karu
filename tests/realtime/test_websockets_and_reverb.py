@@ -320,7 +320,8 @@ async def test_live_uvicorn_websocket_handshake_and_echo() -> None:
     def web_routes(r: Router) -> None:
         r.websocket("/echo/{id}", echo_ws)
 
-    app = App(Options(routes=Routes(web=web_routes), env=Env({"APP_URL": "http://127.0.0.1"})))
+    env = Env({"APP_ENV": "local", "APP_URL": "http://127.0.0.1"})
+    app = App(Options(routes=Routes(web=web_routes), env=env))
 
     async with (
         live_server(app) as server,

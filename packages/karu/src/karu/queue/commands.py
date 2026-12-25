@@ -42,6 +42,7 @@ class QueueWorkCommand:
     """Run the async queue worker loop."""
 
     name = "queue:work"
+    production_worker = True  # see Console.execute
     description = "Process jobs from the queue."
     params = (
         ValueOption(

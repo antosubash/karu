@@ -39,7 +39,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Type check: `uv run ty check packages/karu/src packages/karu-admin packages/karu-pages tests starter`
 - Run all tests: `uv run pytest -n 4` (build the starter frontend first, see below)
 - Build the starter frontend: `pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build`
-- Run the starter app: `uv run python starter/main.py migrate`, then `uv run python starter/main.py serve`
+- Run the starter app: copy `starter/.env.example` to `starter/.env` and run `uv run karu key:generate --env-file starter/.env` once. Then `uv run python starter/main.py migrate` and `uv run python starter/main.py serve`
 - Run the documentation tests: `uv run pytest -m docs`
 - Compare the speed of a change: `uv run python benchmarks/request_cpu.py --save before.json`, then `--compare before.json`
 

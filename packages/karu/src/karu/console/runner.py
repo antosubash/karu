@@ -228,6 +228,9 @@ class Console:
                 )
 
         wants_ticks = _wants_ticks(command, ctx)
+        # A worker or scheduler is held to what a server is, also when it stops after one run.
+        if wants_ticks or getattr(command, "production_worker", False):
+            self._app.check_production()
         await self._app._startup(hooks=_wants_startup_hooks(command, ctx))
         try:
             async with enter_unit(self._app):

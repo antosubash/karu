@@ -41,6 +41,9 @@ def _admin_panel() -> AdminPackage:
     """The panel at /admin, for the people let in with admin:grant."""
     created_at, updated_at = gettext_noop("Created at"), gettext_noop("Updated at")
     return AdminPackage(
+        # The starter has no roles, so everyone let in with admin:grant may also run the app's
+        # failed jobs. Their arguments can hold private data: give a narrower rule if need be.
+        can_operate=anyone,
         resources=(
             Resource(
                 Note,
@@ -68,7 +71,7 @@ def _admin_panel() -> AdminPackage:
                 },
                 columns=(User.name, User.email),
             ),
-        )
+        ),
     )
 
 

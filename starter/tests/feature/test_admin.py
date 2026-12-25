@@ -64,3 +64,15 @@ async def test_adds_changes_and_deletes_a_note_under_the_apps_rules(client: Test
             assert (await db.table("notes").get())[0]["title"] == "Buy bread"
             (await client.post(f"/admin/data/notes/delete/{note['id']}")).assert_redirect()
         assert await db.table("notes").get() == []
+
+
+async def test_shows_failed_jobs_to_admins_only(client: TestClient) -> None:
+    async with client.refresh_database():
+        member = await UserFactory().create(email="ada@example.com", email_verified_at=now())
+        other = await UserFactory().create()
+        (await client.command().run("admin:grant", "ada@example.com")).assert_success()
+
+        client.acting_as(other)
+        (await client.get("/admin/jobs")).assert_forbidden()
+        client.acting_as(member)
+        (await client.get("/admin/jobs")).assert_ok()

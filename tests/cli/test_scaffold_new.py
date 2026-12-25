@@ -150,13 +150,21 @@ def test_env_example_and_readme_name_the_chosen_services(tmp_path: Path, kind: s
     example = (target / ".env.example").read_text(encoding="utf-8").splitlines()
     assert "DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/my_shop" in example
     assert "REDIS_URL=redis://127.0.0.1:6379/0" in example
-    assert ("OPENAPI_ENABLED=true" in example) == (kind == "api")
+    openapi = [line for line in example if line.startswith("OPENAPI_ENABLED=true")]
+    assert bool(openapi) == (kind == "api")
+    assert all("anyone who can reach them" in line for line in openapi)
     readme = (target / "README.md").read_text(encoding="utf-8")
     assert "queue:work" in readme
     assert "PostgreSQL database named `my_shop`" in readme
     assert "docs_dir" in readme
     # Tests run on SQLite, which the postgres extra alone does not install.
     assert "karu[sqlite,testing]" in _pyproject(target)["dependency-groups"]["dev"]
+
+
+def test_a_sqlite_api_app_has_its_database_checked_for_readiness(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for name in (".env", ".env.example"):
+        assert "DB_URL=sqlite+aiosqlite:///storage/karu.db" in (target / name).read_text()
 
 
 async def test_new_starts_a_git_repository_only_outside_one(tmp_path: Path) -> None:

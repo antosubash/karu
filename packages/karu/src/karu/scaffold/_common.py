@@ -60,6 +60,7 @@ GITIGNORE = (
     ".ruff_cache/\n"
     ".venv/\n"
     "storage/*.db*\n"
+    "storage/app/\n"
     "storage/cache/\n"
     "storage/logs/\n"
     "storage/sessions/\n"
@@ -200,12 +201,13 @@ def env_example_content(
     """``.env.example`` with the chosen services set, so a fresh clone knows what it needs."""
     slug = app_name.lower().replace("-", "_")
     for name, value in {**_service_settings(slug, db=db, redis=redis), **extra}.items():
-        line = f"{name}={value}"
-        example, found = re.subn(
-            rf"(?m)^(# )?{name}=.*$", line.replace("\\", "\\\\"), example, count=1
-        )
-        if not found:
-            example += f"{line}\n"
+        # Keep a comment after the value: it may warn about what setting it does.
+        found = re.search(rf"(?m)^(?:# )?{name}=\S*(?P<comment>[ \t]+#.*)?$", example)
+        if found is None:
+            example += f"{name}={value}\n"
+        else:
+            line = f"{name}={value}{found['comment'] or ''}"
+            example = example[: found.start()] + line + example[found.end() :]
     return example
 
 

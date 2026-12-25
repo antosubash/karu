@@ -187,6 +187,9 @@ def scaffold_app(
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
     # Settings an API app starts with on a developer's machine; production sets its own.
     extra = {"OPENAPI_ENABLED": "true"} if api else {}
+    if api and db == "sqlite":
+        # /ready only checks a database that the app has been told about.
+        extra["DB_URL"] = "sqlite+aiosqlite:///storage/karu.db"
     example = target / ".env.example"
     example.write_text(
         env_example_content(

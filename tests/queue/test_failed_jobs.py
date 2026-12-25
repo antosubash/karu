@@ -26,7 +26,7 @@ from karu.queue import (
     RedisDriver,
     create_queue_tables,
 )
-from karu.queue.contracts import format_job_exception
+from karu.queue.contracts import decode_reserved, format_job_exception
 from karu.redis import Connections
 from karu.schema import Schema
 from karu.testing import record_queries
@@ -81,8 +81,8 @@ async def test_failed_jobs_are_read_newest_first(kind: str) -> None:
         assert await queue.find_failed(newest.uuid) is None
 
 
-async def _fail(driver: Any, name: str = "job") -> str:
-    await driver.push(JobEnvelope(id="", job_name=name, payload={}))
+async def _fail(driver: Any, name: str = "job", payload: dict[str, Any] | None = None) -> str:
+    await driver.push(JobEnvelope(id="", job_name=name, payload=payload or {}))
     return await driver.fail(*await driver.pop(("default",)), ValueError("no"), connection="main")
 
 
@@ -117,6 +117,18 @@ async def test_an_unreadable_job_cannot_be_retried() -> None:
     driver._failed[failed]["payload"] = "{"
     with pytest.raises(QueueError, match="can't be read"):
         await queue.retry_failed(failed)
+
+
+async def test_a_job_that_the_worker_could_not_read_cannot_be_retried() -> None:
+    driver = MemoryDriver()
+    queue = QueueManager({"main": driver}, default="main")
+    broken = decode_reserved("{SECRET", job_id="1", queue="default", attempts=1)
+    failed = await _fail(driver, broken.job_name, broken.payload)
+    with pytest.raises(QueueError, match="can't be read"):
+        await queue.retry_failed(failed)
+    job = await queue.find_failed(failed)
+    assert job is not None
+    assert (job.job_name, job.arguments) == ("", {})
 
 
 async def test_the_older_failed_jobs_stay_in_the_database() -> None:

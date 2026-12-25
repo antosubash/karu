@@ -13,6 +13,7 @@ from karu.cache.stores_local import MemoryStore
 from karu.queue._debounce import debounce_key_for
 from karu.queue.chains import MemoryBatchStore
 from karu.queue.contracts import (
+    UNREADABLE_JOB,
     BulkPusher,
     Failer,
     JobEnvelope,
@@ -229,10 +230,13 @@ async def retry_failed_impl(
     record = await drv.find_failed(fail_uuid)
     if record is None:
         raise QueueError(f"Failed job {fail_uuid!r} not found.")
+    unreadable = f"Failed job {fail_uuid!r} can't be read, so it can't run again."
     try:
         env = JobEnvelope.from_json(str(record["payload"]))
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        raise QueueError(f"Failed job {fail_uuid!r} can't be read, so it can't run again.") from exc
+        raise QueueError(unreadable) from exc
+    if env.job_name == UNREADABLE_JOB:
+        raise QueueError(unreadable)
     # Retrying by hand always runs the job: a cancelled batch would drop it, and so would a newer
     # dispatch of a debounced job. The batch has counted the job already.
     env = replace(

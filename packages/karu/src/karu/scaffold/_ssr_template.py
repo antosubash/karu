@@ -36,7 +36,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "```bash\n"
         "uv sync\n"
         "uv run python main.py migrate\n"
-        "uv run python main.py serve\n"
+        "uv run python main.py serve --reload\n"
         "uv run pytest\n"
         "```\n"
     ),

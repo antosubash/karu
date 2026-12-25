@@ -8,6 +8,7 @@ from karu._internal.json import encode_json_str
 from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
 from karu.console._click import ValueOption
+from karu.console._reload import RELOAD_OPTION
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import (
     extract_job_name,
@@ -57,6 +58,7 @@ class QueueWorkCommand:
         click.Option(["--once"], is_flag=True, help="Process one job, then stop."),
         click.Option(["--stop-when-empty"], is_flag=True, help="Stop when the queue is empty."),
         click.Option(["--quiet"], is_flag=True, help="Don't print a line for each job."),
+        RELOAD_OPTION,
     )
 
     tick_process = "queue"

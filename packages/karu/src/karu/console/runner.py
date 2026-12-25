@@ -14,6 +14,7 @@ from rich.console import Console as RichConsole
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
 from karu.console._click import check_params, parse, split_params, unknown_command_message
+from karu.console._reload import reload_wanted, run_reloading
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -190,6 +191,9 @@ class Console:
 
         if self._app is None:
             return await _run_command(command, ctx, isolated_code)
+
+        if reload_wanted(command, ctx):
+            return await run_reloading(command, ctx)
 
         if getattr(command, "manages_lifespan", False) or not enter_app:
             async with enter_unit(self._app):

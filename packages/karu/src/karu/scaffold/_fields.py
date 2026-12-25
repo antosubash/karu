@@ -29,7 +29,7 @@ TABLE_NAMES = frozenset({"id", "created_at", "updated_at"})
 # Fields can't have these names: the base class or the body of the class uses them.
 MODEL_NAMES = frozenset(
     {*TABLE_NAMES, *kwlist, "metadata", "registry", "mapped_column", "relationship"}
-    | {"bool", "date", "datetime", "float", "int", "str", "time", "timedelta"}
+    | {"bool", "date", "datetime", "float", "int", "str", "time"}
 )
 
 
@@ -49,7 +49,7 @@ _DECIMAL = "from decimal import Decimal"
 _NOW, _TODAY = "from karu.dates import now", "from karu.dates import today"
 _TIME, _LATER = "from datetime import time", "from datetime import timedelta"
 # Names of the end of a period, so that a factory's row doesn't end when it starts.
-_END_RE = re.compile(r"(^|_)(end|ends|ended|close|closes|closed|finish|finishes|finished)(_|$)")
+_END_RE = re.compile(r"(^|_)(end|ends|close|closes|finish|finishes)(_|$)")
 _KINDS = {
     "string": _Kind(
         'string("{name}", 255)', "str", "fake.sentence(nb_words=3)", column_type="String(255)"

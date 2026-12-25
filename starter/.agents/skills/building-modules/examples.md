@@ -40,7 +40,7 @@ from karu.schema import Blueprint, Schema
 
 def _define(t: Blueprint) -> None:
     t.id()
-    t.foreign_id("author_id").index().constrained("users", on_delete="cascade")
+    t.foreign_id("author_id").index().constrained("users", on_delete="restrict")
     t.string("title", 200)
     t.text("body")
     t.timestamp_tz("published_at").nullable().index()
@@ -66,7 +66,7 @@ from datetime import datetime
 from typing import Self
 
 from karu import orm
-from sqlalchemy import ForeignKey, Select, select
+from sqlalchemy import ForeignKey, Select, String, select
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -80,7 +80,7 @@ class Post(orm.Timestamps, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    title: Mapped[str]
+    title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str]
     published_at: Mapped[datetime | None] = mapped_column(default=None)
     author: Mapped[User] = relationship(init=False)

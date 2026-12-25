@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx2
 
-from karu.testing._sse import ServerSentEvent, SSEParser
+from karu.testing._sse import ServerSentEvent, SSEParser, split_lines
 from karu.testing.web import TestResponse
 
 __all__ = ["ServerSentEvent", "StreamingTestResponse", "open_stream"]
@@ -45,7 +45,16 @@ class StreamingTestResponse(TestResponse):
     async def sse(self) -> AsyncIterator[ServerSentEvent]:
         """Yield parsed Server-Sent Events as they arrive (comments are skipped)."""
         parser = SSEParser()
-        async for line in self._response.aiter_lines():
+        rest = ""
+        async for text in self._response.aiter_text():
+            rest += text
+            held = "\r" if rest.endswith("\r") else ""  # its "\n" may be in the next piece
+            *lines, rest = split_lines(rest.removesuffix(held))
+            rest += held
+            for line in lines:
+                if (event := parser.feed(line)) is not None:
+                    yield event
+        for line in split_lines(rest):
             if (event := parser.feed(line)) is not None:
                 yield event
 

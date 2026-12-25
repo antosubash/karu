@@ -15,6 +15,7 @@ from karu.testing import (
     fake_broadcast,
     two_apps,
 )
+from karu.testing._sse import split_lines
 from karu.web import json_response
 
 FAKES: dict[str, Callable[[TestClient], Any]] = {
@@ -115,3 +116,25 @@ async def test_request_modes_can_be_chained() -> None:
 async def test_two_apps_with_redis_broadcast_through_redis() -> None:
     async with two_apps(redis_url="redis://127.0.0.1:1/0") as (a, b):
         assert a.app.config.broadcast.driver == b.app.config.broadcast.driver == "redis"
+
+
+async def test_a_chained_mode_is_undone_as_a_whole() -> None:
+    async with TestClient(_app([])) as client:
+        for chain in (
+            lambda: client.without_csrf().acting_as(1),
+            lambda: client.acting_as(1).without_csrf(),
+        ):
+            with chain():
+                assert client._csrf_disabled and client._acting_as_id == 1
+            assert not client._csrf_disabled and client._acting_as_id is None
+
+
+async def test_seeding_does_not_run_past_a_fake_that_was_never_entered() -> None:
+    async with TestClient(_app([])) as client:
+        client.fake_mail()
+        with pytest.raises(RuntimeError, match=r"fake_mail.*never entered"):
+            await client.seed_once()
+
+
+def test_sse_lines_split_on_cr_and_lf_only() -> None:
+    assert split_lines("data: a\u2028b\r\nx\ry\n") == ["data: a\u2028b", "x", "y", ""]

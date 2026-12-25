@@ -61,4 +61,4 @@ async def test_a_raw_id_cannot_pass_a_token_guard_and_the_failure_says_so() -> N
     async with TestClient(_app()) as client:
         res = await client.acting_as(3).get("/me")
         res.assert_unauthorized()
-        assert "pass the user object" in res.diagnostics()
+        assert "the user object, not its id" in res.diagnostics()

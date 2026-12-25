@@ -135,6 +135,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         scope: bool = True,
     ) -> RefreshDatabase:
         """Roll back each test; also binds ``client.scope()`` for model calls in the block."""
+        self._require_fakes_entered()  # ``seed=True`` runs seeders
         refresh = RefreshDatabase(
             self,
             seed=seed,
@@ -150,6 +151,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         seeders: Sequence[Any] | None = None,
         mute_events: bool = False,
     ) -> list[str]:
+        self._require_fakes_entered()
         return await _seed_once(self, seeders=seeders, mute_events=mute_events)
 
     async def __aenter__(self) -> Self:

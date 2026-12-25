@@ -34,6 +34,20 @@ class Restore:
             raise AttributeError(name)
         return getattr(self._client, name)
 
+    # A chained mode gives back one handle for the whole chain, so ``with`` undoes all of it.
+    def acting_as(self, user: Any | None) -> Restore:
+        return self._then(self._client.acting_as(user))
+
+    def without_csrf(self) -> Restore:
+        return self._then(self._client.without_csrf())
+
+    def _then(self, latest: Restore) -> Restore:
+        def _restore() -> None:
+            latest._restore()
+            self._restore()
+
+        return Restore(self._client, _restore)
+
     def __enter__(self) -> Self:
         return self
 
@@ -124,7 +138,9 @@ class ClientModes:
 
     def _acting_as_hint(self, status: int) -> str | None:
         if status == 401 and self._acting_as_id is not None and self._acting_as_user is None:
-            return "acting_as() got a raw id, which a via() guard can't use: pass the user object"
+            return (
+                "if a via() guard protects this route, pass acting_as() the user object, not its id"
+            )
         return None
 
     def _apply_request_modes(self, scope: MutableMapping[str, Any]) -> None:

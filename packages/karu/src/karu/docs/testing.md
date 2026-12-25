@@ -147,7 +147,7 @@ queue.assert_pushed(BuildReport)
 disk.assert_exists("reports/5.csv")
 ```
 
-A forgotten `with` fails instead of letting the real service run: after `client.fake_http()` without one, the client's next request (or `scope()`, `command()`, `tick()`, `websocket()`, or leaving the client) raises `RuntimeError`, and so does an assertion on a fake that was never entered. This holds for `client.lottery()` and `client.refresh_database()` too. Rules such as `fake()` and `prevent_stray_requests()` can be added before the block. `client.fake_disk()` replaces the app's default disk, or the one you name, and `as` gives the `StorageFake`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
+A forgotten `with` fails instead of letting the real service run: after `client.fake_http()` without one, the client's next request (or `scope()`, `command()`, `tick()`, `websocket()`, `seed_once()`, `refresh_database()`, or leaving the client) raises `RuntimeError`, and so does an assertion on a fake that was never entered. This holds for `client.lottery()` and `client.refresh_database()` too. Rules such as `fake()` and `prevent_stray_requests()` can be added before the block. `client.fake_disk()` replaces the app's default disk, or the one you name, and `as` gives the `StorageFake`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

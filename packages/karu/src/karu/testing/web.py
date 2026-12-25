@@ -10,7 +10,7 @@ from typing import Any, Self
 import httpx2
 
 from karu.testing._json_assert import JsonAssertions
-from karu.testing._sse import SSEParser
+from karu.testing._sse import SSEParser, split_lines
 
 __all__ = ["TestResponse"]
 
@@ -166,7 +166,7 @@ class TestResponse(JsonAssertions):
         parser = SSEParser()
         pieces: list[str] = []
         chunks = 0
-        for line in (*self._response.text.splitlines(), ""):
+        for line in (*split_lines(self._response.text), ""):
             event = parser.feed(line)
             if event is None or event.data == "[DONE]":
                 continue

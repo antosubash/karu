@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from karu._internal.json import decode_json
 
-__all__ = ["SSEParser", "ServerSentEvent"]
+__all__ = ["SSEParser", "ServerSentEvent", "split_lines"]
+
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def split_lines(text: str) -> list[str]:
+    """Split on CR, LF and CRLF only. ``str.splitlines()`` also splits on U+2028 and others,
+    which JSON data may hold unescaped."""
+    return _LINE_END.split(text)
 
 
 @dataclass(frozen=True, slots=True)

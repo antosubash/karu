@@ -54,7 +54,7 @@ def test_generated_pyproject_points_uv_at_the_local_karu_checkout(
 ) -> None:
     target = _scaffold(kind, tmp_path)
     data = _pyproject(target)
-    assert data["project"]["dependencies"] == ["karu[sqlite]"]
+    assert data["project"]["dependencies"] == ["karu[sqlite,schedule]"]
     source = data["tool"]["uv"]["sources"]["karu"]
     assert source["editable"] is True
     assert (target / source["path"]).resolve() == KARU_PROJECT
@@ -100,7 +100,7 @@ def test_pypi_source_writes_no_uv_sources(tmp_path: Path) -> None:
 
 def test_db_and_redis_flags_choose_extras_and_env(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True, db="postgres", redis=True)
-    assert _pyproject(target)["project"]["dependencies"] == ["karu[postgres,redis]"]
+    assert _pyproject(target)["project"]["dependencies"] == ["karu[postgres,schedule,redis]"]
     env = (target / ".env").read_text(encoding="utf-8")
     assert "DB_URL=postgresql+psycopg://" in env
     assert "REDIS_URL=redis://" in env
@@ -137,7 +137,41 @@ def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
          "--karu-source", "pypi"],
     )  # fmt: skip
     assert res.exit_code == 0, res.output
-    assert _pyproject(tmp_path / "clicked")["project"]["dependencies"] == ["karu[postgres,redis]"]
+    project = _pyproject(tmp_path / "clicked")["project"]
+    assert project["dependencies"] == ["karu[postgres,schedule,redis]"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_env_example_and_readme_name_the_chosen_services(tmp_path: Path, kind: str) -> None:
+    target = scaffold_app(
+        "my-shop", dest_dir=tmp_path, api=kind == "api", ssr=kind == "ssr", db="postgres",
+        redis=True,
+    )  # fmt: skip
+    example = (target / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert "DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/my_shop" in example
+    assert "REDIS_URL=redis://127.0.0.1:6379/0" in example
+    assert ("OPENAPI_ENABLED=true" in example) == (kind == "api")
+    readme = (target / "README.md").read_text(encoding="utf-8")
+    assert "queue:work" in readme
+    assert "PostgreSQL database named `my_shop`" in readme
+    assert "docs_dir" in readme
+    # Tests run on SQLite, which the postgres extra alone does not install.
+    assert "karu[sqlite,testing]" in _pyproject(target)["dependency-groups"]["dev"]
+
+
+async def test_new_starts_a_git_repository_only_outside_one(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    args = [f"--dir={tmp_path}", "--api"]
+    code, out = await _new(["first", *args])
+    assert code == 0, out
+    assert (tmp_path / "first" / ".git").is_dir()
+    code, out = await _new(["plain", *args, "--no-git"])
+    assert code == 0, out
+    assert not (tmp_path / "plain" / ".git").exists()
+    code, out = await _new(["nested", f"--dir={tmp_path / 'first'}", "--api"])
+    assert code == 0, out
+    assert not (tmp_path / "first" / "nested" / ".git").exists()
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -258,8 +292,10 @@ def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) ->
 
 def test_bundled_template_pyproject_matches_the_renderer() -> None:
     """The template keeps a pyproject (so ruff/ty see its config); scaffolds regenerate it."""
-    from karu.scaffold._common import render_pyproject
+    from karu.scaffold._common import karu_extras, render_pyproject
 
     bundled = Path(karu.__file__).parent / "_starter_template" / "pyproject.toml"
-    expected = render_pyproject("{{app_name}} built with Karu", extras=("sqlite",), sources="")
+    expected = render_pyproject(
+        "{{app_name}} built with Karu", extras=karu_extras("sqlite", redis=False), sources=""
+    )
     assert bundled.read_text(encoding="utf-8") == expected

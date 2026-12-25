@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 __all__ = [
     "DB_CHOICES",
     "GITIGNORE",
@@ -9,8 +11,10 @@ __all__ = [
     "MIGRATIONS_INIT",
     "TESTS_CONFTEST",
     "agents_tokens",
+    "env_example_content",
     "env_file_content",
     "karu_extras",
+    "readme_services",
     "render_pyproject",
 ]
 
@@ -130,12 +134,17 @@ def karu_extras(db: str, *, redis: bool) -> tuple[str, ...]:
     """The ``karu[...]`` extras for the selected database driver and services."""
     if db not in DB_CHOICES:
         raise ValueError(f"Unsupported --db {db!r}; choose one of: {', '.join(DB_CHOICES)}.")
-    return (db, "redis") if redis else (db,)
+    # "schedule": every app has app/commands/schedule.py, so `schedule:list` must work.
+    return (db, "schedule", "redis") if redis else (db, "schedule")
 
 
 def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str) -> str:
     """Render a standalone ``pyproject.toml`` (deps, uv source, pytest/ruff/ty config)."""
-    dev = ", ".join(f'"{dep}"' for dep in _DEV_DEPENDENCIES)
+    dev_dependencies = list(_DEV_DEPENDENCIES)
+    if "sqlite" not in extras:
+        # Tests run on in-memory SQLite unless tests/conftest.py names another database.
+        dev_dependencies[0] = "karu[sqlite,testing]"
+    dev = ", ".join(f'"{dep}"' for dep in dev_dependencies)
     return (
         "[project]\n"
         'name = "{{app_slug}}"\n'
@@ -175,7 +184,70 @@ def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str)
     )
 
 
-def env_file_content(app_name: str, key: str, *, db: str, redis: bool) -> str:
+def _service_settings(slug: str, *, db: str, redis: bool) -> dict[str, str]:
+    """The settings that point at the services chosen with ``--db`` and ``--redis``."""
+    settings: dict[str, str] = {}
+    if db == "postgres":
+        settings["DB_URL"] = f"postgresql+psycopg://postgres:postgres@127.0.0.1:5432/{slug}"
+    if redis:
+        settings["REDIS_URL"] = "redis://127.0.0.1:6379/0"
+    return settings
+
+
+def env_example_content(
+    example: str, app_name: str, *, db: str, redis: bool, extra: dict[str, str]
+) -> str:
+    """``.env.example`` with the chosen services set, so a fresh clone knows what it needs."""
+    slug = app_name.lower().replace("-", "_")
+    for name, value in {**_service_settings(slug, db=db, redis=redis), **extra}.items():
+        line = f"{name}={value}"
+        example, found = re.subn(
+            rf"(?m)^(# )?{name}=.*$", line.replace("\\", "\\\\"), example, count=1
+        )
+        if not found:
+            example += f"{line}\n"
+    return example
+
+
+def readme_services(app_name: str, *, db: str, redis: bool) -> str:
+    """The README section about the database, background work and documentation."""
+    slug = app_name.lower().replace("-", "_")
+    if db == "postgres":
+        database = (
+            f"Create a PostgreSQL database named `{slug}`, and set the user and password in "
+            "`DB_URL` in `.env`.\nTests run on in-memory SQLite. To run them on PostgreSQL, "
+            "add `DB_URL` to the values in\n`tests/conftest.py`, naming a database that only "
+            "the tests use."
+        )
+    else:
+        database = "The database is the SQLite file `storage/karu.db`. Tests use one in memory."
+    queue = (
+        "Redis must be running at `REDIS_URL`.\nTo run jobs in a worker, set `QUEUE_DRIVER=redis`."
+        if redis
+        else "To run jobs in a worker, set `QUEUE_DRIVER=database` and add a migration that "
+        "calls\n`karu.queue.create_queue_tables`, or create the app with `--redis`."
+    )
+    return (
+        "\n## Database\n\n"
+        f"{database}\n\n"
+        "## Jobs and scheduled tasks\n\n"
+        "Jobs run at once, inside the request that dispatches them.\n"
+        f"{queue}\n\n"
+        "```bash\n"
+        "uv run python main.py queue:work      # run queued jobs\n"
+        "uv run python main.py schedule:work   # run the tasks in app/commands/schedule.py\n"
+        "```\n\n"
+        "## Documentation\n\n"
+        "The guides are installed with Karu. This prints where they are:\n\n"
+        "```bash\n"
+        'uv run python -c "from karu.docs import docs_dir; print(docs_dir())"\n'
+        "```\n"
+    )
+
+
+def env_file_content(
+    app_name: str, key: str, *, db: str, redis: bool, extra: dict[str, str] | None = None
+) -> str:
     """The generated (secret) ``.env``: local defaults plus the selected services."""
     slug = app_name.lower().replace("-", "_")
     lines = [
@@ -186,8 +258,6 @@ def env_file_content(app_name: str, key: str, *, db: str, redis: bool) -> str:
         f"APP_KEY={key}",
         "SESSION_SECURE_COOKIE=false",
     ]
-    if db == "postgres":
-        lines.append(f"DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/{slug}")
-    if redis:
-        lines.append("REDIS_URL=redis://127.0.0.1:6379/0")
+    settings = {**_service_settings(slug, db=db, redis=redis), **(extra or {})}
+    lines += [f"{name}={value}" for name, value in settings.items()]
     return "\n".join(lines) + "\n"

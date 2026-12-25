@@ -19,6 +19,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "# TRUSTED_PROXIES=127.0.0.1,::1  # default is (); set explicit proxy IPs/CIDRs\n"
         "# LOG_FORMAT=json\n"
         "# LOG_ACCESS_LEVEL=info\n"
+        "# OPENAPI_ENABLED=false  # serves /openapi.json and /docs, to anyone who can reach them\n"
         "# CACHE_DRIVER=memory\n"
         "# QUEUE_DRIVER=sync\n"
         "# SESSION_DRIVER=cookie\n"
@@ -42,7 +43,10 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "uv run python main.py migrate\n"
         "uv run python main.py serve\n"
         "uv run pytest\n"
-        "```\n"
+        "```\n\n"
+        "With `OPENAPI_ENABLED=true`, as in `.env`, the API is described at `/openapi.json` and "
+        "`/docs`.\n"
+        "`/up` says the server runs; `/ready` also checks its database and Redis.\n"
     ),
     "main.py": MAIN_PY,
     "app/database/migrations/__init__.py": MIGRATIONS_INIT,
@@ -79,7 +83,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "    return Options(\n"
         "        env=env,\n"
         "        base_path=APP_ROOT,\n"
-        "        routes=Routes(web=None, api=api.register),\n"
+        '        routes=Routes(web=None, api=api.register, ready="/ready"),\n'
         "        register=register,\n"
         "        migrations=MIGRATIONS,\n"
         "        seeders=SEEDERS,\n"
@@ -120,6 +124,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "from karu.testing import TestClient\n\n\n"
         "async def test_ping_returns_ok(client: TestClient) -> None:\n"
         '    (await client.get("/up")).assert_ok()\n'
+        '    (await client.get("/ready")).assert_ok()\n'
         '    ping = await client.get("/api/ping")\n'
         "    ping.assert_ok()\n"
         '    assert ping.json()["status"] == "ok"\n\n\n'

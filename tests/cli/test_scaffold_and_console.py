@@ -176,7 +176,7 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
     target = scaffold_app("my_demo", dest_dir=tmp_path)
 
     pyproject = (target / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'dependencies = ["karu[sqlite]"]' in pyproject
+    assert 'dependencies = ["karu[sqlite,schedule]"]' in pyproject
     assert 'asyncio_mode = "auto"' in pyproject
     assert 'pythonpath = ["."]' in pyproject
 

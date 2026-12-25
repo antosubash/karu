@@ -21,6 +21,7 @@ _HELPERS = {
     "_BARE_VALUE_RE",
     "_BLOCK_RE",
     "_CONTINUED_RE",
+    "_FLAT_RE",
     "_HEADER_OBJECT_END_RE",
     "_INDEX_RE",
     "_LINE_RE",
@@ -33,6 +34,7 @@ _HELPERS = {
     "_QUOTED_VALUE_RE",
     "_SEPARATOR_RE",
     "_TO_NEXT_BRACKET_RE",
+    "_TWO_WORDS_RE",
     "_WORD_START_RE",
 }
 _SEARCHES = {

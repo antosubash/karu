@@ -84,10 +84,11 @@ def scrub_secret_text(text: str, request: Request) -> str:
     keys = _app_secret_keys(request)
     values = {str(val) for key, val in request.headers.items() if _is_secret_header(key, keys)}
     # An error can name only the token, or only the value of one cookie.
-    parts = [c.partition("=")[2] for c in request.headers.get("cookie", "").split(";")]
-    parts.append(request.headers.get("authorization", "").partition(" ")[2])
+    parts = [value.partition(" ")[2] for value in values]
+    parts += [part.partition("=")[2] for value in values for part in re.split("[;,]", value)]
+    parts += [part.strip(' "') for part in parts]
     # A shorter one is in many words, and is no secret.
-    values.update(part.strip() for part in parts if len(part.strip()) >= _MIN_SECRET_LENGTH)
+    values.update(part for part in parts if len(part.strip()) >= _MIN_SECRET_LENGTH)
     return redact_text(text, normalize_extra_keys(keys), also=values)
 
 

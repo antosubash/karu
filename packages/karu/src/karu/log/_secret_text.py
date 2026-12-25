@@ -59,15 +59,23 @@ _SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in SECRET_KEYS)
 _WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 # In ``x-api-key``, and in ``user[password]``, which a URL writes as ``user%5Bpassword%5D``. Not a
 # "/" or a space, so that a path or a sentence that ends in ``token`` isn't a name.
-_SEPARATOR_RE = re.compile(r"(?:%[0-9a-f]{2}|[-_.\[\]])+")
-_PART_END_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[.\[\]])+")
-# In ``password[0]`` and ``token[]``.
-_INDEX_RE = re.compile(r"(?:\[\d{0,9}\]|%5B\d{0,9}%5D){1,4}\Z", re.IGNORECASE)
+_SEPARATOR_RE = re.compile(r"(?:%[0-9a-f]{2}|[-_.:$\[\]])+")
+_PART_END_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[.:$\[\]])+")
+# In ``password[0]``, ``password[first]`` and ``token[]``.
+_INDEX_RE = re.compile(r"(?:\[[\w-]{0,64}\]|%5B[\w-]{0,64}%5D|\.\d{1,9}){1,4}\Z", re.IGNORECASE)
+# In ``API key`` and ``Client Secret``, but not in "Enter a valid token".
+_TWO_WORDS_RE = re.compile(
+    r"(access|api|app|auth|client|csrf|database|db|private|refresh|secret|user)"
+    r" (key|password|secret|token|url)"
+)
 _MAX_CACHED_NAME = 64
 
 
 def normalize_key(key: str) -> str:
-    return _SEPARATOR_RE.sub("_", key.lower().replace(" key", "_key")).strip("_: ")
+    key = key.strip().lower()
+    if words := _TWO_WORDS_RE.fullmatch(key):
+        return f"{words[1]}_{words[2]}"
+    return _SEPARATOR_RE.sub("_", key).strip("_ ")
 
 
 def normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
@@ -82,12 +90,12 @@ def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
 
 @lru_cache(maxsize=1024)
 def _is_secret_name(key: str, extra_keys: frozenset[str]) -> bool:
-    key = _INDEX_RE.sub("", key)
+    before_index = _INDEX_RE.sub("", key)
     suffixes = (*_SECRET_KEY_SUFFIXES, *(f"_{name}" for name in extra_keys))
     last_part = next(filter(None, reversed(_PART_END_RE.split(key))), "")  # of ``card[pin]``
     return any(
         name in SECRET_KEYS or name in extra_keys or name.endswith(suffixes)
-        for text in (key, last_part)
+        for text in (key, last_part, before_index)
         for name in (normalize_key(text), normalize_key(_WORD_START_RE.sub("_", text)))
     )
 
@@ -120,7 +128,7 @@ _QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]++)=")
 # further encoding turns the ``%`` into ``%25``.
 _ENCODED_NAME_RE = re.compile(
     r"""(?:%(?:25){0,8}[0-9A-F]{2}|(?<![\w%-]))([\w-]++)
-        (?:(?:%(?:25){0,8}(?:5B\d*+%(?:25){0,8}5D|5D|2[27]))++(?:%(?:25){0,8}3[AD]|=)|%(?:25){0,8}3[AD])""",
+        (?:(?:%(?:25){0,8}(?:5B[\w-]*+%(?:25){0,8}5D|5D|2[27])){1,4}+(?:%(?:25){0,8}3[AD]|=)|%(?:25){0,8}3[AD])""",
     re.VERBOSE | re.IGNORECASE,
 )
 # The start of an option in a command. A password such as ``-hunter2`` isn't one.
@@ -130,7 +138,7 @@ _FIELD_NAME_RE = re.compile(
     rf"""
     # password=x, x-api-key: x, user[password]=x and API key: x
     (?<![\w-])((?:(?i:access|api|app|private|secret)[ ](?=(?i:key)\b))?[\w-]++)
-        (?:\[\d*+\]|\])*+[^\S\n]*+(?:[:!]=|=>|==?=?|:)[^\S\n]*+
+        (?:\[[\w-]*+\]|\]){{0,4}}+[^\S\n]*+(?:[:!]=|=>|==?=?|:)[^\S\n]*+
     # --password x
     | (?<![\w-])(--[\w-]++)[ \t]++(?!{_OPTION})(?=\S)
     # 'password': 'x', also in JSON inside a string, and config['password'] = 'x'
@@ -148,7 +156,7 @@ _INSIDE_VALUE = r"(?=[\w!@#$%^*+~])(?!amp;|[\w-]{1,64}\]?[ ]?[=:])"
 # A string that was cut off runs to the end of the line, and a long one stops at a frame, so that
 # the rest of a traceback stays readable. An escaped one ends at a quote with as many backslashes
 # as it started with.
-_IN_LONG_STRING = r'(?:(?!\n[ |+]*File ").)*?'
+_IN_LONG_STRING = r'(?:(?!\n[ |+]*File "[^"\n]*", line ).)*?'
 _QUOTED = (
     r"""(?i:[rbuf]{0,2})(?:"""
     rf"""\'{{3}}{_IN_LONG_STRING}\'{{3}}|"{{3}}{_IN_LONG_STRING}"{{3}}|(?:\'{{3}}|"{{3}})[^\n]*"""
@@ -160,18 +168,23 @@ _BARE = rf"(?:[^\s,)\]}}&'\"]|[,&'\")\]}}]{_INSIDE_VALUE})++"
 _QUOTED_VALUE_RE = re.compile(_QUOTED, re.DOTALL)
 _BARE_VALUE_RE = re.compile(_BARE)
 _OPENING_BRACKET_RE = re.compile(r"[\w.]*[(\[{]")
-# Brackets in a string don't count.
+# Brackets in a string don't count. A quote without a second one is an ordinary character.
 _TO_NEXT_BRACKET_RE = re.compile(
-    r"""(?:(\\++)(['"])[^\n]*?(?<!\\)\1\2|'(?:[^'\\\n]|\\.)*+'|"(?:[^"\\\n]|\\.)*+"|[^()\[\]{}'"])*+"""
-    r"([()\[\]{}])"
+    r"""(?:(?<!\\)(\\++)(['"])[^\n]{0,500}?(?<!\\)\1\2|'(?:[^'\\\n]|\\.){0,500}+'"""
+    r"""|"(?:[^"\\\n]|\\.){0,500}+"|[^()\[\]{}])*+([()\[\]{}])"""
 )
+_FLAT_RE = re.compile(r"[^()\[\]{}]*+[)\]}]")
+_MAX_SCANNED = 2_000
 _CLOSING = {"(": ")", "[": "]", "{": "}"}
 _MAX_NESTED = 16
 _LINE_RE = re.compile(r"[^\n]*")
 # What a value goes on with in source code: ``api_key: str | None = 'x'`` and ``f(x) or 'y'``.
-_CONTINUED_RE = re.compile(r"[ \t]*+(?:=(?!=)|[|+%]|(?:or|and|if|else)\b)[ \t]*+")
+_CONTINUED_RE = re.compile(
+    r"[ \t]*+(?:(?:\|[ \t]*+[\w.\[\]]++[ \t]*+)*+=(?!=)[ \t]*+"
+    r"|(?:[|+%]|[=!]=|(?:or|and|if|else)\b)[ \t]*+(?=[A-Za-z]{0,2}\\*+['\"]))"
+)
 # ``password: |`` in YAML, with the value on the lines below.
-_BLOCK_RE = re.compile(r"[|>][-+\d]{0,2}[ \t]*+(?=\n)")
+_BLOCK_RE = re.compile(r"[|>][-+\d]{0,2}[ \t]*+(?:#[^\r\n]*+)?(?=\r?\n)")
 # ``Cookie: a=1; b=2`` and ``Authorization: Digest user="x", response="y"`` take the whole line,
 # but in ``f(cookie=make(a), b=1)`` the value ends before the comma.
 _HEADER_NAMES = ("authorization", "cookie")
@@ -244,7 +257,9 @@ def _limit(spans: Iterable[_Span], text: str) -> list[_Span]:
 def _find_query_values(
     text: str, extra_keys: frozenset[str], name_re: re.Pattern[str]
 ) -> Iterator[_Span]:
-    for name in name_re.finditer(text):
+    position = 0
+    while name := name_re.search(text, position):
+        position = name.end(1)  # what follows can be a name too, as in ``user%5Bpassword%5D``
         if names_secret(name[1], extra_keys) and (value := _QUERY_VALUE_RE.match(text, name.end())):
             yield value.span()
 
@@ -258,8 +273,9 @@ def _find_fields(text: str, extra_keys: frozenset[str]) -> Iterator[_Span]:
     position = 0
     while field := _FIELD_NAME_RE.search(text, position):
         group = field.lastindex or 0
-        # What is inside the quotes of a name can be a field, as in ``'password=x': 1``.
-        position = field.start(group) if group > 2 else field.end()
+        # What is inside the quotes of a name can be a field, as in ``'password=x': 1``, and what
+        # follows a name can be one too, as in ``user[password]=x``.
+        position = field.start(group) if group > 2 else field.end(group)
         if names_secret(field[group], extra_keys):
             end = _find_value_end(text, field)
             if end > field.end():
@@ -269,9 +285,9 @@ def _find_fields(text: str, extra_keys: frozenset[str]) -> Iterator[_Span]:
 def _find_value_end(text: str, field: re.Match[str]) -> int:
     """Where the value of ``field`` ends; the end of ``field`` when it has none."""
     start = field.end()
-    if field.lastindex != 1:
+    if field.lastindex not in (1, 4):  # not ``name = x`` or ``'name': x``
         return _find_one_end(text, start)
-    if field[1].lower().endswith(_HEADER_NAMES):
+    if field.lastindex == 1 and field[1].lower().endswith(_HEADER_NAMES):
         return _find_header_end(text, field)
     if block := _BLOCK_RE.match(text, start):
         return _find_block_end(text, field.start(), block.end())
@@ -305,20 +321,27 @@ def _find_object_end(text: str, start: int) -> int:
         return start
     line = _LINE_RE.match(text, opening.end())
     end_of_line = line.end() if line else len(text)
-    is_call = opening.end() > start + 1
-    expected = [_CLOSING[opening[0][-1]]]
-    position = opening.end()
+    flat = _FLAT_RE.match(text, opening.end())
+    end = _find_closing_bracket(text, opening.end())
+    if flat is None and (end is None or opening.end() > start + 1):
+        # It isn't closed, or it is a nested call: source code, where more of it can follow.
+        return max(end or 0, end_of_line)
+    return max(end or 0, flat.end() if flat else 0)
+
+
+def _find_closing_bracket(text: str, position: int) -> int | None:
+    """Where the collection ends whose opening bracket is right before ``position``."""
+    stop = position + _MAX_SCANNED  # what isn't closed must not be searched again and again
+    expected = [_CLOSING[text[position - 1]]]
     while expected:
-        found = _TO_NEXT_BRACKET_RE.match(text, position)
+        found = _TO_NEXT_BRACKET_RE.match(text, position, stop)
         if found is None or len(expected) > _MAX_NESTED:
-            return end_of_line
+            return None
         bracket, position = found[3], found.end()
         if bracket in _CLOSING:
-            if is_call:  # source code, where more of the secret can follow
-                return end_of_line
             expected.append(_CLOSING[bracket])
         elif bracket != expected.pop():
-            return end_of_line
+            return None
     return position
 
 
@@ -326,7 +349,9 @@ def _find_block_end(text: str, start: int, end: int) -> int:
     """Where the lines below ``end`` stop that are indented more than the line of ``start``."""
     line_start = text.rfind("\n", 0, start) + 1
     indent = start - line_start - len(text[line_start:start].lstrip(" \t"))
-    lines = re.compile(rf"(?:\n[ \t]*+(?=\n)|\n[ \t]{{{min(indent, 1000) + 1},}}[^\n]*)*+")
+    lines = re.compile(
+        rf"(?:\r?\n[ \t]*+(?=\r?\n)|\r?\n[ \t]{{{min(indent, 1000) + 1},}}[^\r\n]*)*+"
+    )
     block = lines.match(text, end)
     return block.end() if block else end
 

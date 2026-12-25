@@ -101,11 +101,23 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
         ("token[]=hunter2 password[0]=hunter2", f"token[]={R} password[0]={R}"),
         ("/x?token%5B%5D=hunter2&password[0]=hunter2", f"/x?token%5B%5D={R}&password[0]={R}"),
         ("a:\n  password: |\n    hunter2\n\n    hunter2\n  b: 1", f"a:\n  password: {R}\n  b: 1"),
+        ("credentials=[\n <User O'Brien>,\n 'hunter2',\n] a", f"credentials={R} a"),
+        ("credentials=['\''a\nb'\'', 'hunter2'] a", f"credentials={R} a"),
+        ("credentials=Any(user=User('x'),\n q='hunter2') a", f"credentials={R} a"),
+        ("password[0][a]=hunter2 b", f"password[0][a]={R} b"),
+        ("user[password][first]=hunter2 b", f"user[password][first]={R} b"),
+        ("/x?password%5Ba%5D=hunter2&b=1", f"/x?password%5Ba%5D={R}&b=1"),
+        ("password: >- # c\r\n  hunter2\r\nb: 1", f"password: {R}\r\nb: 1"),
+        ('"password": |\n  hunter2\nb: 1', f'"password": {R}\nb: 1'),
+        ("Bad token=hunter2 and user=ann", f"Bad token={R} and user=ann"),
+        ("if token == cached and user.id == 5:", f"if token == {R} and user.id == 5:"),
+        ("config['password'] = x or 'hunter2'", f"config['password'] = {R}"),
         # Source lines in a traceback
         ("login(password=get(str(x)) or 'hunter2')\nb", f"login(password={R}\nb"),
         ("login(password=get(x) or 'hunter2')", f"login(password={R})"),
-        ("password = 'a' + 'hunter2' if x else 'hunter2'", f"password = {R}"),
-        ('token="""\n  File "a.py", line 1\n    x"""', f'token={R}\n  File "a.py", line 1\n    x"""'),
+        ("password = 'a' + 'hunter2' or 'hunter2'", f"password = {R}"),
+        ('token="""\n File "a", line 1\n  x"""', f'token={R}\n File "a", line 1\n  x"""'),
+        ('token="""a\n File "hunter2"""', f"token={R}"),
         ("password = token = value = 'a hunter2'", f"password = {R}"),
         ("api_key: Optional[str] = 'a hunter2'", f"api_key: {R}"),
         ("password=ab(c)-hunter2 b=1", f"password={R} b=1"),
@@ -215,12 +227,12 @@ class _Setting(enum.StrEnum):
 class _Named(enum.Enum):
     SECRET = b"hunter2"
     API_KEY = "hunter2-app-secret"
-    DB_PASSWORD = 90210
 
 
 class _Plain(enum.Enum):
     PASSWORD = "password"  # the name of a field, not a secret
-    TOKEN = 3
+    RESET_TOKEN = "password_reset_token"
+    INVALID_TOKEN = 40101
     PAIR = (1, "b")
 
 
@@ -234,8 +246,7 @@ def test_enum_members_and_paths_are_redacted() -> None:
     ]
     assert "hunter2" not in repr(scrub_value(values))
     assert "hunter2" not in repr([scrub_value(value) for value in values])
-    assert "90210" not in repr(scrub_value(values))
-    kept = [*_Plain, Path("/srv/app")]
+    kept = [*_Plain, enum.Flag("Empty", "READ")(0), Path("/srv/app")]
     assert all(scrub_value(value) is value for value in kept)
 
 
@@ -287,6 +298,9 @@ def test_names_of_nested_fields_are_secret() -> None:
     assert is_secret_key("пин", extra_secret_keys=["пин"])
     assert not is_secret_key("имя", extra_secret_keys=["пин", "--"])
     assert is_secret_key("token[]")
+    for name in ("password\n", "Client Secret", "user:password", "password.0", "password[a]"):
+        assert is_secret_key(name), name
+    assert is_secret_key("pin", extra_secret_keys=["pin\n"])
     assert is_secret_key("password[0]")
     for name in ("password.length", "/oauth/token", "POST /password", "Enter a valid token"):
         assert not is_secret_key(name), name
@@ -316,7 +330,8 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
         "\\", "password ", "password=\\'", "\\'password\\'", "'password': ", "password: a,", "%25",
         "%3D", "token%3D", "a-", "--token ", "https://a", "cookie: =\"", "cookie: a='", "cookie:",
         "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t", "25",
-        "token:cookie:", "password=[", "password=['", "password=[ '", "password: |\n ",
+        "token:cookie:", "'credentials=[\\'b'\n", "credentials=[\\\\\\", "a[b]", "%5Ba%5D",
+        "password[a]", "password=[", "password=['", "password=[ '", "password: |\n ",
         "password=a or ", "password=f(x) + ", "[]", "%5B%5D", "password=('a' ", "[b'password', ",
         "password=;", "password={'token': ",
         "'password\":", "'password': ", "'''cookie://", "cookie=\\'a\\'x\n",

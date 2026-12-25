@@ -162,11 +162,14 @@ async def test_a_queue_that_is_down_leaves_a_run_that_can_continue() -> None:
         await _work(client)
         (child,) = [run for run in await workflow.list_runs() if run.name == "order"]
         driver, address = client.app.queue.use("memory"), f"{PAGE}/{child.id}"
-        for action, status in (("cancel", "Cancelled"), ("retry", "Queued")):
+        for action, status, left in (
+            ("cancel", "Cancelled", "only the run that waits for it"),
+            ("retry", "Queued", "continue it again later"),
+        ):
             with patch.object(driver, "push", side_effect=ConnectionError):
                 (await client.post(f"{address}/{action}")).assert_redirect(address)
             page = (await client.get(address)).assert_see_text("The queue didn't answer.")
-            page.assert_see(status).assert_see("Continue")
+            page.assert_see_text(left).assert_see(status).assert_see("Continue")
         await client.post(f"{address}/retry")
         await _work(client)
         (await client.get(address)).assert_see("Waiting · packed")

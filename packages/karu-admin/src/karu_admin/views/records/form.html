@@ -12,7 +12,7 @@
   {% for item in inputs %}
   {% set id = "field-" ~ item.name %}
   {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.insists %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
-  <label for="{{ id }}">{{ item.label }}{% if not item.required %} <span class="optional">{{ _("optional, otherwise {value}", value=item.otherwise) if item.otherwise else _("optional") }}</span>{% endif %}</label>
+  <label for="{{ id }}">{{ _(item.label) }}{% if not item.required %} <span class="optional">{{ _("optional, otherwise {value}", value=item.otherwise) if item.otherwise else _("optional") }}</span>{% endif %}</label>
   {% if item.kind == "choice" %}
   <select {{ common }}>
     {% if not item.required or item.value not in item.choices %}<option value=""></option>{% endif %}

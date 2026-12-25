@@ -32,6 +32,8 @@ __all__ = ["Form", "Input", "form_of"]
 
 
 _LEAVE_OUT = object()
+_HOOKS = {"authorize", "labels", "messages", "rules"}
+"""What Karu's validation calls on a model."""
 _FIXED = (str, int, float, Decimal, date, time, UUID, Enum)
 _EMPTY = "(empty)"
 """Stands for a choice that is an empty text, which would mean that nothing was chosen."""
@@ -159,7 +161,8 @@ class Form:
                     given[item.name] = value
         if errors:
             raise ValidationError(errors)
-        checked = await validate(self.model, given, *rules, request=request)
+        asked = [rule for rule in rules if rule.name.split(".")[0] in given]
+        checked = await validate(self.model, given, *asked, request=request)
         values = {i.name: getattr(checked, i.attribute) for i in self.inputs if i.name in given}
         needed = {item.name for item in self.inputs if not item.nullable}
         if empty := [name for name, value in values.items() if value is None and name in needed]:
@@ -199,7 +202,7 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         item = Input(
             field=field,
             kind=kind,
-            attribute=f"value_{field.name}",  # a plain name could be one of Pydantic's own
+            attribute=_attribute(field.name),
             required=not column.nullable and blank is None,
             nullable=bool(column.nullable),
             choices=choices,
@@ -210,7 +213,11 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         accepted = annotation | None if column.nullable else annotation
         types[item.attribute] = (accepted, Limits(alias=field.name, default=None))
     labels = {item.name: item.field.label for item in inputs}
-    base = type("Labelled", (BaseModel,), {"labels": classmethod(lambda _cls: labels)})
+
+    def translate(_cls: type[BaseModel]) -> dict[str, str]:
+        return {name: _(label) for name, label in labels.items()}
+
+    base = type("Labelled", (BaseModel,), {"labels": classmethod(translate)})
     made = create_model(f"{model.__name__}Form", __base__=base, **types)
     if creating and (missing := sorted(_needed(model) - labels.keys())):
         raise ValueError(
@@ -218,6 +225,12 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
             "which the form doesn't have."
         )
     return Form(made, tuple(inputs))
+
+
+def _attribute(name: str) -> str:
+    """Return the field's own name, for the app's rules, unless Pydantic or Karu uses it."""
+    taken = name.startswith("_") or name in _HOOKS or hasattr(BaseModel, name)
+    return f"value_{name}" if taken else name
 
 
 def _column(model: type[Any], name: str) -> sa.Column[Any] | None:

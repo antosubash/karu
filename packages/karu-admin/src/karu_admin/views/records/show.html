@@ -9,7 +9,7 @@
 <dl class="record">
   {% for value in cells %}
   <div>
-    <dt>{{ value.label }}</dt>
+    <dt>{{ _(value.label) }}</dt>
     <dd>{{ cell(value) }}</dd>
   </div>
   {% endfor %}

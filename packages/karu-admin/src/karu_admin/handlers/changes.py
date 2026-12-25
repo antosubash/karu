@@ -48,7 +48,7 @@ async def store(request: Request) -> Response:
     form = _given(section.create_form)
     sent = await _sent(request)
     try:
-        values = await form.read_new(request, sent, *_references(section, form))
+        values = await form.read_new(request, sent, *_rules(section, form))
         async with db.session() as session:
             with _refusals():
                 record = section.model(**values)
@@ -84,7 +84,7 @@ async def update(request: Request) -> Response:
             record = await find_record(session, section, request)
             await authorize(section.can_edit, record)
             form, key = _given(form), getattr(record, section.key.key)
-            rules = _references(section, form)
+            rules = _rules(section, form)
             values = await form.read_changes(request, sent, _shown(sent), *rules)
             for name, value in values.items():
                 with _refusals(name):
@@ -183,10 +183,13 @@ def _described(item: Input, text: str, problems: list[str], *, creating: bool) -
     }
 
 
-def _references(section: Section, form: Form) -> list[FieldRule]:
-    """Check that the records that this one refers to exist, where the panel has their model."""
+def _rules(section: Section, form: Form) -> list[FieldRule]:
+    """Return the app's rules, and that the records that this one refers to exist.
+
+    The second needs the panel to have their model.
+    """
     sections = services_of(Settings).sections
-    return [
+    return list(section.rules) + [
         field(item.name, Exists(target.model, column=target.key.key))
         for item in form.inputs
         if item.field.points_to and (target := sections[item.field.points_to])

@@ -18,6 +18,7 @@ from admin_app import Base, Browser, User, app_options
 from karu import db, orm
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
+from karu.validation import Custom, MinLen, Unique, field
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, undefer, validates
 
 from karu_admin import AdminPackage, Resource, anyone
@@ -464,6 +465,8 @@ class Odd(Base):
     mood: Mapped[str] = mapped_column(default_factory=lambda: "new", insert_default="draft")
     alarm: Mapped[time | None] = mapped_column(sa.Time(timezone=True), default=None)
     story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
+    rules: Mapped[str | None] = mapped_column(default=None)
+    model_dump: Mapped[str | None] = mapped_column(default=None)
 
     @validates("bio")
     def _check_bio(self, _name: str, value: str) -> str:
@@ -484,6 +487,8 @@ def _define_odds(t: Blueprint) -> None:
     t.json("data").nullable()
     t.json("prefs").nullable()
     t.string("mood")
+    t.string("rules").nullable()
+    t.string("model_dump").nullable()
     t.time("alarm").nullable()
     t.text("story").nullable()
 
@@ -514,10 +519,17 @@ async def test_what_is_left_empty_gets_the_default_that_the_page_names(database:
         page.assert_dont_see("draft")
         for name in ("prefs", "alarm", "data"):
             page.assert_dont_see(f'name="{name}"')
-        sent = _values(page) | {"bio": "x", "tier": "NONE", "tags": "null"}
+        sent = _values(page) | {
+            "bio": "x",
+            "tier": "NONE",
+            "tags": "null",
+            "rules": "a",
+            "model_dump": "b",
+        }
         (await client.post(ODDS, data=sent)).assert_redirect("/admin/data/odds/show/1")
         odd = await _odd()
         assert (odd.tier, odd.size, odd.rank) == (Tier.NONE, "big", Tier.GOLD)
+        assert (odd.rules, odd.model_dump) == ("a", "b")
         assert (odd.nick, odd.sure, odd.tags, odd.mood) == ("anon", True, [], "new")
 
         cleared = {"nick": "", "sure": "", "rank": "", "tags": "", "size": "(empty)"}
@@ -686,6 +698,51 @@ def test_a_model_without_the_constructor_of_karu() -> None:
     assert asked == {"name": True, "size": False}
 
 
-def test_a_form_that_cannot_work_stops_the_start() -> None:
-    with pytest.raises(ValueError, match="its constructor needs 'secret'"):
-        sections_of([Resource(Closed, can_create=anyone)])
+def _no_shouting(value: str) -> str | None:
+    return "Don't shout." if value.isupper() else None
+
+
+async def test_an_app_chooses_the_fields_and_adds_rules(database: str) -> None:
+    posts = Resource(
+        Event,
+        fields=(Event.title, Event.seats, Event.level, Event.room),
+        rules=(
+            field("title", MinLen(3), Unique(Event)),
+            field("title", Custom(_no_shouting)),
+        ),
+        labels={"title": "Name", "ratio": "Share"},
+        **OPEN,
+    )
+    async with _open(database, posts) as client:
+        page = (await client.get(NEW)).assert_ok().assert_dont_see('name="notes"')
+        page.assert_see_text("Name").assert_dont_see("Title")
+        for title, said in (("TEA", "Don't shout."), ("ab", "at least 3")):
+            page = await client.post(NEW, data=MINIMAL | {"title": title})
+            page.assert_status(422).assert_see_text(said)
+        (await client.post(NEW, data=MINIMAL)).assert_redirect()
+        page = await client.post(NEW, data=MINIMAL)
+        page.assert_status(422).assert_see('id="field-title-problem"')
+
+        async with db.session() as session:
+            await session.execute(sa.text("UPDATE events SET title = 'OLD'"))
+        (await _save(client, EDIT, seats="9", notes="x")).assert_redirect()
+        event = await _event()
+        assert (event.title, event.seats, event.notes) == ("OLD", 9, "")
+        (await client.get("/admin/data/events/show/1")).assert_see_text("Share")
+
+
+@pytest.mark.parametrize(
+    ("resource", "problem"),
+    [
+        (Resource(Closed, can_create=anyone), "its constructor needs 'secret'"),
+        (Resource(Event, fields=(Event.title,), can_create=anyone), "its constructor needs"),
+        (Resource(Event, fields=(Event.door_code,), can_edit=anyone), "hidden or encrypted"),
+        (Resource(Event, fields=(Event.id,), can_edit=anyone), "no form can change"),
+        (Resource(Event, fields=(Event.title,)), "no form can change"),
+        (Resource(Event, rules=(field("nope", MinLen(1)),), can_edit=anyone), "checks 'nope'"),
+        (Resource(Event, labels={"nope": "x"}), "names 'nope'"),
+    ],
+)
+def test_a_form_that_cannot_work_stops_the_start(resource: Resource[Any], problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        sections_of([resource])

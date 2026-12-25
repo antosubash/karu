@@ -247,3 +247,4 @@ msgid_plural "{n} records"
 msgstr[0] "{n} registro"
 msgstr[1] "{n} de registros"
 msgstr[2] "{n} registros"
+

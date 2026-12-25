@@ -15,7 +15,7 @@ export default function LanguageSwitcher() {
       aria-label={_("Language")}
       value={locale}
       onChange={(event) => router.post("/locale", { locale: event.target.value })}
-      className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 px-3 py-1 text-xs font-medium text-slate-700 dark:text-slate-300"
+      className="min-h-11 rounded-full border border-border bg-surface-subtle px-3 py-1 text-base font-medium text-ink sm:min-h-0 sm:text-xs"
     >
       {locales.map((code) => (
         <option key={code} value={code}>

@@ -80,6 +80,7 @@ def test_theme_tokens_rejects_invalid_radius(bad_radius: str) -> None:
         "",
         "Inter; } body { color: red",
         'Inter", sans-serif',
+        "'a\"b'\"c",
         "url(https://evil.example/font.woff2)",
         "@import 'x'",
     ],
@@ -296,3 +297,97 @@ async def test_fallback_error_page_uses_app_brand_and_theme_stylesheet() -> None
         assert "viewport-fit=cover" in missing.text
         assert app.theme_stylesheet.url in missing.text
         assert "404 — Not Found · Northstar" in missing.text
+
+
+async def test_theme_stylesheet_survives_wildcard_routes_and_allows_exact_override() -> None:
+    from karu.web import text
+
+    async def catch_all(request: Request) -> Response:
+        return text(f"page:{request.path_value('slug')}")
+
+    async def custom_theme(request: Request) -> Response:
+        del request
+        return Response(body=b"/* custom */", media_type="text/css; charset=utf-8")
+
+    def wildcard_routes(r: Router) -> None:
+        r.get("/{slug:path}", catch_all)
+
+    def post_only_wildcard(r: Router) -> None:
+        r.post("/{slug:path}", catch_all)
+
+    def override_routes(r: Router) -> None:
+        r.get(THEME_CSS_PATH, custom_theme)
+
+    env = Env({"APP_ENV": "testing"})
+    async with TestClient(App(Options(env=env, routes=Routes(web=wildcard_routes)))) as client:
+        css = await client.get(client.app.theme_stylesheet.url)
+        css.assert_ok()
+        assert css.headers["content-type"] == "text/css; charset=utf-8"
+        assert "--karu-bg:" in css.text
+        page = await client.get("/about")
+        page.assert_ok()
+        assert page.text == "page:about"
+
+    async with TestClient(App(Options(env=env, routes=Routes(web=post_only_wildcard)))) as client:
+        css = await client.get(THEME_CSS_PATH)
+        css.assert_ok()
+        assert "--karu-bg:" in css.text
+
+    async with TestClient(App(Options(env=env, routes=Routes(web=override_routes)))) as client:
+        css = await client.get(THEME_CSS_PATH)
+        css.assert_ok()
+        assert css.text == "/* custom */"
+
+
+def test_brand_favicon_type_handles_fragments_and_rejects_non_str_name() -> None:
+    from typing import Any, cast
+
+    svg_frag = Brand(favicon="/static/icons.svg#mark")
+    assert svg_frag.favicon_type == "image/svg+xml"
+    assert svg_frag.icons()[0].type == "image/svg+xml"
+    assert Brand(favicon="/static/icon.png").favicon_type is None
+
+    for bad in (None, 0, False, []):
+        with pytest.raises(TypeError):
+            Brand(name=cast(Any, bad))
+        with pytest.raises(TypeError):
+            Brand(tagline=cast(Any, bad))
+        with pytest.raises(TypeError):
+            Brand().with_default_name(cast(Any, bad))
+
+
+async def test_starter_app_html_does_not_duplicate_brand_icons_with_inertia_head() -> None:
+    from karu.inertia import InertiaMiddleware, render
+
+    starter_views = Path(__file__).resolve().parents[2] / "starter" / "resources" / "views"
+
+    async def home(request: Request) -> Response:
+        return await render("Welcome", {"app_name": "Northstar"}, request=request)
+
+    def mw(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(InertiaMiddleware())
+
+    def routes(r: Router) -> None:
+        r.get("/", home)
+
+    env = Env({"APP_ENV": "testing", "APP_NAME": "Northstar"})
+    app = App(
+        Options(
+            env=env,
+            views_path=str(starter_views),
+            routes=Routes(web=routes),
+            middleware=mw,
+            brand=Brand(
+                name="Northstar",
+                favicon="/static/northstar.svg#mark",
+                apple_touch_icon="/static/touch.png",
+            ),
+        )
+    )
+    async with TestClient(app) as client:
+        resp = await client.get("/", headers={"Accept": "text/html"})
+        resp.assert_ok()
+        assert resp.text.count('href="/static/northstar.svg#mark"') == 1
+        assert resp.text.count('href="/static/touch.png"') == 1
+        assert 'type="image/svg+xml"' in resp.text
+        assert "data:image/svg+xml" not in resp.text

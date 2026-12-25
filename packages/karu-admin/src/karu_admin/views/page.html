@@ -8,7 +8,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>{% block title %}{% endblock %} · {{ _brand.name or _("Admin") }}</title>
-  {% if _brand.favicon %}<link rel="icon" href="{{ _brand.favicon }}"{% if _brand.favicon.split("?", 1)[0].lower().endswith(".svg") %} type="image/svg+xml"{% endif %}>{% endif %}
+  {% if _brand.favicon %}<link rel="icon" href="{{ _brand.favicon }}"{% if _brand.favicon_type %} type="{{ _brand.favicon_type }}"{% endif %}>{% endif %}
   {% if _brand.apple_touch_icon %}<link rel="apple-touch-icon" sizes="180x180" href="{{ _brand.apple_touch_icon }}">{% endif %}
   <link rel="stylesheet" href="{{ _theme_css }}">
   <link rel="stylesheet" href="{{ vendor_asset('admin', 'admin.css') }}">

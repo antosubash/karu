@@ -59,11 +59,11 @@ def routes_at(
         pages.middleware(
             SecurityHeaders(frame_options="DENY", content_security_policy=_CONTENT_POLICY),
             CacheHeaders(cache_control="no-store"),
+            ApplyAdminBrand(),
             EncryptCookies(),
             session,
             via(signed_in_user).optional(),
             SetLocale(),  # after the user, who can have a preferred language
-            ApplyAdminBrand(),
             ValidateCSRFToken(),
             PreventStaleDatabaseReads(),  # a record that was just saved may not be in a replica yet
         ).group(_pages)

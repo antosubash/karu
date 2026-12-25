@@ -115,8 +115,8 @@ class Brand:
     def __post_init__(self) -> None:
         from karu.head.guard import guard_text
 
-        object.__setattr__(self, "name", guard_text(self.name) if self.name else "")
-        object.__setattr__(self, "tagline", guard_text(self.tagline) if self.tagline else "")
+        object.__setattr__(self, "name", guard_text(self.name))
+        object.__setattr__(self, "tagline", guard_text(self.tagline))
         object.__setattr__(self, "logo", _opt_url(self.logo))
         object.__setattr__(self, "logo_dark", _opt_url(self.logo_dark))
         object.__setattr__(self, "favicon", _opt_url(self.favicon))
@@ -130,7 +130,16 @@ class Brand:
             return self
         from karu.head.guard import guard_text
 
-        return replace(self, name=guard_text(fallback) if fallback else "")
+        return replace(self, name=guard_text(fallback))
+
+    @property
+    def favicon_type(self) -> str | None:
+        """Return ``'image/svg+xml'`` when ``favicon`` points to an SVG path, else ``None``."""
+        if not self.favicon:
+            return None
+        from urllib.parse import urlsplit
+
+        return "image/svg+xml" if urlsplit(self.favicon).path.lower().endswith(".svg") else None
 
     def public_dict(self) -> dict[str, Any]:
         """Return the public-safe identity subset suitable for Inertia shared props."""
@@ -164,10 +173,7 @@ class Brand:
 
         items: list[Icon] = []
         if self.favicon:
-            icon_type = (
-                "image/svg+xml" if self.favicon.split("?", 1)[0].lower().endswith(".svg") else None
-            )
-            items.append(Icon(href=self.favicon, type=icon_type))
+            items.append(Icon(href=self.favicon, type=self.favicon_type))
         if self.apple_touch_icon:
             items.append(apple_touch_icon(self.apple_touch_icon))
         return tuple(items)

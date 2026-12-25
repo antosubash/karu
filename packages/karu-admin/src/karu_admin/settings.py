@@ -31,6 +31,9 @@ class Settings:
     stylesheet: ThemeStylesheet | None = None
     """Pre-rendered theme stylesheet when ``brand`` overrides ``app.brand``."""
 
+    uses_default_access: bool = True
+    """Whether ``can_enter`` is the default ``is_member`` rule (required for first-run setup)."""
+
     def effective_brand(self, app_brand: Brand) -> Brand:
         """Return the panel's brand, falling back to ``app_brand`` and its name."""
         if self.brand is None:

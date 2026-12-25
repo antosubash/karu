@@ -1,0 +1,25 @@
+{% extends "admin::page" %}
+{% block title %}{{ _("Set up the admin panel") }}{% endblock %}
+{% block body %}
+<main id="content" class="card">
+  {% include "admin::setup/_brand" %}
+  <h1>{{ _("Set up the admin panel") }}</h1>
+  <p class="status">{{ _("Before the first admin can be created, the app needs:") }}</p>
+  <ul class="checklist">
+    <li class="{{ 'done' if ready.has_key else 'todo' }}">
+      {{ _("APP_KEY is set") }}
+      {% if not ready.has_key %}
+      <p class="hint">{{ _("Run karu key:generate on the server, then restart the app.") }}</p>
+      {% endif %}
+    </li>
+    <li class="{{ 'done' if ready.has_users else 'todo' }}">{{ _("Options(users=...) knows the app's users") }}</li>
+    <li class="{{ 'done' if ready.has_tables else 'todo' }}">
+      {{ _("The database tables exist") }}
+      {% if not ready.has_tables %}
+      <p class="hint">{{ _("Run karu migrate on the server, then reload this page.") }}</p>
+      {% endif %}
+    </li>
+  </ul>
+  <a class="button" href="{{ route_path('admin.setup') }}">{{ _("Check again") }}</a>
+</main>
+{% endblock %}

@@ -2,21 +2,53 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from importlib.resources.abc import Traversable
+from pathlib import Path
+
 __all__ = [
     "DB_CHOICES",
     "GITIGNORE",
     "MAIN_PY",
     "MIGRATIONS_INIT",
+    "SKIP_NAMES",
     "TESTS_CONFTEST",
     "agents_tokens",
+    "app_kind",
     "env_example_content",
     "env_file_content",
     "karu_extras",
     "readme_services",
     "render_pyproject",
+    "walk_files",
 ]
 
 DB_CHOICES = ("sqlite", "postgres")
+
+SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".ruff_cache", ".pytest_cache"})
+_SKIP_SUFFIXES = (".pyc", ".pyo")
+
+
+def walk_files(
+    folder: Traversable, prefix: str = "", *, skip: frozenset[str] = SKIP_NAMES
+) -> Iterator[tuple[Traversable, str]]:
+    """Every template file under ``folder``, with its path from there."""
+    for entry in folder.iterdir():
+        if entry.name in skip or entry.name.endswith(_SKIP_SUFFIXES):
+            continue
+        if entry.is_dir():
+            yield from walk_files(entry, f"{prefix}{entry.name}/", skip=skip)
+        else:
+            yield entry, prefix + entry.name
+
+
+def app_kind(root: Path) -> str:
+    """``react``, ``ssr`` or ``api``, told by the pages the app in ``root`` has."""
+    resources = root / "resources"
+    if (resources / "js" / "pages").is_dir():
+        return "react"
+    return "ssr" if (resources / "views" / "layouts" / "base.html").is_file() else "api"
+
 
 _DEV_DEPENDENCIES = (
     "karu[testing]",
@@ -146,20 +178,23 @@ def karu_extras(db: str, *, redis: bool) -> tuple[str, ...]:
     return (db, "schedule", "redis") if redis else (db, "schedule")
 
 
-def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str) -> str:
+def render_pyproject(
+    description: str, *, extras: tuple[str, ...], packages: tuple[str, ...] = (), sources: str
+) -> str:
     """Render a standalone ``pyproject.toml`` (deps, uv source, pytest/ruff/ty config)."""
     dev_dependencies = list(_DEV_DEPENDENCIES)
     if "sqlite" not in extras:
         # Tests run on in-memory SQLite unless tests/conftest.py names another database.
         dev_dependencies[0] = "karu[sqlite,testing]"
     dev = ", ".join(f'"{dep}"' for dep in dev_dependencies)
+    dependencies = ", ".join(f'"{dep}"' for dep in (f"karu[{','.join(extras)}]", *packages))
     return (
         "[project]\n"
         'name = "{{app_slug}}"\n'
         'version = "0.1.0"\n'
         f'description = "{description}"\n'
         'requires-python = ">=3.12"\n'
-        f'dependencies = ["karu[{",".join(extras)}]"]\n'
+        f"dependencies = [{dependencies}]\n"
         "\n"
         "[dependency-groups]\n"
         f"dev = [{dev}]\n"

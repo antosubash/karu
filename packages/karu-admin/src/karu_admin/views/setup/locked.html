@@ -1,0 +1,15 @@
+{% extends "admin::page" %}
+{% block title %}{{ _("Set up the admin panel") }}{% endblock %}
+{% block body %}
+<main id="content" class="card">
+  {% include "admin::setup/_brand" %}
+  <h1>{{ _("Set up the admin panel") }}</h1>
+  {% if invalid_link %}
+  <p class="problem" role="alert">{{ _("This setup link is invalid or has expired. Run the command again to get a new one.") }}</p>
+  {% endif %}
+  <p>{{ _("Nobody can use this panel yet. To prove that you run this app, open the setup link from the server:") }}</p>
+  <pre class="code-block"><code>karu admin:setup</code></pre>
+  <p class="status">{{ _("Or let an existing user in with:") }} <code>karu admin:grant &lt;email&gt;</code></p>
+  <p class="hint">{{ _("A setup link works once and expires after 30 minutes.") }}</p>
+</main>
+{% endblock %}

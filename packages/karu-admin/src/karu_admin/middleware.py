@@ -5,10 +5,12 @@ from __future__ import annotations
 from karu import services_of
 from karu.auth import Authenticatable, authorize, set_current_user
 from karu.middleware import Next
-from karu.view import share
-from karu.web import Request, Response
+from karu.view import share, view
+from karu.web import ForbiddenError, Request, Response, redirect
 
 from karu_admin.settings import Settings
+from karu_admin.setup import setup_state
+from karu_admin.urls import address
 
 
 async def signed_in_user(request: Request) -> Authenticatable | None:
@@ -30,6 +32,37 @@ class ApplyAdminBrand:
         share("admin_brand", settings.effective_brand(request.app.brand))
         share("admin_theme_stylesheet", settings.stylesheet_url(request.app.theme_stylesheet.url))
         return await next(request)
+
+
+class CheckSetupReadiness:
+    """Short-circuit setup entry routes before session/cookies when prerequisites are missing."""
+
+    def __init__(self, path: str) -> None:
+        base = "/" + path.strip("/") if path.strip("/") else ""
+        self._roots = frozenset({base or "/", f"{base}/"})
+        self._login = f"{base}/login"
+        self._setup = f"{base}/setup"
+
+    async def handle(self, request: Request, next: Next) -> Response:
+        if not services_of(Settings).uses_default_access:
+            return await next(request)
+        req_path = request.path
+        if req_path not in self._roots and req_path not in (self._login, self._setup):
+            return await next(request)
+        if request.method not in ("GET", "HEAD") and not (
+            request.method == "POST" and req_path == self._setup
+        ):
+            return await next(request)
+        state, ready = await setup_state(request.app)
+        if state != "not_ready":
+            return await next(request)
+        if req_path in self._roots:
+            return redirect(address("login"))
+        if req_path == self._login:
+            return redirect(address("setup"))
+        if request.method == "POST":
+            raise ForbiddenError()
+        return view("admin::setup/not_ready", {"ready": ready})
 
 
 class RequireAccess:

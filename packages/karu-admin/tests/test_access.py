@@ -89,6 +89,7 @@ async def test_a_form_from_another_site_is_refused(client: Browser) -> None:
 
 
 async def test_other_users_get_no_further_than_the_door(client: Browser) -> None:
+    await _user(client, "owner@example.com", admin=True)
     await _user(client)
     await _sign_in(client, "ada@example.com")
     page = (await client.get("/admin")).assert_forbidden()

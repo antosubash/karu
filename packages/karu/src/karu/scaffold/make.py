@@ -13,6 +13,7 @@ from karu.console._click import ValueOption
 from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
+from karu.scaffold._common import app_kind
 from karu.scaffold._fields import (
     FIELD_HELP,
     MODEL_NAMES,
@@ -42,15 +43,17 @@ from karu.scaffold._make_migration import MakeMigrationCommand, generate_migrati
 from karu.scaffold._make_user import USER_FACTORY_STATES, USER_HINT, USER_METHODS, user_fields
 from karu.scaffold._registry import append_listener, export_class
 from karu.scaffold.make_extras import (
+    MakeAgentCommand,
     MakeMailCommand,
     MakeNotificationCommand,
     MakePolicyCommand,
     MakeWorkflowCommand,
 )
 from karu.scaffold.make_package import MakePackageCommand
-from karu.strings.inflect import plural
+from karu.strings.inflect import plural, singular
 
 __all__ = [
+    "MakeAgentCommand",
     "MakeCommandCommand",
     "MakeEventCommand",
     "MakeHandlerCommand",
@@ -66,6 +69,16 @@ __all__ = [
     "MakeWorkflowCommand",
     "make_commands",
 ]
+
+
+# What a JSON handler can have: the router's verb, and whether the route names one record.
+_JSON_ACTIONS = {
+    "index": ("get", False),
+    "store": ("post", False),
+    "show": ("get", True),
+    "update": ("put", True),
+    "destroy": ("delete", True),
+}
 
 
 def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[str]) -> str:
@@ -233,27 +246,52 @@ class MakeHandlerCommand(SimpleMake):
 
     name = "make:handler"
     description = "Create a resource handler module, and its index page, under app/handlers."
+    params = make_params(
+        ValueOption(
+            ["--actions"],
+            help=f"Actions of a JSON handler, e.g. index,show,store: {', '.join(_JSON_ACTIONS)}.",
+        )
+    )
     directory = "app/handlers"
+
+    def _actions(self, c: ConsoleContext) -> list[str]:
+        """The actions of ``--actions``, in the order of a resource's routes."""
+        asked = {name.strip() for name in (c.params["actions"] or "index").split(",")}
+        return [*(a for a in _JSON_ACTIONS if a in asked), *sorted(asked - set(_JSON_ACTIONS))]
+
+    def refusal(self, c: ConsoleContext, name: str) -> str | None:
+        if c.params["actions"] is None:
+            return None
+        if unknown := [a for a in self._actions(c) if a not in _JSON_ACTIONS]:
+            known = ", ".join(_JSON_ACTIONS)
+            return f"Unknown action {unknown[0]!r}: use {known}."
+        if self._page(c, snake_case(name)) is not None:
+            return "--actions writes a JSON handler: start its name with Api, e.g. ApiPosts."
+        return None
 
     def _page(self, c: ConsoleContext, snake: str) -> tuple[Path, str, str] | None:
         """The page's path, its stub and the handler stub; ``None`` for a JSON handler."""
         resources = resolve_app_root(c.app) / "resources"
         if snake.startswith("api_"):
             return None
-        if (resources / "js" / "pages").is_dir():
+        kind = app_kind(resources.parent)
+        if kind == "react":
             page = resources / "js" / "pages" / _component(snake) / "Index.tsx"
             translated = (resources / "js" / "hooks" / "useI18n.ts").is_file()
             stub = _stubs.PAGE if translated else _stubs.PAGE_UNTRANSLATED
             return page, stub, _stubs.HANDLER_PAGE
-        views = resources / "views"
-        if (views / "layouts" / "base.html").is_file():
+        if kind == "ssr":
+            views = resources / "views"
             return views / "pages" / snake / "index.html", _stubs.VIEW, _stubs.HANDLER_VIEW
         return None
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del name
         page = self._page(c, snake)
-        return (_stubs.HANDLER_JSON if page is None else page[2]).format(
+        slug = snake.removeprefix("api_").replace("_", "-")
+        if page is None:
+            return _stubs.json_handler(slug, self._actions(c))
+        return page[2].format(
             slug=snake.removeprefix("api_").replace("_", "-"),
             routes="api" if page is None else "web",
             module=snake,
@@ -272,12 +310,18 @@ class MakeHandlerCommand(SimpleMake):
         slug = path.stem.removeprefix("api_").replace("_", "-")
         if self._page(c, path.stem) is None:  # named apart from the pages of the same resource
             routes = "api"
-            route = f'router.get("/{slug}", {path.stem}.index).name("api.{slug}.index")'
+            one = "{" + singular(path.stem.removeprefix("api_")) + "}"
+            lines = [
+                f'router.{verb}("/{slug}{f"/{one}" if item else ""}", {path.stem}.{action})'
+                f'.name("api.{slug}.{action}")'
+                for action in self._actions(c)
+                for verb, item in (_JSON_ACTIONS[action],)
+            ]
         else:
             routes = "web"
-            route = f'router.resource("{slug}", {path.stem}, only=["index"])'
+            lines = [f'router.resource("{slug}", {path.stem}, only=["index"])']
         test_name = _component(path.stem) if "_" in name else name
-        c.info(f"Route it, e.g. in app/routes/{routes}.py: {route}")
+        c.info(f"Route it, e.g. in app/routes/{routes}.py: {'; '.join(lines)}")
         c.info(f"Then test it: make:test {test_name}")
         return True
 
@@ -454,6 +498,7 @@ def make_commands() -> tuple[Command, ...]:
         MakeNotificationCommand(),
         MakeWorkflowCommand(),
         MakeMailCommand(),
+        MakeAgentCommand(),
         MakePolicyCommand(),
         MakePackageCommand(),
     )

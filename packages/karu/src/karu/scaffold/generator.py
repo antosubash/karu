@@ -10,29 +10,39 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
+from karu.scaffold._admin import USER_FILES_FROM_REACT, add_admin, readme_admin
 from karu.scaffold._api_template import API_TEMPLATE_FILES
 from karu.scaffold._auth import AUTH_FILES_FROM_REACT, add_auth, readme_accounts
 from karu.scaffold._common import (
+    SKIP_NAMES,
     agents_tokens,
     env_example_content,
     env_file_content,
     karu_extras,
     readme_services,
     render_pyproject,
+    walk_files,
 )
 from karu.scaffold._container import container_files
 from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
 from karu.scaffold.source import resolve_karu_source, source_toml
 
-__all__ = ["APP_NAME_RE", "scaffold_app"]
+__all__ = [
+    "APP_NAME_RE",
+    "GUIDE_PATHS",
+    "REACT_SKILL",
+    "app_replacements",
+    "read_template",
+    "scaffold_app",
+]
 
 APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 
 # What every kind of app starts with, copied from the full-stack template.
+# The files a coding agent reads; ``agents:update`` refreshes these.
+GUIDE_PATHS = (".agents", "AGENTS.md", "CLAUDE.md")
 _SHARED_PATHS = (
-    ".agents",
-    "AGENTS.md",
-    "CLAUDE.md",
+    *GUIDE_PATHS,
     "app/actions",
     "app/commands",
     "app/database/__init__.py",
@@ -46,9 +56,7 @@ _SHARED_PATHS = (
     "app/services.py",
     "tests/test_standards.py",
 )
-_REACT_SKILL = "inertia-frontend"
-_SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".ruff_cache", ".pytest_cache"})
-_SKIP_SUFFIXES = (".pyc", ".pyo")
+REACT_SKILL = "inertia-frontend"
 
 
 def _validate_name(name: str) -> str:
@@ -63,6 +71,16 @@ def _validate_name(name: str) -> str:
             f"letters, digits, hyphens, or underscores (max 64 chars).{hint}"
         )
     return name
+
+
+def app_replacements(name: str, kind: str) -> dict[str, str]:
+    """What the templates' ``{{...}}`` stand for in an app of this name and kind."""
+    return {
+        "{{app_name}}": name,
+        "{{app_slug}}": name.lower().replace("-", "_"),
+        "{{app_name_kebab}}": name.lower().replace("_", "-"),
+        **agents_tokens(kind),
+    }
 
 
 def _write_env_file(env_path: Path, content: str, *, force: bool) -> None:
@@ -80,15 +98,23 @@ def _fill_in(text: str, replacements: dict[str, str]) -> str:
     return text
 
 
-def _copy_file(src: Traversable, dst: Path, replacements: dict[str, str]) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
+def read_template(src: Traversable, replacements: dict[str, str]) -> str | bytes:
+    """A template file's text with its ``{{...}}`` filled in, or its bytes if not text."""
     raw = src.read_bytes()
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        dst.write_bytes(raw)
-        return
-    dst.write_text(_fill_in(text, replacements), encoding="utf-8")
+        return raw
+    return _fill_in(text, replacements)
+
+
+def _copy_file(src: Traversable, dst: Path, replacements: dict[str, str]) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    content = read_template(src, replacements)
+    if isinstance(content, bytes):
+        dst.write_bytes(content)
+    else:
+        dst.write_text(content, encoding="utf-8")
 
 
 def _copy_tree(
@@ -96,18 +122,11 @@ def _copy_tree(
     dst: Path,
     replacements: dict[str, str],
     *,
-    skip: frozenset[str] = _SKIP_NAMES,
+    skip: frozenset[str] = SKIP_NAMES,
 ) -> None:
     dst.mkdir(parents=True, exist_ok=True)
-    for entry in src.iterdir():
-        entry_name = entry.name
-        if entry_name in skip or entry_name.endswith(_SKIP_SUFFIXES):
-            continue
-        target_path = dst / entry_name
-        if entry.is_dir():
-            _copy_tree(entry, target_path, replacements, skip=skip)
-        else:
-            _copy_file(entry, target_path, replacements)
+    for source, relative in walk_files(src, skip=skip):
+        _copy_file(source, dst / relative, replacements)
 
 
 def _copy_paths(
@@ -116,7 +135,7 @@ def _copy_paths(
     for rel_path in paths:
         source = template_root.joinpath(*rel_path.split("/"))
         if source.is_dir():
-            _copy_tree(source, target / rel_path, tokens, skip=_SKIP_NAMES | {_REACT_SKILL})
+            _copy_tree(source, target / rel_path, tokens, skip=SKIP_NAMES | {REACT_SKILL})
         else:
             _copy_file(source, target / rel_path, tokens)
 
@@ -139,6 +158,7 @@ def scaffold_app(
     jinja: bool = False,
     ssr: bool = False,
     auth: bool = False,
+    admin: bool = False,
     karu_source: str | None = "auto",
     db: str = "sqlite",
     redis: bool = False,
@@ -147,9 +167,9 @@ def scaffold_app(
 
     ``karu_source`` picks where the app installs karu from (see
     :func:`karu.scaffold.source.resolve_karu_source`); ``auth`` adds sign-up, login, email
-    verification and password reset; ``db`` (``sqlite``/``postgres``) and
-    ``redis`` choose the ``karu[...]`` extras and seed ``.env``. ``ssr`` is the old name of
-    ``jinja``.
+    verification and password reset; ``admin`` the panel of ``karu-admin``;
+    ``db`` (``sqlite``/``postgres``) and ``redis`` choose the ``karu[...]`` extras and seed
+    ``.env``. ``ssr`` is the old name of ``jinja``.
     """
     jinja = jinja or ssr
     if api and jinja:
@@ -159,10 +179,13 @@ def scaffold_app(
     valid_name = _validate_name(name)
     extras = karu_extras(db, redis=redis)
     source = resolve_karu_source(karu_source)
+    packages = ("karu-admin",) if admin else ()
     parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
     target = (parent / valid_name).resolve()
     if target.parent != parent:
         raise ValueError(f"Target path escapes destination directory: {name!r}.")
+
+    sources = source_toml(source, target, packages=packages)
 
     if target.exists():
         if not target.is_dir():
@@ -172,14 +195,7 @@ def scaffold_app(
                 f"Target directory is not empty: {target}. Pass --force to overwrite."
             )
 
-    slug = valid_name.lower().replace("-", "_")
-    kebab = valid_name.lower().replace("_", "-")
-    replacements = {
-        "{{app_name}}": valid_name,
-        "{{app_slug}}": slug,
-        "{{app_name_kebab}}": kebab,
-        **agents_tokens("api" if api else "ssr" if jinja else "react"),
-    }
+    replacements = app_replacements(valid_name, "api" if api else "ssr" if jinja else "react")
     template_root = files("karu").joinpath("_starter_template")
     if not template_root.is_dir():
         raise FileNotFoundError("Bundled Karu starter template not found in package data.")
@@ -198,8 +214,13 @@ def scaffold_app(
         description = "{{app_name}} built with Karu"
     if auth:
         add_auth(files("karu").joinpath("_auth_template"), target, react=not jinja)
+    if admin:
+        has_users = auth or not (api or jinja)
+        if not has_users:
+            _copy_paths(template_root, target, replacements, USER_FILES_FROM_REACT)
+        add_admin(target, has_users=has_users, api=api)
     _write_template_files(target, container_files(frontend=not (api or jinja)), replacements)
-    pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
+    pyproject = render_pyproject(description, extras=extras, packages=packages, sources=sources)
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
     # Settings an API app starts with on a developer's machine; production sets its own.
     extra = {"OPENAPI_ENABLED": "true"} if api else {}
@@ -216,6 +237,8 @@ def scaffold_app(
     with (target / "README.md").open("a", encoding="utf-8") as readme:
         if auth:
             readme.write(readme_accounts())
+        if admin:
+            readme.write(readme_admin())
         readme.write(readme_services(valid_name, db=db, redis=redis))
     env = env_file_content(valid_name, generate_key(), db=db, redis=redis, extra=extra)
     _write_env_file(target / ".env", env, force=force)

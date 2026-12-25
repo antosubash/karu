@@ -32,6 +32,7 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | `--jinja` | Server-rendered Jinja2 HTML app (formerly `--ssr`, which still works) with sessions, CSRF, `karu.head`, and `public_asset_handler` (no Node required) |
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
 | `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--jinja` app (see [Build Login](authentication.md)) |
+| `--admin` | Adds the [`karu-admin`](https://github.com/antosubash/karu/blob/main/packages/karu-admin/README.md) panel at `/admin`, in any kind of app. Let someone in with `uv run python main.py admin:grant <email>` |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
 | `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |
@@ -71,6 +72,19 @@ uv add karu-pages
 ```
 
 Both have the same version as Karu and require exactly that version. Upgrade them together with Karu, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+
+### Upgrading
+
+```bash
+uv lock --upgrade-package karu   # add --upgrade-package for karu-admin and karu-pages
+uv sync
+uv run karu agents:update        # AGENTS.md and the agent skills
+uv run pytest
+```
+
+Read the [release notes](https://github.com/antosubash/karu/releases) for every version you skip; a change that needs something from your app says so there.
+
+`uv` upgrades the packages, and `agents:update` brings the guides your coding agent reads up to the same version. It replaces the skills that Karu ships, so put your own rules in `AGENTS.md` or in a skill folder of your own. If your `AGENTS.md` differs from the new one, it is kept and the new text is written to `AGENTS.md.new` for you to merge; `--force` replaces it instead.
 
 ## How Karu Works
 

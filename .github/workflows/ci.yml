@@ -227,3 +227,74 @@ jobs:
         run: uv run playwright install --with-deps chromium
       - name: Run Playwright browser E2E suite
         run: uv run pytest tests/e2e/ -v
+
+  # Builds the Dockerfile that `karu new` writes, with Karu from the commit under test, and checks
+  # that the image migrates and serves.
+  images:
+    needs: scope
+    if: needs.scope.outputs.run == 'all'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: karu
+          POSTGRES_PASSWORD: karu
+          POSTGRES_DB: karu_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U karu -d karu_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flags: ""
+            db: sqlite+aiosqlite:///storage/karu.db
+          - flags: "--auth"
+            db: sqlite+aiosqlite:///storage/karu.db
+          - flags: "--jinja --auth"
+            db: sqlite+aiosqlite:///storage/karu.db
+          - flags: "--api --db postgres --redis"
+            db: postgresql://karu:karu@localhost:5432/karu_test
+            redis: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.13"
+
+      - run: uv sync --frozen --dev
+      - name: Build the image of a new app
+        env:
+          FLAGS: ${{ matrix.flags }}
+          SOURCE: git+https://github.com/${{ github.event.pull_request.head.repo.full_name || github.repository }}@${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          read -ra flags <<<"$FLAGS"
+          uv run karu new image-check "${flags[@]}" --dir "$RUNNER_TEMP" --karu-source "$SOURCE" --no-git
+          docker build -t image-check "$RUNNER_TEMP/image-check"
+      - name: Migrate and serve in production
+        env:
+          DB_URL: ${{ matrix.db }}
+          FLAGS: ${{ matrix.flags }}
+          REDIS_URL: ${{ matrix.redis }}
+        run: |
+          APP_KEY="$(uv run karu key:generate --show)"
+          docker run -d --name app --network host \
+            -e APP_ENV=production -e APP_KEY="$APP_KEY" -e APP_URL=http://localhost:8000 \
+            -e DB_URL ${REDIS_URL:+-e REDIS_URL} \
+            image-check sh -c "python main.py migrate --force && exec python main.py serve --host 0.0.0.0"
+          trap 'docker logs app; curl -sS -w " %{http_code}\n" http://localhost:8000/ready || true' EXIT
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8000/ready
+          case "$FLAGS" in
+            *--api*) ;;
+            *) curl -fsS -o /dev/null http://localhost:8000/ ;;
+          esac

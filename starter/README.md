@@ -13,14 +13,14 @@ uv run python starter/main.py serve
 
 ## Admin panel
 
-The starter has [`karu-admin`](../packages/karu-admin/README.md) turned on. Nobody can use it until you let them in:
+The starter has [`karu-admin`](../packages/karu-admin/README.md) turned on. Nobody can use it until you set up the first admin:
 
 ```bash
 uv run python starter/main.py migrate
-uv run python starter/main.py admin:grant ada@example.com
+uv run python starter/main.py admin:setup
 ```
 
-With no account for that address, the command asks for a name and a password and creates one. Then open `/admin`, which lists the notes and the users, and can add, change and delete notes.
+Open the printed link in your browser to create the first admin account and sign in (or run `uv run python starter/main.py admin:grant ada@example.com` from the terminal). Then `/admin` lists the notes and the users, and can add, change and delete notes.
 
 The starter has no roles, so **everyone you let in** also gets the pages that [look after the running app](../packages/karu-admin/README.md#look-after-the-running-app). They can:
 

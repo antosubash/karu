@@ -12,6 +12,7 @@ from karu.view import view
 from karu.web import Request, Response, redirect
 from pydantic import BaseModel, StringConstraints
 
+from karu_admin.setup import setup_state
 from karu_admin.urls import address
 
 
@@ -24,10 +25,13 @@ class LoginForm(BaseModel):
 
 
 async def create(request: Request) -> Response:
-    """Show the sign-in form."""
+    """Show the sign-in form, or redirect to first-run setup when no admin exists yet."""
     if user() is not None:
         return redirect(address("dashboard"))
-    return view("admin::login", {"can_stay": _can_stay(request)})
+    state, _ready = await setup_state(request.app)
+    if state != "closed":
+        return redirect(address("setup"))
+    return view("admin::login", {"can_stay": can_stay(request)})
 
 
 async def store(request: Request) -> Response:
@@ -35,7 +39,7 @@ async def store(request: Request) -> Response:
     form = await request.validate(LoginForm)
     guard = request.app.session_guard
     found = await guard.attempt_throttled(
-        request, form.email, form.password, remember=form.remember and _can_stay(request)
+        request, form.email, form.password, remember=form.remember and can_stay(request)
     )
     if found is None:
         raise ValidationError(
@@ -55,7 +59,7 @@ async def destroy(request: Request) -> Response:
     return redirect(address("login"), status=303)
 
 
-def _can_stay(request: Request) -> bool:
+def can_stay(request: Request) -> bool:
     """Return whether the app's users have a place for the token behind "Stay signed in"."""
     users = request.app.users
     return not isinstance(users, ModelUsers) or users.remember_token_field is not None

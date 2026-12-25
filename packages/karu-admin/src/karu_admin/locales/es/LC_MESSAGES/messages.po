@@ -541,10 +541,8 @@ msgid "This can't be undone."
 msgstr "Esto no se puede deshacer."
 
 #: views/caches/index.html
-msgid "This deletes everything in the store, also counters such as those of the sign-in limit. The app may be slow until it is filled again."
-msgstr ""
-"Esto elimina todo lo que hay en el almacén, también contadores como los del límite de "
-"inicios de sesión. La aplicación puede ir lenta hasta que se llene de nuevo."
+msgid "This deletes everything in the store, also what isn't only there for speed: the counters of the sign-in limit, and notes that keep a job or task from running twice. The app may be slow until the store is filled again."
+msgstr "Esto elimina todo lo que hay en el almacén, también lo que no está solo por rapidez: los contadores del límite de inicios de sesión y las notas que evitan que un trabajo o una tarea se ejecute dos veces. La aplicación puede ir lenta hasta que el almacén se llene de nuevo."
 
 #: forms.py
 msgid "This field can't be empty."

@@ -24,7 +24,7 @@ async def test_one_store_is_cleared_and_no_other() -> None:
         page = (await client.get(PAGE)).assert_ok().assert_see("reports/daily")
         page.assert_see("MemoryStore").assert_dont_see("s3cret-total")
         address = f"{PAGE}/reports%252Fdaily/clear"
-        page.assert_see(f'action="{address}"')
+        page.assert_see(f'action="{address}"').assert_see_text("running twice")
         (await client.post(address)).assert_redirect(PAGE)
         (await client.get(PAGE)).assert_see_text("Deleted 1 entry of reports/daily.")
         assert await reports.get("may") is None

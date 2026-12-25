@@ -20,7 +20,7 @@
             {{ csrf_field() }}
             <details>
               <summary aria-label="{{ _('Clear {store}', store=row.name) }}">{{ _("Clear") }}</summary>
-              <p>{{ _("This deletes everything in the store, also counters such as those of the sign-in limit. The app may be slow until it is filled again.") }}</p>
+              <p>{{ _("This deletes everything in the store, also what isn't only there for speed: the counters of the sign-in limit, and notes that keep a job or task from running twice. The app may be slow until the store is filled again.") }}</p>
               {% if row.in_memory %}<p>{{ _("Each process has its own: this clears one of them.") }}</p>{% endif %}
               <button class="danger" type="submit">{{ _("Clear this store") }}</button>
             </details>

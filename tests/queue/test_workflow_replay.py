@@ -707,6 +707,38 @@ async def test_retry_does_not_undo_a_failure_that_was_handled_before_another_err
     assert flow.calls == ["charge", "release"]
 
 
+async def test_retry_after_a_refused_group_keeps_a_failure_handled_in_an_earlier_turn(
+    flow: Harness,
+) -> None:
+    deployed: list[str] = ["old"]
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def main() -> Any:
+            try:
+                await ctx.step("pay", flow.call("pay", OSError("declined")))
+            except StepFailedError:
+                await ctx.step("refund", flow.call("refund"))
+            return await ctx.wait_for_signal("ok")
+
+        if deployed[-1] == "old":
+            return await main()
+        key = "note" if deployed[-1] == "keyed" else None
+        _, answer = await asyncio.gather(ctx.parallel(flow.call("notify"), key=key), main())
+        return answer
+
+    run_id = await flow.start(body)
+    await flow.work()
+    deployed.append("broken")
+    await karu.workflow.signal(run_id, "ok", "yes")
+    await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    deployed.append("keyed")
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "yes"
+    assert flow.calls.count("pay") == 1
+
+
 async def test_one_retry_runs_every_unfinished_branch_again(flow: Harness) -> None:
     both = asyncio.Barrier(2)
     down = [True]

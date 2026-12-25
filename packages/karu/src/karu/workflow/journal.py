@@ -86,6 +86,7 @@ class Journal:
         self._changed_at = asyncio.get_running_loop().time()
         self._changed = asyncio.Event()  # set, and replaced, whenever one of these changes
         self._unheard: set[tuple[str, str]] = set()  # failures the workflow was never told of
+        self._loaded_seq = max((ev.seq for ev in events), default=0)  # the last from before
         self._write_lock = asyncio.Lock()
         self._reached = 0  # the last event that this turn has replayed or saved
         # A turn may run inside a test's transaction, but nothing in it in one of its own.
@@ -226,7 +227,8 @@ class Journal:
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
         If it started anything after a failure, it may have handled that one, which then stays. So
         does every failure it was told of if it ended because of a mistake of its own. After a
-        refused ``ctx.parallel()``, though, neither it nor the steps around the call could react.
+        refused ``ctx.parallel()``, though, neither it nor the steps around the call could react
+        to what failed in this turn. An older failure may be one that the replay didn't reach.
         """
         is_refused = scope is None and isinstance(self._ended, _RefusedError)
         inner = self._ended.scope if is_refused else scope or self._root
@@ -240,7 +242,11 @@ class Journal:
             and failure["scope"] in reached
             and (
                 (event.kind, event.key) in self._unheard
-                or ((undoes or is_refused) and event.seq > reached[failure["scope"]])
+                or (
+                    (undoes or is_refused)
+                    and event.seq > reached[failure["scope"]]
+                    and not (is_refused and event.seq <= self._loaded_seq)
+                )
             )
         ]
         return tuple(dict.fromkeys((*undoes, *beside)))

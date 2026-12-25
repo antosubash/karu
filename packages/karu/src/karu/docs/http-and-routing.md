@@ -305,6 +305,21 @@ Other exports in `karu.middleware`:
 
 > **Headless JSON API note:** The default `global_` stack applies `TrimStrings()`, `ConvertEmptyStrings()`, `SpoofMethods()`, and `SecurityHeaders()` (including `X-Frame-Options: SAMEORIGIN`) to all routes. If a headless JSON API must preserve raw whitespace or empty strings instead of converting `""` to `None`, remove `TrimStrings` / `ConvertEmptyStrings` inside your `Options(middleware=...)` hook.
 >
+> **`SecurityHeaders` defaults:** the responses of your routes, error pages included, get `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`. HTML pages also get `Content-Security-Policy: base-uri 'self'; object-src 'none'` and `Permissions-Policy: camera=(), geolocation=(), microphone=()`, so allow what your pages use, such as the camera or a PDF in an `<object>`. A header that a response already has is kept. `Strict-Transport-Security`, which makes browsers refuse plain `http`, is off until you pass `hsts=`: turn it on once the whole site runs on `https`, unless your proxy already sends it. Browsers remember it for `max-age` seconds, so start with a short time. To change the defaults, replace the middleware in your `Options(middleware=...)` hook, where `None` leaves a header out:
+>
+> ```python
+> stacks.global_.replace(
+>     SecurityHeaders,
+>     SecurityHeaders(
+>         content_security_policy="base-uri 'self'; object-src 'none'; frame-ancestors 'self'",
+>         permissions_policy="camera=(self), geolocation=(), microphone=()",
+>         hsts="max-age=31536000; includeSubDomains",
+>     ),
+> )
+> ```
+>
+> The default policy doesn't restrict scripts, because a stricter one depends on what your pages load. Add `script-src` yourself, and test it with the Vite dev server too.
+>
 > **`TrustHosts` environment behavior:** `TrustHosts` skips `Host` header checks when `APP_ENV` is `local` or `testing`. To verify `400 Bad Request` enforcement for untrusted hosts locally or in tests, test with `APP_ENV=production` or register `TrustHosts(hosts=..., env="production")` explicitly.
 >
 > **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `()` (fail-closed), so untrusted `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are stripped by default. Behind a reverse proxy, set `TRUSTED_PROXIES` explicitly to your proxy IPs/CIDRs (e.g. `127.0.0.1,::1`). Wildcard `*` logs a `security.trusted_proxies_wildcard` warning to the app logger in `production`. The standard `Forwarded` header is read only when the proxy sends no `X-Forwarded-For`, `-Proto` or `-Host` header. In both families only the values that your outermost trusted proxy added are believed. With `*`, only the nearest proxy counts, so behind several proxies list the addresses of all of them. Let your proxies overwrite or remove the forwarded headers that they don't all append to, because a client could send those.

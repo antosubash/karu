@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
 - Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
+- **`make:event`** writes an event dataclass.
+- **Stricter lint rules in new apps:** ruff checks type annotations (`ANN`), names (`N`) and blocking calls (`ASYNC`), and refuses calls that go around Karu, such as `datetime.now()` and `os.environ`.
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 - **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
@@ -18,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
+- **Generators write code that is wired and typed:** `make:model` exports the model from `app/models/__init__.py`, `make:listener` adds the listener to `LISTENERS`, creates its event if it is missing and types it, `make:workflow` keeps a `WORKFLOWS` tuple, and `make:handler` writes a page in apps that have pages.
+- **Breaking:** `make:policy Post` writes `PostPolicy` to `app/models/post_policy.py`, next to its model, instead of a class named `Post` in `app/policies/`. Its abilities allow nobody until you write them. `make:mail` writes to `app/mails/`, and `make:listener` needs `--event`. Files that you already have stay as they are.
+- New apps have one handler module for each resource: `welcome.ping` and `welcome.not_found` are now `ping.show` and `not_found.show`.
 - `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
 
 ### Fixed

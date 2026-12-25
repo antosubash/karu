@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.models import Note
 from karu.factory import Factory
+
+if TYPE_CHECKING:
+    from faker import Faker
 
 
 class NoteFactory(Factory[Note]):
@@ -13,7 +16,7 @@ class NoteFactory(Factory[Note]):
 
     model = Note
 
-    def definition(self, fake: Any) -> dict[str, Any]:
+    def definition(self, fake: Faker) -> dict[str, Any]:
         return {
             "title": fake.sentence(nb_words=4).rstrip("."),
             "body": fake.paragraph(),

@@ -290,7 +290,7 @@ jobs:
             -e APP_ENV=production -e APP_KEY="$APP_KEY" -e APP_URL=http://localhost:8000 \
             -e DB_URL -e REDIS_URL=redis://localhost:6379/0 \
             image-check sh -c "python main.py migrate --force && exec python main.py serve --host 0.0.0.0"
-          trap 'docker logs app' EXIT
+          trap 'docker logs app; curl -sS -w " %{http_code}\n" http://localhost:8000/ready || true' EXIT
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8000/ready
           case "$FLAGS" in
             *--api*) ;;

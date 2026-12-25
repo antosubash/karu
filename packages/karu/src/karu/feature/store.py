@@ -58,6 +58,9 @@ class MemoryFeatureStore:
     async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
         return self.peek(name, scope_key)
 
+    async def get_many(self, pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
+        return {pair: copy_value(self._data[pair]) for pair in pairs if pair in self._data}
+
     async def set(self, name: str, scope_key: str, value: Any) -> None:
         self.set_sync(name, scope_key, value)
 
@@ -177,6 +180,22 @@ class DatabaseFeatureStore:
         if row is None:
             return False, None
         return True, decode_json(str(row["value_json"]))
+
+    async def get_many(self, pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
+        asked = {(name, bounded_key(scope_key)): (name, scope_key) for name, scope_key in pairs}
+        if not asked:
+            return {}
+        rows: list[dict[str, Any]] = await self._hint(
+            self._resolve_db()
+            .table(self._table)
+            .select("name", "scope", "value_json")
+            .where_in("name", sorted({name for name, _scope in asked}))
+            .where_in("scope", sorted({scope for _name, scope in asked}))
+            .use_writer()
+            .get()
+        )
+        found = {(str(row["name"]), str(row["scope"])): row["value_json"] for row in rows}
+        return {asked[key]: decode_json(str(text)) for key, text in found.items() if key in asked}
 
     def _record(self, name: str, scope_key: str, value: Any) -> dict[str, Any]:
         now = self._now()

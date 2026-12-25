@@ -254,9 +254,9 @@ async def test_unit_scope_memoization_invalidation_and_request_isolation() -> No
             super().__init__()
             self.get_count = 0
 
-        async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
+        async def get_many(self, pairs: Any) -> dict[tuple[str, str], Any]:
             self.get_count += 1
-            return await super().get(name, scope_key)
+            return await super().get_many(pairs)
 
     store = _CountingStore()
     resolver_calls = 0
@@ -710,10 +710,9 @@ async def test_memo_and_recorded_checks_clone_mutable_variant_values() -> None:
     shared_payload = {"plan": "pro", "limits": [1, 2]}
 
     class _SharedRefStore(MemoryFeatureStore):
-        async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
-            if name == "stored":
-                return True, shared_payload
-            return await super().get(name, scope_key)
+        async def get_many(self, pairs: Any) -> dict[tuple[str, str], Any]:
+            shared = {pair: shared_payload for pair in pairs if pair[0] == "stored"}
+            return await super().get_many(pairs) | shared
 
     app = App(
         Options(
@@ -754,9 +753,9 @@ async def test_name_normalization_validation_and_undefined_memo() -> None:
             super().__init__()
             self.gets = 0
 
-        async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
+        async def get_many(self, pairs: Any) -> dict[tuple[str, str], Any]:
             self.gets += 1
-            return await super().get(name, scope_key)
+            return await super().get_many(pairs)
 
     store = _CountingStore()
     app = App(Options(env=read_testing_env(), feature_store=store, features={" beta ": True}))
@@ -766,7 +765,7 @@ async def test_name_normalization_validation_and_undefined_memo() -> None:
             assert await feature.active("beta") is True
             assert await feature.active(" beta ") is True
 
-            # Undefined flag is memoized per UnitScope (only 1 store.get call)
+            # Undefined flag is memoized per UnitScope (only 1 read)
             gets_before = store.gets
             assert await feature.active("unknown-flag") is False
             assert await feature.active("unknown-flag") is False

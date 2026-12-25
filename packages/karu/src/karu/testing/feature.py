@@ -9,7 +9,7 @@ from karu._internal.json import json_value
 from karu.feature.manager import FeatureManager
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
-from karu.feature.types import FeatureDefinition, validate_feature_name
+from karu.feature.types import OVERRIDES, FeatureDefinition, validate_feature_name
 from karu.testing._fakes import InstalledFake, track
 
 __all__ = ["FeatureFake", "fake_features"]
@@ -65,9 +65,8 @@ class FeatureFake(InstalledFake):
         """Activate ``name`` with ``value`` (default ``True``) for ``scope``."""
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        value = json_value(value)  # as the real manager does
-        self._store.set_sync(key, scope_key, value)
-        self._manager.set_memo(key, scope_key, value)
+        self._store.set_sync(key, scope_key, json_value(value))  # as the real manager does
+        self._manager.drop_memo(key, scope_key)
         return self
 
     def deactivate(self, name: str, scope: Any = None) -> Self:
@@ -93,12 +92,27 @@ class FeatureFake(InstalledFake):
         self._manager.drop_memos({key})
         return self
 
+    def override(self, name: str, value: Any) -> Self:
+        """Give every check of ``name`` this value, whatever is defined or stored."""
+        key = validate_feature_name(name)
+        self._store.set_sync(OVERRIDES, key, json_value(value))
+        self._manager.drop_memos({key})
+        return self
+
+    def clear_override(self, name: str) -> Self:
+        """Let the definition and the stored values of ``name`` decide again."""
+        key = validate_feature_name(name)
+        self._store.delete_sync(OVERRIDES, key)
+        self._manager.drop_memos({key})
+        return self
+
     def _resolve_sync_value(self, name: str, scope: Any) -> tuple[str, str, Any]:
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        found, stored = self._store.peek(key, scope_key)
-        if found:
-            return key, scope_key, stored
+        for pair in ((OVERRIDES, key), (key, scope_key)):
+            found, stored = self._store.peek(*pair)
+            if found:
+                return key, scope_key, stored
         defs = self._manager.definitions_snapshot()
         if key not in defs:
             return key, scope_key, False

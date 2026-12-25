@@ -15,6 +15,7 @@ from karu.feature.rollout import Rollout
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
 from karu.feature.types import (
+    OVERRIDES,
     FeatureDefinition,
     FeatureStore,
     normalize_feature_names,
@@ -222,12 +223,6 @@ class FeatureManager:
         if self._on_check is not None:
             self._on_check(name, scope_key, copy_value(value))
 
-    def set_memo(self, name: str, scope_key: str, value: Any) -> None:
-        """Write ``value`` into the active UnitScope's memo for ``(name, scope_key)``."""
-        memo = self._memo(create=True)
-        if memo is not None:
-            memo[(name, scope_key)] = copy_value(value)
-
     def drop_memo(self, name: str, scope_key: str) -> None:
         """Remove ``(name, scope_key)`` from the active UnitScope's memo."""
         memo = self._memo(create=False)
@@ -267,9 +262,11 @@ class FeatureManager:
         return copy_value(val)
 
     async def _stored_or_resolved(self, key: str, scope_key: str, scope: Any) -> Any:
-        found, stored = await self._store.get(key, scope_key)
-        if found:
-            return stored
+        override, own = (OVERRIDES, key), (key, scope_key)
+        stored = await self._get_many([override, own])
+        for pair in (override, own):
+            if pair in stored:
+                return stored[pair]
         if key not in self._definitions:
             return False
         defn = self._definitions[key]
@@ -280,10 +277,42 @@ class FeatureManager:
             return resolved  # the same every time, so a row per visitor would add nothing
         if not await self._store.add(key, scope_key, resolved):
             # Another check or an activate() stored a value while the resolver ran: it wins.
-            found, stored = await self._store.get(key, scope_key)
-            return stored if found else resolved
+            found, winner = await self._store.get(key, scope_key)
+            return winner if found else resolved
         self._watch_tx_rollback()
         return resolved
+
+    async def _get_many(self, pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
+        """Read several values at once, if the store can."""
+        get_many = getattr(self._store, "get_many", None)
+        if callable(get_many):
+            found: dict[tuple[str, str], Any] = await get_many(pairs)
+            return found
+        answers = {pair: await self._store.get(*pair) for pair in pairs}
+        return {pair: value for pair, (found, value) in answers.items() if found}
+
+    async def override(self, name: str, value: Any) -> None:
+        """Give every check of ``name`` this value, whatever is defined or stored.
+
+        That includes a ``Rollout``, visitors, and scopes that were never checked. Stored values
+        stay as they are, and count again after ``clear_override()``.
+        """
+        key = validate_feature_name(name)
+        await self._store.set(OVERRIDES, key, json_value(value))
+        self._watch_tx_rollback()
+        self.drop_memos({key})
+
+    async def clear_override(self, name: str) -> None:
+        """Let the definition and the stored values of ``name`` decide again."""
+        key = validate_feature_name(name)
+        await self._store.delete(OVERRIDES, key)
+        self._watch_tx_rollback()
+        self.drop_memos({key})
+
+    async def overrides(self) -> dict[str, Any]:
+        """Return the defined flags that have an override, with its value."""
+        stored = await self._get_many([(OVERRIDES, name) for name in self.defined_names()])
+        return {name: value for (_overrides, name), value in stored.items()}
 
     async def values(self, names: Iterable[str], scope: Any = None) -> dict[str, Any]:
         """Return a mapping of feature names to their resolved values for ``scope``."""
@@ -353,16 +382,15 @@ class FeatureManager:
         return updated
 
     async def activate(self, name: str, scope: Any = None, value: Any = True) -> None:
-        """Persist ``value`` (default ``True``) for ``(name, scope)`` and update memo."""
+        """Persist ``value`` (default ``True``) for ``(name, scope)``. An override still wins."""
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        value = json_value(value)
-        await self._store.set(key, scope_key, value)
+        await self._store.set(key, scope_key, json_value(value))
         self._watch_tx_rollback()
-        self.set_memo(key, scope_key, value)
+        self.drop_memo(key, scope_key)
 
     async def deactivate(self, name: str, scope: Any = None) -> None:
-        """Persist ``False`` for ``(name, scope)`` and update memo."""
+        """Persist ``False`` for ``(name, scope)``."""
         await self.activate(name, scope=scope, value=False)
 
     async def forget(self, name: str, scope: Any = None) -> None:
@@ -374,7 +402,7 @@ class FeatureManager:
         self.drop_memo(key, scope_key)
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
-        """Purge stored values for ``names`` (or all features when ``None``) and invalidate memo."""
+        """Purge the stored values of ``names``, or everything with the overrides when ``None``."""
         normalized: list[str] | None = (
             normalize_feature_names(names, caller="purge") if names is not None else None
         )
@@ -388,4 +416,4 @@ class FeatureManager:
 
     async def stored_names(self) -> list[str]:
         """Return sorted feature names that currently have stored entries."""
-        return await self._store.stored_names()
+        return [name for name in await self._store.stored_names() if name != OVERRIDES]

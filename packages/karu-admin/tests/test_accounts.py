@@ -118,6 +118,7 @@ async def test_a_member_cannot_take_over_another(database: str) -> None:
         (await client.get("/admin/data/users/edit/1")).assert_status(403)
         sent = await client.post("/admin/data/users/edit/1", data={"email": "evil@example.com"})
         sent.assert_status(403)
+        (await client.get("/admin/data/users/delete/1")).assert_status(403)
         (await client.post("/admin/data/users/delete/1")).assert_status(403)
         assert (await _emails())[1] == "ada@example.com"
         page = (await client.get("/admin/data/users/show/1")).assert_ok().assert_see_text(_GUARDED)

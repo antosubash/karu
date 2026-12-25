@@ -141,7 +141,8 @@ _ERROR_KEY_RE = re.compile(
     r"(?:,\s*+\\*+)?+['\"](loc|msg|input|discriminator|tag|url)\\*+['\"]\s*+:\s*+"
     r"(\\*+['\"]https://errors\.pydantic\.dev/)?"
 )
-_KEYS_BEFORE_INPUT = {"input": {"loc", "msg"}, "tag": {"discriminator"}}
+_KEYS_BESIDE_INPUT = {"input": {"loc", "msg"}, "tag": {"discriminator"}}
+_NOT_INPUT = {""}
 
 # --- Names and their values ------------------------------------------------------------------
 # The last group that takes part in a match of these is the name.
@@ -286,22 +287,15 @@ def _find_rejected_details(text: str) -> Iterator[_Span]:
     if "input" not in text and "tag" not in text:
         return
     keys = list(_ERROR_KEY_RE.finditer(text))
+    names = {key[1] for key in keys}
     urls = [key.start() for key in keys if key[2]]
-    seen: set[str] = set()
     done = 0
     for key in keys:
-        if key.start() < done:
-            continue
-        seen.add(key[1])
-        before = _KEYS_BEFORE_INPUT.get(key[1])
-        if before is None:
-            continue
-        following = bisect_left(urls, key.end())
-        # With sorted keys, only the ``url`` after the input tells that this is an error.
-        if before <= seen or (key[1] == "input" and following < len(urls)):
+        # Anywhere in the text, because the keys can be sorted.
+        if key.start() >= done and _KEYS_BESIDE_INPUT.get(key[1], _NOT_INPUT) <= names:
+            following = bisect_left(urls, key.end())
             done = urls[following] if following < len(urls) else len(text)
             yield key.end(), done
-            seen.clear()
 
 
 def _find_query_values(

@@ -15,8 +15,8 @@ from typing import Annotated, Any, Literal
 
 import pytest
 from console_helpers import console_ctx
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from pydantic_core import PydanticSerializationError
+from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic_core import PydanticCustomError, PydanticSerializationError
 
 import karu
 from karu import App, Options, Routes
@@ -148,6 +148,15 @@ def test_the_details_of_an_error_in_a_text_are_covered_too(value: Any) -> None:
         assert "Input should be a valid" in shown
 
 
+def _custom_error(value: Any) -> ValidationError:
+    def refuse(_value: Any) -> None:
+        raise PydanticCustomError("literal_error_of_mine", "not one of ours")
+
+    with pytest.raises(ValidationError) as refused:
+        TypeAdapter(Annotated[Any, AfterValidator(refuse)]).validate_python(value)
+    return refused.value
+
+
 class _Currency(enum.Enum):
     SECRET = f"see {SENT}"
 
@@ -172,13 +181,24 @@ def test_any_input_is_left_out_of_details_in_a_text(value: Any) -> None:
         str(error.errors()),
         str(error.errors(include_url=False)),
         pprint.pformat(error.errors()),
+        pprint.pformat(error.errors(include_url=False)),
+        # An error with a type of its own has no url.
+        pprint.pformat([*error.errors(), *_custom_error(value).errors()]),
+        str([*_custom_error(value).errors(), *error.errors()]),
     ]
     if not isinstance(value, _Lines):
         texts += [error.json(), error.json(indent=2), error.json(include_url=False)]
     for text in texts:
-        shown = scrub_value(f"bad: {text}")
-        assert SENT not in shown
-        assert "literal_error" in shown
+        for form in (text, repr(text), json.dumps(text)):
+            shown = scrub_value(f"bad: {form}")
+            assert SENT not in shown
+            assert REDACTED in shown
+
+
+def test_the_details_in_a_text_keep_the_field_and_the_reason() -> None:
+    shown = scrub_value(f"bad: {_error().errors()}")
+    for kept in ("'number'", "'size'", "int_parsing", "Input should be a valid integer"):
+        assert kept in shown
 
 
 def test_an_error_of_a_dump_is_covered_too() -> None:

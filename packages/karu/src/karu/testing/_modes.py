@@ -1,4 +1,4 @@
-"""TestClient request modes: ``acting_as`` session identity, ``without_csrf``, travel coercion."""
+"""TestClient request modes: ``acting_as``, ``without_csrf``, ``as_browser``; travel coercion."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
 )
+from karu.web.input import is_json_media_type
 
 __all__ = ["ClientModes", "Restore", "coerce_travel"]
 
@@ -40,8 +41,11 @@ class Restore:
     def without_csrf(self) -> NoReturn:
         self._refuse_chain()
 
+    def as_browser(self) -> NoReturn:
+        self._refuse_chain()
+
     def _refuse_chain(self) -> NoReturn:
-        # Which of the two settings ``with`` would undo is anyone's guess.
+        # Which of the settings ``with`` would undo is anyone's guess.
         raise TypeError(
             "Set request modes on the client, not on the handle of another mode: "
             "`with client.without_csrf(), client.acting_as(user):`."
@@ -79,6 +83,17 @@ def _auth_id(user: Any) -> int | str:
     )
 
 
+def _accept_pages(scope: MutableMapping[str, Any]) -> None:
+    """Replace the HTTP client's default ``Accept: */*``, unless the body is JSON."""
+    headers = list(scope.get("headers", ()))
+    content_type = next((value for name, value in headers if name == b"content-type"), b"")
+    if not is_json_media_type(content_type.decode("latin-1").partition(";")[0].strip().lower()):
+        scope["headers"] = [
+            (name, b"text/html" if (name, value) == (b"accept", b"*/*") else value)
+            for name, value in headers
+        ]
+
+
 class ClientModes:
     """Mixin giving ``TestClient`` per-request ASGI scope flags (testing-only, never server-set)."""
 
@@ -86,6 +101,7 @@ class ClientModes:
     _acting_as_type: str | None = None
     _acting_as_user: Any = None
     _csrf_disabled: bool = False
+    _browser: bool = False
     _clock: FrozenClock
 
     def travel(self, delta_or_dt: timedelta | datetime | float) -> datetime:
@@ -134,6 +150,21 @@ class ClientModes:
 
         return Restore(self, _restore)
 
+    def as_browser(self) -> Restore:
+        """Ask for pages in following requests, as a browser does (context manager restores).
+
+        Without it a request accepts anything, and gets the answers of an API: ``401`` instead of
+        a redirect to the login page, ``422`` instead of the form with its errors. Requests with a
+        JSON body or an ``Accept`` header of their own stay as they are.
+        """
+        previous = self._browser
+        self._browser = True
+
+        def _restore() -> None:
+            self._browser = previous
+
+        return Restore(self, _restore)
+
     def _acting_as_hint(self, status: int) -> str | None:
         if status == 401 and self._acting_as_id is not None and self._acting_as_user is None:
             return (
@@ -149,3 +180,5 @@ class ClientModes:
                 scope[ACT_AS_USER_SCOPE_KEY] = self._acting_as_user
         if self._csrf_disabled:
             scope[CSRF_SKIP_SCOPE_KEY] = True
+        if self._browser:
+            _accept_pages(scope)

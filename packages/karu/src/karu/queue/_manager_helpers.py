@@ -22,7 +22,7 @@ from karu.queue.contracts import (
     now_ts,
 )
 from karu.queue.job import JobRegistry, job_options_of
-from karu.tracing.context import active_tracer, resolve_app_tracer
+from karu.tracing.context import active_traceparent, active_tracer, resolve_app_tracer
 
 __all__ = [
     "acquire_unique",
@@ -119,6 +119,7 @@ def build_envelope(
         hidden_log_attrs=get_hidden_log_attrs(),
         debounce_key=debounce_key_for(job_obj, job_name) if debounced else None,
         locale=chosen_locale(),
+        traceparent=active_traceparent(),
     )
     return env, opts["after_commit"]
 
@@ -207,6 +208,7 @@ def queue_span_attrs(envelope: JobEnvelope) -> dict[str, Any]:
     return {
         "messaging.system": "karu",
         "messaging.destination.name": envelope.queue,
+        "messaging.message.id": envelope.id,
         "karu.job.name": envelope.job_name,
     }
 

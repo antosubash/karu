@@ -44,7 +44,7 @@ async def test_over_tcp() -> None:
 - Streaming: `async with client.stream(method, url, **kwargs) as res:` returns once the headers arrive and reads the body incrementally — `res.sse()` yields `ServerSentEvent`s (`.event` (default `"message"`), `.data`, `.id`, `.retry`, `.json()`), plus `aiter_bytes()`, `aiter_lines()` and `aread()`; status/header assertions work immediately. Leaving the block disconnects the client (the app sees `http.disconnect`), so endless `event_stream()` responses are fine; wrap reads in `asyncio.timeout(...)` to bound a test. Plain `client.get()` buffers the whole body and never returns for an endless stream.
 - Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; chain `.answer(*values)` for interactive prompts and `.answer_search(*values)` for search prompts, then invoke `await client.command().answer("yes").run("schedule:list")` to get a `CommandResult`).
-- Request modes: `acting_as(user)` and `without_csrf()` (see below).
+- Request modes: `acting_as(user)`, `without_csrf()` and `as_browser()` (see below).
 - Bodies are keyword arguments: `post(url, data=...)` sends a form, `json=...` or `post_json(url, data)` sends JSON.
 - Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name=None)`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, `fake_workflows()`, `lottery(sequence)`.
 - WebSockets: `async with client.websocket(path, headers=None, cookies=None, timeout=5.0) as ws:` drives a WebSocket route in-process (sends the client's cookie jar and honors `acting_as()`, so session/guard auth applies) with `send_text`/`send_json`/`send_bytes`, `receive`/`receive_text`/`receive_json`, and `close(code)`. A server close (or a rejected handshake on enter) raises `WebSocketClosed` with `.code`.
@@ -60,7 +60,7 @@ async def test_over_tcp() -> None:
 
 > Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. `read_testing_env()` (used when `Options.env` is unset) provides a fixed, non-secret `APP_KEY`, so encrypted cookies, sessions and signed URLs work as-is; pass `env={"APP_KEY": generate_key()}` only when a test needs its own key. Use `client.set_cookie(name, value, *, domain="", path="/")` and `client.clear_cookies()` to manage the client cookie jar (or pass per-request `cookies={...}`).
 >
-> **HTML / SSR assertions with `TestClient`:** `httpx2` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
+> **HTML / SSR assertions with `TestClient`:** `httpx2` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Use `client.as_browser()` (or pass `headers={"Accept": "text/html"}`) when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >
 > **`TestClient` `base_url` and `TrustHosts`:** `TestClient` defaults to `base_url="http://localhost"`. When testing with `APP_ENV=production` and a non-localhost `APP_URL` (for example `APP_URL=http://testserver`), `TrustHosts` returns `400 Untrusted host header.` unless you pass `TestClient(app, base_url="http://testserver")` or an explicit `Host: testserver` header.
 >
@@ -68,7 +68,7 @@ async def test_over_tcp() -> None:
 >
 > **Session snapshots:** For requests that run through `StartSession`, `TestClient` automatically attaches the persisted session snapshot to `TestResponse`, so `resp.assert_session_has(...)` and `resp.assert_validation_errors(...)` work directly on both redirect and non-redirect responses.
 
-## `acting_as()` and `without_csrf()`
+## `acting_as()`, `without_csrf()` and `as_browser()`
 
 ```python
 async with TestClient(app) as client:
@@ -76,12 +76,15 @@ async with TestClient(app) as client:
         (await client.get("/dashboard")).assert_ok()
     with client.without_csrf():  # skip ValidateCSRFToken inside the block only
         (await client.post("/submit", json={})).assert_ok()
+    with client.as_browser():  # ask for pages, as a browser does
+        (await client.get("/dashboard")).assert_redirect("/login")
 ```
 
 - `acting_as(user)` counts as a login for that class of user only, so a guard for another class refuses it; a raw id counts for every guard. It seeds `session.user_id` for each request in `StartSession`, so your real guard (`Authenticate(guard)`, `SessionGuard.authenticate_request`) resolves the user with no login round trip. It needs `StartSession` in the route's middleware stack, is applied immediately (call `acting_as(None)` to clear) and also works as a context manager that restores the previous identity. The identity is never persisted to the session store, so clearing it logs the client out again. Objects without an `auth_id()` or an `id` raise `TypeError`.
 - **Token and other `via()` guards:** when no resolver finds a user, `acting_as(user)` logs in with the object you pass, so no real token is needed. A `via()` guard can't tell which type it expects, so pass what your resolver returns; a raw id can't log in to it. A token that a resolver accepts still wins.
-- A request can be chained on either: `await client.without_csrf().post_json("/submit", {})`. For both at once, write `with client.without_csrf(), client.acting_as(user):`. Outside a `with` block, the setting stays on for later requests.
-- `without_csrf()` skips `ValidateCSRFToken` only while active (context manager; applied immediately). CSRF stays enforced by default so security tests remain honest. Both modes travel as ASGI scope flags set only by `TestClient`; a real server never sets them.
+- A request can be chained on each: `await client.without_csrf().post_json("/submit", {})`. For both at once, write `with client.without_csrf(), client.acting_as(user):`. Outside a `with` block, the setting stays on for later requests.
+- `without_csrf()` skips `ValidateCSRFToken` only while active (context manager; applied immediately). CSRF stays enforced by default so security tests remain honest. `acting_as()` and `without_csrf()` travel as ASGI scope flags set only by `TestClient`; a real server never sets them.
+- `as_browser()` sends `Accept: text/html` in place of the default `*/*`. Requests with a JSON body, such as `post_json()`, or with an `Accept` header of their own stay as they are.
 
 ## `RefreshDatabase`
 
@@ -218,7 +221,7 @@ async def test_nodes_share_state() -> None:
 
 ## Testing reference notes
 
-- **Environment defaults.** `read_testing_env()` (used by `TestClient`) sets `APP_ENV=testing`, `APP_DEBUG=true`, in-memory drivers and a fixed, non-secret `APP_KEY` so `EncryptCookies` and cookie sessions work without configuration. Override any of them: `TestClient(opts, env={"APP_KEY": generate_key()})`. An explicit `APP_ENV=production` (without `APP_DEBUG`) turns debug **off**, so `X-Karu-Reason` and other diagnostics are absent, as in production; pass `APP_DEBUG=true` too if you want both.
+- **Environment defaults.** The `client` fixture of a new app sets `APP_TIMEZONE` to a zone other than UTC, because `.env` isn't read in tests and a forgotten conversion would go unnoticed. `read_testing_env()` (used by `TestClient`) sets `APP_ENV=testing`, `APP_DEBUG=true`, in-memory drivers and a fixed, non-secret `APP_KEY` so `EncryptCookies` and cookie sessions work without configuration. Override any of them: `TestClient(opts, env={"APP_KEY": generate_key()})`. An explicit `APP_ENV=production` (without `APP_DEBUG`) turns debug **off**, so `X-Karu-Reason` and other diagnostics are absent, as in production; pass `APP_DEBUG=true` too if you want both.
 - **`WebSocketClosed`.** `from karu.testing import WebSocketClosed` — raised by `WebSocketSession.receive_json()` etc. when the server closes the socket (`.code` is the close code, e.g. `4008` for a slow consumer). The server's close frame only becomes visible to a client after it reads again; a stalled client sees it on its next `receive`.
 - **Broadcast `where=`.** `BroadcastFake.assert_broadcast(..., where=pred)` calls `pred(message)` with a `BroadcastMessage` (`.channels`, `.event`, `.data`, `.except_socket`), not the payload dict: `where=lambda m: m.data["id"] == 1`.
 - **Presence shapes.** Channel authorizers for `presence-*` return `{"id": ..., "info": {...}}`; frames use that same shape with the id stringified: `karu_internal:member_added` data is `{"id": "2", "info": {...}}`, `karu_internal:member_removed` is `{"id": "2", "info": {...}}`, `karu_internal:subscription_succeeded` data is the Pusher-style roster `{"presence": {"ids": ["1", "2"], "hash": {"1": {...info}, "2": {...}}, "count": 2}}` (plus `"seq"` when history is on), not a list of members. `hub.members(channel)` / `broadcaster.members(channel)` return `ChannelMember` objects (`.id`, `.info`) sorted by id.

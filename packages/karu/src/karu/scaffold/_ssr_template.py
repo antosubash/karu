@@ -309,24 +309,22 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "async def test_home_renders_a_csrf_protected_form(client: TestClient) -> None:\n"
         '    (await client.get("/up")).assert_ok()\n'
         '    (await client.get("/ready")).assert_ok()\n'
-        '    home = await client.get("/", headers={"Accept": "text/html"})\n'
+        '    home = await client.as_browser().get("/")\n'
         "    home.assert_ok()\n"
         '    home.assert_see("Welcome to {{app_name}}")\n'
         "    home.assert_see('name=\"_token\"')\n"
         '    home.assert_dont_see(\'name="_token" value=""\')\n\n\n'
         "async def test_the_form_greets_a_visitor(client: TestClient) -> None:\n"
-        '    html = {"Accept": "text/html"}\n'
-        "    with client.without_csrf():\n"
-        '        sent = await client.post("/", data={"name": "Ada"}, headers=html)\n'
-        "    sent.assert_status(303)\n"
-        '    (await client.get("/", headers=html)).assert_see("Hello Ada!")\n\n\n'
+        "    with client.as_browser(), client.without_csrf():\n"
+        '        (await client.post("/", data={"name": "Ada"})).assert_redirect("/")\n'
+        '        (await client.get("/")).assert_see("Hello Ada!")\n\n\n'
         "async def test_the_form_needs_a_name(client: TestClient) -> None:\n"
         "    with client.without_csrf():\n"
         '        refused = await client.post_json("/", {"name": " "})\n'
         '    refused.assert_validation_errors(["name"])\n'
-        "    with client.without_csrf():\n"
-        '        await client.post("/", data={"name": ""}, headers={"Accept": "text/html"})\n'
-        '    form = await client.get("/", headers={"Accept": "text/html"})\n'
+        "    with client.as_browser(), client.without_csrf():\n"
+        '        await client.post("/", data={"name": ""})\n'
+        '        form = await client.get("/")\n'
         '    form.assert_see(\'aria-invalid="true" aria-describedby="name-error"\')\n\n\n'
         "async def test_stylesheet_is_served(client: TestClient) -> None:\n"
         '    css = await client.get("/static/css/app.css")\n'

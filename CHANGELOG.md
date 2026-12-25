@@ -12,16 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Console:** `c.secret("Password")` asks a question in a command without showing what is typed.
 - **Auth:** `ModelUsers` has `model`, `email_field` and `password_field`, so that a package can create a user in any app.
 
-## [0.3.0] - 2026-12-25
+## [0.2.2] - 2026-12-25
 
-`0.3.0` fixes the problems that turned up while building sample apps on `0.2.1`, and adds written and checked standards for modules and packages, code generators that write wired and typed code, server-side rendering and `--reload`.
+`0.2.2` fixes the problems that turned up while building sample apps on `0.2.1`, and adds written and checked standards for modules and packages, code generators that write wired and typed code, server-side rendering and `--reload`.
 
-**Everyone should upgrade:** open WebSockets now end with the login, and signed-out browsers no longer keep private pages. Several fixes change how an existing app behaves, so read the upgrade guide first.
+**Everyone should upgrade:** open WebSockets now end with the login, and signed-out browsers no longer keep private pages.
+
+**This is not a drop-in patch release:** although only the last number changed, several changes are breaking. Read the upgrade guide first.
 
 ### Upgrading from 0.2.1
 
 1. **Install it:** `uv lock --upgrade-package karu && uv sync`. The app now refuses to start when a setting needs an extra that is not installed, and names the extra. An app that `0.2.1` made with `--db postgres` also needs `uv add --dev "karu[sqlite]"` to run its database tests.
-2. **Check your database:** run `python main.py migrate:check`. It lists rules that `0.2.1` made wrongly (`t.unique("a", "b")` covered only `a`) and values that don't fit their column. It changes nothing. Repair them as the database guide shows under [repairing rules](https://github.com/antosubash/karu/blob/v0.3.0/packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) and [correcting values](https://github.com/antosubash/karu/blob/v0.3.0/packages/karu/src/karu/docs/database-and-migrations.md#correcting-values-that-021-stored-on-sqlite).
+2. **Check your database:** run `python main.py migrate:check`. It lists rules that `0.2.1` made wrongly (`t.unique("a", "b")` covered only `a`) and values that don't fit their column. It changes nothing. Repair them as the database guide shows under [repairing rules](https://github.com/antosubash/karu/blob/v0.2.2/packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) and [correcting values](https://github.com/antosubash/karu/blob/v0.2.2/packages/karu/src/karu/docs/database-and-migrations.md#correcting-values-that-021-stored-on-sqlite).
 3. **Run `migrate` before new processes take traffic:** `/ready` answers `503` while migrations are pending.
 4. **Replace all servers together:** channel authorization tokens have a new format, and servers of the two versions refuse each other's tokens.
 5. **Live props:** copy `resources/js/lib/karuLive.ts` from a new app.
@@ -366,7 +368,7 @@ Initial experimental release of **Karu** *(கரு)* — a full-stack, async-f
 - **Integrations & I/O:** `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk` via `obstore`, `/storage` sandbox CSP + HTTP `Range`), `httpclient` (`httpx`), `process` (`pipe`/`pool`), and `mail` (`log`, `discard`, `memory`, `smtp`, `resend`).
 - **Testing & Documentation:** `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, test fakes (`MailFake`, `QueueFake`, `EventFake`, `StorageFake`, `HttpFake`, `ProcessFake`, `BroadcastFake`), reusable `karu.testing.contracts`, bundled version-matched `karu.docs` guides, and starter `.agents/skills/`.
 
-[0.3.0]: https://github.com/antosubash/karu/releases/tag/v0.3.0
+[0.2.2]: https://github.com/antosubash/karu/releases/tag/v0.2.2
 [0.2.1]: https://github.com/antosubash/karu/releases/tag/v0.2.1
 [0.1.0]: https://github.com/antosubash/karu/releases/tag/v0.1.0
 [0.0.1]: https://github.com/antosubash/karu/releases/tag/v0.0.1

@@ -1,22 +1,26 @@
 <section class="kp-form-block">
   {% if props.heading %}<h2 class="kp-form-heading">{{ props.heading }}</h2>{% endif %}
   {% if props.description %}<p class="kp-form-desc">{{ props.description }}</p>{% endif %}
-  {% set ok_msg = form_flash('ok', block_id) %}
-  {% set err_msg = form_flash('err', block_id) %}
-  {% if ok_msg %}<p class="kp-alert kp-alert-notice" role="status">{{ ok_msg }}</p>{% endif %}
-  {% if err_msg %}<p class="kp-alert kp-alert-error" role="alert">{{ err_msg }}</p>{% endif %}
+  {% set state = form_state(block_id) %}
+  <p id="kp-sent-{{ block_id }}" class="kp-alert kp-alert-notice kp-form-sent" role="status" tabindex="-1" hidden>
+    {{ props.success_message or _("Thanks! Your message has been received.") }}
+  </p>
+  {% if state.message %}
+  <p class="kp-alert kp-alert-error" role="alert" tabindex="-1" autofocus>{{ state.message }}</p>
+  {% endif %}
   <form
     class="kp-public-form"
     method="post"
     action="{{ form_action_url(block_id) }}"
   >
-    {% if not editing %}{{ form_csrf_field() }}{% endif %}
     <div class="kp-hp-field" aria-hidden="true">
       <label for="kp-hp-{{ block_id }}">Website</label>
       <input id="kp-hp-{{ block_id }}" type="text" name="_kp_hp" tabindex="-1" autocomplete="off">
     </div>
+    {% set first_bad = state.errors | list | first %}
     {% for field in props.fields %}
     {% set fid = 'kp-f-' ~ block_id ~ '-' ~ loop.index %}
+    {% set error = state.errors.get(field.name) %}
     <div class="kp-form-field">
       <label for="{{ fid }}">
         {{ field.label }}{% if field.required %} <span aria-hidden="true">*</span>{% endif %}
@@ -27,17 +31,23 @@
         name="{{ field.name }}"
         rows="4"
         {% if field.required %}required{% endif %}
+        {% if error %}aria-invalid="true" aria-describedby="{{ fid }}-err"{% endif %}
+        {% if error and field.name == first_bad %}autofocus{% endif %}
         {% if editing %}disabled{% endif %}
-      ></textarea>
+      >{{ state.values.get(field.name, '') }}</textarea>
       {% else %}
       <input
         id="{{ fid }}"
         type="{{ 'email' if field.kind == 'email' else 'text' }}"
         name="{{ field.name }}"
+        value="{{ state.values.get(field.name, '') }}"
         {% if field.required %}required{% endif %}
+        {% if error %}aria-invalid="true" aria-describedby="{{ fid }}-err"{% endif %}
+        {% if error and field.name == first_bad %}autofocus{% endif %}
         {% if editing %}disabled{% endif %}
       >
       {% endif %}
+      {% if error %}<p class="kp-field-problem" id="{{ fid }}-err">{{ error }}</p>{% endif %}
     </div>
     {% endfor %}
     <button class="kp-btn kp-btn-primary" type="submit" {% if editing %}disabled{% endif %}>

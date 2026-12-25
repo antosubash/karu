@@ -1,0 +1,199 @@
+"""The public contact form: cacheable pages, kept input, the limit, the origin check and mail."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from karu import db
+from karu.rate import Throttle
+from karu.testing.mail import MailFake
+from pages_app import Browser, app_options
+
+from karu_pages import FormSubmission, Page, PagesPackage
+
+SEND = "/pages/_forms/contact/hello?locale=en"
+FILLED = {"name": "Ada", "email": "ada@example.com", "message": "Hi"}
+_BLOCKS = [
+    {
+        "id": "contact",
+        "type": "form",
+        "props": {
+            "success_message": "Received!",
+            "submit_label": "Send",
+            "fields": [
+                {"name": "name", "label": "Name", "kind": "text", "required": True},
+                {"name": "email", "label": "Email", "kind": "email", "required": True},
+                {"name": "message", "label": "Message", "kind": "textarea", "required": True},
+            ],
+        },
+    }
+]
+
+
+def _app(**options: Any) -> Browser:
+    return Browser(app_options(PagesPackage(**options)))
+
+
+async def _publish() -> None:
+    async with db.session() as session:
+        session.add(
+            Page(
+                title="Hello",
+                slug="hello",
+                status="published",
+                blocks=_BLOCKS,
+                published_blocks=_BLOCKS,
+            )
+        )
+
+
+async def _stored(client: Browser) -> list[FormSubmission]:
+    async with client.app.db.session(read_only=True) as session:
+        return list((await session.scalars(sa.select(FormSubmission))).all())
+
+
+async def test_a_page_with_a_form_sets_no_cookie_and_can_be_cached() -> None:
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+
+        shown = await client.get("/pages/hello")
+        shown.assert_ok().assert_see("Received!")
+        assert "set-cookie" not in shown.headers
+        assert shown.headers["cache-control"].startswith("public")
+        assert 'name="_token"' not in shown.text
+
+
+async def test_a_refused_message_keeps_what_was_typed_and_marks_each_field() -> None:
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+
+        typed = {"name": '"><script>x</script>', "email": "nope", "message": ""}
+        refused = await client.post(SEND, data=typed)
+
+        refused.assert_status(422)
+        assert refused.headers["cache-control"] == "private, no-store"
+        assert "<script>x" not in refused.text
+        assert 'value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"' in refused.text
+        assert 'value="nope"' in refused.text
+        assert refused.text.count('aria-invalid="true"') == 2
+        assert refused.text.count(" autofocus") == 1
+        assert "Email must be a valid email address." in refused.text
+        assert "Message is required." in refused.text
+        # The page everyone else gets is untouched.
+        assert "nope" not in (await client.get("/pages/hello")).text
+        assert await _stored(client) == []
+
+
+async def test_json_callers_get_an_error_for_each_field() -> None:
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+
+        refused = await client.post(
+            SEND, data={"name": "Ada"}, headers={"accept": "application/json"}
+        )
+
+        refused.assert_status(422)
+        assert set(refused.json()["errors"]) == {"email", "message"}
+
+
+@pytest.mark.parametrize(
+    ("headers", "allowed"),
+    [
+        ({}, True),
+        ({"sec-fetch-site": "same-origin"}, True),
+        ({"sec-fetch-site": "none"}, True),
+        ({"sec-fetch-site": "same-site"}, False),
+        ({"sec-fetch-site": "cross-site", "origin": "http://localhost"}, False),
+        ({"origin": "http://localhost"}, True),
+        ({"origin": "https://elsewhere.example"}, False),
+        ({"origin": "null"}, False),
+        ({"origin": "http://[broken"}, False),
+    ],
+)
+async def test_another_website_cannot_send_the_form(headers: dict[str, str], allowed: bool) -> None:
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+
+        answer = await client.post(SEND, data=FILLED, headers=headers)
+
+        answer.assert_status(303 if allowed else 403)
+        assert len(await _stored(client)) == int(allowed)
+
+
+async def test_one_network_can_send_only_so_many_messages() -> None:
+    limit = Throttle(2, 600, prefix="test-forms")
+    async with _app(form_throttle=limit) as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+        # Refused requests of other websites don't count.
+        for _ in range(3):
+            await client.post(SEND, data=FILLED, headers={"sec-fetch-site": "cross-site"})
+        for _ in range(2):
+            (await client.post(SEND, data=FILLED)).assert_status(303)
+
+        limited = await client.post(SEND, data={**FILLED, "message": "Do not lose me"})
+        limited.assert_status(429).assert_see("Do not lose me")
+        assert "retry-after" in limited.headers
+        json = await client.post(SEND, data=FILLED, headers={"accept": "application/json"})
+        json.assert_status(429)
+        assert len(await _stored(client)) == 2
+
+
+async def test_the_limit_is_there_without_asking_and_can_be_turned_off() -> None:
+    for options, last in (({}, 429), ({"form_throttle": None}, 303)):
+        async with _app(**options) as client, client.refresh_database():
+            async with client.app.scope():
+                await _publish()
+            for _ in range(10):
+                (await client.post(SEND, data=FILLED)).assert_status(303)
+            (await client.post(SEND, data=FILLED)).assert_status(last)
+
+
+async def test_the_owner_is_mailed_what_was_sent_as_plain_text() -> None:
+    async with _app(form_notify="owner@example.com") as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+        with MailFake(client.app.mail) as mail:
+            hostile = {**FILLED, "name": "Eve\r\nBcc: x@example.com <b>bold</b>"}
+            (await client.post(SEND, data=hostile)).assert_status(303)
+            await client.app.wait_background()
+
+            (message,) = mail.queued_messages()
+
+        assert [to.email for to in message.to] == ["owner@example.com"]
+        assert message.subject == "New message from the page /hello"
+        assert message.html is None
+        assert message.bcc == ()
+        assert "<b>bold</b>" in (message.text or "")
+
+
+async def test_nobody_is_mailed_unless_asked() -> None:
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+        with MailFake(client.app.mail) as mail:
+            await client.post(SEND, data=FILLED)
+            await client.app.wait_background()
+            mail.assert_nothing_outgoing()
+
+
+def test_an_address_that_is_none_is_refused_at_startup() -> None:
+    with pytest.raises(Exception, match="form_notify"):
+        Browser(app_options(PagesPackage(form_notify="not an address")))
+
+
+async def test_the_apps_own_address_is_accepted_behind_a_proxy() -> None:
+    """A proxy can reach the app under another host than the one visitors see."""
+    options = app_options(PagesPackage(), APP_URL="https://shop.example.com")
+    async with Browser(options) as client, client.refresh_database():
+        async with client.app.scope():
+            await _publish()
+
+        headers = {"origin": "https://shop.example.com"}
+        (await client.post(SEND, data=FILLED, headers=headers)).assert_status(303)

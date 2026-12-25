@@ -946,8 +946,8 @@ msgstr "Bloque copiado"
 msgid "Button group"
 msgstr "Grupo de botones"
 
-msgid "CSRF-protected contact or lead capture form with stored submissions."
-msgstr "Formulario de contacto o captación protegido con CSRF y envíos guardados."
+msgid "Contact or lead capture form with stored submissions."
+msgstr "Formulario de contacto o captación con envíos guardados."
 
 msgid "Canonical URL"
 msgstr "URL canónica"
@@ -1359,3 +1359,12 @@ msgstr "Atrasada: ¿está en marcha schedule:work?"
 
 msgid "Times are in your time zone"
 msgstr "Las horas están en tu zona horaria"
+
+msgid "This form can only be sent from its own website."
+msgstr "Este formulario solo se puede enviar desde su propio sitio web."
+
+msgid "Too many messages were sent. Please wait a few minutes and try again."
+msgstr "Se enviaron demasiados mensajes. Espera unos minutos e inténtalo de nuevo."
+
+msgid "New message from the page {page}"
+msgstr "Mensaje nuevo desde la página {page}"

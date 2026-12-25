@@ -34,6 +34,7 @@ from karu_pages.caching import (
     put_cached_page,
 )
 from karu_pages.components import BlockContext, Component, ComponentRegistry
+from karu_pages.forms import form_state
 from karu_pages.models import Page, PageRedirect, PageSnapshot
 from karu_pages.mounts import client_mount
 from karu_pages.richtext import render_richtext
@@ -42,9 +43,6 @@ from karu_pages.urls import address, page_public_url, public_address
 
 _CURRENT_PAGE_SLUG: ContextVar[str] = ContextVar("karu_pages_current_slug", default="")
 _CURRENT_PAGE_LOCALE: ContextVar[str] = ContextVar("karu_pages_current_locale", default="")
-_CURRENT_REQUEST: ContextVar[Request | None] = ContextVar(
-    "karu_pages_current_request", default=None
-)
 _RENDERED_TYPES: ContextVar[set[str] | None] = ContextVar("karu_pages_rendered_types", default=None)
 
 _UNKNOWN_BLOCK_TPL = Markup(
@@ -193,12 +191,11 @@ async def _render_page_with_types(
     blocks = (page.blocks or []) if preview else page.live_blocks
     rendered_types: set[str] = set()
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
-    req_tok, types_tok = _CURRENT_REQUEST.set(request), _RENDERED_TYPES.set(rendered_types)
+    types_tok = _RENDERED_TYPES.set(rendered_types)
     try:
         content = await render_blocks(blocks, editing=False, registry=settings.registry)
     finally:
         _RENDERED_TYPES.reset(types_tok)
-        _CURRENT_REQUEST.reset(req_tok)
         _CURRENT_PAGE_LOCALE.reset(loc_tok)
         _CURRENT_PAGE_SLUG.reset(slug_tok)
 
@@ -367,10 +364,6 @@ async def _serve_public_page(
     resp, rendered_types = await _render_page_with_types(
         page, preview=False, template=template, request=request
     )
-    if "form" in rendered_types:
-        resp.headers["Cache-Control"] = "private, no-store"
-        return resp
-
     html = resp.body.decode("utf-8") if isinstance(resp.body, (bytes, bytearray)) else ""
     etag = compute_etag(html)
     last_mod = format_datetime(page.updated_at, usegmt=True) if page.updated_at else None
@@ -502,33 +495,9 @@ def _form_action_url(block_id: str) -> str:
     if not slug or settings.public_path is None:
         return "#"
     url = address("public.forms.store", form_id=block_id, slug=slug)
-    page_loc = _CURRENT_PAGE_LOCALE.get()
-    if page_loc and page_loc != settings.default_locale:
-        return f"{url}?{urlencode({'locale': page_loc})}"
-    return url
-
-
-def _request_session() -> Any:  # noqa: ANN401 - Karu Session
-    req = _CURRENT_REQUEST.get()
-    if req is None:
-        return None
-    try:
-        return req.session
-    except Exception:
-        return None
-
-
-def _form_flash(kind: str, block_id: str) -> str:
-    session = _request_session()
-    val = session.get(f"pages_form_{kind}_{block_id}") if session is not None else None
-    return str(val) if val else ""
-
-
-def _form_csrf_field() -> Markup:
-    session = _request_session()
-    if session is None:
-        return Markup("")
-    return Markup('<input type="hidden" name="_token" value="{}">').format(session.token())
+    # Always: without it, the visitor's browser language would choose which page is posted to.
+    page_loc = _CURRENT_PAGE_LOCALE.get() or settings.default_locale
+    return f"{url}?{urlencode({'locale': page_loc})}"
 
 
 async def _invoke_component(
@@ -570,8 +539,7 @@ async def _invoke_component(
             "render_richtext": render_richtext,
             "embed_video_info": _embed_video_helper,
             "form_action_url": _form_action_url,
-            "form_flash": _form_flash,
-            "form_csrf_field": _form_csrf_field,
+            "form_state": form_state,
         },
     )
     return Markup(html)  # noqa: S704 - Jinja2 autoescaped template output

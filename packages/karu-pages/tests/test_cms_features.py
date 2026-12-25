@@ -395,12 +395,10 @@ async def test_form_block_submission_validation_honeypot_and_events() -> None:
 
         page_resp = await client.get("/pages/contact")
         page_resp.assert_ok().assert_see("Contact us")
-        csrf = _csrf(page_resp.text)
-
         # Bad email -> 422 JSON error
         bad = await client.post(
             "/pages/_forms/frm_main/contact",
-            data={"_token": csrf, "name": "Ada", "email": "not-an-email"},
+            data={"name": "Ada", "email": "not-an-email"},
             headers={"Accept": "application/json"},
         )
         bad.assert_status(422)
@@ -409,7 +407,6 @@ async def test_form_block_submission_validation_honeypot_and_events() -> None:
         spam = await client.post(
             "/pages/_forms/frm_main/contact",
             data={
-                "_token": csrf,
                 "name": "Bot",
                 "email": "bot@example.com",
                 "_kp_hp": "http://spam",
@@ -422,7 +419,7 @@ async def test_form_block_submission_validation_honeypot_and_events() -> None:
         # Valid submission -> stored + FormSubmitted dispatched + visible in /builder/submissions
         ok = await client.post(
             "/pages/_forms/frm_main/contact",
-            data={"_token": csrf, "name": "Ada Lovelace", "email": "ada@example.com"},
+            data={"name": "Ada Lovelace", "email": "ada@example.com"},
             headers={"Accept": "application/json"},
         )
         ok.assert_status(201)

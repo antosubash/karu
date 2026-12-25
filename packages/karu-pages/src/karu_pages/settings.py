@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from karu.auth import Ability
+from karu.rate import Throttle
 
 from karu_pages.builder import PageBuilder, Preset
 from karu_pages.components import ComponentRegistry, VendorAsset
@@ -41,6 +42,8 @@ class Settings:
     enable_sitemap: bool = True
     allowed_embed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_EMBED_HOSTS
     per_page: int = 25
+    form_throttle: Throttle | None = None
+    form_notify: str | None = None
 
     @property
     def registry(self) -> ComponentRegistry:

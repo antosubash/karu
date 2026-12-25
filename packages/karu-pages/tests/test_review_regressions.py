@@ -123,17 +123,16 @@ async def test_synced_block_with_form_and_map_assets_and_submission() -> None:
 
         res = await client.get("/pages/synced-host")
         res.assert_status(200)
-        assert res.headers.get("cache-control") == "private, no-store"
+        assert res.headers["cache-control"].startswith("public")
         assert "map.js" in res.text
         assert "Shared form" in res.text
 
-        form_csrf = _csrf(res.text)
         submit = await client.post(
             "/pages/_forms/blk_sync_form/synced-host",
-            data={"_token": form_csrf, "email": "hi@example.com"},
+            data={"email": "hi@example.com"},
         )
         submit.assert_status(303)
-        assert submit.headers["location"] == "/pages/synced-host"
+        assert submit.headers["location"] == "/pages/synced-host#kp-sent-blk_sync_form"
 
         async with db.session(read_only=True) as session:
             subs = list((await session.scalars(sa.select(FormSubmission))).all())
@@ -439,13 +438,12 @@ async def test_multilocale_fallback_cache_sitemap_forms_cli_and_batches() -> Non
         es_view = await client.get("/pages/welcome?locale=es")
         es_view.assert_status(200)
         assert "/pages/_forms/blk_es_form/welcome?locale=es" in es_view.text
-        es_csrf = _csrf(es_view.text)
         sub_res = await client.post(
             "/pages/_forms/blk_es_form/welcome?locale=es",
-            data={"_token": es_csrf, "email": "hola@example.com"},
+            data={"email": "hola@example.com"},
         )
         sub_res.assert_status(303)
-        assert sub_res.headers["location"] == "/pages/welcome?locale=es"
+        assert sub_res.headers["location"].startswith("/pages/welcome?locale=es#kp-sent-")
 
         # CLI snapshot with --locale and batch summary deduplicating by (locale, slug)
         (await client.command().run("pages:snapshot", "welcome", "--locale", "es")).assert_success()

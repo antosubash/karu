@@ -214,9 +214,7 @@ def extra_components() -> tuple[Component, ...]:
             label=gettext_noop("Contact form"),
             category=gettext_noop("Marketing"),
             icon="form",
-            description=gettext_noop(
-                "CSRF-protected contact or lead capture form with stored submissions."
-            ),
+            description=gettext_noop("Contact or lead capture form with stored submissions."),
             template="pages::blocks/form",
             props=(
                 Prop(

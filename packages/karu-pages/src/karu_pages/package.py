@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from karu import Registrar, require_app, services_of
+from karu.mail import Address
+from karu.rate import Throttle
 from karu.schedule import Schedule
 from karu.session import StartSession
 
@@ -96,6 +98,14 @@ class PagesPackage:
     session: StartSession = field(default_factory=StartSession)
     """Pass your app's ``StartSession`` if it uses a custom store or cookie settings."""
 
+    form_throttle: Throttle | None = field(
+        default_factory=lambda: Throttle(10, 600, prefix="karu-pages-forms")
+    )
+    """How often one network may send contact forms: 10 in 10 minutes. ``None`` for no limit."""
+
+    form_notify: str | None = None
+    """Email address told about each contact form message. ``None`` tells nobody."""
+
     def register(self, r: Registrar) -> None:
         problems: list[Exception] = []
         editor_prefix = _normalize_prefix(self.editor_path, "editor_path", problems)
@@ -122,6 +132,13 @@ class PagesPackage:
             problems.append(ValueError("PagesPackage cache_ttl must be >= 0."))
         if self.per_page < 1 or self.per_page > 200:
             problems.append(ValueError("PagesPackage per_page must be between 1 and 200."))
+        if self.form_notify is not None:
+            try:
+                Address(self.form_notify)
+            except ValueError:
+                problems.append(
+                    ValueError(f"PagesPackage form_notify {self.form_notify!r} is not an address.")
+                )
         clean_locale = normalize_locale(self.default_locale, default="")
         if not is_valid_locale(clean_locale):
             problems.append(
@@ -162,6 +179,8 @@ class PagesPackage:
             enable_sitemap=self.enable_sitemap,
             allowed_embed_hosts=embed_hosts,
             per_page=self.per_page,
+            form_throttle=self.form_throttle,
+            form_notify=self.form_notify,
         )
         r.services(settings)
         r.migrations(*MIGRATIONS)

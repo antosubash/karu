@@ -42,7 +42,7 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
   - **Layout:** `section`, `columns` (2 or 3 columns), `divider`, `synced-block`
   - **Content:** `heading`, `text`, `richtext` (Markdown subset), `quote`, `faq` (zero-JS `<details>` accordion)
   - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
-  - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (CSRF-protected submissions + honeypot)
+  - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (rate-limited submissions + honeypot, see [Contact form](#contact-form))
 - **Live studio controls:** Desktop / Tablet / Mobile viewport switcher, Undo / Redo (`Ctrl/Cmd+Z`), Layers hierarchy tree, dynamic property inspector (including repeatable item lists), and draft Preview.
 - **Draft & published lifecycle:** Draft pages stay private behind authentication; published pages render clean, light/dark-aware semantic HTML with SEO `<title>`, `<meta name="description">`, and OpenGraph tags.
 - **Safe by design:** Strict Content Security Policy (no inline scripts), CSRF-protected editor endpoints, server-side block schema validation, URL scheme allowlisting (`http`, `https`, `mailto`, relative paths only), and Jinja2 autoescaping.
@@ -246,6 +246,17 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `allowed_embed_hosts` | YouTube, Vimeo, Loom | HTTPS hostnames allowed for `video` iframe embeds and CSP `frame-src` |
 | `per_page` | `25` | Default page size for paginated builder tables |
 | `session` | `StartSession()` | Pass your app's `StartSession` if it uses a custom store or cookie settings |
+| `form_throttle` | `Throttle(10, 600, ...)` | How often one network may send contact forms (`None` for no limit) |
+| `form_notify` | `None` | Email address told about each contact form message |
+
+## Contact form
+
+A published page with a `form` block is the same for every visitor, like any other: it sets no cookie, and browsers and proxies can cache it. There is no CSRF token. Instead, a submission is refused (`403`) when the browser says that it comes from another website. A form on a page of your own, rendered with `render_page`, is checked the same way.
+
+- A field that is wrong is marked, and what was typed stays.
+- One network can send 10 messages in 10 minutes. Change it with `form_throttle=Throttle(5, 60, prefix="contact")`, or turn it off with `form_throttle=None`. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one.
+- `form_notify="team@example.com"` mails each new message to that address, through your app's mailer and queue.
+- A `public_template` of your own must load `pages.css`, which shows the success message. It can't use `csrf_field()`, as published pages have no session.
 
 ## CLI commands
 

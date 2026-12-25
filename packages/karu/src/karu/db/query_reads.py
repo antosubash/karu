@@ -9,6 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 from karu.db._decimal import from_number
 from karu.db._declared_types import decimal_kind, normalize_sqlite_rows
+from karu.db._known_selects import select_and_values
 from karu.db.engine import fetch_all, fetch_scalar
 from karu.db.errors import DBError
 from karu.db.types import RawExpr
@@ -49,10 +50,10 @@ async def _read(query: Any, stmt: Any, fn: Callable[[Any], Awaitable[Any]]) -> A
 
 
 async def exec_get(query: Any) -> list[dict[str, Any]]:
-    stmt = query.to_select()
+    stmt, values = select_and_values(query)
 
     async def _run(conn: Any) -> list[dict[str, Any]]:
-        rows = await fetch_all(conn, stmt)
+        rows = await fetch_all(conn, stmt, values)
         if query.db.dialect.name == "sqlite":
             rows = await normalize_sqlite_rows(conn, query, rows)
         return rows

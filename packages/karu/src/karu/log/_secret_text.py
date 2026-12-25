@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Collection, Iterable, Iterator
 from functools import lru_cache
 
@@ -134,13 +135,13 @@ _REJECTED_INPUT_RE = re.compile(
     rf"(.*{_INPUT_END}|(?s:.*?)(?:{_INPUT_END}|\Z))"
 )
 _REJECTED_TAG_RE = re.compile(r"Input tag \\*+'((?s:.*?))(?:(?=\\*+' found using )|\Z)")
-# The text of ``errors()`` has it after these names: {'loc': ..., 'msg': ..., 'input': 'x',
-# 'ctx': {'discriminator': ..., 'tag': 'x'}}.
-_NAMES_BEFORE_INPUT = {
-    "input": tuple(re.compile(rf"{name}\\*+['\"]\s*+:") for name in ("loc", "msg")),
-    "tag": (re.compile(r"discriminator\\*+['\"]\s*+:"),),
-}
-_MAX_BEFORE_INPUT = 1_000
+# The names in the text of ``errors()`` or ``json()``: {'type': ..., 'loc': ..., 'msg': ...,
+# 'input': 'x', 'ctx': {'discriminator': ..., 'tag': 'x'}, 'url': 'https://errors.pydantic.dev/'}
+_ERROR_KEY_RE = re.compile(
+    r"(?:,\s*+\\*+)?+['\"](loc|msg|input|discriminator|tag|url)\\*+['\"]\s*+:\s*+"
+    r"(\\*+['\"]https://errors\.pydantic\.dev/)?"
+)
+_KEYS_BEFORE_INPUT = {"input": {"loc", "msg"}, "tag": {"discriminator"}}
 
 # --- Names and their values ------------------------------------------------------------------
 # The last group that takes part in a match of these is the name.
@@ -240,6 +241,7 @@ def redact_text(text: str, extra_keys: frozenset[str], also: Collection[str] = (
     spans = _limit(_find_fields(text, extra_keys), text)
     for pattern in (_QUERY_NAME_RE, _ENCODED_NAME_RE):
         spans += _limit(_find_query_values(text, extra_keys, pattern), text)
+    spans += _find_rejected_details(text)
     if "://" in text:
         for pattern in (_URL_USERINFO_RE, _URL_TOKEN_RE, _DATABASE_USERINFO_RE):
             spans += [found.span(1) for found in pattern.finditer(text)]
@@ -275,6 +277,33 @@ def _limit(spans: Iterable[_Span], text: str) -> list[_Span]:
     return found
 
 
+def _find_rejected_details(text: str) -> Iterator[_Span]:
+    """Find the input in the text of Pydantic's ``errors()``.
+
+    It can be a whole request body, and its ``repr`` can look like anything, so nothing in it says
+    where it ends: that is at the ``url`` of its error, or else at the end of the text.
+    """
+    if "input" not in text and "tag" not in text:
+        return
+    keys = list(_ERROR_KEY_RE.finditer(text))
+    urls = [key.start() for key in keys if key[2]]
+    seen: set[str] = set()
+    done = 0
+    for key in keys:
+        if key.start() < done:
+            continue
+        seen.add(key[1])
+        before = _KEYS_BEFORE_INPUT.get(key[1])
+        if before is None:
+            continue
+        following = bisect_left(urls, key.end())
+        # With sorted keys, only the ``url`` after the input tells that this is an error.
+        if before <= seen or (key[1] == "input" and following < len(urls)):
+            done = urls[following] if following < len(urls) else len(text)
+            yield key.end(), done
+            seen.clear()
+
+
 def _find_query_values(
     text: str, extra_keys: frozenset[str], name_re: re.Pattern[str]
 ) -> Iterator[_Span]:
@@ -297,23 +326,10 @@ def _find_fields(text: str, extra_keys: frozenset[str]) -> Iterator[_Span]:
         # What is inside the quotes of a name can be a field, as in ``'password=x': 1``, and what
         # follows a name can be one too, as in ``user[password]=x``.
         position = field.start(group) if group > 2 else field.end(group)
-        if names_secret(field[group], extra_keys) or _names_rejected_input(text, field):
+        if names_secret(field[group], extra_keys):
             end = _find_value_end(text, field)
             if end > field.end():
                 yield field.end(), end
-
-
-def _names_rejected_input(text: str, field: re.Match[str]) -> bool:
-    names = _NAMES_BEFORE_INPUT.get(field[4] or "")
-    if names is None:
-        return False
-    position = max(0, field.start() - _MAX_BEFORE_INPUT)
-    for name in names:
-        found = name.search(text, position, field.start())
-        if found is None:
-            return False
-        position = found.end()
-    return True
 
 
 def _find_value_end(text: str, field: re.Match[str]) -> int:

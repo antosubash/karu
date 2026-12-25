@@ -75,7 +75,7 @@ def test_every_match_has_a_character_that_the_shortcut_looks_for(name: str) -> N
 
 
 def test_the_proof_notices_a_pattern_that_needs_no_such_character() -> None:
-    assert len(_SEARCHES) == 10
+    assert len(_SEARCHES) == 11
     for text in ("abc", "a=?", "(?:a=|b)", "[=a]", "(?==)a", "[^=]"):
         assert not _always_has_one(parser.parse(text)), text
 

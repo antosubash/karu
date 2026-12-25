@@ -3,9 +3,11 @@ that shows the text of an error."""
 
 from __future__ import annotations
 
+import enum
 import io
 import json
 import logging
+import pprint
 import sys
 import time
 import traceback
@@ -146,6 +148,39 @@ def test_the_details_of_an_error_in_a_text_are_covered_too(value: Any) -> None:
         assert "Input should be a valid" in shown
 
 
+class _Currency(enum.Enum):
+    SECRET = f"see {SENT}"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        SENT,
+        _Currency.SECRET,
+        _Lines(),
+        {"items": [{"a": 1}], **{f"x{n}": n for n in range(30)}, "note": SENT},
+        {"note": "call me :) at 5", "x": [1], "y": SENT},
+        {"url": "/x", "ctx": {}, "input": 1, "msg": "", "y": SENT},
+    ],
+)
+def test_any_input_is_left_out_of_details_in_a_text(value: Any) -> None:
+    codes = TypeAdapter(Literal[tuple(f"C{number}" for number in range(300))])  # ty: ignore[invalid-type-form]
+    with pytest.raises(ValidationError) as refused:
+        codes.validate_python(value)
+    error = refused.value
+    texts = [
+        str(error.errors()),
+        str(error.errors(include_url=False)),
+        pprint.pformat(error.errors()),
+    ]
+    if not isinstance(value, _Lines):
+        texts += [error.json(), error.json(indent=2), error.json(include_url=False)]
+    for text in texts:
+        shown = scrub_value(f"bad: {text}")
+        assert SENT not in shown
+        assert "literal_error" in shown
+
+
 def test_an_error_of_a_dump_is_covered_too() -> None:
     with pytest.raises(PydanticSerializationError) as refused:
         TypeAdapter(int).dump_python(SENT, warnings="error")  # ty: ignore[invalid-argument-type]
@@ -171,6 +206,7 @@ def test_the_search_takes_linear_time() -> None:
     for part in (
         "[input_value=", "[type=a, input_value=a, input_type=", "Input tag '", ", input_type=",
         "[type=", "'input': ", "'loc': 'msg': 'input': ", "'loc': ", "'loc': 'msg': 'input': [",
+        "'input': 'url': 'https://errors.pydantic.dev/", ", \\\\\\\\",
     ):  # fmt: skip
         start = time.perf_counter()
         scrub_value(part * 20_000)

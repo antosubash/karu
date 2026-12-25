@@ -1,4 +1,4 @@
-"""TestClient request modes: ``acting_as`` session identity, ``without_csrf``, travel coercion."""
+"""TestClient request modes: ``acting_as``, ``without_csrf``, ``as_browser``; travel coercion."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
 )
+from karu.web.input import is_json_media_type
 
 __all__ = ["ClientModes", "Restore", "coerce_travel"]
 
@@ -40,8 +41,11 @@ class Restore:
     def without_csrf(self) -> NoReturn:
         self._refuse_chain()
 
+    def as_browser(self) -> NoReturn:
+        self._refuse_chain()
+
     def _refuse_chain(self) -> NoReturn:
-        # Which of the two settings ``with`` would undo is anyone's guess.
+        # Which of the settings ``with`` would undo is anyone's guess.
         raise TypeError(
             "Set request modes on the client, not on the handle of another mode: "
             "`with client.without_csrf(), client.acting_as(user):`."
@@ -70,14 +74,24 @@ def _auth_id(user: Any) -> int | str:
     if isinstance(user, (int, str)) and not isinstance(user, bool):
         return user
     auth_id = getattr(user, "auth_id", None)
-    if callable(auth_id):
-        found = auth_id()
-        if isinstance(found, (int, str)) and not isinstance(found, bool):
-            return found
+    found = auth_id() if callable(auth_id) else getattr(user, "id", None)
+    if isinstance(found, (int, str)) and not isinstance(found, bool):
+        return found
     raise TypeError(
-        "acting_as() expects a user with an auth_id() method (Authenticatable), "
+        "acting_as() expects a user with an auth_id() method or an int/str `id`, "
         f"a raw user id, or None; got {type(user).__name__}."
     )
+
+
+def _accept_pages(scope: MutableMapping[str, Any]) -> None:
+    """Replace the HTTP client's default ``Accept: */*``, unless the body is JSON."""
+    headers = list(scope.get("headers", ()))
+    content_type = next((value for name, value in headers if name == b"content-type"), b"")
+    if not is_json_media_type(content_type.decode("latin-1").partition(";")[0].strip().lower()):
+        scope["headers"] = [
+            (name, b"text/html" if (name, value) == (b"accept", b"*/*") else value)
+            for name, value in headers
+        ]
 
 
 class ClientModes:
@@ -87,6 +101,7 @@ class ClientModes:
     _acting_as_type: str | None = None
     _acting_as_user: Any = None
     _csrf_disabled: bool = False
+    _browser: bool = False
     _clock: FrozenClock
 
     def travel(self, delta_or_dt: timedelta | datetime | float) -> datetime:
@@ -102,10 +117,10 @@ class ClientModes:
         The session middleware seeds ``session.user_id`` for every request, so the app's real
         guard (``Authenticate(guard)``, ``SessionGuard.authenticate_request``) resolves the user
         with no login round trip. Applies immediately (until ``acting_as(None)``) and works as a
-        context manager restoring the previous identity. Accepts an ``Authenticatable``, a raw
-        user id, or ``None`` to clear. A raw id passes any session guard; a user object only passes
-        session guards for its own type. A session guard needs ``StartSession`` in the route's
-        middleware stack.
+        context manager restoring the previous identity. Accepts a user, any object with an
+        ``id``, a raw user id, or ``None`` to clear. A raw id passes any session guard; a user
+        object only passes session guards for its own type. A session guard needs
+        ``StartSession`` in the route's middleware stack.
 
         A ``via()`` guard, such as a token guard, takes the user object itself when no resolver
         finds one. It can't tell the type, so pass what the resolver returns; a raw id can't log
@@ -135,6 +150,21 @@ class ClientModes:
 
         return Restore(self, _restore)
 
+    def as_browser(self) -> Restore:
+        """Ask for pages in following requests, as a browser does (context manager restores).
+
+        Without it a request accepts anything, and gets the answers of an API: ``401`` instead of
+        a redirect to the login page, ``422`` instead of the form with its errors. Requests with a
+        JSON body or an ``Accept`` header of their own stay as they are.
+        """
+        previous = self._browser
+        self._browser = True
+
+        def _restore() -> None:
+            self._browser = previous
+
+        return Restore(self, _restore)
+
     def _acting_as_hint(self, status: int) -> str | None:
         if status == 401 and self._acting_as_id is not None and self._acting_as_user is None:
             return (
@@ -150,3 +180,5 @@ class ClientModes:
                 scope[ACT_AS_USER_SCOPE_KEY] = self._acting_as_user
         if self._csrf_disabled:
             scope[CSRF_SKIP_SCOPE_KEY] = True
+        if self._browser:
+            _accept_pages(scope)

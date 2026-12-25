@@ -37,12 +37,15 @@ async def store(request: Request) -> Response:
             {"error": _("Expected a JSON object with a 'blocks' list.")}, status=422
         )
     settings = services_of(Settings)
+    issues: list[BlockValidationError] = []
     try:
-        validated = validate_blocks(payload["blocks"], settings.registry)
+        validated = validate_blocks(payload["blocks"], settings.registry, issues=issues)
     except BlockValidationError as exc:
         return json_response({"error": str(exc), "field": exc.field}, status=422)
     html: Markup = await render_blocks(validated, editing=True, registry=settings.registry)
-    return json_response({"blocks": validated, "html": str(html)})
+    return json_response(
+        {"blocks": validated, "html": str(html), "errors": [issue.payload() for issue in issues]}
+    )
 
 
 async def _read_json_mapping(request: Request) -> Mapping[str, Any] | None:

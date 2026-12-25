@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 
 from karu import App, Options
 from karu.config.env import read_testing_env
+from karu.errors import KaruError
 from karu.i18n import format_currency, format_date, format_datetime, format_time, set_locale
 from karu.view import ViewEngine
 
@@ -33,6 +35,24 @@ async def test_formats_follow_the_language_and_the_app_timezone(tmp_path: Path) 
         assert format_currency(Decimal("1234.5"), "eur") == "1.234,50\xa0€"
         with pytest.raises(TypeError, match="missing value"):
             format_date(None)  # ty: ignore[invalid-argument-type]
+
+
+async def test_strftime_shows_the_apps_time_without_babel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "babel", None)
+    app = _app(tmp_path, APP_TIMEZONE="Europe/Berlin")
+    template = app.views.env.from_string(
+        "{{ at|strftime('%d.%m.%Y %H:%M') }}{{ typo|strftime('') }}"
+    )
+    async with app.scope():
+        assert template.render(at=_MOMENT) == "02.03.2026 00:30"
+        assert template.render(at=_MOMENT.date()) == "01.03.2026 00:00"
+        assert "09:15" in template.render(at=dt.time(9, 15))
+        with pytest.raises(TypeError, match="missing value"):
+            template.render(at=None)
+        with pytest.raises(KaruError, match="strftime"):
+            format_date(_MOMENT)
 
 
 async def test_an_unsupported_language_says_how_to_add_it(tmp_path: Path) -> None:

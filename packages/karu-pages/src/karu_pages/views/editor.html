@@ -1,5 +1,5 @@
 {% extends "pages::page" %}
-{% block title %}{{ page.title }} · {{ _("Page Builder") }}{% endblock %}
+{% block title %}{{ item.name if kind == "synced" else page.title }}{% endblock %}
 {% block body_class %}kp-editor-body{% endblock %}
 {% block head_extra %}
   <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -11,12 +11,20 @@
   {% for script in extra_scripts %}
   <script src="{{ vendor_asset(script.namespace, script.path) }}" defer></script>
   {% endfor %}
+  <script src="{{ vendor_asset('pages', 'editor_safety.js') }}" defer></script>
   <script src="{{ vendor_asset('pages', 'editor.js') }}" defer></script>
 {% endblock %}
 {% block body %}
-<div id="kp-editor" class="kp-editor" data-page-id="{{ page.id }}">
+<div id="kp-editor" class="kp-editor">
   <header class="kp-toolbar">
     <div class="kp-toolbar-group">
+      {% if kind == "synced" %}
+      <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.synced_blocks.index') }}">← {{ _("Synced sections") }}</a>
+      <div class="kp-page-meta">
+        <span id="kp-toolbar-title" class="kp-toolbar-title">{{ item.name }}</span>
+        <span class="kp-toolbar-slug">{{ _("Saving changes every page that uses this section.") }}</span>
+      </div>
+      {% else %}
       <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.index') }}">← {{ _("Pages") }}</a>
       <div class="kp-page-meta">
         <span id="kp-toolbar-title" class="kp-toolbar-title">{{ page.title }}</span>
@@ -24,6 +32,7 @@
       </div>
       <span id="kp-status-pill" class="kp-pill kp-pill-{{ page.status }}">{{ _(page.status) }}</span>
       <span id="kp-staged-pill" class="kp-pill kp-pill-staged{% if not page.has_unpublished_changes %} kp-hidden{% endif %}">{{ _("Unpublished changes") }}</span>
+      {% endif %}
     </div>
 
     <div class="kp-toolbar-group kp-viewport-group" role="group" aria-label="{{ _('Viewport preview') }}">
@@ -32,24 +41,40 @@
       <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-viewport="mobile">{{ _("Mobile") }}</button>
     </div>
 
-    <div class="kp-toolbar-group">
+    <div class="kp-toolbar-group kp-drawer-toggles">
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-drawer="palette" aria-controls="kp-palette" aria-expanded="false">+ {{ _("Add block") }}</button>
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-drawer="inspector" aria-controls="kp-inspector" aria-expanded="false">{{ _("Settings") }}</button>
+    </div>
+
+    <div class="kp-toolbar-group kp-toolbar-actions">
       <span id="kp-save-state" class="kp-save-state" role="status" aria-live="polite">{{ _("Saved") }}</span>
-      <button type="button" id="kp-undo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Undo (Ctrl+Z)') }}">↶</button>
-      <button type="button" id="kp-redo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Redo (Ctrl+Shift+Z)') }}">↷</button>
+      <button type="button" id="kp-undo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Undo (Ctrl+Z)') }}" aria-label="{{ _('Undo (Ctrl+Z)') }}">↶</button>
+      <button type="button" id="kp-redo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Redo (Ctrl+Shift+Z)') }}" aria-label="{{ _('Redo (Ctrl+Shift+Z)') }}">↷</button>
+      {% if kind == "synced" %}
+      <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">{{ _("Save synced section") }}</button>
+      {% else %}
       <a id="kp-preview-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.previews.show', page.id) }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
       <a id="kp-live-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm{% if not public_url %} kp-hidden{% endif %}" href="{{ public_url or '#' }}" target="_blank" rel="noopener">{{ _("View live") }}</a>
       <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm">{{ _("Save") }}</button>
       <button type="button" id="kp-publish-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">
         {% if page.has_unpublished_changes %}{{ _("Publish changes") }}{% elif page.is_published %}{{ _("Unpublish") }}{% else %}{{ _("Publish") }}{% endif %}
       </button>
+      {% endif %}
     </div>
   </header>
 
   <div id="kp-error-banner" class="kp-error-banner kp-hidden" role="alert"></div>
 
+  <div id="kp-session-banner" class="kp-error-banner kp-hidden" role="alert">
+    <span id="kp-session-message"></span>
+    <a id="kp-session-signin" class="kp-ui-btn kp-ui-btn-sm" href="{{ route_path('pages.login') }}" target="_blank" rel="noopener">{{ _("Sign in (opens a new tab)") }}</a>
+    <button type="button" id="kp-session-retry" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">{{ _("Try again") }}</button>
+  </div>
+
   <div class="kp-workspace">
-    <aside class="kp-palette" aria-label="{{ _('Components') }}">
+    <aside id="kp-palette" class="kp-palette" aria-label="{{ _('Components') }}">
       <div class="kp-panel-head">
+        <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm kp-drawer-close" data-drawer-close>{{ _("Close") }}</button>
         <h2>{{ _("Components") }}</h2>
         <label class="kp-sr-only" for="kp-palette-search">{{ _("Filter components") }}</label>
         <input id="kp-palette-search" type="search" placeholder="{{ _('Search components…') }}">
@@ -65,15 +90,37 @@
       </div>
     </main>
 
-    <aside class="kp-inspector" aria-label="{{ _('Inspector') }}">
+    <aside id="kp-inspector" class="kp-inspector" aria-label="{{ _('Inspector') }}">
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm kp-drawer-close" data-drawer-close>{{ _("Close") }}</button>
       <div class="kp-inspector-tabs" role="tablist">
         <button type="button" class="kp-tab-btn is-active" data-tab="block" role="tab" aria-selected="true">{{ _("Block") }}</button>
         <button type="button" class="kp-tab-btn" data-tab="layers" role="tab" aria-selected="false">{{ _("Layers") }}</button>
+        {% if kind == "synced" %}
+        <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Section") }}</button>
+        {% else %}
         <button type="button" class="kp-tab-btn" data-tab="history" role="tab" aria-selected="false">{{ _("History") }}</button>
         <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Page") }}</button>
+        {% endif %}
       </div>
       <div id="kp-tab-block" class="kp-inspector-body" role="tabpanel"></div>
       <div id="kp-tab-layers" class="kp-inspector-body kp-hidden" role="tabpanel"></div>
+      {% if kind == "synced" %}
+      <div id="kp-tab-page" class="kp-inspector-body kp-hidden" role="tabpanel">
+        <div class="kp-prop-group">
+          <label for="kp-page-title">{{ _("Name") }}</label>
+          <input id="kp-page-title" type="text" value="{{ item.name }}" maxlength="160">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-slug">{{ _("Slug") }}</label>
+          <input id="kp-page-slug" type="text" value="{{ item.slug }}" maxlength="160">
+          <p class="kp-muted">{{ _("Pages find this section by its slug. A new slug removes it from pages that use the old one.") }}</p>
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-description">{{ _("Description") }}</label>
+          <textarea id="kp-page-description" rows="3" maxlength="500">{{ item.description }}</textarea>
+        </div>
+      </div>
+      {% else %}
       <div id="kp-tab-history" class="kp-inspector-body kp-hidden" role="tabpanel">
         <div class="kp-prop-group">
           <label for="kp-snapshot-note">{{ _("Save manual snapshot") }}</label>
@@ -140,6 +187,7 @@
           <button type="submit" class="kp-ui-btn kp-ui-btn-danger kp-full">{{ _("Delete page") }}</button>
         </form>
       </div>
+      {% endif %}
     </aside>
   </div>
 </div>
@@ -151,6 +199,17 @@
       <button type="button" id="kp-media-modal-close" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm">&times;</button>
     </div>
     <div id="kp-media-modal-body" class="kp-modal-grid"></div>
+  </div>
+</div>
+<div id="kp-draft-modal" class="kp-modal kp-hidden" role="alertdialog" aria-modal="true" aria-labelledby="kp-draft-title">
+  <div class="kp-modal-card kp-draft-card">
+    <h3 id="kp-draft-title">{{ _("Unsaved changes found") }}</h3>
+    <p id="kp-draft-message"></p>
+    <p id="kp-draft-stale" class="kp-alert kp-alert-error kp-hidden"></p>
+    <div class="kp-form-actions">
+      <button type="button" id="kp-draft-restore" class="kp-ui-btn kp-ui-btn-primary">{{ _("Restore my changes") }}</button>
+      <button type="button" id="kp-draft-discard" class="kp-ui-btn kp-ui-btn-ghost">{{ _("Discard them") }}</button>
+    </div>
   </div>
 </div>
 <datalist id="kp-synced-slugs-list"></datalist>

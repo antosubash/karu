@@ -20,6 +20,7 @@ Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitSc
 - Flash & validation round-trips: `old(key, default="")`, `flash(key, default=None)`, `errors(bag="default")`, `error(key, bag="default")`.
 - Routing & auth: `route(name, *params, **named)`, `route_path(name, *params, **named)` (without the host, for links within the app) and `auth_user(cls=None)`.
 - Embedding data: the `|json` filter, `<script>window.STATE = {{ state|json }};</script>`, serializes with Karu's JSON encoder (datetimes, `Decimal`, models; `SecretStr` raises) and escapes `<`, `>`, `&`, `'`, U+2028/9 as `\u` sequences, returning `Markup` so autoescape leaves the quotes alone (do not add `|safe`). It is safe inside `<script>` and single-quoted attributes (`data-state='{{ state|json }}'`). Jinja's built-in `|tojson` uses stdlib `json` and rejects datetimes/`Decimal`.
+- Dates and times: `{{ booking.starts_at|strftime("%d.%m.%Y %H:%M") }}` shows a moment in `APP_TIMEZONE`. `booking.starts_at.strftime(...)` would show the UTC time that Karu stores. For the reader's language, use the [localization filters](localization.md#dates-and-numbers), which need `karu[i18n]`.
 - Error pages: for HTML requests an error renders `errors/<status>.html` (then `errors/<N>xx.html`) from your views when it exists; see *Error rendering* in [HTTP and Routing](http-and-routing.md).
 
 Configure custom Jinja2 filters or globals once at boot with `Options(configure_views=...)`, and serve plain static files from `public/` using `public_asset_handler()` from `karu.web`:
@@ -52,7 +53,7 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 >
 > **Error responses bypass `stacks.web`:** Unmatched `404` responses and global-middleware errors (`400`/`403`) run outside `stacks.web` so invalid hosts or 404 scans never create sessions or run auth lookups. On shared error layouts, expect `auth_user()` to be `None` and `csrf_field()` to emit `value=""` (omit CSRF forms inside error views).
 >
-> **SSR tests with `TestClient` / `httpx2`:** Wildcard `Accept: */*` (the `httpx2` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
+> **SSR tests with `TestClient` / `httpx2`:** Wildcard `Accept: */*` (the `httpx2` default) resolves to JSON in `wants_json_accept()`. Use `client.as_browser()` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
 
 ```python
 from karu import Options

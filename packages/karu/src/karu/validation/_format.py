@@ -17,6 +17,7 @@ from karu.validation.rule import FieldError, FieldRule
 __all__ = [
     "call_hook",
     "extract_pydantic_errors",
+    "is_blank_error",
     "model_labels",
     "model_rules",
     "path_has_failed",
@@ -64,7 +65,7 @@ def model_labels(cls: Any) -> Mapping[str, str]:
     return labels if isinstance(labels, Mapping) else {}
 
 
-def _is_blank(err_type: str, value: Any) -> bool:
+def is_blank_error(err_type: str, value: Any) -> bool:
     """Return True if the error only says that a value is missing or empty."""
     if err_type == "missing":
         return True
@@ -121,7 +122,7 @@ def extract_pydantic_errors(
             raw_msg,
             messages,
             labels,
-            blank=bool(raw_loc) and _is_blank(err["type"], err.get("input")),
+            blank=bool(raw_loc) and is_blank_error(err["type"], err.get("input")),
         )
         messages_at_path = errors.setdefault(path, [])
         if msg not in messages_at_path:

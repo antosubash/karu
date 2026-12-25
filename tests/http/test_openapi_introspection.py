@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, OpenAPIConfig, Options, Routes, db, orm
 from karu.auth import Authenticate, via
 from karu.openapi import generate_openapi, openapi
+from karu.pagination import cursor_paginate_query
 from karu.rate import Throttle
 from karu.routing import Router
 from karu.validation import HandlePrecognition
@@ -204,3 +208,82 @@ async def test_openapi_infers_the_404_of_a_lookup_by_key() -> None:
         assert "404" in generate_openapi(application)["paths"]["/post"]["get"]["responses"]
     finally:
         await application.close()
+
+
+async def _parameters(handler: Any, **meta: Any) -> dict[str, Any]:
+    app = App(Options(routes=Routes(api=lambda r: r.get("/items", handler).openapi(**meta))))
+    operation = generate_openapi(app, OpenAPIConfig())["paths"]["/api/items"]["get"]
+    return {param["name"]: param for param in operation["parameters"]}
+
+
+async def test_query_parameters_keep_their_defaults() -> None:
+    class Filter(BaseModel):
+        per_page: Annotated[int, Field(ge=1, le=100)] = 15
+        order: Literal["asc", "desc"] = "desc"
+        tag: str | None = None
+        page: int
+
+    class OtherFilter(BaseModel):
+        per_page: Annotated[int, Field(ge=1, le=100)] = 30
+
+    async def index(request: Request) -> Response:
+        return json_response((await request.validate_query(Filter)).model_dump())
+
+    async def other(request: Request) -> Response:
+        return json_response((await request.validate_query(OtherFilter)).model_dump())
+
+    found = await _parameters(index)
+    assert found["per_page"]["schema"] == {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "default": 15,
+    }
+    assert found["order"]["schema"]["default"] == "desc"
+    assert "default" not in found["tag"]["schema"]
+    assert found["page"] == {
+        "name": "page",
+        "in": "query",
+        "required": True,
+        "schema": {"type": "integer"},
+    }
+    assert (await _parameters(other))["per_page"]["schema"]["default"] == 30
+
+
+async def test_the_cursor_of_a_list_is_a_query_parameter() -> None:
+    async def direct(request: Request) -> Response:
+        page = await cursor_paginate_query(
+            db.table("items"), cursor=request.query_params.get("cursor")
+        )
+        return json_response(page)
+
+    class Base(DeclarativeBase):
+        pass
+
+    class Item(orm.Model, Base):
+        __tablename__ = "items"
+        id: Mapped[int] = mapped_column(primary_key=True)
+
+    async def named(request: Request) -> Response:
+        after = request.query_params.get("after")
+        async with db.session() as session:
+            return json_response(await orm.cursor_paginate(session, select(Item), cursor=after))
+
+    class Filter(BaseModel):
+        cursor: str | None = None
+
+    async def validated(request: Request) -> Response:
+        wanted = await request.validate_query(Filter)
+        page = await cursor_paginate_query(db.table("items"), cursor=wanted.cursor)
+        return json_response(page)
+
+    cursor = (await _parameters(direct))["cursor"]
+    assert cursor == {
+        "name": "cursor",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "string"},
+    }
+    assert list(await _parameters(direct, query={"cursor": str, "size": int})) == ["cursor", "size"]
+    assert list(await _parameters(named)) == ["after"]
+    assert list(await _parameters(validated)) == ["cursor"]

@@ -943,12 +943,6 @@ msgstr "Redirecciones 301 automáticas registradas al renombrar slugs de página
 msgid "Block copied"
 msgstr "Bloque copiado"
 
-msgid "Blocks JSON"
-msgstr "JSON de bloques"
-
-msgid "Blocks must be valid JSON."
-msgstr "Los bloques deben ser JSON válido."
-
 msgid "Button group"
 msgstr "Grupo de botones"
 
@@ -993,9 +987,6 @@ msgstr "¿Eliminar esta sección sincronizada permanentemente?"
 
 msgid "Drop a Contact form block onto a published page to start collecting responses."
 msgstr "Arrastra un bloque de formulario a una página publicada para recibir respuestas."
-
-msgid "Edit synced section"
-msgstr "Editar sección sincronizada"
 
 msgid "Embed a shared block group by slug; editing it updates every page."
 msgstr "Incrusta un grupo compartido por slug; editarlo actualiza todas las páginas."
@@ -1219,9 +1210,6 @@ msgstr "Secciones sincronizadas"
 msgid "Synced section"
 msgstr "Sección sincronizada"
 
-msgid "Synced section created."
-msgstr "Sección sincronizada creada."
-
 msgid "Synced section deleted."
 msgstr "Sección sincronizada eliminada."
 
@@ -1230,9 +1218,6 @@ msgstr "Sección sincronizada no encontrada"
 
 msgid "Synced section slug"
 msgstr "Slug de sección sincronizada"
-
-msgid "Synced section updated across all pages."
-msgstr "Sección sincronizada actualizada en todas las páginas."
 
 msgid "Synced sections"
 msgstr "Secciones sincronizadas"
@@ -1311,3 +1296,51 @@ msgstr "debe ser un correo electrónico válido."
 
 msgid "Redirect would create a loop."
 msgstr "La redirección crearía un bucle."
+
+msgid "Add block"
+msgstr "Añadir bloque"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Could not reach the server. Your changes are still here."
+msgstr "No se pudo conectar con el servidor. Tus cambios siguen aquí."
+
+msgid "Discard them"
+msgstr "Descartarlos"
+
+msgid "Name it, then build it in the visual editor."
+msgstr "Ponle nombre y constrúyela en el editor visual."
+
+msgid "Pages find this section by its slug. A new slug removes it from pages that use the old one."
+msgstr "Las páginas encuentran esta sección por su slug. Un slug nuevo la quita de las páginas que usan el anterior."
+
+msgid "Restore my changes"
+msgstr "Recuperar mis cambios"
+
+msgid "Saving changes every page that uses this section."
+msgstr "Al guardar cambian todas las páginas que usan esta sección."
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Sign in (opens a new tab)"
+msgstr "Iniciar sesión (se abre en una pestaña nueva)"
+
+msgid "This synced section was updated in another session. Reload before saving to avoid overwriting changes."
+msgstr "Esta sección sincronizada se actualizó en otra sesión. Recarga antes de guardar para no sobrescribir cambios."
+
+msgid "This was saved again after those changes were made. Restoring them and saving replaces the newer version."
+msgstr "Se volvió a guardar después de esos cambios. Si los recuperas y guardas, reemplazarás la versión más reciente."
+
+msgid "Try again"
+msgstr "Reintentar"
+
+msgid "Unsaved changes found"
+msgstr "Hay cambios sin guardar"
+
+msgid "You are signed out. Your changes are still here: sign in, then try again."
+msgstr "Se cerró tu sesión. Tus cambios siguen aquí: inicia sesión y reinténtalo."
+
+msgid "You have changes from {time} that were never saved."
+msgstr "Tienes cambios de {time} que no se guardaron."

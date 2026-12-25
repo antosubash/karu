@@ -246,3 +246,20 @@ async def test_throttle_counts_signed_in_users_apart_and_guests_by_network() -> 
         assert await status("nameless") == 429  # can't be told apart, so it counts as a guest
         assert await status("ada", "/by-network") == 204
         assert await status("bob", "/by-network") == 429
+
+
+async def test_stacked_throttles_answer_with_the_inner_limit() -> None:
+    async def ok(request: Request) -> Response:
+        return no_content()
+
+    def routes(router: Router) -> None:
+        router.middleware(Throttle(9, 60), Throttle(2, 60)).group(lambda g: g.get("/", ok))
+
+    async with TestClient(Options(env=read_testing_env(), routes=Routes(bare=routes))) as client:
+        for remaining in ("1", "0"):
+            headers = (await client.get("/")).assert_no_content().headers
+            assert headers["x-ratelimit-limit"] == "2"
+            assert headers["x-ratelimit-remaining"] == remaining
+        refused = await client.get("/")
+        refused.assert_status(429)
+        assert refused.headers["x-ratelimit-limit"] == "2"

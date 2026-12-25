@@ -47,19 +47,30 @@ class TrimStrings:
         return await next(request)
 
 
+class EmptyToNone:
+    """One request's empty strings turned into ``None``, and where that happened."""
+
+    def __init__(self, except_: tuple[str, ...]) -> None:
+        self._except = except_
+        self.paths: set[str] = set()
+        """Dotted paths of the fields that the client left blank."""
+
+    def transform(self, path: str, value: Any) -> Any:
+        if not isinstance(value, str) or value != "" or _is_excepted(path, self._except):
+            return value
+        self.paths.add(path)
+        return None
+
+
 class ConvertEmptyStrings:
-    """Register a lazy transform converting empty string inputs to None."""
+    """Register a lazy transform converting empty string inputs to None.
+
+    Validation gives a blank field its default when the field has one and refuses ``None``.
+    """
 
     def __init__(self, *, except_: Sequence[str] = ()) -> None:
         self._except: tuple[str, ...] = tuple(except_)
 
-    def _transform(self, path: str, value: Any) -> Any:
-        if not isinstance(value, str):
-            return value
-        if _is_excepted(path, self._except):
-            return value
-        return None if value == "" else value
-
     async def handle(self, request: Request, next: Next) -> Response:
-        request.transform(self._transform)
+        request.transform(EmptyToNone(self._except).transform)
         return await next(request)

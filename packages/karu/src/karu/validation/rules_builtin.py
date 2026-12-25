@@ -223,14 +223,19 @@ class Confirmed:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if self.confirmation_field:
+            sent_names = [self.confirmation_field]
             confirmation, _ = ctx.other(self.confirmation_field)
         else:
             *parents, name = ctx.field_names
-            confirmation, _ = ctx.other((*parents, f"{name}_confirmation"))
+            sent_names = [(*parents, f"{name}_confirmation")]
+            confirmation, _ = ctx.other(sent_names[0])
             if confirmation is None:  # the client may have named it after an alias
                 sent_as = ctx.field_path.rpartition(".")[2]
-                confirmation, _ = ctx.other((*parents, f"{sent_as}_confirmation"))
+                sent_names.append((*parents, f"{sent_as}_confirmation"))
+                confirmation, _ = ctx.other(sent_names[-1])
         # A form that sends one item for a list has the item itself as the confirmation.
+        if _is_blank(confirmation) and _is_blank(value) and any(map(ctx.was_sent, sent_names)):
+            return None  # an optional secret that was left blank, twice
         if confirmation != value and [confirmation] != value:
             return tr("The {field} confirmation does not match.", field=ctx.label)
         return None

@@ -32,7 +32,10 @@ def _babel_locale() -> Locale:
     try:
         from babel import Locale, UnknownLocaleError
     except ImportError as exc:
-        raise KaruError("Formatting for a language needs Babel: install karu[i18n].") from exc
+        raise KaruError(
+            "Formatting for a language needs Babel: install karu[i18n]. For one fixed format, "
+            'templates have the strftime filter: {{ value|strftime("%Y-%m-%d %H:%M") }}.'
+        ) from exc
     tag = current_locale()
     for candidate in parents(tag):
         try:

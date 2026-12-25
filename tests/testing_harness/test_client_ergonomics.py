@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from karu import Options, Routes
+from karu.config import Config
 from karu.middleware import MiddlewareStacks
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
@@ -250,3 +251,24 @@ def test_app_migrator_and_seeder_have_concrete_return_types() -> None:
     assert App.migrator.__annotations__["return"] == "Migrator"
     assert App.seeder.__annotations__["return"] == "SeedRunner"
     assert Migrator is not None and SeedRunner is not None
+
+
+async def _accept(request: Request) -> Response:
+    return json_response({"accept": request.headers["accept"], "json": request.expects_json()})
+
+
+async def test_as_browser_asks_for_pages_until_it_is_restored() -> None:
+    def routes(router: Router, _cfg: Config) -> None:
+        router.match(("GET", "POST"), "/", _accept)
+
+    page = {"accept": "text/html", "json": False}
+    anything = {"accept": "*/*", "json": True}
+    async with TestClient(Options(routes=Routes(web=routes))) as client:
+        with client.as_browser():
+            (await client.get("/")).assert_json(page)
+            (await client.post("/", data={"a": "b"})).assert_json(page)
+            (await client.post_json("/", {"a": "b"})).assert_json(anything)
+            own = await client.get("/", headers={"Accept": "application/json"})
+            own.assert_json({"accept": "application/json", "json": True})
+        (await client.get("/")).assert_json(anything)
+        (await client.as_browser().get("/")).assert_json(page)

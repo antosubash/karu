@@ -15,6 +15,8 @@ __all__ = ["EventFake"]
 class EventFake(InstalledFake):
     """Record dispatched events on a single Dispatcher and restore cleanly on exit."""
 
+    reads = ("dispatched",)
+
     def __init__(
         self,
         dispatcher: Dispatcher,

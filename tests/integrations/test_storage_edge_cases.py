@@ -486,10 +486,12 @@ def test_a_fake_does_not_hide_that_a_disk_has_no_key(tmp_path: Path) -> None:
 async def test_fake_disk_replaces_the_default_disk(tmp_path: Path) -> None:
     app = _app(_public_routes, tmp_path, FILESYSTEM_DISK="public")
     async with TestClient(app) as client:
-        fake = client.fake_disk()
-        assert isinstance(fake, StorageFake)
-        await app.storage.disk().put("a.txt", b"x")
+        real = app.storage.disk()
+        with client.fake_disk() as fake:
+            assert isinstance(fake, StorageFake)
+            await app.storage.disk().put("a.txt", b"x")
         fake.assert_exists("a.txt")
+        assert app.storage.disk() is real
         assert not (tmp_path / "public").exists()
 
 

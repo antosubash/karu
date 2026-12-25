@@ -518,3 +518,11 @@ async def test_outdated_requests_ask_for_a_reload_and_are_not_reported(
     [error] = [e for e in _events(refused.text) if e["type"] == "error"]
     assert "Reload it" in error["errorText"]
     assert reported == []
+
+
+async def test_chat_text_joins_the_streamed_answer(client: TestClient) -> None:
+    with client.fake_ai("The answer is 42.\nReally."):
+        res = await client.post("/chat", json=_body("question"), headers=ADA)
+    assert res.chat_text() == "The answer is 42.\nReally."
+    with pytest.raises(AssertionError, match=r"ai\.chat"):
+        (await client.get("/chat/c1", headers=ADA)).chat_text()

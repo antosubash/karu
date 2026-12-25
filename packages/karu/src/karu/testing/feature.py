@@ -10,7 +10,7 @@ from karu.feature.manager import FeatureManager
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
 from karu.feature.types import FeatureDefinition, validate_feature_name
-from karu.testing._fakes import InstalledFake
+from karu.testing._fakes import InstalledFake, track
 
 __all__ = ["FeatureFake", "fake_features"]
 
@@ -20,10 +20,12 @@ _UNSET: Any = object()
 class FeatureFake(InstalledFake):
     """Swap ``app.features`` with a fresh in-memory recording ``FeatureManager`` (sync or async)."""
 
+    reads = ("checked",)
+
     def __init__(self, app_or_client: Any) -> None:
         self._app = getattr(app_or_client, "app", app_or_client)
         self._store = MemoryFeatureStore()
-        self.checked: list[tuple[str, str, Any]] = []
+        self._checked: list[tuple[str, str, Any]] = []
         existing_defs = self._app.features.definitions_snapshot()
         self._manager = FeatureManager(
             store=self._store,
@@ -32,8 +34,13 @@ class FeatureFake(InstalledFake):
         )
         super().__init__(self._app.swap_features, self._manager)
 
+    @property
+    def checked(self) -> list[tuple[str, str, Any]]:
+        """``(name, scope key, value)`` for every check."""
+        return self._checked
+
     def _record_check(self, name: str, scope_key: str, value: Any) -> None:
-        self.checked.append((name, scope_key, value))
+        self._checked.append((name, scope_key, value))
 
     @property
     def manager(self) -> FeatureManager:
@@ -168,4 +175,4 @@ class FeatureFake(InstalledFake):
 
 def fake_features(app_or_client: Any) -> FeatureFake:
     """Return a FeatureFake for an App or TestClient (use as ``with``/``async with``)."""
-    return FeatureFake(app_or_client)
+    return track(app_or_client, FeatureFake(app_or_client), "fake_features")

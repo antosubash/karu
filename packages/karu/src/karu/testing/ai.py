@@ -6,10 +6,11 @@ import asyncio
 import itertools
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from karu.ai._support import require_ai_extra
 from karu.ai.manager import AIManager
+from karu.testing._fakes import Fake, track
 
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
@@ -100,7 +101,7 @@ class _FakeAIManager(AIManager):
         return self._model
 
 
-class AIFake:
+class AIFake(Fake):
     """Answer an App's agents without a real model (sync or async context manager).
 
     Covers the agents that carry ``ai.Karu()``, including those that name a model of their own.
@@ -108,38 +109,38 @@ class AIFake:
     such as ``TestModel()`` to call every tool.
     """
 
+    reads = ("prompts",)
+
     def __init__(self, app_or_client: Any, responses: AIResponses = "Fake answer.") -> None:
         require_ai_extra()
         self._app = getattr(app_or_client, "app", app_or_client)
         self._responses = responses
         self._previous: AIManager | None = None
         self._runs: set[str] = set()
-        self.prompts: list[RecordedPrompt] = []
+        self._prompts: list[RecordedPrompt] = []
 
-    def __enter__(self) -> Self:
+    @property
+    def prompts(self) -> list[RecordedPrompt]:
+        """Every agent run the fake answered."""
+        return self._prompts
+
+    def _install(self) -> None:
         responses = self._responses
         model = _scripted_model(responses) if isinstance(responses, Sequence) else responses
         self._previous = self._app.ai
         self._app.swap_ai(_FakeAIManager(self._app, self._app.ai, self, model))
-        return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def _uninstall(self) -> None:
         if self._previous is not None:
             self._app.swap_ai(self._previous)
             self._previous = None
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
 
     def _record(self, run_id: str | None, agent: str, messages: Sequence[ModelMessage]) -> None:
         if run_id is not None:
             if run_id in self._runs:
                 return  # a later request of the same run, after a tool call
             self._runs.add(run_id)
-        self.prompts.append(RecordedPrompt(agent, _latest_user_text(messages), tuple(messages)))
+        self._prompts.append(RecordedPrompt(agent, _latest_user_text(messages), tuple(messages)))
 
     def _matching(
         self, agent: str | None, matches: str | Callable[[RecordedPrompt], bool] | None
@@ -184,4 +185,4 @@ class AIFake:
 
 def fake_ai(app_or_client: Any, responses: AIResponses = "Fake answer.") -> AIFake:
     """Create an ``AIFake`` context manager bound to ``app_or_client``."""
-    return AIFake(app_or_client, responses)
+    return track(app_or_client, AIFake(app_or_client, responses), "fake_ai")

@@ -56,7 +56,7 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 | `name` | The name in the address. By default the table's |
 | `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability` |
 | `can_create` | Who may add a record. By default nobody |
-| `can_edit` | Who may change a record. By default nobody |
+| `can_edit` | Who may change a record. By default nobody. For users, see [Users are special](#users-are-special) |
 | `can_delete` | Who may delete a record. By default nobody |
 | `fields` | What the form asks for. By default all that the model's constructor takes |
 | `rules` | What your app checks in the form, besides types and lengths |
@@ -77,8 +77,9 @@ AdminPackage(
         # Anyone who may use the panel:
         Resource(Note, can_create=anyone, can_edit=anyone, can_delete=anyone),
         Resource(Post, can_delete=PostPolicy.delete),  # the app's own Ability
-        Resource(User, can_delete=lambda admin, user: admin.is_owner and user.id != admin.id),
-    )
+        Resource(User, can_delete=lambda admin, user: user.id != admin.id),
+    ),
+    can_operate=lambda user: user.is_owner,  # who may also delete accounts that use the panel
 )
 ```
 
@@ -110,9 +111,25 @@ Some columns are only shown: a time of day with a zone, a type that your app def
 
 ### Delete and restore
 
-The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database isn't checked. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it. The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.
+The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database isn't checked. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it, except that [accounts are guarded](#users-are-special). The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.
+
+### Users are special
+
+**`can_edit` on your users means control of any account it covers.** Whoever can change an email address can set it to their own, reset the password and sign in as that person. Give it only to people you would trust with every account, or leave the address out with `fields=`.
+
+The panel protects the accounts that can use it. Only those whom `can_operate` allows may change, delete or restore someone else's account if it can enter the panel, if it is an operator, or if `admin:members` lists it. Others can't give an account that access either, such as by setting `is_staff`, or make themselves an operator. Everyone may still change their own account if `can_edit` lets them. By default nobody is an operator, so change such accounts in your app instead.
+
+This works for every model stored in the table of `Options(users=...)`. It can't protect:
+
+- users that aren't SQLAlchemy models, or that `ModelUsers(db=...)` reads through another database connection,
+- other models that decide who someone is or what they may do, such as roles, teams, linked sign-ins, API tokens or `admin_members`: don't let people change those who may not have that power,
+- accounts that the database itself removes or changes with `ON DELETE`, or that your model's events or your app change.
+
+Before you run `admin:grant` for an existing account that others could change, have its owner reset the password.
 
 ## Look after the running app
+
+Operators can change every account that the panel may edit, so choose them as you would choose owners.
 
 Some pages are about the app itself and not its records. Nobody sees them until you say who may:
 

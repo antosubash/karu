@@ -12,12 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI:** added SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (lazily exported from `karu.ai`) mapped to `ai_conversations` and `ai_messages` for ORM queries and `karu-admin` resources.
 - **Validation:** added the built-in `Email` validation rule (`karu.validation.Email`, backed by `karu.mail.Address`, with `allow_local=False` by default and no extra dependencies).
 
+- **Metrics:** `queue:work --metrics-port=9100` serves the worker's own metrics, so that Prometheus sees the `processed` and `failed` counts of `karu_queue_jobs_total`. The new gauge `karu_queue_failed_jobs` reports the stored failed jobs of each queue connection from every process, the web server included.
+
 ### Changed
 
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Fixed
 
+- **Metrics:** `karu_db_pool_overflow` is `0` for a pool that isn't full, instead of a negative number.
 - **Admin:** `admin:members` now formats membership timestamps with `display.text_of()` instead of raw microsecond ISO strings.
 - **CLI:** `default_commands()` now registers `ai:prune` only when `pydantic_ai` (`karu[ai]`) is installed, matching the optional-extra gating of `sqlalchemy` commands.
 - **Localization:** `i18n:extract` no longer reports untranslated counts as needing translation for English source locales, matching `i18n:check`.

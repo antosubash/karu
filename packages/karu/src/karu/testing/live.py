@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
-import socket
-from collections.abc import AsyncGenerator, Generator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 
-import uvicorn
-
 from karu.app import App
-from karu.console._serve import url_host
+from karu.console._serve import serve_in_background, url_host
 from karu.options import Options
 from karu.testing._app import build_test_app
 
@@ -39,14 +35,6 @@ class LiveServer:
         return f"{self.url}/{path.lstrip('/')}"
 
 
-class _TestServer(uvicorn.Server):
-    """uvicorn server that leaves the test runner's signal handlers alone."""
-
-    @contextlib.contextmanager
-    def capture_signals(self) -> Generator[None]:
-        yield
-
-
 @contextlib.asynccontextmanager
 async def live_server(
     options_or_app: Options | App,
@@ -67,36 +55,7 @@ async def live_server(
                 assert (await http.get("/up")).status_code == 200
     """
     app = build_test_app(options_or_app, env)
-    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((host, port))
-    bound_port = int(sock.getsockname()[1])
-    config = uvicorn.Config(
-        app,
-        lifespan="on",
-        proxy_headers=False,
-        log_config=None,
-        log_level="warning",
-        access_log=False,
-    )
-    server = _TestServer(config)
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    try:
-        async with asyncio.timeout(startup_timeout):
-            while not server.started:
-                if task.done():
-                    task.result()
-                    raise RuntimeError("live_server: uvicorn exited during startup.")
-                await asyncio.sleep(0.01)
+    async with serve_in_background(
+        app, host=host, port=port, lifespan="on", timeout=startup_timeout
+    ) as bound_port:
         yield LiveServer(app=app, host=host, port=bound_port)
-    finally:
-        server.should_exit = True
-        try:
-            await asyncio.wait_for(task, timeout=startup_timeout)
-        except TimeoutError:
-            server.force_exit = True
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-        finally:
-            sock.close()

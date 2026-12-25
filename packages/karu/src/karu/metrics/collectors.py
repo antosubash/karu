@@ -50,6 +50,7 @@ class BuiltinMetrics:
     db_pool_overflow: Gauge | None = None
     queue_jobs_total: Counter | None = None
     queue_depth: Gauge | None = None
+    queue_failed_jobs: Gauge | None = None
     known_queues: set[str] = field(default_factory=set)
 
 
@@ -86,7 +87,8 @@ def _sample_engine_pool(
         builtin.db_pool_overflow is not None
         and (overflow := _safe_pool_stat(pool, "overflow")) is not None
     ):
-        builtin.db_pool_overflow.set(overflow, connection=connection_label)
+        # SQLAlchemy counts up from minus the pool's size.
+        builtin.db_pool_overflow.set(max(0.0, overflow), connection=connection_label)
 
 
 def _collect_db_pool_stats(app: Any, builtin: BuiltinMetrics) -> None:
@@ -126,6 +128,26 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
                 builtin.queue_depth.set(float(depth), queue=qname)
 
 
+async def _collect_failed_jobs(app: Any, builtin: BuiltinMetrics) -> None:
+    """Count the failed jobs in the default queue connection and in the shared ones.
+
+    They are in a store, so every process reports the jobs that any worker failed.
+    """
+    if builtin.queue_failed_jobs is None:
+        return
+    from karu.queue._manager_helpers import is_shared_driver
+
+    manager = app.queue
+    for name in manager.driver_names():
+        driver = manager.use(name)
+        if name != manager.default_connection and not is_shared_driver(driver):
+            continue
+        # Without ``failed_count()``, every scrape would read all the failed jobs.
+        if callable(count := getattr(driver, "failed_count", None)):
+            with contextlib.suppress(Exception):
+                builtin.queue_failed_jobs.set(float(await count()), connection=name)
+
+
 def setup_app_metrics(app: Any, config: MetricsConfig) -> tuple[MetricsRegistry, BuiltinMetrics]:
     """Create a per-App MetricsRegistry and register built-in instruments/collectors."""
     registry = MetricsRegistry()
@@ -160,7 +182,7 @@ def setup_app_metrics(app: Any, config: MetricsConfig) -> tuple[MetricsRegistry,
         )
         builtin.db_pool_overflow = registry.gauge(
             "karu_db_pool_overflow",
-            "Current overflow connections in the database pool.",
+            "Number of open database connections beyond the pool size.",
             label_names=("connection",),
         )
         registry.register_collector(lambda: _collect_db_pool_stats(app, builtin))
@@ -176,7 +198,13 @@ def setup_app_metrics(app: Any, config: MetricsConfig) -> tuple[MetricsRegistry,
             "Current number of pending jobs in a queue.",
             label_names=("queue",),
         )
+        builtin.queue_failed_jobs = registry.gauge(
+            "karu_queue_failed_jobs",
+            "Number of failed jobs that a queue connection has stored.",
+            label_names=("connection",),
+        )
         registry.register_collector(lambda: _collect_queue_depth(app, builtin))
+        registry.register_collector(lambda: _collect_failed_jobs(app, builtin))
 
     return registry, builtin
 

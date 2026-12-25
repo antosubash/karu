@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import click
 
 from karu._boot_state_checks import warn_about_state
@@ -10,6 +12,7 @@ from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
 from karu.console._click import ValueOption
 from karu.console._reload import RELOAD_OPTION
+from karu.console._serve import url_host
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import (
     extract_job_name,
@@ -59,6 +62,17 @@ class QueueWorkCommand:
         click.Option(["--once"], is_flag=True, help="Process one job, then stop."),
         click.Option(["--stop-when-empty"], is_flag=True, help="Stop when the queue is empty."),
         click.Option(["--quiet"], is_flag=True, help="Don't print a line for each job."),
+        ValueOption(
+            ["--metrics-port"],
+            type=click.IntRange(0, 65535),
+            help="Serve this worker's metrics on this port, for Prometheus.",
+        ),
+        ValueOption(
+            ["--metrics-host"],
+            default="127.0.0.1",
+            show_default=True,
+            help="Address to serve the metrics on, such as 0.0.0.0 in a container.",
+        ),
         RELOAD_OPTION,
     )
 
@@ -78,6 +92,10 @@ class QueueWorkCommand:
             server_cfg = getattr(getattr(c.app, "config", None), "server", None)
             raw_cfg_timeout = getattr(server_cfg, "shutdown_timeout", None)
             shutdown_timeout = float(raw_cfg_timeout) if raw_cfg_timeout is not None else None
+        metrics_port: int | None = c.params["metrics_port"]
+        if metrics_port is not None and c.app.metrics is None:
+            c.error("Metrics are off. Set METRICS_ENABLED=true to use --metrics-port.")
+            return 1
         if self.with_ticks(c):  # a one-shot run would repeat the warnings every time
             await warn_about_state(c.app)
         stop_event = getattr(c.app, "stop_event", None)
@@ -96,7 +114,20 @@ class QueueWorkCommand:
         if not c.params["quiet"]:
             connection = c.params["connection"] or manager.default_connection
             c.info(f"Processing jobs from {', '.join(queues)} on the {connection} connection.")
-        with stop_on_signals(stop_event):
+        async with contextlib.AsyncExitStack() as stack:
+            stack.enter_context(stop_on_signals(stop_event))
+            if metrics_port is not None:
+                from karu.metrics._server import serve_metrics
+
+                host: str = c.params["metrics_host"]
+                try:
+                    url = await stack.enter_async_context(
+                        serve_metrics(c.app, host=host, port=metrics_port)
+                    )
+                except OSError as exc:
+                    c.error(f"Can't serve metrics on {url_host(host)}:{metrics_port}: {exc}")
+                    return 1
+                c.info(f"Serving metrics at {url}")
             processed = await worker.run()
         if worker.failed_count or worker.released_count:
             parts = [f"Processed {worker.succeeded_count} job(s)"]

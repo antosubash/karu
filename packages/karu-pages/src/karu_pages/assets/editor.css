@@ -1063,3 +1063,16 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   }
   .kp-code-area { font-size: 1rem; }
 }
+
+/* High contrast mode shows transparent borders and drops backgrounds, so what is selected would
+   look like everything else. */
+@media (forced-colors: active) {
+  .kp-tab-btn,
+  .kp-layer-btn,
+  .kp-canvas-block { border-color: Canvas; }
+  .kp-tab-btn.is-active,
+  .kp-ui-btn-ghost.is-active,
+  .kp-tabs a[aria-current="page"],
+  .kp-layer-btn.is-selected,
+  .kp-canvas-block.is-selected { border-color: Highlight; }
+}

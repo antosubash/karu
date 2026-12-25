@@ -187,6 +187,10 @@ async def test_the_brand_reaches_the_editor(tmp_path: Any, mode: Any, accent: st
         for part in ("#kp-publish-btn", "#kp-status-pill", ".kp-tab-btn.is-active"):
             text, back = await page.locator(part).evaluate(COLORS_BEHIND_TEXT)
             assert contrast_ratio(text, back) >= 4.5, part
+        await page.emulate_media(forced_colors="active")
+        shown = await style(".kp-tab-btn.is-active", "borderBottomColor")
+        assert shown != await style(".kp-tab-btn:not(.is-active)", "borderBottomColor")
+        await page.emulate_media(forced_colors="none")
         await page.evaluate(
             "document.getElementById('kp-media-modal').classList.remove('kp-hidden')"
         )

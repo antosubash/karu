@@ -168,7 +168,10 @@ def _run_address(action: str, run_id: str) -> str:
 
 
 def _manager() -> WorkflowManager:
-    return require_app("karu_admin").workflows
+    manager = require_app("karu_admin").workflows
+    if not manager.registered_workflows():
+        raise NotFoundError  # the app may not have the tables either
+    return manager
 
 
 async def _find(request: Request) -> WorkflowRun:

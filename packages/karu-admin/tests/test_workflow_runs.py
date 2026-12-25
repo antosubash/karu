@@ -189,6 +189,19 @@ async def test_the_list_is_filtered_and_has_pages(monkeypatch: pytest.MonkeyPatc
         (await client.get(f"{PAGE}?status=nonsense&page=999999999999999999")).assert_ok()
 
 
+async def test_an_app_without_workflows_and_flags_has_no_pages_for_them() -> None:
+    options = app_options(
+        AdminPackage(can_enter=anyone, can_operate=anyone),
+        WORKFLOW_STORE="database",
+        FEATURE_STORE="database",
+    )
+    async with signed_in(options) as client:
+        for path in (PAGE, f"{PAGE}/1", "/admin/features"):
+            (await client.get(path)).assert_not_found()
+        for path in (f"{PAGE}/1/retry", f"{PAGE}/1/cancel", "/admin/features/search/on"):
+            (await client.post(path)).assert_not_found()
+
+
 async def test_who_sees_workflows() -> None:
     async with _open(workflows=()) as client:
         (await client.get("/admin")).assert_ok().assert_dont_see(f'href="{PAGE}"')

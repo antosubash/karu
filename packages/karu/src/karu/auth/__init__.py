@@ -72,16 +72,19 @@ _LAZY_PASSWORDS = frozenset(
 _LAZY_USERS = frozenset({"ModelUsers", "hash_remember_token"})
 
 
-def __getattr__(name: str) -> Any:
-    if name in _LAZY_PASSWORDS:
-        from karu.auth import passwords as _passwords
+# Hidden from type checkers, which would read any name as ``Any``.
+if not TYPE_CHECKING:
 
-        return getattr(_passwords, name)
-    if name in _LAZY_USERS:
-        from karu.auth import users as _users
+    def __getattr__(name: str) -> Any:
+        if name in _LAZY_PASSWORDS:
+            from karu.auth import passwords as _passwords
 
-        return getattr(_users, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+            return getattr(_passwords, name)
+        if name in _LAZY_USERS:
+            from karu.auth import users as _users
+
+            return getattr(_users, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

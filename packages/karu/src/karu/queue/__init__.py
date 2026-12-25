@@ -73,14 +73,17 @@ _LAZY_DB_EXPORTS = MappingProxyType(
 )
 
 
-def __getattr__(name: str) -> Any:
-    target = _LAZY_DB_EXPORTS.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    mod_name, attr_name = target
-    import importlib
+# Hidden from type checkers, which would read any name as ``Any``.
+if not TYPE_CHECKING:
 
-    return getattr(importlib.import_module(mod_name), attr_name)
+    def __getattr__(name: str) -> Any:
+        target = _LAZY_DB_EXPORTS.get(name)
+        if target is None:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        mod_name, attr_name = target
+        import importlib
+
+        return getattr(importlib.import_module(mod_name), attr_name)
 
 
 __all__ = [

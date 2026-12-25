@@ -223,3 +223,24 @@ async def test_only_operators_see_the_schedule() -> None:
         (await client.get("/admin")).assert_ok().assert_dont_see(f'href="{PAGE}"')
         (await client.get(PAGE)).assert_forbidden()
         (await client.post(_run_address(client, 1))).assert_forbidden()
+
+
+async def test_running_a_task_by_hand_works_inside_refresh_database() -> None:
+    options = app_options(
+        AdminPackage(can_enter=anyone, can_operate=anyone),
+        DB_URL="sqlite+aiosqlite:///:memory:",
+    )
+    options = dataclasses.replace(options, schedule=_tasks)
+    async with Browser(options) as client:
+        async with client.refresh_database():
+            async with db.session() as session:
+                session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
+            client.freeze_time(START)
+            client.acting_as(ada)
+            with client.without_csrf():
+                async with asyncio.timeout(10):
+                    (await client.post(_run_address(client, 0))).assert_redirect(PAGE)
+                    assert await client.wait_background(timeout=5.0)
+                    assert ran == ["tidy"]
+                    (await client.get(PAGE)).assert_ok().assert_see("Done")
+        assert await client.app.db.table("admin_task_runs").count() == 0

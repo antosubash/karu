@@ -53,6 +53,7 @@ __all__ = [
     "get_log_attrs",
     "is_after_commit",
     "is_tx_suppressed",
+    "isolate_task_tx",
     "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
     "override_locale",
@@ -306,6 +307,19 @@ def drop_cow_attrs(existing: LogAttrs, keys: tuple[str, ...]) -> LogAttrs:
     return tuple((k, v) for k, v in existing if k not in drop)
 
 
+def _loaded_db_tx_map_var() -> contextvars.ContextVar[Any] | None:
+    tx_mod = sys.modules.get("karu.db.tx_context")
+    return getattr(tx_mod, "_db_tx_map", None) if tx_mod is not None else None
+
+
+def _clear_app_tx_state() -> None:
+    if (db_map_var := _loaded_db_tx_map_var()) is not None:
+        db_map_var.set(())
+    tx_mod = sys.modules.get("karu.db.tx")
+    if (turns_var := getattr(tx_mod, "_turns", None) if tx_mod is not None else None) is not None:
+        turns_var.set(())
+
+
 def iter_loaded_tx_map_vars() -> list[contextvars.ContextVar[Any]]:
     """Return loaded DB transaction-map ContextVars without importing sqlalchemy."""
     tx_mod = sys.modules.get("karu.db.tx_context")
@@ -330,6 +344,21 @@ def _lookup_test_tx(app: Any) -> TransactionScopeProtocol | None:
     return next((v for k, v in var.get() if k == identity), None)
 
 
+@contextlib.contextmanager
+def isolate_task_tx() -> Generator[None]:
+    """Leave any caller app transaction while preserving an active RefreshDatabase test tx."""
+    next_tx = None if is_tx_suppressed() else _lookup_test_tx(current_app())
+    tx_token = _tx_scope.set(next_tx)
+    db_map_var = _loaded_db_tx_map_var()
+    db_map_tok = db_map_var.set(()) if db_map_var is not None else None
+    try:
+        yield
+    finally:
+        if db_map_var is not None and db_map_tok is not None:
+            db_map_var.reset(db_map_tok)
+        _tx_scope.reset(tx_token)
+
+
 def snapshot_for_finish() -> contextvars.Context:
     """Copy the current ContextVar mapping with active and test DB tx maps cleared."""
     snap = contextvars.copy_context()
@@ -340,7 +369,7 @@ def snapshot_for_finish() -> contextvars.Context:
 
 
 def create_background_context(unit: UnitScope) -> contextvars.Context:
-    """Build an isolated background ContextVar mapping without request or DB tx state."""
+    """Build an isolated background context, leaving app tx state while keeping test tx state."""
     bg_unit = UnitScope(
         unit.app,
         clock=unit.clock,
@@ -349,9 +378,10 @@ def create_background_context(unit: UnitScope) -> contextvars.Context:
         request=None,
         locale=chosen_locale(),
     )
+    next_tx = None if is_tx_suppressed() else _lookup_test_tx(unit.app)
     snap = contextvars.copy_context()
-    snap.run(_tx_scope.set, None)
-    snap.run(_clear_tx_maps)
+    snap.run(_tx_scope.set, next_tx)
+    snap.run(_clear_app_tx_state)
     snap.run(_unit_scope.set, bg_unit)
     snap.run(_locale_override.set, None)
     snap.run(_committed.set, False)
@@ -378,8 +408,7 @@ async def enter_unit(
         _tx_scope.get() if preserve_tx else (None if is_tx_suppressed() else _lookup_test_tx(app))
     )
     tx_token = _tx_scope.set(next_tx)
-    tx_mod = sys.modules.get("karu.db.tx_context")
-    db_map_var = None if preserve_tx or tx_mod is None else getattr(tx_mod, "_db_tx_map", None)
+    db_map_var = None if preserve_tx else _loaded_db_tx_map_var()
     db_map_tok = db_map_var.set(()) if db_map_var is not None else None
     locale_token = _locale_override.set(None)
     log_token, hidden_token = _log_attrs.set(()), _hidden_log_attrs.set(())

@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Config:** startup checks for misspelled settings now require an exact match on short first words (such as `AI`, `DB`, `S3`, `APP`, `LOG`, `WEB`), so unrelated environment variables like `API_TIMEOUT_MS` no longer warn about `AI_TIMEOUT`.
+- **Database / Testing:** `karu.background()`, `request.background()`, and `karu.task` helpers (`task.both()`, `task.map()`, `task.run()`, `task.first()`, `task.timeout()`) now preserve an active `RefreshDatabase` test transaction (serializing safely via `TransactionScope.turn()`) while still clearing any caller application transaction, preventing SQLite `:memory:` pool deadlocks and invisible uncommitted rows on PostgreSQL.
 - **Errors:** when multiple packages or a package and the app register `Errors(report=...)` or `Errors(render=...)`, `merge_errors()` now calls every `report` hook (each isolated) and tries `render` hooks starting with the app's and then the packages' until one returns a `Response`.
 - **Queue:** `queue:failed` and `FailedJob.error` now summarize `ExceptionGroup` / `TaskGroup` failures (with or without a traceback) and exceptions whose messages embed chained tracebacks by the outer raised error.
 - **View & Database:** registering a template namespace now clears Jinja2's compiled template cache, template path caching tracks `env.auto_reload`, and idle DB connection pre-ping accepts an injectable clock.

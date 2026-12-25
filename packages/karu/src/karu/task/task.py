@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-from collections.abc import Awaitable, Callable, Generator, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Self, overload
 
 from karu._internal.callables import await_if_needed
-from karu._internal.scope import iter_loaded_tx_map_vars, require_app, without_transaction
+from karu._internal.scope import isolate_task_tx, require_app
 
 type TaskFn = Callable[[], Awaitable[Any] | Any]
 
@@ -26,21 +25,9 @@ __all__ = [
 ]
 
 
-@contextlib.contextmanager
-def _clear_tx_state() -> Generator[None]:
-    """Clear _tx_scope and all loaded DB tx-map ContextVars without importing sqlalchemy."""
-    with without_transaction():
-        tokens = [(var, var.set(())) for var in iter_loaded_tx_map_vars()]
-        try:
-            yield
-        finally:
-            for var, tok in reversed(tokens):
-                var.reset(tok)
-
-
 async def _invoke_isolated(fn: Callable[[], Awaitable[Any] | Any]) -> Any:
-    """Invoke fn with caller's UnitScope/clock/log attrs preserved and DB tx state cleared."""
-    with _clear_tx_state():
+    """Invoke fn with caller's UnitScope/clock/log attrs preserved and app DB tx state cleared."""
+    with isolate_task_tx():
         return await await_if_needed(fn())
 
 

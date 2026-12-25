@@ -52,7 +52,7 @@ tests/                     # conftest.py (client fixture) and feature/ (scaffold
 vite.config.ts             # React + Tailwind + karuHotFilePlugin()
 ```
 
-Every class the app runs must be listed in its tuple; nothing is discovered by scanning. `make:command`, `make:job`, `make:listener`, `make:seeder`, `make:workflow` and `make:migration` list new ones for you, and `make:model` exports the model. When an operation does not fit the standard handler actions, add a sub-resource module (`published_posts.store`) instead of a new verb. Put reusable multi-step operations in plain functions under `app/actions/`.
+The `building-modules` skill has the standard shape of each of these files, with examples, and `tests/test_standards.py` checks it. Every class the app runs must be listed in its tuple; nothing is discovered by scanning. `make:command`, `make:job`, `make:listener`, `make:seeder`, `make:workflow` and `make:migration` list new ones for you, and `make:model` exports the model. When an operation does not fit the standard handler actions, add a sub-resource module (`published_posts.store`) instead of a new verb. Put reusable multi-step operations in plain functions under `app/actions/`.
 
 Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...})`; do not mutate `os.environ`.
 

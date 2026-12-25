@@ -1,6 +1,7 @@
 """Reusable backend-agnostic contract test suites for Karu drivers."""
 
 from karu.testing.contracts.ai import contract_conversation_store
+from karu.testing.contracts.app_structure import contract_app_structure
 from karu.testing.contracts.auth import contract_users_provider
 from karu.testing.contracts.broadcast import contract_broadcast_driver
 from karu.testing.contracts.broadcast_cluster import (
@@ -24,6 +25,7 @@ from karu.testing.contracts.hash import contract_hasher
 from karu.testing.contracts.mail import contract_mail_transport
 from karu.testing.contracts.notification import contract_notification_channel
 from karu.testing.contracts.orm import contract_orm_models
+from karu.testing.contracts.package import contract_package
 from karu.testing.contracts.queue import contract_queue_driver
 from karu.testing.contracts.queue_batches import contract_batch_repository
 from karu.testing.contracts.rate import contract_atomic_window_counter
@@ -34,6 +36,7 @@ from karu.testing.contracts.two_node import contract_cross_node_shared_state
 from karu.testing.contracts.workflow import contract_workflow_store
 
 __all__ = [
+    "contract_app_structure",
     "contract_atomic_window_counter",
     "contract_batch_repository",
     "contract_broadcast_driver",
@@ -53,6 +56,7 @@ __all__ = [
     "contract_mail_transport",
     "contract_notification_channel",
     "contract_orm_models",
+    "contract_package",
     "contract_postgres_concurrent_index",
     "contract_queue_driver",
     "contract_replicas_and_sticky",

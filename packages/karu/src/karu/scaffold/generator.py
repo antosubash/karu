@@ -11,7 +11,7 @@ from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
 from karu.scaffold._api_template import API_TEMPLATE_FILES
-from karu.scaffold._common import env_file_content, karu_extras, render_pyproject
+from karu.scaffold._common import agents_tokens, env_file_content, karu_extras, render_pyproject
 from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
 from karu.scaffold.source import resolve_karu_source, source_toml
 
@@ -19,19 +19,25 @@ __all__ = ["APP_NAME_RE", "scaffold_app"]
 
 APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 
-# Folders every kind of app starts with, copied from the full-stack template.
-_SHARED_APP_PATHS = (
-    "commands",
-    "database/__init__.py",
-    "database/factories",
-    "database/seeders",
-    "events",
-    "jobs",
-    "listeners",
-    "routes/__init__.py",
-    "routes/channels.py",
-    "services.py",
+# What every kind of app starts with, copied from the full-stack template.
+_SHARED_PATHS = (
+    ".agents",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "app/actions",
+    "app/commands",
+    "app/database/__init__.py",
+    "app/database/factories/__init__.py",
+    "app/database/seeders",
+    "app/events",
+    "app/jobs",
+    "app/listeners",
+    "app/routes/__init__.py",
+    "app/routes/channels.py",
+    "app/services.py",
+    "tests/test_standards.py",
 )
+_REACT_SKILL = "inertia-frontend"
 _SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".ruff_cache", ".pytest_cache"})
 _SKIP_SUFFIXES = (".pyc", ".pyo")
 
@@ -80,26 +86,28 @@ def _copy_tree(
     src: Traversable,
     dst: Path,
     replacements: dict[str, str],
+    *,
+    skip: frozenset[str] = _SKIP_NAMES,
 ) -> None:
     dst.mkdir(parents=True, exist_ok=True)
     for entry in src.iterdir():
         entry_name = entry.name
-        if entry_name in _SKIP_NAMES or entry_name.endswith(_SKIP_SUFFIXES):
+        if entry_name in skip or entry_name.endswith(_SKIP_SUFFIXES):
             continue
         target_path = dst / entry_name
         if entry.is_dir():
-            _copy_tree(entry, target_path, replacements)
+            _copy_tree(entry, target_path, replacements, skip=skip)
         else:
             _copy_file(entry, target_path, replacements)
 
 
-def _copy_shared_app(template_root: Traversable, app_dir: Path, tokens: dict[str, str]) -> None:
-    for rel_path in _SHARED_APP_PATHS:
-        source = template_root.joinpath("app", *rel_path.split("/"))
+def _copy_shared(template_root: Traversable, target: Path, tokens: dict[str, str]) -> None:
+    for rel_path in _SHARED_PATHS:
+        source = template_root.joinpath(*rel_path.split("/"))
         if source.is_dir():
-            _copy_tree(source, app_dir / rel_path, tokens)
+            _copy_tree(source, target / rel_path, tokens, skip=_SKIP_NAMES | {_REACT_SKILL})
         else:
-            _copy_file(source, app_dir / rel_path, tokens)
+            _copy_file(source, target / rel_path, tokens)
 
 
 def _write_template_files(
@@ -152,12 +160,13 @@ def scaffold_app(
         "{{app_name}}": valid_name,
         "{{app_slug}}": slug,
         "{{app_name_kebab}}": kebab,
+        **agents_tokens("api" if api else "ssr" if ssr else "react"),
     }
     template_root = files("karu").joinpath("_starter_template")
     if not template_root.is_dir():
         raise FileNotFoundError("Bundled Karu starter template not found in package data.")
     if api or ssr:
-        _copy_shared_app(template_root, target / "app", replacements)
+        _copy_shared(template_root, target, replacements)
     if api:
         _write_template_files(target, API_TEMPLATE_FILES, replacements)
         description = "{{app_name}} JSON API built with Karu"

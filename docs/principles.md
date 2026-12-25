@@ -87,9 +87,9 @@ The reference keeps one kind of code in each package at the root of the applicat
 
 Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, and `rules/`.
 
-`starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` for the full-stack template; `starter/` relies on the one at the root of this repository.
+`starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` and `.agents/skills/`, and `tests/test_standards.py` checks this layout in every app; `starter/` relies on the one at the root of this repository.
 
-One known exception: the `auth` handler in `starter/` uses `register`, `login`, `me`, and `logout` rather than the standard actions.
+The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them. One known exception: the `auth` handler in `starter/` uses `register`, `login`, `me`, and `logout` rather than the standard actions.
 
 ## Deliberate differences
 

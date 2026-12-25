@@ -120,15 +120,25 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     "app/handlers/home.py": (
         '"""Home page handlers."""\n\n'
         "from __future__ import annotations\n\n"
+        "from typing import Annotated\n\n"
+        "from karu.i18n import gettext as _\n"
+        "from karu.session import current_session\n"
+        "from karu.validation import validate_request\n"
         "from karu.view import view\n"
-        "from karu.web import Request, Response, redirect\n\n\n"
+        "from karu.web import Request, Response, redirect\n"
+        "from pydantic import BaseModel, StringConstraints\n\n\n"
+        "class GreetingForm(BaseModel):\n"
+        '    """What a visitor may send."""\n\n'
+        "    name: Annotated[str, StringConstraints(min_length=1, max_length=100)]\n\n\n"
         "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del request\n"
         '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
         "async def store(request: Request) -> Response:\n"
-        '    """Handle the sample CSRF-protected form submission."""\n'
-        "    del request\n"
+        '    """Greet the visitor on the next page."""\n'
+        "    form = await validate_request(request, GreetingForm)\n"
+        "    if (session := current_session()) is not None:\n"
+        '        session.flash("status", _("Hello {name}!", name=form.name))\n'
         '    return redirect("/", status=303)\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,
@@ -165,8 +175,12 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "{% block content %}\n"
         "  <h1>Welcome to {{ app_name }}</h1>\n"
         "  <p>Pure-Python Jinja2 SSR powered by Karu.</p>\n"
+        "  {% if flash('status') %}<p>{{ flash('status') }}</p>{% endif %}\n"
+        "  {% if error('name') %}<p>{{ error('name') }}</p>{% endif %}\n"
         '  <form method="post" action="/">\n'
         "    {{ csrf_field() }}\n"
+        '    <label>{{ _("Your name") }} <input name="name" value="{{ old(\'name\') }}"></label>\n'
+        '    <button>{{ _("Say hello") }}</button>\n'
         "  </form>\n"
         "{% endblock %}\n"
     ),
@@ -181,6 +195,20 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    home.assert_see("Welcome to {{app_name}}")\n'
         "    home.assert_see('name=\"_token\"')\n"
         '    home.assert_dont_see(\'name="_token" value=""\')\n\n\n'
+        "async def test_the_form_greets_a_visitor(client: TestClient) -> None:\n"
+        '    html = {"Accept": "text/html"}\n'
+        "    with client.without_csrf():\n"
+        '        sent = await client.post("/", data={"name": "Ada"}, headers=html)\n'
+        "    sent.assert_status(303)\n"
+        '    (await client.get("/", headers=html)).assert_see("Hello Ada!")\n\n\n'
+        "async def test_the_form_needs_a_name(client: TestClient) -> None:\n"
+        "    with client.without_csrf():\n"
+        '        refused = await client.post_json("/", {"name": " "})\n'
+        '    refused.assert_validation_errors(["name"])\n'
+        "    with client.without_csrf():\n"
+        '        await client.post("/", data={"name": ""}, headers={"Accept": "text/html"})\n'
+        '    form = await client.get("/", headers={"Accept": "text/html"})\n'
+        '    form.assert_see(\'name="name" value=""\')\n\n\n'
         "async def test_stylesheet_is_served(client: TestClient) -> None:\n"
         '    css = await client.get("/static/css/app.css")\n'
         "    css.assert_ok()\n"

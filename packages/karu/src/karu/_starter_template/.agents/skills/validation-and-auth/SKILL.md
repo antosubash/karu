@@ -8,10 +8,11 @@ description: Implement Karu validation, Precognition, sessions, CSRF, cookie enc
 Locate the bundled guide for exact exports and env vars:
 
 ```bash
+uv run python main.py docs:search "validation"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `validation-and-security.md` inside `docs_dir()`. To build sign-up, login, email verification and password reset, follow `authentication.md` there.
+Read `validation-and-security.md` inside `docs_dir()` (`karu.docs`). To build sign-up, login, email verification and password reset, follow `authentication.md` there.
 
 ## Validation (`karu.validation`)
 

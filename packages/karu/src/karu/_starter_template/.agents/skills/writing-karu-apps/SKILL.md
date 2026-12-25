@@ -1,6 +1,6 @@
 ---
 name: writing-karu-apps
-description: Build and structure Karu apps with explicit Options, zero global state, lean handlers, bundled docs lookup, and CLI commands.
+description: Build and structure Karu apps with explicit Options, zero global state, lean handlers, skill/doc finder, bundled docs lookup, CLI commands, and production wiring.
 ---
 
 # Writing Karu Apps
@@ -8,32 +8,52 @@ description: Build and structure Karu apps with explicit Options, zero global st
 Always consult the bundled, version-matched documentation before inventing APIs:
 
 ```bash
+uv run python main.py docs:search "<topic>"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
-uv run python -c "from karu.docs import read_doc; print(read_doc('structure-and-config.md'))"
+uv run python -c "from karu.docs import read_doc; print(read_doc('documentation.md'))"
 ```
 
-Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `http-and-routing.md`.
+Key guides in `karu.docs`: `documentation.md`, `getting-started.md`, `structure-and-config.md`, `http-and-routing.md`, `deployment-and-observability.md`, and `cli-and-reference.md`.
+
+## Finding What You Need (Skills & Docs Map)
+
+| Working on… | Load this skill (`.agents/skills/`) | Read in `karu.docs` |
+| --- | --- | --- |
+| New feature, file shape, `test_standards.py` | `building-modules` (`examples.md`) | `getting-started.md`, `structure-and-config.md` |
+| Routes, handlers, middleware, OpenAPI, signed URLs | `writing-karu-apps` | `http-and-routing.md` |
+| Database queries, migrations, ORM models, factories | `database-and-models` | `database-and-migrations.md`, `models-and-factories.md` |
+| Validation, uploads, sessions, CSRF, cache, rate limits, auth | `validation-and-auth` | `validation-and-security.md`, `authentication.md` |
+| Jinja2 views, static files, SEO head/JSON-LD, i18n | `views-and-localization` | `frontend-and-inertia.md`, `localization.md` |
+| Inertia v3, React, Vite, SSR, live props *(React apps)* | `inertia-frontend` | `frontend-and-inertia.md` |
+| WebSockets, Reverb channels, presence, broadcasting | `realtime-and-broadcasting` | `realtime.md` |
+| Events, tasks/ticks, queues, workflows, scheduler, storage, HTTP, mail, notifications, flags, search | `queues-and-integrations` | `async-and-operations.md`, `workflows.md`, `integrations-and-io.md` |
+| Pydantic AI agents, streaming chat, saved conversations | `ai-agents` | `ai.md` |
+| Tests, `TestClient`, `RefreshDatabase`, 12 fakes, contracts | `testing-karu-apps` | `testing.md` |
+| Reusable `karu-<name>` package | `building-packages` (`example.md`) | `structure-and-config.md` |
+| Production deploy, probes, logs, metrics, tracing, CLI/env, `karu-admin` | `writing-karu-apps` | `deployment-and-observability.md`, `cli-and-reference.md` |
 
 ## Core Rules
 
 - **Zero global mutable state:** Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Never call `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
-- **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
-- **Lean handlers:** Keep handlers as thin `async def handler(request: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json_response`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
-- **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`.
+- **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, workflows, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
+- **Lean handlers:** Keep handlers as thin `async def handler(request: Request) -> Response` functions that validate input, authorize, act, and return `karu.web` responses (`json_response`, `created`, `no_content`, `text`, `html`, `redirect`, `redirect_route`, `back`, `stream`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
+- **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`. Add an admin panel with `uv add karu-admin` and `Options(packages=(AdminPackage(...),))`.
 - **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers. Gate feature-flagged routes with `karu.feature.RequireFeature(*features, scope=..., status=404)`.
-- **No optional imports at core import time:** Optional extras (`db`, `sqlite`, `postgres`, `redis`, `storage`, `mail`, `schedule`, `bcrypt`, `otel`, `testing`) are imported lazily.
+- **Optional extras (lazy imports):** `sqlite`, `postgres`, `db`, `redis`, `storage`, `mail`, `webhooks`, `schedule`, `bcrypt`, `social`, `i18n`, `testing`, `ai`, `otel`.
+- **Time & env:** Always read current time via `karu.dates.now()`, and read env snapshots via `karu.config.read_env()` / `read_testing_env({...})` or `r.env` — never mutate `os.environ`.
 
 ## Starter Layout
 
 ```text
 main.py                    # CLI / uvicorn entrypoint
 app/
-  bootstrap.py             # create_options(env: Env | None = None) -> Options
+  bootstrap.py             # create_options(env: Env | None = None) -> Options, create_app()
   routes/                  # web.py, api.py, channels.py: one register() function each
   handlers/                # one module per resource (index, show, store, ...)
-  models/                  # SQLAlchemy models (karu.orm) and their policies
+  models/                  # SQLAlchemy models (karu.orm) and their *_policy.py policies
+  actions/                 # reusable multi-step async functions
   services.py              # shared clients, built once: Services.build(env), services()
-  middleware.py            # props shared with every Inertia page (scaffolded apps)
+  middleware.py            # props shared with every Inertia page (React apps)
   commands/                # COMMANDS tuple, plus schedule.py
   jobs/                    # JOBS tuple
   events/, listeners/      # event dataclasses; LISTENERS tuple of (Event, listener)
@@ -41,35 +61,36 @@ app/
     migrations/            # MIGRATIONS tuple, forward-only
     seeders/               # SEEDERS tuple
     factories/             # Factory definitions
-resources/
-  views/app.html           # Jinja2 root shell
-  js/app.tsx, pages/       # React + Inertia v3 frontend
-  js/global.d.ts           # Inertia TypeScript type augmentations
-  js/lib/karuLive.ts       # Connects Inertia live props to Reverb
-  css/app.css              # Tailwind CSS entry
+resources/                 # views/, js/ (React + Inertia v3), css/
+locales/                   # gettext .po files when using karu[i18n]
 public/build/              # Vite build manifest & assets
-tests/                     # conftest.py (client fixture) and feature/ (scaffolded apps)
-vite.config.ts             # React + Tailwind + karuHotFilePlugin()
+tests/                     # conftest.py, test_standards.py, feature/
 ```
 
-The `building-modules` skill has the standard shape of each of these files, with examples, and `tests/test_standards.py` checks it. Every class the app runs must be listed in its tuple; nothing is discovered by scanning. `make:command`, `make:job`, `make:listener`, `make:seeder`, `make:workflow` and `make:migration` list new ones for you, and `make:model` exports the model. When an operation does not fit the standard handler actions, add a sub-resource module (`published_posts.store`) instead of a new verb. Put reusable multi-step operations in plain functions under `app/actions/`.
+The `building-modules` skill has the standard shape of each file, with examples, and `tests/test_standards.py` checks it. Every class the app runs must be listed in its tuple; nothing is discovered by scanning. When an operation does not fit the standard handler actions (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`), add a sub-resource module (`published_posts.store`) instead of a new verb.
 
-Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...})`; do not mutate `os.environ`.
+## Production & Observability Essentials
+
+- **Probes:** `Routes(health="/up", ready="/ready")` — `/ready` checks DB, Redis, and pending migrations, returning `503` during graceful shutdown.
+- **Multi-worker server:** `WEB_CONCURRENCY=4 exec .venv/bin/uvicorn app.bootstrap:create_app --factory --no-proxy-headers --no-access-log --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30` (requires shared `CACHE_DRIVER=redis|database` and `BROADCAST_DRIVER=redis|null`).
+- **Reverse proxies:** `TRUSTED_PROXIES` defaults to empty `()` (fail-closed); set explicit proxy IPs/CIDRs behind a reverse proxy.
+- **Logs, metrics, tracing:** `karu.log` auto-scrubs `SECRET_KEYS` + `Options(log_secret_keys=...)`; enable Prometheus via `METRICS_ENABLED=true` / `Options(metrics=MetricsConfig(...))`; enable OpenTelemetry (`karu[otel]`) via `TRACING_ENABLED=true` / `Options(tracer=OTelConfig(...))`.
+- **OpenAPI 3.1:** Enable via `OPENAPI_ENABLED=true` or `Options(openapi=OpenAPIConfig(...))`; annotate response models with `.openapi(response=...)` and export with `openapi:export`.
 
 ## App & CLI Commands
 
 **Standalone (`karu` CLI, no `App` required):**
 
 - `help [command]`, `list`, `info`, `docs:search <query> [--limit=<n>]`
-- `key:generate [--show] [--env-file=<path>]`
-- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=auto|pypi|<path>|git+<url>]` — uses PyPI when installed as a package, or writes `[tool.uv.sources]` when run from a checkout
+- `key:generate [--show] [--env-file=<path>] [--force]`
+- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--no-git] [--karu-source=auto|pypi|<path>|git+<url>]`
 
-**App commands (via `python main.py <cmd>` / `App` console):**
+**App commands (via `uv run python main.py <cmd>`):**
 
-- Core & frontend: `docs:search <query> [--limit=<n>]`, `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `cache:clear [store]`, `cache:prune [store]`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
-- Database (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:check`, `migrate:fresh --force`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`
-- Queues, workflows & scheduler: `queue:work`, `queue:failed`, `queue:show`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `workflow:recover`, `workflow:prune`, `schedule:list`, `schedule:run`, `schedule:work`
+- Core, web & ops: `docs:search <query> [--limit=<n>]`, `route:list [--json] [-v]`, `openapi:export [-o <path>]`, `serve [--reload]`, `reverb:start [--host=<h>] [--port=<p>] [--path=<ws>] [--reload]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `cache:clear [store]`, `cache:prune [store]`, `feature:purge [names...]`, `i18n:extract [locales...]`, `i18n:check [locales...]`, `search:import`, `search:flush`, `search:status`, `ai:prune --days=<n>`
+- Database (`karu[sqlite]`/`karu[postgres]`): `migrate`, `migrate:status`, `migrate:check`, `migrate:fresh --force`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`
+- Queues, workflows & scheduler: `queue:work [--reload]`, `queue:failed`, `queue:show`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `workflow:recover`, `workflow:prune`, `schedule:list`, `schedule:run`, `schedule:work [--reload]`
+- Admin (`karu-admin`): `admin:grant <email>`, `admin:revoke <email>`, `admin:members`, `admin:check [--mail=<addr>]`, `admin:prune-history --days=365`
+- Generators: `make:model <Name> [field:type ...] [-m] [-f]`, `make:migration <name> [field:type ...]`, `make:handler`, `make:test`, `make:event`, `make:listener <Name> --event=<Event>`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy`, `make:package`
 
-- Generators: `make:model <Name> [field:type ...] [-m] [-f]`, `make:migration <name> [field:type ...]` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `make:handler`, `make:test`, `make:event`, `make:listener <Name> --event=<Event>`, `make:command`, `make:seeder`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (app-relative output, `--force` to overwrite), and `make:package`, which writes a new folder beside the app and never overwrites one
-
-Use `--isolated` (or `--isolated=<exit_code>`) on commands that require a cache-backed lock. Unknown options are errors (did-you-mean); in production without a TTY, confirmation prompts refuse — pass `--force`. `.env` is read from the app root (`Options(base_path=...)`, defaulted by `karu.run()`), and `python main.py info` shows which file was loaded.
+Use `--isolated` (or `--isolated=<code>`) for cache-locked single-instance runs, and `--force` for non-interactive production confirmations. See `cli-and-reference.md` for all flags and `.env` variables.

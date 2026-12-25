@@ -135,6 +135,27 @@ CursorPaginator (cursor_paginate):
 
 `from` / `to` are 1-based row positions (`null` on an empty page); `next_page` / `previous_page` are `null` at the ends. Pass `next_cursor` back as `cursor=` to fetch the next keyset page.
 
+```python
+from sqlalchemy import select
+from karu import db, orm
+
+async with db.session(read_only=True) as session:
+    page = await orm.paginate(
+        session,
+        select(Post).order_by(Post.created_at.desc()),
+        page=request.query_int("page", 1),
+        per_page=20,
+    )
+    cursor_page = await orm.cursor_paginate(
+        session,
+        select(Post),
+        order_by=Post.created_at,
+        direction="desc",
+        cursor=request.query_params.get("cursor"),
+        per_page=20,
+    )
+```
+
 ## Factories (`karu.factory`)
 
 `Factory` (optional `karu[testing]` extra for Faker) builds and persists test models with deterministic sequences/states:
@@ -163,6 +184,18 @@ await UserFactory().has(PostFactory(), 3, relation="author").create()
 ## Seeders (`karu.seed`)
 
 Define seeders with `Seeder`, `FunctionSeeder`, or `seeder(name, fn)` (where `fn` receives `db` positionally: `async def seed_users(db: DB) -> None: ...`, wrapped via `UserSeeder = seeder("users", seed_users)`), register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:
+
+```python
+from karu.db import DB
+from karu.seed import seeder
+
+
+async def seed_users(db: DB) -> None:
+    await UserFactory().count(5).create_many(db=db)
+
+
+UserSeeder = seeder("users", seed_users)
+```
 
 - `db:seed [--force] [--seeder=<name> | --class=<name>] [--mute-events]`
 

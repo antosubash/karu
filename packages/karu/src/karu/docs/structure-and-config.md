@@ -170,7 +170,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 - `default() -> Config`
 - `current() -> Config` (active `UnitScope`'s `Config`)
 
-`karu.config` re-exports all config dataclasses: `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FeaturesConfig`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `QueueConfig`, `RedisConfig`, `SearchConfig`, `ServerConfig`, `SessionConfig`, `TracingConfig`, `ViewsConfig`, and `WorkflowConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`.
+`karu.config` re-exports all config dataclasses: `AIConfig`, `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FeaturesConfig`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `QueueConfig`, `RedisConfig`, `SearchConfig`, `ServerConfig`, `SessionConfig`, `TracingConfig`, `ViewsConfig`, and `WorkflowConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`. See [CLI and Reference](cli-and-reference.md#environment-variables-reference) for the complete `.env` table and [Deployment and Observability](deployment-and-observability.md) for production process and telemetry configuration.
 
 > Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
 
@@ -235,6 +235,13 @@ Both observability subsystems are strictly per-`App` with zero global state:
 
 HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotation via `APP_PREVIOUS_KEYS`:
 
+```python
+from karu import crypt
+
+ciphertext = crypt.encrypt_string("webhook-secret-value")
+plaintext = crypt.decrypt_string(ciphertext)
+```
+
 - Key generation: `generate_key() -> str` (256-bit base64).
 - Operations: `encrypt`, `decrypt`, `encrypt_string`, `decrypt_string`, `current()`, `Encrypter`.
 - Wrappers: `Encrypted` and `Hidden` (redacted in logs/repr).
@@ -244,7 +251,7 @@ HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotat
 
 | Module | Exports |
 | --- | --- |
-| `karu.dates` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
+| `karu.dates` | `now`, `today`, `local`, `app_timezone`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
 | `karu.strings` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `plural`, `singular`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
 | `karu.number` | `format`, `currency`, `cents`, `percentage`, `abbreviate`, `file_size`, `ordinal`, `clamp` |
 | `karu.numeric` | `Decimal`, `from_db`, `from_int`, `parse`, `quantize`, `to_json_str`, `zero` |
@@ -252,6 +259,20 @@ HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotat
 ## Per-Unit Helpers: `once`, `background`, and `on_finish`
 
 Available from top-level `karu`:
+
+```python
+import karu
+
+
+@karu.once_for
+async def current_plan(org_id: int) -> str:
+    return await fetch_plan(org_id)
+
+
+async def trigger_audit(event_id: int) -> None:
+    karu.background(lambda: write_audit_log(event_id))
+    karu.on_finish(lambda: flush_request_buffer())
+```
 
 - `once(fn)` / `once_for(fn)`: memoize async zero-arg or single-key calls within the active `UnitScope`.
 - `background(fn)`: register a background coroutine on the active app's `BackgroundGroup` (also exposed via `app.background(fn)`).

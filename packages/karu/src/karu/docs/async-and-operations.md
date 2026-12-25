@@ -216,6 +216,8 @@ Queue console commands:
 
 ## Durable Workflows (`karu.workflow`)
 
+> For the complete tutorial, determinism rules, compensation patterns, typed inboxes, signed email resume links, and testing, see the dedicated [Durable Workflows](workflows.md) guide.
+
 Build deterministic, replayable multi-step workflows backed by `karu.queue` workers and `DatabaseWorkflowStore` (the default; add `workflows_migration()` to `Options(migrations=...)`, or call `create_workflow_tables(schema)` in a migration of your own). `MemoryWorkflowStore` loses every run when the process exits and is not shared between processes, so it is only the default in tests (`read_testing_env()`); select it with `WORKFLOW_STORE=memory`:
 
 ```python
@@ -378,6 +380,8 @@ Read time with `karu.dates.now()` (the scope's controllable clock; always an awa
 Outside an app scope the default timezone is UTC. Changing `APP_TIMEZONE` from `UTC` changes what `today()`/`is_today()`/`start_of_day()`/`end_of_day()` return.
 
 ## Observability (`karu.metrics`, `karu.tracing`)
+
+> For full production deployment, logging, metrics, and tracing setup, see [Deployment and Observability](deployment-and-observability.md).
 
 - **Metrics:** Opt in via `Options(metrics=MetricsConfig(path="/metrics", auth_token=...))`. Exposes per-`App` Prometheus text exposition for HTTP requests/latency/in-flight, DB pool gauges, and queue depth/job outcomes (excluded from OpenAPI specs).
 - **Tracing:** Pass `Options(tracer=OTelConfig(...))` / `RecordingTracer()` or enable via `TRACING_ENABLED=true` (`karu[otel]`). Spans automatically cover `http.request`, `db.query`, `http.client`, `queue.dispatch`, and `queue.process`; use `async with karu.tracing.start("my.span"):` for custom spans. Incoming W3C `traceparent` headers are extracted (unless `TRACING_IGNORE_INCOMING_HEADERS=true`) and propagated by `karu.httpclient`.

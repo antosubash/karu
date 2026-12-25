@@ -1,0 +1,103 @@
+---
+name: realtime-and-broadcasting
+description: Build Karu WebSockets, Reverb channels, private/presence authorizers, broadcasting events, Redis multi-node scaling, history resume, and access revocation.
+---
+
+# Realtime, WebSockets & Broadcasting (`karu.reverb`, `karu.broadcast`)
+
+Locate the bundled guide for full protocol and driver details:
+
+```bash
+uv run python main.py docs:search "reverb"
+uv run python -c "from karu.docs import read_doc; print(read_doc('realtime.md'))"
+```
+
+Read `realtime.md` (and `http-and-routing.md`) in `karu.docs`.
+
+## Mounting WebSockets & Channel Auth
+
+Put `/ws` and `karu.broadcast.routes(router)` (`POST /broadcasting/auth`) inside your web middleware group so cookies, sessions, and CSRF apply:
+
+```python
+from karu import broadcast, reverb
+from karu.routing import Router
+from karu.web import KaruWebSocket
+
+
+async def ws_endpoint(ws: KaruWebSocket) -> None:
+    await reverb.serve(ws)
+
+
+def register(router: Router) -> None:
+    router.websocket("/ws", ws_endpoint).name("ws")
+    broadcast.routes(router)
+```
+
+Register channel authorizers in `app/routes/channels.py` via `registrar.channel(pattern, fn)` (called from `app/bootstrap.py`):
+
+```python
+from karu import Registrar, auth
+
+
+def register(r: Registrar) -> None:
+    r.channel(
+        "private-orders.{id}", lambda _req, id: auth.user() is not None and str(auth.id()) == id
+    )
+    r.channel(
+        "presence-room.{id}",
+        lambda _req, id: (
+            {"id": auth.id(), "info": {"name": auth.user().name}} if auth.check() else False
+        ),
+    )
+```
+
+- `private-*` and `presence-*` channels **fail closed** without a matching authorizer.
+- Always use `karu.auth.user()` / `karu.auth.id()` inside authorizers (works on both direct WebSocket subscribe and `POST /broadcasting/auth`).
+- Channel names: 1–200 ASCII chars of letters, digits, and `_ - = @ , . ;` (no `:`).
+
+## Broadcasting Events (`karu.broadcast`)
+
+Implement `broadcast_on()` (`BroadcastsOn`) on any event dataclass:
+
+```python
+from dataclasses import dataclass
+from karu import broadcast, event
+from karu.broadcast import Channel, PrivateChannel
+
+
+@dataclass(frozen=True, slots=True)
+class CardMoved:
+    board_id: int
+    card_id: int
+
+    def broadcast_on(self) -> list[Channel]:
+        return [PrivateChannel(f"board.{self.board_id}")]
+
+
+with broadcast.to_others():  # excludes sender via X-Socket-ID header
+    await event.dispatch(CardMoved(board_id=1, card_id=42))
+```
+
+- Optional hooks: `broadcast_as()` (event name), `broadcast_with()` (JSON payload; `SecretStr` raises), `broadcast_when()` (`bool`), and class attrs `broadcast_queued = True`, `broadcast_queue`, `broadcast_connection`.
+- Ad-hoc send: `await broadcast.send("private-board.1", "board.refresh", {"rev": 2})`.
+- Inside transactions, event broadcasts wait until commit.
+
+## Access Revocation, Scaling & Protocol
+
+- **Revoking access:** Call `await broadcast.remove_from_channel(channel, user)` or `await broadcast.disconnect_user(user)` *after* updating the database (closes sockets with `4001` `ACCESS_ENDED_CLOSE`). `SessionGuard` disconnects automatically on logout and password change/reset.
+- **Drivers (`BROADCAST_DRIVER`):** `local` (default, single process only — boot fails if `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1), `redis` (requires `karu[redis]`, required for multi-worker web/queue processes and standalone `reverb:start`), `log`, `null`.
+- **Presence & history:** With `BROADCAST_DRIVER=redis`, presence (`await app.broadcaster.members(channel)`) is cluster-wide (`BROADCAST_PRESENCE_TTL=30s`, `BROADCAST_PRESENCE_HEARTBEAT=10s`). Set `BROADCAST_HISTORY=N` to assign gap-free `seq` numbers and support `since_seq` reconnect replay (`karu_internal:resume_failed` on gaps).
+- **Custom client messages:** Pass `reverb.serve(ws, on_message=fn)`, validate `message.get("data")` with `karu.validation.validate(...)`, and verify `channel in conn.channels`.
+- **Origin check:** Browser handshakes allow same-origin, `APP_URL`, `CORS_ALLOWED_ORIGINS`, and `BROADCAST_ALLOWED_ORIGINS` (disallowed origins close with `1008`).
+
+## Testing
+
+```python
+with client.fake_broadcast() as fake:
+    (await client.post_json("/api/boards/1/cards/2/move", {})).assert_ok()
+fake.assert_broadcast(CardMoved, on="private-board.1", where=lambda m: m.data["card_id"] == 2)
+
+async with client.websocket("/ws") as ws:
+    hello = await ws.receive_json()
+    assert hello["event"] == "karu:connection_established"
+```

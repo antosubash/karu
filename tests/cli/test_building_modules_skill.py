@@ -74,7 +74,10 @@ def test_every_kind_of_new_app_has_the_standards_and_follows_them(
     assert "building-modules" in agents
     assert (target / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
     assert (target / ".agents/skills/building-modules/examples.md").is_file()
+    for shared_skill in ("ai-agents", "realtime-and-broadcasting", "views-and-localization"):
+        assert (target / ".agents/skills" / shared_skill / "SKILL.md").is_file()
     assert (target / ".agents/skills/inertia-frontend").is_dir() == (kind == "react")
+    assert ("inertia-frontend" in agents) == (kind == "react")
     assert ("pnpm" in agents) == (kind == "react")
     assert_checks_pass(target)
 

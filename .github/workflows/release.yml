@@ -316,26 +316,12 @@ jobs:
           name: karu-pages-dist
           path: dist-pages/
 
-  publish-pypi:
+  # The add-ons go first. Each requires the Karu of this release, so nobody can install it until
+  # Karu is there, and Karu never appears without its add-ons, which would let an upgrade take an
+  # older add-on. If a job fails, "Re-run failed jobs" finishes the release.
+  publish-admin:
     needs: build
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: karu-dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: dist/
-
-  # After Karu, which it requires. If only this fails, "Re-run failed jobs" finishes the release.
-  publish-admin:
-    needs: [build, publish-pypi]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -351,7 +337,8 @@ jobs:
           packages-dir: dist/
 
   publish-pages:
-    needs: [build, publish-pypi]
+    needs: build
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -360,6 +347,23 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: karu-pages-dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+
+  publish-pypi:
+    needs: [build, publish-admin, publish-pages]
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: karu-dist
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

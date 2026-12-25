@@ -151,7 +151,6 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         seeders: Sequence[Any] | None = None,
         mute_events: bool = False,
     ) -> list[str]:
-        self._require_fakes_entered()
         return await _seed_once(self, seeders=seeders, mute_events=mute_events)
 
     async def __aenter__(self) -> Self:

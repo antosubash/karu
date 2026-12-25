@@ -30,6 +30,8 @@ async def seed_once(
     mute_events: bool = False,
 ) -> list[str]:
     """Run seeders at most once per DB instance (tracked on db._karu_seeded)."""
+    if (require := getattr(app_or_db, "_require_fakes_entered", None)) is not None:
+        require()  # seeders must not reach the real service a forgotten ``with`` left in place
     app, db = _resolve_app_and_db(app_or_db)
     if getattr(db, "_karu_seeded", False):
         return []

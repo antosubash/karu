@@ -54,7 +54,7 @@ class StreamingTestResponse(TestResponse):
             for line in lines:
                 if (event := parser.feed(line)) is not None:
                     yield event
-        for line in split_lines(rest):
+        for line in split_lines(rest)[:-1]:  # an unfinished line is not an event's end
             if (event := parser.feed(line)) is not None:
                 yield event
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import httpx2
 import pytest
 
 from karu import App, Options, Routes
@@ -13,9 +14,11 @@ from karu.testing import (
     HttpFake,
     TestClient,
     fake_broadcast,
+    seed_once,
     two_apps,
 )
 from karu.testing._sse import split_lines
+from karu.testing._streaming import StreamingTestResponse, open_stream
 from karu.web import json_response
 
 FAKES: dict[str, Callable[[TestClient], Any]] = {
@@ -110,7 +113,7 @@ async def test_a_positional_body_names_the_way_to_send_it() -> None:
 async def test_request_modes_can_be_chained() -> None:
     async with TestClient(_app([])) as client:
         (await client.without_csrf().get("/act")).assert_ok()
-        (await client.acting_as(1).without_csrf().get("/act")).assert_ok()
+        (await client.acting_as(1).get("/act")).assert_ok()
 
 
 async def test_two_apps_with_redis_broadcast_through_redis() -> None:
@@ -118,15 +121,13 @@ async def test_two_apps_with_redis_broadcast_through_redis() -> None:
         assert a.app.config.broadcast.driver == b.app.config.broadcast.driver == "redis"
 
 
-async def test_a_chained_mode_is_undone_as_a_whole() -> None:
+async def test_one_mode_cannot_be_chained_on_another() -> None:
     async with TestClient(_app([])) as client:
-        for chain in (
-            lambda: client.without_csrf().acting_as(1),
-            lambda: client.acting_as(1).without_csrf(),
-        ):
-            with chain():
-                assert client._csrf_disabled and client._acting_as_id == 1
-            assert not client._csrf_disabled and client._acting_as_id is None
+        with client.without_csrf() as api:
+            with pytest.raises(TypeError, match="separately"):
+                api.acting_as(1)
+            assert client._acting_as_id is None
+        assert not client._csrf_disabled
 
 
 async def test_seeding_does_not_run_past_a_fake_that_was_never_entered() -> None:
@@ -134,7 +135,19 @@ async def test_seeding_does_not_run_past_a_fake_that_was_never_entered() -> None
         client.fake_mail()
         with pytest.raises(RuntimeError, match=r"fake_mail.*never entered"):
             await client.seed_once()
+        client.fake_mail()
+        with pytest.raises(RuntimeError, match=r"fake_mail.*never entered"):
+            await seed_once(client)
 
 
 def test_sse_lines_split_on_cr_and_lf_only() -> None:
     assert split_lines("data: a\u2028b\r\nx\ry\n") == ["data: a\u2028b", "x", "y", ""]
+
+
+async def test_an_unfinished_event_is_not_delivered() -> None:
+    async def events(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"data: a\r\n\r\ndata: cut\n"})
+
+    async with open_stream(events, httpx2.Request("GET", "http://localhost/")) as raw:
+        assert [e.data async for e in StreamingTestResponse(raw).sse()] == ["a"]

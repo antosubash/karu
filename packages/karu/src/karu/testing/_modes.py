@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, MutableMapping
 from datetime import datetime, timedelta
-from typing import Any, Self
+from typing import Any, NoReturn, Self
 
 from karu._internal.clock import FrozenClock
 from karu.auth.contracts import user_type_name
@@ -34,19 +34,18 @@ class Restore:
             raise AttributeError(name)
         return getattr(self._client, name)
 
-    # A chained mode gives back one handle for the whole chain, so ``with`` undoes all of it.
-    def acting_as(self, user: Any | None) -> Restore:
-        return self._then(self._client.acting_as(user))
+    def acting_as(self, user: Any | None) -> NoReturn:
+        self._refuse_chain()
 
-    def without_csrf(self) -> Restore:
-        return self._then(self._client.without_csrf())
+    def without_csrf(self) -> NoReturn:
+        self._refuse_chain()
 
-    def _then(self, latest: Restore) -> Restore:
-        def _restore() -> None:
-            latest._restore()
-            self._restore()
-
-        return Restore(self._client, _restore)
+    def _refuse_chain(self) -> NoReturn:
+        # Which of the two settings ``with`` would undo is anyone's guess.
+        raise TypeError(
+            "Set two request modes separately, not one on the other: "
+            "`with client.without_csrf(), client.acting_as(user):`."
+        )
 
     def __enter__(self) -> Self:
         return self

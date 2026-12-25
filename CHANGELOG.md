@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Validation:** `FileRule` exposes read-only `mimes`, `extensions`, and `accept` properties (and `ImageRule` exposes `DEFAULT_MIMES`).
 - **Admin:** `Resource(choices=...)` renders constrained columns and `Enum` values as `<select>` dropdowns in forms, validates submissions, and displays human labels in list and detail views. The `/admin` overview also includes a `Resources` quick-links section, and both the admin shell and login page link back to `/`.
 - **Page builder:** the Studio desktop toolbar has `Components` and `Inspector` collapse toggles so multi-column desktop layouts can be previewed at full width.
+- **Models:** `orm.TenantOwned` keeps the rows of companies, teams or other tenants apart. The queries, relations and bulk statements of a session reach only the current tenant's rows, new rows get the tenant, and what can't be limited raises an `orm.TenantError`. `Unique` and `Exists` follow it, `orm.all_tenants()` turns it off for a block, and `contract_tenant_owned` checks it in tests. See "Rows of separate tenants" in the models guide.
 
 ### Fixed
 

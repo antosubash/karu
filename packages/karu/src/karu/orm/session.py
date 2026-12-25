@@ -19,6 +19,13 @@ from sqlalchemy.util.concurrency import in_greenlet
 from karu.dates import now
 from karu.orm._lifecycle import Changes
 from karu.orm.model import Model, SoftDeletes
+from karu.orm.tenants import (
+    belongs_elsewhere,
+    claim_new_rows,
+    limit_to_tenant,
+    refuse_bulk,
+    refuse_other_tenant,
+)
 
 __all__ = ["ModelSession", "force_delete"]
 
@@ -36,6 +43,20 @@ class ModelSession(Session):
         self.changes = Changes()
         self.removing: object | None = None
         self.removing_rows = False
+
+    def _identity_lookup(self, *args: Any, **kwargs: Any) -> Any:
+        """Look for an object that the session has already, for get() and for relations."""
+        found = super()._identity_lookup(*args, **kwargs)
+        return None if belongs_elsewhere(found) else found
+
+    def refresh(self, instance: object, *args: Any, **kwargs: Any) -> None:
+        refuse_other_tenant(instance)
+        super().refresh(instance, *args, **kwargs)
+
+    def _bulk_save_mappings(self, mapper: Any, *args: Any, **kwargs: Any) -> None:
+        """Do the work of the ``bulk_*`` methods, which call no listener."""
+        refuse_bulk(inspect(mapper).mapper.class_)
+        super()._bulk_save_mappings(mapper, *args, **kwargs)
 
     def delete(self, instance: object) -> None:
         state = inspect(instance, raiseerr=False)
@@ -78,6 +99,7 @@ async def force_delete(session: AsyncSession, instance: object) -> None:
 
 @event.listens_for(ModelSession, "before_flush")
 def _before_flush(session: ModelSession, _context: object, _instances: object) -> None:
+    claim_new_rows(session)
     session.changes.before_flush(session)
 
 
@@ -106,6 +128,7 @@ def _before_delete(_mapper: object, _connection: object, instance: Model) -> Non
 def _on_execute(state: ORMExecuteState) -> None:
     if not in_greenlet():  # not from an awaited call, but from reading an attribute
         _refuse_hidden_query(state)
+    limit_to_tenant(state)
     if state.is_column_load:
         return
     options = state.execution_options

@@ -14,9 +14,11 @@ from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.engine import ExceptionContext
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.util import await_only
 
+from karu.db._tenants import check_tenants, refuse_unlimited
 from karu.db.errors import translate_db_error
 from karu.db.tx import TransactionScope
 from karu.db.tx_context import mark_sticky, needs_statement_savepoint, statement_in_tx
@@ -91,6 +93,13 @@ def _run(cursor: Any, statement: str, params: Any, context: Any, method: str) ->
 
 def configure_session_events(engine: AsyncEngine) -> None:
     """Listen on ``engine``. Connections that no session uses are left alone."""
+    check_tenants(engine)
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _before_execute(
+        _conn: Any, _cursor: Any, _statement: str, _params: Any, context: Any, _many: bool
+    ) -> None:
+        refuse_unlimited(context)
 
     @event.listens_for(engine.sync_engine, "do_execute")
     def _execute(cursor: Any, statement: str, params: Any, context: Any) -> bool:
@@ -108,7 +117,7 @@ def configure_session_events(engine: AsyncEngine) -> None:
     def _on_error(context: ExceptionContext) -> BaseException | None:
         """Raise the same errors as the query builder, also where the app catches them."""
         conn, error = context.connection, context.sqlalchemy_exception
-        if conn is None or error is None:
+        if conn is None or not isinstance(error, SQLAlchemyError):
             return None
         if conn.get_execution_options().get(_SESSION_OPTION) is None:
             return None

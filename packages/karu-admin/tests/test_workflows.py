@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from admin_app import Browser, User, app_options
@@ -41,6 +43,16 @@ class Shop(Workflow):
         return await ctx.child(Order)
 
 
+class Fetch(Workflow):
+    """Has a password in the name of a step."""
+
+    name = "fetch"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        await ctx.step("fetch https://ada:hunter2@example.com", _charge)
+        await ctx.wait_for_signal("done")
+
+
 async def _charge() -> str:
     if fails and fails.pop(0):
         raise workflow.FatalStepError("card refused, password=hunter2")
@@ -49,7 +61,7 @@ async def _charge() -> str:
 
 @asynccontextmanager
 async def _open(
-    can_operate: Any = anyone, workflows: Any = (Order, Shop), **env: str
+    can_operate: Any = anyone, workflows: Any = (Order, Shop, Fetch), **env: str
 ) -> AsyncGenerator[Browser]:
     values = {"DB_URL": "sqlite+aiosqlite:///:memory:", "QUEUE_DRIVER": "memory", **env}
     options = app_options(
@@ -84,13 +96,13 @@ async def test_a_run_is_shown_from_start_to_end(database: str) -> None:
         (await client.get(PAGE)).assert_see("Waiting · packed")
         page = (await client.get(f"{PAGE}/{run}")).assert_ok().assert_see("Dune")
         page.assert_see("charge").assert_dont_see("st3p-result").assert_dont_see("t0ps3cret")
-        page.assert_see("Cancel this run").assert_dont_see("Try again")
+        page.assert_see("Cancel this run").assert_see("Continue")
 
         await workflow.signal(run, "packed")
         await _work(client)
         page = (await client.get(f"{PAGE}/{run}")).assert_see("Done").assert_see("Ended at")
         page.assert_see("&#34;number&#34;: 7").assert_dont_see("t0ps3cret")
-        page.assert_dont_see("Cancel this run").assert_dont_see("Try again")
+        page.assert_dont_see("Cancel this run").assert_dont_see("Continue")
         (await client.post(f"{PAGE}/{run}/cancel")).assert_redirect(f"{PAGE}/{run}")
         (await client.get(f"{PAGE}/{run}")).assert_see_text("The run had ended already.")
 
@@ -104,7 +116,9 @@ async def test_a_failed_run_goes_on(database: str) -> None:
             page = (await client.get(address)).assert_see("card refused")
             page.assert_dont_see("hunter2")
         (await client.post(f"{PAGE}/{run}/retry")).assert_redirect(f"{PAGE}/{run}")
-        (await client.get(f"{PAGE}/{run}")).assert_see_text("The run goes on").assert_see("Queued")
+        (await client.get(f"{PAGE}/{run}")).assert_see_text(
+            "The run is queued to continue"
+        ).assert_see("Queued")
         await _work(client)
         (await client.get(f"{PAGE}/{run}")).assert_see("Waiting · packed")
 
@@ -119,13 +133,44 @@ async def test_a_run_is_cancelled_and_a_done_one_cannot_go_on() -> None:
         page.assert_see(f'href="{PAGE}/{shop}"')
         (await client.post(f"{PAGE}/{child.id}/cancel")).assert_redirect(f"{PAGE}/{child.id}")
         page = (await client.get(f"{PAGE}/{child.id}")).assert_see_text("The run is cancelled.")
-        page.assert_see("Try again")
+        page.assert_see("Continue")
 
         done = await workflow.start(Order)
         await workflow.signal(done, "packed")
         await _work(client)
         await client.post(f"{PAGE}/{done}/retry")
-        (await client.get(f"{PAGE}/{done}")).assert_see_text("The run can't go on")
+        (await client.get(f"{PAGE}/{done}")).assert_see_text("The run can't continue")
+
+
+@pytest.mark.parametrize("run_id", ["order/42", "..", "50%2F"])
+async def test_odd_ids_and_secrets_in_names(run_id: str) -> None:
+    async with _open() as client:
+        await workflow.start(Fetch, run_id=run_id)
+        await _work(client)
+        page = await client.get(PAGE)
+        found = re.search(rf'href="({PAGE}/[^"?]+)"', page.text)
+        assert found is not None
+        page = (await client.get(found.group(1))).assert_ok().assert_see("fetch https://")
+        page.assert_dont_see("hunter2").assert_see(f'action="{found.group(1)}/cancel"')
+        (await client.post(f"{found.group(1)}/cancel")).assert_redirect(found.group(1))
+        assert (await workflow.status(run_id)).status == "cancelled"
+
+
+async def test_a_queue_that_is_down_leaves_a_run_that_can_continue() -> None:
+    async with _open() as client:
+        shop = await workflow.start(Shop)
+        await _work(client)
+        (child,) = [run for run in await workflow.list_runs() if run.name == "order"]
+        driver, address = client.app.queue.use("memory"), f"{PAGE}/{child.id}"
+        for action, status in (("cancel", "Cancelled"), ("retry", "Queued")):
+            with patch.object(driver, "push", side_effect=ConnectionError):
+                (await client.post(f"{address}/{action}")).assert_redirect(address)
+            page = (await client.get(address)).assert_see_text("The queue didn't answer.")
+            page.assert_see(status).assert_see("Continue")
+        await client.post(f"{address}/retry")
+        await _work(client)
+        (await client.get(address)).assert_see("Waiting · packed")
+        (await client.get(f"{PAGE}/{shop}")).assert_see("Continue")
 
 
 async def test_the_list_is_filtered_and_has_pages(monkeypatch: pytest.MonkeyPatch) -> None:

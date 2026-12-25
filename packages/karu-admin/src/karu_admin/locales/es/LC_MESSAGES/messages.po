@@ -59,6 +59,10 @@ msgstr "Cancelada"
 msgid "Changed at"
 msgstr "Modificado el"
 
+#: views/workflows/show.html
+msgid "Continue"
+msgstr "Continuar"
+
 #: views/records/index.html
 msgid "Current"
 msgstr "Actuales"
@@ -358,6 +362,10 @@ msgstr "El trabajo no puede ejecutarse de nuevo: {reason}"
 msgid "The job is back on its queue."
 msgstr "El trabajo está de nuevo en su cola."
 
+#: handlers/workflows.py
+msgid "The queue didn't answer. See below what was saved, and continue the run later."
+msgstr "La cola no respondió. Mira abajo lo que se guardó y continúa la ejecución más tarde."
+
 #: handlers/deletions.py
 msgid "The record is deleted."
 msgstr "El registro se ha eliminado."
@@ -376,12 +384,8 @@ msgstr "El registro necesita un valor que quedó vacío o que no está en este f
 
 #: handlers/workflows.py
 #, python-brace-format
-msgid "The run can't go on: {reason}"
+msgid "The run can't continue: {reason}"
 msgstr "La ejecución no puede continuar: {reason}"
-
-#: handlers/workflows.py
-msgid "The run goes on from the step that failed."
-msgstr "La ejecución continúa desde el paso que falló."
 
 #: handlers/workflows.py
 msgid "The run had ended already."
@@ -390,6 +394,10 @@ msgstr "La ejecución ya había terminado."
 #: handlers/workflows.py
 msgid "The run is cancelled."
 msgstr "La ejecución está cancelada."
+
+#: handlers/workflows.py
+msgid "The run is queued to continue."
+msgstr "La ejecución está en cola para continuar."
 
 #: handlers/schedule.py
 msgid "The task has started. Load this page again to see how it went."
@@ -415,10 +423,6 @@ msgstr "Este campo no puede estar vacío."
 #: forms.py
 msgid "This value can't be read."
 msgstr "Este valor no se puede leer."
-
-#: views/workflows/show.html
-msgid "Try again"
-msgstr "Intentar de nuevo"
 
 #: views/jobs/index.html views/jobs/show.html
 msgid "Unreadable job"
@@ -501,4 +505,3 @@ msgid_plural "{n} scheduled tasks"
 msgstr[0] "{n} tarea programada"
 msgstr[1] "{n} tareas programadas"
 msgstr[2] "{n} tareas programadas"
-

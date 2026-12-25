@@ -15,14 +15,14 @@
   <div><dt>{{ _("Arguments") }}</dt><dd class="code">{{ payload }}</dd></div>
   {% if result %}<div><dt>{{ _("Result") }}</dt><dd class="code">{{ result }}</dd></div>{% endif %}
 </dl>
-{% if can_retry %}
-<form class="actions" method="post" action="{{ route_path('admin.workflows.store', run.id) }}">
+{% if retry_url %}
+<form class="actions" method="post" action="{{ retry_url }}">
   {{ csrf_field() }}
-  <button type="submit">{{ _("Try again") }}</button>
+  <button type="submit">{{ _("Continue") }}</button>
 </form>
 {% endif %}
-{% if can_cancel %}
-<form class="actions" method="post" action="{{ route_path('admin.workflows.destroy', run.id) }}">
+{% if cancel_url %}
+<form class="actions" method="post" action="{{ cancel_url }}">
   {{ csrf_field() }}
   <details>
     <summary>{{ _("Cancel") }}</summary>

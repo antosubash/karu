@@ -18,7 +18,7 @@ from karu.workflow import (
     WorkflowStatus,
 )
 
-from karu_admin.display import text_of
+from karu_admin.display import key_from, key_text, text_of
 from karu_admin.pages import page
 from karu_admin.privacy import json_without_secrets, without_secrets
 from karu_admin.urls import address
@@ -54,7 +54,6 @@ async def index(request: Request) -> Response:
 async def show(request: Request) -> Response:
     """Show one run with the steps that it recorded, but not what they returned."""
     run = await _find(request)
-    ended_badly = run.status in ("failed", "cancelled")
     return await page(
         "workflows/show",
         {
@@ -65,50 +64,72 @@ async def show(request: Request) -> Response:
             "completed_at": text_of(run.completed_at),
             "payload": json_without_secrets(run.payload),
             "result": "" if run.result is None else json_without_secrets(run.result),
-            "parent_url": address("workflows.show", run.parent_run_id) if run.parent_run_id else "",
+            "parent_url": _run_address("show", run.parent_run_id) if run.parent_run_id else "",
             "events": [
-                {"kind": event.kind, "key": event.key, "at": text_of(event.created_at)}
+                {
+                    "kind": event.kind,
+                    "key": without_secrets(event.key),
+                    "at": text_of(event.created_at),
+                }
                 for event in await _manager().history(run.id)
             ],
-            "can_retry": ended_badly or run.is_abandoned(now()),
-            "can_cancel": run.status in ACTIVE_STATUSES,
+            "retry_url": _run_address("store", run.id) if _can_retry(run) else "",
+            "cancel_url": _run_address("destroy", run.id) if run.status in ACTIVE_STATUSES else "",
         },
     )
 
 
 async def store(request: Request) -> Response:
-    """Let a run that ended badly go on from the step that failed."""
+    """Let a run go on: from the step that failed, or from where its worker or its job got lost."""
     run = await _find(request)
     try:
         await _manager().retry(run.id)
     except WorkflowError as exc:
-        problem = _("The run can't go on: {reason}", reason=str(exc))
+        problem = _("The run can't continue: {reason}", reason=str(exc))
         request.session.flash("admin_problem", problem)
+    except Exception as exc:
+        await _report_queue(request, exc)
     else:
-        request.session.flash("admin_status", _("The run goes on from the step that failed."))
-    return redirect(address("workflows.show", run.id), status=303)
+        request.session.flash("admin_status", _("The run is queued to continue."))
+    return redirect(_run_address("show", run.id), status=303)
 
 
 async def destroy(request: Request) -> Response:
     """Cancel a run. Its record stays."""
-    run = await _manager().cancel((await _find(request)).id)
-    if run.status == "cancelled":
-        request.session.flash("admin_status", _("The run is cancelled."))
+    run = await _find(request)
+    try:
+        run = await _manager().cancel(run.id)
+    except Exception as exc:
+        await _report_queue(request, exc)
     else:
-        request.session.flash("admin_problem", _("The run had ended already."))
-    return redirect(address("workflows.show", run.id), status=303)
+        if run.status == "cancelled":
+            request.session.flash("admin_status", _("The run is cancelled."))
+        else:
+            request.session.flash("admin_problem", _("The run had ended already."))
+    return redirect(_run_address("show", run.id), status=303)
+
+
+async def _report_queue(request: Request, exc: Exception) -> None:
+    """Say that the change may be saved without its job, which ``workflow:recover`` makes up for."""
+    await require_app("karu_admin").error_reporter.report(exc, phase="admin.workflows")
+    problem = _("The queue didn't answer. See below what was saved, and continue the run later.")
+    request.session.flash("admin_problem", problem)
 
 
 def _row(run: WorkflowRun) -> dict[str, str]:
-    waits_for = run.waiting_signal or text_of(run.wake_at)
+    waits_for = without_secrets(run.waiting_signal) or text_of(run.wake_at)
     return {
-        "url": address("workflows.show", run.id),
+        "url": _run_address("show", run.id),
         "name": run.name,
         "status": _("Stopped halfway") if run.is_abandoned(now()) else _status_text(run.status),
         "waits_for": waits_for if run.status == "waiting" else "",
         "error": str(without_secrets(run.error or "")),
         "updated_at": text_of(run.updated_at),
     }
+
+
+def _can_retry(run: WorkflowRun) -> bool:
+    return run.status != "completed" and not run.is_held(now())
 
 
 def _status_text(status: WorkflowStatus | None) -> str:
@@ -134,12 +155,16 @@ def _list_address(status: WorkflowStatus | None, number: int = 1) -> str:
     return address("workflows.index", **{name: text for name, text in query.items() if text})
 
 
+def _run_address(action: str, run_id: str) -> str:
+    return address(f"workflows.{action}", key_text(run_id))
+
+
 def _manager() -> WorkflowManager:
     return require_app("karu_admin").workflows
 
 
 async def _find(request: Request) -> WorkflowRun:
     try:
-        return await _manager().status(request.path_value("run"))
+        return await _manager().status(key_from(request.path_value("run")))
     except WorkflowNotFoundError:
         raise NotFoundError from None

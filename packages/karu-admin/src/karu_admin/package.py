@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from karu import Registrar, require_app
-from karu.auth import Ability, Decision
 from karu.session import StartSession
 
 from karu_admin.access import is_member
 from karu_admin.commands import GrantCommand, MembersCommand, RevokeCommand
 from karu_admin.migrations import MIGRATIONS
+from karu_admin.resources import Resource, sections_of
 from karu_admin.routes import routes_at
+from karu_admin.rules import Rule, ability
 from karu_admin.settings import Settings
 
 _HERE = Path(__file__).parent
@@ -24,20 +25,21 @@ _HERE = Path(__file__).parent
 class AdminPackage:
     """Add with ``Options(packages=(AdminPackage(),))``. The app needs ``Options(users=...)``."""
 
+    resources: Sequence[Resource[Any]] = ()
+    """The models that the panel shows. It shows none that isn't listed here."""
+
     path: str = "/admin"
     """The address of the panel."""
 
-    can_enter: Callable[[Any], bool | Decision | Awaitable[bool | Decision]] = is_member
+    can_enter: Rule = is_member
     """Who may use the panel, given the signed-in user. By default whom ``admin:grant`` let in."""
 
     session: StartSession = field(default_factory=StartSession)
     """The same as in the app's own middleware, if that gives ``StartSession`` a store."""
 
     def register(self, r: Registrar) -> None:
-        can_enter = self.can_enter
-        if not isinstance(can_enter, Ability):
-            can_enter = Ability(can_enter)
-        r.services(Settings(can_enter=can_enter))
+        settings = Settings(can_enter=ability(self.can_enter), sections=sections_of(self.resources))
+        r.services(settings)
         r.migrations(*MIGRATIONS)
         r.commands(GrantCommand(), RevokeCommand(), MembersCommand())
         r.views("admin", _HERE / "views")

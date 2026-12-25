@@ -10,7 +10,7 @@ from karu.middleware import CacheHeaders, SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
-from karu_admin.handlers import dashboard, sessions
+from karu_admin.handlers import dashboard, records, sessions
 from karu_admin.middleware import RequireAccess, signed_in_user
 from karu_admin.urls import login_address
 
@@ -54,3 +54,5 @@ def _pages(router: Router) -> None:
 def _private_pages(router: Router) -> None:
     """Every page but the sign-in goes here, so that none can be left open by mistake."""
     router.get("/", dashboard.index).name("dashboard")
+    router.get("/data/{section}", records.index).name("records.index")
+    router.get("/data/{section}/show/{record}", records.show).name("records.show")

@@ -1,0 +1,17 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _(section.label) }}: {{ key }}{% endblock %}
+{% from "admin::records/_cell" import cell %}
+{% block heading %}
+<p class="crumb"><a href="{{ route_path('admin.records.index', section.name) }}">{{ _(section.label) }}</a></p>
+<h1>{{ key }}</h1>
+{% endblock %}
+{% block content %}
+<dl class="record">
+  {% for value in cells %}
+  <div>
+    <dt>{{ value.label }}</dt>
+    <dd>{{ cell(value) }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+{% endblock %}

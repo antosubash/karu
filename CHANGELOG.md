@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Config:** startup checks for misspelled settings now require an exact match on short first words (such as `AI`, `DB`, `S3`, `APP`, `LOG`, `WEB`), so unrelated environment variables like `API_TIMEOUT_MS` no longer warn about `AI_TIMEOUT`.
+
 ## [0.0.1] - 2026-12-25
 
 The first release of **Karu** in its new numbering: a full-stack, async-first web framework for Python 3.12+, with an optional admin panel. It is experimental. APIs can change without notice, and it is not meant for production use.

@@ -75,12 +75,17 @@ def test_misspelled_settings_are_named() -> None:
             "MY_OWN_PATH": "x",
             "AWS_ACCESS_KEY_ID": "x",
             "AWS_REGION": "x",
+            "API_TIMEOUT_MS": "5000",
+            "API_TIMEOUT": "5",
+            "DDB_URL": "x",
+            "AI_TIMOUT": "5",
         }
     )
     assert dict(misspelled_settings(env)) == {
         "QUEUE_DRVER": "QUEUE_DRIVER",
         "DB_URl": "DB_URL",
         "APP_URI": "APP_URL",
+        "AI_TIMOUT": "AI_TIMEOUT",
     }
 
 

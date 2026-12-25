@@ -581,6 +581,13 @@ msgstr "El cursor no corresponde a la columna de orden de esta lista."
 msgid "The cursor doesn't name a row."
 msgstr "El cursor no señala ninguna fila."
 
+#, python-brace-format
+msgid "The message is longer than {max} characters."
+msgstr "El mensaje supera los {max} caracteres."
+
+msgid "The message can't be read."
+msgstr "No se puede leer el mensaje."
+
 msgid "The field is invalid."
 msgstr "El campo no es válido."
 

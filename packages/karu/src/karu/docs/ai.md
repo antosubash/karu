@@ -13,6 +13,8 @@ AI_MODEL=anthropic:claude-sonnet-5-6
 ANTHROPIC_API_KEY=...
 ```
 
+The app refuses to start when the model's provider is unknown or its package is not installed. A missing key, or a model name the provider doesn't have, is only found when the first request is made.
+
 A model on your own machine works too, for example `AI_MODEL=ollama:qwen3` with `OLLAMA_BASE_URL=http://localhost:11434/v1` (install `pydantic-ai-slim[openai]`).
 
 ## Agents
@@ -50,6 +52,7 @@ What `ai.Karu()` does:
 
 - **Model.** The agent uses `AI_MODEL`, or `Options(ai_model=...)`, which takes a name, a Pydantic AI model, or a function of the app that returns either. An agent that names a model of its own keeps it.
 - **Keys.** API keys and base URLs come from the app's environment, including `.env`. Providers that need more than a key and a URL (Azure, Bedrock, Vertex AI) read the process environment. Build such a model yourself in `Options(ai_model=...)` to configure it in code.
+- **Time limit.** One request to a model may take `AI_TIMEOUT` seconds, streaming included (100 by default, `0` for no limit). A request that takes longer raises `pydantic_ai.ModelRequestTimeout`. A `request_timeout` in the agent's or a model's own settings wins. With a `FallbackModel`, set it on every model or on none; a mix raises `AIError` unless `AI_TIMEOUT` is `0` or the agent sets one. A run makes one request for each round of tool calls, so bound the whole run with `timeout=` when that matters. A queue worker runs one job at a time by default, so give it `--concurrency` when jobs wait for models.
 - **Transactions.** When a run starts inside an open transaction, its tools run one after another, because they share one connection.
 - **Tracing.** Runs, model requests, and tool calls become spans of the app's own OpenTelemetry tracer. Prompts and answers are left out unless you set `AI_TRACE_CONTENT=true`. Any other tracer gets one `ai.run` span for each run.
 
@@ -81,16 +84,52 @@ from karu import ai
 MIGRATIONS = (ai.conversations_migration(),)
 ```
 
-- **Format.** Request and response use the Vercel AI SDK's stream format. `useChat` from `@ai-sdk/react` works as it is, and the starter app has a small hook without that dependency in `resources/js/hooks/useChat.ts`.
+- **Format.** Request and response use the Vercel AI SDK's stream format, so `useChat` from `@ai-sdk/react` can talk to the handler. It needs the transport [below](#usechat).
 - **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page.
 - **History.** The conversation is loaded from the database by the request's `id`. Only the new message is taken from the request, so a client can't rewrite the past.
 - **Ownership.** A conversation belongs to the signed-in user. Another user's id gives a 404, and a guest gets a 401. Pass `scope="..."` to choose the owner yourself, for example a random value kept in a guest's session. Use a value the client can't choose.
 - **Leaving.** When the client disconnects or presses stop, the run stops and the partial answer is saved.
-- **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on. An answer the provider's content filter blocks is not reported or saved either, and the client is told that the model declined.
+- **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on. What the model provider answered stays in the log even then. An answer the provider's content filter blocks is not reported or saved either, and the client is told that the model declined.
 - **Two messages at once.** A message sent while another is being answered waits for its turn. With several server processes that can't be guaranteed: if another process changed the conversation in the meantime, the later answer is not saved, and the client is asked to reload.
+- **Length.** A message holding more than 32,000 characters of text, text files included, is refused with a 422 and neither sent to the model nor saved. Pass `max_message_length=` for another limit, or `None` for no limit. Images and other binary files are bounded by the request body limit.
 - **Limits.** One message may cause up to 50 model requests. Pass `usage_limits=` for other limits, for example `UsageLimits(total_tokens_limit=20_000)`. They apply to each message on its own, not to the whole conversation.
 
 Other keyword arguments, such as `deps`, `model`, `instructions`, and `timeout`, go to the agent's run.
+
+### useChat
+
+`useChat` sends neither Karu's CSRF token nor the history a server with saved conversations expects, so give it a transport. Without the token every message is a `419`:
+
+```bash
+pnpm add ai @ai-sdk/react
+```
+
+```tsx
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, type UIMessage } from "ai";
+
+const readCookie = (name: string) =>
+  decodeURIComponent(document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`))?.[1] ?? "");
+
+const transport = new DefaultChatTransport({
+  api: "/chat",
+  headers: () => ({
+    "X-XSRF-TOKEN": readCookie("XSRF-TOKEN"),
+    Accept: "text/event-stream, application/json",
+  }),
+  // The server keeps the history, so send only the new message.
+  prepareSendMessagesRequest: ({ id, messages, trigger, messageId }) => ({
+    body: { id, trigger, messageId, messages: messages.slice(-1) },
+  }),
+});
+
+export default function Chat({ chat_id, messages }: { chat_id: string; messages: UIMessage[] }) {
+  const chat = useChat({ id: chat_id, messages, transport });
+  // chat.messages, chat.sendMessage({ text }), chat.regenerate(), chat.stop(), chat.status
+}
+```
+
+When the server refuses a message, `chat.error.message` is the response body as a string, such as `{"message":"The given data was invalid.","errors":{...}}`. The refused message stays in `chat.messages` until the page is loaded again, and isn't sent again.
 
 Show a saved conversation when the page loads:
 

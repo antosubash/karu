@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, Instrumentation
 
 from karu._internal.scope import current_app, current_tx, require_app
+from karu.ai._support import AIError
 from karu.tracing.context import active_tracer
 
 if TYPE_CHECKING:
@@ -31,6 +32,24 @@ for _setting in ("PYDANTIC_AI_NO_BANNER", "PYDANTIC_AI_NO_VERSION_CHECK"):
 
 def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
     return require_app("ai.Karu()").ai.select_model(ctx.model)
+
+
+def _has_own_timeout(model: Model) -> bool:
+    """Whether the model sets ``request_timeout`` itself; for a FallbackModel, all of its models.
+
+    Request settings beat a model's own, so there is none that could bound only the models of a
+    FallbackModel that lack one. A mix is refused instead of overriding the ones that are set.
+    """
+    models = getattr(model, "models", None)
+    if not models:
+        return "request_timeout" in (model.settings or {})
+    own = [_has_own_timeout(each) for each in models]
+    if any(own) and not all(own):
+        raise AIError(
+            "Some models of this FallbackModel set `request_timeout` and some don't. Set it on "
+            "every one or on none, or set it in the agent's model_settings."
+        )
+    return all(own)
 
 
 class Karu(AbstractCapability[Any]):
@@ -81,6 +100,16 @@ class Karu(AbstractCapability[Any]):
     async def before_model_request(
         self, ctx: RunContext[Any], request_context: ModelRequestContext
     ) -> ModelRequestContext:
-        """Send every request to the test fake while one is active."""
-        fake = require_app("ai.Karu()").ai.intercept(ctx, request_context.messages)
+        """Bound how long the request may take, and send it to the test fake while one is active."""
+        app = require_app("ai.Karu()")
+        timeout = app.config.ai.timeout
+        settings = request_context.model_settings or {}
+        if (
+            timeout > 0
+            and "request_timeout" not in settings
+            and not _has_own_timeout(request_context.model)
+        ):
+            settings = {**settings, "request_timeout": timeout}
+            request_context = replace(request_context, model_settings=settings)
+        fake = app.ai.intercept(ctx, request_context.messages)
         return request_context if fake is None else replace(request_context, model=fake)

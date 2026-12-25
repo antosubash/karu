@@ -2,7 +2,7 @@
 
 An admin panel for [Karu](https://github.com/antosubash/karu) apps. It needs no frontend build, so it works in every app that has users, also in one made with `karu new --api`.
 
-It is an early version: people can be let in and sign in, look through the app's models, and add, change, delete and restore records.
+Admins look through the app's models and add, change, delete and restore records. Those who look after the running app also see what needs attention, such as failed jobs and late tasks, and can act on it. It is an early version, see [what it doesn't do](#what-it-doesnt-do).
 
 ## Add it to an app
 
@@ -169,3 +169,13 @@ The list of members then only counts if your function asks for it with `await is
 - **Three tables:** `admin_members`, `admin_task_runs` for the last run of each scheduled task, which the scheduler writes to, and `admin_changes` for the history. The last one has the addresses of those who changed something, and grows until you run `admin:prune-history`.
 - **Languages:** English and Spanish. The panel shows a language that the app has turned on, and the app can [change any text](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/localization.md#packages).
 - **Files:** a stylesheet, served as a vendor asset.
+
+## What it doesn't do
+
+- **Logs and metrics:** The log goes to the error output of the process, or to daily files with `LOG_CHANNEL=daily`, and `/metrics` is made for a monitoring tool. Read them there.
+- **Files:** it doesn't list what is in the app's file storage.
+- **Choosing a related record from a list:** the form asks for its key.
+- **Several records at once, and exports:** use a command of your app.
+- **Removing records with `orm.SoftDeletes` for good:** it only deletes and restores them.
+- **Old and new values in the history:** it only names the fields.
+- **Live updates:** the pages have no scripts. Reload one to see what is new.

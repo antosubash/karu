@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import inspect
@@ -26,6 +27,8 @@ from karu.dates import now as date_now
 from karu.dates import parse as parse_date
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
+from karu.db.errors import DBError
+from karu.db.query import Query
 from karu.event.dispatcher import Dispatcher
 from karu.hash.hasher import Hasher
 from karu.reverb.access import user_key
@@ -91,6 +94,7 @@ class PasswordBroker[U]:
         *,
         table: str = "password_reset_tokens",
         expires_seconds: float = 3600.0,
+        resend_seconds: float = 60.0,
         on_send_reset: SendResetHook | None = None,
         clock: Clock | None = None,
         events: Dispatcher | None = None,
@@ -100,6 +104,8 @@ class PasswordBroker[U]:
         self._hasher = hasher
         self._table = validate_identifier(table)
         self._expires_seconds = max(1.0, float(expires_seconds))
+        # An expired link must not hold up the next one.
+        self._resend_seconds = min(max(0.0, float(resend_seconds)), self._expires_seconds)
         self._on_send_reset = on_send_reset
         self._clock = clock
         self._events = events
@@ -114,6 +120,9 @@ class PasswordBroker[U]:
     ) -> bool:
         """Create a single-use SHA-256 reset token and invoke on_send_reset callback.
 
+        Return ``False`` when nothing was sent: the address has no account, or it got a link less
+        than ``resend_seconds`` ago, which stays valid. Answer the same in every case.
+
         Queue the mail in ``on_send_reset``: sending it there makes the response slower for
         addresses that have an account, which gives them away.
         """
@@ -125,17 +134,48 @@ class PasswordBroker[U]:
             raise authenticatable_type_error(found)
         raw_token = secrets.token_urlsafe(32)
         hashed = hash_reset_token(raw_token, found.auth_id())
-        await self._db.table(self._table).upsert(
-            [{"email": normalized, "token": hashed, "created_at": self._now()}],
-            conflict_cols=["email"],
-            update_cols=["token", "created_at"],
-        )
         reset_url = url_builder(raw_token) if url_builder is not None else ""
+        if not await self._store_token(normalized, hashed):
+            return False
         if self._on_send_reset is not None:
-            res = self._on_send_reset(found, raw_token, reset_url)
-            if inspect.isawaitable(res):
-                await res
+            try:
+                res = self._on_send_reset(found, raw_token, reset_url)
+                if inspect.isawaitable(res):
+                    await res
+            except Exception:
+                # A cancelled send still counts, because the mail may already be on its way.
+                await self._end_wait(normalized, hashed)
+                raise
         return True
+
+    def _tokens(self, email: str) -> Query:
+        return self._db.table(self._table).where("email", email)
+
+    async def _store_token(self, email: str, hashed: str) -> bool:
+        """Store the token, unless the address got one less than ``resend_seconds`` ago.
+
+        Each write checks and stores in one statement, so only one of several requests that
+        arrive together, on any server, stores its token.
+        """
+        now = self._now()
+        row = {"email": email, "token": hashed, "created_at": now}
+        table = self._db.table(self._table)
+        if not self._resend_seconds:
+            await table.upsert([row], ["email"], update_cols=["token", "created_at"])
+            return True
+        cutoff = now - timedelta(seconds=self._resend_seconds)
+        older = self._tokens(email).where("created_at", "<=", cutoff)
+        if await older.update({"token": hashed, "created_at": now}):
+            return True
+        inserted = await table.upsert([row], ["email"])
+        return inserted.rowcount == 1
+
+    async def _end_wait(self, email: str, hashed: str) -> None:
+        """Let the next request send at once. The link still works, in case its mail got out."""
+        sent_before = self._now() - timedelta(seconds=self._resend_seconds)
+        # When the database is what failed, the caller needs to see that error, not this one.
+        with contextlib.suppress(DBError):
+            await self._tokens(email).where("token", hashed).update({"created_at": sent_before})
 
     async def reset(self, email: str, raw_token: str, new_password: str) -> bool:
         """Set the password if the token is valid and unused. This ends all the user's logins."""

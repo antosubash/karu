@@ -28,7 +28,7 @@ karu migrate
 karu admin:grant ada@example.com
 ```
 
-Nobody can use the panel until you do this. If there is no account with that address, the command asks for a name and a password and creates one. It can do that for models that build on `orm.Model` whose other required fields are text. In an app with other models or non-text required fields, create the account first. Open `/admin` and sign in.
+Nobody can use the panel until you do this. If there is no account with that address, the command asks whether to create one, then for a name and a password. It can do that for models that build on `orm.Model` whose other required fields are text or yes-or-no, such as `is_staff`. In an app with other models or other required fields, create the account first. Only a yes (`y`, `yes`, `true` or `1`) creates it, so without input the command creates nothing. Open `/admin` and sign in.
 
 ## Show your models
 

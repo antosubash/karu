@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Metrics:** `karu_db_pool_overflow` is `0` for a pool that isn't full, instead of a negative number.
 - **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.
 - **`karu new --ssr`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
+- **Admin:** `admin:grant` creates an account only for a yes answer (`y`, `yes`, `true` or `1`), no longer for other piped text or no input, and asks yes or no for required boolean fields such as `is_staff`, so it can create the first admin of such an app.
 - **`karu new`:** React apps say so when a form or link can't reach the server, instead of doing nothing, and `flash.error` and `flash.status` have types from the start, so following the "Build Login" guide no longer breaks `types:check`.
 - **Auth:** a `via()` guard answers `401` with `WWW-Authenticate: Bearer`, plus `error="invalid_token"` when nobody accepted the token that was sent.
 - **OpenAPI:** query parameters keep the defaults of their model, and the query parameter that a handler gives to `cursor_paginate(cursor=...)` is listed.

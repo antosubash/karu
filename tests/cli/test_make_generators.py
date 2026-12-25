@@ -428,7 +428,7 @@ def test_make_workflow_says_what_a_workflow_needs(tmp_path: Path) -> None:
         done = cli(target, "make:workflow", *step)
         said = " ".join((done.stdout + done.stderr).split())
         assert done.returncode == 0, said
-        assert "add workflows_migration() from karu.workflow" in said
+        assert "create_queue_tables(schema)" in said
         assert "QUEUE_DRIVER=redis, or database with a migration" in said
 
 
@@ -554,3 +554,72 @@ def test_registry_entries_are_sorted_and_listed_once() -> None:
         "JOBS: tuple[type, ...] = (\n    Zip,\n    Audit,\n)\n"
     )
     assert append_entry("JOBS = build()\n", "JOBS", package="a", module="a.b", name="B") is None
+
+
+def test_generators_write_the_tables_that_their_classes_need(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for step in (
+        ("make:notification", "PostIsOnline"),
+        ("make:notification", "PostIsOffline"),
+        ("make:workflow", "ReviewPost"),
+        ("make:workflow", "ArchivePost"),
+    ):
+        done = cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    migrations = target / "app/database/migrations"
+    assert len(list(migrations.glob("*_create_notifications_table.py"))) == 1
+    assert len(list(migrations.glob("*_create_workflow_tables.py"))) == 1
+    migrate = cli(target, "migrate")
+    assert migrate.returncode == 0, migrate.stdout + migrate.stderr
+    assert "create_workflow_tables" in migrate.stdout
+
+
+def test_a_json_handler_has_the_actions_that_are_asked_for(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    done = cli(target, "make:handler", "ApiPosts", "--actions=destroy,index,store,show,update")
+    assert done.returncode == 0, done.stdout + done.stderr
+    said = "".join(done.stdout.split())
+    assert 'router.delete("/posts/{post}",api_posts.destroy)' in said
+
+    routes = "".join(
+        f'    router.{verb}("{path}", api_posts.{action}).name("api.posts.{action}")\n'
+        for verb, path, action in (
+            ("get", "/posts", "index"),
+            ("post", "/posts", "store"),
+            ("get", "/posts/{post}", "show"),
+            ("put", "/posts/{post}", "update"),
+            ("delete", "/posts/{post}", "destroy"),
+        )
+    )
+    api = target / "app/routes/api.py"
+    text = api.read_text(encoding="utf-8").replace("import ping", "import api_posts, ping")
+    api.write_text(text + routes, encoding="utf-8")
+    (target / "tests/feature/test_api_posts.py").write_text(
+        """from karu.testing import TestClient
+
+
+async def test_posts_can_be_listed(client: TestClient) -> None:
+    (await client.get("/api/posts")).assert_ok()
+""",
+        encoding="utf-8",
+    )
+    assert_checks_pass(target)
+
+    wrong = cli(target, "make:handler", "ApiTags", "--actions=publish")
+    assert wrong.returncode == 1 and "publish" in wrong.stdout + wrong.stderr
+
+
+def test_make_agent_writes_an_agent_that_the_app_can_load(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    done = cli(target, "make:agent", "Support")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert 'name="support"' in (target / "app/agents/support.py").read_text(encoding="utf-8")
+    assert_checks_pass(target)
+
+
+def test_a_policy_uses_the_right_article(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    assert cli(target, "make:model", "Appointment").returncode == 0
+    assert cli(target, "make:policy", "Appointment").returncode == 0
+    policy = (target / "app/models/appointment_policy.py").read_text(encoding="utf-8")
+    assert "with an appointment." in policy

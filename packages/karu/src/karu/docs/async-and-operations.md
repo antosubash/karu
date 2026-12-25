@@ -442,15 +442,16 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 | --- | --- |
 | `make:model <Name> [field:type ...] [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (a SQLAlchemy model with `id`, the [fields](#fields-of-a-model) or `name`, and timestamps, and `app/models/base.py` if it is missing), exported from `app/models/__init__.py`; `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
 | `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`, with the given [fields](#fields-of-a-model) or `<col>`. Added columns may be empty, because older rows have no value for them. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/database/migrations/__init__.py` |
-| `make:handler <Name>` | `app/handlers/<snake>.py` with an `index` handler. With pages in `resources/js/pages/` it renders `<Name>/Index` and writes that page, with `resources/views/layouts/base.html` it does the same with `pages/<snake>/index`, and otherwise, or when the name starts with `Api`, it answers in JSON. Prints the route to add |
+| `make:handler <Name>` | `app/handlers/<snake>.py` with an `index` handler. With pages in `resources/js/pages/` it renders `<Name>/Index` and writes that page, with `resources/views/layouts/base.html` it does the same with `pages/<snake>/index`, and otherwise, or when the name starts with `Api`, it answers in JSON, with the actions of `--actions=index,show,store,update,destroy` (by default `index`). Prints the route to add |
 | `make:test <Name>` | `tests/feature/test_<snake>.py` using the `client` fixture from `tests/conftest.py`, or `TestClient(create_options())` when there is none |
 | `make:event <Name>` | `app/events/<snake>.py` frozen dataclass |
 | `make:listener <Name> --event=<Event>` | `app/listeners/<snake>.py` async listener function, added with its event to `LISTENERS` in `app/listeners/__init__.py`. Writes `app/events/<event>.py` too if it is missing |
 | `make:command <Name> [--command=<app:name>]` | `app/commands/<snake>.py` console command class, added to `COMMANDS` in `app/commands/__init__.py` |
 | `make:seeder <Name>` | `app/database/seeders/<snake>.py` `seeder(...)`, added to `SEEDERS` in `app/database/seeders/__init__.py` |
 | `make:job <Name>` | `app/jobs/<snake>.py` queue job, added to `JOBS` in `app/jobs/__init__.py` (see Queues above) |
-| `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass |
-| `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, pass that tuple to `Options(workflows=WORKFLOWS)` |
+| `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass, and the migration of the `notifications` table if the app has none |
+| `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, it also adds the migration of the workflow tables; pass that tuple to `Options(workflows=WORKFLOWS)` |
+| `make:agent <Name>` | `app/agents/<snake>.py`, a Pydantic AI `Agent`. Needs `karu[ai]` |
 | `make:mail <Name>` | `app/mails/<snake>.py` `Mailable` class |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with a `<Model>Policy` class whose abilities allow nobody until you write them. Needs that model and `User` |
 | `make:package <name>` | A folder `karu-<name>` beside the app, or in `--dir`, with a [reusable package](structure-and-config.md#modular-packages-package-registrar-and-builder) that passes its own check and registers nothing yet. Never overwrites a folder |

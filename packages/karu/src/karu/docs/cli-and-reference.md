@@ -94,7 +94,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | --- | --- |
 | `make:model <Name> [field:type ...] [-m] [-f] [--table=<t>]` | `app/models/<snake>.py` (exported in `app/models/__init__.py`); `-m` adds migration, `-f` adds factory |
 | `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py` (appended to `MIGRATIONS`); infers `create_<table>` / `add_<col>_to_<table>` |
-| `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`) |
+| `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`, with `--actions=index,show,...`) |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with fail-closed `auth.Ability` stubs |
 | `make:seeder <Name>` | `app/database/seeders/<snake>.py` (appended to `SEEDERS`) |
 | `make:test <Name>` | `tests/feature/test_<snake>.py` |
@@ -105,6 +105,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:notification <Name>` | `app/notifications/<snake>.py` |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` (appended to `WORKFLOWS`) |
 | `make:mail <Name>` | `app/mails/<snake>.py` |
+| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`) |
 | `make:package <name>` | New sibling distribution `karu-<name>/` (never overwrites) |
 
 ### Field Syntax for `make:model` and `make:migration`

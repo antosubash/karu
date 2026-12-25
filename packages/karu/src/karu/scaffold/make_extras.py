@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
 from pathlib import Path
 
 from karu._internal.fs import resolve_app_root
 from karu.console.command import ConsoleContext
 from karu.scaffold import _stubs
 from karu.scaffold._make_base import SimpleMake, import_path, module_defining, snake_case
+from karu.scaffold._make_migration import add_table_migration
 
 __all__ = [
+    "MakeAgentCommand",
     "MakeMailCommand",
     "MakeNotificationCommand",
     "MakePolicyCommand",
@@ -81,7 +84,7 @@ class {name}:
         return Email().subject(self.subject).text("Say what happened.")
 '''
 
-_POLICY_STUB = '''"""Who may do what with a {resource}. A guest never may."""
+_POLICY_STUB = '''"""Who may do what with {article} {resource}. A guest never may."""
 
 from __future__ import annotations
 
@@ -104,6 +107,46 @@ class {name}:
 '''
 
 
+_AGENT_STUB = '''"""The {title} agent."""
+
+from __future__ import annotations
+
+from karu import ai
+from pydantic_ai import Agent
+
+{snake} = Agent(
+    name="{snake}",
+    capabilities=[ai.Karu()],
+    instructions="Say what the agent is for. Answer briefly.",
+)
+'''
+
+
+class MakeAgentCommand(SimpleMake):
+    """Generate a Pydantic AI agent under app/agents."""
+
+    name = "make:agent"
+    description = "Create an AI agent under app/agents."
+    directory = "app/agents"
+
+    def refusal(self, c: ConsoleContext, name: str) -> str | None:
+        del c, name
+        if find_spec("pydantic_ai") is None:
+            return "Agents need Pydantic AI: run uv add 'karu[ai]' first."
+        return None
+
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        del c, name
+        return _AGENT_STUB.format(title=snake.replace("_", " "), snake=snake)
+
+    def hint(self, name: str, snake: str) -> str:
+        del name
+        return (
+            f"Set AI_MODEL in .env, then: result = await {snake}.run(...). To save chats, add "
+            "conversations_migration() from karu.ai to MIGRATIONS."
+        )
+
+
 class MakeNotificationCommand(SimpleMake):
     """Generate a multi-channel Notification class under app/notifications."""
 
@@ -115,11 +158,18 @@ class MakeNotificationCommand(SimpleMake):
         del c
         return _NOTIFICATION_STUB.format(name=name, title=snake.replace("_", " ").capitalize())
 
+    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
+        """Nothing lists a notification; the database channel it uses needs its table."""
+        if path.parent.resolve() == self.default_dir(resolve_app_root(c.app)).resolve():
+            add_table_migration(
+                c, "karu.notification", "create_notifications_table", "notifications_migration"
+            )
+        return False
+
 
 _WORKFLOW_NEEDS = (
-    "Workflows need their tables: add workflows_migration() from karu.workflow to "
-    "Options(migrations=...). To sleep, they need queue:work and QUEUE_DRIVER=redis, or "
-    "database with a migration that calls create_queue_tables(schema) from karu.queue."
+    "To sleep, workflows need queue:work and QUEUE_DRIVER=redis, or database with a migration "
+    "that calls create_queue_tables(schema) from karu.queue."
 )
 
 
@@ -140,6 +190,8 @@ class MakeWorkflowCommand(SimpleMake):
         init = path.parent / "__init__.py"
         if path.parent.resolve() == self.default_dir(root).resolve() and not init.read_bytes():
             init.write_text(_stubs.WORKFLOWS_INIT, encoding="utf-8")
+        if path.parent.resolve() == self.default_dir(root).resolve():
+            add_table_migration(c, "karu.workflow", "create_workflow_tables", "workflows_migration")
         if not super().register(c, path, name):
             return False
         bootstrap = root / "app" / "bootstrap.py"
@@ -211,4 +263,6 @@ class MakePolicyCommand(SimpleMake):
             target=target,
             example="other.id == user.id" if about_user else f"{module}.user_id == user.id",
             resource=module.replace("_", " "),
+            # "a user": the u of these sounds like "you".
+            article="an" if module[0] in "aeio" else "a",
         )

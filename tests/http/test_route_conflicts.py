@@ -61,3 +61,19 @@ def test_a_response_takes_its_fields_by_name() -> None:
     with pytest.raises(TypeError):
         Response(b"<xml/>")  # ty: ignore[too-many-positional-arguments]
     assert Response(body=b"x").status == 200
+
+
+def test_a_constraint_function_is_not_asked_at_startup() -> None:
+    def positive(value: str) -> bool:
+        return int(value) > 0
+
+    def web(r: Any) -> None:
+        r.get("/items/{id}", _ok).where("id", positive)
+        r.get("/items/new", _ok)
+        r.get("/{locale}/search", _ok).where("locale", lambda value: value == "en")
+        r.get("/editor/{page}", _ok)
+
+    with pytest.raises(StartupError, match="Conflicting routes") as error:
+        _app(web)
+
+    assert "/items" not in str(error.value)

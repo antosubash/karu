@@ -157,6 +157,16 @@ def expand_optional_segments(pattern: CompiledPattern) -> tuple[tuple[Segment, .
     return tuple(variants)
 
 
+@dataclass(frozen=True, slots=True)
+class PatternConstraint:
+    """A constraint made from a regular expression, so its answer never changes."""
+
+    pattern: re.Pattern[str]
+
+    def __call__(self, value: str) -> bool:
+        return self.pattern.fullmatch(value) is not None
+
+
 type Constraints = Mapping[str, Callable[[str], bool]]
 
 
@@ -167,7 +177,8 @@ def _cannot_meet(a: Segment, b: Segment, a_limits: Constraints, b_limits: Constr
     if b.kind == "static":
         a, b, b_limits = b, a, a_limits
     accepts = b_limits.get(b.value) if a.kind == "static" else None
-    return accepts is not None and not accepts(a.value)
+    # Another callable may depend on what isn't loaded yet, so it settles nothing.
+    return isinstance(accepts, PatternConstraint) and not accepts(a.value)
 
 
 def _variants_conflict(

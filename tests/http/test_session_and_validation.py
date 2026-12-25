@@ -17,6 +17,7 @@ from karu._internal.clock import FrozenClock
 from karu._internal.errors import ForbiddenError
 from karu._internal.json import SecretStr
 from karu.app import App
+from karu.config.env import read_testing_env
 from karu.config.models import Config, DatabaseConfig, HashingConfig, SessionConfig
 from karu.cookie import Cookie
 from karu.crypt import Encrypter, Hidden, generate_key
@@ -73,7 +74,8 @@ from karu.validation import (
     validate,
 )
 from karu.web.kernel import Kernel
-from karu.web.response import json_response
+from karu.web.request import Request
+from karu.web.response import Response, json_response
 from karu.web.response import text as text_response
 
 
@@ -141,6 +143,42 @@ def test_session_id_validation() -> None:
     assert not is_valid_session_id("../etc/passwd" + "a" * 30)
     assert not is_valid_session_id("a" * 129)
     assert not is_valid_session_id("a" * 32 + "!")
+
+
+def test_session_values_are_read_and_changed_by_key() -> None:
+    sess = Session("a" * 32)
+    assert not sess.is_dirty
+    assert "cart" not in sess
+    with pytest.raises(KeyError):
+        sess["cart"]
+    with pytest.raises(KeyError):
+        del sess["cart"]
+    assert not sess.is_dirty
+    assert sess  # also when empty: `if request.session:` asks whether there is one
+
+    sess["cart"] = [7]
+    assert sess.is_dirty
+    assert "cart" in sess
+    assert sess["cart"] == sess.get("cart") == [7]
+    assert list(sess) == ["cart"]
+
+    sess.mark_clean()
+    del sess["cart"]
+    assert sess.is_dirty
+    assert not sess.has("cart")
+
+
+async def test_a_value_set_by_key_is_there_on_the_next_request() -> None:
+    async def add(request: Request) -> Response:
+        request.session["cart"] = [*request.session.get("cart", []), 7]
+        return json_response(request.session["cart"])
+
+    def routes(router: Router) -> None:
+        router.middleware(EncryptCookies(), StartSession()).get("/add", add)
+
+    async with TestClient(Options(env=read_testing_env({}), routes=Routes(web=routes))) as client:
+        await client.get("/add")
+        assert (await client.get("/add")).json() == [7, 7]
 
 
 def test_session_api_flash_errors_and_lifecycle() -> None:

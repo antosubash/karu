@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from karu.app import App
+    from karu.session.session import Session
 
 __all__ = ["RequestExtMixin"]
 
@@ -40,8 +41,9 @@ class RequestExtMixin:
         return self._request_id
 
     @property
-    def session(self) -> Any:
-        return self._session
+    def session(self) -> Session:
+        """The visitor's session (``None`` on routes without ``StartSession()``)."""
+        return cast("Session", self._session)
 
     @property
     def reason(self) -> str | None:

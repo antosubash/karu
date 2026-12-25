@@ -198,6 +198,8 @@ Exports:
 
 `session.regenerate()` and `session.invalidate()` also replace the CSRF token. `SessionGuard` calls them for you at login and logout.
 
+`request.session` works like a `dict`: `session["cart"] = [7]`, `session["cart"]`, `"cart" in session` and `del session["cart"]`. It is `None` on routes without `StartSession()`. `put()`, `forget()` and `pull()` do the same as methods.
+
 On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `419` ("Page Expired") with header `X-CSRF-Error: token-mismatch`. When the request carried no session cookie at all, `X-Karu-Reason` is `csrf-session-missing` (instead of `csrf-token-mismatch`) and the message names the cookie and points at `SESSION_SECURE_COOKIE` (a `Secure` cookie is never sent back over plain `http`).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
@@ -256,7 +258,8 @@ Guards and helpers:
 - **`ModelUsers` columns.** `email_col`, `password_col` and `remember_token_col` take the name of a database column or of the model's field. With a SQLAlchemy model, a provider also loads the class's subclasses, unless they have separate tables without a parent row.
 - **Several kinds of users.** A login belongs to the class of the user that logged in. With `customers` and `admins` tables, give each its own `SessionGuard(ModelUsers(...))`: customer 1 is never accepted where `Authenticate(admin_guard)` asks for an admin. `login()` and `update_password()` raise `TypeError` for a user of another class than the guard's provider loads. `login()` keeps the other data in the session, also when someone else was logged in. Call `logout()` first if it should not reach the new user. A session holds one login at a time, and renaming or moving the user class logs its users out.
 - **Setting `session.user_id` logs nobody in.** Use `guard.login(request, user)` or `attempt_throttled()`. Your own session keys, such as `user_id` while waiting for a second factor, have no meaning for the guard.
-- Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
+- **The signed-in user in a handler.** `auth.require_user(User)` returns the `User`, or answers `401` when nobody is signed in, so the type checker knows it isn't `None`. `auth.user(User)` returns `None` for a guest. Both raise `TypeError` when the user is of another class.
+- Current actor: `require_user()`, `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
 - Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`. A `LoggedIn` listener that raises refuses the login, unless it is queued or runs after commit. It doesn't run when a remember cookie starts a new session, so check things that can change later, such as a suspended account, in middleware.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `await check_ability()`, `await authorize()`, `await allows()`, `await denies()`.
 - Password reset: `PasswordBroker`, `create_password_reset_tokens_table`, `hash_reset_token`.

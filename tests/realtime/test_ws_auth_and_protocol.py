@@ -76,7 +76,7 @@ def _options() -> Options:
 
     async def typing(request: Request) -> Response:
         with to_others():
-            await dispatch(Typing(request.path_value("room"), int(request.session.user_id)))
+            await dispatch(Typing(request.path_value("room"), int(str(request.session.user_id))))
         return json_response({"ok": True})
 
     async def whoami_ws(ws: WebSocket) -> None:

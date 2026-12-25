@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from karu._internal.errors import CSRFTokenMismatchError, KaruError
@@ -66,7 +66,10 @@ def current_session() -> Session | None:
 
 
 class Session:
-    """Per-request JSON-serializable session state with flash data, errors, and CSRF token."""
+    """Per-request JSON-serializable session state with flash data, errors, and CSRF token.
+
+    Values are read and changed by key as in a ``dict``: ``session["cart"] = [7]``.
+    """
 
     __slots__ = ("_data", "_dirty", "_id", "_loaded_id", "_old_ids", "_regenerated")
 
@@ -131,6 +134,23 @@ class Session:
         else:
             self._data[_USER_ID_KEY] = value
         self._dirty = True
+
+    def __getitem__(self, key: str) -> Any:
+        return self._data[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.put(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        del self._data[key]
+        self._dirty = True
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
+
+    # No __len__: an empty session must stay true in `if request.session:`.
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
 
     def get(self, key: str, default: Any = None) -> Any:
         return self._data.get(key, default)

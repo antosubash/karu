@@ -37,6 +37,7 @@ __all__ = [
     "id",
     "principal_id",
     "queue_auth_cookie",
+    "require_user",
     "set_current_user",
     "user",
     "via",
@@ -65,6 +66,22 @@ def user[U](cls: type[U] | None = None) -> U | Any | None:
         raise TypeError(
             f"Expected authenticated user of type {cls.__name__}, got {type(current).__name__}."
         )
+    return current
+
+
+@overload
+def require_user(cls: None = None) -> Any: ...
+
+
+@overload
+def require_user[U](cls: type[U]) -> U: ...
+
+
+def require_user[U](cls: type[U] | None = None) -> U | Any:
+    """Like ``user()``, but raise ``UnauthorizedError`` (HTTP 401) when nobody is signed in."""
+    current = user() if cls is None else user(cls)
+    if current is None:
+        raise UnauthorizedError()
     return current
 
 

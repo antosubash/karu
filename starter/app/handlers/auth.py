@@ -8,8 +8,7 @@ from pydantic import BaseModel, StringConstraints
 
 from app.models import User
 from karu import db
-from karu.auth import SessionGuard, apply_pending_auth_cookies
-from karu.auth import user as auth_user
+from karu.auth import SessionGuard, apply_pending_auth_cookies, require_user
 from karu.db import UniqueViolationError
 from karu.hash import PasswordRule
 from karu.i18n import gettext as _
@@ -79,7 +78,7 @@ async def login(request: Request) -> Response:
 async def me(request: Request) -> Response:
     """Return the currently authenticated user."""
     del request
-    return json_response(auth_user(User))
+    return json_response(require_user(User))
 
 
 async def logout(request: Request) -> Response:

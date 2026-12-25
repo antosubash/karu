@@ -81,7 +81,7 @@ A rule about a record makes the panel read the whole record on its page, also th
 
 The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are checked and saved, so two admins can change different fields of a record at once, and an old value that breaks a newer rule doesn't stand in the way.
 
-A field that is left empty on a new record gets the model's default, which the form names next to it.
+A field that is left empty on a new record gets the model's default. The form names it if it is a fixed value.
 
 Some columns are only shown: a time of day with a zone, a type that your app defines without a `python_type`, and `sa.JSON`, which stores an empty field as JSON's `null`. Use `orm.Json` or `sa.JSON(none_as_null=True)` instead. The app doesn't start if the model's constructor needs a value that the form can't ask for, such as one of these or a hidden column. Code that must run on every change belongs in the model's events.
 

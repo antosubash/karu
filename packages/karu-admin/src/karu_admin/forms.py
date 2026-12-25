@@ -24,6 +24,7 @@ from karu.web import Request
 from pydantic import AfterValidator, BaseModel, create_model
 from pydantic import Field as Limits
 from pydantic_core import PydanticKnownError
+from sqlalchemy.orm.base import LoaderCallableStatus
 
 from karu_admin.fields import Field, plain_type
 
@@ -31,6 +32,7 @@ __all__ = ["Form", "Input", "form_of"]
 
 
 _LEAVE_OUT = object()
+_FIXED = (str, int, float, Decimal, date, time, UUID, Enum)
 _EMPTY = "(empty)"
 """Stands for a choice that is an empty text, which would mean that nothing was chosen."""
 
@@ -86,7 +88,8 @@ class Input:
             return self.blank
         text = _with_plain_lines(text)
         if self.kind == "json":
-            return jsonlib.loads(text)
+            value = jsonlib.loads(text)
+            return self.blank if value is None else value
         if self.kind == "datetime-local":
             return self._moment(datetime.fromisoformat(text))
         return self.choices.get(text, text)
@@ -188,7 +191,7 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         if (described := _describe(field)) is None:
             continue
         kind, annotation, choices = described
-        default = _default(column)
+        default = _default(model, field.name, column)
         # A NOT NULL column with this default can be empty, but is never NULL.
         blank = "" if default == "" and not column.nullable else None
         if creating and _has_default(model, field.name, column):
@@ -258,7 +261,12 @@ def _has_default(model: type[Any], name: str, column: sa.Column[Any]) -> bool:
     return column.nullable or column.default is not None or column.server_default is not None
 
 
-def _default(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - whatever a column holds
+def _default(model: type[Any], name: str, column: sa.Column[Any]) -> Any:  # noqa: ANN401
+    """Return the value that a new record gets if nobody gives one, or None if that isn't fixed."""
+    if (parameters := _parameters(model)) is not None:
+        given = parameters[name].default
+        if given is not LoaderCallableStatus.DONT_SET:  # which leaves it to the column
+            return given if isinstance(given, _FIXED) else None
     default = column.default
     return default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
 

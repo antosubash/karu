@@ -16,7 +16,6 @@ from karu.db import (
     UniqueViolationError,
 )
 from karu.db.errors import is_unusable_value
-from karu.errors import NotFoundError
 from karu.i18n import gettext as _
 from karu.validation import Exists, FieldRule, ValidationError, field
 from karu.web import Request, Response, redirect
@@ -24,7 +23,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_text, text_of
 from karu_admin.forms import Form, Input
-from karu_admin.lookup import find_record, find_section
+from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
@@ -90,12 +89,10 @@ async def update(request: Request) -> Response:
             for name, value in values.items():
                 with _refusals(name):
                     setattr(record, name, value)
-    except (ValidationError, DBError) as exc:
+    except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:
             raise
         return await _show_form(section, form, sent, key=key, problems=_problems(exc))
-    except StaleDataError as exc:  # someone else deleted it for good in the meantime
-        raise NotFoundError from exc
     said = _("The record is saved.") if values else _("Nothing was changed.")
     request.session.flash("admin_status", said)
     return redirect(address("records.show", section.name, key_text(key)), status=303)
@@ -196,18 +193,20 @@ def _references(section: Section, form: Form) -> list[FieldRule]:
     ]
 
 
-def _problems(exc: ValidationError | DBError) -> dict[str, list[str]]:
+def _problems(exc: ValidationError | DBError | StaleDataError) -> dict[str, list[str]]:
     """Return what to tell about values that were refused. Raise any other error again."""
     if isinstance(exc, ValidationError):
         return {name: list(messages) for name, messages in exc.errors.items()}
     # A column's type refuses a value before it reaches the database, such as too long a number.
     refused_by_type = isinstance(exc.__cause__, ValueError | TypeError | LookupError)
-    if isinstance(exc, UniqueViolationError):
+    if is_outdated(exc):
+        problem = _("Someone else changed this record just now. Try again.")
+    elif isinstance(exc, UniqueViolationError):
         problem = _("Another record already has one of these values.")
     elif isinstance(exc, ForeignKeyViolationError):
         problem = _("One of these values refers to a record that doesn't exist.")
     elif isinstance(exc, NotNullViolationError):
-        problem = _("The record needs a value that this form doesn't ask for.")
+        problem = _("The record needs a value that was left empty or isn't in this form.")
     elif isinstance(exc, CheckViolationError) or refused_by_type or is_unusable_value(exc):
         problem = _("The database can't store one of these values.")
     else:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -462,6 +461,7 @@ class Odd(Base):
     tags: Mapped[Any] = mapped_column(orm.Json, nullable=True, default_factory=list)
     data: Mapped[Any] = mapped_column(sa.JSON, nullable=True, default=None)
     prefs: Mapped[Any] = mapped_column(PrefType, nullable=True, default=None)
+    mood: Mapped[str] = mapped_column(default_factory=lambda: "new", insert_default="draft")
     alarm: Mapped[time | None] = mapped_column(sa.Time(timezone=True), default=None)
     story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
 
@@ -483,6 +483,7 @@ def _define_odds(t: Blueprint) -> None:
     t.json("tags").nullable()
     t.json("data").nullable()
     t.json("prefs").nullable()
+    t.string("mood")
     t.time("alarm").nullable()
     t.text("story").nullable()
 
@@ -510,13 +511,14 @@ async def test_what_is_left_empty_gets_the_default_that_the_page_names(database:
     async with _open(database, Resource(Odd, **OPEN)) as client:
         page = (await client.get(ODDS)).assert_see_text("Nick optional, otherwise anon")
         page.assert_see_text("Sure optional, otherwise Yes").assert_see_text("Rank optional, other")
+        page.assert_dont_see("draft")
         for name in ("prefs", "alarm", "data"):
             page.assert_dont_see(f'name="{name}"')
-        sent = _values(page) | {"bio": "x", "tier": "NONE"}
+        sent = _values(page) | {"bio": "x", "tier": "NONE", "tags": "null"}
         (await client.post(ODDS, data=sent)).assert_redirect("/admin/data/odds/show/1")
         odd = await _odd()
         assert (odd.tier, odd.size, odd.rank) == (Tier.NONE, "big", Tier.GOLD)
-        assert (odd.nick, odd.sure, odd.tags) == ("anon", True, [])
+        assert (odd.nick, odd.sure, odd.tags, odd.mood) == ("anon", True, [], "new")
 
         cleared = {"nick": "", "sure": "", "rank": "", "tags": "", "size": "(empty)"}
         (await _save(client, ODD, tier="GOLD", **cleared)).assert_redirect()
@@ -543,25 +545,20 @@ async def test_a_browser_does_not_insist_on_what_was_always_empty(database: str)
         (await client.get(ODD)).assert_dont_see('name="bio" required')
 
 
-async def test_a_record_that_someone_deletes_at_the_same_time_is_gone(database: str) -> None:
-    if not database.startswith("postgresql"):
-        pytest.skip("SQLite lets nobody else write in the meantime.")
-    async with _with_a_box(database) as (client, _read):
-        sent = _values(await client.get(BOX)) | {"label": "Two"}
-        deleted = asyncio.Event()
+async def test_someone_deletes_the_record_at_the_same_moment(database: str) -> None:
+    async def may_edit(_user: User, event: Event) -> bool:
+        if event.seats == 7:  # stands for someone else, after the panel read the record
+            async with db.session() as session:
+                await session.execute(sa.text("DELETE FROM events"))
+        return True
 
-        async def save() -> Any:
-            await deleted.wait()
-            return await client.post(BOX, data=sent)
-
-        # Made out here, because a task made inside would share the transaction.
-        saving = asyncio.create_task(save())
+    async with _open(database, Resource(Event, can_create=anyone, can_edit=may_edit)) as client:
+        (await client.post(NEW, data=MINIMAL)).assert_redirect()
+        sent = _values(await client.get(EDIT)) | {"title": "Party"}
         async with db.session() as session:
-            await session.execute(sa.delete(Box))
-            deleted.set()
-            done, _waiting = await asyncio.wait([saving], timeout=0.5)
-            assert not done, "it waits for the other change"
-        (await saving).assert_not_found()
+            await session.execute(sa.text("UPDATE events SET seats = 7"))
+        page = (await client.post(EDIT, data=sent)).assert_status(422)
+        page.assert_see_text("Someone else changed this record").assert_see("Party")
 
 
 async def test_a_rule_may_read_a_column_that_loads_later(database: str) -> None:
@@ -637,7 +634,9 @@ def _define_photos(t: Blueprint) -> None:
 async def test_a_value_that_the_form_cannot_ask_for(database: str) -> None:
     async with _open(database, Resource(Photo, **OPEN)) as client:
         page = await _save(client, "/admin/data/photos/new")
-        page.assert_status(422).assert_see_text("needs a value that this form doesn't ask for")
+        page.assert_status(422).assert_see_text(
+            "needs a value that was left empty or isn't in this form"
+        )
 
 
 def test_types_of_the_app() -> None:

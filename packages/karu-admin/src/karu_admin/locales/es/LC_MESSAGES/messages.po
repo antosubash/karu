@@ -162,6 +162,10 @@ msgstr "Cerrar sesión"
 msgid "Skip to the content"
 msgstr "Saltar al contenido"
 
+#: handlers/changes.py handlers/deletions.py
+msgid "Someone else changed this record just now. Try again."
+msgstr "Otra persona acaba de cambiar este registro. Inténtalo de nuevo."
+
 #: views/login.html
 msgid "Stay signed in"
 msgstr "Mantener la sesión iniciada"
@@ -188,8 +192,8 @@ msgid "The record is saved."
 msgstr "El registro se ha guardado."
 
 #: handlers/changes.py
-msgid "The record needs a value that this form doesn't ask for."
-msgstr "El registro necesita un valor que este formulario no pide."
+msgid "The record needs a value that was left empty or isn't in this form."
+msgstr "El registro necesita un valor que quedó vacío o que no está en este formulario."
 
 #: handlers/sessions.py
 msgid "These credentials don't match an account."
@@ -243,4 +247,3 @@ msgid_plural "{n} records"
 msgstr[0] "{n} registro"
 msgstr[1] "{n} de registros"
 msgstr[2] "{n} registros"
-

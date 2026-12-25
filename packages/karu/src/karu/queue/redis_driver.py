@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -95,6 +95,9 @@ class RedisDriver:
 
     def _failed_k(self) -> str:
         return f"{self._prefix}failed"
+
+    def _failed_times_k(self) -> str:
+        return f"{self._prefix}failed_times"
 
     async def push(self, envelope: JobEnvelope) -> str:
         now = now_ts(self._clock)
@@ -245,29 +248,61 @@ class RedisDriver:
         record = failed_record(envelope, exc, connection=connection, failed_at=now_ts(self._clock))
         moved = await self._client.eval(
             FAIL_SCRIPT,
-            6,
+            7,
             self._reserved_k(queue),
             self._owners_k(queue),
             self._attempts_k(),
             self._payload_k(job_id),
             self._new_settled_k(),
             self._failed_k(),
+            self._failed_times_k(),
             job_id,
             token,
             record["uuid"],
             encode_json_str(record),
+            record["failed_at"],
         )
         return str(record["uuid"]) if int(moved or 0) == 1 else ""
 
     async def failed_jobs(self) -> list[dict[str, Any]]:
         raw_map: dict[Any, Any] = await self._client.hgetall(self._failed_k())
-        records: list[dict[str, Any]] = []
-        for raw_val in raw_map.values():
-            decoded = decode_json(decode_redis_text(raw_val))
-            if isinstance(decoded, dict):
-                records.append(decoded)
-        records.sort(key=lambda r: float(r.get("failed_at", 0.0)))
+        records = _decode_records(raw_map.values())
+        records.sort(key=_failed_at)
         return records
+
+    async def latest_failed(self, limit: int) -> list[dict[str, Any]]:
+        """Return the newest failed jobs first, reading only the ids of the older ones."""
+        await self._sync_failed_times()
+        records: list[dict[str, Any]] = []
+        read = 0
+        while missing := limit - len(records):
+            keys = await self._client.zrevrange(self._failed_times_k(), read, read + missing - 1)
+            if not keys:
+                break
+            read += len(keys)
+            found = await self._client.hmget(self._failed_k(), keys)
+            records += _decode_records(raw for raw in found if raw is not None)
+        return records
+
+    async def _sync_failed_times(self) -> None:
+        """Repair the times after a process with an older version of Karu, which doesn't keep them.
+
+        The times are read first, so that a job that fails meanwhile isn't taken for a deleted one.
+        """
+        failed, times = self._failed_k(), self._failed_times_k()
+        timed = set(await self._client.zrange(times, 0, -1))
+        stored = set(await self._client.hkeys(failed))
+        if deleted := timed - stored:
+            await self._client.zrem(times, *deleted)
+        if untimed := list(stored - timed):
+            found = await self._client.hmget(failed, untimed)
+            known = {
+                key: next((_failed_at(record) for record in _decode_records([raw])), 0.0)
+                for key, raw in zip(untimed, found, strict=True)
+                if raw is not None
+            }
+            if known:
+                await self._client.zadd(times, known)
 
     async def failed_count(self) -> int:
         return max(0, int(await self._client.hlen(self._failed_k())))
@@ -280,11 +315,21 @@ class RedisDriver:
         return decoded if isinstance(decoded, dict) else None
 
     async def forget_failed(self, fail_uuid: str) -> bool:
+        await self._client.zrem(self._failed_times_k(), fail_uuid)
         return bool(int(await self._client.hdel(self._failed_k(), fail_uuid)))
 
     async def flush_failed(self) -> int:
         fkey = self._failed_k()
         count = int(await self._client.hlen(fkey))
         if count > 0:
-            await self._client.delete(fkey)
+            await self._client.delete(fkey, self._failed_times_k())
         return count
+
+
+def _decode_records(values: Iterable[Any]) -> list[dict[str, Any]]:
+    decoded = (decode_json(decode_redis_text(value)) for value in values)
+    return [record for record in decoded if isinstance(record, dict)]
+
+
+def _failed_at(record: dict[str, Any]) -> float:
+    return float(record.get("failed_at", 0.0))

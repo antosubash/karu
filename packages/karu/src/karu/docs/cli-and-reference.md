@@ -40,6 +40,8 @@ Every command supports:
 | `cache:clear` | `[store]` | Flush a cache store (default store if omitted) |
 | `cache:prune` | `[store]` | Remove expired entries from a cache store |
 | `feature:purge` | `[names...]` | Purge stored feature flag values and overrides |
+| `feature:override` | `<name> <on\|off>` | Give every check of a flag one answer (needs `FEATURE_STORE=database`) |
+| `feature:reset` | `<name>` | Remove the override of a flag |
 | `i18n:extract` | `[locales...]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` |
 | `i18n:check` | `[locales...]` | Fail if any translation is missing or has mismatched placeholders |
 | `search:import` | `[index] [--chunk=<n>]` | Bulk-index registered searchable models |

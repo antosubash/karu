@@ -961,3 +961,50 @@ async def test_long_scopes_fit_the_database_column(pg_schema_url: str) -> None:
             assert await store.get("f", "s" * 300 + "2") == (False, None)
     finally:
         await app.close()
+
+
+async def test_feature_override_and_reset_commands(tmp_path: Path) -> None:
+    app = App(
+        Options(
+            env=read_testing_env(
+                {
+                    "DB_URL": f"sqlite+aiosqlite:///{tmp_path}/flags.db",
+                    "FEATURE_STORE": "database",
+                }
+            ),
+            features={"checkout": True},
+            migrations=(feature.features_migration(),),
+        )
+    )
+    try:
+        await app.migrator().run()
+        tester = CommandTester(app)
+
+        off = await tester.run("feature:override", "checkout", "off")
+        assert off.exit_code == 0, off.output
+        async with app.scope():
+            assert await feature.active("checkout") is False
+
+        reset = await tester.run("feature:reset", "checkout")
+        assert reset.exit_code == 0, reset.output
+        async with app.scope():
+            assert await feature.active("checkout") is True
+
+        for command in (("feature:override", "nope", "off"), ("feature:reset", "nope")):
+            unknown = await tester.run(*command)
+            assert unknown.exit_code == 1
+            assert "defines no such feature flag" in unknown.output
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("command", [("feature:override", "a", "on"), ("feature:reset", "a")])
+async def test_commands_refuse_flags_kept_in_memory(command: tuple[str, ...]) -> None:
+    app = App(Options(env=read_testing_env(), features={"a": False}))
+    try:
+        result = await CommandTester(app).run(*command)
+        assert result.exit_code == 1
+        assert "FEATURE_STORE=database" in result.output
+        assert await app.features.overrides() == {}
+    finally:
+        await app.close()

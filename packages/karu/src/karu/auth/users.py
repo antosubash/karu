@@ -128,7 +128,7 @@ class ModelUsers[U: Authenticatable]:
 
     async def mark_email_as_verified(self, user: U) -> None:
         if not isinstance(user, MustVerifyEmail):
-            raise TypeError(f"User {type(user).__name__} must implement MustVerifyEmail.")
+            raise TypeError(f"{type(user).__name__} must implement MustVerifyEmail.")
         self._require_own(user)
         before = self._rows.values(user)
         user.mark_email_as_verified()

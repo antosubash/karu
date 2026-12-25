@@ -39,6 +39,7 @@ from karu.scaffold._make_base import (
     write_new_file,
 )
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
+from karu.scaffold._make_user import USER_FACTORY_STATES, USER_HINT, USER_METHODS, user_fields
 from karu.scaffold._registry import append_listener, export_class
 from karu.scaffold.make_extras import (
     MakeMailCommand,
@@ -85,19 +86,36 @@ def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[s
         if field.type == name:
             options += f'remote_side="{name}.id", '
         lines.append(field.model(options))
-    standard = import_lines(line for field in fields for line in field.imports())
+    python = [line for field in fields for line in field.imports()]
+    methods = ""
+    if name == "User":
+        python.append("from karu.dates import now")
+        orm += ", validates"
+        methods = USER_METHODS
+    standard = import_lines(line for line in python if "karu" not in line)
+    dates = import_lines(line for line in python if "karu" in line)
     return _stubs.MODEL.format(
         name=name,
         table=table,
         python_imports=f"{standard}\n" if standard else "",
         sqlalchemy_imports=f"{orm}\n",
+        dates_import=dates,
         model_imports=import_lines(imports),
-        fields="".join(lines),
+        fields="".join(lines) + methods,
     )
 
 
 def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
-    entries = [entry for field in fields if (entry := field.factory()) is not None]
+    own = {}
+    if name == "User":  # a row that can sign in: an address of its own, and verified
+        own = {
+            "email": '"email": f"{fake.uuid4()}@example.com"',
+            "password": '"password": ""',
+            "email_verified_at": '"email_verified_at": now()',
+        }
+    entries = [
+        entry for field in fields if (entry := own.get(field.name) or field.factory()) is not None
+    ]
     definition = f"        return {{{', '.join(entries)}}}\n"
     if len(definition) > 100:
         lines = "".join(f"            {entry},\n" for entry in entries)
@@ -108,7 +126,18 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
     about = f"``await {name}Factory().count(3).create_many()`` saves three."
     if needed:
         about = f"``create()`` needs {' and '.join(needed)}."
-    imports = {line for field in fields for line in field.factory_imports()}
+    theirs = [field for field in fields if field.name not in own]
+    imports = {line for field in theirs for line in field.factory_imports()}
+    typing, states = "TYPE_CHECKING, Any", ""
+    if name == "User":
+        imports.add("from karu.dates import now")
+        typing, states = "TYPE_CHECKING, Any, Self", USER_FACTORY_STATES
+        if not needed:
+            about = "``await UserFactory().create()`` saves a verified user."
+        about += (
+            "\n\n    The empty password fits no login: to sign in through a form, pass\n"
+            "    ``password=await app.hasher.make(...)``."
+        )
     return _stubs.FACTORY.format(
         name=name,
         model_module=module,
@@ -116,6 +145,8 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
         karu_imports=import_lines(line for line in imports if "karu" in line),
         about=about,
         definition=definition,
+        typing=typing,
+        states=states,
     )
 
 
@@ -153,7 +184,10 @@ class MakeModelCommand:
             return found
 
         try:
-            fields = parse_fields(c.params["fields"] or ["name"], find, taken=MODEL_NAMES)
+            default = [] if name == "User" else ["name"]
+            fields = parse_fields(c.params["fields"] or default, find, taken=MODEL_NAMES)
+            if name == "User":
+                fields = user_fields(fields)
         except ValueError as exc:
             c.error(str(exc))
             return 1
@@ -166,6 +200,8 @@ class MakeModelCommand:
             return 1
         module = import_path(package, snake)
         self._export(c, models_dir, module, name)
+        if name == "User":
+            c.info(USER_HINT)
         if c.params["factory"]:
             factory = _factory_source(name, module, fields)
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"

@@ -52,7 +52,10 @@ _TIME, _LATER = "from datetime import time", "from datetime import timedelta"
 _END_RE = re.compile(r"(^|_)(end|ends|close|closes|finish|finishes)(_|$)")
 _KINDS = {
     "string": _Kind(
-        'string("{name}", 255)', "str", "fake.sentence(nb_words=3)", column_type="String(255)"
+        'string("{name}", {length})',
+        "str",
+        "fake.sentence(nb_words=3)",
+        column_type="String({length})",
     ),
     "text": _Kind('text("{name}")', "str", "fake.paragraph()"),
     "int": _Kind('integer("{name}")', "int", "fake.random_int(1, 100)"),
@@ -164,6 +167,9 @@ class Field:
     nullable: bool = False
     relation: str | None = None
     target: Target | None = None  # what the relation points to
+    length: int = 255  # of a string
+    unique: bool = False
+    hidden: bool = False  # kept out of JSON and logs, as passwords are anyway
 
     @property
     def _kind(self) -> _Kind:
@@ -172,8 +178,9 @@ class Field:
     def migration(self) -> str:
         """Its lines in a migration."""
         ending = ".nullable()" if self.nullable else ""
+        ending += ".unique()" if self.unique else ""
         if self.target is None:
-            return f"    t.{self._kind.column.format(name=self.name)}{ending}\n"
+            return f"    t.{self._kind.column.format(name=self.name, length=self.length)}{ending}\n"
         # A row that others need can't be deleted. They stay when they can do without it.
         on_delete = "set null" if self.nullable else "restrict"
         rule = f'.constrained("{self.target.table}", on_delete="{on_delete}")'
@@ -185,8 +192,10 @@ class Field:
         if self.target is not None:
             args = [f'ForeignKey("{self.target.table}.id")']
         else:
-            args = [self._kind.column_type] if self._kind.column_type else []
-        if self.target is None and self.type in {"string", "text"} and _is_hidden_field(self.name):
+            column_type = self._kind.column_type.format(length=self.length)
+            args = [column_type] if column_type else []
+        secret = self.hidden or _is_hidden_field(self.name)
+        if self.target is None and self.type in {"string", "text"} and secret:
             args.append("info=orm.HIDDEN")
         args += ["default=None"] if self.nullable else []
         value = f" = mapped_column({', '.join(args)})" if args else ""

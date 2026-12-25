@@ -463,4 +463,6 @@ python main.py make:model Post author:User title body:text 'published_at?' -m -f
 
 Each field is `name:type`, and the model, its migration and its factory all get it. The types are `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date`, `time` and `datetime`. A `string` holds 255 characters. Without one the name decides: `published_at` is a `datetime`, `starts_on` a `date`, `is_open` a `bool`, `views_count` an `int`, and most others a `string`. End the field with `?` when it may be empty, in quotes because some shells expand it.
 
+`make:model User` writes a user who can sign in, as `karu new --auth` has it: `name`, a unique `email`, `password`, a remember token and `email_verified_at`, with the methods that [login and email verification](authentication.md) call. Fields you name come after these. It says what to add to `app/bootstrap.py`; an app that has a `User` already, such as a React app or one made with `--auth`, keeps its own.
+
 The name of a model as the type makes a relation: `author:User` writes the column `author_id` with an index and a foreign key to `users`, and the relation `author`. A user who has posts can't be deleted (`on_delete="restrict"`); when the field may be empty, the posts stay and their `author_id` is emptied. Write `on_delete="cascade"` in the migration, before you run it, if the rows should be deleted too.

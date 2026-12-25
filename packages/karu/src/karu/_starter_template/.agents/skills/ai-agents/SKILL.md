@@ -67,7 +67,7 @@ async def store(request: web.Request) -> web.Response:
 - Conversations are scoped to the signed-in user (`ai.user_scope()`): guests get `401` and another user's conversation ID gets `404`. Pass `scope=...` for custom ownership (never a client-chosen value).
 - Server keeps history: `ai.chat()` loads prior messages by conversation `id` and appends only the new message (default max 32,000 chars, `max_message_length=`; default 50 model requests per message, `usage_limits=`).
 - Load saved history for initial page renders with `messages = await ai.messages(chat_id)`.
-- On React frontends (`@ai-sdk/react`), configure `DefaultChatTransport` to send `"X-XSRF-TOKEN"` (from the `XSRF-TOKEN` cookie), `"Accept": "text/event-stream, application/json"`, and `messages.slice(-1)` (see `ai.md#usechat`).
+- On React frontends (`@ai-sdk/react`), configure `DefaultChatTransport` to send `"X-XSRF-TOKEN"` (from the `XSRF-TOKEN` cookie), `"Accept": "text/event-stream, application/json"`, and `messages.slice(-1)` (see `ai.md#usechat`). `chat.error.message` is the raw JSON body of a refused message, such as a `429`: show `errorText(chat.error)` from that section, never the message itself.
 
 ## Saved Conversations, Pruning & Testing
 

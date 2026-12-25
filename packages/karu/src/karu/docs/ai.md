@@ -125,13 +125,24 @@ const transport = new DefaultChatTransport({
   }),
 });
 
+/** A refused message arrives as Karu's JSON body; a failed run arrives as plain text. */
+function errorText(error: Error): string {
+  try {
+    const body = JSON.parse(error.message);
+    return body.errors?.messages?.[0] ?? body.message ?? error.message;
+  } catch {
+    return error.message;
+  }
+}
+
 export default function Chat({ chat_id, messages }: { chat_id: string; messages: UIMessage[] }) {
   const chat = useChat({ id: chat_id, messages, transport });
   // chat.messages, chat.sendMessage({ text }), chat.regenerate(), chat.stop(), chat.status
+  return chat.error ? <p role="alert">{errorText(chat.error)}</p> : null; // and your messages
 }
 ```
 
-When the server refuses a message, `chat.error.message` is the response body as a string, such as `{"message":"The given data was invalid.","errors":{...}}`. The refused message stays in `chat.messages` until the page is loaded again, and isn't sent again.
+When the server refuses a message, `chat.error.message` is the response body as a string, such as `{"message":"Too many attempts. Please wait 53 s and try again."}`, so don't show it as it is: `errorText()` above takes the sentence out. The refused message stays in `chat.messages` until the page is loaded again, and isn't sent again.
 
 Show a saved conversation when the page loads (`await ai.messages(chat_id)` returns `list[dict[str, Any]]` — serialized `UIMessage` dicts ready for JSON or Inertia props, or `[]` when there are none):
 

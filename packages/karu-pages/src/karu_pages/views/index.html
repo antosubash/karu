@@ -79,7 +79,7 @@
             <span class="kp-pill kp-pill-staged">{{ _("Unpublished changes") }}</span>
             {% endif %}
           </td>
-          <td class="kp-muted">{{ row.block_count }}</td>
+          <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ row.block_count }}</td>
           <td class="kp-col-actions">
             <div class="kp-row-actions">
               <a class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" href="{{ route_path('pages.edit', row.page.id) }}">{{ _("Edit") }}</a>

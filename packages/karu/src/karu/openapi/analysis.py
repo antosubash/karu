@@ -36,6 +36,7 @@ _ERRORS_BY_METHOD: dict[str, int] = {
     "from_route": 404,
     "get_one": 404,
 }
+_CURSOR_PAGINATORS = frozenset({"cursor_paginate", "cursor_paginate_query"})
 
 
 @dataclass(slots=True)
@@ -46,6 +47,8 @@ class HandlerFacts:
     """The first model given to ``validate()``."""
     query: type[Any] | None = None
     """The first model given to ``validate_query()``."""
+    cursors: set[str] = field(default_factory=set)
+    """The query parameters that the handler gives to ``cursor_paginate()``."""
     unknown_body: bool = False
     unknown_query: bool = False
     returned: set[int] = field(default_factory=set)
@@ -188,6 +191,19 @@ def _keyword(call: ast.Call, name: str) -> ast.expr | None:
     return next((kw.value for kw in call.keywords if kw.arg == name), None)
 
 
+def _cursor_parameter(function: _Function, call: ast.Call) -> str | None:
+    """Return the name in ``cursor=request.query_params.get(name)``, also through a variable."""
+    value = _keyword(call, "cursor")
+    if isinstance(value, ast.Name) and len(values := function.assigned.get(value.id, [])) == 1:
+        value = values[0]
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.args:
+        source, name = value.func, value.args[0]
+        reads_query = source.attr == "get" and getattr(source.value, "attr", "") == "query_params"
+        if reads_query and isinstance(name, ast.Constant) and isinstance(name.value, str):
+            return name.value
+    return None
+
+
 class _Reader:
     def __init__(self, handler: Any) -> None:
         self.facts = HandlerFacts()
@@ -247,6 +263,8 @@ class _Reader:
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
         if name in _ERRORS_BY_METHOD:
             self.facts.raised.add(_ERRORS_BY_METHOD[name])
+        if name in _CURSOR_PAGINATORS and (cursor := _cursor_parameter(function, call)):
+            self.facts.cursors.add(cursor)
         target = function.resolve(func)
         if target is abort:
             status = _constant_status(call.args[0] if call.args else _keyword(call, "status"))

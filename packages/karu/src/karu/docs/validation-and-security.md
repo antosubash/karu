@@ -80,6 +80,8 @@ class CreateBooking(BaseModel):
 
 A field that is missing, or empty where a value is needed, says `The {field} field is required.`, with the `labels()` entry or the path. Translate that sentence to translate the message. A `messages()` entry for the field or the error type still wins.
 
+**Blank fields.** A browser sends every field of a form, so one that was not filled in arrives as `""`, which `ConvertEmptyStrings` turns into `None`. A field that accepts `None`, such as `str | None = None`, gets `None`. In `request.validate()`, a field that refuses `None` and has a default gets the default: `slug: str = ""` receives `""`, and counts as sent, while `count: int = 1` is read as left out and becomes `1`. A field without a default, or one that defaults to `MISSING`, is required. So is a blank field of a model that is one of several in a union, such as `Cat | Dog`; declare it `str | None = None` there. A `null` that a JSON client sends is not a blank field.
+
 `request.validate()` on a `POST`, `PUT`, `PATCH` or `DELETE` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`. When the query of a `GET` fails and there is no page to go back to (an address that was typed or linked to), the answer is a `422` page instead of a redirect.
 
 ### Writing rules
@@ -342,12 +344,12 @@ form = await request.validate(RegisterForm, field("email", Unique("users", "emai
 
 **Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, resend_seconds=60, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` when it sent nothing; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. Queue it (`make_password_reset_sender(app.mail, queue=True)` from `karu.mail`) instead of sending it there, with a queue driver other than `sync`: otherwise the response takes longer for addresses that have an account. An address gets at most one link per `resend_seconds`, counted in the database for all servers. A request that comes sooner returns `False`, as for an unknown email, and the link that was sent stays valid. Tell everyone to wait before they ask again. A link that was used, or whose mail raised in `on_send_reset`, doesn't count, and `resend_seconds=0` turns the wait off. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
 
-**Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`). `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
+**Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`) with a `WWW-Authenticate: Bearer` header. `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
 
 ```python
 async def api_token_user(request: Request) -> ApiPrincipal | None:
-    raw = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    if not raw:
+    raw = request.bearer_token()
+    if raw is None:
         return None
     digest = hashlib.sha256(raw.encode()).hexdigest()
     row = await request.app.db.table("api_tokens").where("token_hash", digest).first()
@@ -355,6 +357,12 @@ async def api_token_user(request: Request) -> ApiPrincipal | None:
 
 
 router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only needs an `id`
+```
+
+Requests that the guard refuses never reach a `Throttle` that comes after it, so wrong tokens aren't counted there. Put a `Throttle` in front of the guard too, with a higher limit, because it counts by network and one network can have many clients:
+
+```python
+router.middleware(Throttle(300, 60), via(api_token_user), Throttle(60, 60)).group(api_routes)
 ```
 
 `auth.id()` returns the principal's `auth_id()`, else its `int`/`str` `id` attribute, so token principals and `set_current_user()` guests need not implement the whole `Authenticatable` protocol; a bound principal with neither raises `TypeError` instead of returning `None` (so per-user rate-limit or cache keys never collapse into one shared bucket).

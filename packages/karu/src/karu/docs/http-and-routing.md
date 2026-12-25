@@ -127,6 +127,7 @@ app = App(
 
 - the models given to `request.validate()`, `request.validate_query()` and `validate_request()`. On `GET` and `DELETE`, the fields of a `validate()` model are query parameters. When a model can't be told from the source, building the document warns; declare it with `query=` or `request_body=`.
 - the status of the returned response: `201` for `created()`, `204` for `no_content()`, or the `status=` you give as a number. Declare any other with `response_status=`.
+- the query parameter in `cursor_paginate(..., cursor=request.query_params.get("cursor"))`.
 - the errors it raises: `abort()`, `raise` of an `HttpError`, `authorize()` (`403`), `cursor_paginate()` (`400`), and `from_route()`, `from_key()`, `find_or_fail()`, `first_or_fail()` and `get_one()` (`404`).
 
 Karu also lists `404` for a path with parameters, `422` for validated input, `401` and `403` for authentication middleware, and `429` for `Throttle`. Errors have the schema `KaruError` (`{"message": ...}`) or, for `422`, `KaruValidationError` (`message` and `errors`). With your own `Errors(render=...)` they are listed without a schema. Declare others with `responses={409: None}`.
@@ -134,13 +135,11 @@ Karu also lists `404` for a path with parameters, `422` for validated input, `40
 **What you declare.** A handler returns a `Response`, so its JSON has no type that Karu could read. Declare it, and the status that the handler returns still applies:
 
 ```python
-router.get("/entries", index).openapi(
-    response=CursorPaginator[Entry], query={"cursor": str, "per_page": int}
-)
+router.get("/entries", index).openapi(response=CursorPaginator[Entry], query={"per_page": int})
 router.post("/entries", store).openapi(response=Entry)  # documented as 201 with created()
 ```
 
-`Paginator[T]`, `SimplePaginator[T]` and `CursorPaginator[T]` are described as the JSON they write. Name the query parameters that you read yourself, such as `cursor`, in a `query=` mapping: they are added to those of the model you validate.
+`Paginator[T]`, `SimplePaginator[T]` and `CursorPaginator[T]` are described as the JSON they write. Name the other query parameters that you read yourself in a `query=` mapping: they are added to those of the model you validate.
 
 **Names.** The `operationId` is the route's name (`api.v1.entries.store` becomes `api_v1_entries_store`), and generated clients use it for their function names. The default tag is the part before the action in the name (`entries`), or the first path segment after `api` and the version. Summaries and descriptions come from docstrings. Set `servers` on `OpenAPIConfig` if the API is not on the host that serves the document.
 
@@ -318,7 +317,7 @@ Default global stack configured during `App` boot:
 3. `SecurityHeaders()`
 4. `SpoofMethods()` (`ALLOWED_SPOOF_METHODS`)
 5. `TrimStrings()` (`DEFAULT_TRIM_EXCEPT`)
-6. `ConvertEmptyStrings()`
+6. `ConvertEmptyStrings()` (validation gives a [blank field its default](validation-and-security.md))
 
 Other exports in `karu.middleware`:
 

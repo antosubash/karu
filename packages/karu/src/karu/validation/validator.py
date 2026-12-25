@@ -19,7 +19,8 @@ from karu._internal.errors import BadRequestError, HttpError
 from karu._internal.json import decode_json
 from karu._internal.password_fields import spelling
 from karu._internal.scope import current_unit, get_attr_without_masking
-from karu.middleware.input import ConvertEmptyStrings, TrimStrings
+from karu.middleware.input import EmptyToNone, TrimStrings
+from karu.validation._blank import Keys, replaced, with_defaults
 from karu.validation._format import (
     extract_pydantic_errors,
     model_rules,
@@ -71,6 +72,9 @@ _SAFE_JSON_STRINGS_RE = re.compile(
 )
 
 
+# A ``FailFast`` list shows one blank item at a time, so the passes over the input are bounded.
+_BLANK_PASSES = 20
+
 _inside_hook: ContextVar[bool] = ContextVar("karu_inside_validation_hook", default=False)
 
 
@@ -92,7 +96,7 @@ _LIST_ERRORS = frozenset(
 def _has_custom_transform(request: Any) -> bool:
     """Return True when a transform may have turned a JSON value into any other object."""
     owners = (getattr(fn, "__self__", None) for fn in getattr(request, "_transforms", ()))
-    return not all(isinstance(owner, (TrimStrings, ConvertEmptyStrings)) for owner in owners)
+    return not all(isinstance(owner, (TrimStrings, EmptyToNone)) for owner in owners)
 
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
@@ -105,6 +109,13 @@ def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     if _UNSAFE_RAW_JSON_BYTES_RE.search(raw_bytes) is not None:
         return False
     return b'"' not in raw_bytes or _SAFE_JSON_STRINGS_RE.fullmatch(raw_bytes) is not None
+
+
+def _blank_paths(request: Any) -> Collection[str]:
+    """Return the fields that the client left blank, as they are read from the request."""
+    owners = (getattr(fn, "__self__", None) for fn in getattr(request, "_transforms", ()))
+    found = [owner.paths for owner in owners if isinstance(owner, EmptyToNone)]
+    return found[0] if len(found) == 1 else set().union(*found)
 
 
 def _locate_field(*args: Any) -> list[FieldTarget]:
@@ -203,6 +214,12 @@ class _Input:
     from_json: bool = False
     repeatable: Collection[str] = ()
     """The keys that came from a query string or form, where a key is repeated for each item."""
+    blanks: Collection[str] = ()
+    """The paths of the fields that the client left blank, which are ``None`` in the content."""
+    filled: Collection[str] = ()
+    """The blank paths that hold ``""`` again, because it is the default."""
+    dropped: Sequence[Keys] = ()
+    """Where blank fields were left out of the content, so that defaults apply."""
 
     @classmethod
     def of(cls, data: Any) -> _Input:
@@ -230,6 +247,7 @@ class _Input:
             if err["type"] in _LIST_ERRORS
             and err["loc"]
             and err["loc"][0] in self.repeatable
+            and err["loc"][0] in self.content  # a blank field may have been left out
             and err["input"] == self.content[err["loc"][0]]  # and not something inside it
             and not isinstance(err["input"], (list, dict, NoneType))  # brackets made these
         }
@@ -237,17 +255,32 @@ class _Input:
 
 
 def _run_phase_1(
-    adapter: TypeAdapter[Any], data: _Input
-) -> tuple[Any, Any, PydanticValidationError | None]:
+    cls: Any, adapter: TypeAdapter[Any], data: _Input, passes: int = _BLANK_PASSES
+) -> tuple[_Input, Any, PydanticValidationError | None]:
     """Return the input as Pydantic read it, and the validated model or the error."""
     try:
-        return data.content, data.validated_by(adapter), None
+        return data, data.validated_by(adapter), None
     except PydanticValidationError as exc:
         if (with_lists := data.with_lists(exc)) is not None:
             # A validator that expects text may fail in any way on a list.
             with contextlib.suppress(Exception):
-                return _run_phase_1(adapter, with_lists)
-        return data.content, UNRESOLVED, exc
+                return _run_phase_1(cls, adapter, with_lists, passes)
+        if (
+            (data.blanks or data.filled)
+            and passes
+            and (read := with_defaults(cls, data.content, data.blanks, data.filled, exc))
+            is not None
+        ):
+            content, filled, dropped = read
+            again = replace(
+                data,
+                content=content,
+                blanks=set(data.blanks) - filled,
+                filled=filled,
+                dropped=[*data.dropped, *dropped],
+            )
+            return _run_phase_1(cls, adapter, again, passes - 1)
+        return data, UNRESOLVED, exc
 
 
 def _rule_data(cls: Any, submitted: Any, validated: Any) -> dict[str, Any]:
@@ -336,7 +369,8 @@ async def validate[T](
 
     given = _Input.of(data)
     from_json = given.from_json or isinstance(given.content, bytes)
-    data, validated, failure = _run_phase_1(adapter_for(cls), given)
+    used, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
+    data = used.content
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
     rules = [*model_rules(cls), *inline_rules]
@@ -346,6 +380,8 @@ async def validate[T](
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
     old_input = submitted if isinstance(submitted, Mapping) else {}
+    if used.dropped and isinstance(submitted, Mapping):
+        old_input = replaced(old_input, dict.fromkeys(used.dropped))
     if isinstance(submitted, Source):  # which has its secrets in the clear
         old_input = {name: getattr(validated, name) for name in field_infos(type(validated))}
 
@@ -449,7 +485,12 @@ async def validate_request[T](
     try:
         return await validate(
             cls,
-            _Input(payload, is_json and not _has_custom_transform(request), repeatable),
+            _Input(
+                payload,
+                is_json and not _has_custom_transform(request),
+                repeatable,
+                _blank_paths(request),
+            ),
             *inline_rules,
             bag=bag,
             request=request,

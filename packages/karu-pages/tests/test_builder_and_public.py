@@ -323,3 +323,20 @@ def _extract_hidden_token(html: str) -> str:
     marker = 'name="_token" value="'
     start = html.index(marker) + len(marker)
     return html[start : html.index('"', start)]
+
+
+async def test_a_new_page_needs_only_a_title() -> None:
+    """A browser sends every field of the form, so the optional ones arrive as ``""``."""
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+        token = _extract_hidden_token((await client.get("/builder/new")).text)
+        blank = dict.fromkeys(("slug", "locale", "description", "preset"), "")
+        created = await client.post(
+            "/builder/new", data={"_token": token, "title": "Spring Launch", **blank}
+        )
+        created.assert_status(303)
+        assert created.headers["location"].endswith("/edit")

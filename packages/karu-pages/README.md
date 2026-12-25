@@ -47,6 +47,13 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
 - **Draft & published lifecycle:** Draft pages stay private behind authentication; published pages render clean, light/dark-aware semantic HTML with SEO `<title>`, `<meta name="description">`, and OpenGraph tags.
 - **Safe by design:** Strict Content Security Policy (no inline scripts), CSRF-protected editor endpoints, server-side block schema validation, URL scheme allowlisting (`http`, `https`, `mailto`, relative paths only), and Jinja2 autoescaping.
 
+## The editor
+
+- **Unsaved work stays.** Changes are also kept in the browser's local storage until the server has them, apart for each signed-in person, and offered back after a reload. If the session ends, the editor asks you to sign in in a new tab and then retries.
+- **Refused values** are shown on their block and field. A custom `Component` needs nothing for this: `min_value`, `max_value`, `required` and the other `Prop` rules are enough.
+- **Synced sections** open in the same editor. They have no drafts: saving one changes every page that uses it.
+- **Small screens and keyboards:** on phones and tablets the components and settings open as sheets. Tab moves between blocks, Enter selects one, and Delete removes it.
+
 ## Add custom components
 
 Register your own components with typed properties and either a Jinja2 template or a Python renderer. They appear automatically in the drag-and-drop palette, get an auto-generated property inspector, and render live in the canvas:
@@ -256,5 +263,5 @@ Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `Pa
 
 - **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
 - **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0003`).
-- **Assets:** `pages.css`, `editor.css`, `editor.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
+- **Assets:** `pages.css`, `editor.css`, `editor.js`, `editor_safety.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
 - **Languages:** English and Spanish (`locales/`).

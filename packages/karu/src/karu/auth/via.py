@@ -164,6 +164,11 @@ def with_user(u: Any | None, *, remember: bool = False) -> Generator[None]:
         unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, prev_remember)
 
 
+def _challenge(request: Request) -> str:
+    """Say how to sign in, and whether a token was sent that nobody accepted (RFC 6750)."""
+    return "Bearer" if request.bearer_token() is None else 'Bearer error="invalid_token"'
+
+
 class ViaGuard:
     """Composable authentication middleware supporting resolver chains and optional mode."""
 
@@ -238,7 +243,7 @@ class ViaGuard:
         if resolved is not None:
             set_current_user(resolved)
         elif not self._optional:
-            raise UnauthorizedError()
+            raise UnauthorizedError(headers={"WWW-Authenticate": _challenge(request)})
         resp = await next(request)
         return apply_pending_auth_cookies(resp)
 

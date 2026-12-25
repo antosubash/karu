@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
+from mimetypes import guess_type
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -131,6 +132,14 @@ class Response:
 
     def without_cookie(self, name: str, *, path: str = "/", domain: str | None = None) -> Response:
         return self.with_cookie(forget(name, path=path, domain=domain))
+
+
+def is_html(resp: Response) -> bool:
+    """Return whether ``resp`` is an HTML page."""
+    content_type = resp.headers.get("content-type") or resp.media_type
+    if content_type is None and resp.file_path is not None:  # sent with the type of its name
+        content_type = guess_type(resp.filename or resp.file_path)[0]
+    return (content_type or "").lower().startswith("text/html")
 
 
 def text(content: str, *, status: int = 200, headers: Mapping[str, str] | None = None) -> Response:

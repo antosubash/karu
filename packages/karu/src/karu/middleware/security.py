@@ -9,46 +9,55 @@ from karu._internal.errors import BadRequestError
 from karu._internal.hostpattern import is_subdomain, match_host
 from karu.middleware.base import Next
 from karu.web.request import Request
-from karu.web.response import Response
+from karu.web.response import Response, is_html
 
 __all__ = ["SecurityHeaders", "TrustHosts"]
 
 
+_DEFAULT_CSP = "base-uri 'self'; object-src 'none'"
+_DEFAULT_PERMISSIONS = "camera=(), geolocation=(), microphone=()"
+
+
 class SecurityHeaders:
-    """Set conservative security headers without overriding values already set on responses."""
+    """Set conservative security headers without overriding values already set on responses.
+
+    ``None`` leaves a header out. The default policies for content and permissions go on HTML
+    pages, and your own on every response. ``hsts``, such as ``"max-age=31536000"``, is only sent
+    over https. It is off by default, because browsers remember it, and because the proxy that
+    ends https often sends its own.
+    """
 
     def __init__(
         self,
         *,
-        frame_options: str = "SAMEORIGIN",
-        content_type_options: str = "nosniff",
-        content_security_policy: str | None = None,
+        frame_options: str | None = "SAMEORIGIN",
+        content_type_options: str | None = "nosniff",
+        content_security_policy: str | None = _DEFAULT_CSP,
         referrer_policy: str | None = "strict-origin-when-cross-origin",
-        permissions_policy: str | None = None,
+        permissions_policy: str | None = _DEFAULT_PERMISSIONS,
         hsts: str | None = None,
     ) -> None:
-        self._frame_options = frame_options
-        self._content_type_options = content_type_options
-        self._content_security_policy = content_security_policy
-        self._referrer_policy = referrer_policy
-        self._permissions_policy = permissions_policy
-        self._hsts = hsts
+        self._headers = {
+            "X-Frame-Options": frame_options,
+            "X-Content-Type-Options": content_type_options,
+            "Content-Security-Policy": content_security_policy,
+            "Referrer-Policy": referrer_policy,
+            "Permissions-Policy": permissions_policy,
+            "Strict-Transport-Security": hsts,
+        }
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
-        if self._frame_options and "x-frame-options" not in resp.headers:
-            resp = resp.with_header("X-Frame-Options", self._frame_options)
-        if self._content_type_options and "x-content-type-options" not in resp.headers:
-            resp = resp.with_header("X-Content-Type-Options", self._content_type_options)
-        if self._content_security_policy and "content-security-policy" not in resp.headers:
-            resp = resp.with_header("Content-Security-Policy", self._content_security_policy)
-        if self._referrer_policy and "referrer-policy" not in resp.headers:
-            resp = resp.with_header("Referrer-Policy", self._referrer_policy)
-        if self._permissions_policy and "permissions-policy" not in resp.headers:
-            resp = resp.with_header("Permissions-Policy", self._permissions_policy)
-        if self._hsts and request.is_secure and "strict-transport-security" not in resp.headers:
-            resp = resp.with_header("Strict-Transport-Security", self._hsts)
+        for name, value in self._headers.items():
+            if value and name not in resp.headers and _applies(value, name, request, resp):
+                resp = resp.with_header(name, value)
         return resp
+
+
+def _applies(value: str, name: str, request: Request, resp: Response) -> bool:
+    if value in (_DEFAULT_CSP, _DEFAULT_PERMISSIONS):
+        return is_html(resp)
+    return name != "Strict-Transport-Security" or request.is_secure
 
 
 def _extract_app_host(app_url: str) -> str:

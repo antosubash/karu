@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
@@ -32,7 +33,7 @@ from karu.middleware import SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import HttpFake, TestClient
-from karu.web import Request, Response, json_response
+from karu.web import Request, Response, file, html, json_response
 from karu.web import text as text_response
 
 
@@ -165,6 +166,32 @@ async def test_security_headers_defaults_and_optional_policies() -> None:
         r_custom = await c.get("/custom")
         assert r_custom.headers["referrer-policy"] == "no-referrer"
         assert r_custom.headers["content-security-policy"] == "default-src 'self'"
+
+
+async def test_default_policies_are_for_html_pages(tmp_path: Path) -> None:
+    (tmp_path / "page.html").write_text("<p>ok</p>")
+    answers = {
+        "/page": lambda: html("<p>ok</p>"),
+        "/file": lambda: file(tmp_path / "page.html"),
+        "/own": lambda: html("<p>ok</p>", headers={"Content-Security-Policy": "sandbox"}),
+        "/data": lambda: text_response("ok"),
+    }
+
+    async def answer(request: Request) -> Response:
+        return answers[request.path]()
+
+    def routes(router: Router) -> None:
+        for path in answers:
+            router.get(path, answer)
+
+    async with TestClient(Options(env=read_testing_env({}), routes=Routes(web=routes))) as c:
+        for path in ("/page", "/file"):
+            sent = (await c.get(path)).headers
+            assert sent["content-security-policy"] == "base-uri 'self'; object-src 'none'"
+            assert sent["permissions-policy"] == "camera=(), geolocation=(), microphone=()"
+        assert (await c.get("/own")).headers["content-security-policy"] == "sandbox"
+        sent = (await c.get("/data")).headers
+        assert not {"content-security-policy", "permissions-policy"} & set(sent)
 
 
 # ---------------------------------------------------------------------------

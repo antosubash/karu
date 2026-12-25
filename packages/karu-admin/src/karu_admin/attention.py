@@ -20,7 +20,7 @@ __all__ = ["Problem", "find_problems"]
 
 _TIMEOUT = 3.0
 _RECENT = timedelta(days=7)
-_MOST_RUNS = 100
+_GRACE = timedelta(minutes=5)  # a busy queue may take a moment
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,21 +118,14 @@ async def _workflows(app: App) -> list[Problem]:
     if not manager.registered_workflows():
         return []
     problems: list[Problem] = []
-    runs = await manager.list_runs(status="failed", limit=_MOST_RUNS)
-    failed = sum(run.updated_at > now() - _RECENT for run in runs)
-    if failed:
+    if failed := await manager.count_runs(status="failed", updated_since=now() - _RECENT):
         text = ngettext(
             "{n} workflow run failed in the last 7 days.",
             "{n} workflow runs failed in the last 7 days.",
             failed,
         )
         problems.append(Problem(text, address("workflows.index") + "?status=failed"))
-    runs = await manager.list_runs(status="running", limit=_MOST_RUNS)
-    if stopped := sum(run.is_abandoned(now()) for run in runs):
-        text = ngettext(
-            "{n} workflow run stopped halfway. Is queue:work running?",
-            "{n} workflow runs stopped halfway. Is queue:work running?",
-            stopped,
-        )
-        problems.append(Problem(text, address("workflows.index") + "?status=running"))
+    if await manager.store.list_stranded(overdue_since=now() - _GRACE, limit=1):
+        text = _("Some workflow runs should have gone on by now. Is queue:work running?")
+        problems.append(Problem(text, address("workflows.index")))
     return problems

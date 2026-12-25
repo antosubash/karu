@@ -90,13 +90,14 @@ async def test_every_problem_leads_to_its_page(database: str) -> None:
 async def test_late_tasks_and_runs_without_a_worker(database: str) -> None:
     async with _open(url=database) as client:
         await client.app.schedule.run_due(client.app)
-        run_id = await workflow.start(Order)
-        # As when the process of the worker is killed in the middle of the run.
-        await db.table("workflow_runs").where("id", run_id).update({"status": "running"})
+        await workflow.start(Order)
+        (await client.get("/admin")).assert_dont_see("queue:work")
         client.travel(timedelta(hours=3))
         page = await client.get("/admin")
         page.assert_see_text("1 scheduled task is late. Is schedule:work running?")
-        page.assert_see_text("1 workflow run stopped halfway. Is queue:work running?")
+        page.assert_see_text(
+            "Some workflow runs should have gone on by now. Is queue:work running?"
+        )
 
 
 async def test_migrations_that_have_not_run() -> None:

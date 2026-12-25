@@ -346,6 +346,10 @@ msgstr "Saltar al contenido"
 msgid "Some tasks should have run again since. Is schedule:work running?"
 msgstr "Algunas tareas ya deberían haberse ejecutado de nuevo. ¿Está en marcha schedule:work?"
 
+#: attention.py
+msgid "Some workflow runs should have gone on by now. Is queue:work running?"
+msgstr "Algunas ejecuciones de flujos de trabajo ya deberían haber continuado. ¿Está en marcha queue:work?"
+
 #: handlers/changes.py handlers/deletions.py
 msgid "Someone else changed this record just now. Try again."
 msgstr "Otra persona acaba de cambiar este registro. Inténtalo de nuevo."
@@ -654,12 +658,3 @@ msgid_plural "{n} workflow runs failed in the last 7 days."
 msgstr[0] "{n} ejecución de flujos de trabajo falló en los últimos 7 días."
 msgstr[1] "{n} de ejecuciones de flujos de trabajo fallaron en los últimos 7 días."
 msgstr[2] "{n} ejecuciones de flujos de trabajo fallaron en los últimos 7 días."
-
-#: attention.py
-#, python-brace-format
-msgid "{n} workflow run stopped halfway. Is queue:work running?"
-msgid_plural "{n} workflow runs stopped halfway. Is queue:work running?"
-msgstr[0] "{n} ejecución de flujos de trabajo se detuvo a medias. ¿Está en marcha queue:work?"
-msgstr[1] "{n} de ejecuciones de flujos de trabajo se detuvieron a medias. ¿Está en marcha queue:work?"
-msgstr[2] "{n} ejecuciones de flujos de trabajo se detuvieron a medias. ¿Está en marcha queue:work?"
-

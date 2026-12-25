@@ -108,9 +108,9 @@ def register_framework_jobs(registry: Any) -> None:
     """Register allowlisted JSON mail, notification, and search sync jobs once."""
     from karu.mail.manager import SendMailJob
     from karu.notification.manager import SendNotificationJob
-    from karu.search.sync import SearchSyncJob
+    from karu.search.sync import SearchResyncJob, SearchSyncJob
 
-    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob):
+    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob, SearchResyncJob):
         if not registry.is_registered(job_cls.__karu_job_name__):
             registry.register(job_cls)
 

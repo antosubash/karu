@@ -25,7 +25,7 @@ from karu.search.manager import (
     search,
     without_syncing_to_search,
 )
-from karu.search.sync import SearchSyncJob
+from karu.search.sync import SearchResyncJob, SearchSyncJob
 from karu.search.types import (
     Searchable,
     SearchEngine,
@@ -51,6 +51,7 @@ __all__ = [
     "SearchQuery",
     "SearchQueryBuilder",
     "SearchResult",
+    "SearchResyncJob",
     "SearchStatusCommand",
     "SearchSyncJob",
     "Searchable",

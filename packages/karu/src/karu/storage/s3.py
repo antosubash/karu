@@ -17,6 +17,7 @@ from karu.dates import now as date_now
 from karu.storage._s3_helpers import (
     build_s3_store,
     extract_s3_content_type,
+    is_missing_bucket,
     is_range_out_of_bounds,
     s3_errors,
     s3_not_found,
@@ -67,8 +68,14 @@ class S3Config:
     public: bool = False
     public_url: str = ""
     force_path_style: bool | None = None
+    cache_control: str = ""
 
     def __post_init__(self) -> None:
+        if self.endpoint and self.endpoint.lower().startswith("http://") and not self.allow_http:
+            raise ValueError(
+                f"The S3 endpoint {self.endpoint!r} is not encrypted: set S3_ALLOW_HTTP=true "
+                "(allow_http=True) if that is meant, or use https://."
+            )
         has_id = bool(self.access_key_id)
         has_secret = bool(self.secret_access_key.get_secret_value())
         if has_id != has_secret or (self.session_token.get_secret_value() and not has_id):
@@ -91,6 +98,16 @@ class S3Disk:
     @property
     def config(self) -> S3Config:
         return self._config
+
+    @property
+    def cache_control(self) -> str:
+        return self._config.cache_control
+
+    def _attributes(self, content_type: str) -> dict[str, str]:
+        attributes = {"Content-Type": content_type}
+        if self._config.cache_control:  # sent by S3 and a CDN in front of it
+            attributes["Cache-Control"] = self._config.cache_control
+        return attributes
 
     def _ensure_store(self) -> tuple[Any, Any]:
         obstore = _import_obstore()
@@ -206,7 +223,7 @@ class S3Disk:
         payload = data.encode("utf-8") if isinstance(data, str) else bytes(data)
         ct = content_type.strip() if content_type else guess_content_type(norm)
         with s3_errors(obstore, "put", norm):
-            await obstore.put_async(store, full, payload, attributes={"Content-Type": ct})
+            await obstore.put_async(store, full, payload, attributes=self._attributes(ct))
 
     async def put_stream(
         self,
@@ -219,7 +236,7 @@ class S3Disk:
         norm, full = self._full_key(path)
         ct = content_type.strip() if content_type else guess_content_type(norm)
         with s3_errors(obstore, "put_stream", norm):
-            await obstore.put_async(store, full, chunks, attributes={"Content-Type": ct})
+            await obstore.put_async(store, full, chunks, attributes=self._attributes(ct))
 
     async def exists(self, path: str) -> bool:
         try:
@@ -234,7 +251,9 @@ class S3Disk:
         with s3_errors(obstore, "delete", norm):
             try:
                 await obstore.delete_async(store, full)
-            except FileNotFoundError:
+            except FileNotFoundError as exc:
+                if is_missing_bucket(exc):
+                    raise
                 return
 
     async def copy(self, src: str, dst: str) -> None:

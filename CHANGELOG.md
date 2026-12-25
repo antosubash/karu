@@ -7,41 +7,135 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+`0.3.0` fixes the problems that turned up while building sample apps on `0.2.1`, and adds written and checked standards for modules and packages, code generators that write wired and typed code, server-side rendering and `--reload`.
+
+**Everyone should upgrade:** open WebSockets now end with the login, and signed-out browsers no longer keep private pages. Several fixes change how an existing app behaves, so read the upgrade guide first.
+
+### Upgrading from 0.2.1
+
+1. **Install it:** `uv lock --upgrade-package karu && uv sync`. The app now refuses to start when a setting needs an extra that is not installed, and names the extra. An app that `0.2.1` made with `--db postgres` also needs `uv add --dev "karu[sqlite]"` to run its database tests.
+2. **Check your database:** run `python main.py migrate:check`. It lists rules that `0.2.1` made wrongly (`t.unique("a", "b")` covered only `a`) and values that don't fit their column. It changes nothing. Repair them as the database guide shows under [repairing rules](https://github.com/antosubash/karu/blob/v0.3.0/packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) and [correcting values](https://github.com/antosubash/karu/blob/v0.3.0/packages/karu/src/karu/docs/database-and-migrations.md#correcting-values-that-021-stored-on-sqlite).
+3. **Run `migrate` before new processes take traffic:** `/ready` answers `503` while migrations are pending.
+4. **Replace all servers together:** channel authorization tokens have a new format, and servers of the two versions refuse each other's tokens.
+5. **Live props:** copy `resources/js/lib/karuLive.ts` from a new app.
+6. **Camera, microphone, location, `<object>`, `<embed>` or a `<base>` on another origin:** HTML pages now forbid these by default. Where your pages use one, set `SecurityHeaders` in your middleware to allow it.
+7. **Run your tests and type checker**, and go through the entries below that are marked **Breaking**.
+
+### Security
+
+- **Live updates follow the login:** a WebSocket is closed (code `4001`) when its user logs out, gets a new password, or is replaced by another login in the same session, on every server. Clients connect again on their own and are checked again. Call the new `karu.broadcast.disconnect_user(user)` or `remove_from_channel(channel, user)` when your app blocks a user or removes them from a room.
+- **Private pages after a logout:** Inertia pages of signed-in users are encrypted in the browser's history (over `https` or on `localhost`), and the history is cleared when the login ends. HTML pages of signed-in users are sent with `Cache-Control: no-store` unless you set the header.
+- HTML pages get a content policy and a permissions policy by default (see below).
+- With `APP_DEBUG=true`, the AI provider's response is no longer sent to the browser. The production "page expired" answer no longer mentions cookie settings.
+
 ### Added
 
-- The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
-- Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
-- **`make:event`** writes an event dataclass.
-- **Stricter lint rules in new apps:** ruff checks type annotations (`ANN`), names (`N`) and blocking calls (`ASYNC`), and refuses calls that go around Karu, such as `datetime.now()` and `os.environ`.
-- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
-- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
-- **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
+**Apps and code generators**
+
+- **One standard shape for every module:** the `building-modules` skill shows how a model, handler, policy, job, event, command, page and test look, and `contract_app_structure(app)` in `karu.testing.contracts` checks an app against it. New apps run it in `tests/test_standards.py`; the testing guide shows how to add it to an older app.
+- **Reusable packages:** the `building-packages` skill, `contract_package(package)` and `make:package <name>`.
+- `make:model` and `make:migration` take fields, such as `make:model Post author:User title body:text 'published_at?' -m -f`. `make:event` is new.
+- `karu new --api` and `--ssr` write `AGENTS.md` and the skills too.
+- New apps have light and dark styles, right-to-left support and a `<DateTime>` component, and ruff there also checks annotations, names, blocking calls and calls that go around Karu.
+- **Server-side rendering** for the React app from `karu new`: `pnpm run build:ssr`, `pnpm run ssr`, then `INERTIA_SSR_ENABLED=true`.
+- A step-by-step guide, "Build Login": sign-up, login, email verification and password reset.
+
+**Web, data and services**
+
+- `auth.require_user(User)` returns the signed-in user or answers `401`. `request.session` works like a `dict`.
+- `shareable()` routes and groups serve pages that CDNs and proxies can cache.
+- `request.query_int(name, default)`.
+- `CheckViolationError` for a failed `CHECK` constraint, `TooManyAttemptsError(field=...)`, and `ServiceUnavailableError` (`503`).
+- `drop_unique()`, `Schema.unique_constraints()`, `migrate:check` and `change(using=...)`, which says in SQL how a column's values become the new type.
+- **Search:** `__search_relations__` indexes a model again when a related record changes. `__search_filter_only__` fields can be filtered and sorted but don't match search text; run `search:import` after adding it.
+- **Storage:** `storage.store_upload()` saves an upload under a random name with a safe extension, and `STORAGE_PUBLIC_DRIVER=s3` moves the public disk to a bucket.
+- `app.http.public_only()` makes a client for URLs that users supply: it connects to public addresses only.
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes a user's database notifications.
+- `make_password_reset_sender()` and `make_verification_sender()` take `queue=True`.
+- `PasswordBroker(resend_seconds=60)` sets how long an address waits for its next password reset link.
+- The `karu[webhooks]` extra and a guide section on signing and checking webhooks.
+- **Languages:** template filters and `karu.i18n.format_*` functions that format dates and numbers for the current language (with `karu[i18n]`), and `text_direction()`.
+- **Feature flags:** `Rollout(percent)`, and `IdentifyVisitor` with `feature.visitor(request)` for signed-out visitors.
+
+**Running and testing**
+
+- `--reload` for `serve`, `queue:work`, `schedule:work` and `reverb:start`.
+- Startup checks warn about misspelled settings, unrun migrations, missing driver tables, unreachable services and risky production settings.
+- With `APP_ENV=local` or `testing`, or `APP_DEBUG=true`, a template that shows or loops over a missing variable logs a `view.undefined` warning. `set_locale()` with an unknown language says how to add it.
+- `queue:show <uuid>` prints a failed job with its whole traceback.
+- `assert_query_count()` and `record_queries()`, `TestResponse.chat_text()`, and `acting_as()` for `via()` guards.
 
 ### Changed
 
-- **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
-- **Generators write code that is wired and typed:** `make:model` exports the model from `app/models/__init__.py`, `make:listener` adds the listener to `LISTENERS`, creates its event if it is missing and types it, `make:workflow` keeps a `WORKFLOWS` tuple, and `make:handler` writes a page in apps that have pages.
-- **Breaking:** `make:policy Post` writes `PostPolicy` to `app/models/post_policy.py`, next to its model, instead of a class named `Post` in `app/policies/`. Its abilities allow nobody until you write them. `make:mail` writes to `app/mails/`, and `make:listener` needs `--event`. Files that you already have stay as they are.
-- New apps have one handler module for each resource: `welcome.ping` and `welcome.not_found` are now `ping.show` and `not_found.show`.
-- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
+**HTTP and routing**
 
-### Fixed
-
-- **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
-- `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
-
-### Changed
-
-- **Breaking:** OpenAPI `operationId`s are the route names (`api_v1_entries_store`, not `post_api_v1_entries_store`). Regenerate your clients. Routes with several methods keep the method in the id.
+- **Breaking:** HTML pages get `Content-Security-Policy: base-uri 'self'; object-src 'none'` and `Permissions-Policy: camera=(), geolocation=(), microphone=()`. A header that a response already has is kept.
+- **Breaking:** `request.validate()` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`.
+- **Breaking:** a missing or empty field says `The {field} field is required.`. Translate the new sentence and update tests. An empty upload has the error type `file_type`, so move a `messages()` entry for its `value_error` to that key.
+- **Breaking:** form and query keys with brackets (`tags[]`, `user[name]`, `items[0][name]`) give lists and objects. They were silently ignored. If you worked around this with aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`.
+- **Breaking:** a page number below 1 or past the largest offset is a `400`.
+- **Breaking:** `Response` takes its fields by name: write `Response(body=data)`.
+- **Breaking:** `router.resource()` and `singleton()` need a handler for every action that `only=` or `except_=` doesn't leave out, and refuse unknown action names.
+- **Breaking:** a handler or fallback that returns something other than a `Response` raises a `TypeError` that says so.
+- **Breaking:** OpenAPI `operationId`s are the route names, and routes with several methods keep the method in the id. Regenerate your clients.
 - OpenAPI operations get a default tag from the route name or path; `.openapi(tags=[])` leaves it out.
+- A missing row (`get_one()`, `one()`) answers `404` and a duplicate unique value `409`, instead of `500`.
+- A `fallback()` inside a route group runs behind the group's middleware. Put it in your web group to give the 404 page the visitor's language and session.
+- `Throttle` after `Authenticate()` counts signed-in users one by one. Pass `key_fn=lambda request: request.ip_network` to count by network as before.
+- A route with parameters, such as `/{locale}`, may cover the health and readiness paths.
+
+**Database**
+
+- **Breaking:** on SQLite, the query builder returns `Decimal` for decimal columns and their totals, as on PostgreSQL. In JSON, that is text (`"19.90"`).
+- **Breaking:** SQLite refuses a decimal that is too large for its column or has more than 15 digits, a fraction or text for an integer, and text for a number. Saving an unknown enum value raises on both databases.
+- **Breaking:** `primary()`, `unique()` and `index()` take the name of the rule only as `name=`.
+- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. `create()` and `alter()` refuse rules, indexes and changes on columns the table doesn't have.
+
+**Jobs, workflows, broadcasting and AI**
+
+- **Breaking:** dispatching a job or queued event with missing, unknown or wrongly typed arguments raises `TypeError`.
+- **Breaking:** on the `sync` queue, a job that fails after a commit is reported and no longer raises.
+- **Breaking:** `schedule:work` and `schedule:list` refuse unknown command and job names.
+- **Breaking:** `ctx.parallel()` needs a `key=` in any task other than the one that runs the workflow or step, such as under `asyncio.gather()`. To continue a run that is under way, give every `ctx.parallel()` there its old group number as the key (`key="1"` for `parallel:1`).
+- A broadcast that can't be sent is reported and not raised. If you relied on the exception, call `app.broadcaster.publish_message()`. A queued event (`broadcast_queued = True`) on a worker queue is tried again, and raises only when it can't be queued inside a transaction.
+- **Breaking for custom broadcast code:** a `BroadcastDriver` needs `end_access(user, channel)`, a `BroadcastRecorder` `record_ended_access(user, channel)`, `ChannelAuthSigner.sign()` takes `access=`, and `verify()` returns the `Access` or `None`.
+- An error in `on_message` keeps the WebSocket open and answers `karu:error`. A client that keeps sending more than 20 frames a second is read more slowly (`serve(max_frames_per_second=...)`). Live props spread their reloads on busy channels.
+- **Breaking:** `ai.chat()` refuses messages over 32,000 characters (`max_message_length=`), a request to a model may take 100 seconds (`AI_TIMEOUT`), the app refuses to start when the named AI provider is unknown or not installed, and a `FallbackModel` with `request_timeout` on only some models raises unless `AI_TIMEOUT=0`.
+
+**Storage, mail and operations**
+
+- `PasswordBroker.send_reset_link()` sends at most one link a minute to an address, and returns `False` for a request that comes sooner. Answer the same whether it returns `True` or `False`, and tell people to wait a minute before they ask again. `resend_seconds=0` sends every time; if your app limits this itself, you can remove that limit.
+- **Breaking:** the app doesn't start when a private disk is mounted at another path than its URL setting, or an `http://` S3 endpoint lacks `S3_ALLOW_HTTP=true`. Public files are sent with `Cache-Control: public, max-age=3600` (`STORAGE_PUBLIC_CACHE_CONTROL`).
+- `Client.retry()` raises `HttpRetryWarning` on a `POST` or `PATCH`, which is sent once. Pass `allow_non_idempotent=True` or `False`. Test runs that turn warnings into errors fail on it.
+- With `APP_ENV=local`, the `log` mailer prints message bodies to stderr, so that you can open verification and reset links.
+- Requests are logged at `info` in production too (`LOG_ACCESS_LEVEL=off` or `debug` to change it). Throttled routes and logins answer `503` while the cache is down.
+- `route:list` is sorted by path, and "Listening on" is printed once the server is bound.
+
+**Testing**
+
+- **Breaking:** every `TestClient` fake, `fake_disk()` included, works only inside `with`, and one that is never entered raises.
+
+**Generators and new apps**
+
+- **Breaking:** `make:policy Post` writes `PostPolicy` to `app/models/post_policy.py`, `make:mail` writes to `app/mails/`, and `make:listener` needs `--event`. Existing files stay.
+- `make:model`, `make:listener`, `make:workflow` and `make:handler` wire and type what they write.
+- New apps have one handler module per resource, store `email` in lower case, run `git init`, and include the `schedule` extra. `--api` apps have `/ready` and OpenAPI. Existing apps don't change; to store emails in lower case, add a `@validates("email")` method that returns `email.lower()` to `User` and lower the stored addresses.
+- `request.session` is typed as `Session` instead of `Any`, and misspelled imports from `karu.ai`, `auth`, `cache`, `queue`, `redis` and `session` are reported, so a type checker may find new mistakes.
 
 ### Fixed
 
-- **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
-- A client generated from the OpenAPI document works against the API: `created()` is documented as `201` and `no_content()` as `204`, and errors (`400`, `403`, `404`, `422` and others) are listed with their JSON.
-- OpenAPI finds the models that helper functions validate, and `validate()` models on `GET` routes. It warns when it can't tell which model a route validates.
-- OpenAPI describes `Paginator`, `SimplePaginator` and `CursorPaginator` responses as the JSON they write.
-- `.openapi()` refuses a `response` for a status that has no body, such as `204`.
+- Unexpected errors are logged with their traceback, also from sockets, jobs, scheduled tasks and background work. With `render_errors=True`, every error status shows the `Error` page, and a login lockout shows on the form. The debug and production error pages are easier to read.
+- Redis outages no longer fail requests that only broadcast, are logged once, and clients reconnect to load what they missed.
+- `t.unique("a", "b")` and `t.index("a", "b")` cover both columns. Decimals on SQLite no longer drift. Changing a column's type on SQLite stops with an error instead of losing values. A wrong column name in `drop_column()` is explained.
+- A generated OpenAPI client works against the API: statuses, errors, query models and paginators are described.
+- Signed storage links work inside a prefixed route group, and a missing S3 bucket says so.
+- Two `ctx.parallel()` calls side by side could get each other's results after a replay.
+- `workflow:list` shows whole run ids, database and connection errors in commands are short, unknown drivers list the valid values, and `migrate:status` shows migrations that are no longer registered.
+- A new `--db postgres` app can run its database tests, and `.env.example` names the chosen services.
+- Route conflicts are no longer reported for routes whose parameter types can't match each other.
+- A route number past 64 bits is a `404`, `old()` of an empty box is empty, `client.stream(...).sse()` doesn't split events on U+2028, and `__route_key__` may be a `ClassVar[str]`.
 
 ## [0.2.1] - 2026-12-24
 
@@ -267,6 +361,7 @@ Initial experimental release of **Karu** *(கரு)* — a full-stack, async-f
 - **Integrations & I/O:** `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk` via `obstore`, `/storage` sandbox CSP + HTTP `Range`), `httpclient` (`httpx`), `process` (`pipe`/`pool`), and `mail` (`log`, `discard`, `memory`, `smtp`, `resend`).
 - **Testing & Documentation:** `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, test fakes (`MailFake`, `QueueFake`, `EventFake`, `StorageFake`, `HttpFake`, `ProcessFake`, `BroadcastFake`), reusable `karu.testing.contracts`, bundled version-matched `karu.docs` guides, and starter `.agents/skills/`.
 
+[0.3.0]: https://github.com/antosubash/karu/releases/tag/v0.3.0
 [0.2.1]: https://github.com/antosubash/karu/releases/tag/v0.2.1
 [0.1.0]: https://github.com/antosubash/karu/releases/tag/v0.1.0
 [0.0.1]: https://github.com/antosubash/karu/releases/tag/v0.0.1

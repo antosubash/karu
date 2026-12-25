@@ -522,16 +522,13 @@ export default function Index() {
 from __future__ import annotations
 
 from karu import require_app
-from karu.auth import PasswordBroker, hash_email
+from karu.auth import PasswordBroker
 from karu.mail import make_password_reset_sender
 
 
 async def send_password_reset_link(email: str) -> None:
     """Queue the mail, or do nothing for an unknown address or one that just got a link."""
     app = require_app()
-    once = await app.rate_limiter.attempt(f"password-reset:{hash_email(email)}", 1, 60)
-    if not once.allowed:
-        return
     sender = make_password_reset_sender(app.mail, queue=True)
     broker = PasswordBroker(app.db, app.users, app.hasher, on_send_reset=sender)
     await broker.send_reset_link(
@@ -627,7 +624,7 @@ async def update(request: Request) -> Response:
     return redirect("/login", status=303)
 ```
 
-The answer is the same for an address without an account, and with a queue driver other than `sync` the mail is sent later, so neither the text nor the time tells them apart. A link works once, for an hour, and a new one replaces it, so an address gets at most one a minute, whoever asks. A changed password ends every login of the account.
+The answer is the same for an address without an account, and with a queue driver other than `sync` the mail is sent later, so neither the text nor the time tells them apart. A link works once, for an hour, and a new one replaces it. An address gets at most one a minute, whoever asks. A changed password ends every login of the account.
 
 `resources/js/pages/PasswordResets/Create.tsx`
 

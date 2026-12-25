@@ -22,7 +22,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 ## Workspace Layout
 
 - `packages/karu/src/karu/` — Core `karu` framework package and CLI entrypoint.
-- `packages/karu-admin/` — The `karu-admin` package, an optional admin panel. It has its own version, `CHANGELOG.md` and tests, follows the `building-packages` skill, and uses only Karu's public API.
+- `packages/karu-admin/` — The `karu-admin` package, an optional admin panel. It has the version of Karu, its changes go in the main `CHANGELOG.md`, and a release publishes it only if it changed. It has its own tests, follows the `building-packages` skill, and uses only Karu's public API.
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
 - `benchmarks/` — Scripts that measure Karu's speed. CI only checks that they run.
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.

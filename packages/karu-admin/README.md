@@ -6,7 +6,11 @@ Admins look through the app's models and add, change, delete and restore records
 
 ## Add it to an app
 
-The package isn't on PyPI yet. Once it is, `uv add karu-admin` installs it.
+```bash
+uv add karu-admin
+```
+
+It has the same version as Karu, from the first release after 0.2.2 on. A release in which the panel didn't change leaves it out. Then turn it on:
 
 ```python
 from karu_admin import AdminPackage

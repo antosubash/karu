@@ -23,8 +23,10 @@ type AuthResolver = Callable[[Request], Awaitable[Any] | Any]
 
 AUTH_USER_SCOPE_KEY = "karu_auth_user"
 AUTH_VIA_REMEMBER_SCOPE_KEY = "karu_auth_via_remember"
-# Set in the ASGI scope by ``TestClient.acting_as()`` only; no server or request can set it.
+AUTH_TOKEN_SCOPE_KEY = "karu_auth_token"  # noqa: S105 - the name of a key
+# Set in the ASGI scope by ``TestClient.acting_as()`` only; no server or request can set them.
 ACT_AS_USER_SCOPE_KEY = "karu.act_as_user"
+ACT_AS_TOKEN_SCOPE_KEY = "karu.act_as_token"  # noqa: S105 - the name of a key
 _logger = logging.getLogger("karu.auth")
 
 __all__ = [
@@ -164,7 +166,7 @@ def with_user(u: Any | None, *, remember: bool = False) -> Generator[None]:
         unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, prev_remember)
 
 
-def _challenge(request: Request) -> str:
+def bearer_challenge(request: Request) -> str:
     """Say how to sign in, and whether a token was sent that nobody accepted (RFC 6750)."""
     return "Bearer" if request.bearer_token() is None else 'Bearer error="invalid_token"'
 
@@ -238,12 +240,16 @@ class ViaGuard:
                 resolved = candidate
                 break
         # A session fallback with a session already answered for acting_as(), type check included.
-        if resolved is None and not (self.accepts_session and request.session is not None):
+        token = request.scope.get(ACT_AS_TOKEN_SCOPE_KEY)
+        by_session = token is None and self.accepts_session and request.session is not None
+        if resolved is None and not by_session:
             resolved = request.scope.get(ACT_AS_USER_SCOPE_KEY)
+            if token is not None and (unit := current_unit()) is not None:
+                unit.set_extra(AUTH_TOKEN_SCOPE_KEY, token)
         if resolved is not None:
             set_current_user(resolved)
         elif not self._optional:
-            raise UnauthorizedError(headers={"WWW-Authenticate": _challenge(request)})
+            raise UnauthorizedError(headers={"WWW-Authenticate": bearer_challenge(request)})
         resp = await next(request)
         return apply_pending_auth_cookies(resp)
 

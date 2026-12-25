@@ -266,7 +266,7 @@ To add sign-up, login, email verification and password reset to a new app, follo
 
 Guards and helpers:
 
-- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `EmailVerifier`, `Authenticatable`. In your own `Users` provider, `update_password(user, hash, verified=old_hash)` must compare and write in one statement and return `False` if another hash is stored. Test it with `contract_users_provider`.
+- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (`via(api_token)` for [API tokens](#api-tokens), or your own resolver), `Users`, `ModelUsers`, `EmailVerifier`, `Authenticatable`. In your own `Users` provider, `update_password(user, hash, verified=old_hash)` must compare and write in one statement and return `False` if another hash is stored. Test it with `contract_users_provider`.
 - Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`. Their `redirect_to` is an address, or a function that returns one for each request, such as `lambda: route_path("billing.login")` in a package.
 - **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))` (add `# noqa: S106` when Ruff's `"S"` rules are enabled, or map `mapped_column("remember_token", ...)` on the model so the default `"remember_token"` applies without passing `remember_token_col`): WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await request.app.session_guard.attempt_throttled(request, email, password)`, `.login(request, user)`, `.logout(request)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
 - **`ModelUsers` columns.** `email_col`, `password_col` and `remember_token_col` take the name of a database column or of the model's field. With a SQLAlchemy model, a provider also loads the class's subclasses, unless they have separate tables without a parent row. Code that works with any app's users, such as a package's command, reads the class and its fields from the provider's `model`, `email_field`, `password_field` and `remember_token_field` (`None` if the model has no such column), and saves a new user with `await users.create(**fields)`, where the password is already hashed.
@@ -342,26 +342,7 @@ form = await request.validate(RegisterForm, field("email", Unique("users", "emai
 
 **Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, resend_seconds=60, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` when it sent nothing; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. Queue it (`make_password_reset_sender(app.mail, queue=True)` from `karu.mail`) instead of sending it there, with a queue driver other than `sync`: otherwise the response takes longer for addresses that have an account. An address gets at most one link per `resend_seconds`, counted in the database for all servers. A request that comes sooner returns `False`, as for an unknown email, and the link that was sent stays valid. Tell everyone to wait before they ask again. A link that was used, or whose mail raised in `on_send_reset`, doesn't count, and `resend_seconds=0` turns the wait off. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
 
-**Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`) with a `WWW-Authenticate: Bearer` header. `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
-
-```python
-async def api_token_user(request: Request) -> ApiPrincipal | None:
-    raw = request.bearer_token()
-    if raw is None:
-        return None
-    digest = hashlib.sha256(raw.encode()).hexdigest()
-    row = await request.app.db.table("api_tokens").where("token_hash", digest).first()
-    return ApiPrincipal(id=row["user_id"], abilities=row["abilities"]) if row else None
-
-
-router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only needs an `id`
-```
-
-Requests that the guard refuses never reach a `Throttle` that comes after it, so wrong tokens aren't counted there. Put a `Throttle` in front of the guard too, with a higher limit, because it counts by network and one network can have many clients:
-
-```python
-router.middleware(Throttle(300, 60), via(api_token_user), Throttle(60, 60)).group(api_routes)
-```
+**Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`) with a `WWW-Authenticate: Bearer` header. `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. For bearer tokens, use [API tokens](#api-tokens). Your own resolver is for other schemes, such as a key in another header.
 
 `auth.id()` returns the principal's `auth_id()`, else its `int`/`str` `id` attribute, so token principals and `set_current_user()` guests need not implement the whole `Authenticatable` protocol; a bound principal with neither raises `TypeError` instead of returning `None` (so per-user rate-limit or cache keys never collapse into one shared bucket).
 - **Sending the verification mail.** Queue it, or a mail server that is down fails the registration after the user was saved: `await send_verification_email(request.app, user, "verification.verify", make_verification_sender(request.app.mail, queue=True))`, with the name of your route that calls `verify_email_request`. With `QUEUE_DRIVER=sync`, the default, the mail is still sent during the request; choose another driver and run `queue:work` in production.
@@ -371,6 +352,70 @@ router.middleware(Throttle(300, 60), via(api_token_user), Throttle(60, 60)).grou
 > **The column behind `remember_token()`:** In a SQLAlchemy model, write `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)`. The field can't be called `remember_token`, because `Authenticatable` has a method of that name. Pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
 >
 > **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx2` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
+
+### API tokens
+
+Karu keeps API tokens in a table: a hash of the secret, a name, scopes, an optional expiry, the last use, and optionally the user they act for. Add the table with a migration:
+
+```python
+from karu.auth import create_api_tokens_table
+from karu.migrate import Migration
+from karu.schema import Schema
+
+
+async def up(schema: Schema) -> None:
+    await create_api_tokens_table(schema, users_table="users")
+
+
+MIGRATION = Migration(name="m<time>_create_api_tokens", up=up)
+```
+
+With `users_table`, a token can belong to a user, and deleting the user deletes their tokens. Pass `user_key="uuid"` or `"ulid"` if that is what the table's `id` is. Leave `users_table` out in an app without users.
+
+Sign requests in with `via(api_token)`, and name what a route needs with `RequireTokenScopes`:
+
+```python
+from karu.auth import RequireTokenScopes, api_token, via
+from karu.rate import Throttle
+
+
+def register(router: Router, cfg: Config) -> None:
+    router.middleware(Throttle(300, 60), via(api_token), Throttle(60, 60)).group(_with_token)
+
+
+def _with_token(router: Router) -> None:
+    router.get("/orders", orders.index).middleware(RequireTokenScopes("orders:read"))
+    router.post("/orders", orders.store).middleware(RequireTokenScopes("orders:write"))
+```
+
+- **Two throttles.** Requests that the guard refuses never reach the second `Throttle`, which counts each user or token. The first one counts them by network. Give it a higher limit, because one network can have many clients.
+- **Who is signed in.** `auth.user()` is the token's user, so policies work as they do with a session. A token without a user, for a program rather than a person, is itself the user: an `ApiToken`. Its `auth.id()` is `token:` and the id of the token, which no user has and no later token gets. Check the type in policies that serve both, as `Ability(..., user_type=User)` does. `auth.current_token()` returns the token in both cases, and `None` when the request came without one.
+- **Scopes** are names of your choice, in ASCII without spaces, quotes and backslashes, and `"*"` stands for all of them. `RequireTokenScopes` answers `403` unless the token has every scope it names. `auth.token_allows("orders:write")` asks the same in a handler or policy. Scopes limit tokens, not people: with `via(api_token).or_session(guard)`, a user who signed in with a session has every scope. They don't replace policies: a scope says what the token may do, and a policy says to which rows.
+- The OpenAPI document lists the scopes of each route.
+
+`app.api_tokens` manages the tokens:
+
+```python
+created = await request.app.api_tokens.create(
+    "Laptop", user=user, scopes=["orders:read"], expires_in=timedelta(days=90)
+)
+created.plain_text  # show it now: only its hash is stored
+```
+
+| Method | Does |
+| --- | --- |
+| `await create(name, scopes=[...], user=user, expires_in=...)` | Stores a token and returns a `NewApiToken` with `token` and `plain_text`. Leave `user` out for a program; `None` is refused, so that a guest never makes one by accident. Without `expires_in` it works until it is revoked |
+| `await all(owner=user)` | The user's tokens, the newest first. Without `owner`, everyone's |
+| `await revoke(token_id, owner=user)` | Deletes a token and returns whether there was one. Always pass `owner` when the id comes from a user, so that they can't revoke someone else's |
+| `await revoke_all(owner=user)` | Deletes all the user's tokens |
+| `await prune(older_than=timedelta(days=30))` | Deletes tokens that expired that long ago |
+| `await find(plain_text)` | The `ApiToken` with this secret, or `None`. To sign requests in, use `authenticate(request)`, which also applies the scopes |
+
+From the command line: `token:create <name> --scope=<scope> [--user=<id>] [--days=<n>]`, `token:list`, `token:revoke <id>` and `token:prune --days=<n>`, which you can put on the schedule.
+
+Tokens keep working when the user changes their password. Call `revoke_all(owner=user)` where that should end them. A revoked token is refused from the next request on, but a WebSocket that is already open stays open: `broadcast.disconnect_user(user)` closes it.
+
+For a second class of users, give them a table and a store of their own: `create_api_tokens_table(schema, users_table="admins", table="admin_tokens")` and `via(lambda request: ApiTokens(request.app.db, admins, table="admin_tokens").authenticate(request))`. Pass the user as `owner=` there, not a token of the other store.
 
 ## Social OAuth2 (`karu.auth.social`)
 

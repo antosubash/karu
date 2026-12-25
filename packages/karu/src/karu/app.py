@@ -44,6 +44,7 @@ from karu.web.send import ASGISend
 
 if TYPE_CHECKING:
     from karu.auth.social.providers import SocialManager
+    from karu.auth.tokens import ApiTokens
     from karu.brand.css import ThemeStylesheet
     from karu.brand.models import Brand
     from karu.cache.manager import CacheManager
@@ -263,6 +264,13 @@ class App(
         from karu.auth.default_guard import default_session_guard
 
         return default_session_guard(self)
+
+    @property
+    def api_tokens(self) -> ApiTokens:
+        """The API tokens in the app's database, for the users of ``Options.users``."""
+        from karu.auth.tokens import ApiTokens
+
+        return ApiTokens(self.db, self.users)
 
     @property
     def social(self) -> SocialManager:

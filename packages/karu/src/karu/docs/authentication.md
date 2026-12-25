@@ -2,7 +2,7 @@
 
 Sign-up, login, logout, email verification and password reset for an app made by `karu new` with React pages. Karu has the parts; the handlers, pages and routes are yours. Follow the steps in order, and the app's own tests pass at the end.
 
-The reference for each part is in [Validation and Security](validation-and-security.md#authentication--authorization-karuauth). With `--ssr`, add a `User` model, render templates and put `{{ csrf_field() }}` in each form. This guide is not for an app made with `--api`, which has no sessions: it signs requests in with [tokens](validation-and-security.md#authentication--authorization-karuauth) (`via()`).
+The reference for each part is in [Validation and Security](validation-and-security.md#authentication--authorization-karuauth). With `--ssr`, add a `User` model, render templates and put `{{ csrf_field() }}` in each form. This guide is not for an app made with `--api`, which has no sessions: it signs requests in with [API tokens](validation-and-security.md#api-tokens).
 
 ## What the new app already has
 

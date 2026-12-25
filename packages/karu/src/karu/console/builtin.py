@@ -386,6 +386,12 @@ def default_commands() -> tuple[Command, ...]:
 
         cmds.append(AIPruneCommand())
     if importlib.util.find_spec("sqlalchemy") is not None:
+        from karu.auth.token_commands import (
+            TokenCreateCommand,
+            TokenListCommand,
+            TokenPruneCommand,
+            TokenRevokeCommand,
+        )
         from karu.migrate.commands import (
             MigrateCheckCommand,
             MigrateCommand,
@@ -403,6 +409,10 @@ def default_commands() -> tuple[Command, ...]:
                 MigrateStatusCommand(),
                 SchemaDumpCommand(),
                 DbSeedCommand(),
+                TokenCreateCommand(),
+                TokenListCommand(),
+                TokenRevokeCommand(),
+                TokenPruneCommand(),
             )
         )
     return tuple(cmds)

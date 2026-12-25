@@ -299,7 +299,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         errors = set(facts.raised)
         if mw_hints.auth_schemes:
             errors.add(401)
-        if mw_hints.verified_email:
+        if mw_hints.verified_email or mw_hints.token_scopes:
             errors |= {401, 403}
         if mw_hints.throttled:
             errors.add(429)
@@ -357,7 +357,10 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                         {k: list(v) for k, v in item.items()} for item in meta.security
                     ]
                 elif mw_hints.auth_schemes:
-                    op["security"] = [{name: []} for name in mw_hints.auth_schemes]
+                    op["security"] = [
+                        {name: list(mw_hints.token_scopes) if name == BEARER_SCHEME else []}
+                        for name in mw_hints.auth_schemes
+                    ]
                     used_schemes.update(mw_hints.auth_schemes)
                 if all_params:
                     op["parameters"] = [dict(p) for p in all_params]

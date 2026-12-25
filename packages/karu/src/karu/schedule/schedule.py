@@ -9,6 +9,7 @@ from typing import Any, Literal, Self
 
 from karu._internal.callables import callable_name
 from karu._internal.checks import positive_seconds
+from karu._internal.signals import keep_signal_handlers
 from karu.dates._tz import resolve_timezone
 from karu.queue.job import job_name_of
 from karu.schedule._events import (
@@ -17,6 +18,7 @@ from karu.schedule._events import (
     ScheduledTaskSkipped,
     ScheduledTaskStarting,
     ScheduleRunReport,
+    TaskOutcome,
 )
 from karu.schedule._helpers import (
     between_window,
@@ -34,6 +36,7 @@ __all__ = [
     "ScheduledTaskFinished",
     "ScheduledTaskSkipped",
     "ScheduledTaskStarting",
+    "TaskOutcome",
 ]
 
 
@@ -219,10 +222,18 @@ class ScheduledTask:
                 return False
         return True
 
-    def next_due(self, now: datetime) -> datetime:
-        """Next run time, as an aware datetime in the task's timezone."""
+    def next_due(self, now: datetime) -> datetime | None:
+        """Next run time, as an aware datetime in the task's timezone.
+
+        None for a date that never comes, such as 30 February.
+        """
         croniter = require_croniter()
-        result: datetime = croniter(self.expr, self._local(now)).get_next(datetime)
+        from croniter import CroniterBadDateError
+
+        try:
+            result: datetime = croniter(self.expr, self._local(now)).get_next(datetime)
+        except CroniterBadDateError:
+            return None
         return result
 
 
@@ -294,6 +305,28 @@ class Schedule:
                     f"Unknown job: {job_name_of(task.target)}. Add it to the app's jobs."
                 )
         return problems
+
+    def key_of(self, task: ScheduledTask) -> str:
+        """Return what tells the task apart from the others, the same in every process.
+
+        This is its ``name()``, so tasks that share one can't be told apart. Without a name it is
+        its ``display_name()``, with a number after it if an earlier task has the same.
+        """
+        for key, known in self._keyed_tasks():
+            if known is task:
+                return key
+        raise ValueError(f"{task.display_name()!r} isn't a task of this schedule.")
+
+    async def run_task(self, app: Any, task: ScheduledTask) -> TaskOutcome:
+        """Run one of the tasks now, whether or not it is due, and return how it went.
+
+        ``when()``, ``between()`` and ``on_one_server()`` say when and where the schedule runs it,
+        so they don't count here. ``without_overlapping()`` does: the outcome is then ``skipped``.
+        """
+        from karu.schedule import _runner
+
+        with keep_signal_handlers():
+            return await _runner.run_by_hand(app, task, self.key_of(task))
 
     async def run_due_report(
         self, app: Any, *, now: datetime | None = None, printed: bool = False

@@ -144,7 +144,9 @@ async def test_scheduled_task_timezone_controls_cron_matching() -> None:
     summer_17_utc = datetime(2026, 7, 1, 17, 0, tzinfo=UTC)  # 18:00 BST
     assert await london.is_due(summer_17_utc)
     assert not await utc.is_due(summer_17_utc)
-    assert london.next_due(summer_17_utc).isoformat() == "2026-07-02T18:00:00+01:00"
+    due = london.next_due(summer_17_utc)
+    assert due is not None
+    assert due.isoformat() == "2026-07-02T18:00:00+01:00"
     with pytest.raises(ValueError, match="Unknown timezone"):
         sched.call(_fine).timezone("Mars/Olympus")
 

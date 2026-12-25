@@ -13,6 +13,7 @@ from karu.schedule.schedule import (
     ScheduledTaskSkipped,
     ScheduledTaskStarting,
     ScheduleRunReport,
+    TaskOutcome,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "ScheduledTaskFinished",
     "ScheduledTaskSkipped",
     "ScheduledTaskStarting",
+    "TaskOutcome",
 ]

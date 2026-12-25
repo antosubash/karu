@@ -26,7 +26,7 @@ A **module** is everything one resource needs, spread over the standard folders 
 | Seeder | `app/database/seeders/post_seeder.py` | `PostSeeder = seeder("posts", ...)` | `SEEDERS` |
 | Handler | `app/handlers/posts.py`, JSON in `api_posts.py` | `async def index(request: Request) -> Response`, ... | `router.resource(...)` in `app/routes/` |
 | Form | the handler's file | `class PostForm(BaseModel)` | |
-| Action | `app/actions/publish_post.py` | `async def publish_post(...)` | |
+| Action, or your own `via()` resolver | `app/actions/publish_post.py` | `async def publish_post(...)`, and the types that only it returns | |
 | Event | `app/events/post_published.py` | frozen dataclass `PostPublished` | |
 | Listener | `app/listeners/queue_post_mail.py` | `async def` or `def` `queue_post_mail(event: PostPublished) -> None` | `LISTENERS`, with its event |
 | Job | `app/jobs/mail_author.py` | `@job @dataclass(slots=True) class MailAuthor` | `JOBS` |
@@ -35,6 +35,7 @@ A **module** is everything one resource needs, spread over the standard folders 
 | Command | `app/commands/publish_drafts.py` | `class PublishDrafts`, named `posts:publish-drafts` | `COMMANDS` |
 | Workflow | `app/workflows/import_posts.py` | `class ImportPosts(Workflow)` | `WORKFLOWS` |
 | Agent | `app/agents/assistant.py` | `assistant = Agent(...)` | |
+| Page builder block | `app/blocks/testimonial.py` | `Testimonial = Component(...)` | the `components` of the builder |
 | Feature flag, validation rule | `app/features/`, `app/rules/` | named like the file | |
 | Page | `resources/js/pages/Posts/Index.tsx` | default export; `"Posts/Index"` in the handler | |
 | Template | `resources/views/pages/posts/index.html` | `"pages/posts/index"` in the handler | |

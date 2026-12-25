@@ -9,11 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from karu._internal.callables import call_with_accepted
+from karu._internal.choices import one_of
 from karu._internal.clock import AppClockProxy
 from karu._internal.fs import resolve_app_dir
 from karu._internal.redis_config import check_connection, connection_for
 
 _logger = logging.getLogger("karu.runtime")
+_CACHE_DRIVERS = ("memory", "redis", "database", "file", "failover", "discard")
 
 __all__ = ["build_cache", "validate_cache_config"]
 
@@ -44,12 +46,14 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
                 errors.append(ValueError("Options.cache_stores must include a 'default' store."))
             return
     driver = cfg.cache.driver
-    if driver in ("memory", "database", "file", "failover", "discard"):
+    if driver != "redis" and driver in _CACHE_DRIVERS:
         return
     if driver == "redis":
         check_connection("cache", opts, cfg, errors)
         return
-    errors.append(ValueError(f"Unsupported CACHE_DRIVER: {driver!r}."))
+    errors.append(
+        ValueError(f"Unsupported CACHE_DRIVER: {driver!r}. Use one of: {one_of(_CACHE_DRIVERS)}.")
+    )
 
 
 def _build_redis_cache_store(app: Any, clock: Any) -> Any:
@@ -141,5 +145,7 @@ def build_cache(app: Any) -> Any:
         elif driver == "memory":
             stores = {"default": MemoryStore(clock=clock_proxy)}
         else:
-            raise ValueError(f"Unsupported CACHE_DRIVER: {driver!r}.")
+            raise ValueError(
+                f"Unsupported CACHE_DRIVER: {driver!r}. Use one of: {one_of(_CACHE_DRIVERS)}."
+            )
     return CacheManager(stores, clock=clock_proxy)

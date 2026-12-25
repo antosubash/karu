@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from karu._boot_lifecycle import log_app_warning
 from karu._internal.callables import resolve_option_or_factory
+from karu._internal.choices import one_of
 from karu._internal.clock import AppClockProxy
 from karu._internal.errors import StartupError
 from karu._internal.fs import resolve_app_dir
@@ -83,7 +84,12 @@ def _public_s3_config(cfg: FilesystemsConfig) -> S3Config:
 def _validate_search_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
     driver = cfg.search.driver
     if opts.search_engine is None and driver not in _BUILTIN_SEARCH_DRIVERS:
-        errors.append(ValueError(f"Unsupported SEARCH_DRIVER: {driver!r}."))
+        errors.append(
+            ValueError(
+                f"Unsupported SEARCH_DRIVER: {driver!r}. "
+                f"Use one of: {one_of(_BUILTIN_SEARCH_DRIVERS)}."
+            )
+        )
     models = (*registrar.searchable_items, *(opts.searchable_models or ()))
     if not models:
         return
@@ -101,7 +107,12 @@ def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     if opts.ai_conversation_store is None:
         store = cfg.ai.conversation_store
         if store not in _BUILTIN_AI_STORES:
-            errors.append(ValueError(f"Unsupported AI_CONVERSATION_STORE: {store!r}."))
+            errors.append(
+                ValueError(
+                    f"Unsupported AI_CONVERSATION_STORE: {store!r}. "
+                    f"Use one of: {one_of(_BUILTIN_AI_STORES)}."
+                )
+            )
     if not 0 <= cfg.ai.timeout < float("inf"):
         errors.append(ValueError(f"AI_TIMEOUT must be 0 or more seconds, got {cfg.ai.timeout}."))
     if isinstance(opts.ai_model, str):
@@ -126,21 +137,36 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
     if opts.session_store is None:
         session_driver = cfg.session.driver
         if session_driver not in _BUILTIN_SESSION_DRIVERS:
-            errors.append(ValueError(f"Unsupported SESSION_DRIVER: {session_driver!r}."))
+            errors.append(
+                ValueError(
+                    f"Unsupported SESSION_DRIVER: {session_driver!r}. "
+                    f"Use one of: {one_of(_BUILTIN_SESSION_DRIVERS)}."
+                )
+            )
         elif session_driver == "redis":
             check_connection("session", opts, cfg, errors)
 
     custom_mailers = set(registrar.mailer_items) | set(opts.mailers or ())
     mailer = _resolve_backend_name(str(cfg.mail.mailer), custom_mailers, _BUILTIN_MAILERS)
     if mailer not in _BUILTIN_MAILERS and mailer not in custom_mailers:
-        errors.append(ValueError(f"Unsupported MAIL_MAILER: {mailer!r}."))
+        errors.append(
+            ValueError(
+                f"Unsupported MAIL_MAILER: {mailer!r}. "
+                f"Use one of: {one_of(_BUILTIN_MAILERS | custom_mailers)}."
+            )
+        )
 
     custom_disks = set(registrar.disk_items) | set(opts.disks or ())
     disk = _resolve_backend_name(
         str(cfg.filesystems.default), custom_disks, _BUILTIN_FILESYSTEM_DISKS
     )
     if disk not in _BUILTIN_FILESYSTEM_DISKS and disk not in custom_disks:
-        errors.append(ValueError(f"Unsupported FILESYSTEM_DISK: {disk!r}."))
+        errors.append(
+            ValueError(
+                f"Unsupported FILESYSTEM_DISK: {disk!r}. "
+                f"Use one of: {one_of(_BUILTIN_FILESYSTEM_DISKS | custom_disks)}."
+            )
+        )
     elif disk == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip():
         errors.append(ValueError("FILESYSTEM_DISK is 's3' but S3_BUCKET is not configured."))
     wants_bucket = cfg.filesystems.public_driver == "s3" and "public" not in custom_disks
@@ -155,7 +181,12 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
     if opts.feature_store is None:
         feature_store = cfg.features.store
         if feature_store not in _BUILTIN_FEATURE_STORES:
-            errors.append(ValueError(f"Unsupported FEATURE_STORE: {feature_store!r}."))
+            errors.append(
+                ValueError(
+                    f"Unsupported FEATURE_STORE: {feature_store!r}. "
+                    f"Use one of: {one_of(_BUILTIN_FEATURE_STORES)}."
+                )
+            )
     _validate_search_config(opts, cfg, registrar, errors)
     _validate_ai_config(opts, cfg, errors)
 

@@ -188,6 +188,11 @@ class Migrator:
                 )
         return out
 
+    async def missing(self) -> list[str]:
+        """Migrations the database has run that are no longer registered."""
+        registered = {migration.name for migration in self.migrations}
+        return sorted(name for name in await self._applied_rows() if name not in registered)
+
     async def _run_unlocked(self) -> list[str]:
         existing_tables = set(await self.schema.tables())
         user_tables = existing_tables - {self.table}
@@ -207,13 +212,17 @@ class Migrator:
         next_batch = max((int(r["batch"]) for r in applied.values()), default=0) + 1
         ran: list[str] = []
         for mig in pending:
-            if mig.no_transaction:
-                await mig.up(self.schema)
-                await self._record(mig.name, next_batch)
-            else:
-                async with self.schema.transaction():
+            try:
+                if mig.no_transaction:
                     await mig.up(self.schema)
                     await self._record(mig.name, next_batch)
+                else:
+                    async with self.schema.transaction():
+                        await mig.up(self.schema)
+                        await self._record(mig.name, next_batch)
+            except Exception as exc:
+                exc.add_note(f"While running migration {mig.name}.")
+                raise
             ran.append(mig.name)
         return ran
 

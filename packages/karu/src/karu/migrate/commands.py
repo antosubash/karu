@@ -113,7 +113,9 @@ class MigrateStatusCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()
-        statuses = await c.app.migrator().status()
+        migrator = c.app.migrator()
+        statuses = await migrator.status()
+        missing = await migrator.missing()
         if c.params["json"]:
             records = [
                 {
@@ -124,6 +126,10 @@ class MigrateStatusCommand:
                     "ran_at": str(item.ran_at) if item.ran_at is not None else None,
                 }
                 for item in statuses
+            ]
+            records += [
+                {"migration": name, "status": "Missing", "ran": True, "batch": None, "ran_at": None}
+                for name in missing
             ]
             c.echo_raw(encode_json_str(records))
             return 0
@@ -136,12 +142,15 @@ class MigrateStatusCommand:
             )
             for item in statuses
         ]
+        rows += [(name, "Missing", "-", "-") for name in missing]
         c.table(
             ("Migration", "Status", "Batch", "Ran At"),
             rows,
             title="Migration Status",
             no_wrap_columns=("Status", "Batch"),
         )
+        if missing:
+            c.warning("Missing migrations ran on this database but are not registered any more.")
         return 0
 
 

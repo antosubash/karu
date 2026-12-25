@@ -192,7 +192,10 @@ class RouteListCommand:
 
         c.require_app()
         health, ready = _probe_paths(c.app)
-        items = format_route_list_items(c.app.route_entries(), health, ready)
+        items = sorted(
+            format_route_list_items(c.app.route_entries(), health, ready),
+            key=lambda row: (row[1], row[0]),
+        )
         if c.params["json"]:
             c.echo_raw(
                 encode_json_str([dict(zip(ROUTE_LIST_KEYS, row, strict=True)) for row in items])

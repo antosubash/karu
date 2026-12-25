@@ -143,8 +143,9 @@ end
 return 1
 """
 
-# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key, failed_hash]
-# ARGV: [job_id, owner_token, fail_uuid, failed_json]
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key, failed_hash,
+#        failed_times_zset]
+# ARGV: [job_id, owner_token, fail_uuid, failed_json, failed_at]
 FAIL_SCRIPT = """
 if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
   return redis.call('EXISTS', KEYS[5])
@@ -155,5 +156,6 @@ redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
 redis.call('SET', KEYS[5], '1', 'EX', 60)
 redis.call('HSET', KEYS[6], ARGV[3], ARGV[4])
+redis.call('ZADD', KEYS[7], ARGV[5], ARGV[3])
 return 1
 """

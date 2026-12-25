@@ -86,6 +86,31 @@ async def _fail(driver: Any, name: str = "job", payload: dict[str, Any] | None =
     return await driver.fail(*await driver.pop(("default",)), ValueError("no"), connection="main")
 
 
+async def test_redis_finds_the_newest_without_reading_the_others() -> None:
+    clock = FrozenClock(START)
+    async with _driver("redis", clock) as driver:
+        uuids = []
+        for _number in range(4):
+            uuids.append(await _fail(driver))
+            clock.travel(timedelta(minutes=1))
+        read = AsyncMock(wraps=driver.failed_jobs)
+        driver.failed_jobs = read
+        assert [r["uuid"] for r in await driver.latest_failed(2)] == [uuids[3], uuids[2]]
+        read.assert_not_awaited()
+
+        # What an older version stored has no time of its own, and what it deleted still has one.
+        await driver._client.zrem(driver._failed_times_k(), uuids[2])
+        assert [r["uuid"] for r in await driver.latest_failed(2)] == [uuids[3], uuids[2]]
+        # Both at once leave as many times as jobs.
+        await driver._client.zrem(driver._failed_times_k(), uuids[2])
+        await driver._client.hdel(driver._failed_k(), uuids[3])
+        assert [r["uuid"] for r in await driver.latest_failed(2)] == [uuids[2], uuids[1]]
+        assert await driver.forget_failed(uuids[2])
+        assert await driver._client.zcard(driver._failed_times_k()) == 2
+        await driver.flush_failed()
+        assert await driver._client.zcard(driver._failed_times_k()) == 0
+
+
 async def test_two_clicks_queue_a_failed_job_once() -> None:
     driver = MemoryDriver()
     cache = CacheManager({"default": MemoryStore()})

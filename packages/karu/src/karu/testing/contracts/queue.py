@@ -7,7 +7,7 @@ import uuid
 from contextlib import suppress
 from typing import Any
 
-from karu.queue.contracts import JobEnvelope, Renewer, Sizer, now_ts
+from karu.queue.contracts import Failer, JobEnvelope, Renewer, Sizer, now_ts
 from karu.testing.contracts._helpers import require_capability as check
 
 __all__ = ["contract_queue_driver"]
@@ -30,7 +30,7 @@ def _make_envelope(
 async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> None:
     """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed.
 
-    ``Renewer`` is checked too when the driver has it.
+    ``Renewer`` and ``latest_failed()`` are checked too when the driver has them.
     """
     other_queue = f"{queue}_other"
     if isinstance(driver, Sizer):
@@ -126,6 +126,9 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         check(got_delayed.payload == {"delayed": True}, "delayed job payload mismatch")
         await driver.ack(receipt_delayed)
 
+        if isinstance(driver, Failer) and hasattr(driver, "latest_failed"):
+            await _check_latest_failed(driver, queue)
+
         # Clear (when driver implements Sizer)
         if isinstance(driver, Sizer):
             await driver.push(_make_envelope(queue, "contract.clear", {"n": 1}))
@@ -140,3 +143,23 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
             with suppress(Exception):
                 await driver.clear(queue)
                 await driver.clear(other_queue)
+
+
+async def _check_latest_failed(driver: Any, queue: str) -> None:
+    uuids: list[str] = []
+    for number in range(2):
+        await driver.push(_make_envelope(queue, "contract.failed", {"n": number}))
+        popped = await driver.pop([queue])
+        if popped is None:
+            raise AssertionError("pop() must return the job that is going to fail")
+        uuids.append(await driver.fail(*popped, ValueError("contract"), connection="contract"))
+        await asyncio.sleep(0.01)
+    older, newer = uuids
+    both = [record["uuid"] for record in await driver.latest_failed(2)]
+    check(both == [newer, older], "latest_failed() must return the newest first")
+    one = [record["uuid"] for record in await driver.latest_failed(1)]
+    check(one == [newer], "latest_failed() must return no more than its limit")
+    await driver.forget_failed(newer)
+    left = [record["uuid"] for record in await driver.latest_failed(1)]
+    check(left == [older], "latest_failed() must leave out a forgotten job")
+    await driver.forget_failed(older)

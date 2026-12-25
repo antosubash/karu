@@ -1,6 +1,6 @@
 [project]
 name = "karu-admin"
-version = "0.1.0"
+version = "0.2.2"
 description = "An admin panel for Karu apps"
 readme = "README.md"
 license = "MIT"
@@ -21,14 +21,14 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP",
     "Typing :: Typed",
 ]
-# Before publishing, raise this to the first release after 0.2.2: the package needs its additions.
+# The release workflow sets this to the version of the release, which is the same for both.
 dependencies = ["karu[db,i18n]>=0.2.2"]
 
 [project.urls]
 Homepage = "https://github.com/antosubash/karu"
 Repository = "https://github.com/antosubash/karu"
 Documentation = "https://github.com/antosubash/karu/blob/main/packages/karu-admin/README.md"
-Changelog = "https://github.com/antosubash/karu/blob/main/packages/karu-admin/CHANGELOG.md"
+Changelog = "https://github.com/antosubash/karu/blob/main/CHANGELOG.md"
 Issues = "https://github.com/antosubash/karu/issues"
 
 [dependency-groups]

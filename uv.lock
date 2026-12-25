@@ -1055,7 +1055,7 @@ provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webh
 
 [[package]]
 name = "karu-admin"
-version = "0.1.0"
+version = "0.2.2"
 source = { editable = "packages/karu-admin" }
 dependencies = [
     { name = "karu", extra = ["db", "i18n"] },

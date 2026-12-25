@@ -39,8 +39,11 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       release_sha: ${{ steps.commit_bump.outputs.release_sha }}
+      admin: ${{ steps.admin.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # with the tags, to see what changed since the last release
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
@@ -96,9 +99,15 @@ jobs:
               if res.stdout.strip():
                   raise SystemExit(f"Tag {tag} already exists on origin")
 
+          manifests = (
+              "pyproject.toml",
+              "packages/karu/pyproject.toml",
+              "packages/karu-admin/pyproject.toml",
+              "starter/pyproject.toml",
+          )
           bumped = False
           if event == "workflow_dispatch" and expected != current:
-              for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
+              for rel in manifests:
                   p = Path(rel)
                   text = p.read_text("utf-8")
                   updated, count = re.subn(
@@ -109,6 +118,14 @@ jobs:
                   )
                   assert count == 1, f"Failed to update version in {rel}"
                   p.write_text(updated, encoding="utf-8")
+              admin_toml = Path("packages/karu-admin/pyproject.toml")
+              updated, count = re.subn(
+                  r"(?m)^(dependencies = \[\"karu\[[^\]]*\]>=)[^\"]+",
+                  rf"\g<1>{expected}",
+                  admin_toml.read_text("utf-8"),
+              )
+              assert count == 1, "Failed to update the Karu that karu-admin requires"
+              admin_toml.write_text(updated, encoding="utf-8")
               init_py = Path("packages/karu/src/karu/__init__.py")
               updated, count = re.subn(
                   r"(?m)^__version__ = \"[^\"]+\"$",
@@ -127,6 +144,21 @@ jobs:
           print(f"Release version: {expected} (tag {tag}, bumped={bumped})")
           '
 
+      # Against HEAD, so without the new version number. A release that couldn't publish the panel
+      # has no tag, so its changes count again.
+      - name: See if the admin panel changed since the last release
+        id: admin
+        env:
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+        run: |
+          last="$(git describe --tags --abbrev=0 --match 'v*' --exclude "$TAG_NAME" HEAD)"
+          changed=true
+          if git diff --quiet "$last" HEAD -- packages/karu-admin ':!packages/karu-admin/tests'; then
+            changed=false
+          fi
+          echo "Admin panel changed since $last: $changed"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
       - name: Update lockfile after version bump
         if: ${{ steps.meta.outputs.bumped == 'true' }}
         run: uv lock
@@ -144,7 +176,12 @@ jobs:
 
           expected = os.environ["EXPECTED_VERSION"]
           assert karu.__version__ == expected, f"karu.__version__={karu.__version__!r} != {expected!r}"
-          for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
+          for rel in (
+              "pyproject.toml",
+              "packages/karu/pyproject.toml",
+              "packages/karu-admin/pyproject.toml",
+              "starter/pyproject.toml",
+          ):
               ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
               assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
           print(f"Verified all manifests and karu.__version__ == {expected}")
@@ -152,7 +189,9 @@ jobs:
 
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src packages/karu-admin tests starter
+      - run: uv run ty check packages/karu/src tests starter
+      - if: ${{ steps.admin.outputs.changed == 'true' }}
+        run: uv run ty check packages/karu-admin
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -178,7 +217,10 @@ jobs:
           pnpm --dir "$tmpd/tpl" run types:check
           pnpm --dir "$tmpd/tpl" run build
       - name: Run test suite
-        run: uv run pytest -m "not e2e" -n 4
+        run: uv run pytest tests -m "not e2e" -n 4
+      - name: Run the tests of the admin panel
+        if: ${{ steps.admin.outputs.changed == 'true' }}
+        run: uv run pytest packages/karu-admin/tests -n 4
 
       - name: Build sdist and wheel
         run: uv build --package karu --out-dir dist
@@ -205,6 +247,23 @@ jobs:
           (cd /tmp/karu-release-smoke && /tmp/karu-release-smoke/bin/karu new smoke_api --api)
           test -f /tmp/karu-release-smoke/smoke_api/main.py
 
+      - name: Build the admin panel and check that its wheel is complete
+        if: ${{ steps.admin.outputs.changed == 'true' }}
+        run: |
+          uv build --package karu-admin --out-dir dist-admin
+          uv run --with twine twine check --strict dist-admin/*
+          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-admin/*.whl
+          /tmp/karu-release-smoke/bin/python -c '
+          import karu_admin
+          from pathlib import Path
+
+          def files(root):
+              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
+
+          built, source = files(Path(karu_admin.__file__).parent), files(Path("packages/karu-admin/src/karu_admin"))
+          assert built == source, built ^ source
+          '
+
       - name: Commit and push version bump
         id: commit_bump
         env:
@@ -216,7 +275,7 @@ jobs:
           if [ "$BUMPED" = "true" ] && [ "$DRY_RUN" != "true" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add pyproject.toml packages/karu/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock
+            git add pyproject.toml packages/*/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock
             git commit -m "chore(release): ${TAG_NAME}"
             git push origin "HEAD:${REF_NAME}"
           fi
@@ -226,6 +285,12 @@ jobs:
         with:
           name: karu-dist
           path: dist/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ steps.admin.outputs.changed == 'true' }}
+        with:
+          name: karu-admin-dist
+          path: dist-admin/
 
   publish-pypi:
     needs: build
@@ -244,9 +309,30 @@ jobs:
         with:
           packages-dir: dist/
 
-  github-release:
+  # After Karu, which it requires. If only this fails, "Re-run failed jobs" finishes the release.
+  publish-admin:
     needs: [build, publish-pypi]
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+    if: ${{ needs.build.outputs.admin == 'true' }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: karu-admin-dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    needs: [build, publish-pypi, publish-admin]
+    # Also when the admin panel was left out, which skips its job.
+    if: >-
+      ${{ !cancelled() && needs.publish-pypi.result == 'success'
+      && (needs.publish-admin.result == 'success' || needs.publish-admin.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -257,7 +343,8 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: karu-dist
+          pattern: karu*-dist
+          merge-multiple: true
           path: dist/
 
       - name: Extract release notes from CHANGELOG.md

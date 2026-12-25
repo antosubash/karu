@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Karu** are documented in this file.
+All notable changes to **Karu** are documented in this file. That includes the `karu-admin` package, which has the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Admin panel:** the new package `karu-admin` adds a panel at `/admin`, with its own sign-in for the app's users.
+- **Admin panel:** `admin:grant`, `admin:revoke` and `admin:members` decide who may use it. `AdminPackage(can_enter=...)` replaces them.
+- **Admin panel:** `AdminPackage(resources=(Resource(Post),))` lists the app's models with search, sorting and pages, and shows each record.
+- **Admin panel:** `Resource(Post, can_create=..., can_edit=...)` lets admins add and change records, in a form made from the model's columns.
+- **Admin panel:** `Resource(Post, fields=..., rules=..., labels=...)` chooses what the form asks for, what the app checks in it, and what the fields are called.
+- **Admin panel:** `AdminPackage(can_operate=...)` shows the failed jobs to whom you choose, who can run them again or delete them. They also see the scheduled tasks and how the last run of each went, and can run one now. Run `migrate` for the new table. They can clear a cache store. In an app with workflows they see every run with its history, and can cancel it, or continue one that failed, was cancelled or lost its worker or job. In an app with feature flags they can turn those on or off for everyone, and give the decision back to the app.
+- **Admin panel:** **History** shows those same people who changed what in the panel. `admin:prune-history` deletes old entries. Run `migrate` for its table.
+- **Admin panel:** the first page shows those same people what needs attention, such as failed jobs, queues that no worker reads, late tasks and migrations that haven't run. `admin:check` lists the same in a terminal, or mails what is new.
+- **Admin panel:** `Resource(Post, can_delete=...)` lets admins delete records, and restore those of models with `orm.SoftDeletes`.
 - **Console:** `c.secret("Password")` asks a question in a command without showing what is typed.
 - **Auth:** `ModelUsers` has `create()`, `model`, `email_field`, `password_field` and `remember_token_field`, so that a package can create a user in any app.
 - **Auth:** `redirect_to` of `Authenticate`, `RedirectIfAuthenticated` and `RequireVerifiedEmail` can be a function that returns the address for each request.

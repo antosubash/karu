@@ -224,23 +224,20 @@ class RedisDriver:
         waiting: dict[str, float] = {}
         for name in await self._client.smembers(self._queue_names_k()):
             queue = decode_redis_text(name)
-            raw, delayed, reserved = await self._client.eval(
+            ready, delayed, reserved = await self._client.eval(
                 WAITING_SCRIPT,
-                4,
+                5,
                 self._ready_k(queue),
                 self._delayed_k(queue),
                 self._reserved_k(queue),
+                self._owners_k(queue),
                 self._queue_names_k(),
                 self._payload_prefix(),
                 queue,
             )
-            times = [float(delayed)] if delayed else []
+            times = [float(time) for time in (ready, delayed) if time]
             if reserved:
                 times.append(float(reserved) + self._retry_after)
-            if raw:
-                text = decode_redis_text(raw)
-                job = decode_reserved(text, job_id="", queue=queue, attempts=0)
-                times.append(job.available_at or now)  # an unreadable job has no time
             if times and (since := min(times)) <= now:
                 waiting[queue] = since
         return waiting

@@ -203,13 +203,14 @@ class DatabaseDriver:
         """Return since when each queue has a job that a worker could take. See ``Sizer``."""
         now = now_ts(self._clock)
         since = "CASE WHEN reserved_at IS NULL THEN available_at ELSE reserved_at + :hold END"
-        res = await self._db.exec(
+        rows = await self._db.select(
             f"SELECT queue, MIN({since}) AS since FROM {self._jobs_table} "  # noqa: S608
             "WHERE (reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale "
             "GROUP BY queue",
             {"hold": self._retry_after, "now": now, "stale": now - self._retry_after},
+            force_writer=True,
         )
-        return {str(row["queue"]): float(row["since"]) for row in res.rows}
+        return {str(row["queue"]): float(row["since"]) for row in rows}
 
     async def clear(self, queue: str = "default") -> int:
         sql = (

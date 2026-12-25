@@ -105,6 +105,8 @@ class MemoryDriver:
     def _reclaim_expired(self, queues: Sequence[str]) -> None:
         for rid in self._lapsed(queues):
             item = self._reserved.pop(rid)
+            lapsed_at = (item.reserved_at or 0) + self._retry_after
+            item.envelope = replace(item.envelope, available_at=lapsed_at)
             item.reserved_at = None
             self._queues.setdefault(item.envelope.queue, deque()).appendleft(item)
 

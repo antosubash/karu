@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 
 from karu.queue.contracts import Failer, JobEnvelope, Renewer, Sizer, now_ts
 from karu.testing.contracts._helpers import require_capability as check
 
-__all__ = ["contract_queue_driver"]
+__all__ = ["contract_lapsed_jobs", "contract_queue_driver"]
 
 
 def _make_envelope(
@@ -146,6 +147,32 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
             with suppress(Exception):
                 await driver.clear(queue)
                 await driver.clear(other_queue)
+
+
+async def contract_lapsed_jobs(driver: Any, *, queue: str = "contract_lapse") -> None:
+    """Check that jobs of dead workers wait from the time when their reservation lapsed.
+
+    Give it a driver with ``waiting_since()`` and an empty queue, whose reservations lapse within
+    a second, because this waits for them.
+    """
+    for number in range(2):
+        job = _make_envelope(queue, "contract.lapse", {"n": number})
+        await driver.push(replace(job, available_at=1.0))
+    check(await driver.waiting_since() == {queue: 1.0}, "waiting_since() must be the job's time")
+    earliest = now_ts() + driver.retry_after
+    for _job in range(2):
+        check(await driver.pop([queue]) is not None, "pop() must return both jobs")
+    latest = now_ts() + driver.retry_after
+    check(await driver.waiting_since() == {}, "waiting_since() must leave out running jobs")
+    await asyncio.sleep(latest - now_ts() + 0.05)
+    since = (await driver.waiting_since()).get(queue, 0.0)
+    check(
+        earliest <= since <= latest, f"waiting_since() must be the time of the lapse, not {since}"
+    )
+    # This takes back both jobs, and leaves one.
+    check(await driver.pop([queue]) is not None, "pop() must return a job whose worker died")
+    since = (await driver.waiting_since()).get(queue, 0.0)
+    check(earliest <= since <= latest, f"waiting_since() must stay the lapse's time, not {since}")
 
 
 async def _check_waiting_since(driver: Any, queue: str, other_queue: str) -> None:

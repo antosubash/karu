@@ -46,7 +46,8 @@ local since = false
 for i = 1, #ready do
   local raw = redis.call('GET', ARGV[1] .. ready[i])
   if raw then
-    since = redis.call('HGET', KEYS[4], ready[i])
+    -- A push that was sent twice can leave a ready copy of a job that a worker runs.
+    since = string.match(redis.call('HGET', KEYS[4], ready[i]) or '', '^lapsed:(.+)$')
     if not since then
       local readable, job = pcall(cjson.decode, raw)
       local available_at = readable and type(job) == 'table' and tonumber(job['available_at'])
@@ -78,12 +79,12 @@ for i = 1, #due do
   redis.call('ZREM', KEYS[2], due[i])
 end
 
--- A lapsed job has the time of its lapse for an owner, which is no worker's token.
+-- In place of a worker's token, the owner of a lapsed job is the time of its lapse.
 local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale, 'WITHSCORES', 'LIMIT', 0, 500)
 for i = 1, #expired, 2 do
   local lapsed_at = tonumber(expired[i + 1]) + now - stale
   redis.call('RPUSH', KEYS[1], expired[i])
-  redis.call('HSET', KEYS[4], expired[i], string.format('%.17g', lapsed_at))
+  redis.call('HSET', KEYS[4], expired[i], string.format('lapsed:%.17g', lapsed_at))
   redis.call('ZREM', KEYS[3], expired[i])
 end
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import importlib.util
 import logging
 import uuid
@@ -21,7 +20,6 @@ from karu.db import DB, open_db
 from karu.hash.hasher import Hasher
 from karu.mail.transports import LogTransport, MemoryTransport
 from karu.queue import JobEnvelope
-from karu.queue.contracts import now_ts
 from karu.queue.database import DatabaseDriver, create_queue_tables
 from karu.queue.drivers_local import MemoryDriver
 from karu.schema.runner import Schema
@@ -32,6 +30,7 @@ from karu.testing.contracts import (
     contract_cache_lock,
     contract_cache_store,
     contract_hasher,
+    contract_lapsed_jobs,
     contract_mail_transport,
     contract_queue_driver,
     contract_session_store,
@@ -180,37 +179,22 @@ async def test_queue_contract_redis() -> None:
         await driver.push(JobEnvelope(id="3", job_name="waits", payload={}, available_at=1.5))
         await client.set(f"{prefix}payload:1", "{")
         await client.delete(f"{prefix}payload:2")
+        await client.hset(f"{prefix}owners:default", "3", "123")  # a worker runs a copy of it
         assert await driver.waiting_since() == {"default": 1.5}
         await driver.clear()
     finally:
         await client.aclose()
 
 
-async def _check_lapsed_jobs(driver: Any) -> None:
-    """Check that jobs of dead workers wait from the lapse, on a driver that waits 0.2 seconds."""
-    for name in ("one", "two"):
-        await driver.push(JobEnvelope(id=name, job_name=name, payload={}, available_at=1.0))
-    assert await driver.waiting_since() == {"default": 1.0}
-    earliest = now_ts() + 0.2
-    for _job in range(2):
-        assert await driver.pop(["default"])
-    latest = now_ts() + 0.2
-    assert await driver.waiting_since() == {}
-    await asyncio.sleep(0.25)
-    assert earliest <= (await driver.waiting_since())["default"] <= latest
-    assert await driver.pop(["default"])  # which takes back both, and leaves one
-    assert earliest <= (await driver.waiting_since())["default"] <= latest
-
-
 async def test_lapsed_jobs_memory() -> None:
-    await _check_lapsed_jobs(MemoryDriver(retry_after=0.2))
+    await contract_lapsed_jobs(MemoryDriver(retry_after=0.2))
 
 
 async def test_lapsed_jobs_database(db_url: str) -> None:
     db = open_db(DatabaseConfig(url=SecretStr(db_url)))
     try:
         await create_queue_tables(Schema(db))
-        await _check_lapsed_jobs(DatabaseDriver(db, retry_after=0.2))
+        await contract_lapsed_jobs(DatabaseDriver(db, retry_after=0.2))
     finally:
         await db.close()
 
@@ -223,7 +207,7 @@ async def test_lapsed_jobs_redis() -> None:
     client = aioredis.from_url(require_redis())
     driver = RedisDriver(client, prefix=f"karu_q_{uuid.uuid4().hex[:8]}:", retry_after=0.2)
     try:
-        await _check_lapsed_jobs(driver)
+        await contract_lapsed_jobs(driver)
     finally:
         await driver.clear()
         await client.aclose()

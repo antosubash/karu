@@ -26,7 +26,7 @@ from karu.testing.contracts.mail import contract_mail_transport
 from karu.testing.contracts.notification import contract_notification_channel
 from karu.testing.contracts.orm import contract_orm_models
 from karu.testing.contracts.package import contract_package
-from karu.testing.contracts.queue import contract_queue_driver
+from karu.testing.contracts.queue import contract_lapsed_jobs, contract_queue_driver
 from karu.testing.contracts.queue_batches import contract_batch_repository
 from karu.testing.contracts.rate import contract_atomic_window_counter
 from karu.testing.contracts.search import contract_search_engine
@@ -53,6 +53,7 @@ __all__ = [
     "contract_feature_store",
     "contract_hasher",
     "contract_json_decimal_and_listeners",
+    "contract_lapsed_jobs",
     "contract_mail_transport",
     "contract_notification_channel",
     "contract_orm_models",

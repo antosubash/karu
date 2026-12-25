@@ -331,6 +331,7 @@ class Sizer(Protocol):
 
     A driver may also have ``waiting_since()``. For each queue with a job that a worker could take
     now, it returns the time from which the first of them could be taken, in seconds since 1970.
+    For a job whose reservation lapsed, that is the time of the lapse.
     """
 
     async def size(self, queue: str = "default") -> int: ...

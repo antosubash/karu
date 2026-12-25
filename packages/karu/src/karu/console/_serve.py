@@ -12,6 +12,7 @@ import sys
 import threading
 from collections.abc import Callable, Generator
 from typing import Any
+from urllib.parse import urlsplit
 
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
@@ -21,7 +22,16 @@ from karu.console._click import ValueOption
 from karu.log.logger import shows_errors_on_stderr
 from karu.log.stdlib import RedactingFormatter, StdlibLogHandler
 
-__all__ = ["HOST_OPTION", "GracefulServer", "build_uvicorn_config", "url_host"]
+__all__ = [
+    "HOST_OPTION",
+    "GracefulServer",
+    "build_uvicorn_config",
+    "shown_host",
+    "url_host",
+]
+
+# Addresses a browser on this machine also reaches as "localhost".
+_LOOPBACK = frozenset({"127.0.0.1", "0.0.0.0"})  # noqa: S104
 
 HOST_OPTION = ValueOption(["--host"], help="Address to listen on (SERVER_HOST).")
 
@@ -29,6 +39,17 @@ HOST_OPTION = ValueOption(["--host"], help="Address to listen on (SERVER_HOST)."
 def url_host(host: str) -> str:
     """``host`` as it is written in a URL: an IPv6 address goes in brackets."""
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def shown_host(host: str, app_url: str) -> str:
+    """The host to print for a server listening on ``host``.
+
+    ``localhost`` when ``APP_URL`` says so and it reaches the server: mailed links and cookies
+    belong to the ``APP_URL`` host.
+    """
+    if host in _LOOPBACK and urlsplit(app_url).hostname == "localhost":
+        return "localhost"
+    return url_host(host)
 
 
 def build_uvicorn_config(
@@ -108,9 +129,11 @@ class GracefulServer(uvicorn.Server):
         config: uvicorn.Config,
         *,
         on_exit: Callable[[], None] | None = None,
+        on_listening: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(config)
         self.on_exit = on_exit
+        self.on_listening = on_listening
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         try:
@@ -119,6 +142,15 @@ class GracefulServer(uvicorn.Server):
         finally:
             if not self.started:
                 _point_to_the_log()
+        if self.started and self.on_listening is not None:
+            self.on_listening(self._bound_port())
+
+    def _bound_port(self) -> int:
+        """The port listened on, which the system chose when the configured one is 0."""
+        for server in getattr(self, "servers", []):
+            for listener in server.sockets:
+                return listener.getsockname()[1]
+        return self.config.port
 
     def handle_exit(self, sig: int, frame: Any) -> None:
         if self.on_exit is not None:

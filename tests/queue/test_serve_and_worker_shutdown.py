@@ -27,7 +27,7 @@ async def test_serve_command_wires_shutdown_timeout_and_warns_on_multi_worker(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None) -> None:
+        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None, **_: Any) -> None:
             captured["proxy_headers"] = cfg.proxy_headers
             captured["timeout_graceful_shutdown"] = cfg.timeout_graceful_shutdown
             captured["host"] = cfg.host
@@ -66,7 +66,7 @@ async def test_serve_command_does_not_warn_for_single_worker(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None) -> None:
+        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None, **_: Any) -> None:
             captured["timeout_graceful_shutdown"] = cfg.timeout_graceful_shutdown
 
         async def serve(self) -> None:

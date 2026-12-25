@@ -15,6 +15,7 @@ from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.signals import stop_on_signals, wait_for_stop
 from karu.console._click import ValueOption
+from karu.console._reload import RELOAD_OPTION
 from karu.console.command import ConsoleContext
 from karu.schedule._helpers import require_croniter
 
@@ -111,6 +112,7 @@ class ScheduleWorkCommand:
             help="Check this often, instead of once at the start of every minute.",
         ),
         click.Option(["--quiet"], is_flag=True, help="Don't print a line for each task."),
+        RELOAD_OPTION,
     )
     with_ticks = True
     tick_process = "schedule"

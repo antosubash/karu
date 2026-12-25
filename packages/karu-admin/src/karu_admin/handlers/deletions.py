@@ -17,6 +17,7 @@ from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.settings import Settings
+from karu_admin.titles import titles_of
 from karu_admin.urls import address
 
 
@@ -34,7 +35,7 @@ async def create(request: Request) -> Response:
         "records/delete",
         {
             "section": section,
-            "key": text_of(key),
+            "key": (await titles_of(section, [key])).get(key) or text_of(key),
             "also": _named(lost),
             "back": address("records.show", section.name, key_text(key)),
             "send_to": address("deletions.store", section.name, key_text(key)),

@@ -272,8 +272,8 @@ msgid "Never"
 msgstr "Nunca"
 
 #: views/records/form.html views/records/index.html
-msgid "New record"
-msgstr "Nuevo registro"
+msgid "New: {name}"
+msgstr "Nuevo: {name}"
 
 #: views/history/index.html views/records/index.html views/workflows/index.html
 msgid "Next"

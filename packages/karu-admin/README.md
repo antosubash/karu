@@ -21,14 +21,22 @@ Options(
 )
 ```
 
-The panel signs people in with the app's own users, so `Options(users=...)` must be set, and `APP_KEY` too. Then create its tables and let someone in:
+The panel signs people in with the app's own users, so `Options(users=...)` must be set, and `APP_KEY` too. Then create its tables and set up the first admin:
 
 ```bash
 karu migrate
+karu admin:setup
+```
+
+`admin:setup` prints a signed link valid for 30 minutes. Open it in a browser to create the first admin account (or sign in with an existing one) and land straight on `/admin`. Once an admin exists, `/admin/setup` closes for good and returns 404. While there is no admin yet, opening `/admin` sends you to `/admin/setup`, which shows what still needs to be done (such as running `karu migrate` or `karu admin:setup`).
+
+You can also let someone in from the terminal at any time (which closes setup too if it was still open):
+
+```bash
 karu admin:grant ada@example.com
 ```
 
-Nobody can use the panel until you do this. If there is no account with that address, the command asks whether to create one, then for a name and a password. It can do that for models that build on `orm.Model` whose other required fields are text or yes-or-no, such as `is_staff`. In an app with other models or other required fields, create the account first. Only a yes (`y`, `yes`, `true` or `1`) creates it, so without input the command creates nothing. Open `/admin` and sign in.
+Nobody can use the panel until an admin is added. If there is no account with that address, the command asks whether to create one, then for a name and a password. Both `admin:setup` and `admin:grant` can create accounts for models that build on `orm.Model` whose other required fields are text or yes-or-no, such as `is_staff`. In an app with other models or other required fields, create the account first and sign in with it during setup or grant it with `admin:grant`. Only a yes (`y`, `yes`, `true` or `1`) creates it on the command line, so without input `admin:grant` creates nothing. Open `/admin` and sign in.
 
 If the app also has the [page builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages), the panel's menu links to it, and the builder links back. You sign in once for both. Each link is shown to everyone who is signed in there; the other side still checks who may use it.
 
@@ -184,6 +192,7 @@ Each problem is mailed when it appears, and then once a day while it lasts. When
 
 | Command | What it does |
 | --- | --- |
+| `admin:setup` | Prints a 30-minute signed link to set up the first admin in the browser |
 | `admin:grant <email>` | Lets a user in, and creates the account if needed |
 | `admin:revoke <email>` | Shuts a user out from their next request on; the account stays |
 | `admin:members` | Lists who was let in, and whether it still counts |
@@ -211,7 +220,7 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
 - **Option `brand`:** an optional `karu.Brand` that styles the panel on its own. By default the panel inherits the app's `Options(brand=...)` — name, logo, favicon, and `--karu-*` theme tokens — while keeping its strict content policy (`img-src 'self' data:`, so serve panel logos and icons from the same origin) and mobile-first zero-script layout.
 - **Routes:** everything under `path`. They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them.
-- **Three tables:** `admin_members`, `admin_task_runs` for the last run of each scheduled task, which the scheduler writes to, and `admin_changes` for the history. The last one has the addresses of those who changed something, and grows until you run `admin:prune-history`.
+- **Four tables:** `admin_members`, `admin_task_runs` for the last run of each scheduled task, which the scheduler writes to, `admin_changes` for the history, and `admin_setup` to keep first-run setup closed once an admin exists. `admin_changes` has the addresses of those who changed something, and grows until you run `admin:prune-history`.
 - **Languages:** English and Spanish. The panel shows a language that the app has turned on, and the app can [change any text](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/localization.md#packages).
 - **Files:** a stylesheet, served as a vendor asset.
 

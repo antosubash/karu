@@ -189,7 +189,16 @@ button:hover, .button:hover { background: var(--main-hover); }
 button.quiet { color: inherit; background: var(--card); border-color: var(--field-line); }
 button.quiet:hover { background: var(--subtle); }
 button.danger { color: var(--on-bad); background: var(--bad); border-color: var(--bad); }
-.card button { margin-block-start: 1.25rem; width: 100%; }
+.card button, .card .button { margin-block-start: 1.25rem; width: 100%; }
+
+.checklist { list-style: none; padding: 0; margin: 1rem 0; }
+.checklist li { padding-block: .6rem; padding-inline-start: 1.6rem; position: relative; border-block-start: 1px solid var(--line); }
+.checklist li::before { position: absolute; inset-inline-start: 0; font-weight: 700; }
+.checklist li.done::before { content: "\2713"; color: var(--good); }
+.checklist li.todo::before { content: "\2717"; color: var(--bad); }
+.hint { margin: .25rem 0 0; color: var(--soft); font-size: .875rem; }
+.code-block { margin: .75rem 0; padding: .75rem 1rem; background: var(--subtle); border: 1px solid var(--line); border-radius: var(--radius); font-family: var(--karu-font-mono); font-size: .9375rem; overflow-x: auto; }
+.center { text-align: center; margin-block-start: 1rem; }
 
 .problem {
   padding: .75rem 1rem;

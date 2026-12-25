@@ -15,9 +15,20 @@ from karu_admin.display import key_text
 from karu_admin.models import AdminChange
 from karu_admin.resources import Section
 
-__all__ = ["forget_before", "of_record", "remember"]
+__all__ = ["forget_before", "of_record", "of_setup", "remember"]
 
 _TARGET_LENGTH = 500  # it is in an index, which can't have very long texts
+
+
+def of_setup(user_id: str, email: str) -> AdminChange:
+    """Return the history entry for completing initial panel setup in the same transaction."""
+    return AdminChange(
+        made_at=now(),
+        action="member.setup",
+        target=email[:_TARGET_LENGTH],
+        user_id=user_id,
+        user_name=email,
+    )
 
 
 def of_record(action: str, section: Section, record: object, fields: Iterable[str] = ()) -> Any:  # noqa: ANN401

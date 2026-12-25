@@ -101,7 +101,8 @@ async def test_an_address_that_nobody_proved_needs_a_second_yes(client: Browser)
 
 
 async def test_staying_signed_in_is_not_offered_when_it_cannot_work(client: Browser) -> None:
-    await _employee(client)
+    await _employee(client, verified=True)
+    (await client.command().run("admin:grant", "ada@example.com")).assert_success()
     page = await client.get("/admin/login")
     page.assert_dont_see('name="remember"')
     token = page.text.split('name="_token" value="')[1].split('"')[0]

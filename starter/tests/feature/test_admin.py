@@ -24,7 +24,12 @@ async def test_sends_a_guest_to_its_own_sign_in_page(client: TestClient) -> None
     async with client.refresh_database():
         answer = await client.get("/admin", headers={"Accept": "text/html"})
         answer.assert_redirect("/admin/login")
+        (await client.get("/admin/login")).assert_redirect("/admin/setup")
+        (await client.get("/admin/setup")).assert_ok().assert_see("karu admin:setup")
+        member = await UserFactory().create(email="ada@example.com", email_verified_at=now())
+        (await client.command().run("admin:grant", member.email)).assert_success()
         (await client.get("/admin/login")).assert_ok()
+        (await client.get("/admin/setup")).assert_not_found()
 
 
 async def test_shows_notes_and_users_without_secrets(client: TestClient) -> None:

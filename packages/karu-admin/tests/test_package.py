@@ -46,15 +46,29 @@ async def test_every_page_but_the_sign_in_asks_who_is_there() -> None:
     async with Browser(app_options()) as client:
         pages = [entry for entry in client.app.route_entries() if entry.name.startswith("admin.")]
         assert len(pages) >= 4
+        public = (
+            "admin.login",
+            "admin.login.store",
+            "admin.logout",
+            "admin.setup",
+            "admin.setup.store",
+        )
         for page in pages:
-            if page.name in ("admin.login", "admin.login.store", "admin.logout"):
+            if page.name in public:
                 continue
             names = page.middleware_names
             assert names.index("Authenticate") < names.index("RequireAccess"), page.name
 
 
 async def test_the_panel_can_have_another_address() -> None:
+    from karu_admin import anyone
+
     async with Browser(app_options(AdminPackage(path="/back/office/"))) as client:
+        (await client.get("/back/office")).assert_redirect("/back/office/login")
+        (await client.get("/back/office/login")).assert_redirect("/back/office/setup")
+        (await client.get("/admin")).assert_not_found()
+
+    async with Browser(app_options(AdminPackage(path="/back/office/", can_enter=anyone))) as client:
         (await client.get("/back/office")).assert_redirect("/back/office/login")
         (await client.get("/back/office/login")).assert_see('action="/back/office/login"')
         (await client.get("/admin")).assert_not_found()

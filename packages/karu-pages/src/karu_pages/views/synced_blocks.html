@@ -26,6 +26,24 @@
   <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
   {% endif %}
 
+  {% if missing_regions %}
+  <div class="kp-empty-card">
+    <h2>{{ _("Site header and footer") }}</h2>
+    <p class="kp-muted">{{ _("These show around every published page. Add a language code to the slug, such as site-header-es, for one language.") }}</p>
+    <div class="kp-row-actions">
+      {% for region in missing_regions %}
+      {% set title = _("Site header") if region == "site-header" else _("Site footer") %}
+      <form method="post" action="{{ route_path('pages.synced_blocks.store') }}">
+        {{ csrf_field() }}
+        <input type="hidden" name="name" value="{{ title }}">
+        <input type="hidden" name="slug" value="{{ region }}">
+        <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Create site header") if region == "site-header" else _("Create site footer") }}</button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
   {% if paginator.items %}
   <div class="kp-table-wrap">
     <table class="kp-table">

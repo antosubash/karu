@@ -33,6 +33,7 @@ from karu_pages.caching import (
     not_modified_response,
     put_cached_page,
 )
+from karu_pages.chrome import SITE_FOOTER, SITE_HEADER, load_regions
 from karu_pages.components import BlockContext, Component, ComponentRegistry
 from karu_pages.forms import form_state, in_language
 from karu_pages.models import Page, PageRedirect, PageSnapshot
@@ -43,6 +44,9 @@ from karu_pages.urls import address, page_public_url, public_address
 
 _CURRENT_PAGE_SLUG: ContextVar[str] = ContextVar("karu_pages_current_slug", default="")
 _CURRENT_PAGE_LOCALE: ContextVar[str] = ContextVar("karu_pages_current_locale", default="")
+_CURRENT_PAGE_PATHS: ContextVar[frozenset[str]] = ContextVar(
+    "karu_pages_current_paths", default=frozenset()
+)
 _RENDERED_TYPES: ContextVar[set[str] | None] = ContextVar("karu_pages_rendered_types", default=None)
 
 _UNKNOWN_BLOCK_TPL = Markup(
@@ -179,6 +183,24 @@ async def render_single_block(
         return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
 
 
+async def _render_regions(locale: str) -> dict[str, Markup]:
+    """Return the site header and footer of a page in ``locale``, as template variables."""
+    regions = await load_regions(locale)
+    return {
+        "site_header": await render_blocks(regions[SITE_HEADER], locale=locale),
+        "site_footer": await render_blocks(regions[SITE_FOOTER], locale=locale),
+    }
+
+
+def _home_url() -> str:
+    """Return where the brand in a menu leads, or nothing when the site has no homepage."""
+    settings = services_of(Settings)
+    if not settings.mount_homepage:
+        return ""
+    locale = _page_locale()
+    return "/" if locale == settings.default_locale else f"/?{urlencode({'locale': locale})}"
+
+
 async def _render_page_with_types(
     page: Page,
     *,
@@ -192,12 +214,18 @@ async def _render_page_with_types(
     rendered_types: set[str] = set()
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
     types_tok = _RENDERED_TYPES.set(rendered_types)
+    paths = (public_address(page.slug, locale=page.locale), public_address(page.slug))
+    paths_tok = _CURRENT_PAGE_PATHS.set(
+        frozenset(path for path in (*paths, page_public_url(page)) if path)
+    )
     try:
         # The blocks' own texts are in the page's language, whoever asks: the page is cached
         # and shared. A language the app lacks leaves a default one.
         with in_language(page.locale):
             content = await render_blocks(blocks, editing=False, registry=settings.registry)
+            around = await _render_regions(page.locale)
     finally:
+        _CURRENT_PAGE_PATHS.reset(paths_tok)
         _RENDERED_TYPES.reset(types_tok)
         _CURRENT_PAGE_LOCALE.reset(loc_tok)
         _CURRENT_PAGE_SLUG.reset(slug_tok)
@@ -210,6 +238,7 @@ async def _render_page_with_types(
             {
                 "page": page,
                 "content": content,
+                **around,
                 "is_preview": preview,
                 "preview_label": preview_label,
                 "page_title": page.title if preview else page.live_title,
@@ -257,6 +286,7 @@ async def render_snapshot_preview(
             registry=settings.registry,
             locale=snapshot.locale,
         )
+        around = await _render_regions(snapshot.locale)
     finally:
         _RENDERED_TYPES.reset(types_tok)
     extra_css, extra_js = settings.assets_for_types(rendered_types)
@@ -265,6 +295,7 @@ async def render_snapshot_preview(
         {
             "page": snapshot,
             "content": content,
+            **around,
             "is_preview": True,
             "preview_label": f"{_('Snapshot preview')} #{snapshot.id}",
             "page_title": snapshot.title,
@@ -545,6 +576,8 @@ async def _invoke_component(
             "embed_video_info": _embed_video_helper,
             "form_action_url": _form_action_url,
             "form_state": form_state,
+            "home_url": _home_url(),
+            "current_paths": _CURRENT_PAGE_PATHS.get(),
         },
     )
     return Markup(html)  # noqa: S704 - Jinja2 autoescaped template output

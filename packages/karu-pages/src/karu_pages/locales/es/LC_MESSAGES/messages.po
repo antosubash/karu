@@ -1398,3 +1398,39 @@ msgstr "Estas páginas pasan a ser la página de inicio:"
 
 msgid "New homepage: %(slugs)s."
 msgstr "Nueva página de inicio: %(slugs)s."
+
+msgid "Menu"
+msgstr "Menú"
+
+msgid "Links across the site, with the brand's logo or name. Best in the site header."
+msgstr "Enlaces del sitio, con el logotipo o el nombre de la marca. Ideal en la cabecera del sitio."
+
+msgid "Show the brand"
+msgstr "Mostrar la marca"
+
+msgid "Menu links"
+msgstr "Enlaces del menú"
+
+msgid "Name for screen readers"
+msgstr "Nombre para lectores de pantalla"
+
+msgid "Main menu"
+msgstr "Menú principal"
+
+msgid "Site header and footer"
+msgstr "Cabecera y pie del sitio"
+
+msgid "These show around every published page. Add a language code to the slug, such as site-header-es, for one language."
+msgstr "Aparecen en todas las páginas publicadas. Añade un código de idioma al slug, como site-header-es, para un solo idioma."
+
+msgid "Site header"
+msgstr "Cabecera del sitio"
+
+msgid "Site footer"
+msgstr "Pie del sitio"
+
+msgid "Create site header"
+msgstr "Crear cabecera del sitio"
+
+msgid "Create site footer"
+msgstr "Crear pie del sitio"

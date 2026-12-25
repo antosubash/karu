@@ -11,14 +11,23 @@ import sqlalchemy as sa
 
 from karu_pages.blocks import normalize_slug
 from karu_pages.bundle_report import ImportReport
+from karu_pages.chrome import REGIONS, region_slugs
 from karu_pages.models import SyncedBlock
 
 
-def sections_used(content: Any, sections: Sequence[SyncedBlock]) -> list[SyncedBlock]:  # noqa: ANN401
+def sections_used(
+    content: Sequence[Mapping[str, Any]], sections: Sequence[SyncedBlock]
+) -> list[SyncedBlock]:
     """Return the synced sections ``content`` shows, also through other sections."""
     by_slug = {item.slug: item for item in sections}
     used: set[str] = set()
-    pending = [content]
+    pending: list[Any] = [content]
+    # The site header and footer show on every page, without being named in one.
+    for locale in {str(page["locale"]) for page in content}:
+        for slug in (slug for region in REGIONS for slug in region_slugs(region, locale)):
+            if slug in by_slug and slug not in used:
+                used.add(slug)
+                pending.append(by_slug[slug].blocks)
     while pending:
         value = pending.pop()
         if isinstance(value, Mapping):

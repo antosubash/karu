@@ -23,6 +23,7 @@ from karu_pages.blocks import (
     validate_blocks,
 )
 from karu_pages.caching import bump_cache_generation
+from karu_pages.chrome import REGIONS, SITE_HEADER
 from karu_pages.events import SyncedBlockSaved, emit
 from karu_pages.models import SyncedBlock
 from karu_pages.settings import Settings
@@ -53,7 +54,11 @@ async def index(request: Request) -> Response:
                 ]
             }
         )
-    return view("pages::synced_blocks", {"paginator": paged})
+    async with db.session(read_only=True) as session:
+        stmt = sa.select(SyncedBlock.slug).where(SyncedBlock.slug.in_(REGIONS))
+        present = set((await session.scalars(stmt)).all())
+    missing = [region for region in REGIONS if region not in present]
+    return view("pages::synced_blocks", {"paginator": paged, "missing_regions": missing})
 
 
 async def create(request: Request) -> Response:
@@ -73,7 +78,10 @@ async def store(request: Request) -> Response:
     error = _validate_fields(name, slug)
     current = user()
     actor_id = str(current.auth_id()) if current is not None else None
-    item = SyncedBlock(name=name, slug=slug, description=description, blocks=[], author_id=actor_id)
+    blocks = _starting_blocks(slug)
+    item = SyncedBlock(
+        name=name, slug=slug, description=description, blocks=blocks, author_id=actor_id
+    )
     if not error:
         try:
             async with db.session() as session:
@@ -190,6 +198,14 @@ async def destroy(request: Request) -> Response:
     await emit(SyncedBlockSaved(item_id, slug, action="deleted", actor_id=actor_id))
     request.session.flash("pages_status", _("Synced section deleted."))
     return redirect(address("synced_blocks.index"), status=303)
+
+
+def _starting_blocks(slug: str) -> list[dict[str, Any]]:
+    """Give a new site header a menu to start from."""
+    registry = services_of(Settings).registry
+    if slug != SITE_HEADER or registry.get("menu") is None:
+        return []
+    return validate_blocks([{"type": "menu"}], registry)
 
 
 def _validate_fields(name: str, slug: str) -> str:

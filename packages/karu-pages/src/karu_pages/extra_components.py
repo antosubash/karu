@@ -281,6 +281,40 @@ def extra_components() -> tuple[Component, ...]:
             ),
         ),
         Component(
+            type="menu",
+            label=gettext_noop("Menu"),
+            category=gettext_noop("Layout"),
+            icon="menu",
+            description=gettext_noop(
+                "Links across the site, with the brand's logo or name. Best in the site header."
+            ),
+            template="pages::blocks/menu",
+            props=(
+                Prop(
+                    name="show_brand",
+                    label=gettext_noop("Show the brand"),
+                    kind="boolean",
+                    default=True,
+                ),
+                Prop(
+                    name="items",
+                    label=gettext_noop("Menu links"),
+                    kind="items",
+                    default=({"label": "Home", "url": "/"},),
+                    item_fields=(
+                        Prop(name="label", label=gettext_noop("Link text"), default="Link"),
+                        Prop(name="url", label=gettext_noop("Link URL"), kind="url", default=""),
+                    ),
+                ),
+                Prop(
+                    name="label",
+                    label=gettext_noop("Name for screen readers"),
+                    kind="text",
+                    default="",
+                ),
+            ),
+        ),
+        Component(
             type="synced-block",
             label=gettext_noop("Synced section"),
             category=gettext_noop("Layout"),

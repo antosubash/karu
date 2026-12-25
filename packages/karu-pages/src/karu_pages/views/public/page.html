@@ -36,8 +36,14 @@
     <span>{{ preview_label or _("Preview mode") }} · {{ page_title }} ({{ _(page_status) }})</span>
   </div>
   {% endif %}
+  {% if site_header %}
+  <header class="kp-page kp-site-header">{{ site_header }}</header>
+  {% endif %}
   <main class="kp-page">
     {{ content }}
   </main>
+  {% if site_footer %}
+  <footer class="kp-page kp-site-footer">{{ site_footer }}</footer>
+  {% endif %}
 </body>
 </html>

@@ -174,6 +174,12 @@ window.KaruPages.register("sparkline", (element, props, { blockId, editing }) =>
 
 You can also replace the built-in `map` component with another library (such as Leaflet or MapLibre GL JS) by registering your own `Component(type="map", ...)` with `extend(r).component(..., replace=True)` and your own vendor JS/CSS assets.
 
+## Site header, menu and footer
+
+A synced section with the slug `site-header` or `site-footer` shows around every published page. **Synced Sections** has a button to create each one; a new header starts with a **Menu** block, which lists your links, marks the current page and can show the brand's logo or name (a link to the homepage when `mount_homepage` is on). For one language, add its code to the slug, such as `site-header-es`; other languages keep the plain one.
+
+A custom `public_template` gets the two as `site_header` and `site_footer`.
+
 ## Sync between environments (dev → staging → prod) & automatic snapshots
 
 Pages are exported into deterministic, Git-friendly JSON bundles keyed by `slug` (never database primary keys), so you can build pages locally or on staging and promote them cleanly to production:

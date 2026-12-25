@@ -110,6 +110,16 @@ class SendWelcomeEmail:
 
 **Option precedence.** An argument passed to `@job(...)` always wins over a class attribute, including one inherited from a base class; an omitted argument keeps the class attribute (`queue = "polls"`, `tries = 5`, ...), else the default. Fields of a `@dataclass(slots=True)` job are per-instance and are read at dispatch time.
 
+**Permanent errors.** Another try doesn't help when the other side refuses for good. Name such errors in `dont_retry`, an exception class or a tuple of them, and the job fails at once, without its remaining tries. Subclasses count too.
+
+```python
+from karu.httpclient import BlockedAddressError
+
+
+@job(tries=8, dont_retry=BlockedAddressError)
+async def deliver_webhook(url: str) -> None: ...
+```
+
 **Job middleware.** Declare middleware with `@job(middleware=(RateLimited(lambda job, envelope: "api", max_attempts=60),))` or a method that is called each time the job runs (so it can read settings or job state):
 
 ```python
@@ -422,7 +432,7 @@ Commands implement the `Command` protocol (`name: str`, `description: str`, `asy
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>] [--force]` (asks before it replaces a key in production), `docs:search <query> [--limit=<n>]` (searches bundled `karu.docs` via `karu.docs.search_docs()`), `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=...] [--no-git]` (see [Frontend and Inertia](frontend-and-inertia.md#scaffolding-new-apps-karu-new)).
 
-`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `docs:search <query> [--limit=<n>]`, `route:list [--json] [-v]` (`-v` lists middleware names; `--json` rows include `middleware_names`), `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve [--host=<host>] [--port=<port>] [--reload]` (defaults: `SERVER_HOST`/`SERVER_PORT`), `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]` (standalone Reverb WebSocket server, defaults: `SERVER_HOST`, port `8080`, path `/ws`), `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, `cache:clear`, `cache:prune`, `feature:purge [names...]`, `i18n:extract [locales...]`, `i18n:check [locales...]`, `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`, `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`, the `make:*` generators below, (when the AI extra / `pydantic_ai` is installed) `ai:prune --days=<days>`, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `migrate:check`, `schema:dump`, `db:seed [--seeder=<name>] [--mute-events] [--force]` (`--class` is an alias of `--seeder`).
+`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `docs:search <query> [--limit=<n>]`, `route:list [--json] [-v]` (`-v` lists middleware names; `--json` rows include `middleware_names`), `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve [--host=<host>] [--port=<port>] [--reload]` (defaults: `SERVER_HOST`/`SERVER_PORT`), `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]` (standalone Reverb WebSocket server, defaults: `SERVER_HOST`, port `8080`, path `/ws`), `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, `cache:clear`, `cache:prune`, `feature:purge [names...]`, `i18n:extract [locales...]`, `i18n:check [locales...]`, `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`, `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`, the `make:*` generators below, (when the AI extra / `pydantic_ai` is installed) `ai:prune --days=<days>`, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `migrate:check`, `schema:dump`, `token:create`, `token:list`, `token:revoke`, `token:prune`, `db:seed [--seeder=<name>] [--mute-events] [--force]` (`--class` is an alias of `--seeder`).
 
 ### Generators (`make:*`)
 

@@ -15,8 +15,16 @@ from karu._boot_lifecycle import log_app_warning
 from karu._internal.redis_config import configured_urls
 from karu.config._known import KNOWN_SETTINGS
 from karu.config.env import is_production_env
+from karu.config.models import DatabaseConfig
+from karu.web._readiness import database_url_chosen
 
-__all__ = ["missing_extras", "misspelled_settings", "warn_risky_settings", "warn_setting_names"]
+__all__ = [
+    "missing_extras",
+    "misspelled_settings",
+    "production_problems",
+    "warn_risky_settings",
+    "warn_setting_names",
+]
 
 _SIMILARITY = 0.83
 # Other people's prefixes that are one letter from one of Karu's.
@@ -104,6 +112,48 @@ def database_tables(
         yield "AI_CONVERSATION_STORE=database", "ai_conversations", create
 
 
+def production_problems(opts: Any, cfg: Any, env: Any, registrar: Any) -> list[Exception]:
+    """What keeps an app from serving or working in production: no APP_KEY, or no DB_URL.
+
+    Without ``DB_URL`` an app with a database would use the default SQLite file, which a container
+    loses when it is replaced. One-off commands and tests are not held to this.
+    """
+    if not is_production_env(cfg.app.env):
+        return []
+    problems: list[Exception] = []
+    if not cfg.app.key.get_secret_value().strip():
+        problems.append(
+            ValueError(
+                "Refusing to start in production without APP_KEY. Set it to the output of "
+                "'karu key:generate --show'."
+            )
+        )
+    needs_database = opts.db is None and (
+        bool(opts.migrations or registrar.migration_items)
+        or any(
+            database_tables(
+                opts,
+                cfg,
+                env,
+                queue_names=_queue_names(opts, registrar),
+                workflows=bool(registrar.workflow_items or opts.workflows),
+            )
+        )
+    )
+    if needs_database and not database_url_chosen(opts, cfg, env):
+        problems.append(
+            ValueError(
+                "Refusing to start in production without DB_URL. Set it to your database, or to "
+                f"{DatabaseConfig().url.get_secret_value()} to keep SQLite."
+            )
+        )
+    return problems
+
+
+def _queue_names(opts: Any, registrar: Any) -> set[str]:
+    return {*dict(registrar.queue_connection_items), *(opts.queue_connections or {})}
+
+
 def _database_modules(
     opts: Any, cfg: Any, env: Any, registrar: Any
 ) -> Iterator[tuple[str, str, str]]:
@@ -113,7 +163,7 @@ def _database_modules(
         opts,
         cfg,
         env,
-        queue_names={*dict(registrar.queue_connection_items), *(opts.queue_connections or {})},
+        queue_names=_queue_names(opts, registrar),
         workflows=bool(registrar.workflow_items or opts.workflows),
     )
     driver = next(drivers, None)
@@ -148,8 +198,7 @@ def _needed_modules(
         yield "CACHE_DRIVER=failover", "redis", "redis"
     if cfg.session.driver == "redis" and opts.session_store is None:
         yield "SESSION_DRIVER=redis", "redis", "redis"
-    queue_names = {*dict(registrar.queue_connection_items), *(opts.queue_connections or {})}
-    if cfg.queue.driver == "redis" and "redis" not in queue_names:
+    if cfg.queue.driver == "redis" and "redis" not in _queue_names(opts, registrar):
         yield "QUEUE_DRIVER=redis", "redis", "redis"
     if cfg.broadcast.driver == "redis":
         yield "BROADCAST_DRIVER=redis", "redis", "redis"

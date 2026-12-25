@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, MutableMapping
+from collections.abc import Callable, Iterable, MutableMapping
 from datetime import datetime, timedelta
 from typing import Any, NoReturn, Self
 
 from karu._internal.clock import FrozenClock
 from karu.auth.contracts import user_type_name
-from karu.auth.via import ACT_AS_USER_SCOPE_KEY
+from karu.auth.token_scopes import ApiToken, checked_scopes
+from karu.auth.via import ACT_AS_TOKEN_SCOPE_KEY, ACT_AS_USER_SCOPE_KEY
 from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
@@ -35,7 +36,7 @@ class Restore:
             raise AttributeError(name)
         return getattr(self._client, name)
 
-    def acting_as(self, user: Any | None) -> NoReturn:
+    def acting_as(self, user: Any | None, *, scopes: Iterable[str] | None = None) -> NoReturn:
         self._refuse_chain()
 
     def without_csrf(self) -> NoReturn:
@@ -100,6 +101,7 @@ class ClientModes:
     _acting_as_id: int | str | None = None
     _acting_as_type: str | None = None
     _acting_as_user: Any = None
+    _token: ApiToken | None = None
     _csrf_disabled: bool = False
     _browser: bool = False
     _clock: FrozenClock
@@ -111,7 +113,7 @@ class ClientModes:
     def freeze_time(self, dt: datetime | None = None) -> datetime:
         return self._clock.freeze(dt)
 
-    def acting_as(self, user: Any | None) -> Restore:
+    def acting_as(self, user: Any | None, *, scopes: Iterable[str] | None = None) -> Restore:
         """Authenticate following requests as ``user`` through the app's session/guard.
 
         The session middleware seeds ``session.user_id`` for every request, so the app's real
@@ -125,15 +127,30 @@ class ClientModes:
         A ``via()`` guard, such as a token guard, takes the user object itself when no resolver
         finds one. It can't tell the type, so pass what the resolver returns; a raw id can't log
         in to it.
+
+        ``scopes`` signs in with an API token of ``user`` that has only those scopes, instead of
+        with a session. For a token of no user, pass an ``ApiToken`` as the user.
         """
-        previous = self._acting_as_id, self._acting_as_type, self._acting_as_user
-        self._acting_as_id = None if user is None else _auth_id(user)
+        user_id = None if user is None else _auth_id(user)
         is_object = not isinstance(user, int | str | None)
+        token = user if isinstance(user, ApiToken) else None
+        if scopes is not None:
+            if token is not None or not is_object:
+                raise TypeError("acting_as(user, scopes=...) needs the user object of the token.")
+            token = ApiToken("acting_as", "acting_as", checked_scopes(scopes), user_id=user_id)
+        previous = self._acting_as_id, self._acting_as_type, self._acting_as_user, self._token
+        self._acting_as_id = user_id
+        self._token = token
         self._acting_as_type = user_type_name(user) if is_object else None
         self._acting_as_user = user if is_object else None
 
         def _restore() -> None:
-            self._acting_as_id, self._acting_as_type, self._acting_as_user = previous
+            (
+                self._acting_as_id,
+                self._acting_as_type,
+                self._acting_as_user,
+                self._token,
+            ) = previous
 
         return Restore(self, _restore)
 
@@ -174,8 +191,11 @@ class ClientModes:
 
     def _apply_request_modes(self, scope: MutableMapping[str, Any]) -> None:
         if self._acting_as_id is not None:
-            scope[SESSION_ACT_AS_SCOPE_KEY] = self._acting_as_id
-            scope[SESSION_ACT_AS_TYPE_SCOPE_KEY] = self._acting_as_type
+            if self._token is None:
+                scope[SESSION_ACT_AS_SCOPE_KEY] = self._acting_as_id
+                scope[SESSION_ACT_AS_TYPE_SCOPE_KEY] = self._acting_as_type
+            else:
+                scope[ACT_AS_TOKEN_SCOPE_KEY] = self._token
             if self._acting_as_user is not None:
                 scope[ACT_AS_USER_SCOPE_KEY] = self._acting_as_user
         if self._csrf_disabled:

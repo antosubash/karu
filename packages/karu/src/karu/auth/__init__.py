@@ -29,6 +29,13 @@ from karu.auth.policy import (
     deny_as_not_found,
     deny_with_status,
 )
+from karu.auth.token_scopes import (
+    ApiToken,
+    RequireTokenScopes,
+    api_token,
+    current_token,
+    token_allows,
+)
 from karu.auth.via import (
     AUTH_PENDING_COOKIES_KEY,
     AUTH_USER_SCOPE_KEY,
@@ -56,6 +63,7 @@ if TYPE_CHECKING:
         signed_verification_url,
         verify_email_request,
     )
+    from karu.auth.tokens import ApiTokens, NewApiToken, create_api_tokens_table
     from karu.auth.users import ModelUsers, hash_remember_token
 
 _LAZY_PASSWORDS = frozenset(
@@ -69,6 +77,7 @@ _LAZY_PASSWORDS = frozenset(
         "verify_email_request",
     }
 )
+_LAZY_TOKENS = frozenset({"ApiTokens", "NewApiToken", "create_api_tokens_table"})
 _LAZY_USERS = frozenset({"ModelUsers", "hash_remember_token"})
 
 
@@ -80,6 +89,10 @@ if not TYPE_CHECKING:
             from karu.auth import passwords as _passwords
 
             return getattr(_passwords, name)
+        if name in _LAZY_TOKENS:
+            from karu.auth import tokens as _tokens
+
+            return getattr(_tokens, name)
         if name in _LAZY_USERS:
             from karu.auth import users as _users
 
@@ -92,6 +105,8 @@ __all__ = [
     "AUTH_USER_SCOPE_KEY",
     "AUTH_VIA_REMEMBER_SCOPE_KEY",
     "Ability",
+    "ApiToken",
+    "ApiTokens",
     "Attempting",
     "Authenticatable",
     "Authenticate",
@@ -104,9 +119,11 @@ __all__ = [
     "LoginThrottled",
     "ModelUsers",
     "MustVerifyEmail",
+    "NewApiToken",
     "PasswordBroker",
     "PasswordReset",
     "RedirectIfAuthenticated",
+    "RequireTokenScopes",
     "RequireVerifiedEmail",
     "SessionGuard",
     "Users",
@@ -114,11 +131,14 @@ __all__ = [
     "ViaGuard",
     "allow",
     "allows",
+    "api_token",
     "apply_pending_auth_cookies",
     "authorize",
     "check",
     "check_ability",
+    "create_api_tokens_table",
     "create_password_reset_tokens_table",
+    "current_token",
     "denies",
     "deny",
     "deny_as_not_found",
@@ -134,6 +154,7 @@ __all__ = [
     "send_verification_email",
     "set_current_user",
     "signed_verification_url",
+    "token_allows",
     "user",
     "verify_email_request",
     "via",

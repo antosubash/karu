@@ -10,29 +10,37 @@ from karu.config._paths import anchor_sqlite_url
 from karu.config.models import DatabaseConfig
 from karu.web.response import Response, json_response, text
 
-__all__ = ["DEFAULT_READINESS_TIMEOUT", "build_readiness_response", "probe_response"]
+__all__ = [
+    "DEFAULT_READINESS_TIMEOUT",
+    "build_readiness_response",
+    "database_url_chosen",
+    "probe_response",
+]
 
 DEFAULT_READINESS_TIMEOUT = 2.0
 _DEFAULT_DB_URL = DatabaseConfig().url.get_secret_value()
 
 
-def _has_configured_db(app: Any) -> bool:
-    if getattr(app, "_db", None) is not None:
-        return True
-    cfg = getattr(app, "config", None)
-    db_cfg = getattr(cfg, "database", None)
-    raw_url = getattr(db_cfg, "url", None)
+def database_url_chosen(opts: Any, cfg: Any, env: Any) -> bool:
+    """Whether someone named the database, rather than leaving the built-in SQLite file."""
+    raw_url = getattr(getattr(cfg, "database", None), "url", None)
     url_str = str(raw_url.get_secret_value()).strip() if raw_url is not None else ""
     if not url_str:
         return False
-    env = getattr(app, "env", None)
     if env is not None and callable(getattr(env, "has", None)) and env.has("DB_URL"):
         return True
-    opts = getattr(app, "options", None)
     if getattr(opts, "config", None) is not None:
         return True
     anchored_default = anchor_sqlite_url(_DEFAULT_DB_URL, getattr(env, "root", None))
     return url_str not in (_DEFAULT_DB_URL, anchored_default)
+
+
+def _has_configured_db(app: Any) -> bool:
+    if getattr(app, "_db", None) is not None:
+        return True
+    return database_url_chosen(
+        getattr(app, "options", None), getattr(app, "config", None), getattr(app, "env", None)
+    )
 
 
 def _has_configured_redis(app: Any) -> bool:

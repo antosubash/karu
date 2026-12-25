@@ -44,6 +44,7 @@ from karu.web.send import ASGISend
 
 if TYPE_CHECKING:
     from karu.auth.social.providers import SocialManager
+    from karu.auth.tokens import ApiTokens
     from karu.brand.css import ThemeStylesheet
     from karu.brand.models import Brand
     from karu.cache.manager import CacheManager
@@ -143,6 +144,9 @@ class App(
         from karu.brand.css import ThemeStylesheet
 
         self.logger: Any = app_logger
+        self._production_problems = _boot_checks.production_problems(
+            opts, self.config, self.env, registrar
+        )
         self.translations: Translations = translations
         self.brand: Brand = resolved_brand
         self.theme_stylesheet: ThemeStylesheet = ThemeStylesheet.from_tokens(resolved_brand.tokens)
@@ -265,6 +269,13 @@ class App(
         return default_session_guard(self)
 
     @property
+    def api_tokens(self) -> ApiTokens:
+        """The API tokens in the app's database, for the users of ``Options.users``."""
+        from karu.auth.tokens import ApiTokens
+
+        return ApiTokens(self.db, self.users)
+
+    @property
     def social(self) -> SocialManager:
         if self._social is None:
             self._social = _boot_runtime.build_social(self)
@@ -280,11 +291,17 @@ class App(
             return
         await _boot_lifecycle.start_app(self, hooks=hooks)
 
+    def check_production(self) -> None:
+        """Raise ``StartupError`` when production lacks what a server or worker needs."""
+        if self._production_problems:
+            raise StartupError(self._production_problems)
+
     async def _serve_startup(self) -> None:
         """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
         if self._undo_log_forwarding is None:
             self._undo_log_forwarding = forward_stdlib_logs(self)
         try:
+            self.check_production()
             await self._startup()
             _boot_lifecycle.warn_wildcard_proxies(self)
             _boot_checks.warn_risky_settings(self)

@@ -838,3 +838,12 @@ msgstr "Estos registros se eliminan junto con él:"
 #: views/records/delete.html
 msgid "Delete {key}?"
 msgstr "¿Eliminar {key}?"
+
+msgid "Current file: {path}"
+msgstr "Archivo actual: {path}"
+
+msgid "Remove the file"
+msgstr "Quitar el archivo"
+
+msgid "Choose a file."
+msgstr "Elige un archivo."

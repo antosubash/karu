@@ -32,13 +32,14 @@ from karu_admin.accounts import (
 )
 from karu_admin.columns import single_lines
 from karu_admin.display import key_text, text_of
-from karu_admin.forms import Form, Input
+from karu_admin.forms import Form, Input, remove_box
 from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
 from karu_admin.titles import choices_of, named_target, titles_of
+from karu_admin.uploads import StoredFiles
 from karu_admin.urls import address
 
 _MARKS = "_shown"
@@ -61,7 +62,8 @@ async def store(request: Request) -> Response:
     sent, operator = await _sent(request), await is_operator()
     try:
         values = await form.read_new(request, sent, *_rules(section, form))
-        async with db.session() as session:
+        async with StoredFiles() as files, db.session() as session:
+            values = await files.store(form.uploads, values)
             try:
                 record = section.model(**values)
             except ValueError as exc:
@@ -72,6 +74,7 @@ async def store(request: Request) -> Response:
                 raise ValidationError({"": [refusal(record)]})
             session.add(of_record("record.create", section, record, values))
             key = key_text(getattr(record, section.key.key))
+            files.keep()
     except (ValidationError, DBError) as exc:
         return await _show_form(section, form, sent, problems=_problems(exc))
     request.session.flash("admin_status", _("The record is saved."))
@@ -97,16 +100,23 @@ async def update(request: Request) -> Response:
     """Save the fields that were changed, and leave the others to whoever changes them now."""
     section = await find_section(request)
     form, sent, key = section.edit_form, await _sent(request), None
+    paths: dict[str, str] = {}  # of the files that the record has
     try:
-        async with db.session() as session:
+        async with StoredFiles() as files, db.session() as session:
             lock = keeps_accounts(section.model)
             record = await find_record(session, section, request, lock=lock)
             await authorize(section.can_edit, record)
             operator = await is_operator()
             await forbid_protected(record, operator=operator)
             form, key = _given(form), getattr(record, section.key.key)
+            paths = {
+                item.name: item.text(getattr(record, item.name))
+                for item in form.inputs
+                if item.upload
+            }
             rules = _rules(section, form)
             values = await form.read_changes(request, sent, _shown(sent), record, *rules)
+            values = await files.store(form.uploads, values)
             for name, value in values.items():
                 try:
                     setattr(record, name, value)
@@ -119,10 +129,12 @@ async def update(request: Request) -> Response:
                     record, operator=operator
                 ):  # as the account is with the change
                     raise ValidationError({"": [refusal(record)]})
+            files.keep()
     except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:
             raise
-        return await _show_form(section, form, sent, key=key, problems=_problems(exc))
+        texts = {**sent, **paths}
+        return await _show_form(section, form, texts, key=key, problems=_problems(exc))
     said = _("The record is saved.") if values else _("Nothing was changed.")
     request.session.flash("admin_status", said)
     return redirect(address("records.show", section.name, key_text(key)), status=303)
@@ -235,7 +247,8 @@ def _described(item: Input, text: str, problems: list[str], *, creating: bool) -
         "required": item.required,
         "otherwise": text_of(item.default) if creating else "",
         # The browser must not insist on a value that the record never had.
-        "insists": item.required and (creating or text != ""),
+        "insists": item.required and (creating or (text != "" and not item.upload)),
+        "remove": remove_box(item.name),
         "choices": names,
         "long": len(text) > 80 or "\n" in text or item.kind == "json",
         "value": text,

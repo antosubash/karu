@@ -111,6 +111,24 @@ A field that is left empty on a new record gets the model's default. The form na
 
 Some columns are only shown: a time of day with a zone, a type that your app defines without a `python_type`, and `sa.JSON`, which stores an empty field as JSON's `null`. Use `orm.Json` or `sa.JSON(none_as_null=True)` instead. The app doesn't start if the model's constructor needs a value that the form can't ask for, such as one of these or a hidden column.
 
+### Files
+
+A text column can take a file. The file is stored on a disk under a random name, and the column holds its path:
+
+```python
+from karu.validation import ImageRule
+from karu_admin import Resource, Upload, anyone
+
+Resource(
+    Post,
+    uploads={Post.image: Upload("posts", disk="public", rule=ImageRule(max_bytes=2_000_000))},
+    can_create=anyone,
+    can_edit=anyone,
+)
+```
+
+Give each upload a `rule`: without one, any kind of file is taken, up to the server's `SERVER_MAX_UPLOAD_BYTES`. The form shows the path of the current file, with a box to remove it if the column may be empty. A file that is replaced or removed, or whose record is deleted, stays on the disk, because other records may use it too.
+
 ### Delete and restore
 
 The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. Before someone confirms, a page of its own says how many records go along, by your relationships' cascades and by `ON DELETE CASCADE` in the database (from tables in the same schema). The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database can still remove such records. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it, except that [accounts are guarded](#users-are-special). The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.

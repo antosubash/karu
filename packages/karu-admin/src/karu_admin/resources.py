@@ -19,11 +19,14 @@ from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
 from karu_admin.rules import Rule, ability, anyone, no_one
+from karu_admin.uploads import Upload
 
 __all__ = ["Resource", "Section", "sections_of"]
 
 _LIST_LENGTH = 6
 _TITLES = ("name", "title", "label")
+_FILE_NAME = 40
+"""The room that the name of a stored file can take: random letters and an extension."""
 # Besides the names that Karu's log leaves out: they stand for a secret in another form.
 _SECRET_WORDS = frozenset({"digest", "hash", "otp", "passcode", "pin", "pwd", "recovery", "salt"})
 _SECRET_PARTS = ("passphrase", "passwd", "password", "secret")
@@ -66,6 +69,11 @@ class Resource[M]:
 
     fields: Sequence[InstrumentedAttribute[Any]] | None = None
     """What the form asks for. By default all that the model's constructor takes."""
+
+    uploads: Mapping[InstrumentedAttribute[Any], Upload] = field(
+        default_factory=dict[InstrumentedAttribute[Any], Upload]
+    )
+    """Text columns for which the form takes a file, and that then hold its path."""
 
     rules: Sequence[FieldRule] = ()
     """What the app checks in the form, besides types and lengths: ``field("title", MinLen(3))``.
@@ -224,17 +232,45 @@ def _forms(
     if resource.fields is not None:
         asked = [_checked(resource, attribute, hidden) for attribute in resource.fields]
     known = [fields[key] for key in asked if key in fields]
+    uploads = _uploads(resource, fields, hidden)
     forms = [
-        form_of(resource.model, known, creating=creating) if rule is not no_one else None
+        form_of(resource.model, known, creating=creating, uploads=uploads)
+        if rule is not no_one
+        else None
         for creating, rule in ((True, resource.can_create), (False, resource.can_edit))
     ]
     inputs = {item.name for form in forms if form for item in form.inputs}
     if resource.fields is not None and (missing := [key for key in asked if key not in inputs]):
         raise ValueError(f"fields= lists {name}.{missing[0]}, which no form can change.")
+    if (resource.can_create is not no_one or resource.can_edit is not no_one) and (
+        unused := [key for key in uploads if key not in inputs]
+    ):
+        raise ValueError(f"uploads= names {name}.{unused[0]}, which no form can change.")
     names = [rule.name for rule in resource.rules]
+    if checked := [key for key in names if key.split(".")[0] in uploads]:
+        raise ValueError(f"rules= checks {checked[0]!r}: give the rule to its Upload instead.")
     if unknown := [key for key in names if key.split(".")[0] not in inputs]:
         raise ValueError(f"rules= checks {unknown[0]!r}, which no form for a {name} asks for.")
     return forms[0], forms[1]
+
+
+def _uploads(
+    resource: Resource[Any], fields: Mapping[str, Field], hidden: frozenset[str]
+) -> dict[str, Upload]:
+    """Return the uploads by the name of their column, each of which can hold a path."""
+    uploads = {}
+    for attribute, upload in resource.uploads.items():
+        key = _checked(resource, attribute, hidden)
+        name = f"{resource.model.__name__}.{key}"
+        shown = fields.get(key)
+        if shown is None or not _is_text(shown.column) or shown.column.foreign_keys:
+            raise ValueError(f"uploads= needs a text column that the panel shows, not {name}.")
+        length = getattr(plain_type(shown.column), "length", None)
+        needed = len(f"{upload.directory.strip('/')}/") + _FILE_NAME
+        if length is not None and length < needed:
+            raise ValueError(f"{name} is too short for a path: make it {needed} or longer.")
+        uploads[key] = upload
+    return uploads
 
 
 def _check_deletion(mapper: Mapper[Any]) -> None:

@@ -160,7 +160,7 @@ jobs:
               return [int(n) for n in numbers], kind or "z", int(count or 0)
 
           def without_versions(manifest):  # each release changes them
-              return re.sub(r"(?m)^(version = |dependencies = \[\"karu\[[^\]]*\]>=).*$", r"\1", manifest)
+              return re.sub(r"(?m)^(version = \"|dependencies = \[\"karu\[[^\]]*\]>=)[^\",]+", r"\1", manifest)
 
           def last_published(version):
               try:
@@ -170,7 +170,7 @@ jobs:
                   if exc.code == 404:
                       return None
                   raise
-              known = [v for v, files in releases.items() if files and order(v) < order(version)]
+              known = [v for v, files in releases.items() if order(v) < order(version) and not all(f["yanked"] for f in files)]
               if order(version)[1] == "z":  # who installs a final release never got a pre-release
                   known = [v for v in known if order(v)[1] == "z"]
               return max(known, key=order, default=None)

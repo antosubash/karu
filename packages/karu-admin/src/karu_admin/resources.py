@@ -10,12 +10,12 @@ from typing import Any
 import sqlalchemy as sa
 from karu.auth import Ability
 from karu.log import is_secret_key
-from karu.orm import hidden_fields
+from karu.orm import SoftDeletes, hidden_fields
 from karu.strings import snake
 from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
-from karu_admin.rules import Rule, ability, anyone
+from karu_admin.rules import Rule, ability, anyone, no_one
 
 __all__ = ["Field", "Resource", "Section", "sections_of"]
 
@@ -51,6 +51,13 @@ class Resource[M]:
     can_view: Rule = anyone
     """Who may see the model, out of those who may use the panel."""
 
+    can_delete: Rule = no_one
+    """Who may delete a record, given the user and the record, and restore it if that's possible.
+
+    Deleted records can then be seen by everyone whom ``can_view`` lets in. The record comes
+    without its relations: a rule that needs one can be ``async`` and query it.
+    """
+
 
 @dataclass(frozen=True, slots=True)
 class Field:
@@ -76,6 +83,11 @@ class Section:
     listed: tuple[Field, ...]
     search: tuple[InstrumentedAttribute[Any], ...]
     can_view: Ability[Any]
+    can_delete: Ability[Any]
+    deletes: bool
+    """Whether the app lets anyone delete records here."""
+    restores: bool
+    """Whether deleted records can be seen and restored."""
 
     def sort_field(self, name: str) -> Field | None:
         """Return the listed field with this name, if a list can be sorted by it."""
@@ -133,6 +145,9 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         search = [getattr(model, _checked(resource, a, hidden)) for a in resource.search]
         if wrong := [column.key for column in search if not _is_text(column)]:
             raise ValueError(f"A search can't look in {model.__name__}.{wrong[0]}: it isn't text.")
+    deletes = resource.can_delete is not no_one
+    if deletes:
+        _check_deletion(mapper)
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),
@@ -142,7 +157,33 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
         search=tuple(search),
         can_view=ability(resource.can_view),
+        can_delete=ability(resource.can_delete),
+        deletes=deletes,
+        restores=deletes and issubclass(model, SoftDeletes),
     )
+
+
+def _check_deletion(mapper: Mapper[Any]) -> None:
+    """Refuse models whose records the panel couldn't delete, or not in the way that it says."""
+    name = mapper.class_.__name__
+    keeps = issubclass(mapper.class_, SoftDeletes)
+    if not keeps and any(issubclass(m.class_, SoftDeletes) for m in mapper.self_and_descendants):
+        raise ValueError(
+            f"can_delete= needs orm.SoftDeletes on {name} itself, because a subclass has it."
+        )
+    # Deleting for good follows every cascade. SoftDeletes only sets a date.
+    seen, queue = set[Mapper[Any]](), [] if keeps else [mapper]
+    while queue:
+        for part in queue.pop().self_and_descendants:
+            if part in seen:
+                continue
+            seen.add(part)
+            if part.class_ is not mapper.class_ and issubclass(part.class_, SoftDeletes):
+                raise ValueError(
+                    f"The panel can't delete a {name}: a cascade would delete a "
+                    f"{part.class_.__name__} for good, which orm.SoftDeletes forbids."
+                )
+            queue += [r.mapper for r in part.relationships if r.cascade.delete]
 
 
 def _checked(

@@ -8,8 +8,20 @@
     <button class="quiet" type="submit">{{ _("Sign out") }}</button>
   </form>
 </header>
-<main id="content" class="content">
-  <h1>{{ self.title() }}</h1>
-  {% block content %}{% endblock %}
-</main>
+<div class="frame">
+  <nav class="menu" aria-label="{{ _('Menu') }}">
+    <ul>
+      <li><a href="{{ route_path('admin.dashboard') }}"{% if not section %} aria-current="page"{% endif %}>{{ _("Overview") }}</a></li>
+      {% for item in menu %}
+      <li><a href="{{ route_path('admin.records.index', item.name) }}"{% if section and section.name == item.name %} aria-current="page"{% endif %}>{{ _(item.label) }}</a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+  <main id="content" class="content">
+    {% block heading %}<h1>{{ self.title() }}</h1>{% endblock %}
+    {% if flash("admin_status") %}<p class="notice" role="status">{{ flash("admin_status") }}</p>{% endif %}
+    {% if flash("admin_problem") %}<p class="problem" role="alert">{{ flash("admin_problem") }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
 {% endblock %}

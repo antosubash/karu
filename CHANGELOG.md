@@ -20,12 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Logging:** log lines cost less, because Karu no longer searches text for secrets that can't hold one. The access log line of a JSON request takes about a third of the time.
+- **HTTP:** a small JSON request takes about 12% less time in Karu, which checks the middleware of a stack once and sets all security headers at once.
+- **Database:** `db.session()` costs less. A block that loads one row takes about 5% less time in Python.
 
 ### Fixed
 
 - **Logging:** log lines and debug error pages redact secrets in more forms: `x-api-key=x`, `password: x`, JSON inside a string, whole `Cookie` and `Authorization` headers, `--password x`, encoded query strings, tokens in `https://` addresses, and in the keys, paths and enum members of logged values. Text such as `token: expired` therefore loses its next word.
 - **Errors:** debug error pages also hide the names in `Options(log_secret_keys=...)` and secrets in the `Referer` header.
 - **Logging:** a name in `log_secret_keys` also covers longer names that end in it, as the built-in names do: `pin` covers `user_pin`.
+- **Database:** deleting a row that `ON DELETE RESTRICT` protects raises `ForeignKeyViolationError` on PostgreSQL 18 too. It was a plain `DBError`.
 - **Models:** `orm.from_route()` answers with a `404` instead of a `500` for a key that the column can't have, such as a too large number on PostgreSQL or a date without a time zone. It finds records by an enum whose values are numbers.
 - **Models:** `orm.from_route()` raises an error for a model whose primary key has several columns. It used the first column alone, which could find the wrong record. Set `__route_key__` to a unique column.
 

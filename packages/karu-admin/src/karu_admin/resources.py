@@ -1,0 +1,257 @@
+"""Which of the app's models the panel shows, and which of their fields."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import KW_ONLY, dataclass
+from functools import partial
+from itertools import combinations
+from typing import Any
+
+import sqlalchemy as sa
+from karu.auth import Ability
+from karu.log import is_secret_key
+from karu.orm import SoftDeletes, hidden_fields
+from karu.strings import snake
+from sqlalchemy.exc import NoReferencedTableError
+from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
+
+from karu_admin.fields import Field, plain_type
+from karu_admin.forms import Form, form_of
+from karu_admin.rules import Rule, ability, anyone, no_one
+
+__all__ = ["Resource", "Section", "sections_of"]
+
+_LIST_LENGTH = 6
+# Besides the names that Karu's log leaves out: they stand for a secret in another form.
+_SECRET_WORDS = frozenset({"digest", "hash", "otp", "passcode", "pin", "pwd", "recovery", "salt"})
+_SECRET_PARTS = ("passphrase", "passwd", "password", "secret")
+
+
+@dataclass(frozen=True, slots=True)
+class Resource[M]:
+    """A model that the panel shows: ``AdminPackage(resources=(Resource(Post),))``.
+
+    Hidden and encrypted fields are never shown. A field with a name like ``password_hash`` or
+    ``api_token`` that isn't marked as hidden is left out too, unless ``columns`` lists it.
+    """
+
+    model: type[M]
+    _: KW_ONLY
+
+    name: str = ""
+    """The model's name in addresses. By default its table's, such as ``blog-posts``."""
+
+    label: str = ""
+    """The heading of the list. Mark it with ``gettext_noop()`` to translate it."""
+
+    columns: Sequence[InstrumentedAttribute[Any]] = ()
+    """The columns of the list. By default the first six."""
+
+    search: Sequence[InstrumentedAttribute[Any]] | None = None
+    """The text columns that a search looks in. By default all of them; ``()`` for none."""
+
+    can_view: Rule = anyone
+    """Who may see the model, out of those who may use the panel."""
+
+    can_create: Rule = no_one
+    """Who may add a record."""
+
+    can_edit: Rule = no_one
+    """Who may change a record, given the user and the record as it was."""
+
+    can_delete: Rule = no_one
+    """Who may delete a record, given the user and the record, and restore it if that's possible.
+
+    Deleted records can then be seen by everyone whom ``can_view`` lets in. The record comes
+    without its relations: a rule that needs one can be ``async`` and query it.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class Section:
+    """A ``Resource`` that was checked, with everything filled in."""
+
+    name: str
+    label: str
+    model: type[Any]
+    key: InstrumentedAttribute[Any]
+    fields: tuple[Field, ...]
+    listed: tuple[Field, ...]
+    search: tuple[InstrumentedAttribute[Any], ...]
+    can_view: Ability[Any]
+    can_create: Ability[Any]
+    can_edit: Ability[Any]
+    can_delete: Ability[Any]
+    create_form: Form | None
+    """The form for a new record, or None if the app lets nobody add one here."""
+    edit_form: Form | None
+    deletes: bool
+    """Whether the app lets anyone delete records here."""
+    restores: bool
+    """Whether deleted records can be seen and restored."""
+
+    def sort_field(self, name: str) -> Field | None:
+        """Return the listed field with this name, if a list can be sorted by it."""
+        return next((f for f in self.listed if f.name == name and f.sortable), None)
+
+
+def sections_of(resources: Iterable[Resource[Any]]) -> dict[str, Section]:
+    """Check the resources and return them by name. A mistake raises a ``ValueError``."""
+    named: dict[str, Resource[Any]] = {}
+    for resource in resources:
+        name = resource.name or _table(resource.model).name.replace("_", "-")
+        if name in named:
+            raise ValueError(f"Two resources are called {name!r}: give one another name=.")
+        named[name] = resource
+    # The first one wins where a table has two sections. A class for some of a table's rows is no
+    # place to look for all of them.
+    by_table = {
+        _table(resource.model): name
+        for name, resource in reversed(named.items())
+        if not sa.inspect(resource.model).single
+    }
+    return {name: _section(name, resource, by_table) for name, resource in named.items()}
+
+
+def _table(model: type[Any]) -> sa.Table:
+    mapper = sa.inspect(model, raiseerr=False)
+    if not isinstance(mapper, Mapper) or not isinstance(mapper.local_table, sa.Table):
+        raise ValueError(f"Resource() takes a model class, got {model!r}.")
+    return mapper.local_table
+
+
+def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) -> Section:
+    model, mapper = resource.model, sa.inspect(resource.model)
+    hidden = hidden_fields(model)
+    if len(mapper.primary_key) != 1:
+        raise ValueError(f"The panel can't show {model.__name__}: its key has several columns.")
+    key = mapper.get_property_by_column(mapper.primary_key[0]).key
+    if key in hidden:
+        raise ValueError(f"The panel can't show {model.__name__}: its key is hidden.")
+    chosen = {column.key for column in resource.columns}
+    if _is_secret(mapper.column_attrs[key]) and key not in chosen:
+        raise ValueError(
+            f"{model.__name__}.{key} sounds secret, but is the key that addresses show. If it "
+            "isn't secret, list it in columns=."
+        )
+    listed = [_checked(resource, attribute, hidden) for attribute in resource.columns]
+    fields = {
+        attr.key: _field(attr.key, getattr(model, attr.key), by_table)
+        for attr in mapper.column_attrs
+        if attr.key not in hidden and (attr.key in listed or not _is_secret(attr))
+    }
+    if resource.search is None:
+        search = [f.column for f in fields.values() if _is_text(f.column)]
+    else:
+        search = [getattr(model, _checked(resource, a, hidden)) for a in resource.search]
+        if wrong := [column.key for column in search if not _is_text(column)]:
+            raise ValueError(f"A search can't look in {model.__name__}.{wrong[0]}: it isn't text.")
+    deletes = resource.can_delete is not no_one
+    if deletes:
+        _check_deletion(mapper)
+    make_form = partial(form_of, model, fields.values())
+    return Section(
+        name=name,
+        label=resource.label or _label(_table(model).name),
+        model=model,
+        key=getattr(model, key),
+        fields=tuple(fields.values()),
+        listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
+        search=tuple(search),
+        can_view=ability(resource.can_view),
+        can_create=ability(resource.can_create),
+        can_edit=ability(resource.can_edit),
+        can_delete=ability(resource.can_delete),
+        create_form=make_form(creating=True) if resource.can_create is not no_one else None,
+        edit_form=make_form(creating=False) if resource.can_edit is not no_one else None,
+        deletes=deletes,
+        restores=deletes and issubclass(model, SoftDeletes),
+    )
+
+
+def _check_deletion(mapper: Mapper[Any]) -> None:
+    """Refuse models whose records the panel couldn't delete, or not in the way that it says."""
+    name = mapper.class_.__name__
+    keeps = issubclass(mapper.class_, SoftDeletes)
+    if not keeps and any(issubclass(m.class_, SoftDeletes) for m in mapper.self_and_descendants):
+        raise ValueError(
+            f"can_delete= needs orm.SoftDeletes on {name} itself, because a subclass has it."
+        )
+    # Deleting for good follows every cascade. SoftDeletes only sets a date.
+    seen, queue = set[Mapper[Any]](), [] if keeps else [mapper]
+    while queue:
+        for part in queue.pop().self_and_descendants:
+            if part in seen:
+                continue
+            seen.add(part)
+            if part.class_ is not mapper.class_ and issubclass(part.class_, SoftDeletes):
+                raise ValueError(
+                    f"The panel can't delete a {name}: a cascade would delete a "
+                    f"{part.class_.__name__} for good, which orm.SoftDeletes forbids."
+                )
+            queue += [r.mapper for r in part.relationships if r.cascade.delete]
+
+
+def _checked(
+    resource: Resource[Any], attribute: InstrumentedAttribute[Any], hidden: frozenset[str]
+) -> str:
+    """Return the name of a column that the app listed, if it may be shown."""
+    mapper, name = sa.inspect(resource.model), attribute.key
+    if name not in mapper.column_attrs or not mapper.isa(attribute.parent.mapper):
+        raise ValueError(f"{attribute} is not a column of {resource.model.__name__}.")
+    if name in hidden:
+        raise ValueError(f"{attribute} is hidden or encrypted, so the panel can't show it.")
+    return name
+
+
+def _field(name: str, column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]) -> Field:
+    return Field(
+        name=name,
+        label=_label(name),
+        column=column,
+        sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
+        points_to=_points_to(column, by_table),
+    )
+
+
+def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]) -> str | None:
+    for key in getattr(column, "foreign_keys", ()):
+        try:
+            target = key.column
+        except NoReferencedTableError:  # the app has no model for that table
+            continue
+        if target.primary_key and target.table in by_table:
+            return by_table[target.table]
+    return None
+
+
+def _is_secret(attr: ColumnProperty[Any]) -> bool:
+    """Return whether a field or its column has a name that stands for a secret."""
+    return any(names_secret(str(name)) for name in (attr.key, *(c.key for c in attr.columns)))
+
+
+def names_secret(name: str) -> bool:
+    """Return whether any part of a name stands for a secret, such as in ``password_hash``."""
+    given = snake(name).split("_")
+    single = [word.removesuffix("s") for word in given]
+    return (
+        any(part in "".join(given) for part in _SECRET_PARTS)
+        or not _SECRET_WORDS.isdisjoint(single)
+        or any(is_secret_key(run) for words in (given, single) for run in _runs(words))
+    )
+
+
+def _runs(words: list[str]) -> Iterator[str]:
+    """Return every part of a name: ``a_b_c`` has ``a``, ``a_b``, ``a_b_c``, ``b`` and so on."""
+    for start, end in combinations(range(len(words) + 1), 2):
+        yield "_".join(words[start:end])
+
+
+def _is_text(column: InstrumentedAttribute[Any]) -> bool:
+    # An enum is stored as text too, but compares with its members only.
+    return isinstance(column.type, sa.String) and not isinstance(column.type, sa.Enum)
+
+
+def _label(name: str) -> str:
+    return name.replace("_", " ").strip().capitalize()

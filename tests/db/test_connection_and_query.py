@@ -621,6 +621,10 @@ def test_postgres_dialect_and_error_translation() -> None:
         translate_db_error(DBAPIError("x", {}, _FakePGOrigError("fk", "23503")), "postgresql"),
         ForeignKeyViolationError,
     )
+    assert isinstance(  # for ON DELETE RESTRICT, since PostgreSQL 18
+        translate_db_error(DBAPIError("x", {}, _FakePGOrigError("fk", "23001")), "postgresql"),
+        ForeignKeyViolationError,
+    )
     assert isinstance(
         translate_db_error(DBAPIError("x", {}, _FakePGOrigError("nn", "23502")), "postgresql"),
         NotNullViolationError,

@@ -9,15 +9,15 @@ from app.database.migrations import MIGRATIONS
 from app.database.seeders import SEEDERS
 from app.jobs import JOBS
 from app.listeners import LISTENERS
-from app.models import User
+from app.models import Note, User
 from app.routes import api, channels, web
 from app.services import Services
 from karu import App, Options, Registrar, Routes
 from karu.auth import ModelUsers
 from karu.config import Config, Env
-from karu.i18n import SetLocale
+from karu.i18n import SetLocale, gettext_noop
 from karu.middleware import MiddlewareStacks
-from karu_admin import AdminPackage
+from karu_admin import AdminPackage, Resource
 
 STARTER_ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,11 +35,21 @@ def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:
     stacks.global_.append(SetLocale())
 
 
+def _admin_panel() -> AdminPackage:
+    """The panel at /admin, for the people let in with admin:grant."""
+    return AdminPackage(
+        resources=(
+            Resource(Note, label=gettext_noop("Notes")),
+            Resource(User, label=gettext_noop("Users"), columns=(User.name, User.email)),
+        )
+    )
+
+
 def create_options(env: Env | None = None) -> Options:
     """Construct Options for the starter app without mutating os.environ."""
     return Options(
         env=env,
-        packages=(AdminPackage(),),  # /admin, for the people let in with admin:grant
+        packages=(_admin_panel(),),
         base_path=STARTER_ROOT,
         routes=Routes(web=web.register, api=api.register),
         register=register,

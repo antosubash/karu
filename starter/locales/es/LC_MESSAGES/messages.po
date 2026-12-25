@@ -22,6 +22,10 @@ msgstr "El correo o la contraseña no son correctos."
 msgid "Note saved."
 msgstr "Nota guardada."
 
+#: app/bootstrap.py
+msgid "Notes"
+msgstr "Notas"
+
 #: app/handlers/not_found.py
 msgid "Page not found."
 msgstr "Página no encontrada."
@@ -33,4 +37,8 @@ msgstr "Este correo ya está registrado."
 #: app/handlers/notes.py
 msgid "Title is required."
 msgstr "El título es obligatorio."
+
+#: app/bootstrap.py
+msgid "Users"
+msgstr "Usuarios"
 

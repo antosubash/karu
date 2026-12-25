@@ -1,0 +1,32 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _(section.label) }}: {{ key }}{% endblock %}
+{% from "admin::records/_cell" import cell %}
+{% block heading %}
+<p class="crumb"><a href="{{ route_path('admin.records.index', section.name) }}">{{ _(section.label) }}</a></p>
+<h1>{{ key }}</h1>
+{% endblock %}
+{% block content %}
+<dl class="record">
+  {% for value in cells %}
+  <div>
+    <dt>{{ value.label }}</dt>
+    <dd>{{ cell(value) }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+{% if edit_url %}<p><a class="button" href="{{ edit_url }}">{{ _("Edit") }}</a></p>{% endif %}
+{% if deletion %}
+<form class="actions" method="post" action="{{ deletion.url }}">
+  {{ csrf_field() }}
+  {% if deletion.deleted %}
+  <button type="submit">{{ _("Restore") }}</button>
+  {% else %}
+  <details>
+    <summary>{{ _("Delete") }}</summary>
+    <p>{{ _("You can restore it later.") if section.restores else _("This can't be undone.") }}</p>
+    <button class="danger" type="submit">{{ _("Delete this record") }}</button>
+  </details>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

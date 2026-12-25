@@ -68,12 +68,14 @@ async def _create_users(schema: Schema) -> None:
     await schema.create("users", _define_users)
 
 
-def app_options(package: AdminPackage | None = None, **settings: str) -> Options:
+def app_options(
+    package: AdminPackage | None = None, *migrations: Migration, **settings: str
+) -> Options:
     """The app with the panel turned on."""
     values = {"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false", **settings}
     return Options(
         env=read_testing_env(values),
         packages=(package or AdminPackage(),),
         users=ModelUsers(User, remember_token_col="remember_token_hash"),
-        migrations=(Migration(name="m1_create_users", up=_create_users),),
+        migrations=(Migration(name="m1_create_users", up=_create_users), *migrations),
     )

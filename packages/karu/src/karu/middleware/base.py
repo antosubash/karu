@@ -52,7 +52,8 @@ def middleware_func(fn: MiddlewareFn) -> Middleware:
     return _FuncMiddleware(fn)
 
 
-def _as_middleware(item: Any) -> Middleware:
+def as_middleware(item: Any) -> Middleware:
+    """Return ``item`` as a Middleware, or raise ``TypeError`` for what can't be one."""
     if isinstance(item, Middleware):
         handle = getattr(item, "handle", None)
         if handle is not None:
@@ -85,16 +86,16 @@ class MiddlewareStack:
     """Ordered mutable collection of middleware supporting prepend, remove, and replace."""
 
     def __init__(self, items: Sequence[Any] = ()) -> None:
-        self._items: list[Middleware] = [_as_middleware(item) for item in items]
+        self._items: list[Middleware] = [as_middleware(item) for item in items]
 
     def append(self, *items: Any) -> MiddlewareStack:
         for item in items:
-            self._items.append(_as_middleware(item))
+            self._items.append(as_middleware(item))
         return self
 
     def prepend(self, *items: Any) -> MiddlewareStack:
         for item in reversed(items):
-            self._items.insert(0, _as_middleware(item))
+            self._items.insert(0, as_middleware(item))
         return self
 
     def remove(self, target: Any) -> MiddlewareStack:
@@ -102,7 +103,7 @@ class MiddlewareStack:
         return self
 
     def replace(self, target: Any, replacement: Any) -> MiddlewareStack:
-        new_mw = _as_middleware(replacement)
+        new_mw = as_middleware(replacement)
         self._items = [new_mw if _matches_target(entry, target) else entry for entry in self._items]
         return self
 
@@ -142,9 +143,13 @@ class MiddlewareStacks:
 
 def compose(stack: Sequence[Any], handler: Next) -> Next:
     """Compose middleware so the first item in stack runs outermost."""
+    return chain([as_middleware(item) for item in stack], handler)
+
+
+def chain(stack: Sequence[Middleware], handler: Next) -> Next:
+    """Like ``compose``, for items that ``as_middleware`` has checked, as those of a stack are."""
     current = handler
-    for item in reversed(stack):
-        mw = _as_middleware(item)
+    for mw in reversed(stack):
 
         def _wrap(next_fn: Next, current_mw: Middleware) -> Next:
             async def _step(request: Request) -> Response:

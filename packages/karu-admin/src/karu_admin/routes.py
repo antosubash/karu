@@ -6,11 +6,11 @@ from collections.abc import Callable
 
 from karu.auth import Authenticate, via
 from karu.i18n import SetLocale
-from karu.middleware import CacheHeaders, SecurityHeaders
+from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
-from karu_admin.handlers import dashboard, sessions
+from karu_admin.handlers import changes, dashboard, deletions, records, sessions
 from karu_admin.middleware import RequireAccess, signed_in_user
 from karu_admin.urls import login_address
 
@@ -37,6 +37,7 @@ def routes_at(path: str, session: StartSession) -> Callable[[Router], None]:
             via(signed_in_user).optional(),
             SetLocale(),  # after the user, who can have a preferred language
             ValidateCSRFToken(),
+            PreventStaleDatabaseReads(),  # a record that was just saved may not be in a replica yet
         ).group(_pages)
 
     return register
@@ -54,3 +55,11 @@ def _pages(router: Router) -> None:
 def _private_pages(router: Router) -> None:
     """Every page but the sign-in goes here, so that none can be left open by mistake."""
     router.get("/", dashboard.index).name("dashboard")
+    router.get("/data/{section}", records.index).name("records.index")
+    router.get("/data/{section}/show/{record}", records.show).name("records.show")
+    router.get("/data/{section}/new", changes.create).name("changes.create")
+    router.post("/data/{section}/new", changes.store).name("changes.store")
+    router.get("/data/{section}/edit/{record}", changes.edit).name("changes.edit")
+    router.post("/data/{section}/edit/{record}", changes.update).name("changes.update")
+    router.post("/data/{section}/delete/{record}", deletions.store).name("deletions.store")
+    router.post("/data/{section}/restore/{record}", deletions.destroy).name("deletions.destroy")

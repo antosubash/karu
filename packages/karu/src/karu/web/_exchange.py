@@ -10,7 +10,7 @@ from karu._internal.errors import ClientDisconnectedError
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
-from karu.middleware.base import Middleware, Next, compose
+from karu.middleware.base import Middleware, Next, chain
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
     ensure_security_headers,
@@ -93,7 +93,7 @@ class HttpExchange:
         """Answer the request and return the status to log (499 when the client went away)."""
         pipeline = _catch_errors(dispatch, self._to_response)
         for mw in reversed(middleware):
-            pipeline = _catch_errors(compose((mw,), pipeline), self._to_outer_response)
+            pipeline = _catch_errors(chain((mw,), pipeline), self._to_outer_response)
         try:
             resp = await pipeline(self._request)
             self._answered = True

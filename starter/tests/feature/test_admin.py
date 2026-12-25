@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.database.factories import UserFactory
+from app.database.factories import NoteFactory, UserFactory
 from karu.dates import now
 from karu.testing import TestClient
 
@@ -24,3 +24,23 @@ async def test_sends_a_guest_to_its_own_sign_in_page(client: TestClient) -> None
         answer = await client.get("/admin", headers={"Accept": "text/html"})
         answer.assert_redirect("/admin/login")
         (await client.get("/admin/login")).assert_ok()
+
+
+async def test_shows_notes_and_users_without_secrets(client: TestClient) -> None:
+    async with client.refresh_database():
+        member = await UserFactory().create(
+            email="ada@example.com",
+            email_verified_at=now(),
+            password="a-secret-hash",
+            remember_token_hash="another-secret-hash",
+        )
+        await NoteFactory().create(title="Buy milk")
+        (await client.command().run("admin:grant", "ada@example.com")).assert_success()
+        client.acting_as(member)
+
+        (await client.get("/admin/data/notes")).assert_ok().assert_see("Buy milk")
+        users = (await client.get("/admin/data/users")).assert_ok().assert_see("ada@example.com")
+        record = (await client.get(f"/admin/data/users/show/{member.id}")).assert_ok()
+        for page in (users, record):
+            assert "a-secret-hash" not in page.text
+            assert "another-secret-hash" not in page.text

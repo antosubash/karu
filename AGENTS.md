@@ -22,6 +22,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - `packages/karu/src/karu/` — Core `karu` framework package and CLI entrypoint.
 - `packages/karu-admin/` — The `karu-admin` package, an optional admin panel. It has its own version, `CHANGELOG.md` and tests, follows the `building-packages` skill, and uses only Karu's public API.
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
+- `benchmarks/` — Scripts that measure Karu's speed. CI only checks that they run.
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
 - `docs/principles.md` — Principles carried over from the reference framework, app structure, and deliberate differences.
 - `docs/implementation-plan.md` — Scope, remaining work, architecture, security invariants, and subsystem mapping. Check the scope before adding a feature; integrations with outside services are out.
@@ -35,6 +36,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Type check: `uv run ty check packages/karu/src packages/karu-admin tests starter`
 - Run all tests: `uv run pytest -n 4`
 - Run the documentation tests: `uv run pytest -m docs`
+- Compare the speed of a change: `uv run python benchmarks/request_cpu.py --save before.json`, then `--compare before.json`
 
 ## Which Tests to Run
 

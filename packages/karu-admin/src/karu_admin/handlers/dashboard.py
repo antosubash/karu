@@ -6,15 +6,16 @@ import platform
 
 import karu
 from karu.config.env import is_production_env
-from karu.view import view
 from karu.web import Request, Response
+
+from karu_admin.pages import page
 
 
 async def index(request: Request) -> Response:
     """Show what is running."""
     app = request.app.config.app
-    return view(
-        "admin::dashboard",
+    return await page(
+        "dashboard",
         {
             "app_name": app.name,
             "environment": app.env,

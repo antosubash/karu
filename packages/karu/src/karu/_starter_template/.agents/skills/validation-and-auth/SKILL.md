@@ -78,9 +78,10 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 
 ## Auth, Policies & OAuth2 (`karu.auth`, `karu.auth.social`)
 
+- **Authentication standard:** Declare users once via `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))` — shared by `Authenticate()`, `request.app.session_guard`, WebSockets, `karu-admin`, and `karu-pages`. Structure auth endpoints as resource handlers (`registrations`, `sessions`, `email_verifications`, `password_resets`; see `authentication.md`), throttle every auth route (`Throttle.per_minute(...)`), and verify password logins with `attempt_throttled()`.
 - Guards & middleware: `SessionGuard`, `ViaGuard`, `via(...)`, `Users`, `ModelUsers`, `Authenticatable`, `MustVerifyEmail`, `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
 - Log users in with `request.app.session_guard.attempt_throttled(...)` or `.login(request, user)`; setting `session.user_id` logs nobody in. A login counts only for guards of the same user class, and ends when the password hash changes.
-- `logout()` also cancels remember cookies on other devices, `logout_current_device()` doesn't, and `logout_other_devices(request, current_password)` keeps only this login. With `SESSION_DRIVER=cookie` a copied cookie survives a logout; use a server-side driver when that matters.
+- `logout()` also cancels remember cookies on other devices, `logout_current_device()` doesn't, and `logout_other_devices(request, current_password)` keeps only this login. With `SESSION_DRIVER=cookie` a copied cookie survives a logout; use a server-side driver when that matters. Call `karu.broadcast.disconnect_user(user)` after manual session invalidation, password hash updates, or account deletion.
 - Store email addresses in lower case, and lower them in the form with `StringConstraints(to_lower=True)`, so that `Unique` compares what is stored.
 - **`Authenticatable.remember_token()` collision:** Because `remember_token` is a method on `Authenticatable`, declare `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)` and expose `def remember_token(self) -> str | None: return self.remember_token_hash`.
 - **`Authenticate` JSON vs HTML:** `TestClient` sends `Accept: */*` by default (returning `401` JSON); pass `headers={"Accept": "text/html"}` when asserting redirects to `/login`.

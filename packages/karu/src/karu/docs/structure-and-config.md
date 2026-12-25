@@ -121,6 +121,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice). If startup fails before it reaches a package's `on_startup` hooks, the shutdown hooks that package registered after them are skipped. Shutdown hooks registered before any `on_startup`, or in `Options.register`, always run. A package whose startup hook failed still runs its shutdown hooks, so write them to cope with a half-finished start.
 - `r.channel(pattern, fn)` — registers a broadcast channel authorizer on this App's hub (`app.reverb.authorize`); see Realtime in [HTTP and Routing](http-and-routing.md).
 - `r.rate_limiter(name, fn)` — registers a named limiter on `app.rate_limiter` for `Throttle.named(name)`; duplicate names fail startup.
+- `r.errors(Errors(ignore=..., report=..., render=...))` — composes with `Options(errors=...)` and other packages: all `report` hooks run isolated, and `render` hooks run app-first then packages in registration order until one returns a `Response`.
 
 ## Several server workers
 

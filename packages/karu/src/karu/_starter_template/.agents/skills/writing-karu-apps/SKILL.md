@@ -37,7 +37,7 @@ Key guides in `karu.docs`: `documentation.md`, `getting-started.md`, `structure-
 - **Zero global mutable state:** Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Never call `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
 - **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, workflows, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
 - **Lean handlers:** Keep handlers as thin `async def handler(request: Request) -> Response` functions that validate input, authorize, act, and return `karu.web` responses (`json_response`, `created`, `no_content`, `text`, `html`, `redirect`, `redirect_route`, `back`, `stream`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
-- **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`. Add an admin panel with `uv add karu-admin` and `Options(packages=(AdminPackage(...),))`.
+- **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`. Companion packages: `karu-admin` (`AdminPackage(...)` for `/admin` + operational monitoring) and `karu-pages` (`PagesPackage(...)` for `/builder` visual page builder/CMS). Multiple `Errors(report=...)` hooks run isolated; `Errors(render=...)` runs app-first then packages in registration order.
 - **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers. Gate feature-flagged routes with `karu.feature.RequireFeature(*features, scope=..., status=404)`.
 - **Optional extras (lazy imports):** `sqlite`, `postgres`, `db`, `redis`, `storage`, `mail`, `webhooks`, `schedule`, `bcrypt`, `social`, `i18n`, `testing`, `ai`, `otel`.
 - **Time & env:** Always read current time via `karu.dates.now()`, and read env snapshots via `karu.config.read_env()` / `read_testing_env({...})` or `r.env` — never mutate `os.environ`.
@@ -69,12 +69,13 @@ tests/                     # conftest.py, test_standards.py, feature/
 
 The `building-modules` skill has the standard shape of each file, with examples, and `tests/test_standards.py` checks it. Every class the app runs must be listed in its tuple; nothing is discovered by scanning. When an operation does not fit the standard handler actions (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`), add a sub-resource module (`published_posts.store`) instead of a new verb.
 
-## Production & Observability Essentials
+## Production & Monitoring Essentials
 
 - **Probes:** `Routes(health="/up", ready="/ready")` — `/ready` checks DB, Redis, and pending migrations, returning `503` during graceful shutdown.
 - **Multi-worker server:** `WEB_CONCURRENCY=4 exec .venv/bin/uvicorn app.bootstrap:create_app --factory --no-proxy-headers --no-access-log --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30` (requires shared `CACHE_DRIVER=redis|database` and `BROADCAST_DRIVER=redis|null`).
 - **Reverse proxies:** `TRUSTED_PROXIES` defaults to empty `()` (fail-closed); set explicit proxy IPs/CIDRs behind a reverse proxy.
-- **Logs, metrics, tracing:** `karu.log` auto-scrubs `SECRET_KEYS` + `Options(log_secret_keys=...)`; enable Prometheus via `METRICS_ENABLED=true` / `Options(metrics=MetricsConfig(...))`; enable OpenTelemetry (`karu[otel]`) via `TRACING_ENABLED=true` / `Options(tracer=OTelConfig(...))`.
+- **Telemetry & error reporting:** `karu.log` auto-scrubs `SECRET_KEYS` + `Options(log_secret_keys=...)`; compose error trackers with `Errors(report=...)`; enable Prometheus via `METRICS_ENABLED=true` + `METRICS_AUTH_TOKEN`; enable OpenTelemetry (`karu[otel]`) via `TRACING_ENABLED=true` + `TRACING_IGNORE_INCOMING_HEADERS=true` (spans scrub secrets with the same rules as logs).
+- **Operational monitoring (`karu-admin`):** `AdminPackage(can_operate=...)` monitors pending migrations, caches, queues waiting > 5 min (`waiting_since()`), failed jobs, late/failed scheduled tasks, and failed/abandoned workflows. Schedule `admin:check --mail=...`, `admin:prune-history --days=365`, `workflow:recover`, `workflow:prune`, and `ai:prune` (plus external cron/uptime monitoring for `admin:check` / `/ready`).
 - **OpenAPI 3.1:** Enable via `OPENAPI_ENABLED=true` or `Options(openapi=OpenAPIConfig(...))`; annotate response models with `.openapi(response=...)` and export with `openapi:export`.
 
 ## App & CLI Commands
@@ -91,6 +92,7 @@ The `building-modules` skill has the standard shape of each file, with examples,
 - Database (`karu[sqlite]`/`karu[postgres]`): `migrate`, `migrate:status`, `migrate:check`, `migrate:fresh --force`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`
 - Queues, workflows & scheduler: `queue:work [--reload]`, `queue:failed`, `queue:show`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `workflow:recover`, `workflow:prune`, `schedule:list`, `schedule:run`, `schedule:work [--reload]`
 - Admin (`karu-admin`): `admin:grant <email>`, `admin:revoke <email>`, `admin:members`, `admin:check [--mail=<addr>]`, `admin:prune-history --days=365`
+- Page builder (`karu-pages`): `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import`, `pages:snapshots`, `pages:snapshot`, `pages:rollback`, `pages:schedule-run`
 - Generators: `make:model <Name> [field:type ...] [-m] [-f]`, `make:migration <name> [field:type ...]`, `make:handler`, `make:test`, `make:event`, `make:listener <Name> --event=<Event>`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy`, `make:package`
 
 Use `--isolated` (or `--isolated=<code>`) for cache-locked single-instance runs, and `--force` for non-interactive production confirmations. See `cli-and-reference.md` for all flags and `.env` variables.

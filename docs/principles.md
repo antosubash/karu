@@ -65,6 +65,8 @@ Let apps use the package's own API. Do not wrap it only to rename it. Record eac
 - **Code reads top-down.** High-level operations come first, then the helpers they call. Comments explain a non-obvious why.
 - **Follow the neighbors.** Match existing patterns before adding a second way to do the same thing.
 - **Organize by domain.** Middleware lives with its feature, and a model's policy lives with the model.
+- **Authentication standard.** Declare the user provider once on `Options(users=ModelUsers(User, ...))` so web auth, WebSockets, and packages (`karu-admin`, `karu-pages`) share it. Build auth with resource handlers (`registrations`, `sessions`, `email_verifications`, `password_resets`), lowercase emails in forms and models, verify logins with `attempt_throttled()`, throttle every auth endpoint, queue verification and reset mails, and call `broadcast.disconnect_user(user)` after manual session or password changes. Follow `authentication.md`.
+- **Monitoring standard.** Expose `/up` (liveness) and opt-in `/ready` (readiness), emit structured logs through `karu.log` with `Options(log_secret_keys=...)`, compose error reporters with `Errors(report=...)`, opt into `/metrics` (with `METRICS_AUTH_TOKEN`) and per-`App` OpenTelemetry tracing (`karu[otel]`), and use `karu-admin` (`can_operate`, `admin:check --mail=...`, `admin:prune-history`) alongside scheduled upkeep (`workflow:recover`, `workflow:prune`, `ai:prune`).
 
 ## Application structure
 
@@ -89,7 +91,7 @@ Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `no
 
 `starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` and `.agents/skills/`, and `tests/test_standards.py` checks this layout in every app; `starter/` relies on the one at the root of this repository.
 
-The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them. One known exception: the `auth` handler in `starter/` uses `register`, `login`, `me`, and `logout` rather than the standard actions.
+The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. First-party packages (`karu-admin`, `karu-pages`) follow `building-packages` and are checked with `contract_package`.
 
 ## Deliberate differences
 

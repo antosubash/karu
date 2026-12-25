@@ -466,3 +466,13 @@ async def test_statements_refuse_what_the_column_can_not_hold(sqlite_db: DB) -> 
             with pytest.raises(DBError, match="too large"):
                 async with sqlite_db.session() as s:
                     await s.execute(sa.update(model).values(price=value))  # ty: ignore[invalid-argument-type]
+
+
+async def test_every_row_of_named_parameters_is_rounded(db: DB) -> None:
+    names = [sa.bindparam(name) for name in ("a", "b", "c")]
+    async with db.session() as s:
+        statement = sa.insert(Item).values([{"price": name} for name in names])
+        values = {"a": Decimal("1.005"), "b": Decimal("2.505"), "c": None}
+        await (await s.connection()).execute(statement, values)
+        prices = await s.scalars(sa.select(Item.price).order_by(Item.id))
+        assert prices.all() == [Decimal("1.01"), Decimal("2.51"), None]

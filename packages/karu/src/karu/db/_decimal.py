@@ -252,6 +252,5 @@ def _fit_expression(columns: Any, key: Any, value: Any) -> Any:
     if scale is None or not is_decimal(column) or not isinstance(value, sa.ClauseElement):
         return value
     if isinstance(value, sa.BindParameter):
-        # SQLAlchemy gives a value without a type the type of the column, which rounds it.
-        return value if value.type._isnull else sa.type_coerce(value, column.type)
+        return sa.type_coerce(value, column.type)  # which rounds it, or refuses it
     return sa.func.decimal_round(value, scale)

@@ -12,7 +12,7 @@ from starlette.datastructures import UploadFile
 
 from karu._internal.annotations import declared_fields, iter_types, union_choices, unwrap
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
-from karu.openapi.analysis import analyze_handler
+from karu.openapi.analysis import SourceCache, analyze_handler
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, configured_openapi, merge_meta
 from karu.openapi.decorator import get_handler_openapi
 from karu.openapi.introspect import BEARER_SCHEME, inspect_route_middleware
@@ -234,6 +234,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     paths_map: dict[str, dict[str, dict[str, Any]]] = {}
     errors_config = getattr(app.options, "errors", None)
     known_error_shape = getattr(errors_config, "render", None) is None
+    source_cache: SourceCache = {}
 
     for route in app._router.routes:
         handler_meta = get_handler_openapi(route.handler)
@@ -265,7 +266,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             if needs_inferred_body
             else None
         )
-        facts = analyze_handler(route.handler)
+        facts = analyze_handler(route.handler, source_cache=source_cache)
         if needs_inferred_body and inferred_body is None:
             inferred_body = facts.body
 

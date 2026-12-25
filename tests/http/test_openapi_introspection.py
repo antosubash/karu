@@ -287,3 +287,50 @@ async def test_the_cursor_of_a_list_is_a_query_parameter() -> None:
     assert list(await _parameters(direct, query={"cursor": str, "size": int})) == ["cursor", "size"]
     assert list(await _parameters(named)) == ["after"]
     assert list(await _parameters(validated)) == ["cursor"]
+
+
+async def test_openapi_source_cache_with_shared_helper_and_unhashable_callable() -> None:
+    class FirstBody(BaseModel):
+        a: str
+
+    class SecondBody(BaseModel):
+        b: int
+
+    async def _validate_with(request: Request, model: type[BaseModel]) -> Response:
+        data = await request.validate(model)
+        return json_response(data.model_dump())
+
+    async def first(request: Request) -> Response:
+        return await _validate_with(request, FirstBody)
+
+    async def second(request: Request) -> Response:
+        return await _validate_with(request, SecondBody)
+
+    class UnhashableHandler:
+        __hash__ = None  # type: ignore[assignment]
+
+        def __eq__(self, other: object) -> bool:
+            return self is other
+
+        async def __call__(self, request: Request) -> Response:
+            del request
+            return json_response({"ok": True})
+
+    def routes(router: Router) -> None:
+        router.post("/first", first)
+        router.post("/second", second)
+        router.get("/unhashable", UnhashableHandler())
+
+    app = App(Options(routes=Routes(api=routes)))
+    try:
+        spec = generate_openapi(app, OpenAPIConfig())
+        paths = spec["paths"]
+        assert paths["/api/first"]["post"]["requestBody"]["content"]["application/json"][
+            "schema"
+        ] == {"$ref": "#/components/schemas/FirstBody"}
+        assert paths["/api/second"]["post"]["requestBody"]["content"]["application/json"][
+            "schema"
+        ] == {"$ref": "#/components/schemas/SecondBody"}
+        assert "get" in paths["/api/unhashable"]
+    finally:
+        await app.close()

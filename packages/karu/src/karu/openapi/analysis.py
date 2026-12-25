@@ -106,26 +106,41 @@ def _walk_own_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[
         stack.extend(reversed(list(ast.iter_child_nodes(current))))
 
 
-def _parse(fn: Any, arguments: Mapping[str, Any]) -> _Function | None:
-    target = inspect.unwrap(fn)
-    function = getattr(target, "__func__", target)
+@dataclass(frozen=True, slots=True)
+class _ParsedSource:
+    node: ast.FunctionDef | ast.AsyncFunctionDef
+    closure: Mapping[str, Any]
+    body: list[ast.AST]
+    assigned: dict[str, list[ast.expr | None]]
+    param_names: tuple[str, ...]
+
+
+type SourceCache = dict[Any, _ParsedSource | None]
+
+
+def _parse_source(function: Any, cache: SourceCache | None) -> _ParsedSource | None:
+    cacheable = False
+    if cache is not None:
+        try:
+            if function in cache:
+                return cache[function]
+            cacheable = True
+        except TypeError:
+            cacheable = False
     try:
         tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
         closure = inspect.getclosurevars(function).nonlocals
     except (OSError, TypeError, ValueError, SyntaxError):
+        if cacheable and cache is not None:
+            cache[function] = None
         return None
     node = next(
         (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))), None
     )
     if node is None:
+        if cacheable and cache is not None:
+            cache[function] = None
         return None
-
-    names = {**vars(builtins), **getattr(function, "__globals__", {}), **closure, **arguments}
-    for parameter in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
-        if parameter.arg not in arguments:
-            names.pop(parameter.arg, None)
-    if (owner := getattr(target, "__self__", None)) is not None and node.args.args:
-        names[node.args.args[0].arg] = owner
     body = list(_walk_own_body(node))
     assigned: dict[str, list[ast.expr | None]] = {}
     plain: set[int] = set()
@@ -145,7 +160,35 @@ def _parse(fn: Any, arguments: Mapping[str, Any]) -> _Function | None:
                 plain.add(id(name))
                 if value is not None:
                     assigned.setdefault(name.id, []).append(value)
-    return _Function(target, node, names, assigned, body)
+    param_names = tuple(
+        p.arg for p in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+    )
+    parsed = _ParsedSource(node, closure, body, assigned, param_names)
+    if cacheable and cache is not None:
+        cache[function] = parsed
+    return parsed
+
+
+def _parse(
+    fn: Any, arguments: Mapping[str, Any], cache: SourceCache | None = None
+) -> _Function | None:
+    target = inspect.unwrap(fn)
+    function = getattr(target, "__func__", target)
+    parsed = _parse_source(function, cache)
+    if parsed is None:
+        return None
+    names = {
+        **vars(builtins),
+        **getattr(function, "__globals__", {}),
+        **parsed.closure,
+        **arguments,
+    }
+    for param_name in parsed.param_names:
+        if param_name not in arguments:
+            names.pop(param_name, None)
+    if (owner := getattr(target, "__self__", None)) is not None and parsed.node.args.args:
+        names[parsed.node.args.args[0].arg] = owner
+    return _Function(target, parsed.node, names, parsed.assigned, parsed.body)
 
 
 def _top_package(fn: Any) -> str:
@@ -205,10 +248,11 @@ def _cursor_parameter(function: _Function, call: ast.Call) -> str | None:
 
 
 class _Reader:
-    def __init__(self, handler: Any) -> None:
+    def __init__(self, handler: Any, source_cache: SourceCache | None = None) -> None:
         self.facts = HandlerFacts()
         self.package = _top_package(inspect.unwrap(handler))
         self._seen: set[tuple[Any, ...]] = set()
+        self._source_cache = source_cache
 
     def read(self, function: _Function, depth: int) -> None:
         """Collect the validation calls and errors of a function and of the ones it calls."""
@@ -288,7 +332,7 @@ class _Reader:
         if key in self._seen:
             return None
         self._seen.add(key)
-        return _parse(target, arguments)
+        return _parse(target, arguments, self._source_cache)
 
     # Returned statuses
 
@@ -347,7 +391,7 @@ class _Reader:
         if isinstance(func, ast.Attribute) and func.attr.startswith(("with_", "without_")):
             return self._statuses(function, func.value, depth, names)
         if depth < _MAX_DEPTH and _is_app_function(target, self.package):
-            inner = _parse(target, _arguments(function, call, target))
+            inner = _parse(target, _arguments(function, call, target), self._source_cache)
             if inner is not None:
                 found: set[int | None] = set()
                 for node in inner.body:
@@ -363,10 +407,10 @@ class _Reader:
         return {None}
 
 
-def analyze_handler(handler: Any) -> HandlerFacts:
+def analyze_handler(handler: Any, *, source_cache: SourceCache | None = None) -> HandlerFacts:
     """Return what ``handler``'s source tells, and nothing for a handler without source."""
-    reader = _Reader(handler)
-    function = _parse(handler, {})
+    reader = _Reader(handler, source_cache=source_cache)
+    function = _parse(handler, {}, source_cache)
     if function is None:
         return reader.facts
     reader.read(function, 0)

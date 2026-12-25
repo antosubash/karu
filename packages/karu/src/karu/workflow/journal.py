@@ -23,6 +23,7 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowTimeoutError,
     _BackendFailedError,
+    _RefusedError,
     _ScopeClosedError,
     _SuspendWorkflowError,
     _TurnEndedError,
@@ -77,7 +78,6 @@ class Journal:
         }
         self._root = Scope(self)
         self._ended: _TurnEndedError | None = None
-        self._mix_up: str | None = None  # fails the run, even if the workflow didn't hear of it
         # Not taken from Task.cancelling(): a TaskGroup in Python 3.12 can leave that raised.
         self._is_interrupted = False
         self._stopping = asyncio.Event()  # set together with _ended
@@ -143,30 +143,42 @@ class Journal:
             self._reached = max(self._reached, saved.seq)
         return name, key, saved
 
-    def _enter_group(self, key: str | None) -> str:
-        """Return the name of a ``ctx.parallel()``, unless it could belong to another one."""
-        scope = self._scope()
+    async def _enter_group(self, key: str | None) -> str:
+        """Return the name of a ``ctx.parallel()``, which must be the same one in every turn.
+
+        A mistake here ends the turn: which call hears of it can depend on timing, and another one
+        may have got results that aren't its own.
+        """
+        if self._ended is not None:
+            await self._stop(self._ended)
+        scope = self._check_open()
+        scope.last_used = self._reached
         if key is not None:
             group = keyed_group(key)
+        elif asyncio.current_task() is scope.task:
+            scope.counts["parallel"] += 1
+            group = f"parallel:{scope.counts['parallel']}"
         else:
-            group, is_ordered = scope.next_group()
-            if not is_ordered and self._ended is None:  # otherwise its branches won't start
-                self._mix_up = (
-                    f"Workflow {self._run.name!r} calls ctx.parallel() without a key= in flows "
-                    "that run side by side. When the run is replayed, their order can change, and "
-                    "they would get each other's saved results. Give each call its own key=. To "
-                    "keep what this run has saved, use the number of its group in the history as "
-                    'the key, such as key="1" for "parallel:1".'
-                )
-                raise WorkflowError(self._mix_up)
+            await self._refuse(
+                f"Workflow {self._run.name!r} calls ctx.parallel() without a key= in a task that "
+                "runs beside the workflow or step itself, such as one of asyncio.gather(). When "
+                "the run is replayed, the order of such calls can change, and they would get each "
+                "other's saved results. Give the call its own key=. To keep what this run has "
+                "saved, give every ctx.parallel() in this workflow or step the number of its "
+                'group in the history as the key, such as key="1" for "parallel:1".'
+            )
         if ("parallel", group) in scope.used:
-            raise WorkflowError(
+            await self._refuse(
                 f"Workflow parallel {group!r} is used twice in {self._run.name!r}: give each "
                 "ctx.parallel() its own key= (in a loop, include the index). Calls without one "
                 "are numbered from 1."
             )
         scope.used.add(("parallel", group))
         return group
+
+    async def _refuse(self, message: str) -> NoReturn:
+        """Fail the run, even if the workflow catches the error, and start nothing more."""
+        await self._stop(_RefusedError(message, self._scope()))
 
     def _opened_transaction(self) -> bool:
         tx: Any = current_tx()
@@ -213,17 +225,22 @@ class Journal:
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
         If it started anything after a failure, it may have handled that one, which then stays. So
-        does every failure it was told of if it ended because of a mistake of its own.
+        does every failure it was told of if it ended because of a mistake of its own. After a
+        refused ``ctx.parallel()``, though, neither it nor the steps around the call could react.
         """
-        scope = scope or self._root
+        is_refused = scope is None and isinstance(self._ended, _RefusedError)
+        inner = self._ended.scope if is_refused else scope or self._root
+        # How far each of these scopes had got when it last started something.
+        reached = {each.path: each.last_used for each in (inner.chain() if is_refused else [inner])}
         beside = [
             (event.kind, event.key)
             for event in self._history.values()
             if event.kind in _FAILURES
             and (failure := event.decode_payload()).get("final", True)
-            and failure["scope"] == scope.path
+            and failure["scope"] in reached
             and (
-                (event.kind, event.key) in self._unheard or (undoes and event.seq > scope.last_used)
+                (event.kind, event.key) in self._unheard
+                or ((undoes or is_refused) and event.seq > reached[failure["scope"]])
             )
         ]
         return tuple(dict.fromkeys((*undoes, *beside)))

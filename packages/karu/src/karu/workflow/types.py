@@ -182,6 +182,17 @@ class _ScopeClosedError(_TurnEndedError):
     """An operation started in a workflow or step that is over, by a task nobody awaited."""
 
 
+class _RefusedError(_TurnEndedError):
+    """Internal exception for a mistake that fails the run, even if the workflow catches it.
+
+    ``scope`` is the workflow, step attempt or branch that made it.
+    """
+
+    def __init__(self, message: str, scope: Any) -> None:
+        self.scope = scope
+        super().__init__(message)
+
+
 class _TurnLostError(_TurnEndedError):
     """The run was cancelled, or another worker has taken it over."""
 

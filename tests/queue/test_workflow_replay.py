@@ -1331,7 +1331,7 @@ async def test_retry_keeps_a_failure_that_a_flow_beside_the_failed_step_handled(
             charge = flow.call("charge", OSError("declined"))
             try:
                 if how == "parallel":
-                    await ctx.parallel(charge)
+                    await ctx.parallel(charge, key="charge")
                 elif how == "gather":
                     await asyncio.gather(ctx.step("charge", charge))
                 return await ctx.step("charge", charge)
@@ -2825,31 +2825,339 @@ async def test_swapped_groups_of_an_older_run_are_refused_and_go_on_by_key(flow:
     assert flow.calls == []
 
 
-async def test_groups_that_follow_one_another_need_no_key(flow: Harness) -> None:
+async def test_groups_that_the_workflow_or_step_makes_itself_need_no_key(flow: Harness) -> None:
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
-        async def group(name: str) -> list[Any]:
-            return await ctx.parallel(flow.call(name))
+        async def group(name: str, key: str | None = None) -> list[Any]:
+            return await ctx.parallel(flow.call(name), key=key)
 
         async def nested() -> list[Any]:
-            return [*await group("4"), *await group("5")]
+            return [*await group("a"), *await group("b")]
 
         results = [await group("1")]
-        results += await asyncio.gather(group("2"), ctx.step("x", flow.call("x")))
-        results += [await group("3"), await ctx.step("nested", nested), await group("6")]
-        async with asyncio.TaskGroup() as tasks:
-            last = tasks.create_task(group("7"))
-        results += [last.result(), await asyncio.wait_for(group("8"), 5)]
+        # A step has a task of its own, wherever it is called.
+        results += await asyncio.gather(group("side", "side"), ctx.step("nested", nested))
+        results += [await group("2"), await asyncio.wait_for(group("3"), 5)]
         await ctx.sleep(30)
         return results
 
     run_id = await flow.start(body)
     await flow.work()
     await flow.work(later=31)
-    run = await flow.status(run_id)
-    assert run.result == [["1"], ["2"], "x", ["3"], ["4", "5"], ["6"], ["7"], ["8"]]
-    assert sorted(flow.calls) == ["1", "2", "3", "4", "5", "6", "7", "8", "x"]
+    assert (await flow.status(run_id)).result == [["1"], ["side"], ["a", "b"], ["2"], ["3"]]
+    assert sorted(flow.calls) == ["1", "2", "3", "a", "b", "side"]
     keys = [event.key for event in await karu.workflow.history(run_id)]
-    assert [f"parallel:{n}:branch_0" in keys for n in range(1, 8)] == [True] * 6 + [False]
+    assert [f"parallel:{n}:branch_0" in keys for n in range(1, 5)] == [True, True, True, False]
+
+
+@pytest.mark.parametrize("how", ["gather", "create_task", "task_group"])
+async def test_a_single_group_in_another_task_needs_a_key(flow: Harness, how: str) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        group = ctx.parallel(flow.call("side"))
+        if how == "gather":
+            await asyncio.gather(group)
+        elif how == "create_task":
+            await asyncio.create_task(group)
+        else:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(group)
+
+    run_id = await flow.start(body)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert run.status == "failed"
+    assert "without a key=" in (run.error or "")
+    assert flow.calls == []
+
+
+async def test_keyed_groups_run_next_to_steps_in_a_loop(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        results: list[Any] = []
+        for n in range(3):
+            results += await asyncio.gather(
+                ctx.parallel(flow.call(f"group-{n}"), key=f"group-{n}"),
+                ctx.step(f"step-{n}", flow.call(f"step-{n}")),
+            )
+            await ctx.sleep(30)
+        return results
+
+    run_id = await flow.start(body)
+    await flow.work()
+    for _ in range(3):
+        await flow.work(later=31)
+    expected = [each for n in range(3) for each in ([f"group-{n}"], f"step-{n}")]
+    assert (await flow.status(run_id)).result == expected
+    assert len(flow.calls) == 6
+
+
+@pytest.mark.parametrize("catch", ["except", "gather"])
+@pytest.mark.parametrize("in_step", [False, True])
+async def test_nothing_starts_after_a_refused_group(
+    flow: Harness, catch: str, in_step: bool
+) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        started = asyncio.Event()
+
+        async def busy() -> str:
+            started.set()
+            await asyncio.sleep(0.05)
+            return flow.call("busy")()
+
+        async def go_on(name: str) -> None:
+            with contextlib.suppress(BaseException):
+                await ctx.step(name, flow.call(name))
+            with contextlib.suppress(BaseException):
+                await ctx.parallel(flow.call(name), key=name)
+
+        async def side() -> None:
+            await started.wait()
+            if catch == "gather":
+                await ctx.parallel(flow.call("side"))
+                return
+            with contextlib.suppress(BaseException):
+                await ctx.parallel(flow.call("side"))
+            await go_on("side-after")
+
+        async def flows() -> str:
+            await asyncio.gather(side(), ctx.step("busy", busy), return_exceptions=True)
+            await go_on("after")
+            return "done"
+
+        return await (ctx.step("outer", flows) if in_step else flows())
+
+    run_id = await flow.start(body)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert (run.status, run.result) == ("failed", None)
+    assert "without a key=" in (run.error or "")
+    assert flow.calls == ["busy"]  # it was at work already
+    saved = [ev.key for ev in await karu.workflow.history(run_id) if ev.kind == "step"]
+    assert saved == ["outer > busy" if in_step else "busy"]
+
+
+@pytest.mark.parametrize("after", ["at once", "later"])
+async def test_a_group_after_the_workflow_has_ended_leaves_the_run_alone(
+    flow: Harness, after: str
+) -> None:
+    going = asyncio.Event()
+    left: list[asyncio.Task[Any]] = []
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def leftover() -> None:
+            await going.wait()
+            await ctx.parallel(flow.call("leftover"))
+
+        left.append(asyncio.create_task(leftover()))
+        await asyncio.sleep(0)
+        if after == "at once":
+            going.set()
+        return "done"
+
+    run_id = await flow.start(body)
+    await flow.work()
+    going.set()
+    (error,) = await asyncio.gather(*left, return_exceptions=True)
+    assert "goes on after the workflow or step" in str(error)
+    run = await flow.status(run_id)
+    assert (run.status, run.result, run.error) == ("completed", "done", None)
+    assert flow.calls == []
+
+
+async def test_a_group_after_its_step_has_ended_leaves_the_run_alone(flow: Harness) -> None:
+    left: list[asyncio.Task[Any]] = []
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        going = asyncio.Event()
+
+        async def leaving() -> None:
+            async def leftover() -> None:
+                await going.wait()
+                await ctx.parallel(flow.call("leftover"))
+
+            left.append(asyncio.create_task(leftover()))
+            raise OSError("down")
+
+        try:
+            await ctx.step("leaving", leaving)
+        except StepFailedError:
+            going.set()
+            await asyncio.wait(left)
+            return await ctx.step("handled", flow.call("handled"))
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert "goes on after the workflow or step" in str(left[0].exception())
+    run = await flow.status(run_id)
+    assert (run.status, run.result) == ("completed", "handled")
+    assert flow.calls == ["handled"]
+
+
+@pytest.mark.parametrize(
+    ("how", "first"),
+    [
+        ("gather", "refusal"),
+        ("gather", "failure"),
+        ("task_group", "refusal"),
+        ("task_group", "failure"),
+        ("await_later", "refusal"),
+    ],
+)
+@pytest.mark.parametrize("in_step", [False, True])
+async def test_one_retry_is_enough_when_a_step_fails_next_to_a_refused_group(
+    flow: Harness, how: str, in_step: bool, first: str
+) -> None:
+    keys: list[str | None] = [None]
+    pay_once = flow.call("pay", OSError("down"))
+    paying = asyncio.Event()
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def pay() -> str:
+            paying.set()
+            if first == "refusal":
+                await asyncio.sleep(0.05)
+            return pay_once()
+
+        async def side() -> list[Any]:
+            await paying.wait()
+            if first == "failure":
+                await _until(lambda: "pay" in flow.calls)
+            return await ctx.parallel(flow.call("side"), key=keys[0])
+
+        async def flows() -> Any:
+            if how == "gather":
+                return await asyncio.gather(side(), ctx.step("pay", pay))
+            if how == "await_later":
+                paid = asyncio.create_task(ctx.step("pay", pay))
+                return [await asyncio.create_task(side()), await paid]
+            async with asyncio.TaskGroup() as tasks:
+                each = [tasks.create_task(side()), tasks.create_task(ctx.step("pay", pay))]
+            return [task.result() for task in each]
+
+        return await (ctx.step("outer", flows) if in_step else flows())
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    keys[0] = "side"
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert (run.status, run.result) == ("completed", [["side"], "pay"])
+
+
+async def test_a_refused_group_keeps_a_failure_that_was_handled_before(flow: Harness) -> None:
+    keys: list[str | None] = [None]
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        try:
+            return await ctx.step("pay", pay)
+        except StepFailedError:
+            return await asyncio.gather(ctx.parallel(flow.call("refund"), key=keys[0]))
+
+    pay = flow.call("pay", OSError("down"))
+    run_id = await flow.start(body)
+    await flow.work()
+    assert "without a key=" in ((await flow.status(run_id)).error or "")
+    keys[0] = "refund"
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).result == [["refund"]]
+    assert flow.calls == ["pay", "refund"]
+
+
+@pytest.mark.parametrize("child_first", [True, False])
+async def test_one_retry_is_enough_when_a_child_was_cancelled_next_to_a_refused_group(
+    flow: Harness, child_first: bool
+) -> None:
+    keys: list[str | None] = [None]
+    is_cancelled = False
+
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        await ctx.wait_for_signal("go")
+        return "child"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def side() -> list[Any]:
+            if not is_cancelled:
+                return []  # so that the child gets to wait first
+            return await ctx.parallel(flow.call("side"), key=keys[0])
+
+        flows = [side(), ctx.child("replay.child")]
+        return await asyncio.gather(*(reversed(flows) if child_first else flows))
+
+    flow.define("replay.child", child)
+    run_id = await flow.start(body)
+    await flow.work()
+    (child_run,) = [run for run in await karu.workflow.list_runs() if run.id != run_id]
+    is_cancelled = True
+    await karu.workflow.cancel(child_run.id)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert run.status == "failed"  # not cancelled: it needs a change to its code
+    assert "without a key=" in (run.error or "")
+
+    keys[0] = "side"
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    await karu.workflow.signal(child_run.id, "go", None)
+    await flow.work()
+    expected = [["side"], "child"]
+    assert (await flow.status(run_id)).result == (expected[::-1] if child_first else expected)
+
+
+async def test_a_run_cancelled_next_to_a_refused_group_stays_cancelled(flow: Harness) -> None:
+    keys: list[str | None] = [None]
+    runs: list[str] = []
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def busy() -> str:
+            if not flow.calls:
+                flow.calls.append("busy")
+                await karu.workflow.cancel(runs[0])
+                await asyncio.sleep(0.05)
+            return "busy"
+
+        async def side() -> list[Any]:
+            await _until(lambda: "busy" in flow.calls)
+            return await ctx.parallel(flow.call("side"), key=keys[0])
+
+        return await asyncio.gather(side(), ctx.step("busy", busy))
+
+    runs.append(await flow.start(body))
+    await flow.work()
+    assert (await flow.status(runs[0])).status == "cancelled"
+    keys[0] = "side"
+    await karu.workflow.retry(runs[0])
+    await flow.work()
+    assert (await flow.status(runs[0])).result == [["side"], "busy"]
+
+
+@pytest.mark.parametrize("body_first", [True, False])
+@pytest.mark.parametrize("keys", [(None, None), ("1", None), ("1", "2")])
+async def test_an_older_run_never_gives_the_workflow_the_results_of_another_flow(
+    flow: Harness, body_first: bool, keys: tuple[str | None, str | None]
+) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        side = asyncio.create_task(ctx.parallel(flow.call("side"), key=keys[0]))
+        if not body_first:
+            await asyncio.wait({side})
+        own = await ctx.parallel(flow.call("own"), key=keys[1])
+        await ctx.step("ship", flow.call(f"ship {own}"))
+        await asyncio.wait({side})
+        return own
+
+    run_id = await flow.start(body)
+    await _save_as_before(
+        flow, run_id, "parallel:1:branch_0=the-side", "parallel:2:branch_0=the--own"
+    )
+    await flow.work()
+    run = await flow.status(run_id)
+    if keys == ("1", "2"):
+        assert run.result == ["the--own"]
+        assert flow.calls == ["ship ['the--own']"]
+    else:
+        assert run.status == "failed"
+        assert "key=" in (run.error or "")
+        assert flow.calls == []
 
 
 async def test_a_run_from_before_keys_goes_on_with_its_groups(flow: Harness) -> None:
@@ -2906,7 +3214,7 @@ async def test_group_keys_with_colons_stay_apart(flow: Harness) -> None:
 async def test_cleanup_next_to_a_wait_does_not_fail_the_run(flow: Harness) -> None:
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         async def charge() -> None:
-            await ctx.parallel(flow.call("charge"))
+            await ctx.parallel(flow.call("charge"), key="charge")
             await asyncio.sleep(0.05)
 
         try:

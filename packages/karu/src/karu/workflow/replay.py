@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Any
 
 from karu.workflow.types import (
@@ -72,12 +71,10 @@ class Scope:
     closed: bool = False
     #: The last event that this turn had reached when an operation was last started here.
     last_used: int = 0
-    #: Where the attempt runs, while it does.
+    #: The task that runs the workflow or attempt itself.
     task: asyncio.Task[Any] | None = None
     used: set[tuple[str, str]] = field(default_factory=set)
     counts: Counter[str] = field(default_factory=Counter)
-    #: The tasks that called ``ctx.parallel()`` without a key here.
-    groupers: set[asyncio.Task[Any] | None] = field(default_factory=set)
     #: How many attempts of each step this turn has gone through.
     attempts: Counter[str] = field(default_factory=Counter)
 
@@ -103,27 +100,6 @@ class Scope:
     def operation(self) -> Scope:
         """A scope for one operation other than a step, to wait for it as for a step at work."""
         return Scope(self.ctx, path=self.path, outer=self, in_branch=self.in_branch)
-
-    def next_group(self) -> tuple[str, bool]:
-        """Number a ``ctx.parallel()`` without a key, and say if it gets the same one every turn.
-
-        It does if all such calls before it had to come first: this task made them, or got to know
-        of them when it was created, or it runs the workflow or attempt itself and their tasks are
-        done. Whether the calls overlap says nothing, because a replayed one takes no time.
-        """
-        task = asyncio.current_task()
-        known = _known_groups.get()
-        is_ordered = known.get(self, 0) == self.counts["parallel"] or (
-            task is self.task
-            and all(each is None or each.done() for each in self.groupers - {task})
-        )
-        self.counts["parallel"] += 1
-        self.groupers.add(task)
-        number = self.counts["parallel"]
-        _known_groups.set(
-            {scope: count for scope, count in known.items() if not scope.closed} | {self: number}
-        )
-        return f"parallel:{number}", is_ordered
 
     def chain(self) -> Iterator[Scope]:
         """This scope and those around it, innermost first."""
@@ -169,12 +145,6 @@ def _escape(name: str) -> str:
 
 #: The innermost step attempt or branch that the current task runs in.
 active_scope: ContextVar[Scope | None] = ContextVar("karu_workflow_scope", default=None)
-
-#: How many calls of ``ctx.parallel()`` without a key came before the current task's next one, by
-#: scope. A new task starts with a copy of what the task that created it knew.
-_known_groups: ContextVar[Mapping[Scope, int]] = ContextVar(
-    "karu_workflow_groups", default=MappingProxyType({})
-)
 
 
 def failures_behind(exc: BaseException | None) -> tuple[tuple[str, str], ...]:

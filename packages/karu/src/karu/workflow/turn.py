@@ -24,6 +24,7 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowStatus,
     _BackendFailedError,
+    _RefusedError,
     _SuspendWorkflowError,
     _TurnLostError,
     error_text,
@@ -103,8 +104,10 @@ async def _execute(
         status, result, undoes = "failed", _UNSET, ()
         error = _refusal(ctx.ended)
         span.record_exception(WorkflowError(error))
-    if ctx._mix_up is not None:
-        status, result, error, undoes, failed = "failed", _UNSET, ctx._mix_up, (), True
+    if isinstance(ctx.ended, _RefusedError):
+        # Not "cancelled" after a cancelled child: the code has to change before a retry.
+        status, result, error = "failed", _UNSET, str(ctx.ended)
+        span.record_exception(WorkflowError(error))
     # An error next to a wait ends the run, unless the workflow handles it.
     if isinstance(ctx.ended, _SuspendWorkflowError) and not failed:
         span.set_attribute("karu.workflow.status", "waiting")
@@ -134,9 +137,13 @@ async def _run_body(
     """
 
     async def _body() -> Any:
-        return await workflow_cls().run(ctx, dict(run.payload))
+        ctx._root.task = asyncio.current_task()
+        try:
+            return await workflow_cls().run(ctx, dict(run.payload))
+        finally:
+            ctx._root.closed = True  # at once, before a task that it left behind goes on
 
-    body = ctx._root.task = asyncio.create_task(_body())
+    body = asyncio.create_task(_body())
     try:
         while not (await asyncio.wait({body}, timeout=manager._lease_seconds / 3))[0]:
             if ctx.idle_seconds() > STEP_TIMEOUT.total_seconds():

@@ -263,13 +263,14 @@ class WorkflowContext(Journal):
         """Run leaf branch callables concurrently, caching each branch for deterministic replay.
 
         Raises the ``StepFailedError`` of the first branch to fail and cancels the others.
-        Groups are saved in the order of the calls. Flows that run side by side could change that
-        order in a replay, so there each call needs its own ``key``, and is refused without one.
+        Without a ``key``, groups are numbered in the order of the calls. Only the task that runs
+        the workflow or step itself has a fixed order, so a call in any other task, such as one of
+        ``asyncio.gather()``, needs its own ``key``. Without one it fails the run.
         """
         if not branches:
             return []
         scope = self._scope()
-        resolved = named_branches(self._enter_group(key), branches)
+        resolved = named_branches(await self._enter_group(key), branches)
         scope.last_used = self._reached
         if (error := self._branches_error(resolved)) is not None:
             raise error

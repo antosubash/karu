@@ -48,9 +48,12 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
-    if name in ("DatabaseStore", "create_cache_tables"):
-        from karu.cache import database
+# Hidden from type checkers, which would read any name as ``Any``.
+if not TYPE_CHECKING:
 
-        return getattr(database, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    def __getattr__(name: str) -> Any:
+        if name in ("DatabaseStore", "create_cache_tables"):
+            from karu.cache import database
+
+            return getattr(database, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

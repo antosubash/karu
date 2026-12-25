@@ -45,9 +45,12 @@ _LAZY_EXPORTS = MappingProxyType(
 )
 
 
-def __getattr__(name: str) -> Any:
-    module_name = _LAZY_EXPORTS.get(name)
-    if module_name is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    require_ai_extra()
-    return getattr(importlib.import_module(module_name), name)
+# Hidden from type checkers, which would read any name as ``Any``.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> Any:
+        module_name = _LAZY_EXPORTS.get(name)
+        if module_name is None:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        require_ai_extra()
+        return getattr(importlib.import_module(module_name), name)

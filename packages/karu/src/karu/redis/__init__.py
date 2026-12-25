@@ -11,10 +11,13 @@ if TYPE_CHECKING:
 __all__ = ["Connections", "RedisCacheStore", "RedisPoolTimeoutError", "RedisSessionStore"]
 
 
-def __getattr__(name: str) -> Any:
-    # Lazy: the pool error subclasses redis-py's ConnectionError, importing redis.asyncio.
-    if name == "RedisPoolTimeoutError":
-        from karu.redis.pool import RedisPoolTimeoutError
+# Hidden from type checkers, which would read any name as ``Any``.
+if not TYPE_CHECKING:
 
-        return RedisPoolTimeoutError
-    raise AttributeError(name)
+    def __getattr__(name: str) -> Any:
+        # Lazy: the pool error subclasses redis-py's ConnectionError, importing redis.asyncio.
+        if name == "RedisPoolTimeoutError":
+            from karu.redis.pool import RedisPoolTimeoutError
+
+            return RedisPoolTimeoutError
+        raise AttributeError(name)

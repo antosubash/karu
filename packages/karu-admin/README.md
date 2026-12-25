@@ -116,7 +116,13 @@ Some pages are about the app itself and not its records. Nobody sees them until 
 AdminPackage(can_operate=lambda user: user.is_owner)
 ```
 
-They also see on the first page what **needs attention**: migrations that haven't run, a cache that doesn't answer, queues whose jobs have waited for more than 5 minutes, failed jobs, scheduled tasks that failed or are late, and workflow runs that failed in the last 7 days or lost their worker halfway. A line has a link if a page of the panel says more. A part that can't be checked within 3 seconds is listed too, and its error goes to the app's error reporter. The page looks when someone opens it: for an alarm, watch the [readiness probe](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/http-and-routing.md) and the log.
+They also see on the first page what **needs attention**: migrations that haven't run, a cache that doesn't answer, queues whose jobs have waited for more than 5 minutes, failed jobs, scheduled tasks that failed or are late, and workflow runs that failed in the last 7 days or lost their worker halfway. A line has a link if a page of the panel says more. A part that can't be checked within 3 seconds is listed too, and its error goes to the app's error reporter. The page looks when someone opens it. To hear of a problem without opening it, have the schedule mail it:
+
+```python
+s.command("admin:check", "--mail=ops@example.com").every_five_minutes()
+```
+
+Each problem is mailed when it appears, and then once a day while it lasts. When more jobs or workflow runs fail, it is mailed again, at most once an hour. A queue, task or migration that comes back as a problem within an hour isn't new. This needs a shared cache such as Redis to remember what it mailed, and a mail server (`MAIL_MAILER=smtp`). A scheduler that is down can't tell you so: run the command from cron or your monitoring too. Without `--mail` it lists the problems and exits with 1 if there are any.
 
 **Failed jobs** lists the 100 newest jobs that failed for good, on every queue connection that keeps them. Each has a page with its arguments and the whole traceback, and can be run again or deleted there. Values with a name like `password` or `token` are left out, as in the log, and so are those that you name in `log_secret_keys`. The arguments of Karu's own jobs aren't shown at all, because a queued mail can have a password reset link in it, and neither are the values that a validation error quotes from them. Other errors, and the arguments of your own jobs, can still hold private data, so choose well who may look. For all jobs at once, use `queue:retry all` and `queue:flush`, with `--connection=` for another than the default.
 
@@ -137,6 +143,7 @@ They also see on the first page what **needs attention**: migrations that haven'
 | `admin:grant <email>` | Lets a user in, and creates the account if needed |
 | `admin:revoke <email>` | Shuts a user out from their next request on; the account stays |
 | `admin:members` | Lists who was let in, and whether it still counts |
+| `admin:check` | Lists what needs attention, or mails what is new with `--mail=<address>` |
 | `admin:prune-history --days=365` | Deletes the entries of the history that are older |
 
 Access belongs to one account with one address. Someone who changes their address must be let in again, and whoever takes the old address gets nothing.

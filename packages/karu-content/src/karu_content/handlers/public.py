@@ -150,17 +150,28 @@ async def index(request: Request, *, collection_slug: str) -> Response:
 
 async def show(request: Request, *, collection_slug: str) -> Response:
     """Render a published entry (Page Builder blocks or Markdown) with custom fields and tags."""
+    settings = services_of(Settings)
     collection = _collection_from_route(request, collection_slug)
     slug = request.path_value("slug").strip()
+    requested_locale = request.query_params.get("locale", "").strip().lower()
+    target_locale = requested_locale or settings.default_locale
 
     async with db.session(read_only=True) as session:
         entry = (
             await session.scalars(
-                ContentEntry.published(collection_slug=collection.slug).where(
+                ContentEntry.published(collection_slug=collection.slug, locale=target_locale).where(
                     ContentEntry.slug == slug
                 )
             )
         ).first()
+        if entry is None and not requested_locale:
+            entry = (
+                await session.scalars(
+                    ContentEntry.published(collection_slug=collection.slug).where(
+                        ContentEntry.slug == slug
+                    )
+                )
+            ).first()
         if entry is None:
             raise NotFoundError(_("Entry not found."))
         tags = list(

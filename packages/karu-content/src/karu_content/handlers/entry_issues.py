@@ -21,6 +21,6 @@ async def store(request: Request) -> Response:
         if entry is None:
             raise NotFoundError(_("Entry not found."))
     current = user()
-    actor_id = current.auth_id() if current is not None else None
+    actor_id = str(current.auth_id()) if current is not None else None
     issue = await create_issue_from_entry(entry, author_id=actor_id)
     return redirect(address("issues.edit", issue.id), status=303)

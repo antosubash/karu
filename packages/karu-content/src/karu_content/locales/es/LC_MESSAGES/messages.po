@@ -470,3 +470,9 @@ msgstr "{n} suscriptor(es) confirmado(s)"
 
 msgid "{n} min read"
 msgstr "{n} min de lectura"
+
+msgid "Request body must be valid JSON."
+msgstr "El cuerpo de la solicitud debe ser JSON válido."
+
+msgid "Request body must be a JSON object."
+msgstr "El cuerpo de la solicitud debe ser un objeto JSON."

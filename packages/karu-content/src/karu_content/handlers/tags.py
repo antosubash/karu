@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from karu import db
-from karu.db import NotFoundError
+from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.strings import slug as slugify
 from karu.view import view
@@ -46,13 +46,18 @@ async def store(request: Request) -> Response:
             status=422,
         )
 
-    async with db.session() as session:
-        existing = (
-            await session.scalars(sa.select(ContentTag).where(ContentTag.slug == clean_slug))
-        ).first()
-        if existing is None:
-            session.add(ContentTag(name=name[:80], slug=clean_slug[:100], description=description))
-            await session.flush()
+    try:
+        async with db.session() as session:
+            existing = (
+                await session.scalars(sa.select(ContentTag).where(ContentTag.slug == clean_slug))
+            ).first()
+            if existing is None:
+                session.add(
+                    ContentTag(name=name[:80], slug=clean_slug[:100], description=description)
+                )
+                await session.flush()
+    except UniqueViolationError:
+        pass
     return redirect(address("tags.index"), status=303)
 
 

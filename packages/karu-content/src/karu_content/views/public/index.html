@@ -57,13 +57,13 @@
     {% if total_pages > 1 %}
       <nav class="kc-pager" aria-label="{{ _('Pagination') }}">
         {% if page > 1 %}
-          <a class="kc-btn" href="{{ collection_url }}?page={{ page - 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug }}{% endif %}{% if q %}&amp;q={{ q }}{% endif %}">{{ _("Newer") }}</a>
+          <a class="kc-btn" href="{{ collection_url }}?page={{ page - 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">{{ _("Newer") }}</a>
         {% else %}
           <span></span>
         {% endif %}
         <span class="kc-meta">{{ _("Page {page} of {total}").format(page=page, total=total_pages) }}</span>
         {% if page < total_pages %}
-          <a class="kc-btn" href="{{ collection_url }}?page={{ page + 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug }}{% endif %}{% if q %}&amp;q={{ q }}{% endif %}">{{ _("Older") }}</a>
+          <a class="kc-btn" href="{{ collection_url }}?page={{ page + 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">{{ _("Older") }}</a>
         {% else %}
           <span></span>
         {% endif %}

@@ -5,14 +5,21 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from karu import require_app, services_of
-from karu.db import NotFoundError
-from karu.web import Request
+from karu_pages.urls import parse_positive_int64
 
 from karu_content.collections import Collection
 from karu_content.models import ContentEntry
 from karu_content.settings import Settings
 
-_MAX_INT64 = (1 << 63) - 1
+__all__ = [
+    "absolute_url",
+    "address",
+    "collection_index_url",
+    "entry_absolute_url",
+    "entry_public_url",
+    "login_address",
+    "parse_positive_int64",
+]
 
 
 def address(route: str, *params: object, **named: object) -> str:
@@ -57,14 +64,3 @@ def entry_absolute_url(entry: ContentEntry, collection: Collection | None = None
     if entry.locale and entry.locale != settings.default_locale:
         return f"{url}?{urlencode({'locale': entry.locale})}"
     return url
-
-
-def parse_positive_int64(request: Request, param: str, not_found_message: str) -> int:
-    """Parse a positive signed 64-bit integer path parameter or raise ``NotFoundError``."""
-    try:
-        val = request.path_int(param)
-    except ValueError as exc:
-        raise NotFoundError(not_found_message) from exc
-    if val < 1 or val > _MAX_INT64:
-        raise NotFoundError(not_found_message)
-    return val

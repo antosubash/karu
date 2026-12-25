@@ -151,7 +151,23 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
         deliveries = list((await session.scalars(sa.select(NewsletterDelivery))).all())
         assert len(deliveries) == 1 and deliveries[0].status == "sent"
 
-    # Extract signed List-Unsubscribe URL and test scanner-safe GET then POST
+    # Sending a second issue must NOT invalidate Issue #1's unsubscribe link
+    issue2_create = await client.post(
+        "/content-studio/issues",
+        data={"_token": token, "subject": "Issue Two", "body_markdown": "Second edition."},
+    )
+    assert issue2_create.status_code == 303
+    issue2_match = re.search(r"/issues/(\d+)/edit", issue2_create.headers["location"])
+    assert issue2_match is not None
+    issue2_id = int(issue2_match.group(1))
+    send2 = await client.post(
+        f"/content-studio/issues/{issue2_id}/send",
+        data={"_token": token},
+    )
+    assert send2.status_code == 303
+    assert len(mail_fake.sent_messages()) == 2
+
+    # Extract signed List-Unsubscribe URL from Issue #1 and test scanner-safe GET then POST
     unsub_url = sent_msg.headers["List-Unsubscribe"].strip("<>").replace("http://testserver", "")
     (await client.get(unsub_url)).assert_ok().assert_see("Unsubscribe")
     async with client.app.scope(), db.session(read_only=True) as session:
@@ -171,10 +187,15 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
         ).one()
         assert sub.status == "unsubscribed"
 
-    # Studio CSV export & CLI subscriber list work
+    # Studio CSV export escapes spreadsheet formula triggers
+    await client.post(
+        "/content-studio/subscribers",
+        data={"_token": token, "email": "formula@example.com", "name": "=CMD|' /C calc'!A0"},
+    )
     csv_res = await client.get("/content-studio/subscribers?format=csv")
     csv_res.assert_ok()
     assert "reader@example.com" in csv_res.text
+    assert "'=CMD|' /C calc'!A0" in csv_res.text
     cli_subs = await client.command().run("content:subscribers")
     assert cli_subs.exit_code == 0
     assert "reader@example.com" in cli_subs.output

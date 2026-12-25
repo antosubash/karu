@@ -6,31 +6,15 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from karu.i18n import gettext as _
+from karu_pages.blocks import safe_url
 
 type FieldKind = Literal["text", "textarea", "url", "select", "number", "checkbox"]
 type BodyFormat = Literal["markdown", "blocks"]
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-_SAFE_URL_SCHEMES = frozenset({"http", "https", "mailto"})
-
-
-def safe_url(raw: str) -> str:
-    """Return a trimmed URL if its scheme is safe (http/https/mailto/relative), else ``''``."""
-    value = raw.strip()
-    if not value:
-        return ""
-    if any(ch in value for ch in ("\r", "\n", "\x00")):
-        return ""
-    if value.startswith(("/", "#", "?")):
-        return "" if value.startswith("//") else value
-    parsed = urlsplit(value)
-    if parsed.scheme.lower() in _SAFE_URL_SCHEMES:
-        return value
-    return ""
 
 
 @dataclass(frozen=True, slots=True)

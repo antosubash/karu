@@ -9,7 +9,7 @@ from karu.web import Request, Response, json_response, redirect
 
 from karu_content.events import EntryPublished, EntryUnpublished, emit
 from karu_content.models import ContentEntry
-from karu_content.urls import address, parse_positive_int64
+from karu_content.urls import address, entry_public_url, parse_positive_int64
 
 
 async def store(request: Request) -> Response:
@@ -23,11 +23,19 @@ async def store(request: Request) -> Response:
         entry.published_at = entry.published_at or dates.now()
         entry.publish_at = None
         col_slug, slug, title = entry.collection_slug, entry.slug, entry.title
+        pub_url = entry_public_url(entry) or ""
         await session.flush()
 
     await emit(EntryPublished(entry_id=entry_id, collection_slug=col_slug, slug=slug, title=title))
     if request.expects_json():
-        return json_response({"status": "published"})
+        return json_response(
+            {
+                "status": "published",
+                "is_published": True,
+                "has_unpublished_changes": False,
+                "public_url": pub_url,
+            }
+        )
     return redirect(address("entries.edit", entry_id), status=303)
 
 
@@ -44,5 +52,12 @@ async def destroy(request: Request) -> Response:
 
     await emit(EntryUnpublished(entry_id=entry_id, collection_slug=col_slug, slug=slug))
     if request.expects_json():
-        return json_response({"status": "draft"})
+        return json_response(
+            {
+                "status": "draft",
+                "is_published": False,
+                "has_unpublished_changes": False,
+                "public_url": "",
+            }
+        )
     return redirect(address("entries.edit", entry_id), status=303)

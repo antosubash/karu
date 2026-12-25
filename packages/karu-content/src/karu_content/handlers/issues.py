@@ -76,7 +76,7 @@ async def store(request: Request) -> Response:
         )
 
     current = user()
-    actor_id = current.auth_id() if current is not None else None
+    actor_id = str(current.auth_id()) if current is not None else None
     async with db.session() as session:
         issue = NewsletterIssue(
             subject=subject[:255],

@@ -8,7 +8,7 @@ import secrets
 
 import sqlalchemy as sa
 from karu import dates, db
-from karu.db import NotFoundError
+from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.mail import Address
 from karu.view import view
@@ -18,6 +18,13 @@ from karu_content.handlers.entries import _studio_nav
 from karu_content.models import Subscriber
 from karu_content.newsletter import hash_token, normalize_email
 from karu_content.urls import address, parse_positive_int64
+
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: str) -> str:
+    """Prefix spreadsheet formula triggers so exported CSV cells cannot execute formulas."""
+    return f"'{value}" if value and value[0] in _FORMULA_PREFIXES else value
 
 
 async def index(request: Request) -> Response:
@@ -47,8 +54,8 @@ async def index(request: Request) -> Response:
         for sub in subscribers:
             writer.writerow(
                 [
-                    sub.email,
-                    sub.name,
+                    _csv_safe(sub.email),
+                    _csv_safe(sub.name),
                     sub.status,
                     sub.confirmed_at.isoformat() if sub.confirmed_at else "",
                     sub.created_at.isoformat() if sub.created_at else "",
@@ -102,26 +109,29 @@ async def store(request: Request) -> Response:
 
     clean = normalize_email(raw_email)
     now = dates.now()
-    async with db.session() as session:
-        existing = (
-            await session.scalars(sa.select(Subscriber).where(Subscriber.email == clean))
-        ).first()
-        if existing is None:
-            session.add(
-                Subscriber(
-                    email=clean,
-                    name=name,
-                    status="confirmed",
-                    token_hash=hash_token(secrets.token_urlsafe(32)),
-                    confirmed_at=now,
+    try:
+        async with db.session() as session:
+            existing = (
+                await session.scalars(sa.select(Subscriber).where(Subscriber.email == clean))
+            ).first()
+            if existing is None:
+                session.add(
+                    Subscriber(
+                        email=clean,
+                        name=name,
+                        status="confirmed",
+                        token_hash=hash_token(secrets.token_urlsafe(32)),
+                        confirmed_at=now,
+                    )
                 )
-            )
-        else:
-            existing.status = "confirmed"
-            existing.name = name or existing.name
-            existing.confirmed_at = existing.confirmed_at or now
-            existing.unsubscribed_at = None
-        await session.flush()
+            else:
+                existing.status = "confirmed"
+                existing.name = name or existing.name
+                existing.confirmed_at = existing.confirmed_at or now
+                existing.unsubscribed_at = None
+            await session.flush()
+    except UniqueViolationError:
+        pass
     return redirect(address("subscribers.index"), status=303)
 
 

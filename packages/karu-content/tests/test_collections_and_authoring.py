@@ -122,11 +122,20 @@ async def test_visual_page_builder_blocks_inline_on_entry_and_pages_components()
             publish=True,
         )
 
-        # Visual studio editor loads cleanly
+        # Visual studio editor loads cleanly and never renders karu-pages delete-page form
         editor_res = await client.get(f"/content-studio/entries/{entry_id}/blocks")
         editor_res.assert_ok()
+        editor_res.assert_dont_see("kp-delete-page-form")
 
-        # Save inline Page Builder blocks via PUT
+        # Malformed JSON returns 400 instead of 500
+        bad_json = await client.put(
+            f"/content-studio/entries/{entry_id}/blocks",
+            headers={"X-CSRF-Token": token, "Content-Type": "application/json"},
+            content=b"{not-json",
+        )
+        assert bad_json.status_code == 400
+
+        # Save inline Page Builder blocks via PUT and verify full editor.js contract fields
         save_res = await client.put(
             f"/content-studio/entries/{entry_id}/blocks",
             headers={"X-CSRF-Token": token},
@@ -148,6 +157,10 @@ async def test_visual_page_builder_blocks_inline_on_entry_and_pages_components()
             },
         )
         save_res.assert_ok()
+        saved_payload = save_res.json()
+        assert saved_payload["title"] == "Karu 0.0.5 Launch"
+        assert saved_payload["slug"] == "karu-0-0-5-launch"
+        assert saved_payload["is_published"] is True
 
         # Invalid block type is rejected with 422
         bad_res = await client.put(
@@ -156,6 +169,22 @@ async def test_visual_page_builder_blocks_inline_on_entry_and_pages_components()
             json={"blocks": [{"id": "b9", "type": "nonexistent-widget", "props": {}}]},
         )
         assert bad_res.status_code == 422
+
+        # Clearing Markdown body via form update saves empty string, never literal "None"
+        clear_res = await client.post(
+            f"/content-studio/entries/{entry_id}",
+            data={
+                "_token": token,
+                "title": "Karu 0.0.5 Launch",
+                "slug": "karu-0-0-5-launch",
+                "body_format": "blocks",
+                "body_markdown": "",
+            },
+        )
+        assert clear_res.status_code == 303
+        async with client.app.scope(), db.session(read_only=True) as session:
+            refreshed = await session.get(ContentEntry, entry_id)
+            assert refreshed is not None and refreshed.body_markdown == ""
 
         # Public entry page renders the inline karu-pages blocks
         pub = await client.get("/news/karu-0-0-5-launch")

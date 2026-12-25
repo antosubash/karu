@@ -19,7 +19,11 @@ class ScheduleReport:
 
 
 async def run_scheduled_publications() -> ScheduleReport:
-    """Publish every draft entry whose ``publish_at`` timestamp is due."""
+    """Publish every draft entry whose ``publish_at`` timestamp is due.
+
+    Uses an atomic conditional ``UPDATE`` per entry so concurrent scheduler ticks never
+    publish the same entry or emit duplicate ``EntryPublished`` events.
+    """
     now = dates.now()
     published_events: list[EntryPublished] = []
 
@@ -36,19 +40,27 @@ async def run_scheduled_publications() -> ScheduleReport:
             ).all()
         )
         for entry in due:
-            entry.status = "published"
-            entry.published_at = now
-            entry.publish_at = None
-            published_events.append(
-                EntryPublished(
-                    entry_id=entry.id,
-                    collection_slug=entry.collection_slug,
-                    slug=entry.slug,
-                    title=entry.title,
-                    scheduled=True,
+            claimed = await session.execute(
+                sa.update(ContentEntry)
+                .where(
+                    ContentEntry.id == entry.id,
+                    ContentEntry.status == "draft",
+                    ContentEntry.publish_at.is_not(None),
+                    ContentEntry.publish_at <= now,
                 )
+                .values(status="published", published_at=now, publish_at=None)
             )
-        if due:
+            if (getattr(claimed, "rowcount", 0) or 0) == 1:
+                published_events.append(
+                    EntryPublished(
+                        entry_id=entry.id,
+                        collection_slug=entry.collection_slug,
+                        slug=entry.slug,
+                        title=entry.title,
+                        scheduled=True,
+                    )
+                )
+        if published_events:
             await session.flush()
 
     for event in published_events:

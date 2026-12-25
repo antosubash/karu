@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.auth import user
-from karu.db import NotFoundError
+from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.strings import slug as slugify
 from karu.view import view
@@ -55,7 +55,7 @@ def _actor_info() -> tuple[str | None, str]:
     current = user()
     if current is None:
         return None, ""
-    actor_id = current.auth_id()
+    actor_id = str(current.auth_id())
     name = str(getattr(current, "name", "") or getattr(current, "email", "") or "")[:160]
     return actor_id, name
 
@@ -153,13 +153,13 @@ async def store(request: Request) -> Response:
     collection = settings.collection(col_slug) or settings.collections[0]
     title = str(form.get("title") or "").strip()
     raw_slug = str(form.get("slug") or "").strip() or title
-    clean_slug = slugify(raw_slug)
+    clean_slug = slugify(raw_slug)[:180]
     summary = str(form.get("summary") or "").strip()
-    body_format = str(form.get("body_format", collection.default_format)).strip()
+    body_format = str(form.get("body_format") or collection.default_format).strip()
     if body_format not in ("markdown", "blocks"):
         body_format = collection.default_format
     body_markdown = str(form.get("body_markdown") or "")
-    cover_image = safe_url(str(form.get("cover_image") or ""))
+    cover_image = safe_url(str(form.get("cover_image") or "")) or ""
     publish_now = str(form.get("action") or "").strip() == "publish"
     publish_at = _parse_publish_at(str(form.get("publish_at") or ""))
     raw_tags = str(form.get("tags") or "")
@@ -172,6 +172,15 @@ async def store(request: Request) -> Response:
     if not clean_slug:
         errors["slug"] = _("A valid URL slug is required.")
 
+    submitted = {
+        "title": title,
+        "slug": clean_slug,
+        "summary": summary,
+        "body_format": body_format,
+        "body_markdown": body_markdown,
+        "cover_image": cover_image,
+        "tags_csv": raw_tags,
+    }
     if errors:
         return await _render_form_error(
             request,
@@ -180,54 +189,68 @@ async def store(request: Request) -> Response:
             field_values=cleaned_fields,
             errors=errors,
             form_action=address("entries.store"),
+            submitted=submitted,
         )
 
     actor_id, actor_name = _actor_info()
     now = dates.now()
-    async with db.session() as session:
-        conflict = (
-            await session.scalars(
-                sa.select(ContentEntry).where(
-                    ContentEntry.collection_slug == collection.slug,
-                    ContentEntry.locale == settings.default_locale,
-                    ContentEntry.slug == clean_slug,
+    try:
+        async with db.session() as session:
+            conflict = (
+                await session.scalars(
+                    sa.select(ContentEntry).where(
+                        ContentEntry.collection_slug == collection.slug,
+                        ContentEntry.locale == settings.default_locale,
+                        ContentEntry.slug == clean_slug,
+                    )
                 )
-            )
-        ).first()
-        if conflict is not None:
-            errors["slug"] = _("An entry with this slug already exists in this collection.")
-            return await _render_form_error(
-                request,
-                collection=collection,
-                entry=None,
-                field_values=cleaned_fields,
-                errors=errors,
-                form_action=address("entries.store"),
-            )
+            ).first()
+            if conflict is not None:
+                errors["slug"] = _("An entry with this slug already exists in this collection.")
+                return await _render_form_error(
+                    request,
+                    collection=collection,
+                    entry=None,
+                    field_values=cleaned_fields,
+                    errors=errors,
+                    form_action=address("entries.store"),
+                    submitted=submitted,
+                )
 
-        entry = ContentEntry(
-            collection_slug=collection.slug,
-            title=title[:255],
-            slug=clean_slug[:180],
-            locale=settings.default_locale,
-            summary=summary,
-            body_format=body_format,
-            body_markdown=body_markdown,
-            blocks=[],
-            fields=cleaned_fields,
-            cover_image=cover_image,
-            status="published" if publish_now else "draft",
-            published_at=now if publish_now else None,
-            publish_at=None if publish_now else publish_at,
-            author_id=actor_id,
-            author_name=actor_name,
-            reading_minutes=estimate_reading_minutes(body_markdown),
+            entry = ContentEntry(
+                collection_slug=collection.slug,
+                title=title[:255],
+                slug=clean_slug,
+                locale=settings.default_locale,
+                summary=summary,
+                body_format=body_format,
+                body_markdown=body_markdown,
+                blocks=[],
+                fields=cleaned_fields,
+                cover_image=cover_image,
+                status="published" if publish_now else "draft",
+                published_at=now if publish_now else None,
+                publish_at=None if publish_now else publish_at,
+                author_id=actor_id,
+                author_name=actor_name,
+                reading_minutes=estimate_reading_minutes(body_markdown),
+            )
+            session.add(entry)
+            await session.flush()
+            await sync_entry_tags(session, entry.id, tag_names)
+            entry_id = entry.id
+            await session.flush()
+    except UniqueViolationError:
+        errors["slug"] = _("An entry with this slug already exists in this collection.")
+        return await _render_form_error(
+            request,
+            collection=collection,
+            entry=None,
+            field_values=cleaned_fields,
+            errors=errors,
+            form_action=address("entries.store"),
+            submitted=submitted,
         )
-        session.add(entry)
-        await session.flush()
-        await sync_entry_tags(session, entry.id, tag_names)
-        entry_id = entry.id
-        await session.flush()
 
     if publish_now:
         await emit(EntryPublished(entry_id, collection.slug, clean_slug, title))
@@ -277,68 +300,81 @@ async def update(request: Request) -> Response:
     entry_id = parse_positive_int64(request, "entry", _("Entry not found."))
     form = await request.form()
 
-    async with db.session() as session:
-        entry = await session.get(ContentEntry, entry_id)
-        if entry is None:
-            raise NotFoundError(_("Entry not found."))
-        collection = settings.collection(entry.collection_slug) or settings.collections[0]
+    try:
+        async with db.session() as session:
+            entry = await session.get(ContentEntry, entry_id)
+            if entry is None:
+                raise NotFoundError(_("Entry not found."))
+            collection = settings.collection(entry.collection_slug) or settings.collections[0]
 
-        title = str(form.get("title") or "").strip()
-        raw_slug = str(form.get("slug") or "").strip() or title
-        clean_slug = slugify(raw_slug)
-        summary = str(form.get("summary") or "").strip()
-        body_format = str(form.get("body_format", entry.body_format)).strip()
-        if body_format not in ("markdown", "blocks"):
-            body_format = entry.body_format
-        body_markdown = str(form.get("body_markdown", entry.body_markdown))
-        cover_image = safe_url(str(form.get("cover_image") or ""))
-        publish_at = _parse_publish_at(str(form.get("publish_at") or ""))
-        raw_tags = str(form.get("tags") or "")
-        tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
+            title = str(form.get("title") or "").strip()
+            raw_slug = str(form.get("slug") or "").strip() or title
+            clean_slug = slugify(raw_slug)[:180]
+            summary = str(form.get("summary") or "").strip()
+            body_format = str(form.get("body_format") or entry.body_format).strip()
+            if body_format not in ("markdown", "blocks"):
+                body_format = entry.body_format
+            body_markdown = str(form.get("body_markdown") or "")
+            cover_image = safe_url(str(form.get("cover_image") or "")) or ""
+            publish_at = _parse_publish_at(str(form.get("publish_at") or ""))
+            raw_tags = str(form.get("tags") or "")
+            tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
 
-        raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
-        cleaned_fields, errors = validate_custom_fields(collection, raw_custom)
-        if not title:
-            errors["title"] = _("Title is required.")
-        if not clean_slug:
-            errors["slug"] = _("A valid URL slug is required.")
+            raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
+            cleaned_fields, errors = validate_custom_fields(collection, raw_custom)
+            if not title:
+                errors["title"] = _("Title is required.")
+            if not clean_slug:
+                errors["slug"] = _("A valid URL slug is required.")
 
-        if not errors and clean_slug != entry.slug:
-            conflict = (
-                await session.scalars(
-                    sa.select(ContentEntry).where(
-                        ContentEntry.collection_slug == entry.collection_slug,
-                        ContentEntry.locale == entry.locale,
-                        ContentEntry.slug == clean_slug,
-                        ContentEntry.id != entry.id,
+            if not errors and clean_slug != entry.slug:
+                conflict = (
+                    await session.scalars(
+                        sa.select(ContentEntry).where(
+                            ContentEntry.collection_slug == entry.collection_slug,
+                            ContentEntry.locale == entry.locale,
+                            ContentEntry.slug == clean_slug,
+                            ContentEntry.id != entry.id,
+                        )
                     )
+                ).first()
+                if conflict is not None:
+                    errors["slug"] = _("An entry with this slug already exists in this collection.")
+
+            if errors:
+                return await _render_form_error(
+                    request,
+                    collection=collection,
+                    entry=entry,
+                    field_values=cleaned_fields,
+                    errors=errors,
+                    form_action=address("entries.update", entry.id),
                 )
-            ).first()
-            if conflict is not None:
-                errors["slug"] = _("An entry with this slug already exists in this collection.")
 
-        if errors:
-            return await _render_form_error(
-                request,
-                collection=collection,
-                entry=entry,
-                field_values=cleaned_fields,
-                errors=errors,
-                form_action=address("entries.update", entry.id),
-            )
-
-        entry.title = title[:255]
-        entry.slug = clean_slug[:180]
-        entry.summary = summary
-        entry.body_format = body_format
-        entry.body_markdown = body_markdown
-        entry.fields = cleaned_fields
-        entry.cover_image = cover_image
-        if entry.status == "draft":
-            entry.publish_at = publish_at
-        entry.reading_minutes = estimate_reading_minutes(body_markdown)
-        await sync_entry_tags(session, entry.id, tag_names)
-        await session.flush()
+            entry.title = title[:255]
+            entry.slug = clean_slug
+            entry.summary = summary
+            entry.body_format = body_format
+            entry.body_markdown = body_markdown
+            entry.fields = cleaned_fields
+            entry.cover_image = cover_image
+            if entry.status == "draft":
+                entry.publish_at = publish_at
+            entry.reading_minutes = estimate_reading_minutes(body_markdown)
+            await sync_entry_tags(session, entry.id, tag_names)
+            await session.flush()
+    except UniqueViolationError:
+        async with db.session(read_only=True) as session:
+            entry = await session.get(ContentEntry, entry_id)
+        col = settings.collection(entry.collection_slug) if entry else settings.collections[0]
+        return await _render_form_error(
+            request,
+            collection=col or settings.collections[0],
+            entry=entry,
+            field_values=entry.fields if entry is not None else {},
+            errors={"slug": _("An entry with this slug already exists in this collection.")},
+            form_action=address("entries.update", entry_id),
+        )
 
     return redirect(address("entries.edit", entry_id), status=303)
 
@@ -363,6 +399,7 @@ async def _render_form_error(
     field_values: dict[str, Any],
     errors: dict[str, str],
     form_action: str,
+    submitted: dict[str, str] | None = None,
 ) -> Response:
     async with db.session(read_only=True) as session:
         tags = list((await session.scalars(sa.select(ContentTag).order_by(ContentTag.name))).all())
@@ -374,7 +411,8 @@ async def _render_form_error(
             "collection": collection,
             "tags": tags,
             "selected_tags": set(),
-            "tags_csv": "",
+            "tags_csv": (submitted or {}).get("tags_csv", ""),
+            "submitted": submitted or {},
             "field_values": field_values,
             "public_url": entry_public_url(entry, collection) if entry is not None else None,
             "errors": errors,

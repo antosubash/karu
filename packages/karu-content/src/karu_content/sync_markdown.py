@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import tomllib
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from karu import dates, db, services_of
+from karu.db import UniqueViolationError
 from karu.strings import slug as slugify
 from karu_pages import normalize_locale, normalize_slug
 
@@ -30,6 +32,40 @@ class SyncReport:
     skipped: int = 0
     pruned: int = 0
     errors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _ScannedFile:
+    collection_slug: str
+    rel_path: str
+    stem: str
+    raw: str
+    digest: str
+
+
+def _scan_markdown_files(root: Path, collection_slugs: tuple[str, ...]) -> list[_ScannedFile]:
+    """Read Markdown files from disk synchronously (run via ``asyncio.to_thread``)."""
+    if not root.exists():
+        return []
+    scanned: list[_ScannedFile] = []
+    for col_slug in collection_slugs:
+        col_dir = root / col_slug
+        if not col_dir.is_dir():
+            continue
+        for md_file in sorted(col_dir.rglob("*.md")):
+            rel_path = md_file.relative_to(root).as_posix()
+            raw = md_file.read_text(encoding="utf-8")
+            digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+            scanned.append(
+                _ScannedFile(
+                    collection_slug=col_slug,
+                    rel_path=rel_path,
+                    stem=md_file.stem,
+                    raw=raw,
+                    digest=digest,
+                )
+            )
+    return scanned
 
 
 def parse_frontmatter(raw: str) -> tuple[dict[str, Any], str]:
@@ -137,9 +173,17 @@ async def sync_entry_tags(
             await session.scalars(sa.select(ContentTag).where(ContentTag.slug == tag_slug))
         ).first()
         if tag is None:
-            tag = ContentTag(name=name[:80], slug=tag_slug[:100])
-            session.add(tag)
-            await session.flush()
+            try:
+                async with session.begin_nested():
+                    tag = ContentTag(name=name[:80], slug=tag_slug[:100])
+                    session.add(tag)
+                    await session.flush()
+            except UniqueViolationError:
+                tag = (
+                    await session.scalars(sa.select(ContentTag).where(ContentTag.slug == tag_slug))
+                ).first()
+                if tag is None:
+                    continue
         session.add(ContentEntryTag(entry_id=entry_id, tag_id=tag.id))
 
 
@@ -150,12 +194,17 @@ async def sync_markdown_dir(
 ) -> SyncReport:
     """Sync ``<dir>/<collection_slug>/*.md`` files into ``content_entries``.
 
-    Files whose SHA-256 hash has not changed are skipped. When ``prune=True``, entries with
-    a ``source_path`` whose file no longer exists on disk are deleted.
+    Filesystem scanning and reads run off the event loop via ``asyncio.to_thread`` before
+    opening a database transaction. Unchanged files (by SHA-256) are skipped.
     """
     settings = services_of(Settings)
     root = directory if directory is not None else settings.content_dir
-    if root is None or not root.exists():
+    if root is None:
+        return SyncReport()
+
+    col_slugs = tuple(c.slug for c in settings.collections)
+    scanned = await asyncio.to_thread(_scan_markdown_files, root, col_slugs)
+    if not scanned and not prune:
         return SyncReport()
 
     created = 0
@@ -163,49 +212,48 @@ async def sync_markdown_dir(
     skipped = 0
     pruned = 0
     errors: list[str] = []
-    seen_paths: set[str] = set()
+    seen_paths: set[str] = {item.rel_path for item in scanned}
     newly_published: list[EntryPublished] = []
     now = dates.now()
 
     async with db.session() as session:
-        for collection in settings.collections:
-            col_dir = root / collection.slug
-            if not col_dir.is_dir():
+        for item in scanned:
+            collection = settings.collection(item.collection_slug)
+            if collection is None:
                 continue
-            for md_file in sorted(col_dir.rglob("*.md")):
-                rel_path = md_file.relative_to(root).as_posix()
-                seen_paths.add(rel_path)
-                raw = md_file.read_text(encoding="utf-8")
-                digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-                existing = (
-                    await session.scalars(
-                        sa.select(ContentEntry).where(ContentEntry.source_path == rel_path)
-                    )
-                ).first()
-                if existing is not None and existing.source_hash == digest:
-                    skipped += 1
-                    continue
-
-                meta, body = parse_frontmatter(raw)
-                res = await _upsert_markdown_entry(
-                    session,
-                    collection=collection,
-                    rel_path=rel_path,
-                    digest=digest,
-                    stem=md_file.stem,
-                    meta=meta,
-                    body=body,
-                    existing=existing,
-                    default_locale=settings.default_locale,
-                    now=now,
-                    errors=errors,
-                    newly_published=newly_published,
+            existing = (
+                await session.scalars(
+                    sa.select(ContentEntry).where(ContentEntry.source_path == item.rel_path)
                 )
-                if res == "created":
-                    created += 1
-                elif res == "updated":
-                    updated += 1
+            ).first()
+            if existing is not None and existing.source_hash == item.digest:
+                skipped += 1
+                continue
+
+            try:
+                meta, body = parse_frontmatter(item.raw)
+            except tomllib.TOMLDecodeError as exc:
+                errors.append(f"{item.rel_path}: invalid TOML frontmatter ({exc})")
+                continue
+
+            res = await _upsert_markdown_entry(
+                session,
+                collection=collection,
+                rel_path=item.rel_path,
+                digest=item.digest,
+                stem=item.stem,
+                meta=meta,
+                body=body,
+                existing=existing,
+                default_locale=settings.default_locale,
+                now=now,
+                errors=errors,
+                newly_published=newly_published,
+            )
+            if res == "created":
+                created += 1
+            elif res == "updated":
+                updated += 1
 
         if prune:
             synced_rows = list(
@@ -251,13 +299,13 @@ async def _upsert_markdown_entry(
 ) -> str | None:
     title = str(meta.get("title") or stem.replace("-", " ").title()).strip()[:255]
     raw_slug = str(meta.get("slug") or stem).strip()
-    clean_slug = normalize_slug(raw_slug) or normalize_slug(stem)
+    clean_slug = (normalize_slug(raw_slug) or normalize_slug(stem))[:180]
     if not clean_slug:
         errors.append(f"{rel_path}: invalid slug")
         return None
     locale = normalize_locale(str(meta.get("locale") or default_locale), default=default_locale)
     summary = str(meta.get("summary") or meta.get("description") or "").strip()
-    cover_image = safe_url(str(meta.get("cover_image") or ""))
+    cover_image = safe_url(str(meta.get("cover_image") or "")) or ""
     author_name = str(meta.get("author") or meta.get("author_name") or "").strip()[:160]
     status = "published" if str(meta.get("status") or "draft").lower() == "published" else "draft"
     published_at = _parse_datetime(meta.get("published_at"))

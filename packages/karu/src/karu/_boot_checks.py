@@ -49,6 +49,8 @@ def misspelled_settings(env: Any) -> Iterator[tuple[str, str]]:
 
 def _same_family(name: str, setting: str) -> bool:
     first, expected = name.split("_")[0], setting.split("_")[0]
+    if len(expected) <= 3:
+        return first == expected
     return difflib.SequenceMatcher(None, first, expected).ratio() >= 0.75
 
 

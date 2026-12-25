@@ -73,6 +73,20 @@ FIELD_HELP = (
 _FAKE_BY_NAME = {"name": "fake.name()", "email": "fake.email()", "slug": "fake.slug()"}
 
 
+def _is_hidden_field(name: str) -> bool:
+    """Whether a generated model column holds a password and should be marked ``orm.HIDDEN``."""
+    return name in {"password", "password_hash"} or name.endswith(("_password", "_password_hash"))
+
+
+def _fake_for(name: str) -> str | None:
+    """Faker expression for well-known string field names, including ``*_email``."""
+    if name in _FAKE_BY_NAME:
+        return _FAKE_BY_NAME[name]
+    if name.endswith("_email"):
+        return "fake.email()"
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class Target:
     """The model that a relation points to."""
@@ -150,6 +164,8 @@ class Field:
         """Its lines in a model."""
         python = f"{self._kind.python} | None" if self.nullable else self._kind.python
         args = [f'ForeignKey("{self.target.table}.id")'] if self.target else []
+        if self.target is None and _is_hidden_field(self.name):
+            args.append("info=orm.HIDDEN")
         args += ["default=None"] if self.nullable else []
         value = f" = mapped_column({', '.join(args)})" if args else ""
         line = _wrapped(f"    {self.name}: Mapped[{python}]{value}")
@@ -163,7 +179,7 @@ class Field:
         """Its entry in a factory. The caller gives what a relation points to."""
         if self.relation is not None or self.nullable:
             return None
-        value = _FAKE_BY_NAME.get(self.name) if self.type == "string" else None
+        value = _fake_for(self.name) if self.type == "string" else None
         return f'"{self.name}": {value or self._kind.fake}'
 
     def imports(self) -> tuple[str, ...]:

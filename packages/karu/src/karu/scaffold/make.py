@@ -235,8 +235,9 @@ class MakeHandlerCommand(SimpleMake):
         else:
             routes = "web"
             route = f'router.resource("{slug}", {path.stem}, only=["index"])'
+        test_name = _component(path.stem) if "_" in name else name
         c.info(f"Route it, e.g. in app/routes/{routes}.py: {route}")
-        c.info(f"Then test it: make:test {name}")
+        c.info(f"Then test it: make:test {test_name}")
         return True
 
 

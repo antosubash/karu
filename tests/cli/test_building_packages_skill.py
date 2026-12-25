@@ -43,6 +43,7 @@ def test_make_package_starts_one(tmp_path: Path) -> None:
     assert_checks_pass(tmp_path / "karu-subscription-renewal-reminders")
     # The skill's example and the generator have the same project file.
     written = (tmp_path / "karu-announcements/pyproject.toml").read_text(encoding="utf-8")
+    assert 'asyncio_default_fixture_loop_scope = "function"' in written
     written = re.sub(r"\[tool\.uv\.sources\]\n.*\n\n", "", written)
     example = dict(EXAMPLE.findall((SKILL / "example.md").read_text(encoding="utf-8")))
     ours = f"karu[sqlite]>={karu.__version__}"

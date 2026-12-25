@@ -176,6 +176,7 @@ def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str)
         f"{_LINT_RULES}"
         "\n"
         "[tool.ruff.lint.per-file-ignores]\n"
+        '"app/database/factories/**/*.py" = ["S105", "S106"]\n'
         '"tests/**/*.py" = ["S101", "S105", "S106"]\n'
         "\n"
         "[tool.ruff.lint.isort]\n"

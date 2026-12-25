@@ -65,6 +65,8 @@ def test_generated_pyproject_points_uv_at_the_local_karu_checkout(
     assert data["tool"]["ty"]["environment"]["root"] == ["."]
     assert data["tool"]["pytest"]["ini_options"]["pythonpath"] == ["."]
     assert "select" in data["tool"]["ruff"]["lint"]
+    per_file = data["tool"]["ruff"]["lint"]["per-file-ignores"]
+    assert per_file["app/database/factories/**/*.py"] == ["S105", "S106"]
 
 
 def test_path_source_is_absolute_outside_the_checkout(tmp_path: Path) -> None:

@@ -36,7 +36,7 @@ data = await validate_request(request, CreateUser, field("email", Unique("users"
 - Model hooks: `authorize(request) -> bool`, `rules() -> list[FieldRule]`, `messages()` (`"<field>.<pydantic type>"` keys), `labels()`. In `@model_validator`, `raise FieldError("lines", "...")` to report under a field instead of `__root__`.
 - Uploads: annotate `file: UploadedFile` (no `arbitrary_types_allowed`), validate with `FileRule(max_bytes=..., mimes=(...), extensions=(...))` / `ImageRule`; `UploadFile` is re-exported.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`, `FileRule`, `ImageRule`, `sniff_mime`.
-- **Omitted vs explicit `null`:** Declare `nickname: str | None | MISSING = MISSING`, with `MISSING` from `pydantic`, and compare with `is MISSING`.
+- **Omitted vs explicit `null`:** Declare `nickname: str | MISSING | None = MISSING`, with `MISSING` from `pydantic`, and compare with `is MISSING`.
 - **Precognition:** Both `HandlePrecognition` middleware **and** `.precognitive()` on the route are required (`is_precognition_request()` checks both route opt-in and the `Precognition: true` request header). `HandlePrecognition` alone does not enable Precognition (`parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`).
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 

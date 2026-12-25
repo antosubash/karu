@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -232,7 +232,7 @@ def test_a_schema_does_not_hide_the_users(schema: str) -> None:
 
     class Qualified(Schemas):
         __tablename__ = "users"
-        __table_args__: ClassVar = {"schema": schema}
+        __table_args__ = {"schema": schema}  # noqa: RUF012
 
         id: Mapped[int] = mapped_column(primary_key=True, init=False)
 

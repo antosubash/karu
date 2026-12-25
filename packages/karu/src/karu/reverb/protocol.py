@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import inspect
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from karu._internal.json import decode_json
 from karu._internal.scope import current_unit
 from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
+from karu.reverb._client_frames import (
+    DEFAULT_FRAMES_PER_SECOND,
+    FramePace,
+    MessageHandler,
+    run_message_handler,
+)
 from karu.reverb.access import ACCESS_LIFETIME, Access, AccessEndedError
 from karu.reverb.connection import ACCESS_ENDED_CLOSE, SOCKET_ID_KEY, ChannelMember, Connection
 from karu.reverb.handshake import current_user_id, run_websocket_handshake
@@ -26,7 +31,6 @@ __all__ = [
 
 CONNECTION_ESTABLISHED = "karu:connection_established"
 DEFAULT_MAX_FRAME_BYTES = 65_536
-type MessageHandler = Callable[[Connection, dict[str, Any]], Awaitable[None] | None]
 
 
 def member_from_auth(outcome: object, fallback_id: object = None) -> ChannelMember | None:
@@ -129,9 +133,10 @@ async def _dispatch(
     elif event == "karu:ping":
         hub.send(conn, "karu:pong", {})
     elif on_message is not None:
-        outcome = on_message(conn, message)
-        if inspect.isawaitable(outcome):
-            await outcome
+        reporter = getattr(getattr(conn.ws, "app", None), "error_reporter", None)
+        error = await run_message_handler(on_message, conn, message, reporter)
+        if error is not None:
+            hub.send(conn, "karu:error", error)
     else:
         hub.send(conn, "karu:error", {"message": f"Unsupported event {str(event)[:64]!r}."})
 
@@ -143,6 +148,7 @@ async def serve(
     authenticate: bool = True,
     on_message: MessageHandler | None = None,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+    max_frames_per_second: float = DEFAULT_FRAMES_PER_SECOND,
 ) -> None:
     """Serve the Karu channel protocol on ``ws`` until the client disconnects.
 
@@ -154,12 +160,18 @@ async def serve(
     3. Clients send ``karu:subscribe`` (``{"channel", "auth"?, "channel_data"?,
        "since_seq"?}``),
        ``karu:unsubscribe`` and ``karu:ping``; other events go to ``on_message``.
+
+    ``on_message(conn, message)`` gets ``message["data"]`` as the client sent it, so validate it
+    with ``karu.validation.validate``.
+    An error in it is answered with ``karu:error``, and the socket stays open. A client that sends
+    more than ``max_frames_per_second``, after a burst, is read more slowly.
     """
     from starlette.websockets import WebSocketDisconnect
 
     if int(max_frame_bytes) < 1:
         raise ValueError("max_frame_bytes must be >= 1.")
     frame_limit = int(max_frame_bytes)
+    pace = FramePace(max_frames_per_second)
 
     app: Any = getattr(ws, "app", None)
     target = hub if hub is not None else app.reverb
@@ -177,10 +189,15 @@ async def serve(
     target.send(conn, CONNECTION_ESTABLISHED, {"socket_id": conn.socket_id})
     try:
         while not conn.closed:
+            await pace.wait(conn.socket_id)
+            if conn.closed:
+                break
             try:
                 raw = await ws.receive_text()
             except KeyError:  # a binary frame has no "text"
                 raw = None
+            if conn.closed:  # its access ended while this frame was on its way
+                break
             if not isinstance(raw, str):
                 await ws.close(code=1003)  # unsupported data
                 return

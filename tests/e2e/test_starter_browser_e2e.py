@@ -6,7 +6,9 @@ import asyncio
 import dataclasses
 import importlib
 import os
+import shutil
 import signal
+import subprocess
 from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -24,10 +26,12 @@ from karu.auth import Authenticate
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.inertia import broadcast_live, live
+from karu.inertia.ssr import SSRClient
 from karu.reverb import serve as reverb_serve
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.testing import fake_ai, live_server
+from karu.testing.contracts._helpers import FrameRecorder
 from karu.web import Request, Response, redirect
 from karu.web.websocket import WebSocket
 
@@ -210,6 +214,73 @@ async def test_starter_inertia_render_and_spa_navigation(
     assert page_errors == []
 
 
+def _build_ssr_renderer() -> Path:
+    """Build the starter's server-side renderer, which the plain `build` script leaves out."""
+    pnpm, node = shutil.which("pnpm"), shutil.which("node")
+    if pnpm is None or node is None:
+        if _is_ci():
+            pytest.fail("pnpm and node are required in CI")
+        pytest.skip("pnpm or node not installed")
+    subprocess.run(  # noqa: S603
+        [pnpm, "exec", "vite", "build", "--ssr", "resources/js/ssr.tsx"],
+        cwd=STARTER_ROOT,
+        check=True,
+        capture_output=True,
+    )
+    return STARTER_ROOT / "build" / "ssr" / "ssr.js"
+
+
+@pytest.fixture
+async def ssr_renderer() -> AsyncGenerator[str]:
+    """Run the starter's SSR server, and yield the URL that renders a page."""
+    script = await asyncio.to_thread(_build_ssr_renderer)
+    process = await asyncio.create_subprocess_exec(
+        "node", str(script), stdout=asyncio.subprocess.PIPE
+    )
+    try:
+        assert process.stdout is not None
+        async with asyncio.timeout(20):
+            line = b""
+            while b"SSR server started" not in line:
+                line = await process.stdout.readline()
+                assert line, "the SSR server stopped before it started"
+        yield "http://127.0.0.1:13714/render"
+    finally:
+        if process.returncode is None:
+            process.terminate()
+        await process.wait()
+
+
+@pytest.mark.e2e
+async def test_the_browser_hydrates_the_server_rendered_page(
+    ssr_renderer: str,
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, app = starter_server
+    page, console_errors, page_errors = browser_page
+    app.inertia.ssr_client = SSRClient(ssr_renderer)
+
+    scripts_may_load = asyncio.Event()
+
+    async def hold(route: Any) -> None:
+        await scripts_may_load.wait()
+        await route.continue_()
+
+    await page.route("**/build/assets/*.js", hold)
+    await page.goto(base_url, wait_until="commit")
+    await page.wait_for_selector("h1")  # the server's HTML, before any script ran
+    await page.evaluate("document.querySelector('h1').dataset.fromServer = 'yes'")
+    scripts_may_load.set()
+    await page.wait_for_function(
+        "Object.keys(document.querySelector('h1')).some((k) => k.startsWith('__reactFiber'))"
+    )
+    # createRoot would have replaced the node; hydrateRoot keeps it.
+    assert await page.evaluate("document.querySelector('h1').dataset.fromServer") == "yes"
+    assert console_errors == []
+    assert page_errors == []
+
+
 @pytest.mark.e2e
 async def test_starter_notes_csrf_validation_and_flash_round_trip(
     starter_server: tuple[str, App],
@@ -377,6 +448,28 @@ async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
 
     await _add_note_and_broadcast(app, "Heard after a retry", "private-notes")
     await page.get_by_role("heading", name="Heard after a retry").wait_for()
+    assert page_errors == []
+
+
+@pytest.mark.e2e
+async def test_a_crowd_spreads_and_merges_its_reloads(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await page.goto(f"{base_url}/live-notes/notes", wait_until="networkidle")
+    async with asyncio.timeout(10):
+        while "notes" not in app.reverb.channels():
+            await asyncio.sleep(0.02)
+    for _ in range(50):
+        app.reverb.subscribe("notes", FrameRecorder())
+    reloads: list[str] = []
+    page.on("request", lambda r: reloads.append(r.url) if "/live-notes/" in r.url else None)
+    for n in range(10):
+        await _add_note_and_broadcast(app, f"Note {n} of a burst", "notes")
+    await page.get_by_role("heading", name="Note 9 of a burst").wait_for()
+    assert len(reloads) < 5
     assert page_errors == []
 
 

@@ -8,6 +8,7 @@ from karu._internal.scope import current_unit
 from karu.i18n._translate import get_translations, preferred_locale, set_locale
 from karu.i18n.catalog import Translations
 from karu.middleware.base import Next
+from karu.web._request_ext import UnreadOnShareable
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -42,7 +43,8 @@ class SetLocale:
             return await next(request)
         translations.refresh()
         # Both decide for every visitor: whoever has no saved language gets the browser's.
-        request.add_vary("Cookie")
+        unread = request.session is None and request.user() is None
+        request.add_vary(UnreadOnShareable("Cookie") if unread else "Cookie")
         request.add_vary("Accept-Language")
         unit.locale = _saved_locale(request, translations) or translations.negotiate(
             request.headers.get("accept-language", "")

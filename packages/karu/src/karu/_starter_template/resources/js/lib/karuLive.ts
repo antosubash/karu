@@ -17,6 +17,8 @@ interface Frame {
   event?: string;
   channel?: string;
   data?: { socket_id?: string };
+  /** With many viewers: milliseconds over which they should spread their reloads. */
+  spread?: number;
 }
 
 const RETRY_BASE_MS = 1_000;
@@ -39,6 +41,9 @@ function isRefusal(error: unknown): boolean {
 function wireName({ type, name }: LiveChannel): string {
   return type === "public" ? name : `${type}-${name}`;
 }
+
+const carriesProps = (data: unknown): boolean =>
+  typeof data === "object" && data !== null && "__inertia" in data;
 
 /**
  * Connects Inertia's live props to Karu Reverb: `createInertiaApp({ live: karuLive() })`.
@@ -126,6 +131,27 @@ export function karuLive({
     }
   };
 
+  // Many viewers would otherwise reload at the same moment. Events that come in while one waits
+  // are delivered together with it, so that Inertia answers them with one reload.
+  const waiting = new Map<Listener, unknown[]>();
+  const deliverSpread = (listener: Listener, data: unknown, spread: number): void => {
+    const earlier = waiting.get(listener);
+    if (earlier) {
+      earlier.push(data);
+      return;
+    }
+    const events = [data];
+    waiting.set(listener, events);
+    window.setTimeout(() => {
+      waiting.delete(listener);
+      for (const event of events) {
+        if (listeners.has(listener)) {
+          listener.handler(event);
+        }
+      }
+    }, Math.random() * spread);
+  };
+
   const receive = (frame: Frame): void => {
     const channel = frame.channel ?? "";
     switch (frame.event) {
@@ -151,10 +177,16 @@ export function karuLive({
         reject(channel, frame.data);
         break;
       default:
-        deliver(
-          (listener) => listener.channel === channel && listener.event === frame.event,
-          frame.data,
-        );
+        for (const listener of [...listeners]) {
+          if (listener.channel === channel && listener.event === frame.event) {
+            // An event that brings the new values for Inertia needs no reload.
+            if (frame.spread && !carriesProps(frame.data)) {
+              deliverSpread(listener, frame.data, frame.spread);
+            } else {
+              listener.handler(frame.data);
+            }
+          }
+        }
     }
   };
 

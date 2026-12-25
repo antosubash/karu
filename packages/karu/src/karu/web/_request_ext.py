@@ -12,16 +12,27 @@ if TYPE_CHECKING:
 __all__ = ["RequestExtMixin"]
 
 
+class UnreadOnShareable(str):
+    """A ``Vary`` name for a cookie that a ``shareable()`` route never gets to read.
+
+    It goes again when the route turns out to be one. Other ``Vary`` entries stay, since the
+    code that added them may have read the cookie already.
+    """
+
+    __slots__ = ()
+
+
 class RequestExtMixin:
     """Slotted helper methods mixed into Request to keep web/request.py modular and compact."""
 
     __slots__ = (
-        "_after_response", "_app", "_background_tasks", "_cookies", "_form_data", "_precognitive",
-        "_reason", "_request_id", "_session", "_vary",
+        "_after_response", "_app", "_background_tasks", "_cookies", "_form_data", "_is_shareable",
+        "_precognitive", "_reason", "_request_id", "_session", "_vary",
     )  # fmt: skip
 
     _app: Any
     _session: Any
+    _is_shareable: bool
     _precognitive: bool
     _reason: str | None
     _request_id: str
@@ -62,6 +73,8 @@ class RequestExtMixin:
 
     def add_vary(self, header: str) -> None:
         """Name ``header`` in the ``Vary`` header of whatever answers, error pages included."""
+        if self.is_shareable and header.lower() == "cookie":
+            return  # nobody could read one
         self._vary = (*self._vary, header)
 
     def same_for_everyone(self) -> None:
@@ -72,6 +85,11 @@ class RequestExtMixin:
     @property
     def precognitive(self) -> bool:
         return self._precognitive
+
+    @property
+    def is_shareable(self) -> bool:
+        """Whether the route is ``shareable()``, so that this request doesn't say who sent it."""
+        return self._is_shareable
 
     def attach_session(self, session: Any) -> None:
         self._session = session

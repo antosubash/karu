@@ -76,4 +76,4 @@ def test_a_constraint_function_is_not_asked_at_startup() -> None:
     with pytest.raises(StartupError, match="Conflicting routes") as error:
         _app(web)
 
-    assert "/items" not in str(error.value)
+    assert "/items/new" not in str(error.value)

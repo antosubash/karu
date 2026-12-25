@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 
 from karu import require_app
 from karu.errors import NotFoundError
@@ -24,23 +26,25 @@ async def index(_request: Request) -> Response:
     """List the newest failed jobs of every connection that stores them."""
     queue = _queue()
     names = [name for name in queue.driver_names() if isinstance(queue.use(name), Failer)]
-    jobs = [
-        (name, job)
-        for name in names
-        for job in await queue.failed_jobs(limit=_LIST_LENGTH, connection=name)
-    ]
-    jobs.sort(key=lambda found: found[1].failed_at or _LONG_AGO, reverse=True)
+    found: list[tuple[str, FailedJob]] = []
+    total = 0
+    for name in names:
+        jobs = await queue.failed_jobs(limit=_LIST_LENGTH, connection=name)
+        if {job.uuid for job in jobs} & {job.uuid for _name, job in found}:
+            continue  # two connections can keep their failed jobs in the same place
+        found += [(name, job) for job in jobs]
+        total += await queue.failed_count(connection=name)
+    found.sort(key=lambda pair: pair[1].failed_at or _LONG_AGO, reverse=True)
     rows = [
         {
             "url": address("jobs.show", name, job.uuid),
             "name": job.job_name,
             "queue": job.queue,
-            "error": scrub_value(job.error).splitlines()[0],
+            "error": _scrub(job.error).splitlines()[0],
             "failed_at": text_of(job.failed_at),
         }
-        for name, job in jobs[:_LIST_LENGTH]
+        for name, job in found[:_LIST_LENGTH]
     ]
-    total = sum([await queue.failed_count(connection=name) for name in names])
     default = queue.default_connection
     forgets = default if default not in names else ""
     return await page(
@@ -57,8 +61,8 @@ async def show(request: Request) -> Response:
             "tool": "jobs",
             "job": job,
             "failed_at": text_of(job.failed_at),
-            "arguments": _as_text(job),
-            "exception": scrub_value(job.exception),
+            "arguments": None if job.job_name.startswith("karu.") else _as_text(job.arguments),
+            "exception": _scrub(job.exception),
             "retry_url": address("jobs.store", connection, job.uuid),
             "forget_url": address("jobs.destroy", connection, job.uuid),
         },
@@ -87,8 +91,13 @@ async def destroy(request: Request) -> Response:
     return redirect(address("jobs.index"), status=303)
 
 
-def _as_text(job: FailedJob) -> str:
-    return json.dumps(scrub_value(dict(job.arguments)), indent=2, ensure_ascii=False, default=str)
+def _as_text(arguments: Mapping[str, Any]) -> str:
+    return json.dumps(_scrub(dict(arguments)), indent=2, ensure_ascii=False)
+
+
+def _scrub(value: Any) -> Any:  # noqa: ANN401 - whatever a job was given
+    """Leave out what the app's log leaves out."""
+    return scrub_value(value, extra_secret_keys=require_app("karu_admin").options.log_secret_keys)
 
 
 def _queue() -> QueueManager:

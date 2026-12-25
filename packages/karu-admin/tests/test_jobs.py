@@ -23,10 +23,12 @@ async def send_invoice(number: int, api_token: str = "") -> None:
 
 
 @asynccontextmanager
-async def _open(can_operate: Any = anyone, driver: str = "memory") -> AsyncGenerator[Browser]:
+async def _open(
+    can_operate: Any = anyone, driver: str = "memory", **options_: Any
+) -> AsyncGenerator[Browser]:
     panel = AdminPackage(can_enter=anyone, can_operate=can_operate)
     options = app_options(panel, DB_URL="sqlite+aiosqlite:///:memory:", QUEUE_DRIVER=driver)
-    options = dataclasses.replace(options, jobs=(send_invoice,))
+    options = dataclasses.replace(options, jobs=(send_invoice,), **options_)
     async with Browser(options) as client, client.refresh_database():
         async with db.session() as session:
             session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
@@ -39,28 +41,54 @@ def _driver(client: Browser) -> MemoryDriver:
     return client.app.queue.use("memory")
 
 
-async def _fail(client: Browser) -> str:
+async def _fail(client: Browser, name: str = "send_invoice", **arguments: Any) -> str:
     """Let a job fail for good, and return the address of its page."""
-    driver, arguments = _driver(client), {"number": 7, "api_token": "t0ps3cret"}
-    await driver.push(JobEnvelope(id="", job_name="send_invoice", payload=arguments))
+    driver = _driver(client)
+    await driver.push(JobEnvelope(id="", job_name=name, payload=arguments))
     taken = await driver.pop(("default",))
     assert taken is not None
-    error = ValueError("no invoice 7, password=hunter2")
+    error = ValueError("no invoice 7, password=hunter2, national_id=12345")
     return f"{PAGE}/memory/{await driver.fail(*taken, error, connection='memory')}"
 
 
 async def test_a_failed_job_is_listed_and_shown_without_secrets() -> None:
-    async with _open() as client:
+    async with _open(log_secret_keys=("national_id",)) as client:
         (await client.get("/admin")).assert_see(f'href="{PAGE}"')
         (await client.get(PAGE)).assert_see_text("0 failed jobs")
-        address = await _fail(client)
+        address = await _fail(client, number=7, api_token="t0ps3cret", national_id="12345")
         page = (await client.get(PAGE)).assert_ok().assert_see(f'href="{address}"')
         page.assert_see_text("1 failed job").assert_see("send_invoice").assert_see("no invoice 7")
-        page.assert_dont_see("hunter2").assert_see('aria-current="page">Failed jobs')
-        page = (await client.get(address)).assert_ok().assert_see("no invoice 7")
-        page.assert_see("&#34;number&#34;: 7").assert_dont_see("hunter2").assert_dont_see(
-            "t0ps3cret"
+        page.assert_dont_see("hunter2").assert_dont_see("12345").assert_see(
+            'aria-current="page">Failed jobs'
         )
+        page = (await client.get(address)).assert_ok().assert_see("no invoice 7")
+        page.assert_see("&#34;number&#34;: 7")
+        for secret in ("hunter2", "12345", "t0ps3cret"):
+            page.assert_dont_see(secret)
+
+
+async def test_a_queued_mail_keeps_its_links_to_itself() -> None:
+    async with _open() as client:
+        address = await _fail(client, "karu.mail.send", text="Open /reset-password/t0ps3cret")
+        page = (await client.get(address)).assert_ok().assert_see_text("Not shown, because")
+        page.assert_dont_see("t0ps3cret").assert_see("Run it again")
+
+
+async def test_an_unreadable_job_can_only_be_deleted() -> None:
+    async with _open() as client:
+        address = await _fail(client)
+        _driver(client)._failed[address.rsplit("/", 1)[1]]["payload"] = "{"
+        (await client.get(PAGE)).assert_see_text("Unreadable job")
+        (await client.get(address)).assert_ok().assert_dont_see("Run it again")
+        (await client.post(f"{address}/retry")).assert_redirect(PAGE)
+        (await client.get(PAGE)).assert_see_text("The job can't run again")
+
+
+async def test_connections_that_share_a_store_are_read_once() -> None:
+    async with _open() as client:
+        client.app.queue.register_driver("slow", _driver(client))
+        await _fail(client)
+        (await client.get(PAGE)).assert_see_text("1 failed job")
 
 
 async def test_a_failed_job_runs_again() -> None:

@@ -120,6 +120,10 @@ msgstr "No"
 msgid "No access"
 msgstr "Sin acceso"
 
+#: views/jobs/show.html
+msgid "Not shown, because a queued mail can have private links in it."
+msgstr "No se muestran, porque un correo en cola puede contener enlaces privados."
+
 #: handlers/changes.py
 msgid "Nothing was changed."
 msgstr "No se ha cambiado nada."
@@ -314,3 +318,4 @@ msgid_plural "{n} records"
 msgstr[0] "{n} registro"
 msgstr[1] "{n} de registros"
 msgstr[2] "{n} registros"
+

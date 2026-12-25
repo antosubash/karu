@@ -8,13 +8,15 @@
 <dl class="record">
   <div><dt>{{ _("Queue") }}</dt><dd>{{ job.queue }}</dd></div>
   <div><dt>{{ _("Failed at") }}</dt><dd>{{ failed_at }}</dd></div>
-  <div><dt>{{ _("Arguments") }}</dt><dd class="code">{{ arguments }}</dd></div>
+  <div><dt>{{ _("Arguments") }}</dt>{% if arguments is none %}<dd>{{ _("Not shown, because a queued mail can have private links in it.") }}</dd>{% else %}<dd class="code">{{ arguments }}</dd>{% endif %}</div>
   <div><dt>{{ _("Error") }}</dt><dd class="code">{{ exception }}</dd></div>
 </dl>
+{% if job.job_name %}
 <form class="actions" method="post" action="{{ retry_url }}">
   {{ csrf_field() }}
   <button type="submit">{{ _("Run it again") }}</button>
 </form>
+{% endif %}
 <form class="actions" method="post" action="{{ forget_url }}">
   {{ csrf_field() }}
   <details>

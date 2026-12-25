@@ -10,11 +10,13 @@ __all__ = [
     "PUSH_SCRIPT",
     "RELEASE_SCRIPT",
     "RENEW_SCRIPT",
+    "WAITING_SCRIPT",
 ]
 
-# KEYS: [payload_key, ready_list, delayed_zset, attempts_hash]
-# ARGV: [job_id, payload_json, available_at_str, now_str, attempts_str]
+# KEYS: [payload_key, ready_list, delayed_zset, attempts_hash, queue_names_set]
+# ARGV: [job_id, payload_json, available_at_str, now_str, attempts_str, queue_name]
 PUSH_SCRIPT = """
+redis.call('SADD', KEYS[5], ARGV[6])
 redis.call('SET', KEYS[1], ARGV[2])
 local attempts = tonumber(ARGV[5]) or 0
 if attempts > 0 then
@@ -32,6 +34,36 @@ end
 return 1
 """
 
+# Returns since when the first job of each kind waits, or an empty string: the first ready job, the
+# first delayed one, and when the first reservation was made. It forgets the name of an empty queue.
+# A ready job without a payload is done already, and one that can't be read has no time: the next
+# one counts instead.
+# KEYS: [ready_list, delayed_zset, reserved_zset, owners_hash, queue_names_set]
+# ARGV: [payload_prefix, queue_name]
+WAITING_SCRIPT = """
+local ready = redis.call('LRANGE', KEYS[1], 0, 99)
+local since = false
+for i = 1, #ready do
+  local raw = redis.call('GET', ARGV[1] .. ready[i])
+  if raw then
+    -- A push that was sent twice can leave a ready copy of a job that a worker runs.
+    since = string.match(redis.call('HGET', KEYS[4], ready[i]) or '', '^lapsed:(.+)$')
+    if not since then
+      local readable, job = pcall(cjson.decode, raw)
+      local available_at = readable and type(job) == 'table' and tonumber(job['available_at'])
+      since = available_at and string.format('%.17g', available_at)
+    end
+  end
+  if since then break end
+end
+local delayed = redis.call('ZRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+local reserved = redis.call('ZRANGE', KEYS[3], 0, 0, 'WITHSCORES')
+if #ready == 0 and #delayed == 0 and #reserved == 0 then
+  redis.call('SREM', KEYS[5], ARGV[2])
+end
+return { since or '', delayed[2] or '', reserved[2] or '' }
+"""
+
 # KEYS: [ready_list, delayed_zset, reserved_zset, owners_hash, attempts_hash]
 # ARGV: [now_str, stale_str, payload_prefix, owner_token]
 POP_SCRIPT = """
@@ -47,10 +79,12 @@ for i = 1, #due do
   redis.call('ZREM', KEYS[2], due[i])
 end
 
-local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale, 'LIMIT', 0, 500)
-for i = 1, #expired do
+-- In place of a worker's token, the owner of a lapsed job is the time of its lapse.
+local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale, 'WITHSCORES', 'LIMIT', 0, 500)
+for i = 1, #expired, 2 do
+  local lapsed_at = tonumber(expired[i + 1]) + now - stale
   redis.call('RPUSH', KEYS[1], expired[i])
-  redis.call('HDEL', KEYS[4], expired[i])
+  redis.call('HSET', KEYS[4], expired[i], string.format('lapsed:%.17g', lapsed_at))
   redis.call('ZREM', KEYS[3], expired[i])
 end
 

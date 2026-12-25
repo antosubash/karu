@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 
 from karu.queue.contracts import Failer, JobEnvelope, Renewer, Sizer, now_ts
 from karu.testing.contracts._helpers import require_capability as check
 
-__all__ = ["contract_queue_driver"]
+__all__ = ["contract_lapsed_jobs", "contract_queue_driver"]
 
 
 def _make_envelope(
@@ -30,7 +31,7 @@ def _make_envelope(
 async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> None:
     """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed.
 
-    ``Renewer`` and ``latest_failed()`` are checked too when the driver has them.
+    ``Renewer``, ``waiting_since()`` and ``latest_failed()`` are checked too if the driver has them.
     """
     other_queue = f"{queue}_other"
     if isinstance(driver, Sizer):
@@ -126,6 +127,9 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         check(got_delayed.payload == {"delayed": True}, "delayed job payload mismatch")
         await driver.ack(receipt_delayed)
 
+        if hasattr(driver, "waiting_since"):
+            await _check_waiting_since(driver, queue, other_queue)
+
         if isinstance(driver, Failer) and hasattr(driver, "latest_failed"):
             await _check_latest_failed(driver, queue)
 
@@ -143,6 +147,55 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
             with suppress(Exception):
                 await driver.clear(queue)
                 await driver.clear(other_queue)
+
+
+async def contract_lapsed_jobs(driver: Any, *, queue: str = "contract_lapse") -> None:
+    """Check that jobs of dead workers wait from the time when their reservation lapsed.
+
+    Give it a driver with ``waiting_since()`` and an empty queue, whose reservations lapse within
+    a second, because this waits for them.
+    """
+    for number in range(2):
+        job = _make_envelope(queue, "contract.lapse", {"n": number})
+        await driver.push(replace(job, available_at=1.0))
+    check(await driver.waiting_since() == {queue: 1.0}, "waiting_since() must be the job's time")
+    earliest = now_ts() + driver.retry_after
+    for _job in range(2):
+        check(await driver.pop([queue]) is not None, "pop() must return both jobs")
+    latest = now_ts() + driver.retry_after
+    check(await driver.waiting_since() == {}, "waiting_since() must leave out running jobs")
+    await asyncio.sleep(latest - now_ts() + 0.05)
+    since = (await driver.waiting_since()).get(queue, 0.0)
+    check(
+        earliest <= since <= latest, f"waiting_since() must be the time of the lapse, not {since}"
+    )
+    # This takes back both jobs, and leaves one.
+    check(await driver.pop([queue]) is not None, "pop() must return a job whose worker died")
+    since = (await driver.waiting_since()).get(queue, 0.0)
+    check(earliest <= since <= latest, f"waiting_since() must stay the lapse's time, not {since}")
+
+
+async def _check_waiting_since(driver: Any, queue: str, other_queue: str) -> None:
+    check(queue not in await driver.waiting_since(), "waiting_since() must leave out empty queues")
+    await driver.push(_make_envelope(queue, "contract.later", {}, delay=0.3))
+    waiting = await driver.waiting_since()
+    check(queue not in waiting, "waiting_since() must leave out jobs that aren't due yet")
+    first = _make_envelope(other_queue, "contract.waits", {"n": 1})
+    await driver.push(first)
+    await asyncio.sleep(0.01)
+    await driver.push(_make_envelope(other_queue, "contract.waits", {"n": 2}))
+    since = (await driver.waiting_since()).get(other_queue)
+    check(since == first.available_at, f"waiting_since() must be the first job's, not {since}")
+    await asyncio.sleep(0.3)
+    check(queue in await driver.waiting_since(), "waiting_since() must have a job that became due")
+    for name in (queue, other_queue, other_queue):
+        popped = await driver.pop([name])
+        if popped is None:
+            raise AssertionError("pop() must return the job that waited")
+        waiting = await driver.waiting_since()
+        check(name == other_queue or name not in waiting, "waiting_since() must skip running jobs")
+        await driver.ack(popped[0])
+    check(other_queue not in await driver.waiting_since(), "waiting_since() must forget done jobs")
 
 
 async def _check_latest_failed(driver: Any, queue: str) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 from karu._internal.callables import await_if_needed
@@ -332,6 +333,18 @@ class QueueManager:
         if callable(pending_fn := getattr(drv, "pending_count", None)):
             return max(0, int(await pending_fn(target)))
         return max(0, int(await drv.size(target))) if isinstance(drv, Sizer) else 0
+
+    async def waiting_since(self, *, connection: str | None = None) -> dict[str, datetime]:
+        """Return since when each queue has had a job that no worker took.
+
+        Queues where nothing waits, and jobs that are delayed until later, are left out. A time
+        long ago means that no worker reads that queue, or that there are too few.
+        """
+        if not callable(waiting := getattr(self.use(connection), "waiting_since", None)):
+            return {}
+        return {
+            queue: datetime.fromtimestamp(since, UTC) for queue, since in (await waiting()).items()
+        }
 
     async def failed_count(self, *, connection: str | None = None) -> int:
         drv = self.use(connection)

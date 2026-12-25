@@ -69,7 +69,10 @@ def _field_at(tp: Any, keys: tuple[str, ...], outer: Any = None) -> FieldInfo | 
             return _field_at(args[-1], keys[1:], outer)
         if issubclass(kind, (Sequence, AbstractSet)):
             fixed = kind is tuple and args[-1] is not Ellipsis  # each place has its own type
-            return _field_at(args[int(keys[0]) if fixed else 0], keys[1:], outer)
+            place = keys[0] if fixed else "0"
+            if not place.isdecimal() or int(place) >= len(args):
+                return None  # a validator made the tuple from something else
+            return _field_at(args[int(place)], keys[1:], outer)
     return None
 
 

@@ -6,7 +6,7 @@ import time
 from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import MISSING, AliasPath, BaseModel, FailFast, Field, RootModel
+from pydantic import MISSING, AliasPath, BaseModel, FailFast, Field, RootModel, field_validator
 
 from karu import App, Options, Routes
 from karu.config import read_testing_env
@@ -324,3 +324,17 @@ async def test_a_left_out_field_whose_default_is_refused_is_no_crash() -> None:
     async with App(Options(env=env)) as app, app.scope():
         with pytest.raises(ValidationError):
             await validate(_Lists, _Input({"x": None}, repeatable={"x"}, blanks={"x"}))
+
+
+class _Made(BaseModel):
+    pair: tuple[_Kept, _Kept]
+
+    @field_validator("pair", mode="before")
+    @classmethod
+    def _wrap(cls, value: Any) -> Any:
+        return (value, {})
+
+
+async def test_a_tuple_made_by_a_validator_is_no_crash() -> None:
+    with pytest.raises(ValidationError):
+        await _validated(_Made, {"pair": {"x": None}}, {"pair.x"})

@@ -91,7 +91,7 @@ def test_version_is_consistent() -> None:
         assert _read_pyproject_version(REPO_ROOT / rel) == karu.__version__, rel
     for rel in optional:
         requires = tomllib.loads((REPO_ROOT / rel).read_text("utf-8"))["project"]["dependencies"]
-        assert requires == [f"karu[db,i18n]>={karu.__version__}"], rel
+        assert requires == [f"karu[db,i18n]=={karu.__version__}"], rel
 
 
 @pytest.mark.parametrize("package", ["karu", "karu-admin", "karu-pages"])

@@ -40,7 +40,7 @@ def _release(
         repo = tomllib.loads((REPO_ROOT / "packages/karu/pyproject.toml").read_text("utf-8"))
         now = repo["project"]["version"]
         text = target.read_text("utf-8")
-        for before in (f'version = "{now}"', f'__version__ = "{now}"', f">={now}"):
+        for before in (f'version = "{now}"', f'__version__ = "{now}"', f"=={now}"):
             text = text.replace(before, before.replace(now, current))
         target.write_text(text, encoding="utf-8")
     env = os.environ | {
@@ -81,7 +81,7 @@ def test_bump_skips_published_numbers(
         assert released in (tmp_path / rel).read_text("utf-8"), rel
     for rel in ("packages/karu-admin/pyproject.toml", "packages/karu-pages/pyproject.toml"):
         manifest = (tmp_path / rel).read_text("utf-8")
-        assert f'"karu[db,i18n]>={released}"' in manifest, rel
+        assert f'"karu[db,i18n]=={released}"' in manifest, rel
 
 
 @pytest.mark.parametrize(

@@ -69,6 +69,8 @@ uv add karu-admin
 uv add karu-pages
 ```
 
+Both have the same version as Karu and require exactly that version. Upgrade them together with Karu, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+
 ## How Karu Works
 
 Four ideas shape every Karu application:

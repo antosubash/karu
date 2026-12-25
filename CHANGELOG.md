@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI:** added SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (lazily exported from `karu.ai`) mapped to `ai_conversations` and `ai_messages` for ORM queries and `karu-admin` resources.
 - **Validation:** added the built-in `Email` validation rule (`karu.validation.Email`, backed by `karu.mail.Address`, with `allow_local=False` by default and no extra dependencies).
 
+### Changed
+
+- **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+
 ### Fixed
 
 - **Admin:** `admin:members` now formats membership timestamps with `display.text_of()` instead of raw microsecond ISO strings.

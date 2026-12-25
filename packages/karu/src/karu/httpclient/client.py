@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.cookiejar
 import warnings
 from collections.abc import AsyncGenerator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -40,6 +41,13 @@ DEFAULT_RETRY_STATUSES: tuple[int, ...] = (429, 500, 502, 503, 504)
 _OWN_FILES = (str(Path(__file__).parent), str(Path(contextlib.__file__).with_suffix("")))
 
 
+class _NoCookies(http.cookiejar.DefaultCookiePolicy):
+    """Refuse to persist Set-Cookie headers across requests on a shared AsyncClient."""
+
+    def set_ok(self, cookie: Any, request: Any) -> bool:
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class Client:
     """Immutable, fluent async HTTP client with safe defaults."""
@@ -60,15 +68,18 @@ class Client:
     _follow_redirects: bool = False
     _transport: httpx2.AsyncBaseTransport | None = None
     _public_only: tuple[IPNetwork, ...] | None = None
-    _client: httpx2.AsyncClient | None = field(default=None, repr=False, compare=False)
     _pool: ClientPool = field(default_factory=ClientPool, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self._public_only is not None and self._transport is not None:
             raise ValueError("public_only() can't check the connections of a with_transport().")
 
+    @property
+    def _client(self) -> httpx2.AsyncClient | None:
+        return self._pool.client
+
     def _clone(self, **changes: Any) -> Self:
-        return replace(self, _client=None, **changes)
+        return replace(self, **changes)
 
     def base_url(self, url: str) -> Self:
         return self._clone(_base_url=url)
@@ -168,28 +179,22 @@ class Client:
         return self._clone(_public_only=allowed_networks(allow), _pool=ClientPool())
 
     def with_transport(self, transport: httpx2.AsyncBaseTransport | None) -> Self:
-        return self._clone(_transport=transport)
+        return self._clone(_transport=transport, _pool=ClientPool())
 
     def _build_client(self, transport: httpx2.AsyncBaseTransport | None) -> httpx2.AsyncClient:
-        timeout_cfg = httpx2.Timeout(self._timeout, connect=self._connect_timeout)
         # The test fake passes its own transport here, and it connects to nothing.
         if transport is None and self._public_only is not None:
             transport = PublicOnlyTransport(self._public_only)
         return httpx2.AsyncClient(
-            timeout=timeout_cfg,
-            follow_redirects=self._follow_redirects,
+            follow_redirects=False,
             transport=transport,
+            cookies=http.cookiejar.CookieJar(policy=_NoCookies()),
         )
 
     def _acquire_client(self) -> tuple[httpx2.AsyncClient, bool]:
         if self._transport is None and (transport := resolve_http_transport()) is not None:
             return self._build_client(transport), True
-        if self._client is not None and not self._client.is_closed:
-            return self._client, False
-        client = self._build_client(self._transport)
-        self._pool.track(client)
-        object.__setattr__(self, "_client", client)
-        return client, False
+        return self._pool.get_or_create(lambda: self._build_client(self._transport)), False
 
     def _prepare(self, url: str, kwargs: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         target = resolve_url(url, self._base_url, self._url_params)
@@ -202,6 +207,8 @@ class Client:
             target_url=target,
             **kwargs,
         )
+        prepared["timeout"] = httpx2.Timeout(self._timeout, connect=self._connect_timeout)
+        prepared["follow_redirects"] = self._follow_redirects
         return target, prepared
 
     def _inject_traceparent(self, kwargs: dict[str, Any]) -> None:
@@ -343,5 +350,4 @@ class Client:
         await self.close()
 
     async def close(self) -> None:
-        object.__setattr__(self, "_client", None)
         await self._pool.close()

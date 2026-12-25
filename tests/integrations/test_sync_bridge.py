@@ -338,11 +338,11 @@ async def test_client_async_context_manager_closes_pooled_clients() -> None:
     async with Client().with_transport(transport) as client:
         resp = await client.get_json("https://cm.test/ping")
         assert resp == {"ok": True}
-        pooled = list(client._pool._clients)
-        assert len(pooled) == 1
-        assert not pooled[0].is_closed
+        pooled = client._pool.client
+        assert pooled is not None
+        assert not pooled.is_closed
 
-    assert pooled[0].is_closed
+    assert pooled.is_closed
     assert client._client is None
     # Extra close after __aexit__ remains a safe no-op.
     await asyncio.sleep(0)

@@ -190,9 +190,11 @@ async def test_httpclient_parent_close_closes_derived_clients() -> None:
 
     # Reusing a derived client after parent.close() lazily builds a fresh client.
     assert (await child.get("/three")).text == "ok"
-    assert child._client is not None and child._client is not child_raw
+    rebuilt = child._client
+    assert rebuilt is not None and rebuilt is not child_raw
     await parent.close()
-    assert child._client.is_closed
+    assert rebuilt.is_closed
+    assert child._client is None
 
 
 # ---------------------------------------------------------------------------

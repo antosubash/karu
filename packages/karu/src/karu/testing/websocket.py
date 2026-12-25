@@ -86,7 +86,12 @@ class WebSocketSession:
         await self._finish()
 
     async def _put(self, message: Any) -> None:
-        await self._from_app.put(dict(message))
+        sent = dict(message)
+        await self._from_app.put(sent)
+        if sent.get("type") == "websocket.close":
+            # A server answers its own close with a disconnect, which ends the handler's loop.
+            code = int(sent.get("code", 1000))
+            await self._to_app.put({"type": "websocket.disconnect", "code": code})
 
     async def _next_message(self) -> dict[str, Any]:
         getter = asyncio.ensure_future(self._from_app.get())

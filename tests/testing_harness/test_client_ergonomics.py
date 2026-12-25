@@ -13,9 +13,10 @@ from karu import Options, Routes
 from karu.middleware import MiddlewareStacks
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
-from karu.testing import TestClient
+from karu.testing import TestClient, WebSocketClosed
 from karu.web import Request, Response, event_stream, html, json_response
 from karu.web.sse import SSEEvent
+from karu.web.websocket import WebSocket
 
 _TOKEN_RE = re.compile(r'name="_token" value="([^"]+)"')
 
@@ -117,6 +118,21 @@ async def test_websocket_host_header_override_replaces_default() -> None:
     assert hosts == [b"evil.example"]
     assert len(cookies) == 1
     assert b"a=b" in cookies[0] and b"c=d" in cookies[0]
+
+
+async def test_a_websocket_closed_by_the_server_ends_the_handlers_receive() -> None:
+    received: list[str] = []
+
+    async def closer(ws: WebSocket) -> None:
+        await ws.accept()
+        await ws.close(4000)
+        received.append((await ws.receive())["type"])
+
+    options = Options(routes=Routes(bare=lambda r: r.websocket("/ws", closer)))
+    async with TestClient(options) as client, asyncio.timeout(1), client.websocket("/ws") as ws:
+        with pytest.raises(WebSocketClosed, match="4000"):
+            await ws.receive_text()
+    assert received == ["websocket.disconnect"]
 
 
 # ---------------------------------------------------------------------------

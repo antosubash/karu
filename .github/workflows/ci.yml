@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request cancels the run of the one before. Runs on main all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # Decides what a pull request needs:
   #   docs   only documentation changed: the tests that read it, on the oldest Python
@@ -179,7 +184,7 @@ jobs:
           pnpm --dir "$tmpd/tpl" install --frozen-lockfile
           pnpm --dir "$tmpd/tpl" run types:check
           pnpm --dir "$tmpd/tpl" run build
-      - run: uv run pytest -m "not e2e" --cov=karu --cov=karu_admin --cov-report=term
+      - run: uv run pytest -n 4 -m "not e2e" --cov=karu --cov=karu_admin --cov-report=term
         env:
           KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test
           KARU_TEST_REDIS_URL: redis://localhost:6379/0

@@ -85,8 +85,8 @@ resp = await (
 Exports:
 
 - Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
-- Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
-- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx2 behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
+- Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `public_only`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
+- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx2 behaviour). For URLs that users supply, use `public_only()` as below.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
@@ -114,6 +114,30 @@ async def proxy_events(request: Request) -> Response:
 
 **Retries.** `retry(3)` repeats `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` requests. A `POST` or `PATCH` may have taken effect before it failed, so it is sent once and Karu raises `HttpRetryWarning`. Pass `retry(3, allow_non_idempotent=True)` when the receiver can take the same request twice, for example because you send an idempotency key, or `allow_non_idempotent=False` to keep sending it once without the warning.
 
+### URLs that users supply
+
+When users register the URL, such as a webhook address, it can point at your own network: at `localhost`, a database, or your cloud provider's metadata service. `public_only()` returns a client that refuses every connection to an address that is not on the public internet:
+
+```python
+from karu import httpclient
+
+hooks = httpclient.public_only().timeout(10.0).max_response_bytes(64_000)
+try:
+    await hooks.post(url, json=payload)
+except httpclient.BlockedAddressError:
+    ...  # permanent: disable the webhook rather than retry it
+```
+
+The check is made as each connection is opened, on the addresses that are then dialled. So it holds for redirects and for a name whose DNS answer changes, and one private address among a name's answers refuses the name. In local development, allow your own receiver with `public_only(allow=["127.0.0.0/8"])`, taken from a setting that production doesn't have.
+
+Know its limits:
+
+- Your own public addresses are still reachable, on any port. Keep firewall rules on outgoing traffic as a second layer.
+- It connects directly and ignores `HTTP_PROXY`. Where all traffic has to go through a proxy, make the proxy enforce the rule.
+- It works on this client only, not on your own `httpx2` clients, and can't be combined with `with_transport()`.
+- Don't show a connection error to the person who supplied the URL: it tells them what exists.
+- Build the client once, reuse it, and `close()` it when the app shuts down. It has its own connections, so closing it leaves those of `app.http` open.
+
 ### Signed webhooks
 
 To let a receiver check that a webhook came from your app, install `karu[webhooks]` and sign it with [`standardwebhooks`](https://pypi.org/project/standardwebhooks/). Sign the exact bytes that you send, so pass them as `content=`, not `json=`:
@@ -126,6 +150,9 @@ from standardwebhooks import Webhook
 from karu import dates, httpclient, jsonlib
 
 
+hooks = httpclient.public_only()  # users supply the URL: see above
+
+
 async def deliver(url: str, secret: str, payload: dict[str, object]) -> None:
     message_id, now = f"msg_{uuid4().hex}", dates.now()
     body = jsonlib.dumps_bytes(payload)
@@ -135,7 +162,7 @@ async def deliver(url: str, secret: str, payload: dict[str, object]) -> None:
         "webhook-timestamp": str(int(now.timestamp())),
         "webhook-signature": Webhook(secret).sign(message_id, now, body),
     }
-    response = await httpclient.post(url, content=body, headers=headers)
+    response = await hooks.post(url, content=body, headers=headers)
     response.ensure_successful()
 ```
 

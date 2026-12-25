@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx2
 
+from karu.httpclient._public_only import IPNetwork
 from karu.httpclient.client import DEFAULT_RETRY_STATUSES, Client, JsonValue
 from karu.httpclient.response import HttpResponse
 
@@ -29,6 +30,7 @@ __all__ = [
     "patch_json",
     "post",
     "post_json",
+    "public_only",
     "put",
     "put_json",
     "retry",
@@ -115,6 +117,10 @@ def retry(
         retry_on=retry_on,
         allow_non_idempotent=allow_non_idempotent,
     )
+
+
+def public_only(*, allow: Iterable[str | IPNetwork] = ()) -> Client:
+    return Client().public_only(allow=allow)
 
 
 def with_follow_redirects(flag: bool = True) -> Client:

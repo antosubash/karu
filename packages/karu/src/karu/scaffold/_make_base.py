@@ -22,7 +22,10 @@ __all__ = [
     "database_dir",
     "display_path",
     "ensure_package",
+    "import_path",
+    "is_keyword",
     "make_params",
+    "module_defining",
     "snake_case",
     "target_dir",
     "uses_flat_layout",
@@ -51,6 +54,28 @@ def snake_case(raw: str) -> str:
     return re.sub(r"_+", "_", s2).lower().strip("_")
 
 
+def is_keyword(name: str, *, prefix: str = "") -> bool:
+    """Whether a class called ``name``, or its module, would be named like a Python keyword."""
+    return any(keyword.iskeyword(prefix + word) for word in (name, snake_case(name)))
+
+
+def module_defining(folder: Path, name: str) -> str | None:
+    """The module in ``folder`` that has a class called ``name``, whatever its file is called."""
+    for path in sorted(folder.glob("*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        if any(isinstance(node, ast.ClassDef) and node.name == name for node in tree.body):
+            return path.stem
+    return None
+
+
+def import_path(package: str, module: str) -> str:
+    """Where to import from what ``module`` of ``package`` defines."""
+    return package if module == "__init__" else f"{package}.{module}"
+
+
 def class_name(c: ConsoleContext, *, prefix: str = "") -> str | None:
     """The validated ``NAME`` argument (prints an error and returns None).
 
@@ -61,7 +86,7 @@ def class_name(c: ConsoleContext, *, prefix: str = "") -> str | None:
     if not CLASS_NAME_RE.fullmatch(name):
         c.error(f"Invalid name {raw!r}: use letters, digits and underscores (e.g. BlogPost).")
         return None
-    if any(keyword.iskeyword(prefix + word) for word in (name, snake_case(name))):
+    if is_keyword(name, prefix=prefix):
         c.error(f"Invalid name {raw!r}: it is a Python keyword, so it cannot name a module.")
         return None
     return name
@@ -146,6 +171,20 @@ class SimpleMake:
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         raise NotImplementedError
 
+    def full_name(self, name: str) -> str:
+        """The name to generate, e.g. with the suffix that this kind of class always has."""
+        return name
+
+    def refusal(self, c: ConsoleContext, name: str) -> str | None:
+        """Why this can't be generated yet, such as a class it needs that does not exist."""
+        del c, name
+        return None
+
+    def companions(self, c: ConsoleContext, snake: str) -> tuple[tuple[Path, str], ...]:
+        """Other files that the new one needs, with their content. Existing ones are kept."""
+        del c, snake
+        return ()
+
     def runtime_name(self, c: ConsoleContext, snake: str) -> str | None:
         """The unique name the generated object registers under, when it has one."""
         del c, snake
@@ -201,13 +240,21 @@ class SimpleMake:
         name = class_name(c, prefix=self.module_prefix)
         if name is None:
             return 1
+        name = self.full_name(name)
         snake = snake_case(name)
+        refusal = self.refusal(c, name)
+        if refusal is not None:
+            c.error(refusal)
+            return 1
         directory = target_dir(c, self.default_dir(resolve_app_root(c.app)))
         path = directory / self.filename(snake)
         if not self.name_is_free(c, path, snake):
             return 1
         if not write_new_file(c, path, self.render(c, name, snake), package=self.package):
             return 1
+        for needed, content in self.companions(c, snake):
+            if not needed.exists():
+                write_new_file(c, needed, content, package=needed.suffix == ".py")
         if self.register(c, path, name):
             return 0
         hint = self.hint(name, snake)

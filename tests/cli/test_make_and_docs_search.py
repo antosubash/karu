@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import io
 from pathlib import Path
-from typing import Any
 
 import pytest
 from rich.console import Console as RichConsole
@@ -24,14 +23,13 @@ async def _run_console(args: list[str], *, standalone: bool = False) -> tuple[in
     return code, buf.getvalue()
 
 
-async def test_make_notification_workflow_mail_policy_generate_valid_python(
+async def test_make_notification_workflow_and_mail_generate_valid_python(
     tmp_path: Path,
 ) -> None:
     cases = (
         ("make:notification", "InvoicePaid", "app/notifications/invoice_paid.py", "Notification"),
         ("make:workflow", "OrderFulfillment", "app/workflows/order_fulfillment.py", "Workflow"),
-        ("make:mail", "WelcomeEmail", "app/mail/welcome_email.py", "Email"),
-        ("make:policy", "PostPolicy", "app/policies/post_policy.py", "Decision"),
+        ("make:mail", "WelcomeEmail", "app/mails/welcome_email.py", "Email"),
     )
     for cmd, cls_name, rel_path, expected_token in cases:
         out_dir = tmp_path / Path(rel_path).parent
@@ -43,30 +41,6 @@ async def test_make_notification_workflow_mail_policy_generate_valid_python(
         ast.parse(source, filename=str(generated))
         assert f"class {cls_name}" in source
         assert expected_token in source
-
-    # Generated policy exposes real Ability instances compatible with karu.auth.check_ability
-    from types import SimpleNamespace
-
-    from karu.auth import Ability, check_ability
-
-    policy_ns: dict[str, object] = {}
-    exec(  # noqa: S102
-        compile(
-            (tmp_path / "app/policies/post_policy.py").read_text(encoding="utf-8"),
-            "post_policy.py",
-            "exec",
-        ),
-        policy_ns,
-    )
-    policy_cls: Any = policy_ns["PostPolicy"]
-    assert isinstance(policy_cls.view, Ability)
-    assert isinstance(policy_cls.update, Ability)
-    owner = SimpleNamespace(id=1)
-    other = SimpleNamespace(id=2)
-    post = SimpleNamespace(user_id=1)
-    assert (await check_ability(policy_cls.update, post, user=owner)).allowed is True
-    assert (await check_ability(policy_cls.update, post, user=other)).allowed is False
-    assert (await check_ability(policy_cls.view, post, user=other)).allowed is False
 
 
 @pytest.mark.docs

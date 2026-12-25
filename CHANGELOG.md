@@ -7,35 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Upgrading from 0.2.1
+### Added
 
-- A route handler or fallback that returns something other than a `Response` now fails with a `TypeError` that says so.
-- A missing row (`get_one()`, `one()`) answers `404` and a duplicate unique value answers `409`. Both answered `500`, and are no longer logged as errors. Catch them as before with `NotFoundError` and `UniqueViolationError`.
-- To give your 404 page the visitor's language and session, move `router.fallback(...)` into your web routes group. A `fallback()` inside a group now runs behind that group's middleware (in a `web` group only for page requests; API paths and assets get a plain `404`), and one inside a group with a prefix, domain, limits or constraints stops startup.
+- The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
+- Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
+- **`make:event`** writes an event dataclass.
+- **Stricter lint rules in new apps:** ruff checks type annotations (`ANN`), names (`N`) and blocking calls (`ASYNC`), and refuses calls that go around Karu, such as `datetime.now()` and `os.environ`.
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
+- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
+- **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
+
+### Changed
+
+- **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
+- **Generators write code that is wired and typed:** `make:model` exports the model from `app/models/__init__.py`, `make:listener` adds the listener to `LISTENERS`, creates its event if it is missing and types it, `make:workflow` keeps a `WORKFLOWS` tuple, and `make:handler` writes a page in apps that have pages.
+- **Breaking:** `make:policy Post` writes `PostPolicy` to `app/models/post_policy.py`, next to its model, instead of a class named `Post` in `app/policies/`. Its abilities allow nobody until you write them. `make:mail` writes to `app/mails/`, and `make:listener` needs `--event`. Files that you already have stay as they are.
+- New apps have one handler module for each resource: `welcome.ping` and `welcome.not_found` are now `ping.show` and `not_found.show`.
+- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
+
+### Fixed
+
+- **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
+- `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
+
+### Changed
+
+- **Breaking:** OpenAPI `operationId`s are the route names (`api_v1_entries_store`, not `post_api_v1_entries_store`). Regenerate your clients. Routes with several methods keep the method in the id.
+- OpenAPI operations get a default tag from the route name or path; `.openapi(tags=[])` leaves it out.
 
 ### Fixed
 
 - **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
-- Unexpected errors are logged with their traceback, also from sockets, jobs, scheduled tasks and background work.
-- A missing row from `session.get_one()` answered `500` instead of `404`.
-- With `InertiaMiddleware(render_errors=True)`, every error status shows the `Error` page. A `429` or `413` opened a popup with a traceback.
-- A login lockout from `attempt_throttled()` shows on the form's `email` field (or the `field=` you pass) with the time to wait.
-- The production "page expired" answer no longer tells visitors about cookie settings; the hint is logged instead.
-- `Errors(render=...)` that returns something other than a `Response` or `None` was ignored without a word. It is now reported.
-- "Page not found" uses the visitor's chosen language in the starter and new apps.
-
-### Changed
-
-- The debug page folds library frames away, and an expected `4xx` gets the short page instead of a traceback.
-- The built-in production error page is styled, follows dark mode and sets the text direction.
-- The default message of a `429` with a retry time says how long to wait.
-
-### Added
-
-- `CheckViolationError` for a failed `CHECK` constraint.
-- `TooManyAttemptsError(field=...)` shows the error on that form field.
-- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
-- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
+- A client generated from the OpenAPI document works against the API: `created()` is documented as `201` and `no_content()` as `204`, and errors (`400`, `403`, `404`, `422` and others) are listed with their JSON.
+- OpenAPI finds the models that helper functions validate, and `validate()` models on `GET` routes. It warns when it can't tell which model a route validates.
+- OpenAPI describes `Paginator`, `SimplePaginator` and `CursorPaginator` responses as the JSON they write.
+- `.openapi()` refuses a `response` for a status that has no body, such as `204`.
 
 ## [0.2.1] - 2026-12-24
 

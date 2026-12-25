@@ -10,7 +10,22 @@ from karu.schema.columns import CheckDef, ColumnDef, ForeignKeyDef, IndexDef
 __all__ = ["Blueprint"]
 
 
-def _normalize_cols(cols: str | Sequence[str]) -> tuple[str, ...]:
+type _Columns = str | Sequence[str]
+
+
+def _listed_cols(cols: tuple[_Columns, ...]) -> tuple[str, ...]:
+    """Return the columns of ``("a", "b")`` or ``(["a", "b"],)``."""
+    if len(cols) == 1:
+        return _normalize_cols(cols[0])
+    names = [col for col in cols if isinstance(col, str)]
+    if len(names) < len(cols):
+        raise TypeError(
+            "Give the columns as names or as one list. The name of the rule goes in name=."
+        )
+    return _normalize_cols(names)
+
+
+def _normalize_cols(cols: _Columns) -> tuple[str, ...]:
     items = (cols,) if isinstance(cols, str) else tuple(cols)
     if not items:
         raise ValueError("At least one column name is required.")
@@ -34,6 +49,7 @@ class Blueprint:
         self.dropped_columns: list[str] = []
         self.renamed_columns: list[tuple[str, str]] = []
         self.dropped_indexes: list[str] = []
+        self.dropped_uniques: list[str] = []
         self.dropped_foreigns: list[str] = []
 
     def _add(self, col: ColumnDef) -> ColumnDef:
@@ -121,12 +137,9 @@ class Blueprint:
     def foreign_id(self, name: str) -> ColumnDef:
         return self._add(ColumnDef(name=name, kind="big_integer"))
 
-    def primary(self, *cols: str | Sequence[str], name: str | None = None) -> Blueprint:
+    def primary(self, *cols: _Columns, name: str | None = None) -> Blueprint:
         """Declare a primary key: ``primary("a", "b")`` or ``primary(["a", "b"])``."""
-        flat: list[str] = []
-        for item in cols:
-            flat.extend([item] if isinstance(item, str) else list(item))
-        validated = _normalize_cols(flat)
+        validated = _listed_cols(cols)
         if name is not None:
             validate_identifier(name)
         self.primary_keys = validated
@@ -135,14 +148,14 @@ class Blueprint:
 
     def index(
         self,
-        cols: str | Sequence[str],
+        *cols: _Columns,
         name: str | None = None,
-        *,
         unique: bool = False,
         where: str | None = None,
         online: bool = False,
     ) -> Blueprint:
-        validated = _normalize_cols(cols)
+        """Add one index over all the columns: ``index("a", "b")`` or ``index(["a", "b"])``."""
+        validated = _listed_cols(cols)
         if name is not None:
             validate_identifier(name)
         self.indexes.append(
@@ -150,8 +163,12 @@ class Blueprint:
         )
         return self
 
-    def unique(self, cols: str | Sequence[str], name: str | None = None) -> Blueprint:
-        validated = _normalize_cols(cols)
+    def unique(self, *cols: _Columns, name: str | None = None) -> Blueprint:
+        """Refuse rows that repeat all the columns: ``unique("a", "b")`` or ``unique(["a", "b"])``.
+
+        Call it once for each column that must be unique by itself.
+        """
+        validated = _listed_cols(cols)
         if name is not None:
             validate_identifier(name)
         self.uniques.append(IndexDef(columns=validated, name=name, unique=True))
@@ -201,6 +218,11 @@ class Blueprint:
 
     def drop_index(self, name: str) -> Blueprint:
         self.dropped_indexes.append(validate_identifier(name))
+        return self
+
+    def drop_unique(self, name: str) -> Blueprint:
+        """Drop a unique rule by its name, which is ``uq_<table>_<columns>`` unless you gave one."""
+        self.dropped_uniques.append(validate_identifier(name))
         return self
 
     def drop_foreign(self, name: str) -> Blueprint:

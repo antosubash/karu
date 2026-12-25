@@ -185,6 +185,8 @@ async def test_only_one_of_two_people_deletes_and_restores_a_record(
 async def test_a_note_is_deleted_and_restored(database: str) -> None:
     async with _open(database, Resource(Note, can_delete=anyone)) as client:
         page = (await client.get("/admin/data/notes/show/1")).assert_ok()
+        page.assert_see('href="/admin/data/notes/delete/1"')
+        page = await client.get("/admin/data/notes/delete/1")
         page.assert_see_text("You can restore it later").assert_see('name="_token"')
         done = await client.post("/admin/data/notes/delete/1")
         page = await client.get(done.assert_redirect("/admin/data/notes").headers["location"])
@@ -254,7 +256,7 @@ def test_a_model_that_cannot_be_deleted_stops_the_start(model: type[Any], proble
 async def test_a_tag_is_gone_unless_it_is_needed(database: str) -> None:
     async with _open(database, Resource(Tag, can_delete=anyone)) as client:
         (await client.get("/admin/data/tags")).assert_dont_see("deleted=1")
-        page = await client.get("/admin/data/tags/show/a%252Fb")
+        page = await client.get("/admin/data/tags/delete/a%252Fb")
         page.assert_see_text("can't be undone").assert_dont_see("s3cr")
         action = re.search(r'action="(/admin/data/tags/[^"]+)"', page.text)
         assert action

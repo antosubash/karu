@@ -744,6 +744,9 @@ msgstr "Demasiados intentos. Espera un momento y vuelve a intentarlo."
 msgid "Too Many Requests"
 msgstr "Demasiadas solicitudes"
 
+msgid "Back home"
+msgstr "Volver al inicio"
+
 msgid "Try again"
 msgstr "Volver a intentarlo"
 

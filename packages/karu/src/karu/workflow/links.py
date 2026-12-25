@@ -6,10 +6,10 @@ from html import escape
 from typing import Any
 
 from karu._internal.errors import HttpError, InvalidSignatureError, NotFoundError
-from karu.i18n._translate import current_locale, tr
+from karu.i18n._translate import tr
+from karu.web._page import built_in_page
 from karu.web.request import Request
 from karu.web.response import Response
-from karu.web.response import html as html_response
 from karu.workflow.types import InvalidClaimTokenError, WorkflowNotFoundError
 
 __all__ = ["RESUME_ROUTE", "resume_routes"]
@@ -26,15 +26,9 @@ _HEADERS = {
 }
 
 
-def _page(title: str, body: str, *, status: int = 200) -> Response:
-    return html_response(
-        f'<!doctype html><html lang="{current_locale()}"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{escape(title)}</title></head><body><main><h1>{escape(title)}</h1>{body}</main>"
-        "</body></html>",
-        status=status,
-        headers=_HEADERS,
-    )
+def _page(request: Request, title: str, body: str, *, status: int = 200) -> Response:
+    content = f"<h1>{escape(title)}</h1>{body}"
+    return built_in_page(title, content, app=request.app, status=status, headers=_HEADERS)
 
 
 def _http_error(exc: Exception) -> HttpError:
@@ -58,6 +52,7 @@ async def _confirm(request: Request) -> Response:
     hidden = f'<input type="hidden" name="_token" value="{csrf}">' if csrf else ""
     button = f'<button type="submit">{escape(link.label)}</button>'
     return _page(
+        request,
         link.label,
         f'<p>{escape(tr("Please confirm."))}</p><form method="post">{hidden}{button}</form>',
     )
@@ -70,6 +65,7 @@ async def _resume(request: Request) -> Response:
         raise _http_error(exc) from exc
     thanks = tr("Your response was sent. If this was already decided, the first answer counts.")
     return _page(
+        request,
         tr("Thank you"),
         f"<p>{escape(thanks)}</p>",
         status=202,

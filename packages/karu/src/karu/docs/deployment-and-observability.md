@@ -63,7 +63,8 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 ## Production Security Checklist
 
 1. **Environment and key:**
-   - `APP_ENV=production` and `APP_DEBUG=false`
+   - `APP_ENV=production` (the default when unset) and `APP_DEBUG=false`
+   - In production, the web server, `reverb:start`, `queue:work`, `schedule:work`, `schedule:run` and your own commands with `with_ticks` don't start without `APP_KEY`. An app with migrations or a database-backed driver also needs `DB_URL`; name `sqlite+aiosqlite:///storage/karu.db` to keep SQLite, on a disk that outlives the container. One-off commands such as `migrate` are not held to this.
    - `APP_URL=https://example.com` (used by `TrustHosts`, signed URLs, and email links)
    - Generate `APP_KEY` via `karu key:generate --show`. To rotate keys without invalidating existing sessions or encrypted columns, move the old key into comma-separated `APP_PREVIOUS_KEYS`.
 2. **Reverse proxy headers:**
@@ -74,7 +75,7 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 4. **Migrations before traffic:**
    - Run `python main.py migrate` before routing traffic to new containers. Karu holds a concurrency lock during migrations so simultaneous deploy hooks do not race.
 5. **Startup warnings:**
-   - Karu refuses to boot on missing extras or invalid settings, and logs warnings for typos in env var names, empty `APP_KEY`, `SESSION_SECURE_COOKIE=false` outside local/testing, `MAIL_MAILER=log`/`discard` in production, public `/docs` or `/metrics`, and unreachable DB/Redis or pending migrations.
+   - Karu refuses to boot on missing extras or invalid settings, and logs warnings for typos in env var names, empty `APP_KEY` outside production, `SESSION_SECURE_COOKIE=false` outside local/testing, `MAIL_MAILER=log`/`discard` in production, public `/docs` or `/metrics`, and unreachable DB/Redis or pending migrations.
 
 ## Health and Readiness Probes
 

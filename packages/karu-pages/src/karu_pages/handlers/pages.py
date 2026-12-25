@@ -86,8 +86,17 @@ async def index(request: Request) -> Response:
             "query": query_text,
             "status_filter": status_filter,
             "locale_filter": locale_filter,
+            # The admin panel is another package: link to it only when the app has it.
+            "admin_path": _admin_path(request),
         },
     )
+
+
+def _admin_path(request: Request) -> str:
+    try:
+        return request.app.urls.route_path("admin.dashboard")
+    except KeyError:  # no such route, or one that needs parameters we don't have
+        return ""
 
 
 async def create(request: Request) -> Response:

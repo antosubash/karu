@@ -105,7 +105,7 @@ def test_generators_produce_code_that_tests_lints_and_type_checks(tmp_path: Path
     assert "app:prune-drafts" in listed.stdout, listed.stdout + listed.stderr
 
     api = target / "app" / "routes" / "api.py"
-    text = api.read_text(encoding="utf-8").replace("import ping", "import blog_posts, ping")
+    text = api.read_text(encoding="utf-8").replace("import current", "import blog_posts, current")
     text += '    router.get("/blog-posts", blog_posts.index).name("api.blog-posts.index")\n'
     api.write_text(text, encoding="utf-8")
 
@@ -495,6 +495,9 @@ def test_apps_with_the_flat_layout_keep_their_folders(tmp_path: Path) -> None:
     text = text.replace("from app.database.migrations", "from app.migrations")
     text = text.replace("from app.database.seeders import SEEDERS\n", "")
     bootstrap.write_text(text.replace("        seeders=SEEDERS,\n", ""), encoding="utf-8")
+    listed = app / "migrations" / "__init__.py"
+    text = listed.read_text(encoding="utf-8").replace("app.database.migrations", "app.migrations")
+    listed.write_text(text, encoding="utf-8")
 
     for step in (("make:model", "Tag", "-m", "-f"), ("make:seeder", "TagSeeder")):
         res = cli(target, *step)

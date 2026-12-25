@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karu.scaffold._common import GITIGNORE, MAIN_PY, MIGRATIONS_INIT, TESTS_CONFTEST
+from karu.scaffold._common import GITIGNORE, MAIN_PY, TESTS_CONFTEST
 
 __all__ = ["API_TEMPLATE_FILES"]
 
@@ -46,10 +46,41 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "```\n\n"
         "With `OPENAPI_ENABLED=true`, as in `.env`, the API is described at `/openapi.json` and "
         "`/docs`.\n"
-        "`/up` says the server runs; `/ready` also checks its database and Redis.\n"
+        "`/up` says the server runs; `/ready` also checks its database and Redis.\n\n"
+        "## API tokens\n\n"
+        "The routes in `_with_token` in `app/routes/api.py` need a token. "
+        "Create one and try it:\n\n"
+        "```bash\n"
+        'uv run python main.py token:create "My laptop" --scope="*"\n'
+        'curl -H "Authorization: Bearer <token>" http://localhost:8000/api/current-token\n'
+        "```\n\n"
+        "`token:list` and `token:revoke <id>` manage them. The guide `validation-and-security.md` "
+        "explains\nscopes, and tokens that act for a user.\n"
     ),
     "main.py": MAIN_PY,
-    "app/database/migrations/__init__.py": MIGRATIONS_INIT,
+    "app/database/migrations/__init__.py": (
+        '"""Database migrations, applied in order by `python main.py migrate`.\n\n'
+        "`python main.py make:migration <name>` adds new migrations to this tuple.\n"
+        '"""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.migrate import Migration\n\n"
+        "from app.database.migrations.m20260101000000_create_api_tokens import (\n"
+        "    MIGRATION as CREATE_API_TOKENS,\n"
+        ")\n\n"
+        "MIGRATIONS: tuple[Migration, ...] = (CREATE_API_TOKENS,)\n\n"
+        '__all__ = ["MIGRATIONS"]\n'
+    ),
+    "app/database/migrations/m20260101000000_create_api_tokens.py": (
+        '"""Create the table of API tokens."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.auth import create_api_tokens_table\n"
+        "from karu.migrate import Migration\n"
+        "from karu.schema import Schema\n\n\n"
+        "async def up(schema: Schema) -> None:\n"
+        '    """Create the api_tokens table."""\n'
+        "    await create_api_tokens_table(schema)\n\n\n"
+        'MIGRATION = Migration(name="m20260101000000_create_api_tokens", up=up)\n'
+    ),
     "app/__init__.py": '"""{{app_name}} headless JSON API package."""\n',
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} headless JSON API."""\n\n'
@@ -99,15 +130,39 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "app/routes/api.py": (
         '"""JSON API routes for {{app_name}}, mounted under /api."""\n\n'
         "from __future__ import annotations\n\n"
+        "from karu.auth import api_token, via\n"
         "from karu.config import Config\n"
+        "from karu.rate import Throttle\n"
         "from karu.routing import Router\n\n"
-        "from app.handlers import ping\n\n\n"
+        "from app.handlers import current_tokens, ping\n\n\n"
         "def register(router: Router, cfg: Config) -> None:\n"
         '    """Register JSON API routes."""\n'
         "    del cfg\n"
         '    router.get("/ping", ping.show).name("api.ping")\n'
+        "    # The first limit counts wrong tokens too, by network. The second counts each user,\n"
+        "    # or each token without a user.\n"
+        "    guard = (Throttle(300, 60), via(api_token), Throttle(60, 60))\n"
+        "    router.middleware(*guard).group(_with_token)\n\n\n"
+        "def _with_token(router: Router) -> None:\n"
+        '    """Routes that need an API token. Limit one with RequireTokenScopes(...)."""\n'
+        '    router.get("/current-token", current_tokens.show).name("api.current_token.show")\n'
     ),
     "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
+    "app/handlers/current_tokens.py": (
+        '"""The API token of the request, for clients to check theirs."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.auth import current_token\n"
+        "from karu.web import Request, Response, UnauthorizedError, json_response\n\n\n"
+        "async def show(request: Request) -> Response:\n"
+        '    """Return the token\'s name, scopes and expiry."""\n'
+        "    del request\n"
+        "    token = current_token()\n"
+        "    if token is None:\n"
+        "        raise UnauthorizedError()\n"
+        "    return json_response(\n"
+        '        {"name": token.name, "scopes": token.scopes, "expires_at": token.expires_at}\n'
+        "    )\n"
+    ),
     "app/handlers/ping.py": (
         '"""The ping handler."""\n\n'
         "from __future__ import annotations\n\n"
@@ -118,13 +173,31 @@ API_TEMPLATE_FILES: dict[str, str] = {
         '    return json_response({"status": "ok", "app": "{{app_name}}"})\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,
+    "tests/feature/test_current_tokens.py": (
+        '"""Feature tests for signing in with an API token."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_a_token_signs_in_until_it_is_revoked(client: TestClient) -> None:\n"
+        "    async with client.refresh_database():\n"
+        "        tokens = client.app.api_tokens\n"
+        '        created = await tokens.create("Laptop", scopes=["orders:read"])\n'
+        '        headers = {"Authorization": f"Bearer {created.plain_text}"}\n'
+        '        found = await client.get("/api/current-token", headers=headers)\n'
+        '        assert found.assert_ok().json()["scopes"] == ["orders:read"]\n'
+        "        await tokens.revoke(created.token.id)\n"
+        '        refused = await client.get("/api/current-token", headers=headers)\n'
+        "        refused.assert_unauthorized()\n\n\n"
+        "async def test_a_request_without_a_token_is_refused(client: TestClient) -> None:\n"
+        '    (await client.get("/api/current-token")).assert_unauthorized()\n'
+    ),
     "tests/feature/test_ping.py": (
         '"""Feature tests for the {{app_name}} JSON API."""\n\n'
         "from __future__ import annotations\n\n"
         "from karu.testing import TestClient\n\n\n"
         "async def test_ping_returns_ok(client: TestClient) -> None:\n"
         '    (await client.get("/up")).assert_ok()\n'
-        '    (await client.get("/ready")).assert_ok()\n'
+        "    async with client.refresh_database():  # /ready also checks the migrations\n"
+        '        (await client.get("/ready")).assert_ok()\n'
         '    ping = await client.get("/api/ping")\n'
         "    ping.assert_ok()\n"
         '    assert ping.json()["status"] == "ok"\n\n\n'

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from karu import App, Options, Routes
+from karu.config.env import read_testing_env
 from karu.console import help_text
 from karu.console.builtin import default_commands
 from karu.reverb import commands as reverb_commands
@@ -218,7 +219,7 @@ async def test_reverb_start_console_arun_manages_lifespan_without_double_shutdow
         r.on_startup(_on_startup)
         r.on_shutdown(_on_shutdown)
 
-    app = App(Options(register=_register))
+    app = App(Options(register=_register, env=read_testing_env()))
     try:
         console = Console(app=app, commands=app.commands)
         bad_rc = await console.arun(["reverb:start", "--port=bad"], enter_app=True)

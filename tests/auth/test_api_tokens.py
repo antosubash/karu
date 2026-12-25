@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from console_helpers import console_ctx
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, OpenAPIConfig, Options, Routes, orm
@@ -26,6 +27,7 @@ from karu.auth import (
     with_user,
 )
 from karu.auth import id as auth_id
+from karu.auth.token_commands import TokenListCommand
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr
 from karu.db import DB, open_db
@@ -387,6 +389,24 @@ async def test_an_owner_is_never_taken_for_another_with_the_same_id(db: DB) -> N
     assert await tokens.all() == [mine]
 
 
+async def test_a_table_without_users_can_get_them_later(db: DB) -> None:
+    schema = Schema(db)
+    await create_api_tokens_table(schema, table="later")
+    tokens = ApiTokens(db, ModelUsers(Person, db=db), table="later")
+    program = (await tokens.create("program", scopes=["*"])).token
+
+    def _owner(t: Blueprint) -> None:
+        t.foreign_id("user_id").nullable().index().constrained("people", on_delete="cascade")
+
+    await schema.alter("later", _owner)
+    ada = await _add(db, Person(email="ada"))
+    mine = (await tokens.create("t", user=ada, scopes=["*"])).token
+    assert await tokens.all() == [mine, program]
+    assert await tokens.all(owner=ada) == [mine]
+    await db.table("people").where("id", ada.id).delete()
+    assert await tokens.all() == [program]
+
+
 async def test_deleting_a_user_deletes_their_tokens(db: DB) -> None:
     tokens = ApiTokens(db, ModelUsers(Person, db=db))
     ada = await _add(db, Person(email="ada"))
@@ -471,7 +491,8 @@ async def test_scopes_follow_whoever_is_signed_in(client: TestClient) -> None:
 # Commands
 
 
-async def test_commands_manage_tokens(client: TestClient) -> None:
+async def test_commands_manage_tokens(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
     ada = await _add(client.app.db, Person(email="ada@x.test"))
     console = client.command()
     created = await console.run(
@@ -487,8 +508,11 @@ async def test_commands_manage_tokens(client: TestClient) -> None:
 
     [token] = await client.app.api_tokens.all()
     assert token.expires_at is not None and token.user_id == ada.id
-    assert (await console.run("token:revoke", str(token.id))).exit_code == 0
-    assert (await console.run("token:revoke", str(token.id))).exit_code == 1
+    narrow, printed = console_ctx(client.app, width=80, command=TokenListCommand())
+    await TokenListCommand().handle(narrow)
+    assert token.id in printed.getvalue()  # whole, to copy it into token:revoke
+    assert (await console.run("token:revoke", token.id)).exit_code == 0
+    assert (await console.run("token:revoke", token.id)).exit_code == 1
     assert "No API tokens" in (await console.run("token:list")).output
     assert "Deleted 0" in (await console.run("token:prune", "--days=1")).output
     assert (await console.run("token:create", "t", "--scope=*", "--user=404")).exit_code == 1

@@ -205,10 +205,10 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 
 The app checks its setup when it starts, so that a mistake is not first seen by a visitor.
 
-It refuses to start when a setting needs a package that is not installed, such as `CACHE_DRIVER=redis` without `karu[redis]`. It warns, and carries on, about:
+It refuses to start when a setting needs a package that is not installed, such as `CACHE_DRIVER=redis` without `karu[redis]`. In production, a server or worker also refuses to start without `APP_KEY`, and without `DB_URL` when the app needs a database (see [Production Security Checklist](deployment-and-observability.md#production-security-checklist)). It warns, and carries on, about:
 
 - a variable that is nearly the name of a setting, such as `QUEUE_DRVER`, and an `APP_ENV` such as `dev`
-- an empty `APP_KEY`
+- an empty `APP_KEY`, outside production
 - metrics with several workers, because each process counts only its own requests
 - outside `local` and `testing`: `SESSION_SECURE_COOKIE=false` and a mailer that delivers nothing
 - in production: API documentation or metrics that anyone can read

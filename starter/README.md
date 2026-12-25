@@ -5,6 +5,8 @@ Full-stack starter application powered by the pure ASGI 3.0 Karu HTTP kernel, In
 ## Running Locally
 
 ```bash
+cp starter/.env.example starter/.env
+uv run karu key:generate --env-file starter/.env
 uv run python starter/main.py migrate
 uv run python starter/main.py serve
 ```

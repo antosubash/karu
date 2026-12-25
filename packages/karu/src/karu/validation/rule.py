@@ -43,15 +43,20 @@ class ValidationContext:
 
     @property
     def label(self) -> str:
-        """The field's name for messages: its entry in the model's ``labels()``, or its path."""
+        """The field's name for messages: its ``labels()`` entry, or its path without ``_``."""
         labels = self._labels()
         # The path may have an alias in it, and labels() lists the field names.
-        by_name = labels.get(".".join(self.field_names), self.field_path)
-        return labels.get(self.field_path, by_name)
+        by_name = labels.get(".".join(self.field_names))
+        return labels.get(self.field_path, by_name) or self._named(self.field_path)
 
     def label_for(self, path: str) -> str:
-        """Return the model's label for another field, or its path."""
-        return self._labels().get(path, path)
+        """Return the model's label for another field, or its path without ``_``."""
+        return self._labels().get(path) or self._named(path)
+
+    def _named(self, path: str) -> str:
+        from karu.validation._format import field_name
+
+        return field_name(path)
 
     def _labels(self) -> Mapping[str, str]:
         from karu.validation._format import model_labels

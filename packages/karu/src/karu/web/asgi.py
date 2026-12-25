@@ -137,7 +137,6 @@ def mark_private(resp: Response) -> Response:
 
 def log_access(
     app: Any,
-    env: str,
     req: Request,
     status: int,
     ms: float,
@@ -152,12 +151,7 @@ def log_access(
     level = access_level.strip().lower()
     if level == "off":
         return
-    if level == "info":
-        log_fn = app_logger.info
-    elif level == "debug":
-        log_fn = app_logger.debug
-    else:
-        log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
+    log_fn = app_logger.debug if level == "debug" else app_logger.info
     with contextlib.suppress(Exception):
         log_fn(
             "http.request",

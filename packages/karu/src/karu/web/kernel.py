@@ -277,7 +277,7 @@ class Kernel:
                     duration_ms = _finish_metrics() * 1000.0
                     await exchange.run_hooks()
                 log_access(
-                    self._app, settings.env, req, status, duration_ms, request_id,
+                    self._app, req, status, duration_ms, request_id,
                     access_level=settings.access_level,
                 )  # fmt: skip
             if exchange.broken_off is not None:

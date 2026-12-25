@@ -74,7 +74,8 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
         app = App(options)
         undo_log_forwarding = forward_stdlib_logs(app)
         try:
-            return Console(app=app, commands=app.commands).run(args)
+            console = Console(app=app, commands=app.commands, show_traceback=show_trace)
+            return console.run(args)
         finally:
             undo_log_forwarding()
     except StartupError as exc:  # from the App itself, or from its on_startup hooks

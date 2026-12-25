@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import datetime
 from itertools import takewhile
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from karu.queue.contracts import JobEnvelope
+if TYPE_CHECKING:
+    from karu.queue.failed import FailedJob
 
 __all__ = [
     "error_message",
-    "extract_job_name",
     "format_failed_at",
     "format_failed_records",
     "format_failed_table_rows",
@@ -26,15 +26,6 @@ _CHAINED = (
     "The above exception was the direct cause of the following exception:",
     "During handling of the above exception, another exception occurred:",
 )
-
-
-def extract_job_name(payload: Any) -> str:
-    if not payload:
-        return "-"
-    try:
-        return JobEnvelope.from_json(str(payload)).job_name
-    except Exception:
-        return "-"
 
 
 def printable(text: str) -> str:
@@ -121,39 +112,38 @@ def _summarize_exception(raw: Any, max_len: int = 60) -> str:
     return summary
 
 
-def format_failed_at(raw: Any) -> str:
-    if raw is None or raw == "":
-        return "-"
-    if isinstance(raw, (int, float)):
-        return datetime.fromtimestamp(float(raw), tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
-    return str(raw)
+def format_failed_at(failed_at: datetime | None) -> str:
+    return "-" if failed_at is None else failed_at.strftime("%Y-%m-%d %H:%M:%SZ")
 
 
-def format_failed_table_rows(rows: Sequence[Mapping[str, Any]]) -> list[tuple[str, ...]]:
+def format_failed_table_rows(jobs: Sequence[FailedJob]) -> list[tuple[str, ...]]:
     """Build display tuples for `queue:failed` Rich table output."""
     return [
         (
-            str(r.get("uuid", "")),
-            extract_job_name(r.get("payload")),
-            str(r.get("connection", "")),
-            str(r.get("queue", "")),
-            _summarize_exception(r.get("exception")),
-            format_failed_at(r.get("failed_at")),
+            job.uuid,
+            job.job_name or "-",
+            job.connection,
+            job.queue,
+            _summarize_exception(job.exception),
+            format_failed_at(job.failed_at),
         )
-        for r in rows
+        for job in jobs
     ]
 
 
-def format_failed_records(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def format_failed_records(jobs: Sequence[FailedJob]) -> list[dict[str, Any]]:
     """Build structured JSON-serializable dicts for `queue:failed --json`."""
     return [
         {
-            "uuid": str(r.get("uuid", "")),
-            "job": extract_job_name(r.get("payload")),
-            "connection": str(r.get("connection", "")),
-            "queue": str(r.get("queue", "")),
-            "exception": error_message(r.get("exception")).splitlines()[0],
-            "failed_at": format_failed_at(r.get("failed_at")),
+            "uuid": job.uuid,
+            "job": job.job_name or "-",
+            "job_id": job.job_id,
+            "attempts": job.attempts,
+            "request_id": job.request_id,
+            "connection": job.connection,
+            "queue": job.queue,
+            "exception": job.error.splitlines()[0],
+            "failed_at": format_failed_at(job.failed_at),
         }
-        for r in rows
+        for job in jobs
     ]

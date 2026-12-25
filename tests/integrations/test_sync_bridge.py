@@ -250,19 +250,19 @@ async def test_stream_retries_on_503_and_transport_error_and_closes_attempts() -
 # ---------------------------------------------------------------------------
 
 
-async def test_transport_error_without_message_formats_type_method_and_url() -> None:
+async def test_transport_error_without_message_names_its_type_and_the_host() -> None:
     def _timeout(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ReadTimeout("", request=request)
 
     async with Client().with_transport(httpx2.MockTransport(_timeout)) as client:
         with pytest.raises(HttpConnectionError) as send_exc:
             await client.get("https://slow.test/api?delay=0.5")
-        assert str(send_exc.value) == "ReadTimeout (GET https://slow.test/api?delay=0.5)"
+        assert str(send_exc.value) == "ReadTimeout (GET slow.test)"
 
         with pytest.raises(HttpConnectionError) as stream_exc:
             async with client.stream("GET", "https://slow.test/stream"):
                 pass
-        assert str(stream_exc.value) == "ReadTimeout (GET https://slow.test/stream)"
+        assert str(stream_exc.value) == "ReadTimeout (GET slow.test)"
 
 
 # ---------------------------------------------------------------------------

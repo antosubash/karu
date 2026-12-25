@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -13,7 +13,7 @@ import httpx2
 
 from karu._internal.fakes import active_http_fake
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS
-from karu.httpclient.errors import HttpConnectionError
+from karu.httpclient.errors import HttpConnectionError, request_target
 from karu.httpclient.response import HttpResponse
 
 __all__ = [
@@ -65,8 +65,10 @@ def max_retries_for(method: str, retry_times: int, allow_non_idempotent: bool) -
 def format_transport_error(
     exc: httpx2.TransportError, method: str, url: str
 ) -> HttpConnectionError:
-    message = str(exc) or f"{type(exc).__name__} ({method} {url})"
-    return HttpConnectionError(message)
+    message = str(exc) or type(exc).__name__
+    with suppress(RuntimeError):  # it knows no request
+        url = str(exc.request.url)  # after a redirect, another one than was asked for
+    return HttpConnectionError(f"{message} ({request_target(method, url)})")
 
 
 def multipart_fields(data: Any) -> list[tuple[str, tuple[None, str]]]:

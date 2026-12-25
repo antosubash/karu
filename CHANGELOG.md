@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Models:** `orm.hidden_fields(Post)` names the fields that must not be shown, for code that works with any model, and `orm.from_key(session, Post, text)` finds the record for a key that isn't in the route, or answers with a 404.
 - **Testing:** `karu.testing.postgres_schema()` gives a test an empty PostgreSQL schema of its own.
 
+### Changed
+
+- **Logging:** log lines cost less, because Karu no longer searches text for secrets that can't hold one. The access log line of a JSON request takes about a third of the time.
+
 ### Fixed
 
 - **Models:** `orm.from_route()` answers with a `404` instead of a `500` for a key that the column can't have, such as a too large number on PostgreSQL or a date without a time zone. It finds records by an enum whose values are numbers.

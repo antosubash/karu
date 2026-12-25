@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection, Mapping, MutableMapping, Set, 
 from datetime import date, time, timedelta
 from decimal import Decimal
 from enum import Enum
+from functools import lru_cache
 from pathlib import PurePath
 from typing import Any
 from uuid import UUID
@@ -93,6 +94,11 @@ _INLINE_BASIC_RE = re.compile(
     r"([A-Za-z0-9+/=_-]{4,})"
 )
 
+# One of these is in every text that a pattern above finds something in. Most values in a log line,
+# such as a path or an id, have none, and don't need the slower search.
+_MAY_HOLD_SECRET_RE = re.compile(r"""[\s=(]|://|['"]:""")
+_MAX_CACHED_NAME = 64
+
 __all__ = [
     "REDACTED",
     "SECRET_KEYS",
@@ -122,6 +128,13 @@ def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
 
 
 def _names_secret(key: str, extra_keys: frozenset[str]) -> bool:
+    # A client can send long names, which must not fill the cache.
+    check = _is_secret_name if len(key) <= _MAX_CACHED_NAME else _is_secret_name.__wrapped__
+    return check(key, extra_keys)
+
+
+@lru_cache(maxsize=1024)
+def _is_secret_name(key: str, extra_keys: frozenset[str]) -> bool:
     return any(
         name in SECRET_KEYS or name in extra_keys or name.endswith(_SECRET_KEY_SUFFIXES)
         for name in (_normalize_key(key), _normalize_key(_WORD_START_RE.sub("_", key)))
@@ -215,6 +228,8 @@ class _Scrubber:
 
     def _scrub_text(self, text: str) -> str:
         """Redact credentials in URLs, ``Authorization`` values, query strings and shown objects."""
+        if type(text) is str and _MAY_HOLD_SECRET_RE.search(text) is None:
+            return text
         cleaned = _DATABASE_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
         cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
         cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)

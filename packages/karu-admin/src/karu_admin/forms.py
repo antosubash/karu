@@ -109,7 +109,12 @@ class Input:
         """Read a time without a zone as the page shows it, in the time zone of the app."""
         moment = value if value.tzinfo else value.replace(tzinfo=app_timezone())
         moment = moment.astimezone(UTC)
-        return moment if plain_type(self.field.column).timezone else moment.replace(tzinfo=None)
+        kind = plain_type(self.field.column)
+        return (
+            moment
+            if isinstance(kind, sa.DateTime) and kind.timezone
+            else moment.replace(tzinfo=None)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,14 +328,18 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
     if python is bool:
         return "choice", bool, {"true": True, "false": False}
     if python is str:
-        return "text", Annotated[str, Limits(max_length=kind.length)], {}
+        length = kind.length if isinstance(kind, sa.String) else None
+        return "text", Annotated[str, Limits(max_length=length)], {}
     if python is int:
         small, big = isinstance(kind, sa.SmallInteger), isinstance(kind, sa.BigInteger)
         limit = 2 ** (15 if small else 63 if big else 31)
         return "number", Annotated[int, Limits(ge=-limit, le=limit - 1)], {}
     if python is Decimal:
         # A plain ``Mapped[Decimal]`` doesn't say how many digits the table has.
-        digits = Limits(max_digits=kind.precision, decimal_places=kind.scale)
+        if isinstance(kind, Numeric | sa.Numeric):
+            digits = Limits(max_digits=kind.precision, decimal_places=kind.scale)
+        else:
+            digits = Limits()
         return "decimal", Annotated[Decimal, digits], {}
     if python is time and isinstance(kind, sa.Time) and kind.timezone:
         return None  # browsers have no field for a time of day with a zone

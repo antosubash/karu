@@ -767,3 +767,85 @@ async def test_an_app_chooses_the_fields_and_adds_rules(database: str) -> None:
 def test_a_form_that_cannot_work_stops_the_start(resource: Resource[Any], problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
         sections_of([resource])
+
+
+def test_custom_type_decorators_over_other_impls_build_forms() -> None:
+    class JsonText(sa.TypeDecorator[str]):
+        impl = sa.JSON
+        cache_ok = True
+
+        @property
+        def python_type(self) -> type[str]:
+            return str
+
+    class TextDecimal(sa.TypeDecorator[Decimal]):
+        impl = sa.String
+        cache_ok = True
+
+        @property
+        def python_type(self) -> type[Decimal]:
+            return Decimal
+
+    class TextMoment(sa.TypeDecorator[datetime]):
+        impl = sa.String
+        cache_ok = True
+
+        @property
+        def python_type(self) -> type[datetime]:
+            return datetime
+
+    class BinaryText(sa.TypeDecorator[str]):
+        impl = sa.LargeBinary(4)
+        cache_ok = True
+
+        @property
+        def python_type(self) -> type[str]:
+            return str
+
+    class FloatDecimal(sa.TypeDecorator[Decimal]):
+        impl = sa.Float(precision=2)
+        cache_ok = True
+
+        @property
+        def python_type(self) -> type[Decimal]:
+            return Decimal
+
+    class Decorated(Base):
+        __tablename__ = "decorated"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        label: Mapped[str] = mapped_column(JsonText())
+        raw_text: Mapped[str] = mapped_column(BinaryText())
+        amount: Mapped[Decimal] = mapped_column(TextDecimal())
+        approx: Mapped[Decimal] = mapped_column(FloatDecimal())
+        happened_at: Mapped[datetime] = mapped_column(TextMoment())
+
+    section = sections_of([Resource(Decorated, can_create=anyone, can_edit=anyone)])["decorated"]
+    assert section.create_form is not None
+    assert section.edit_form is not None
+    kinds = {item.name: item.kind for item in section.create_form.inputs}
+    assert kinds == {
+        "label": "text",
+        "raw_text": "text",
+        "amount": "decimal",
+        "approx": "decimal",
+        "happened_at": "datetime-local",
+    }
+    by_name = {item.name: item for item in section.create_form.inputs}
+    assert by_name["label"].read("hello") == "hello"
+    assert by_name["amount"].read("12.50") == "12.50"
+    parsed_moment = by_name["happened_at"].read("2026-05-01T12:30:00")
+    assert isinstance(parsed_moment, datetime) and parsed_moment.tzinfo is None
+    # LargeBinary(4).length and Float(precision=2).precision must not become str/Decimal limits.
+    validated = section.create_form.model.model_validate(
+        {
+            "label": "hello",
+            "raw_text": "longer than four bytes",
+            "amount": "12.50",
+            "approx": "12345.6789",
+            "happened_at": parsed_moment,
+        }
+    )
+    dumped = validated.model_dump()
+    assert dumped["raw_text"] == "longer than four bytes"
+    assert dumped["approx"] == Decimal("12345.6789")

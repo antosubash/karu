@@ -157,7 +157,7 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 
 ## JSON encoding (`karu.jsonlib`)
 
-`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `MISSING` values, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
+`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `MISSING` values, omitted `Hidden` entries (dropped across containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and encoded as `null` at top level), and a fail-closed `TypeError` for `SecretStr` and `Encrypted` values. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 
@@ -223,7 +223,7 @@ In text, a value is redacted when its name comes before it, as in `api_key=x`, `
 
 - Emit logs: `debug`, `info`, `warning`, `error`, `exception`, `logger`.
 - Scope attributes: `with_`, `without`, `with_hidden`, `without_hidden`, `hidden`, `attrs`, `value`.
-- Setup: `create_logger`, `wrap`, `LogHandler`.
+- Setup: `create_logger`, `wrap`, `LogHandler` (`Callable[[Any], Any]`, taking the wrapped structlog logger and returning a wrapped logger via `Options(log_handler=...)` or `r.log_handler(fn)`). To inspect or transform each log event dict instead, pass structlog processors `(logger, method_name, event_dict) -> event_dict` via `Options(log_extra_processors=...)` (they run after secret scrubbing and before rendering).
 
 ## Metrics and Tracing (`karu.metrics`, `karu.tracing`)
 
@@ -245,7 +245,7 @@ plaintext = crypt.decrypt_string(ciphertext)
 
 - Key generation: `generate_key() -> str` (256-bit base64).
 - Operations: `encrypt`, `decrypt`, `encrypt_string`, `decrypt_string`, `current()`, `Encrypter`.
-- Wrappers: `Encrypted` and `Hidden` (redacted in logs/repr).
+- Wrappers: `Encrypted` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden` (redacted in logs/repr; omitted across JSON containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and `null` at top level).
 - Errors: `CryptError`, `DecryptError`, `InvalidPayloadError`, `MissingKeyError`.
 
 ## Utility Modules

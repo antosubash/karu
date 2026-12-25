@@ -73,6 +73,8 @@ async def store(request: web.Request) -> web.Response:
 ```
 
 ```python
+from karu.rate import Throttle
+
 router.post("/chat", chat.store).middleware(Throttle(20, prefix="chat"))
 ```
 
@@ -131,10 +133,10 @@ export default function Chat({ chat_id, messages }: { chat_id: string; messages:
 
 When the server refuses a message, `chat.error.message` is the response body as a string, such as `{"message":"The given data was invalid.","errors":{...}}`. The refused message stays in `chat.messages` until the page is loaded again, and isn't sent again.
 
-Show a saved conversation when the page loads:
+Show a saved conversation when the page loads (`await ai.messages(chat_id)` returns `list[dict[str, Any]]` — serialized `UIMessage` dicts ready for JSON or Inertia props, or `[]` when there are none):
 
 ```python
-messages = await ai.messages(chat_id)  # UIMessage objects, [] when there are none
+messages = await ai.messages(chat_id)  # list[dict[str, Any]] of serialized UIMessage dicts
 ```
 
 ## Saved conversations

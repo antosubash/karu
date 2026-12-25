@@ -199,13 +199,20 @@ def _fields_to_ask(users: ModelUsers[Any]) -> list[str]:
     required = [p.name for p in parameters if p.default is p.empty]
     given = {users.email_field, users.password_field}
     required = [name for name in required if name not in given]
-    other = [n for n in required if n not in columns or columns[n].type.python_type is not str]
+    other = [n for n in required if n not in columns or not _is_text(columns[n])]
     if other:
         raise click.ClickException(
             f"A new {name} also needs {', '.join(other)}, which this command can't "
             "ask for. Create the account in the app first."
         )
     return required
+
+
+def _is_text(column: sa.Column[Any]) -> bool:
+    try:
+        return column.type.python_type is str
+    except NotImplementedError:
+        return False
 
 
 def _answer(c: ConsoleContext, question: str) -> str:

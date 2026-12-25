@@ -1,4 +1,5 @@
 // Renders pages to HTML on the server. See "Server-side rendering" in README.md.
+import type { PageProps } from "@inertiajs/core";
 import { createInertiaApp } from "@inertiajs/react";
 import createServer from "@inertiajs/react/server";
 import { renderToString } from "react-dom/server";
@@ -6,7 +7,7 @@ import { inertiaOptions } from "./inertia";
 
 declare const process: { env: Record<string, string | undefined> };
 
-const render = await createInertiaApp(inertiaOptions);
+const render = await createInertiaApp<PageProps>(inertiaOptions);
 
 if (!render) {
   throw new Error("createInertiaApp() returned no renderer: run this file with Node.");

@@ -28,7 +28,7 @@ A **module** is everything one resource needs, spread over the standard folders 
 | Form | the handler's file | `class PostForm(BaseModel)` | |
 | Action | `app/actions/publish_post.py` | `async def publish_post(...)` | |
 | Event | `app/events/post_published.py` | frozen dataclass `PostPublished` | |
-| Listener | `app/listeners/queue_post_mail.py` | `async def queue_post_mail(event: PostPublished) -> None` | `LISTENERS`, with its event |
+| Listener | `app/listeners/queue_post_mail.py` | `async def` or `def` `queue_post_mail(event: PostPublished) -> None` | `LISTENERS`, with its event |
 | Job | `app/jobs/mail_author.py` | `@job @dataclass(slots=True) class MailAuthor` | `JOBS` |
 | Notification | `app/notifications/post_is_online.py` | `class PostIsOnline(Notification)` | |
 | Mail | `app/mails/weekly_digest.py` | frozen dataclass `WeeklyDigest` with `build` | |

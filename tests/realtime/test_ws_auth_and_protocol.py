@@ -272,3 +272,94 @@ async def test_websocket_test_client_reports_rejections_and_closes() -> None:
             with pytest.raises(WebSocketClosed) as closed:
                 await ws.receive_json()
             assert closed.value.code == 1000
+
+
+async def test_acting_as_authenticates_websocket_channels_and_disconnect_user() -> None:
+    from karu.broadcast import disconnect_user
+    from karu.reverb import ACCESS_ENDED_CLOSE
+    from karu.reverb.access import user_key
+
+    async with TestClient(_options(), base_url="https://localhost") as client:
+        ada = _User(1, "Ada")
+
+        with client.acting_as(ada):
+            async with client.websocket("/whoami") as ws:
+                assert await ws.receive_json() == {"user": "Ada"}
+
+            async with client.websocket("/ws") as ws:
+                sid = await _connect(ws)
+                conn = client.app.reverb.connection(sid)
+                assert conn is not None
+                assert conn.user == user_key(ada)
+
+                await ws.send_json(
+                    {"event": "karu:subscribe", "data": {"channel": "private-user.1"}}
+                )
+                assert (await ws.receive_json())["event"] == "karu_internal:subscription_succeeded"
+
+                await ws.send_json(
+                    {"event": "karu:subscribe", "data": {"channel": "private-user.2"}}
+                )
+                assert (await ws.receive_json())["event"] == "karu:subscription_error"
+
+                await ws.send_json(
+                    {"event": "karu:subscribe", "data": {"channel": "presence-room.a"}}
+                )
+                joined = await ws.receive_json()
+                assert joined["event"] == "karu_internal:subscription_succeeded"
+                assert joined["data"]["presence"]["ids"] == ["1"]
+
+                async with client.scope():
+                    await disconnect_user(ada)
+
+                with pytest.raises(WebSocketClosed) as closed:
+                    await ws.receive_json()
+                assert closed.value.code == ACCESS_ENDED_CLOSE
+
+        # After leaving acting_as(), guest WebSockets must still be unauthenticated.
+        async with client.websocket("/whoami") as ws:
+            assert await ws.receive_json() == {"user": None}
+        async with client.websocket("/ws") as ws:
+            await _connect(ws)
+            await ws.send_json({"event": "karu:subscribe", "data": {"channel": "private-user.1"}})
+            assert (await ws.receive_json())["event"] == "karu:subscription_error"
+
+
+async def test_acting_as_authenticates_via_guarded_websocket() -> None:
+    from karu.broadcast import disconnect_user
+    from karu.reverb import ACCESS_ENDED_CLOSE
+
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await serve(ws)
+
+    def bare(router: Router) -> None:
+        token_guard = karu_auth.via(lambda _req: None)
+        router.middleware(token_guard).websocket("/ws", ws_endpoint)
+
+    def register(r: Any) -> None:
+        r.channel("private-user.{uid}", lambda _req, uid: str(karu_auth.id()) == uid)
+
+    opts = Options(
+        env=read_testing_env({"APP_KEY": generate_key()}),
+        routes=Routes(bare=bare),
+        register=register,
+    )
+    ada = _User(1, "Ada")
+    async with TestClient(opts, base_url="https://localhost") as client:
+        with pytest.raises(WebSocketClosed) as rejected:
+            async with client.websocket("/ws"):
+                pass
+        assert rejected.value.code == 1008
+
+        with client.acting_as(ada):
+            async with client.websocket("/ws") as ws:
+                await _connect(ws)
+                await ws.send_json(
+                    {"event": "karu:subscribe", "data": {"channel": "private-user.1"}}
+                )
+                assert (await ws.receive_json())["event"] == "karu_internal:subscription_succeeded"
+                async with client.scope():
+                    await disconnect_user(ada)
+                with pytest.raises(WebSocketClosed) as closed:
+                    await ws.receive_json()
+                assert closed.value.code == ACCESS_ENDED_CLOSE

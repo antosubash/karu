@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated
+from urllib.parse import unquote, urlsplit
 
 from karu.auth import ModelUsers, redirect_intended, user
 from karu.i18n import gettext as _
@@ -41,7 +42,11 @@ async def store(request: Request) -> Response:
             {"email": [_("These credentials don't match an account.")]},
             old_input={"email": form.email},
         )
-    return redirect_intended(request, address("dashboard"))
+    dashboard = address("dashboard")
+    session = request.session
+    if session is not None and not _within_panel(session.get("url.intended"), dashboard):
+        session.pull("url.intended")
+    return redirect_intended(request, dashboard)
 
 
 async def destroy(request: Request) -> Response:
@@ -54,3 +59,31 @@ def _can_stay(request: Request) -> bool:
     """Return whether the app's users have a place for the token behind "Stay signed in"."""
     users = request.app.users
     return not isinstance(users, ModelUsers) or users.remember_token_field is not None
+
+
+def _within_panel(target: object, base: str) -> bool:
+    """Return whether ``target``'s path is inside the panel at ``base``.
+
+    Host and scheme safety are still enforced by ``redirect_intended()``; rejecting non-http(s)
+    schemes and scheme-relative URLs here drops foreign targets cleanly too.
+    """
+    if not isinstance(target, str):
+        return False
+    stripped = target.strip()
+    if stripped.startswith(("//", "\\\\", "/\\", "\\/")):
+        return False
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        return False
+    if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if not parsed.scheme and parsed.netloc:
+        return False
+    path = unquote(parsed.path)
+    if "\\" in path or ".." in path.split("/"):
+        return False
+    prefix = base.rstrip("/")
+    if not prefix:
+        return path.startswith("/")
+    return path == prefix or path.startswith(f"{prefix}/")

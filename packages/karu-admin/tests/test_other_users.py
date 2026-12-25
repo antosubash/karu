@@ -117,3 +117,51 @@ async def _employee(client: Browser, *, verified: bool = False) -> Employee:
     if verified:
         await users.mark_email_as_verified(ada)
     return ada
+
+
+async def test_grant_handles_custom_type_without_python_type() -> None:
+    import sqlalchemy as sa
+    from karu import orm
+
+    class OpaqueCode(sa.TypeDecorator[str]):
+        impl = sa.String
+        cache_ok = True
+
+        @property
+        def python_type(self) -> type[str]:
+            raise NotImplementedError
+
+    class CustomBase(orm.Model, DeclarativeBase):
+        pass
+
+    class BadgedUser(CustomBase):
+        __tablename__ = "badged_users"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        email: Mapped[str]
+        password: Mapped[str]
+        badge: Mapped[str] = mapped_column(OpaqueCode())
+
+        def auth_id(self) -> int:
+            return self.id
+
+        def auth_password(self) -> str:
+            return self.password
+
+        def remember_token(self) -> str | None:
+            return None
+
+        def set_remember_token(self, token: str | None) -> None:
+            del token
+
+    options = replace(app_options(), users=ModelUsers(BadgedUser))
+    async with Browser(options) as browser, browser.refresh_database():
+        await browser.app.db.exec(
+            "CREATE TABLE badged_users (id INTEGER PRIMARY KEY, email VARCHAR UNIQUE, "
+            "password VARCHAR, badge VARCHAR)"
+        )
+        done = await browser.command().run("admin:grant", "ada@example.com")
+        assert done.exit_code == 1
+        output = " ".join(done.output.split())
+        assert "also needs badge" in output
+        assert "Create the account in the app first" in output

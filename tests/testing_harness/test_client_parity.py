@@ -213,3 +213,48 @@ async def test_mailfake_assert_queued_ergonomics() -> None:
                     fake.assert_not_queued(_Welcome)
     finally:
         await app.close()
+
+
+async def test_mailfake_assert_sent_times_supports_count_and_class_forms() -> None:
+    stub: Any = object()
+    app = App(Options(env=read_testing_env()))
+    try:
+        async with TestClient(app) as client:
+            with client.fake_mail() as fake:
+                fake.assert_sent_times(0)
+                fake.assert_sent_times(_Welcome, 0)
+                fake._intercept(
+                    "send",
+                    {"mailable": _Welcome(), "message": stub, "mailer": "m"},
+                )
+                fake._intercept(
+                    "send",
+                    {"mailable": _Other(), "message": stub, "mailer": "m"},
+                )
+
+                fake.assert_sent_times(2)
+                fake.assert_sent_times(_Welcome, 1)
+                fake.assert_sent_times(_Other, 1)
+
+                with pytest.raises(
+                    AssertionError, match=r"Expected an email to be sent 3 time\(s\), got 2\."
+                ):
+                    fake.assert_sent_times(3)
+
+                with pytest.raises(
+                    AssertionError,
+                    match=r"Expected mailable _Welcome to be sent 2 time\(s\), got 1\.",
+                ):
+                    fake.assert_sent_times(_Welcome, 2)
+
+                untyped_fake: Any = fake
+                with pytest.raises(TypeError, match="requires a count"):
+                    untyped_fake.assert_sent_times(_Welcome)
+
+                with pytest.raises(TypeError, match="single count"):
+                    untyped_fake.assert_sent_times(1, 2)
+
+                with pytest.raises(TypeError, match="mailable class or an int count"):
+                    untyped_fake.assert_sent_times(True)
+    finally:
+        await app.close()

@@ -266,6 +266,24 @@ class _MissingSetRemember(_Base):
         return None
 
 
+class _ValidAuthUser(_Base):
+    __tablename__ = "valid_auth_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_password(self) -> str:
+        return "hash"
+
+    def remember_token(self) -> str | None:
+        return None
+
+    def set_remember_token(self, token: str | None) -> None:
+        del token
+
+
 class _MissingAll:
     pass
 
@@ -273,14 +291,18 @@ class _MissingAll:
 async def test_authenticatable_error_lists_missing_methods() -> None:
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     try:
+        with pytest.raises(TypeError, match=r"must implement Authenticatable") as init_exc:
+            ModelUsers(cast(Any, _MissingSetRemember), db=db)
+        assert "set_remember_token" in str(init_exc.value)
+
         hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
-        users = ModelUsers(_MissingSetRemember, db=db)
-        guard = SessionGuard(cast(Any, users), hasher=hasher)
+        users = ModelUsers(_ValidAuthUser, db=db)
+        guard = SessionGuard(users, hasher=hasher)
 
         async with TestClient(Options(env=read_testing_env({}), db=db)) as c, c.scope():
             fake_req = cast(Request, None)
             with pytest.raises(TypeError, match=r"must implement Authenticatable") as exc1:
-                await guard.login(fake_req, _MissingSetRemember())
+                await guard.login(fake_req, cast(Any, _MissingSetRemember()))
             assert "set_remember_token" in str(exc1.value)
 
             with pytest.raises(TypeError, match=r"must implement Authenticatable") as exc2:
@@ -290,9 +312,9 @@ async def test_authenticatable_error_lists_missing_methods() -> None:
                 assert method in msg
 
             with pytest.raises(TypeError, match="set_remember_token"):
-                await users.update_remember_token(_MissingSetRemember(), "tok")
+                await users.update_remember_token(cast(Any, _MissingSetRemember()), "tok")
             with pytest.raises(TypeError, match="set_remember_token"):
-                await users.update_password(_MissingSetRemember(), "pw-hash")
+                await users.update_password(cast(Any, _MissingSetRemember()), "pw-hash")
     finally:
         await db.close()
 

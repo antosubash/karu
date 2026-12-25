@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Admin:** excluded all `karu-admin` routes from OpenAPI schemas, kept unmatched paths under the panel's prefix inside its own middleware and `admin::errors/4xx` views instead of falling through to the host app's fallback, scoped `url.intended` on `/admin/login` to paths inside the panel, and hardened `admin:grant` and the record form builder against custom `sa.TypeDecorator` columns without `python_type`, `length`, `precision`, `scale`, or `timezone`.
+- **Auth:** `ModelUsers[U: Authenticatable]` now bounds its generic type to `Authenticatable` and validates that the model class implements all `Authenticatable` methods immediately at construction time rather than failing on the first login request.
+- **Database / Testing:** `karu.background()`, `request.background()`, and `karu.task` helpers (`task.both()`, `task.map()`, `task.run()`, `task.first()`, `task.timeout()`) now preserve an active `RefreshDatabase` test transaction (serializing safely via `TransactionScope.turn()`) while still clearing any caller application transaction, preventing SQLite `:memory:` pool deadlocks and invisible uncommitted rows on PostgreSQL.
+- **Docs:** corrected bundled guides and skills for `str | MISSING | None`, `Hidden` vs `SecretStr`/`Encrypted` JSON behavior, `LogHandler` vs `log_extra_processors`, `ai.messages()` return type, `CommandTester` prompt helpers, `fake_image`, `WorkflowFake`/`WorkflowEvent`, `Head()` fluent builder and `guard_text`, and optional SSR session auth via `via(...).optional()`.
+- **Generators:** `make:handler` prints clean PascalCase `make:test` hints for snake_case names, and `make:model` marks string/text password columns with `info=orm.HIDDEN` and uses `fake.email()` for `*_email` fields in generated factories.
+- **OpenAPI:** the internal `/vendor/{ns}/{path:path}` asset route registered for packages with vendor assets is now excluded from generated OpenAPI schemas.
+- **Options:** widened `Options.views_path`, `Options.public_path`, and `Options.locales_path` to `str | Path | None` and `Options.log_extra_processors` to `Sequence[Any]`.
+- **Scaffold:** `resources/js/ssr.tsx` now passes `<PageProps>` to `createInertiaApp` so adding `sharedPageProps` in `resources/js/global.d.ts` passes `tsc --noEmit`; generated apps ignore Ruff `S105`/`S106` under `app/database/factories/`, widen `LISTENERS` in `app/listeners/__init__.py` to include `ListenerRegistration` and 3-tuples, and `make:package` sets `asyncio_default_fixture_loop_scope = "function"` under `[tool.pytest.ini_options]`.
+- **Testing:** `TestClient.acting_as(user)` now applies to `client.websocket(...)` handshakes, so `authenticate_websocket()`, `auth.user()`, private/presence channel authorizers, and `broadcast.disconnect_user(user)` all recognize the acting user.
+- **Testing:** `contract_app_structure()` now accepts synchronous (`def`) event listeners in `app/listeners/` alongside `async def` listeners, matching `karu.event`.
+- **Testing:** `TestClient.inertia()` now accepts `component` either positionally (`client.inertia("Page", only=[...])`) or by keyword.
+- **Testing:** `MailFake.assert_sent_times()` now accepts either `(count)` or `(mailable_cls, count)`, matching `assert_queued_times()`.
+- **Tracing:** re-exported `TelemetryTracer` from `karu.tracing`.
+- **Web:** `karu.web.back()` now accepts `*, status: int = 302` to match `redirect()` and `redirect_route()`.
+
 ## [0.0.3] - 2026-12-25
 
 ### Framework

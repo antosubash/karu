@@ -44,6 +44,7 @@ select = [
 "starlette.middleware".msg = "Write middleware as a class with handle(request, next)."
 
 [tool.ruff.lint.per-file-ignores]
+"app/database/factories/**/*.py" = ["S105", "S106"]
 "tests/**/*.py" = ["S101", "S105", "S106"]
 
 [tool.ruff.lint.isort]

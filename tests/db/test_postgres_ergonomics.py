@@ -65,9 +65,30 @@ async def test_verify_credentials_raises_for_non_authenticatable() -> None:
         )
         hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
         pw_hash = await hasher.make("secret123")
+        stored_user = _NonAuthUser(email="alice@example.com", password=pw_hash)
         async with db.session() as session:
-            session.add(_NonAuthUser(email="alice@example.com", password=pw_hash))
-        guard = SessionGuard(cast(Any, ModelUsers(_NonAuthUser, db=db)), hasher=hasher)
+            session.add(stored_user)
+
+        with pytest.raises(TypeError, match="must implement Authenticatable"):
+            ModelUsers(cast(Any, _NonAuthUser), db=db)
+
+        class _NonAuthProvider:
+            async def find_by_id(self, user_id: int | str) -> Any:
+                return stored_user if str(user_id) == str(stored_user.id) else None
+
+            async def find_by_email(self, email: str) -> Any:
+                return stored_user if email == "alice@example.com" else None
+
+            async def update_remember_token(self, user: Any, raw_token: str | None) -> None:
+                del user, raw_token
+
+            async def update_password(
+                self, user: Any, hashed_password: str, *, verified: str | None = None
+            ) -> bool:
+                del user, hashed_password, verified
+                return False
+
+        guard = SessionGuard(cast(Any, _NonAuthProvider()), hasher=hasher)
         async with TestClient(Options(env=read_testing_env({}), db=db)) as client:
             assert await guard.validate("missing@example.com", "secret123") is False
             with pytest.raises(TypeError, match="must implement Authenticatable"):

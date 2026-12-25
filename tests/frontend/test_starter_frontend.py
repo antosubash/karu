@@ -71,6 +71,16 @@ def test_starter_vite_manifest_contains_js_and_css() -> None:
     assert (STARTER_ROOT / "public" / "build" / css_rels[0]).is_file()
 
 
+def test_starter_and_template_ssr_type_create_inertia_app_with_page_props() -> None:
+    starter_ssr = (STARTER_ROOT / "resources" / "js" / "ssr.tsx").read_text(encoding="utf-8")
+    template_ssr = (
+        REPO_ROOT / "packages/karu/src/karu/_starter_template/resources/js/ssr.tsx"
+    ).read_text(encoding="utf-8")
+    assert starter_ssr == template_ssr
+    assert 'import type { PageProps } from "@inertiajs/core";' in starter_ssr
+    assert "createInertiaApp<PageProps>(inertiaOptions)" in starter_ssr
+
+
 async def test_starter_inertia_welcome_and_build_assets(tmp_path: Path) -> None:
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     entry = manifest["resources/js/app.tsx"]

@@ -2,7 +2,7 @@
 
 The same encoder renders ``karu.web.json_response(...)`` responses: it understands models,
 dataclasses, ``Decimal`` (as strings), ``datetime``/``date``/``UUID``, Pydantic's ``MISSING``
-(omitted when unset) and refuses ``SecretStr`` / ``Hidden`` values.
+(omitted when unset), omits ``Hidden`` values, and refuses ``SecretStr`` / ``Encrypted`` values.
 
 >>> import karu.jsonlib
 >>> karu.jsonlib.dumps({"n": 1})

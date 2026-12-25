@@ -68,7 +68,10 @@ def get_db_tx(db_identity: str) -> Any | None:
             return found
     if is_tx_suppressed():
         return None
-    return _map_get(_test_tx_map.get(), db_identity)
+    test_tx = _map_get(_test_tx_map.get(), db_identity)
+    if test_tx is not None and getattr(test_tx, "closed", False) and not test_tx._has_turn():
+        return None
+    return test_tx
 
 
 def bind_test_tx(db_identity: str, tx: Any) -> contextvars.Token[tuple[tuple[str, Any], ...]]:

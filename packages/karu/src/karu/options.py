@@ -115,14 +115,14 @@ class Options:
     head: Any = None
     inertia_version: Any = None
     inertia_ssr: Any = None
-    views_path: str | None = None
-    public_path: str | None = None
-    locales_path: str | None = None
+    views_path: str | Path | None = None
+    public_path: str | Path | None = None
+    locales_path: str | Path | None = None
     disks: Mapping[str, Any] = field(default_factory=dict)
     mailers: Mapping[str, Any] = field(default_factory=dict)
     http_client: Any = None
     log_secret_keys: tuple[str, ...] = ()
-    log_extra_processors: tuple[Any, ...] = ()
+    log_extra_processors: Sequence[Any] = ()
     configure_views: ViewsHook | None = None
     openapi: OpenAPIConfig | None = None
     metrics: MetricsConfig | None = None

@@ -422,6 +422,55 @@ def test_handlers_follow_what_the_app_can_show(tmp_path: Path) -> None:
     page = (pages / "resources/js/pages/IosApps/Index.tsx").read_text(encoding="utf-8")
     assert "useI18n" not in page
 
+    snake_api = cli(pages, "make:handler", "api_projects")
+    assert snake_api.returncode == 0, snake_api.stdout + snake_api.stderr
+    assert "Then test it: make:test ApiProjects" in snake_api.stdout
+    assert "Api_projects" not in snake_api.stdout
+
+
+def test_make_model_hides_password_and_queued_listeners_type_check(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    done = cli(
+        target,
+        "make:model",
+        "Account",
+        "password",
+        "password_hash:string?",
+        "api_password:text",
+        "has_password",
+        "customer_email",
+        "-f",
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    model = (target / "app/models/account.py").read_text(encoding="utf-8")
+    assert "password: Mapped[str] = mapped_column(info=orm.HIDDEN)" in model
+    assert (
+        "password_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)" in model
+    )
+    assert "api_password: Mapped[str] = mapped_column(info=orm.HIDDEN)" in model
+    assert "    has_password: Mapped[bool]\n" in model
+
+    factory_path = target / "app/database/factories/account_factory.py"
+    factory = factory_path.read_text(encoding="utf-8")
+    assert '"customer_email": fake.email()' in factory
+    # Factories ignore Ruff S105/S106 so test password helpers lint cleanly.
+    factory_path.write_text(
+        factory + '\n    DEFAULT_PASSWORD = "test-password-123"\n',
+        encoding="utf-8",
+    )
+
+    # LISTENERS accepts ListenerRegistration entries without a ty error.
+    listeners_path = target / "app/listeners/__init__.py"
+    listeners = listeners_path.read_text(encoding="utf-8").replace(
+        "((ExampleEvent, log_example_event),)",
+        "(\n    (ExampleEvent, log_example_event),\n"
+        "    ListenerRegistration(ExampleEvent, log_example_event, queued=True),\n)",
+    )
+    listeners_path.write_text(listeners, encoding="utf-8")
+
+    assert_checks_pass(target)
+
 
 def test_generator_refuses_to_overwrite_without_force(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)

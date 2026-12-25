@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from karu._internal.scope import after_commit_callbacks, current_tx
+from karu._internal.scope import after_commit_callbacks, bind_tx, current_tx, reset_tx
 from karu.db.errors import DBError, TransactionConcurrencyError, translate_db_error
 from karu.db.tx_context import (
     bind_db_tx,
@@ -72,6 +72,7 @@ class TransactionScope:
         "_owner_task",
         "_turn",
         "as_committed",
+        "closed",
         "conn",
         "db",
         "depth",
@@ -101,6 +102,7 @@ class TransactionScope:
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
         self.as_committed: bool = False
+        self.closed: bool = False
         self.statement_savepoints: bool = False
 
     def check_owner(self) -> None:
@@ -262,9 +264,13 @@ async def open_savepoint(
     """Open a task-owned nested SAVEPOINT on an active TransactionScope."""
     flushed: list[AfterCommitFn] = []
     async with existing.turn(), _savepoint(existing, flushed):
-        # What runs in here isn't committed yet, also when a commit callback opened it.
-        with after_commit_callbacks(False):
-            yield existing
+        tx_token = bind_tx(existing)
+        try:
+            # What runs in here isn't committed yet, also when a commit callback opened it.
+            with after_commit_callbacks(False):
+                yield existing
+        finally:
+            reset_tx(tx_token)
     await run_after_commit([*existing.observer_hooks("on_release"), *flushed])
 
 
@@ -336,5 +342,6 @@ async def open_root_tx(
             db._raise_mapped(exc)
         reset_db_tx(tokens)
     finally:
+        tx.closed = True
         await release()  # when cancelled, the callbacks are too
     await run_after_commit([*tx.observer_hooks("on_commit"), *callbacks])

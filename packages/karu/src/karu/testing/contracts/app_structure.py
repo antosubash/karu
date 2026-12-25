@@ -223,10 +223,21 @@ def _job(app: App, module: ModuleType, stem: str) -> Iterator[str]:
         yield f"list {found.__name__} in JOBS in app/jobs/__init__.py"
 
 
+def _takes_one_arg(fn: Callable[..., Any]) -> bool:
+    try:
+        inspect.signature(fn).bind(None)
+    except TypeError:
+        return False
+    return True
+
+
 def _listener(app: App, module: ModuleType, stem: str) -> Iterator[str]:
     found = _named(module, stem)
-    if not inspect.iscoroutinefunction(found):
-        yield f"define `async def {stem}(event: <Event>) -> None`"
+    if not inspect.isfunction(found) or not _takes_one_arg(found):
+        yield (
+            f"define `def {stem}(event: <Event>) -> None` or "
+            f"`async def {stem}(event: <Event>) -> None`"
+        )
     elif not any(entry.handler is found for entry in app.events.registrations()):
         yield f"list (<Event>, {stem}) in LISTENERS in app/listeners/__init__.py"
 

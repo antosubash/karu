@@ -10,7 +10,12 @@ from typing import Any
 
 from app.events.example_event import ExampleEvent
 from app.listeners.log_example_event import log_example_event
+from karu.event import ListenerRegistration
 
-LISTENERS: tuple[tuple[type, Callable[..., Any]], ...] = ((ExampleEvent, log_example_event),)
+type ListenerEntry = (
+    tuple[type, Callable[..., Any]] | tuple[type, Callable[..., Any], bool] | ListenerRegistration
+)
+
+LISTENERS: tuple[ListenerEntry, ...] = ((ExampleEvent, log_example_event),)
 
 __all__ = ["LISTENERS"]

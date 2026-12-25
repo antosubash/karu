@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Sequence
 from typing import Any
 
@@ -113,8 +114,10 @@ class RefreshDatabase:
         self._seeders = seeders
         self._fresh = fresh
         self._bind_scope = scope
+        self._app: Any = None
         self._scope_cm: Any = None
         self._tx_cm: Any = None
+        self._tx: Any = None
         self._test_tx_token: Any = None
 
     async def __aenter__(self) -> Any:
@@ -122,6 +125,7 @@ class RefreshDatabase:
 
         self.entered = True
         app, db = _resolve_app_and_db(self._target)
+        self._app = app
         db.strip_replicas()
         await _migrate(app, db, self._migrations, fresh=self._fresh)
         if self._seed:
@@ -130,6 +134,7 @@ class RefreshDatabase:
         tx = await self._tx_cm.__aenter__()
         tx.as_committed = True
         tx.statement_savepoints = self._statement_savepoints
+        self._tx = tx
         self._test_tx_token = bind_test_tx(db.identity, tx)
         if self._bind_scope and app is not None and current_unit() is None:
             # Entered after binding the test tx so the scope's model calls use it.
@@ -140,28 +145,40 @@ class RefreshDatabase:
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
         scope_cm, self._scope_cm = self._scope_cm, None
+        app, self._app = self._app, None
         try:
-            if scope_cm is not None:
-                await scope_cm.__aexit__(exc_type, exc, tb)
+            wait_bg = getattr(app, "wait_background", None)
+            if callable(wait_bg):
+                with contextlib.suppress(Exception):
+                    await wait_bg(timeout=5.0)
         finally:
-            await self._rollback(exc_type, exc, tb)
+            try:
+                if scope_cm is not None:
+                    await scope_cm.__aexit__(exc_type, exc, tb)
+            finally:
+                await self._rollback(exc_type, exc, tb)
         return False
 
     async def _rollback(self, exc_type: Any, exc: Any, tb: Any) -> None:
         from karu.db.tx_context import reset_test_tx
 
         tx_cm, self._tx_cm = self._tx_cm, None
+        tx, self._tx = self._tx, None
         test_tok, self._test_tx_token = self._test_tx_token, None
+        if tx is not None:
+            tx.closed = True
         try:
             if tx_cm is None:
                 return
-            if exc_type is None:
-                try:
-                    await tx_cm.__aexit__(_RollbackRefresh, _RollbackRefresh(), None)
-                except _RollbackRefresh:
+            turn_cm = tx.turn() if tx is not None else contextlib.nullcontext()
+            async with turn_cm:
+                if exc_type is None:
+                    try:
+                        await tx_cm.__aexit__(_RollbackRefresh, _RollbackRefresh(), None)
+                    except _RollbackRefresh:
+                        return
                     return
-                return
-            await tx_cm.__aexit__(exc_type, exc, tb)
+                await tx_cm.__aexit__(exc_type, exc, tb)
         finally:
             if test_tok is not None:
                 reset_test_tx(test_tok)

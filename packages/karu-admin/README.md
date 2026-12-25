@@ -28,7 +28,7 @@ karu migrate
 karu admin:grant ada@example.com
 ```
 
-Nobody can use the panel until you do this. If there is no account with that address, the command asks for a name and a password and creates one. It can do that for models that build on `orm.Model`. In an app with other models, create the account first. Open `/admin` and sign in.
+Nobody can use the panel until you do this. If there is no account with that address, the command asks for a name and a password and creates one. It can do that for models that build on `orm.Model` whose other required fields are text. In an app with other models or non-text required fields, create the account first. Open `/admin` and sign in.
 
 ## Show your models
 
@@ -86,7 +86,7 @@ A rule about a record makes the panel read the whole record on its page, also th
 
 ### Add and edit
 
-The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are checked and saved, so two admins can change different fields of a record at once, and an old value that breaks a newer rule doesn't stand in the way.
+The panel makes a form from the columns that the model's constructor takes. So it doesn't ask for `created_at` or an `id` that the database chooses, and it never asks for hidden or encrypted columns. It checks types, lengths and digits, and whether a record that is referred to exists if the panel shows its model. Only fields that were changed are checked and saved, so two admins can change different fields of a record at once, and an old value that breaks a newer rule doesn't stand in the way. When a submission is invalid, the panel answers with `422` and shows the errors inline on the form rather than redirecting.
 
 To ask for less or to check more, use `fields` and Karu's validation rules:
 

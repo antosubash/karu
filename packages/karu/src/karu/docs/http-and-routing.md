@@ -15,7 +15,7 @@ Response builders exported by `karu.web`:
 - `no_content(*, headers=None)`
 - `file(path, *, media_type=None, headers=None)`
 - `download(path, filename=None, *, media_type=None, headers=None)`
-- `redirect(url, *, status=302, headers=None)` / `redirect_route(...)` / `back(...)`
+- `redirect(url, *, status=302, headers=None)` / `redirect_route(...)` / `back(request, fallback="/", *, status=302)`
 - `is_safe_redirect(target, *, allowed_host=None, allowed_scheme=None)`
 - `stream(...)` / `json_stream(...)`
 - `event_stream(gen, *, status=200, headers=None)` with `SSEEvent(data=..., event=None, id=None, retry=None, comment=None)` (sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`). An event with only a `comment`, `id` or `retry` is sent without `data`, so a keep-alive `SSEEvent(comment="ping")` doesn't reach the browser's `onmessage`.

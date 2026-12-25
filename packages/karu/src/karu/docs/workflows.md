@@ -167,7 +167,7 @@ How resume links work:
 ### Programmatic Queries and Events
 
 - `await workflow.runs(RunFilter(workflow_name="orders.fulfill", status="failed", limit=50))` returns `RunSummary` items.
-- `await workflow.list_runs(...)`, `await workflow.count_runs(workflow_name=..., status=..., updated_since=...)`, and `await workflow.history(run_id)`.
+- `await workflow.list_runs(...)`, `await workflow.count_runs(workflow_name=..., status=..., updated_since=...)`, and `await workflow.history(run_id)` (returns `list[WorkflowEvent]` with `seq`, `run_id`, `kind`, `key`, `payload_json`, `decode_payload()`, and `created_at`).
 - Terminal lifecycle events: `RunCompleted`, `RunFailed` (with `.error`), and `RunCancelled` (with `.reason`), each carrying `.run_id` and `.workflow_name`. Listen with `r.listen(RunFailed, notify_ops)`.
 
 ### Worker Leases, Recovery, and Scheduled Upkeep
@@ -212,4 +212,4 @@ async def test_checkout_starts_workflow(client: TestClient) -> None:
     wf.assert_started(OrderWorkflow)
 ```
 
-Also available on `WorkflowFake`: `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count`, plus `.started`, `.signaled`, and `.cancelled` records. When writing a custom `WorkflowStore`, verify it with `karu.testing.contracts.contract_workflow_store`.
+Also available on `WorkflowFake`: `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count`, plus `.started` (`(run_id, workflow_name, payload)` tuples), `.signaled` (`(run_id, signal_name, payload)` tuples), and `.cancelled` (run IDs). When writing a custom `WorkflowStore`, verify it with `karu.testing.contracts.contract_workflow_store`.

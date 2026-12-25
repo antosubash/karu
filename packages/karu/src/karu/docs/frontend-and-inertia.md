@@ -48,7 +48,7 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 
 `public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default. The captured `{path:path}` is resolved from the public root, so on `"/static/{path:path}"` the URL is `/static/js/app.js`; when the route is mounted at an allowed directory itself (`"/js/{path:path}"`), the captured path is relative to it and `/js/app.js` serves `public/js/app.js`. Its `404`s carry `X-Karu-Reason: asset-prefix-not-allowed` (path outside `allow_prefixes`) or `asset-not-found` in debug/testing.
 
-> **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` (plus optional `ViaGuard(..., is_optional=True)`) on `stacks.web` in `Options(middleware=...)`. Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
+> **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` in `Options(middleware=...)`. When your app configures `Options(users=ModelUsers(...))`, also add `via(lambda r: r.app.session_guard.authenticate_request(r)).optional()` so public pages populate `auth_user()` for signed-in visitors without blocking guests (`app.session_guard` raises `RuntimeError` if `Options.users` is not set). Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
 >
 > **Error responses bypass `stacks.web`:** Unmatched `404` responses and global-middleware errors (`400`/`403`) run outside `stacks.web` so invalid hosts or 404 scans never create sessions or run auth lookups. On shared error layouts, expect `auth_user()` to be `None` and `csrf_field()` to emit `value=""` (omit CSRF forms inside error views).
 >
@@ -56,15 +56,24 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 
 ```python
 from karu import Options
+from karu.auth import ModelUsers, via
 from karu.middleware import MiddlewareStacks
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
+from app.models import User
+
 
 def configure_middleware(stacks: MiddlewareStacks) -> None:
-    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())
+    stacks.web.append(
+        EncryptCookies(),
+        StartSession(),
+        # Optional: populates auth_user() on public pages (requires Options(users=...)).
+        via(lambda r: r.app.session_guard.authenticate_request(r)).optional(),
+        ValidateCSRFToken(),
+    )
 
 
-options = Options(middleware=configure_middleware)
+options = Options(middleware=configure_middleware, users=ModelUsers(User))
 ```
 
 ## Vite Integration (`karu.vite`)
@@ -99,7 +108,7 @@ export default defineConfig({
 
 ## Head Tags and JSON-LD (`karu.head`)
 
-`Head` builds escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`). `render()` returns the whole head as markup, and `tags()` returns one item per element:
+`Head()` is an immutable fluent builder (`Head().title(...).description(...)`, not keyword arguments on `Head(...)`) for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`). Text setters including `Head.description()` validate values with `guard_text()`, which rejects newlines (`\n`/`\r`) and control characters — collapse whitespace before passing multi-line text. `render()` returns the whole head as markup, and `tags()` returns one item per element:
 
 ```python
 from karu.head import Head, jsonld
@@ -211,7 +220,7 @@ Key exports in `karu.inertia`:
 
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (unset; see *The Back button after a logout*).
 
-- **Head tags:** pass `head=Head(...)` to `render()`. The tags are in the first HTML response, and later visits send them in the `head` prop, which `createInertiaApp({ serverHead: true })` (set in `resources/js/inertia.ts`) applies when the visit goes to another URL. After a visit that stays on the same URL, such as a form that redirects back, Inertia's client keeps the old tags; set a title that can change there with `<Head title={...}>` in the page component. `serverHead: true` is required: without it, Inertia's client removes these tags when it starts. In the root view print them with `{{ inertia_head }}`, not with `head.render()`, whose tags the client cannot update. The `head` prop is therefore reserved: rendering or sharing a prop with that name raises `ValueError`.
+- **Head tags:** pass `head=Head().title(...)` to `render()`. The tags are in the first HTML response, and later visits send them in the `head` prop, which `createInertiaApp({ serverHead: true })` (set in `resources/js/inertia.ts`) applies when the visit goes to another URL. After a visit that stays on the same URL, such as a form that redirects back, Inertia's client keeps the old tags; set a title that can change there with `<Head title={...}>` in the page component. `serverHead: true` is required: without it, Inertia's client removes these tags when it starts. In the root view print them with `{{ inertia_head }}`, not with `head.render()`, whose tags the client cannot update. The `head` prop is therefore reserved: rendering or sharing a prop with that name raises `ValueError`.
 - **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` carries header `X-CSRF-Error: token-mismatch` and returns HTTP `419` ("Page Expired"). With `InertiaMiddleware(render_errors=True)`, an Inertia form submission that has a form page to return to (`Referer` or session previous URL) instead redirects `303` back with a refreshed `XSRF-TOKEN` cookie, flashes `errors._csrf` (so Inertia keeps the form's typed input and skips `onSuccess`) and `flash.error` (shown by the scaffold's default `FlashBanner` layout in `resources/js/inertia.ts`).
 - **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings). The scaffold's `resources/js/global.d.ts` tells `@inertiajs/core` so (`declare module "@inertiajs/core" { interface InertiaConfig { errorValueType: string[] } }`), making `form.errors.email` a `string[]` (render `form.errors.email?.[0]`); `@inertiajs/core` is a direct dependency because pnpm only applies the augmentation then. Add your shared props (`sharedPageProps`) and flash type (`flashDataType`) to the same interface.
 - **`InertiaMiddleware(render_errors=True)`** renders every `4xx` and `5xx` `HttpError` as the `Error` page (not form errors, or Inertia `419` CSRF expirations with a return URL, which go back to the form) for Inertia visits and HTML requests, keeping the error's headers (`X-CSRF-Error`, …) and `X-Karu-Reason`. Clients that expect JSON (`Accept: application/json`, non-Inertia XHR) still get the regular JSON error. Server errors are reported as usual, and your own `Errors(render=...)` runs first; the `Error` page (or `419` redirect back) is used when it returns `None`.

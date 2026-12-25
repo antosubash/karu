@@ -139,7 +139,7 @@ Key exports in `karu.inertia`:
 
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (`False`).
 
-- **Head tags:** pass `head=Head(...)` to `render()`. The tags are in the first HTML response, and later visits send them in the `head` prop, which `createInertiaApp({ serverHead: true })` applies when the visit goes to another URL. After a visit that stays on the same URL, such as a form that redirects back, Inertia's client keeps the old tags; set a title that can change there with `<Head title={...}>` in the page component. `serverHead: true` is required: without it, Inertia's client removes these tags when it starts. In the root view print them with `{{ inertia_head }}`, not with `head.render()`, whose tags the client cannot update. The `head` prop is therefore reserved: rendering or sharing a prop with that name raises `ValueError`.
+- **Head tags:** pass `head=Head(...)` to `render()`. The tags are in the first HTML response, and later visits send them in the `head` prop, which `createInertiaApp({ serverHead: true })` (set in `resources/js/inertia.ts`) applies when the visit goes to another URL. After a visit that stays on the same URL, such as a form that redirects back, Inertia's client keeps the old tags; set a title that can change there with `<Head title={...}>` in the page component. `serverHead: true` is required: without it, Inertia's client removes these tags when it starts. In the root view print them with `{{ inertia_head }}`, not with `head.render()`, whose tags the client cannot update. The `head` prop is therefore reserved: rendering or sharing a prop with that name raises `ValueError`.
 - **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` returns HTTP `419` ("Page Expired"; rendered as the Inertia error page with `InertiaMiddleware(render_errors=True)`) with header `X-CSRF-Error: token-mismatch`.
 - **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings). The scaffold's `resources/js/global.d.ts` tells `@inertiajs/core` so (`declare module "@inertiajs/core" { interface InertiaConfig { errorValueType: string[] } }`), making `form.errors.email` a `string[]` (render `form.errors.email?.[0]`); `@inertiajs/core` is a direct dependency because pnpm only applies the augmentation then. Add your shared props (`sharedPageProps`) and flash type (`flashDataType`) to the same interface.
 - **`InertiaMiddleware(render_errors=True)`** renders `403`/`404`/`419`/`500`/`503` `HttpError`s as the `Error` page for Inertia visits and HTML requests, keeping the error's headers (`X-CSRF-Error`, …) and `X-Karu-Reason`. Clients that expect JSON (`Accept: application/json`, non-Inertia XHR) still get the regular JSON error. Server errors are reported as usual, and your own `Errors(render=...)` runs first; the `Error` page is used when it returns `None`.
@@ -183,6 +183,21 @@ createInertiaApp({
 ```
 
 It opens one socket while the page has live props, reconnects with a growing delay, and reloads the live props after a lost connection comes back. The app needs a Reverb WebSocket route at `/ws`, and `karu.broadcast.routes(router)` in the web group for `private-` and `presence-` channels; see [HTTP and Routing](http-and-routing.md).
+
+## Server-side rendering for React
+
+A React app from `karu new` can render its pages on the server, so that visitors and search engines get the HTML at once. It is off until you ask for it, and needs Node.js on the server.
+
+```bash
+pnpm run build:ssr   # public/build for the browser, build/ssr/ssr.js for the server
+pnpm run ssr         # the renderer, on 127.0.0.1:13714
+```
+
+Set `INERTIA_SSR_ENABLED=true` and start the app. In production, run `pnpm run ssr` as a second long-running process beside the web server, and restart it after each build. It renders whatever it is sent, so keep it on `127.0.0.1` or a private network.
+
+`resources/js/ssr.tsx` renders, `resources/js/app.tsx` hydrates, and `resources/js/inertia.ts` holds what both must agree on. A page must render the same HTML in both places: don't read `window`, `document`, `localStorage`, the current time or the browser's time zone while rendering. Do that in an effect.
+
+If the renderer is down, the page renders in the browser and a warning is logged. After three requests in a row without an answer, pages skip SSR for 30 seconds, so a hung renderer doesn't delay each of them by `INERTIA_SSR_TIMEOUT`.
 
 ## Scaffolding New Apps (`karu new`)
 

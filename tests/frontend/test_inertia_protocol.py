@@ -521,6 +521,53 @@ async def test_ssr_network_error_and_bad_json_fallback() -> None:
     assert await c2.render({"component": "X", "props": {}}) is None
 
 
+async def test_a_hung_ssr_server_is_left_alone_for_a_while(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr("karu.dates.now", lambda: now)
+    calls = 0
+    hung = True
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if hung:
+            raise httpx2.ReadTimeout("")
+        return httpx2.Response(200, json={"head": [], "body": "<main>SSR</main>"})
+
+    client = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(handler))
+    page = {"component": "X", "props": {}}
+    for _ in range(5):
+        assert await client.render(page) is None
+    assert calls == 3  # the fourth and fifth pages did not wait
+
+    now += timedelta(seconds=31)
+    assert await client.render(page) is None  # one page tries again
+    assert await client.render(page) is None
+    assert calls == 4
+
+    now += timedelta(seconds=31)
+    hung = False
+    assert await client.render(page) is not None
+    assert await client.render(page) is not None
+    assert calls == 6
+
+
+async def test_an_ssr_error_for_one_page_does_not_stop_the_others() -> None:
+    calls = 0
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(500)
+
+    client = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(handler))
+    for _ in range(5):
+        assert await client.render({"component": "X", "props": {}}) is None
+    assert calls == 5
+
+
 def test_devtools_strictly_local_and_host_checked() -> None:
     prod_rec = DevToolsRecorder(app_env="production", allowed_hosts=("*",))
     assert not prod_rec.is_enabled()

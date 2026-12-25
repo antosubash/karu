@@ -80,21 +80,24 @@ function karuHotFilePlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
   base: "/build/",
   publicDir: false,
   plugins: [react(), tailwindcss(), karuHotFilePlugin()],
-  build: {
-    outDir: "public/build",
-    manifest: "manifest.json",
-    emptyOutDir: true,
-    rollupOptions: {
-      input: "resources/js/app.tsx",
-    },
-  },
+  // `vite build --ssr resources/js/ssr.tsx` writes the server-side renderer, outside public/.
+  build: isSsrBuild
+    ? { outDir: "build/ssr", emptyOutDir: true }
+    : {
+        outDir: "public/build",
+        manifest: "manifest.json",
+        emptyOutDir: true,
+        rollupOptions: {
+          input: "resources/js/app.tsx",
+        },
+      },
   server: {
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
   },
-});
+}));

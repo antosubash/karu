@@ -23,7 +23,6 @@ credentials*
 # Frontend / Vite / SSR
 node_modules/
 public/build/
-bootstrap/ssr/
 
 # Storage & runtime artifacts
 storage/logs/*.log

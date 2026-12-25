@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, NamedTuple
 
-from karu._internal.errors import ClientDisconnectedError
+from karu._internal.errors import ClientDisconnectedError, ServiceUnavailableError
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
@@ -19,7 +19,13 @@ from karu.web.asgi import (
     run_hook,
 )
 from karu.web.body import ASGIReceive, BoundedReceive
-from karu.web.errors import Errors, handle_error, is_server_error, report_error
+from karu.web.errors import (
+    Errors,
+    handle_error,
+    is_server_error,
+    render_error,
+    report_error,
+)
 from karu.web.reasons import apply_reason
 from karu.web.request import Request
 from karu.web.response import Response
@@ -60,6 +66,11 @@ def _catch_errors(
             return await to_response(request, exc)
 
     return _step
+
+
+def _cut_off_by_shutdown(exc: asyncio.CancelledError) -> bool:
+    """Whether Uvicorn cancelled the request because ``--timeout-graceful-shutdown`` passed."""
+    return any("timeout graceful shutdown" in str(arg) for arg in exc.args)
 
 
 class HttpExchange:
@@ -107,11 +118,31 @@ class HttpExchange:
             return await self._send_or_error(resp)
         except ClientDisconnectedError:
             return 499
+        except asyncio.CancelledError as exc:
+            if self._response_started or not _cut_off_by_shutdown(exc):
+                raise
+            return await self._say_shutting_down()
         except Exception as exc:
             self.broken_off = exc
             self._record(exc)
             await report_error(self._request, exc, self._errors)
             return 500
+
+    async def _say_shutting_down(self) -> int:
+        """Answer 503 to a request that the server stopped waiting for.
+
+        Uvicorn would otherwise send a plain 500 and log the whole cancellation.
+        """
+        if (task := asyncio.current_task()) is not None:
+            task.uncancel()
+        request = self._request
+        request.app.logger.warning(
+            "http.request.cut_off", detail="The server shut down before the request finished."
+        )
+        self._needs_security_headers = True
+        # Not handle_error: a deployment that cut a slow request short is not the app's error.
+        stopping = ServiceUnavailableError("The server is shutting down.")
+        return await self._finalize_and_send(render_error(request, stopping))
 
     async def run_hooks(self) -> None:
         """Run ``after_response`` and ``background`` hooks, unless the client left before that."""

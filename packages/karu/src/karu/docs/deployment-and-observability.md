@@ -56,7 +56,7 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 | Exit Code | Meaning |
 | --- | --- |
 | `0` | Success or graceful shutdown on `SIGTERM`/`SIGINT` |
-| `1` | Command failure or `StartupError` |
+| `1` | Command failure, `StartupError`, or a server that could not start, such as on a port in use |
 | `2` | Invalid CLI argument or option |
 | `130` | `SIGINT` before startup completed |
 
@@ -107,7 +107,7 @@ options = Options(
 ```
 
 - **Liveness (`/up`, enabled by default):** Returns `200 "ok"` before middleware. Set `health=None` to disable.
-- **Readiness (`/ready`, opt-in):** Checks DB reachability (`SELECT 1`), Redis (`PING` when configured), and that no migrations are pending. Returns `200 {"status": "ok", "checks": {...}}` when ready, or `503 {"status": "degraded" | "shutting_down", "checks": {...}}` during failures or graceful shutdown (`app.stop_event`), without leaking raw internal error messages.
+- **Readiness (`/ready`, opt-in):** Checks DB reachability (`SELECT 1`), Redis (`PING` when configured), and that no migrations are pending. Returns `200 {"status": "ok", "checks": {...}}` when ready, or `503 {"status": "degraded", "checks": {...}}` during failures, without leaking raw internal error messages. On shutdown Uvicorn closes its port first, so the probe then gets no answer. A server that keeps listening while it drains answers `503 {"status": "shutting_down"}` once `app.stop_event` is set. A request still running after `SERVER_SHUTDOWN_TIMEOUT` is cancelled, and `serve` gives it a few seconds to clean up and answers 503. Under the `uvicorn` command, which does not wait, such a request can end in a 500 instead.
 
 ## Structured Logging (`karu.log`)
 
@@ -128,7 +128,7 @@ log.info("invoice.sent", invoice_id=99, amount_cents=4900)
 | `LOG_LEVEL` | `"INFO"` | `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"` |
 | `LOG_PATH` | `"storage/logs/karu.log"` | Used by `"daily"`, which writes `karu-YYYY-MM-DD.log` (UTC date) |
 | `LOG_DAYS` | `14` | Daily log files to retain (`0` keeps all) |
-| `LOG_FORMAT` | `""` | `"json"` (default in production) or `"console"` (default locally) |
+| `LOG_FORMAT` | `""` | `"json"` (default everywhere but `local`) or `"console"` (default locally) |
 | `LOG_ACCESS_LEVEL` | `""` | Per-request access log level: `"info"` (default), `"debug"`, or `"off"` |
 
 ### Automatic Secret Scrubbing

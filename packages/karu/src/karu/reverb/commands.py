@@ -11,7 +11,14 @@ import click
 from karu._internal.routepattern import normalize_uri
 from karu.console._click import ValueOption
 from karu.console._reload import RELOAD_OPTION
-from karu.console._serve import HOST_OPTION, GracefulServer, build_uvicorn_config, url_host
+from karu.console._serve import (
+    HOST_OPTION,
+    GracefulServer,
+    build_uvicorn_config,
+    serve_until_stopped,
+    server_messages,
+    url_host,
+)
 from karu.console.command import ConsoleContext
 from karu.reverb.protocol import serve as serve_reverb
 from karu.web._readiness import probe_response
@@ -148,9 +155,11 @@ class ReverbStartCommand:
             shutdown_timeout=cfg.server.shutdown_timeout,
         )
 
+        say = server_messages(c)
+
         def listening(bound: int) -> None:
             url = f"ws://{url_host(host)}:{bound}{ws_path}"
-            c.info(f"Reverb WebSocket server listening on {url}")
+            say(f"Reverb WebSocket server listening on {url}")
 
         server = GracefulServer(uv_config, on_exit=c.app.stop_event.set, on_listening=listening)
         if cfg.broadcast.driver == "local":
@@ -158,5 +167,4 @@ class ReverbStartCommand:
                 "BROADCAST_DRIVER is 'local': broadcasts from other processes, such as your web "
                 "server, won't reach these sockets. Set BROADCAST_DRIVER=redis."
             )
-        await server.serve()
-        return 0
+        return await serve_until_stopped(server)

@@ -26,6 +26,7 @@ from karu.tracing.context import parse_traceparent, set_trace_context
 from karu.web._exchange import HttpExchange, KernelSettings
 from karu.web._handler_guard import check_unawaited, guard_handler
 from karu.web._readiness import probe_response
+from karu.web._shareable import hide_visitor
 from karu.web.asgi import (
     handle_lifespan,
     is_api_path,
@@ -145,6 +146,8 @@ class Kernel:
             json_only=route.json_only,
             precognitive=route.precognitive,
         )
+        if route.shareable:
+            hide_visitor(request)
         chain = compose(self._stack_for(route), guard_handler(route.handler))
         if route.timeout is not None and route.timeout > 0:
             deadline = asyncio.timeout(route.timeout)

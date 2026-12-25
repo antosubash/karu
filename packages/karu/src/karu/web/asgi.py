@@ -9,7 +9,7 @@ import secrets
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 
 from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
@@ -84,8 +84,29 @@ def keep_cookies_private(resp: Response) -> Response:
     return mark_private(resp)
 
 
+def drop_cdn_headers(resp: Response) -> Response:
+    """Remove what tells a CDN to keep a response, whatever ``Cache-Control`` says."""
+    changed = False
+    kept: list[tuple[bytes, bytes]] = []
+    for key, value in resp.headers.raw:
+        name = key.decode("latin-1").lower()
+        if name.endswith("cdn-cache-control") or name == "x-accel-expires":
+            changed = True
+            continue
+        if name == "surrogate-control" and b"max-age" in value.lower():
+            # Other directives, such as content="ESI/1.0", turn on page assembly.
+            changed = True
+            parts = (part.strip() for part in value.split(b","))
+            value = b", ".join(p for p in parts if not p.lower().startswith(b"max-age"))
+            if not value:
+                continue
+        kept.append((key, value))
+    return resp._clone(headers=MutableHeaders(raw=kept)) if changed else resp
+
+
 def mark_private(resp: Response) -> Response:
     """Keep shared caches away from a response that was made for one visitor."""
+    resp = drop_cdn_headers(resp)
     directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
     # private="Field" only covers that field, so it is no protection for the cookie
     if directives.get("private") == "" or "no-store" in directives:

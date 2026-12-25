@@ -22,11 +22,14 @@ type LogAttrs = tuple[tuple[str, Any], ...]
 DB_STICKY_PREFIX = "karu_db_sticky:"
 DB_STICKY_ALL_KEY = "*"
 DB_STICKY_ALL_EXTRA = f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}"
+# Stays set once a user has been bound to the unit, also after with_user() has ended.
+USER_WAS_BOUND_EXTRA = "karu.user_was_bound"
 
 __all__ = [
     "DB_STICKY_ALL_EXTRA",
     "DB_STICKY_ALL_KEY",
     "DB_STICKY_PREFIX",
+    "USER_WAS_BOUND_EXTRA",
     "FinishCallback",
     "Finisher",
     "FrozenClock",

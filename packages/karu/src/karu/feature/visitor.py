@@ -56,6 +56,11 @@ def visitor(request: Request) -> Visitor:
     """
     unit = current_unit()
     state: _State | None = unit.get_extra(_STATE_KEY) if unit is not None else None
+    if request.is_shareable:
+        raise KaruError(
+            "karu.feature.visitor() tells visitors apart, so it can't be used on a shareable() "
+            "route."
+        )
     if unit is None or state is None:
         raise KaruError(
             "karu.feature.visitor() needs the IdentifyVisitor() middleware on this route; "

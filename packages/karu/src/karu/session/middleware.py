@@ -191,6 +191,8 @@ class StartSession:
         return cookie
 
     async def handle(self, request: Request, next: Next) -> Response:
+        if request.is_shareable:  # the page is for everyone, so it gets no one's session
+            return await next(request)
         settings = _CookieSettings.from_config(_session_cfg(self._cfg, request))
         store = self._resolve_store(request, settings.name)
         sess = await self._load_session(request, store, settings.name)

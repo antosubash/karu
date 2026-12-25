@@ -14,7 +14,7 @@ from karu._internal.auth_cookies import (
     queue_auth_cookie,
 )
 from karu._internal.errors import ScopeError, UnauthorizedError
-from karu._internal.scope import current_unit
+from karu._internal.scope import USER_WAS_BOUND_EXTRA, UnitScope, current_unit
 from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response
@@ -123,6 +123,12 @@ def via_remember() -> bool:
     return bool(unit.get_extra(AUTH_VIA_REMEMBER_SCOPE_KEY))
 
 
+def _bind(unit: UnitScope, u: Any | None) -> None:
+    unit.set_extra(AUTH_USER_SCOPE_KEY, u)
+    if u is not None:
+        unit.set_extra(USER_WAS_BOUND_EXTRA, True)
+
+
 def set_current_user(u: Any | None, *, remember: bool | None = None) -> None:
     """Bind (or clear) the authenticated user on the active UnitScope."""
     unit = current_unit()
@@ -131,7 +137,7 @@ def set_current_user(u: Any | None, *, remember: bool | None = None) -> None:
             "Cannot bind authenticated user without an active UnitScope; wrap the call in "
             "`async with app.scope(): ...` (or `client.scope()` in tests)."
         )
-    unit.set_extra(AUTH_USER_SCOPE_KEY, u)
+    _bind(unit, u)
     if u is None:
         unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, False)
     elif remember is not None:
@@ -149,7 +155,7 @@ def with_user(u: Any | None, *, remember: bool = False) -> Generator[None]:
         )
     prev_user = unit.get_extra(AUTH_USER_SCOPE_KEY)
     prev_remember = bool(unit.get_extra(AUTH_VIA_REMEMBER_SCOPE_KEY))
-    unit.set_extra(AUTH_USER_SCOPE_KEY, u)
+    _bind(unit, u)
     unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, remember if u is not None else False)
     try:
         yield
@@ -201,7 +207,7 @@ class ViaGuard:
         """Return a new ViaGuard that falls back to a SessionGuard's authenticate_request."""
 
         async def _session_fallback(request: Request) -> Any:
-            if request.session is None:
+            if request.session is None and not request.is_shareable:
                 _logger.warning(
                     "ViaGuard.or_session() fell back to session auth, but request.session is None; "
                     "add EncryptCookies() and StartSession() to this route or stack."

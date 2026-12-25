@@ -10,7 +10,7 @@ from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
 from starlette.requests import cookie_parser
 
 from karu._internal.routepattern import normalize_path
-from karu.web._request_ext import RequestExtMixin
+from karu.web._request_ext import RequestExtMixin, UnreadOnShareable
 from karu.web.body import BoundedReceive, Limits
 from karu.web.form import (
     coerce_raw_bytes,
@@ -89,7 +89,7 @@ class Request(RequestExtMixin):
         self._path_params: dict[str, str] = {}
         self._route_name = self._route_pattern = self._route_domain = ""
         self._json_only = json_only
-        self._json_loaded = self._precognitive = False
+        self._json_loaded = self._precognitive = self._is_shareable = False
         self._reason: str | None = None
         self._session: Any = None
         self._vary: tuple[str, ...] = ()
@@ -228,6 +228,14 @@ class Request(RequestExtMixin):
             self._receive.set_limit(cap)
         else:
             self._receive.check_limit()
+
+    def make_shareable(self, headers: Headers) -> None:
+        """Go on with ``headers``, the ones that don't tell visitors apart, and no cookies."""
+        self._is_shareable = True
+        # Such as from SetLocale in the global stack, which ran before the route was known.
+        self._vary = tuple(h for h in self._vary if not isinstance(h, UnreadOnShareable))
+        self._headers, self._cookies = headers, {}
+        self._scope = {**self._scope, "headers": headers.raw}
 
     @property
     def content_type(self) -> str:

@@ -219,3 +219,27 @@ async def test_a_driver_table_is_checked_on_the_default_database(tmp_path: Path)
         await warn_about_state(app)
     await app.close()
     assert [event for event, _ in logger.events] == ["database.missing_table"]
+
+
+@pytest.mark.parametrize(
+    ("setting", "module"),
+    [
+        ({"QUEUE_DRIVER": "database"}, "aiosqlite"),
+        ({"CACHE_DRIVER": "database"}, "sqlalchemy"),
+        ({"CACHE_DRIVER": "failover", "REDIS_URL": "redis://localhost"}, "redis"),
+    ],
+)
+def test_a_driver_on_the_default_database_or_failover_needs_its_extra(
+    setting: dict[str, str], module: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    find = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == module else find(name, *a)
+    )
+    env = Env({"APP_ENV": "local", **setting}, root=tmp_path)
+    with pytest.raises(StartupError, match=rf"needs the '{module}' package"):
+        App(Options(env=env, base_path=tmp_path))
+
+
+def test_openai_variables_are_not_typos() -> None:
+    assert not list(misspelled_settings(Env({"OPENAI_API_VERSION": "x", "OPENAI_VERSION": "x"})))

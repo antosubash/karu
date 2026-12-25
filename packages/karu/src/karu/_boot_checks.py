@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import difflib
 import importlib.util
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Any
 
 from karu._boot_lifecycle import log_app_warning
+from karu._internal.redis_config import configured_urls
 from karu.config._known import KNOWN_SETTINGS
 from karu.config.env import is_production_env
 
 __all__ = ["missing_extras", "misspelled_settings", "warn_risky_settings", "warn_setting_names"]
 
 _SIMILARITY = 0.83
+# Other people's prefixes that are one letter from one of Karu's.
+_FOREIGN_PREFIXES = ("OPENAI_",)
 # Environments that are on a developer's machine or in a test run.
 _LOCAL_ENVS = ("local", "testing")
 _ENV_MISTAKES = {"dev": "local", "develop": "local", "development": "local", "test": "testing"}
@@ -35,6 +38,8 @@ def misspelled_settings(env: Any) -> Iterator[tuple[str, str]]:
     values = env.as_dict()
     for name in sorted(values.keys() - known):
         upper = name.upper()
+        if upper.startswith(_FOREIGN_PREFIXES):
+            continue
         close = [upper] if upper in KNOWN_SETTINGS else []
         close = close or difflib.get_close_matches(upper, KNOWN_SETTINGS, n=1, cutoff=_SIMILARITY)
         # The first word says whose setting it is: AWS_REGION is not a misspelled S3_REGION.
@@ -67,24 +72,65 @@ def warn_setting_names(app: Any) -> None:
         )
 
 
+def database_tables(
+    opts: Any, cfg: Any, env: Any, *, queue_names: Collection[str], workflows: bool
+) -> Iterator[tuple[str, str, str]]:
+    """Yield ``(setting, table, function that creates it)`` for each database-backed driver."""
+    if cfg.queue.driver == "database" and "database" not in queue_names:
+        yield "QUEUE_DRIVER=database", "jobs", "karu.queue.create_queue_tables"
+    if workflows and opts.workflow_store is None and cfg.workflow.store == "database":
+        yield "The registered workflows", "workflow_runs", "karu.workflow.create_workflow_tables"
+    if opts.session_store is None and cfg.session.driver == "database":
+        yield "SESSION_DRIVER=database", "sessions", "karu.session.create_sessions_table"
+    if not opts.cache_stores and cfg.cache.driver == "database":
+        yield "CACHE_DRIVER=database", "cache", "karu.cache.create_cache_tables"
+    if opts.feature_store is None and cfg.features.store == "database":
+        yield "FEATURE_STORE=database", "features", "karu.feature.create_features_table"
+    if opts.search_engine is None and cfg.search.driver == "database":
+        create = "karu.search.create_search_documents_table"
+        yield "SEARCH_DRIVER=database", "search_documents", create
+    if opts.search_engine is None and cfg.search.driver == "pgvector":
+        create = "karu.search.create_pgvector_documents_table"
+        yield "SEARCH_DRIVER=pgvector", "search_vectors", create
+    # "database" is the default, so only an app that names it says it keeps conversations.
+    if (
+        opts.ai_conversation_store is None
+        and env.has("AI_CONVERSATION_STORE")
+        and cfg.ai.conversation_store == "database"
+    ):
+        create = "karu.ai.create_conversation_tables"
+        yield "AI_CONVERSATION_STORE=database", "ai_conversations", create
+
+
 def _database_modules(
     opts: Any, cfg: Any, env: Any, registrar: Any
 ) -> Iterator[tuple[str, str, str]]:
-    if opts.db is not None or not env.has("DB_URL"):
+    if opts.db is not None:
+        return
+    drivers = database_tables(
+        opts,
+        cfg,
+        env,
+        queue_names={*dict(registrar.queue_connection_items), *(opts.queue_connections or {})},
+        workflows=bool(registrar.workflow_items or opts.workflows),
+    )
+    driver = next(drivers, None)
+    if driver is None and not env.has("DB_URL"):
         return
     url = cfg.database.url.get_secret_value().strip()
     if not url:
         return
+    setting = "DB_URL" if driver is None else driver[0]
     if importlib.util.find_spec("sqlalchemy") is None:
-        # An app without migrations may keep a DB_URL for a client of its own.
-        if opts.migrations or registrar.migration_items:
-            yield "DB_URL", "sqlalchemy", "db"
+        # An app that uses no database itself may keep a DB_URL for a client of its own.
+        if driver is not None or opts.migrations or registrar.migration_items:
+            yield setting, "sqlalchemy", "db"
         return
     scheme = url.partition("://")[0].lower()
     if scheme.startswith("postgres"):
-        yield "DB_URL", "psycopg", "postgres"
+        yield setting, "psycopg", "postgres"
     elif scheme.startswith("sqlite"):
-        yield "DB_URL", "aiosqlite", "sqlite"
+        yield setting, "aiosqlite", "sqlite"
 
 
 def _needed_modules(
@@ -94,6 +140,10 @@ def _needed_modules(
     yield from _database_modules(opts, cfg, env, registrar)
     if cfg.cache.driver == "redis" and not opts.cache_stores:
         yield "CACHE_DRIVER=redis", "redis", "redis"
+    # The failover cache uses Redis only when there is a connection for it.
+    failover = cfg.cache.driver == "failover" and not opts.cache_stores
+    if failover and {"cache", "default"} & configured_urls(opts, cfg).keys():
+        yield "CACHE_DRIVER=failover", "redis", "redis"
     if cfg.session.driver == "redis" and opts.session_store is None:
         yield "SESSION_DRIVER=redis", "redis", "redis"
     queue_names = {*dict(registrar.queue_connection_items), *(opts.queue_connections or {})}
@@ -134,8 +184,9 @@ def _risks(app: Any) -> Iterator[tuple[str, str]]:
     if metrics is not None and cfg.server.workers > 1:
         yield (
             "metrics.per_process",
-            f"{metrics.path} counts one worker only, and each scrape may reach another of the "
-            f"{cfg.server.workers}. Run one worker for each scraped address.",
+            f"{metrics.path} counts one process only. With SERVER_WORKERS={cfg.server.workers} "
+            "behind one address, each scrape may reach another: run one worker per scraped "
+            "address.",
         )
     if not cfg.app.key.get_secret_value().strip():
         yield (

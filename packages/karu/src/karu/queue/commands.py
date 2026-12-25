@@ -78,7 +78,8 @@ class QueueWorkCommand:
             server_cfg = getattr(getattr(c.app, "config", None), "server", None)
             raw_cfg_timeout = getattr(server_cfg, "shutdown_timeout", None)
             shutdown_timeout = float(raw_cfg_timeout) if raw_cfg_timeout is not None else None
-        await warn_about_state(c.app)
+        if self.with_ticks(c):  # a one-shot run would repeat the warnings every time
+            await warn_about_state(c.app)
         stop_event = getattr(c.app, "stop_event", None)
         worker = Worker(
             manager,

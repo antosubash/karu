@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from browser_helpers import is_ci
+from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci
 
 from karu.scaffold import scaffold_app
 
@@ -222,3 +222,13 @@ async def test_link_buttons_and_the_apps_own_classes(
     await plain.hover()
     assert await plain.evaluate(style, "backgroundColor") == "rgb(1, 2, 3)"
     assert await page.locator("#label").evaluate(style, "display") == "inline"
+
+
+@pytest.mark.e2e
+async def test_the_accent_of_a_brand_reaches_the_button(
+    ssr_app: str, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    await page.goto(ssr_app)
+    button = page.get_by_role("button", name="Say hello")
+    assert await button.evaluate(BUTTON_WITH_ANOTHER_ACCENT) == "rgb(153, 0, 0)"

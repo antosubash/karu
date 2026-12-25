@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from browser_helpers import is_ci, launch_chromium
+from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci, launch_chromium
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import FunctionModel
 
@@ -734,3 +734,17 @@ async def test_a_plain_form_is_usable_without_classes(
     first = await page.locator("main > a").first.bounding_box()
     second = await page.locator("main > a").last.bounding_box()
     assert second["x"] >= first["x"] + first["width"] + 8 or second["y"] > first["y"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("path", ["/notes", "/nothing-here"])
+async def test_the_accent_of_a_brand_reaches_the_page(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+    path: str,
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, _page_errors = browser_page
+    await page.goto(base_url + path, wait_until="networkidle")
+    button = page.locator("main .bg-accent, main button").last
+    assert await button.evaluate(BUTTON_WITH_ANOTHER_ACCENT) == "rgb(153, 0, 0)"

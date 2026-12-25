@@ -115,7 +115,7 @@ _AGENTS_TEXT = {
         "- `resources/js/pages/`: Inertia React pages.\n",
         "- Check and build the frontend: `pnpm run types:check` and `pnpm run build`\n",
         "| Inertia v3, React, Vite, SSR, live props"
-        " | `inertia-frontend` | `frontend-and-inertia.md` |\n",
+        " | `inertia-frontend` | `frontend-and-inertia.md`, `theming.md` |\n",
     ),
     "ssr": (
         "A Karu application that renders its pages on the server with Jinja2 templates.",

@@ -189,9 +189,15 @@ async def timeout[T](seconds: float, fn: Callable[[], Awaitable[T]]) -> T: ...
 @overload
 async def timeout[T](seconds: float, fn: Callable[[], T]) -> T: ...
 async def timeout(seconds: float, fn: TaskFn) -> Any:
-    """Run fn inside an asyncio.timeout context with isolated transaction state."""
-    async with asyncio.timeout(seconds):
-        return await _invoke_isolated(fn)
+    """Run fn inside an asyncio.timeout context in an isolated child task."""
+    child = asyncio.create_task(_invoke_isolated(fn))
+    try:
+        async with asyncio.timeout(seconds):
+            return await child
+    finally:
+        if not child.done():
+            child.cancel()
+            await asyncio.gather(child, return_exceptions=True)
 
 
 async def sleep(seconds: float) -> None:

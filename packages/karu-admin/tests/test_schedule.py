@@ -45,7 +45,8 @@ async def _open(
     options = app_options(AdminPackage(can_enter=anyone, can_operate=can_operate), DB_URL=url)
     options = dataclasses.replace(options, schedule=tasks)
     async with Browser(options) as client:
-        # No refresh_database(): its transaction would keep out a task that runs in the background.
+        # Dedicated DB per test; see test_running_a_task_by_hand_works_inside_refresh_database
+        # for RefreshDatabase coverage.
         await client.app.migrator().run()
         async with client.app.scope(), db.session() as session:
             session.add(ada := User(name="Ada", email="ada@example.com", password="x"))

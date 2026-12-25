@@ -341,14 +341,16 @@ def _lookup_test_tx(app: Any) -> TransactionScopeProtocol | None:
     if db is None or var is None:
         return None
     identity = str(getattr(db, "identity", ""))
-    return next((v for k, v in var.get() if k == identity), None)
+    found = next((v for k, v in var.get() if k == identity), None)
+    if found is not None and getattr(found, "closed", False):
+        return None
+    return found
 
 
 @contextlib.contextmanager
 def isolate_task_tx() -> Generator[None]:
     """Leave any caller app transaction while preserving an active RefreshDatabase test tx."""
-    next_tx = None if is_tx_suppressed() else _lookup_test_tx(current_app())
-    tx_token = _tx_scope.set(next_tx)
+    tx_token = _tx_scope.set(None)
     db_map_var = _loaded_db_tx_map_var()
     db_map_tok = db_map_var.set(()) if db_map_var is not None else None
     try:
@@ -378,9 +380,8 @@ def create_background_context(unit: UnitScope) -> contextvars.Context:
         request=None,
         locale=chosen_locale(),
     )
-    next_tx = None if is_tx_suppressed() else _lookup_test_tx(unit.app)
     snap = contextvars.copy_context()
-    snap.run(_tx_scope.set, next_tx)
+    snap.run(_tx_scope.set, None)
     snap.run(_clear_app_tx_state)
     snap.run(_unit_scope.set, bg_unit)
     snap.run(_locale_override.set, None)

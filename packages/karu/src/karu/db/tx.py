@@ -72,6 +72,7 @@ class TransactionScope:
         "_owner_task",
         "_turn",
         "as_committed",
+        "closed",
         "conn",
         "db",
         "depth",
@@ -101,6 +102,7 @@ class TransactionScope:
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
         self.as_committed: bool = False
+        self.closed: bool = False
         self.statement_savepoints: bool = False
 
     def check_owner(self) -> None:
@@ -340,5 +342,6 @@ async def open_root_tx(
             db._raise_mapped(exc)
         reset_db_tx(tokens)
     finally:
+        tx.closed = True
         await release()  # when cancelled, the callbacks are too
     await run_after_commit([*tx.observer_hooks("on_commit"), *callbacks])

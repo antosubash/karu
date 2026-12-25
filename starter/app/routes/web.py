@@ -28,10 +28,10 @@ def register(router: Router, cfg: Config) -> None:
         ValidateCSRFToken(),
     )
     router.middleware(*web_mw).group(_inertia_routes)
-    router.fallback(not_found.show)
 
 
 def _inertia_routes(router: Router) -> None:
+    router.fallback(not_found.show)  # in the group, so it has the session and language
     router.get("/", welcome.index).name("home")
     router.get("/notes", notes.index).name("notes.index")
     router.post("/notes", notes.store).name("notes.store")

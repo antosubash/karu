@@ -11,7 +11,14 @@ from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
 from karu.scaffold._api_template import API_TEMPLATE_FILES
-from karu.scaffold._common import agents_tokens, env_file_content, karu_extras, render_pyproject
+from karu.scaffold._common import (
+    agents_tokens,
+    env_example_content,
+    env_file_content,
+    karu_extras,
+    readme_services,
+    render_pyproject,
+)
 from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
 from karu.scaffold.source import resolve_karu_source, source_toml
 
@@ -178,6 +185,20 @@ def scaffold_app(
         description = "{{app_name}} built with Karu"
     pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
-    env = env_file_content(valid_name, generate_key(), db=db, redis=redis)
+    # Settings an API app starts with on a developer's machine; production sets its own.
+    extra = {"OPENAPI_ENABLED": "true"} if api else {}
+    if api and db == "sqlite":
+        # /ready only checks a database that the app has been told about.
+        extra["DB_URL"] = "sqlite+aiosqlite:///storage/karu.db"
+    example = target / ".env.example"
+    example.write_text(
+        env_example_content(
+            example.read_text(encoding="utf-8"), valid_name, db=db, redis=redis, extra=extra
+        ),
+        encoding="utf-8",
+    )
+    with (target / "README.md").open("a", encoding="utf-8") as readme:
+        readme.write(readme_services(valid_name, db=db, redis=redis))
+    env = env_file_content(valid_name, generate_key(), db=db, redis=redis, extra=extra)
     _write_env_file(target / ".env", env, force=force)
     return target

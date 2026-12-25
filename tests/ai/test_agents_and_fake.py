@@ -14,9 +14,10 @@ import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from pydantic_ai import Agent
+from pydantic_ai import Agent, ModelRequestTimeout
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.fallback import FallbackModel
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 import karu
@@ -90,10 +91,74 @@ async def test_missing_model_says_what_to_set(make_app: AppFactory) -> None:
 
 
 async def test_unknown_model_name_is_a_clear_error(make_app: AppFactory) -> None:
-    app = make_app({"AI_MODEL": "nobody:gpt"})
+    own = Agent("nobody:gpt", capabilities=[ai.Karu()], defer_model_check=True)
+    app = make_app()
     async with app.scope():
         with pytest.raises(ai.AIError, match="nobody:gpt"):
+            await own.run("hi")
+
+
+@pytest.mark.parametrize("model", ["antropic:claude-sonnet-5-6", "anthropic:", ":gpt"])
+def test_boot_refuses_a_model_it_could_not_build(model: str) -> None:
+    with pytest.raises(StartupError, match="AI_MODEL"):
+        _app({"AI_MODEL": model})
+    with pytest.raises(StartupError, match=r"Options\.ai_model"):
+        _app(ai_model=model)
+
+
+def test_boot_refuses_a_provider_that_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic_ai import providers
+
+    def missing(name: str) -> None:
+        raise ImportError("Please install `anthropic`.")
+
+    monkeypatch.setattr(providers, "infer_provider_class", missing)
+    with pytest.raises(StartupError, match="Please install `anthropic`"):
+        _app({"AI_MODEL": "anthropic:claude-sonnet-5-6"})
+
+
+def test_boot_does_not_build_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building it needs an API key, which a build step or a test run does not have."""
+    from pydantic_ai import providers
+
+    def build(**_: Any) -> None:
+        raise AssertionError("built at boot")
+
+    monkeypatch.setattr(providers, "infer_provider_class", lambda name: build)
+    _app({"AI_MODEL": "openai:gpt-6"})
+
+
+@pytest.mark.parametrize("timeout", ["-1", "nan", "inf"])
+def test_boot_validates_the_model_timeout(timeout: str) -> None:
+    with pytest.raises(StartupError, match="AI_TIMEOUT"):
+        _app({"AI_TIMEOUT": timeout})
+
+
+async def _hang(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    await asyncio.sleep(30)
+    raise AssertionError("not cancelled")
+
+
+async def test_a_hanging_model_times_out(make_app: AppFactory) -> None:
+    app = make_app({"AI_TIMEOUT": "0.05"}, ai_model=FunctionModel(_hang))
+    async with app.scope():
+        with pytest.raises(ModelRequestTimeout):
             await support.run("hi")
+
+
+async def test_an_agents_own_timeout_wins(make_app: AppFactory) -> None:
+    seen: list[float | None] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append((info.model_settings or {}).get("request_timeout"))
+        return ModelResponse(parts=[TextPart("ok")])
+
+    own = Agent(capabilities=[ai.Karu()], model_settings={"request_timeout": 7})
+    app = make_app(ai_model=FunctionModel(answer))
+    async with app.scope():
+        await support.run("hi")
+        await own.run("hi")
+    assert seen == [100.0, 7]
 
 
 def test_boot_validates_ai_settings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -104,6 +169,29 @@ def test_boot_validates_ai_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
     with pytest.raises(StartupError, match=r"karu\[ai\]"):
         _app({"AI_MODEL": "anthropic:claude-sonnet-5-6"})
+
+
+async def test_the_timeout_of_a_fallback_models_own_models_wins(make_app: AppFactory) -> None:
+    async def slow(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        await asyncio.sleep(0.2)
+        return ModelResponse(parts=[TextPart("ok")])
+
+    own: Any = {"request_timeout": 5}
+    both = FallbackModel(FunctionModel(slow, settings=own), FunctionModel(slow, settings=own))
+    app = make_app({"AI_TIMEOUT": "0.05"}, ai_model=both)
+    async with app.scope():
+        assert (await support.run("hi")).output == "ok"
+
+
+async def test_a_fallback_model_with_a_timeout_on_only_some_models_is_refused(
+    make_app: AppFactory,
+) -> None:
+    own: Any = {"request_timeout": 600}
+    mixed = FallbackModel(FunctionModel(_hang, settings=own), FunctionModel(_hang))
+    app = make_app(ai_model=mixed)
+    async with app.scope():
+        with pytest.raises(ai.AIError, match="every one or on none"):
+            await support.run("hi")
 
 
 async def test_agent_keeps_the_model_it_names(make_app: AppFactory) -> None:

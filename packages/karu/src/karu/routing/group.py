@@ -180,6 +180,8 @@ class GroupScope:
     json_only: bool | None = None
     precognitive: bool | None = None
     shareable: bool | None = None
+    implicit: bool = False
+    """Karu's own wrapper around ``Routes(api=...)`` and ``Routes(bare=...)``, not the app's."""
 
 
 class RouteGroup:
@@ -191,6 +193,9 @@ class RouteGroup:
 
     def _clone(self, **changes: Any) -> RouteGroup:
         return RouteGroup(self._router, replace(self._scope, **changes))
+
+    def _implicit(self) -> RouteGroup:
+        return self._clone(implicit=True)
 
     def prefix(self, value: str) -> RouteGroup:
         return self._clone(prefix=join_prefix(self._scope.prefix, value))

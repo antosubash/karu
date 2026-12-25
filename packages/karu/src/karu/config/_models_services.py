@@ -58,17 +58,20 @@ class AIConfig:
     model: str = ""
     conversation_store: str = "database"
     trace_content: bool = False
+    #: Seconds one request to a model may take, streaming included; ``0`` sets no limit.
+    timeout: float = 100.0
 
     def __post_init__(self) -> None:
         normalize_names(self, "conversation_store")
 
 
 def ai_from_env(env: Env, base: AIConfig) -> AIConfig:
-    """Load AIConfig from AI_MODEL, AI_CONVERSATION_STORE, and AI_TRACE_CONTENT."""
+    """Load AIConfig from AI_MODEL, AI_CONVERSATION_STORE, AI_TRACE_CONTENT and AI_TIMEOUT."""
     return AIConfig(
         model=env.string("AI_MODEL", base.model),
         conversation_store=env.string("AI_CONVERSATION_STORE", base.conversation_store),
         trace_content=env.bool_("AI_TRACE_CONTENT", base.trace_content),
+        timeout=env.float_("AI_TIMEOUT", base.timeout),
     )
 
 

@@ -80,6 +80,7 @@ class ColumnDef:
     dimensions: int | None = None
     is_nullable: bool = False
     default_value: Any = field(default=_MISSING)
+    using: str | None = None
     is_unique: bool = False
     unique_name: str | None = None
     is_indexed: bool = False
@@ -121,8 +122,14 @@ class ColumnDef:
         self.is_primary = True
         return self
 
-    def change(self) -> ColumnDef:
+    def change(self, *, using: str | None = None) -> ColumnDef:
+        """Change an existing column to this definition.
+
+        ``using`` is the SQL that gives the new value of each row, such as ``"trim(price)"``.
+        Without it, a value that doesn't fit the new type stops the migration.
+        """
         self.is_change = True
+        self.using = using
         return self
 
     def generated_as(self, expr: str, *, stored: bool = True) -> ColumnDef:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import Awaitable, Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NoReturn
@@ -12,7 +12,7 @@ from typing import Any, NoReturn
 from karu._internal.errors import KaruError
 from karu._internal.json import encode_json_str
 from karu._internal.scope import current_tx
-from karu.workflow.replay import Scope, active_scope, stored_key
+from karu.workflow.replay import Scope, active_scope, keyed_group, stored_key
 from karu.workflow.types import (
     StepFailedError,
     WorkflowCancelledError,
@@ -23,6 +23,7 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowTimeoutError,
     _BackendFailedError,
+    _RefusedError,
     _ScopeClosedError,
     _SuspendWorkflowError,
     _TurnEndedError,
@@ -85,6 +86,7 @@ class Journal:
         self._changed_at = asyncio.get_running_loop().time()
         self._changed = asyncio.Event()  # set, and replaced, whenever one of these changes
         self._unheard: set[tuple[str, str]] = set()  # failures the workflow was never told of
+        self._loaded_seq = max((ev.seq for ev in events), default=0)  # the last from before
         self._write_lock = asyncio.Lock()
         self._reached = 0  # the last event that this turn has replayed or saved
         # A turn may run inside a test's transaction, but nothing in it in one of its own.
@@ -142,6 +144,43 @@ class Journal:
             self._reached = max(self._reached, saved.seq)
         return name, key, saved
 
+    async def _enter_group(self, key: str | None) -> str:
+        """Return the name of a ``ctx.parallel()``, which must be the same one in every turn.
+
+        A mistake here ends the turn: which call hears of it can depend on timing, and another one
+        may have got results that aren't its own.
+        """
+        if self._ended is not None:
+            await self._stop(self._ended)
+        scope = self._check_open()
+        scope.last_used = self._reached
+        if key is not None:
+            group = keyed_group(key)
+        elif asyncio.current_task() is scope.task:
+            scope.counts["parallel"] += 1
+            group = f"parallel:{scope.counts['parallel']}"
+        else:
+            await self._refuse(
+                f"Workflow {self._run.name!r} calls ctx.parallel() without a key= in a task that "
+                "runs beside the workflow or step itself, such as one of asyncio.gather(). When "
+                "the run is replayed, the order of such calls can change, and they would get each "
+                "other's saved results. Give the call its own key=. To keep what this run has "
+                "saved, give every ctx.parallel() in this workflow or step the number of its "
+                'group in the history as the key, such as key="1" for "parallel:1".'
+            )
+        if ("parallel", group) in scope.used:
+            await self._refuse(
+                f"Workflow parallel {group!r} is used twice in {self._run.name!r}: give each "
+                "ctx.parallel() its own key= (in a loop, include the index). Calls without one "
+                "are numbered from 1."
+            )
+        scope.used.add(("parallel", group))
+        return group
+
+    async def _refuse(self, message: str) -> NoReturn:
+        """Fail the run, even if the workflow catches the error, and start nothing more."""
+        await self._stop(_RefusedError(message, self._scope()))
+
     def _opened_transaction(self) -> bool:
         tx: Any = current_tx()
         if tx is None or tx is not self._outer_tx:
@@ -187,17 +226,27 @@ class Journal:
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
         If it started anything after a failure, it may have handled that one, which then stays. So
-        does every failure it was told of if it ended because of a mistake of its own.
+        does every failure it was told of if it ended because of a mistake of its own. After a
+        refused ``ctx.parallel()``, though, neither it nor the steps around the call could react
+        to what failed in this turn. An older failure may be one that the replay didn't reach.
         """
-        scope = scope or self._root
+        is_refused = scope is None and isinstance(self._ended, _RefusedError)
+        inner = self._ended.scope if is_refused else scope or self._root
+        # How far each of these scopes had got when it last started something.
+        reached = {each.path: each.last_used for each in (inner.chain() if is_refused else [inner])}
         beside = [
             (event.kind, event.key)
             for event in self._history.values()
             if event.kind in _FAILURES
             and (failure := event.decode_payload()).get("final", True)
-            and failure["scope"] == scope.path
+            and failure["scope"] in reached
             and (
-                (event.kind, event.key) in self._unheard or (undoes and event.seq > scope.last_used)
+                (event.kind, event.key) in self._unheard
+                or (
+                    (undoes or is_refused)
+                    and event.seq > reached[failure["scope"]]
+                    and not (is_refused and event.seq <= self._loaded_seq)
+                )
             )
         ]
         return tuple(dict.fromkeys((*undoes, *beside)))
@@ -214,6 +263,31 @@ class Journal:
             if (kind, key) not in self._undone:
                 return key, self._history.get((kind, key))
             attempt += 1
+
+    def _branches_error(self, names: Iterable[str]) -> WorkflowError | None:
+        """The error of the first branch that failed. Undoing it runs all unfinished ones again."""
+        scope = self._scope()
+        failures: list[WorkflowEvent] = []
+        undoes: list[tuple[str, str]] = []
+        for name in names:
+            if ("step", stored_key(scope.key(name))) in self._history:
+                continue
+            key, failed = self._current_failure("step_failed", name)
+            undoes.append(("step_failed", key))
+            if failed is not None:
+                failures.append(failed)
+                continue
+            # Cut off, perhaps right after a failure that it could not react to any more.
+            inside = scope.for_attempt(name, is_branch=True).path
+            events = [event for event in self._history.values() if event.key.startswith(inside)]
+            last = max(events, key=lambda event: event.seq, default=None)
+            if last is not None and last.kind == "step_failed":
+                undoes.append((last.kind, last.key))
+        if not failures:
+            return None
+        error = self._saved_error(min(failures, key=lambda event: event.seq))
+        error._undoes += tuple(undoes)
+        return error
 
     def _saved_error(self, event: WorkflowEvent) -> WorkflowError:
         """The exception for a failure in the history: the same in every turn."""

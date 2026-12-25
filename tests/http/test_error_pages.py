@@ -1,0 +1,240 @@
+"""Errors answer with the right status, say what went wrong and reach the log."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from typing import Any
+
+from karu import Options, Routes
+from karu.config import LogConfig
+from karu.config.env import read_testing_env
+from karu.db import CheckViolationError, NotFoundError, UniqueViolationError, translate_db_error
+from karu.log.logger import create_logger
+from karu.middleware import MiddlewareStacks, Next
+from karu.routing import Router
+from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
+from karu.testing import TestClient
+from karu.view import ViewEngine
+from karu.web import (
+    Errors,
+    ForbiddenError,
+    Request,
+    Response,
+    TooManyAttemptsError,
+    html,
+    json_response,
+)
+
+_HTML = {"Accept": "text/html"}
+_JSON = {"Accept": "application/json"}
+
+
+def _options(routes: Any, *, env: dict[str, str] | None = None, **kw: Any) -> Options:
+    store = MemorySessionStore()
+
+    def mw(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(StartSession(store, lottery=(0, 100)))
+
+    values = {"SESSION_SECURE_COOKIE": "false", **(env or {})}
+    return Options(env=read_testing_env(values), routes=Routes(web=routes), middleware=mw, **kw)
+
+
+async def test_the_default_reporter_logs_the_traceback() -> None:
+    async def boom(request: Request) -> Response:
+        raise KeyError("price")
+
+    stream = io.StringIO()
+    async with TestClient(_options(lambda r: r.get("/boom", boom))) as client:
+        client.app.logger = create_logger(LogConfig(format="json"), stream=stream)
+        (await client.get("/boom", headers=_JSON)).assert_status(500)
+    assert "Traceback (most recent call last)" in stream.getvalue()
+    assert "in boom" in stream.getvalue()
+
+
+async def test_the_traceback_in_the_log_is_redacted() -> None:
+    async def boom(request: Request) -> Response:
+        raise RuntimeError("failed at https://bob:hunter2@example.com/x?token=abc123")
+
+    stream = io.StringIO()
+    async with TestClient(_options(lambda r: r.get("/boom", boom))) as client:
+        client.app.logger = create_logger(LogConfig(format="json"), stream=stream)
+        await client.get("/boom", headers=_JSON)
+    assert "Traceback" in stream.getvalue()
+    assert "hunter2" not in stream.getvalue()
+    assert "abc123" not in stream.getvalue()
+
+
+async def test_database_errors_answer_with_their_status() -> None:
+    async def missing(request: Request) -> Response:
+        raise NotFoundError("SELECT secret_column FROM things")
+
+    async def duplicate(request: Request) -> Response:
+        raise UniqueViolationError("UNIQUE constraint failed: users.email")
+
+    def routes(r: Router) -> None:
+        r.get("/missing", missing)
+        r.get("/duplicate", duplicate)
+
+    def show(request: Request, exc: BaseException) -> Response | None:
+        assert isinstance(exc, (NotFoundError, UniqueViolationError))  # hooks get the original
+        return None
+
+    async with TestClient(_options(routes, errors=Errors(render=show))) as client:
+        page = await client.get("/missing", headers=_HTML)
+        page.assert_status(404)
+        assert "secret_column" not in page.text
+        first = await client.get("/missing", headers=_JSON)
+        first.assert_status(404).assert_json({"message": "Not Found"})
+        second = await client.get("/duplicate", headers=_JSON)
+        second.assert_status(409).assert_json({"message": "Conflict"})
+    assert str(UniqueViolationError("users.email")) == "users.email"
+
+
+def test_check_violations_have_their_own_class() -> None:
+    class _Error(Exception):
+        sqlstate = "23514"
+
+    assert isinstance(translate_db_error(_Error("x"), "postgresql"), CheckViolationError)
+
+
+async def test_returning_a_dict_names_the_mistake() -> None:
+    async def wrong(request: Request) -> Any:
+        return {"ok": True}
+
+    async with TestClient(_options(lambda r: r.get("/wrong", wrong))) as client:
+        response = await client.get("/wrong", headers=_JSON)
+    response.assert_status(500)
+    assert "returned dict instead of a Response" in response.json()["message"]
+
+
+async def test_lockout_goes_back_to_the_form_with_the_wait() -> None:
+    async def form(request: Request) -> Response:
+        return json_response({"errors": request.session.errors()})
+
+    async def login(request: Request) -> Response:
+        raise TooManyAttemptsError(retry_after=42, field="email")
+
+    def routes(r: Router) -> None:
+        r.get("/login", form)
+        r.post("/login", login)
+
+    async with TestClient(_options(routes)) as client:
+        await client.get("/login")
+        locked = await client.post("/login", headers={**_HTML, "Referer": "http://localhost/login"})
+        locked.assert_status(303).assert_header("Retry-After", "42")
+        assert "wait 42 s" in (await client.get("/login")).text
+        refused = await client.post("/login", headers=_JSON)
+        refused.assert_status(429)
+
+
+async def test_expected_errors_get_a_short_page_and_server_errors_a_folded_one() -> None:
+    async def boom(request: Request) -> Response:
+        nothing: Any = None
+        return json_response({"at": Path(nothing)})
+
+    async with TestClient(_options(lambda r: r.get("/boom", boom))) as client:
+        missing = await client.get("/nope", headers=_HTML)
+        missing.assert_status(404)
+        assert "Traceback" not in missing.text
+        crashed = await client.get("/boom", headers=_HTML)
+    crashed.assert_status(500)
+    assert "Traceback" in crashed.text
+    assert "library frame" in crashed.text
+    assert "test_error_pages.py" in crashed.text
+
+
+async def test_the_production_page_hides_cookie_settings() -> None:
+    async def save(request: Request) -> Response:
+        return html("ok")
+
+    def routes(r: Router) -> None:
+        r.middleware(ValidateCSRFToken()).group(lambda g: g.post("/save", save))
+
+    async with TestClient(_options(routes, env={"APP_DEBUG": "false"})) as client:
+        response = await client.post("/save", headers=_HTML)
+    response.assert_status(419)
+    assert "SESSION_SECURE_COOKIE" not in response.text
+    assert 'dir="ltr"' in response.text
+
+
+async def test_a_fallback_in_a_group_has_the_group_middleware() -> None:
+    async def not_found(request: Request) -> Response:
+        return html("session" if request.session is not None else "none", status=404)
+
+    def routes(r: Router) -> None:
+        r.middleware(ValidateCSRFToken()).group(lambda g: g.fallback(not_found))
+
+    async with TestClient(_options(routes)) as client:
+        page = await client.get("/nope", headers=_HTML)
+        page.assert_status(404).assert_see("session")
+        for path, accept in (("/api/nope", _HTML), ("/logo.png", {"Accept": "image/*"})):
+            other = await client.get(path, headers=accept)
+            other.assert_status(404)
+            assert "session" not in other.text
+
+
+def test_a_fallback_cannot_be_under_a_prefix() -> None:
+    async def not_found(request: Request) -> Response:
+        return html("x")
+
+    router = Router()
+    try:
+        router.prefix("/admin").group(lambda g: g.fallback(not_found))
+    except ValueError as exc:
+        assert "fallback()" in str(exc)
+    else:
+        raise AssertionError("expected a ValueError")
+
+
+async def test_a_render_hook_with_a_wrong_result_is_reported() -> None:
+    async def boom(request: Request) -> Response:
+        raise KeyError("x")
+
+    def wrong(request: Request, exc: BaseException) -> Any:
+        return {"oops": True}
+
+    errors = Errors(render=wrong)
+    stream = io.StringIO()
+    async with TestClient(_options(lambda r: r.get("/boom", boom), errors=errors)) as client:
+        client.app.logger = create_logger(LogConfig(format="json"), stream=stream)
+        (await client.get("/boom", headers=_JSON)).assert_status(500)
+    assert "returned dict instead of a Response or None" in stream.getvalue()
+
+
+async def test_a_themed_page_never_sees_the_database_message(tmp_path: Path) -> None:
+    async def duplicate(request: Request) -> Response:
+        raise UniqueViolationError("UNIQUE constraint failed: users.secret_column")
+
+    (tmp_path / "errors").mkdir()
+    (tmp_path / "errors" / "409.html").write_text("themed: {{ exception }}", encoding="utf-8")
+    options = _options(lambda r: r.get("/duplicate", duplicate))
+    async with TestClient(options) as client:
+        client.app._views = ViewEngine(tmp_path)
+        page = await client.get("/duplicate", headers=_HTML)
+    page.assert_status(409).assert_see("themed: Conflict")
+    assert "secret_column" not in page.text
+
+
+async def test_an_api_fallback_still_registers() -> None:
+    async def not_found(request: Request) -> Response:
+        return json_response({"by": "api"}, status=404)
+
+    options = Options(env=read_testing_env({}), routes=Routes(api=lambda r: r.fallback(not_found)))
+    async with TestClient(options) as client:
+        (await client.get("/nope", headers=_JSON)).assert_json({"by": "api"})
+
+
+async def test_a_grouped_api_fallback_runs_the_group_of_the_api_stack() -> None:
+    async def not_found(request: Request) -> Response:
+        return json_response({"by": "api"}, status=404)
+
+    async def guard(request: Request, next: Next) -> Response:
+        raise ForbiddenError()
+
+    def routes(r: Router) -> None:
+        r.middleware(guard).group(lambda g: g.fallback(not_found))
+
+    options = Options(env=read_testing_env({}), routes=Routes(api=routes))
+    async with TestClient(options) as client:
+        (await client.get("/api/nope", headers=_JSON)).assert_status(403)

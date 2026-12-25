@@ -40,6 +40,9 @@ msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
 msgid "Chat requests must be application/json."
 msgstr "Los mensajes del chat deben enviarse como application/json."
 
+msgid "Conflict"
+msgstr "Conflicto"
+
 #, python-brace-format
 msgid "Could not reach the OAuth provider '{name}'."
 msgstr "No se pudo conectar con el proveedor de OAuth '{name}'."
@@ -581,6 +584,13 @@ msgstr "El cursor no corresponde a la columna de orden de esta lista."
 msgid "The cursor doesn't name a row."
 msgstr "El cursor no señala ninguna fila."
 
+#, python-brace-format
+msgid "The message is longer than {max} characters."
+msgstr "El mensaje supera los {max} caracteres."
+
+msgid "The message can't be read."
+msgstr "No se puede leer el mensaje."
+
 msgid "The field is invalid."
 msgstr "El campo no es válido."
 
@@ -723,6 +733,10 @@ msgstr "Este enlace ya no funciona: el proceso ha terminado."
 #, python-brace-format
 msgid "Timezone offset of {tz_expected} required, got {tz_actual}"
 msgstr "La zona horaria debe ser {tz_expected}, no {tz_actual}"
+
+#, python-brace-format
+msgid "Too many attempts. Please wait {seconds} s and try again."
+msgstr "Demasiados intentos. Espera {seconds} s y vuelve a intentarlo."
 
 msgid "Too Many Requests"
 msgstr "Demasiadas solicitudes"

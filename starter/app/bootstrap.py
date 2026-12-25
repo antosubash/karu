@@ -29,8 +29,8 @@ def register(registrar: Registrar) -> None:
 
 def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:
     del cfg
-    # Every response, also a 404 or 405, gets the browser's language. The web routes add
-    # SetLocale() again after the session, which holds the visitor's own choice.
+    # Every response, also a 405 or an unknown API address, gets the browser's language. The
+    # web routes add SetLocale() again after the session, which holds the visitor's own choice.
     stacks.global_.append(SetLocale())
 
 

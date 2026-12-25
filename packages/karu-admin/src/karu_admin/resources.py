@@ -105,6 +105,9 @@ class Section:
     fields: tuple[Field, ...]
     listed: tuple[Field, ...]
     search: tuple[InstrumentedAttribute[Any], ...]
+    search_references: bool
+    """Whether a search also looks at the titles of what the records refer to."""
+
     rules: tuple[FieldRule, ...]
     can_view: Ability[Any]
     can_create: Ability[Any]
@@ -180,7 +183,12 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         named = (fields[name] for name in _TITLES if name in fields)
         title = next((f for f in named if _is_text(f.column)), None)
     else:
-        title = fields[_checked(resource, resource.title, hidden)]
+        title = fields.get(_checked(resource, resource.title, hidden))
+        if title is None or not _is_text(title.column):
+            raise ValueError(
+                f"title= needs a text column of {model.__name__} that the panel shows, "
+                f"not {resource.title.key!r}."
+            )
     deletes = resource.can_delete is not no_one
     if deletes:
         _check_deletion(mapper)
@@ -195,6 +203,7 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         fields=tuple(fields.values()),
         listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
         search=tuple(search),
+        search_references=resource.search is None or bool(resource.search),
         rules=tuple(resource.rules),
         can_view=ability(resource.can_view),
         can_create=ability(resource.can_create),

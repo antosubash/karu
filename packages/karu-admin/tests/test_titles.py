@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 from admin_app import Browser, app_options
 from karu import db, orm
@@ -14,6 +15,7 @@ from karu.schema import Blueprint, Schema
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu_admin import AdminPackage, Resource, anyone, titles
+from karu_admin.resources import sections_of
 
 
 class Base(orm.Model, DeclarativeBase):
@@ -47,6 +49,17 @@ async def _create(schema: Schema) -> None:
 
     await schema.create("customers", customers)
     await schema.create("visits", visits)
+
+    def codes(t: Blueprint) -> None:
+        t.string("id").primary()
+        t.string("name")
+
+    def items(t: Blueprint) -> None:
+        t.id()
+        t.string("code_id")
+
+    await schema.create("codes", codes)
+    await schema.create("items", items)
 
 
 _VISITS = Resource(Visit, can_create=anyone, can_edit=anyone, can_delete=anyone)
@@ -97,3 +110,35 @@ async def test_a_long_list_is_not_offered(database: str, monkeypatch: Any) -> No
     async with _panel(database, Resource(Customer), _VISITS) as client:
         page = await client.get("/admin/data/visits/new")
         page.assert_dont_see("<option").assert_see('type="number"')
+
+
+class Code(Base):
+    """Has a key that an address writes differently."""
+
+    __tablename__ = "codes"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    name: Mapped[str]
+
+
+class Item(Base):
+    __tablename__ = "items"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    code_id: Mapped[str] = mapped_column(sa.ForeignKey("codes.id"))
+
+
+async def test_a_key_with_a_slash_can_be_chosen(database: str) -> None:
+    async with _panel(database, Resource(Code), Resource(Item, can_create=anyone)) as client:
+        async with db.session() as session:
+            session.add(Code(id="a/b", name="Slash"))
+        (await client.get("/admin/data/items/new")).assert_see('value="a/b">Slash')
+        sent = await client.post("/admin/data/items/new", data={"code_id": "a/b"})
+        sent.assert_status(303)
+        (await client.get("/admin/data/items?q=slas")).assert_see_text("1 record")
+
+
+@pytest.mark.parametrize("title", [Customer.id, Visit.customer_id])
+def test_a_title_has_to_be_text(title: Any) -> None:
+    with pytest.raises(ValueError, match="title= needs a text column"):
+        sections_of([Resource(title.class_, title=title)])

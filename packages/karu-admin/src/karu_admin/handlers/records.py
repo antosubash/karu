@@ -55,6 +55,7 @@ async def index(request: Request) -> Response:
             "records": found.map(lambda record: _row(section, record, links, names)),
             "can_create": await allows(section.can_create),
             "term": term,
+            "searchable": bool(section.search) or await _refers_by_name(section),
             "link": partial(_list_address, section, q=term, deleted=int(deleted)),
             "deleted": deleted,
             "sort": _sort_value(field, descending),
@@ -160,6 +161,16 @@ async def _targets(fields: Iterable[Field]) -> set[str]:
     sections = services_of(Settings).sections
     names = {field.points_to for field in fields if field.points_to}
     return {name for name in names if await allows(sections[name].can_view)}
+
+
+async def _refers_by_name(section: Section) -> bool:
+    """Return whether a search can find records by what they refer to."""
+    if not section.search_references:
+        return False
+    for field in section.fields:
+        if await named_target(field.points_to):
+            return True
+    return False
 
 
 async def _names(

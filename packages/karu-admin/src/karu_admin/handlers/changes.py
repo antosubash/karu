@@ -217,7 +217,7 @@ async def _offer(item: Input, shown: dict[str, Any]) -> None:
     target = await named_target(item.field.points_to)
     if target is None or (choices := await choices_of(target)) is None:
         return
-    names = {key_text(key): name for key, name in choices}
+    names = {item.text(key): name for key, name in choices}  # as the form reads it back
     if (value := shown["value"]) and value not in names:  # one that is gone, or not one at all
         names[value] = value
     shown |= {"kind": "choice", "choices": names, "long": False}

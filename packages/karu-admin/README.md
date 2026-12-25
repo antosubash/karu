@@ -49,10 +49,10 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 
 | Option | What it sets |
 | --- | --- |
-| `title` | The column that names a record, such as `Post.title`. By default `name`, `title` or `label`, if the panel shows one |
+| `title` | The text column that names a record, such as `Post.title`. By default `name`, `title` or `label`, if the panel shows one |
 | `singular` | What one record is called, as in "New: Post". By default the class name |
 | `columns` | The columns of the list. By default the first six |
-| `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key |
+| `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key, and by the title of what it refers to, unless this is `()` |
 | `label` | The heading. Write `gettext_noop("Notes")` to translate it with your app |
 | `labels` | What to call the fields: `{"body": gettext_noop("Text")}`. By default made from their names |
 | `name` | The name in the address. By default the table's |

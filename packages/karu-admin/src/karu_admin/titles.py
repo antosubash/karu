@@ -54,7 +54,7 @@ async def choices_of(section: Section) -> list[tuple[Any, str]] | None:
 async def referring_to(section: Section, term: str) -> list[sa.ColumnElement[bool]]:
     """Return how to find the records that refer to one whose title has ``term`` in it."""
     parts: list[sa.ColumnElement[bool]] = []
-    for field in section.fields:
+    for field in section.fields if section.search_references else ():
         target = await named_target(field.points_to)
         if target and target.title:
             matching = sa.select(target.key)

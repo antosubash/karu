@@ -1,6 +1,6 @@
 [project]
 name = "karu"
-version = "0.0.4"
+version = "0.0.5"
 description = "A full-stack, async-first Python web framework"
 readme = "README.md"
 license = "MIT"

@@ -11,7 +11,8 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Response
 
-from karu_pages.renderer import render_blocks, safe_json
+from karu_pages.mounts import safe_json
+from karu_pages.renderer import render_blocks
 from karu_pages.settings import Settings
 from karu_pages.urls import address
 
@@ -26,7 +27,9 @@ async def editor_view(
 ) -> Response:
     """Render the editor for one record, ``kind`` being ``page`` or ``synced``."""
     settings = services_of(Settings)
-    canvas_html = await render_blocks(blocks, editing=True, registry=settings.registry)
+    canvas_html = await render_blocks(
+        blocks, editing=True, registry=settings.registry, locale=record.get("locale")
+    )
     current = user()
     actor_id = current.auth_id() if current is not None else ""
     bootstrap = {

@@ -91,6 +91,12 @@ def is_valid_locale(locale: str) -> bool:
     return bool(locale and len(locale) <= 16 and _LOCALE_VALID.fullmatch(locale))
 
 
+def payload_locale(payload: Mapping[str, Any]) -> str | None:
+    """Return the valid ``locale`` sent with an editor request, if any."""
+    locale = normalize_locale(str(payload.get("locale") or ""), default="")
+    return locale if is_valid_locale(locale) else None
+
+
 def safe_url(value: str) -> str | None:
     """Return ``value`` if it is a safe link/image URL, or ``None`` if rejected.
 

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from email.utils import format_datetime
 from typing import Any
 from urllib.parse import urlencode
 
 import sqlalchemy as sa
-from karu import db, jsonlib, require_app, services_of
+from karu import db, require_app, services_of
 from karu.db import NotFoundError
 from karu.i18n import current_locale
 from karu.i18n import gettext as _
@@ -18,7 +19,12 @@ from karu.view import view
 from karu.web import Request, Response, redirect
 from markupsafe import Markup
 
-from karu_pages.blocks import BlockValidationError, validate_prop_value, video_source_info
+from karu_pages.blocks import (
+    BlockValidationError,
+    normalize_locale,
+    validate_prop_value,
+    video_source_info,
+)
 from karu_pages.caching import (
     apply_public_cache_headers,
     compute_etag,
@@ -29,6 +35,7 @@ from karu_pages.caching import (
 )
 from karu_pages.components import BlockContext, Component, ComponentRegistry
 from karu_pages.models import Page, PageRedirect, PageSnapshot
+from karu_pages.mounts import client_mount
 from karu_pages.richtext import render_richtext
 from karu_pages.settings import Settings
 from karu_pages.urls import address, page_public_url, public_address
@@ -67,41 +74,6 @@ _CANVAS_BLOCK_TPL = Markup(
     '<div class="kp-block-body">{body}</div>'
     "</div>"
 )
-_CLIENT_MOUNT_TPL = Markup(
-    '<div class="{cls}" data-kp-client="{widget}" data-kp-block-id="{id}">'
-    "{fallback}"
-    '<script type="application/json" class="kp-client-props">{payload}</script>'
-    "</div>"
-)
-_CLIENT_FALLBACK_TPL = Markup('<div class="kp-map-fallback">{text}</div>')
-
-
-def safe_json(value: Any) -> Markup:  # noqa: ANN401 - arbitrary JSON-serializable payload
-    """Serialize ``value`` to JSON safe for ``<script type="application/json">``."""
-    return Markup(jsonlib.html_safe_json_dumps(value))  # noqa: S704 - HTML-escaped JSON payload
-
-
-def client_mount(
-    widget: str,
-    props: Mapping[str, Any],
-    *,
-    block_id: str = "",
-    class_name: str = "kp-client-root",
-    fallback: str | Markup = "",
-) -> Markup:
-    """Emit a CSP-safe hydration root mounted by ``window.KaruPages.register(widget, fn)``."""
-    rendered_fallback = (
-        fallback
-        if isinstance(fallback, Markup)
-        else (_CLIENT_FALLBACK_TPL.format(text=fallback) if fallback else Markup(""))
-    )
-    return _CLIENT_MOUNT_TPL.format(
-        cls=class_name,
-        widget=widget,
-        id=block_id,
-        fallback=rendered_fallback,
-        payload=safe_json(dict(props)),
-    )
 
 
 def _resolve_locale(explicit: str | None) -> str:
@@ -159,20 +131,39 @@ async def find_homepage(*, locale: str | None = None) -> Page | None:
         ).first()
 
 
+@contextmanager
+def _telling_the_locale(locale: str | None) -> Generator[None]:
+    """Tell the blocks rendered meanwhile that they belong to a page in ``locale``, if given."""
+    if not locale:
+        yield
+        return
+    token = _CURRENT_PAGE_LOCALE.set(locale)
+    try:
+        yield
+    finally:
+        _CURRENT_PAGE_LOCALE.reset(token)
+
+
 async def render_blocks(
     blocks: Sequence[Mapping[str, Any]],
     *,
     editing: bool = False,
     registry: ComponentRegistry | None = None,
+    locale: str | None = None,
 ) -> Markup:
-    """Render a sequence of block dicts into HTML using the active app's component registry."""
+    """Render a sequence of block dicts into HTML using the active app's component registry.
+
+    ``locale`` is the language of the page the blocks belong to. Without it, the blocks are
+    told the language of the page being rendered, or else of the request.
+    """
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    parts = [
-        await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
-        for block in blocks
-        if isinstance(block, Mapping)
-    ]
+    with _telling_the_locale(locale):
+        parts = [
+            await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
+            for block in blocks
+            if isinstance(block, Mapping)
+        ]
     return Markup("\n").join(part for part in parts if part)
 
 
@@ -181,11 +172,13 @@ async def render_single_block(
     *,
     editing: bool = False,
     registry: ComponentRegistry | None = None,
+    locale: str | None = None,
 ) -> Markup:
     """Render a single block dict (including any nested slots) into HTML."""
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
+    with _telling_the_locale(locale):
+        return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
 
 
 async def _render_page_with_types(
@@ -257,7 +250,10 @@ async def render_snapshot_preview(
     types_tok = _RENDERED_TYPES.set(rendered_types)
     try:
         content = await render_blocks(
-            snapshot.blocks or [], editing=False, registry=settings.registry
+            snapshot.blocks or [],
+            editing=False,
+            registry=settings.registry,
+            locale=snapshot.locale,
         )
     finally:
         _RENDERED_TYPES.reset(types_tok)
@@ -378,19 +374,20 @@ async def _serve_public_page(
     html = resp.body.decode("utf-8") if isinstance(resp.body, (bytes, bytearray)) else ""
     etag = compute_etag(html)
     last_mod = format_datetime(page.updated_at, usegmt=True) if page.updated_at else None
-    if template is None and settings.cache_ttl > 0:
+    cache_ttl = settings.cache_ttl
+    if not all(settings.registry.cacheable(name) for name in rendered_types):
+        # Its content changes without the page being saved: keep no copy and have browsers
+        # and proxies ask again, which the ETag keeps cheap.
+        cache_ttl, last_mod = 0, None
+    if template is None and cache_ttl > 0:
         await put_cached_page(
             cache_slug,
             cache_locale,
             {"html": html, "etag": etag, "last_modified": last_mod},
         )
     if matches_etag(request, etag):
-        return not_modified_response(
-            etag=etag, cache_ttl=settings.cache_ttl, last_modified=last_mod
-        )
-    return apply_public_cache_headers(
-        resp, etag=etag, cache_ttl=settings.cache_ttl, last_modified=last_mod
-    )
+        return not_modified_response(etag=etag, cache_ttl=cache_ttl, last_modified=last_mod)
+    return apply_public_cache_headers(resp, etag=etag, cache_ttl=cache_ttl, last_modified=last_mod)
 
 
 async def _find_redirect(slug: str, target_locale: str) -> PageRedirect | None:
@@ -545,7 +542,12 @@ async def _invoke_component(
 ) -> Markup:
     if component.render is not None:
         ctx = BlockContext(
-            block_id=block_id, type=component.type, props=props, slots=slots, editing=editing
+            block_id=block_id,
+            type=component.type,
+            props=props,
+            slots=slots,
+            editing=editing,
+            locale=_page_locale(),
         )
         rendered = component.render(ctx)
         if inspect.isawaitable(rendered):
@@ -562,6 +564,7 @@ async def _invoke_component(
             "props": props,
             "slots": slots,
             "editing": editing,
+            "page_locale": _page_locale(),
             "paragraphs": _split_paragraphs,
             "client_mount": client_mount,
             "render_richtext": render_richtext,
@@ -572,6 +575,11 @@ async def _invoke_component(
         },
     )
     return Markup(html)  # noqa: S704 - Jinja2 autoescaped template output
+
+
+def _page_locale() -> str:
+    """Return the language of the page whose blocks are being rendered."""
+    return normalize_locale(_CURRENT_PAGE_LOCALE.get() or current_locale())
 
 
 def _split_paragraphs(text: str) -> list[str]:

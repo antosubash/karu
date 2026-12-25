@@ -1,0 +1,102 @@
+"""A published page tells its own language, to the browser and to its blocks."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import sqlalchemy as sa
+from karu.testing import TestClient
+from markupsafe import Markup
+from pages_app import Browser, app_options, create_user, sign_in
+
+from karu_pages import BlockContext, Component, Page, PagesPackage, anyone
+
+_HEADING = {"id": "h1", "type": "heading", "props": {"text": "Hello", "level": "h1"}}
+
+
+def _language(ctx: BlockContext) -> Markup:
+    return Markup("<p>language:{}</p>").format(ctx.locale)
+
+
+_LANGUAGE = Component(type="language", label="Language", render=_language)
+
+
+async def _publish(client: TestClient, *, locale: str, blocks: list[Any]) -> None:
+
+    async with client.app.db.session() as session:
+        session.add(
+            Page(
+                title="Welcome",
+                slug=f"welcome-{locale}",
+                locale=locale,
+                status="published",
+                blocks=blocks,
+                published_blocks=blocks,
+            )
+        )
+
+
+async def test_the_direction_is_the_one_of_the_page_not_of_the_visitor() -> None:
+    async with Browser(app_options(PagesPackage())) as client, client.refresh_database():
+        await _publish(client, locale="en", blocks=[_HEADING])
+        await _publish(client, locale="ar", blocks=[_HEADING])
+
+        arabic = {"accept-language": "ar"}
+        english = await client.get("/pages/welcome-en?locale=en", headers=arabic)
+        english.assert_ok().assert_see('<html lang="en" dir="ltr">')
+        right_to_left = await client.get("/pages/welcome-ar?locale=ar")
+        right_to_left.assert_ok().assert_see('<html lang="ar" dir="rtl">')
+
+
+async def test_a_block_is_told_the_language_of_its_page() -> None:
+    package = PagesPackage(can_edit=anyone, components=(_LANGUAGE,))
+    block = {"id": "l1", "type": "language"}
+    async with Browser(app_options(package)) as client, client.refresh_database():
+        await _publish(client, locale="ar", blocks=[block])
+        shown = await client.get("/pages/welcome-ar?locale=ar")
+        shown.assert_ok().assert_see("language:ar")
+
+        # The canvas of the editor is told the language of the page being edited.
+        await create_user(client)
+        await sign_in(client)
+        session = await client.get("/builder/session", headers={"accept": "application/json"})
+        token = {"x-csrf-token": session.json()["csrf_token"]}
+        tree = await client.post(
+            "/builder/render", json={"blocks": [block], "locale": "ar"}, headers=token
+        )
+        assert "language:ar" in tree.json()["html"]
+        single = await client.post(
+            "/builder/render-block", json={"block": block, "locale": "ar"}, headers=token
+        )
+        assert "language:ar" in single.json()["html"]
+
+
+async def test_a_page_with_an_uncached_block_is_rendered_again() -> None:
+    posts = ["First post"]
+
+    def latest(ctx: BlockContext) -> Markup:
+        return Markup("<p>{}</p>").format(posts[-1])
+
+    package = PagesPackage(
+        components=(Component(type="latest", label="Latest", render=latest, cache=False),)
+    )
+    async with Browser(app_options(package)) as client, client.refresh_database():
+        await _publish(client, locale="en", blocks=[{"id": "p1", "type": "latest"}])
+        first = await client.get("/pages/welcome-en")
+        first.assert_ok().assert_see("First post")
+        assert "no-cache" in first.headers["cache-control"]
+
+        posts.append("Second post")
+        (await client.get("/pages/welcome-en")).assert_ok().assert_see("Second post")
+
+
+async def test_the_editor_opens_with_the_language_of_the_page() -> None:
+    package = PagesPackage(can_edit=anyone, components=(_LANGUAGE,))
+    async with Browser(app_options(package)) as client, client.refresh_database():
+        await _publish(client, locale="ar", blocks=[{"id": "l1", "type": "language"}])
+        await create_user(client)
+        await sign_in(client)
+        async with client.app.db.session(read_only=True) as session:
+            page = (await session.scalars(sa.select(Page))).one()
+
+        (await client.get(f"/builder/{page.id}/edit")).assert_ok().assert_see("language:ar")

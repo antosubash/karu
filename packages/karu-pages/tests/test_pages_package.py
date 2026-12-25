@@ -21,8 +21,8 @@ from pages_app import Browser, app_options, create_user, sign_in
 import karu_pages
 import karu_pages.handlers as handlers_pkg
 from karu_pages import BlockContext, Component, PagesPackage, Prop, anyone
+from karu_pages.mounts import safe_json
 from karu_pages.package import _register_schedule
-from karu_pages.renderer import safe_json
 
 SOURCE = Path(karu_pages.__file__).parent
 STANDARD_HANDLER_VERBS = frozenset(

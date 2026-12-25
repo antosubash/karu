@@ -453,13 +453,21 @@
     state.blockRenderSeq += 1;
   }
 
+  // A synced section has no language of its own.
+  function canvasLocale() {
+    return isSynced ? undefined : state.page.locale;
+  }
+
   async function syncCanvasFromServer() {
     cancelPendingBlockRender();
     const seq = ++state.renderSeq;
     const reqEditSeq = state.editSeq;
     state.canvasStale = true;
     try {
-      const payload = await apiJson(urls.render, "POST", { blocks: state.blocks });
+      const payload = await apiJson(urls.render, "POST", {
+        blocks: state.blocks,
+        locale: canvasLocale(),
+      });
       if (seq !== state.renderSeq) return;
       // Refused values are drawn as their defaults: keep what was typed.
       if (reqEditSeq === state.editSeq && !(payload.errors || []).length) {
@@ -503,7 +511,10 @@
         return;
       }
       try {
-        const payload = await apiJson(urls.render_block, "POST", { block: loc.block });
+        const payload = await apiJson(urls.render_block, "POST", {
+          block: loc.block,
+          locale: canvasLocale(),
+        });
         if (reqSeq !== state.blockRenderSeq || canvasSeq !== state.renderSeq) return;
         const existingEl = canvasRootEl.querySelector(
           `[data-block-id="${CSS.escape(blockId)}"]`
@@ -1867,6 +1878,8 @@
         state.page.locale = pageLocaleInput.value;
         markDirty(true);
       });
+      // Blocks can show different things in each language.
+      pageLocaleInput.addEventListener("change", syncCanvasFromServer);
     }
 
     if (pageDescInput) {

@@ -74,6 +74,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Title it as a conventional commit, such as `fix(queue): ...`.
 - **Every pull request** — code, docs, tests, config, or CI — must be reviewed against [`REVIEW.md`](REVIEW.md) before opening and before merging. Never merge a pull request until its final diff has passed a clean [`REVIEW.md`](REVIEW.md) review with its summary posted as a PR comment.
 - Never publish a release without the maintainer's go-ahead.
+- New `CHANGELOG.md` entries go under `[Unreleased]`. The release workflow moves them under the number and date of the release, and stops if there is nothing to release.
 - Releases are patch releases unless the maintainer names another bump. Run the release workflow with its default, `patch`, and don't write a changelog section, guide or dependency minimum that needs any other number. PyPI never takes a file name twice, so a number that was once published stays used: the workflow lists them and skips them.
 
 ## Review and Ship

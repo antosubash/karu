@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Several workers:** an app that names no `BROADCAST_DRIVER` and registers no channel now starts with several workers, such as a new `--api` app. A broadcast then raises until you name a driver. Before, every worker failed to start and Uvicorn kept restarting them.
 - **`karu new --ssr`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
 
 ## [0.0.4] - 2026-12-25

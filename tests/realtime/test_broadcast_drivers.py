@@ -229,7 +229,10 @@ async def test_log_and_null_drivers_and_boot_validation() -> None:
     with pytest.raises(StartupError, match="only reaches sockets in its own process"):
         _app({"BROADCAST_DRIVER": "local", "SERVER_WORKERS": "4"})
     with pytest.raises(StartupError, match="only reaches sockets in its own process"):
-        _app({"WEB_CONCURRENCY": "2"})
+        _app(
+            {"WEB_CONCURRENCY": "2"},
+            register=lambda r: r.channel("private-board.{board}", lambda _ws, board: True),
+        )
     with pytest.raises(StartupError, match="Redis connection 'default' is not configured"):
         _app({"BROADCAST_DRIVER": "redis"})
     with pytest.raises(StartupError, match="BROADCAST_PREFIX"):
@@ -239,6 +242,13 @@ async def test_log_and_null_drivers_and_boot_validation() -> None:
     ok = _app({"BROADCAST_DRIVER": "redis", "REDIS_URL": _DUMMY_REDIS_URL, "SERVER_WORKERS": "4"})
     assert isinstance(ok.broadcaster.driver, RedisDriver)
     assert ok.config.server.workers == 4
+
+
+async def test_several_workers_start_without_a_driver_and_refuse_to_publish() -> None:
+    app = _app({"WEB_CONCURRENCY": "4"})
+    async with app, app.scope():
+        with pytest.raises(RuntimeError, match="BROADCAST_DRIVER is not set"):
+            await app.broadcaster.publish("news", "published", {})
 
 
 async def test_registrar_channel_registers_hub_authorizers() -> None:

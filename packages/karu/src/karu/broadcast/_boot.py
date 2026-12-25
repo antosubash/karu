@@ -8,7 +8,7 @@ from typing import Any
 from karu._internal.redis_config import configured_urls
 from karu.broadcast.broadcaster import Broadcaster
 from karu.broadcast.context import broadcast_on_app, excluded_socket
-from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver
+from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver, UnsharedDriver
 from karu.broadcast.redis_driver import RedisDriver
 from karu.config._models_broadcast import BROADCAST_DRIVERS
 from karu.package import Hook
@@ -19,8 +19,14 @@ __all__ = ["BroadcastAppMixin", "init_broadcast_state", "validate_broadcast_conf
 _PREFIX_RE = re.compile(r"[A-Za-z0-9_.:{}\-]{1,64}")
 
 
-def validate_broadcast_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
-    """Fail fast on unknown drivers, bad sizes, missing Redis, and local + workers > 1."""
+def validate_broadcast_config(
+    opts: Any, cfg: Any, env: Any, registrar: Any, errors: list[Exception]
+) -> None:
+    """Fail fast on unknown drivers, bad sizes, missing Redis, and local + workers > 1.
+
+    With several workers, ``local`` is refused when the app chose it or registers a channel.
+    Otherwise it is only the default, and the app may not broadcast at all: see UnsharedDriver.
+    """
     bcfg, workers = cfg.broadcast, int(cfg.server.workers)
     driver = bcfg.driver
     if workers < 1:
@@ -40,7 +46,8 @@ def validate_broadcast_config(opts: Any, cfg: Any, errors: list[Exception]) -> N
                 f"(got {bcfg.presence_heartbeat}s / {bcfg.presence_ttl}s)."
             )
         )
-    if driver == "local" and workers > 1:
+    chosen = opts.config is not None or bool(env.string("BROADCAST_DRIVER").strip())
+    if driver == "local" and workers > 1 and (chosen or registrar.channel_items):
         errors.append(
             ValueError(
                 f"BROADCAST_DRIVER='local' only reaches sockets in its own process, but the server "
@@ -84,7 +91,8 @@ def _build_driver(app: Any, hub: ChannelHub) -> Any:
         return LogDriver(app.logger)
     if bcfg.driver == "null":
         return NullDriver()
-    return LocalDriver(hub, history=bcfg.history, history_ttl=bcfg.history_ttl)
+    local = UnsharedDriver if app.config.server.workers > 1 else LocalDriver
+    return local(hub, history=bcfg.history, history_ttl=bcfg.history_ttl)
 
 
 def init_broadcast_state(app: Any, registrar: Any) -> None:

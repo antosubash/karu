@@ -1,0 +1,1313 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: karu-pages\n"
+"Language: es\n"
+"Plural-Forms: nplurals=3; plural=(n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "About page"
+msgstr "Página Acerca de"
+
+msgid "Actions"
+msgstr "Acciones"
+
+msgid "Add an image URL in the inspector"
+msgstr "Añade una URL de imagen en el inspector"
+
+msgid "Add item"
+msgstr "Añadir elemento"
+
+msgid "All"
+msgstr "Todas"
+
+msgid "Another page already uses this slug."
+msgstr "Otra página ya usa este slug."
+
+msgid "Back to pages"
+msgstr "Volver a las páginas"
+
+msgid "Blank page"
+msgstr "Página en blanco"
+
+msgid "Block"
+msgstr "Bloque"
+
+msgid "Blocks"
+msgstr "Bloques"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Components"
+msgstr "Componentes"
+
+msgid "Could not save changes"
+msgstr "No se pudieron guardar los cambios"
+
+msgid "Create & open editor"
+msgstr "Crear y abrir el editor"
+
+msgid "Create your first page"
+msgstr "Crea tu primera página"
+
+msgid "Create, arrange, and publish pages with drag-and-drop components."
+msgstr "Crea, organiza y publica páginas con componentes de arrastrar y soltar."
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Delete page"
+msgstr "Eliminar página"
+
+msgid "Delete this page permanently?"
+msgstr "¿Eliminar esta página permanentemente?"
+
+msgid "Description cannot exceed 500 characters."
+msgstr "La descripción no puede superar los 500 caracteres."
+
+msgid "Desktop"
+msgstr "Escritorio"
+
+msgid "Draft"
+msgstr "Borrador"
+
+msgid "Drag a component from the left or click one to start building."
+msgstr "Arrastra un componente desde la izquierda o haz clic en uno para empezar."
+
+msgid "Drag to reorder"
+msgstr "Arrastra para reordenar"
+
+msgid "Drop blocks here"
+msgstr "Suelta bloques aquí"
+
+msgid "Duplicate"
+msgstr "Duplicar"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Email"
+msgstr "Correo electrónico"
+
+msgid "Expected a JSON object with a 'block' object."
+msgstr "Se esperaba un objeto JSON con un objeto 'block'."
+
+msgid "Expected a JSON object with a 'blocks' list."
+msgstr "Se esperaba un objeto JSON con una lista 'blocks'."
+
+msgid "Filter by status"
+msgstr "Filtrar por estado"
+
+msgid "Filter components"
+msgstr "Filtrar componentes"
+
+msgid "Filter components…"
+msgstr "Filtrar componentes…"
+
+msgid "Give your page a title and choose a starting layout."
+msgstr "Dale un título a tu página y elige una plantilla inicial."
+
+msgid "Heading, story paragraphs, and key stats."
+msgstr "Encabezado, párrafos de historia y estadísticas clave."
+
+msgid "Hero banner, feature cards, and call to action."
+msgstr "Banner principal, tarjetas de características y llamada a la acción."
+
+msgid "Inspector"
+msgstr "Inspector"
+
+msgid "Item"
+msgstr "Elemento"
+
+msgid "Landing page"
+msgstr "Página de destino"
+
+msgid "Layers"
+msgstr "Capas"
+
+msgid "Leave empty to generate from title"
+msgstr "Déjalo vacío para generarlo del título"
+
+msgid "Meta description"
+msgstr "Meta descripción"
+
+msgid "Mobile"
+msgstr "Móvil"
+
+msgid "Move down"
+msgstr "Mover abajo"
+
+msgid "Move up"
+msgstr "Mover arriba"
+
+msgid "New page"
+msgstr "Nueva página"
+
+msgid "No access"
+msgstr "Sin acceso"
+
+msgid "No blocks yet"
+msgstr "Aún no hay bloques"
+
+msgid "No matching components"
+msgstr "No hay componentes que coincidan"
+
+msgid "No pages found"
+msgstr "No se encontraron páginas"
+
+msgid "Page"
+msgstr "Página"
+
+msgid "Page Builder"
+msgstr "Constructor de páginas"
+
+msgid "Page builder sign-in requires Options(users=...) on the app."
+msgstr "El inicio de sesión del constructor requiere Options(users=...) en la app."
+
+msgid "Page canvas"
+msgstr "Lienzo de página"
+
+msgid "Page created. Drag components to build it."
+msgstr "Página creada. Arrastra componentes para construirla."
+
+msgid "Page deleted."
+msgstr "Página eliminada."
+
+msgid "Page duplicated as a draft."
+msgstr "Página duplicada como borrador."
+
+msgid "Page moved back to draft."
+msgstr "Página devuelta a borrador."
+
+msgid "Page published."
+msgstr "Página publicada."
+
+msgid "Pages"
+msgstr "Páginas"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Preview"
+msgstr "Vista previa"
+
+msgid "Preview mode"
+msgstr "Modo de vista previa"
+
+msgid "Publish"
+msgstr "Publicar"
+
+msgid "Published"
+msgstr "Publicada"
+
+msgid "Redo"
+msgstr "Rehacer"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Request body must be a JSON object."
+msgstr "El cuerpo de la solicitud debe ser un objeto JSON."
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Saved"
+msgstr "Guardado"
+
+msgid "Saving…"
+msgstr "Guardando…"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Search pages"
+msgstr "Buscar páginas"
+
+msgid "Search title or slug…"
+msgstr "Buscar título o slug…"
+
+msgid "Select a block on the canvas to edit its properties."
+msgstr "Selecciona un bloque en el lienzo para editar sus propiedades."
+
+msgid "Short summary shown in search results"
+msgstr "Breve resumen mostrado en los resultados de búsqueda"
+
+msgid "Sign in"
+msgstr "Iniciar sesión"
+
+msgid "Sign in with your account to build and publish pages."
+msgstr "Inicia sesión con tu cuenta para crear y publicar páginas."
+
+msgid "Sign out"
+msgstr "Cerrar sesión"
+
+msgid "Skip to the content"
+msgstr "Ir al contenido"
+
+msgid "Start from an empty drag-and-drop canvas."
+msgstr "Empieza desde un lienzo vacío de arrastrar y soltar."
+
+msgid "Start with a blank canvas or pick a starter template."
+msgstr "Empieza con un lienzo vacío o elige una plantilla inicial."
+
+msgid "Starter template"
+msgstr "Plantilla inicial"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Stay signed in"
+msgstr "Mantener sesión iniciada"
+
+msgid "Tablet"
+msgstr "Tableta"
+
+msgid "These credentials don't match an account."
+msgstr "Estas credenciales no coinciden con ninguna cuenta."
+
+msgid "Title"
+msgstr "Título"
+
+msgid "Title must be between 1 and 255 characters."
+msgstr "El título debe tener entre 1 y 255 caracteres."
+
+msgid "URL slug"
+msgstr "Slug de URL"
+
+msgid "Undo"
+msgstr "Deshacer"
+
+msgid "Unknown component"
+msgstr "Componente desconocido"
+
+msgid "Unpublish"
+msgstr "Despublicar"
+
+msgid "Unsaved changes"
+msgstr "Cambios sin guardar"
+
+msgid "Use lowercase letters, numbers, and hyphens for the page slug."
+msgstr "Usa letras minúsculas, números y guiones para el slug de la página."
+
+msgid "Use lowercase letters, numbers, and hyphens for the slug."
+msgstr "Usa letras minúsculas, números y guiones para el slug."
+
+msgid "View live"
+msgstr "Ver publicada"
+
+msgid "Viewport size"
+msgstr "Tamaño de pantalla"
+
+msgid "Your account can't use the page builder. Ask an administrator, or sign in with another account."
+msgstr "Tu cuenta no puede usar el constructor de páginas. Pide acceso a un administrador o inicia sesión con otra cuenta."
+
+msgid "draft"
+msgstr "borrador"
+
+msgid "e.g. Pricing"
+msgstr "p. ej. Precios"
+
+msgid "optional"
+msgstr "opcional"
+
+msgid "published"
+msgstr "publicada"
+
+msgid "16:9 Wide"
+msgstr "16:9 Panorámico"
+
+msgid "1:1 Square"
+msgstr "1:1 Cuadrado"
+
+msgid "2 columns"
+msgstr "2 columnas"
+
+msgid "3 columns"
+msgstr "3 columnas"
+
+msgid "4:3 Standard"
+msgstr "4:3 Estándar"
+
+msgid "Accent"
+msgstr "Acento"
+
+msgid "Alignment"
+msgstr "Alineación"
+
+msgid "Alt text"
+msgstr "Texto alternativo"
+
+msgid "Answer"
+msgstr "Respuesta"
+
+msgid "Aspect ratio"
+msgstr "Relación de aspecto"
+
+msgid "Author"
+msgstr "Autor"
+
+msgid "Background"
+msgstr "Fondo"
+
+msgid "Bold headline banner with primary and secondary actions."
+msgstr "Banner con titular destacado y acciones principal y secundaria."
+
+msgid "Button URL"
+msgstr "URL del botón"
+
+msgid "Button label"
+msgstr "Texto del botón"
+
+msgid "Call to action"
+msgstr "Llamada a la acción"
+
+msgid "Caption"
+msgstr "Pie de imagen"
+
+msgid "Cards"
+msgstr "Tarjetas"
+
+msgid "Center"
+msgstr "Centro"
+
+msgid "Clean multi-paragraph body copy."
+msgstr "Texto de cuerpo limpio en varios párrafos."
+
+msgid "Collapsible questions and answers with zero JavaScript."
+msgstr "Preguntas y respuestas desplegables sin JavaScript."
+
+msgid "Column 1"
+msgstr "Columna 1"
+
+msgid "Column 2"
+msgstr "Columna 2"
+
+msgid "Column 3"
+msgstr "Columna 3"
+
+msgid "Columns"
+msgstr "Columnas"
+
+msgid "Compact"
+msgstr "Compacto"
+
+msgid "Content"
+msgstr "Contenido"
+
+msgid "Content width"
+msgstr "Ancho del contenido"
+
+msgid "Dark"
+msgstr "Oscuro"
+
+msgid "Default"
+msgstr "Predeterminado"
+
+msgid "Description"
+msgstr "Descripción"
+
+msgid "Divider"
+msgstr "Separador"
+
+msgid "Empty space"
+msgstr "Espacio vacío"
+
+msgid "Eyebrow"
+msgstr "Antetítulo"
+
+msgid "FAQ"
+msgstr "Preguntas frecuentes"
+
+msgid "Feature cards"
+msgstr "Tarjetas destacadas"
+
+msgid "Focused conversion banner with a single action button."
+msgstr "Banner de conversión con un solo botón de acción."
+
+msgid "Full"
+msgstr "Completo"
+
+msgid "Full-width container with theme, padding, and nested blocks."
+msgstr "Contenedor de ancho completo con tema, espaciado y bloques anidados."
+
+msgid "Gap"
+msgstr "Separación"
+
+msgid "Grid of feature or content cards with optional links."
+msgstr "Cuadrícula de tarjetas de contenido o características con enlaces opcionales."
+
+msgid "H1 — Page title"
+msgstr "H1 — Título de página"
+
+msgid "H2 — Section"
+msgstr "H2 — Sección"
+
+msgid "H3 — Subsection"
+msgstr "H3 — Subsección"
+
+msgid "Heading"
+msgstr "Encabezado"
+
+msgid "Heading text"
+msgstr "Texto del encabezado"
+
+msgid "Headline"
+msgstr "Titular"
+
+msgid "Hero"
+msgstr "Portada"
+
+msgid "Highlight key numbers and metrics in a clean row."
+msgstr "Destaca cifras y métricas clave en una fila limpia."
+
+msgid "Highlighted testimonial or pull quote."
+msgstr "Testimonio o cita destacada."
+
+msgid "Horizontal rule or vertical breathing space."
+msgstr "Línea horizontal o espacio vertical."
+
+msgid "Image"
+msgstr "Imagen"
+
+msgid "Image URL"
+msgstr "URL de la imagen"
+
+msgid "Label"
+msgstr "Etiqueta"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Larger lead text"
+msgstr "Texto introductorio más grande"
+
+msgid "Layout"
+msgstr "Diseño"
+
+msgid "Left"
+msgstr "Izquierda"
+
+msgid "Level"
+msgstr "Nivel"
+
+msgid "Line"
+msgstr "Línea"
+
+msgid "Link URL"
+msgstr "URL del enlace"
+
+msgid "Link text"
+msgstr "Texto del enlace"
+
+msgid "Marketing"
+msgstr "Marketing"
+
+msgid "Media"
+msgstr "Multimedia"
+
+msgid "Medium"
+msgstr "Mediano"
+
+msgid "Metrics"
+msgstr "Métricas"
+
+msgid "Muted"
+msgstr "Suave"
+
+msgid "Narrow"
+msgstr "Estrecho"
+
+msgid "Natural"
+msgstr "Natural"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Primary URL"
+msgstr "URL principal"
+
+msgid "Primary button"
+msgstr "Botón principal"
+
+msgid "Question"
+msgstr "Pregunta"
+
+msgid "Questions"
+msgstr "Preguntas"
+
+msgid "Quote"
+msgstr "Cita"
+
+msgid "Responsive 2-column or 3-column grid with droppable slots."
+msgstr "Cuadrícula adaptable de 2 o 3 columnas con espacios para soltar bloques."
+
+msgid "Responsive image with alt text, aspect ratio, and caption."
+msgstr "Imagen adaptable con texto alternativo, relación de aspecto y pie."
+
+msgid "Right"
+msgstr "Derecha"
+
+msgid "Role"
+msgstr "Cargo"
+
+msgid "Rounded corners"
+msgstr "Esquinas redondeadas"
+
+msgid "Secondary URL"
+msgstr "URL secundaria"
+
+msgid "Secondary button"
+msgstr "Botón secundario"
+
+msgid "Section"
+msgstr "Sección"
+
+msgid "Section content"
+msgstr "Contenido de la sección"
+
+msgid "Section heading"
+msgstr "Encabezado de sección"
+
+msgid "Section or page heading with optional eyebrow text."
+msgstr "Encabezado de sección o página con antetítulo opcional."
+
+msgid "Size"
+msgstr "Tamaño"
+
+msgid "Small"
+msgstr "Pequeño"
+
+msgid "Spacing"
+msgstr "Espaciado"
+
+msgid "Spacious"
+msgstr "Amplio"
+
+msgid "Stats"
+msgstr "Estadísticas"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Subheading"
+msgstr "Subtítulo"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Value"
+msgstr "Valor"
+
+msgid "Wide"
+msgstr "Ancho"
+
+msgid "https://example.com/photo.jpg or /images/hero.png"
+msgstr "https://ejemplo.com/foto.jpg o /images/portada.png"
+
+msgid "Custom tile URL"
+msgstr "URL de mosaicos personalizada"
+
+msgid "Height (px)"
+msgstr "Altura (px)"
+
+msgid "Interactive map"
+msgstr "Mapa interactivo"
+
+msgid "Interactive slippy-tile map with pan, zoom, and clickable markers."
+msgstr "Mapa interactivo con desplazamiento, zoom y marcadores clicables."
+
+msgid "Humanitarian"
+msgstr "Humanitario"
+
+msgid "Latitude"
+msgstr "Latitud"
+
+msgid "Longitude"
+msgstr "Longitud"
+
+msgid "Map"
+msgstr "Mapa"
+
+msgid "Map style"
+msgstr "Estilo del mapa"
+
+msgid "Markers"
+msgstr "Marcadores"
+
+msgid "Offline grid"
+msgstr "Cuadrícula sin conexión"
+
+msgid "Open first marker popup"
+msgstr "Abrir ventana del primer marcador"
+
+msgid "OpenStreetMap"
+msgstr "OpenStreetMap"
+
+msgid "Topographic"
+msgstr "Topográfico"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+msgstr "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+msgid "%(count)d automatic backup snapshot(s) saved under batch %(batch)s."
+msgstr "Se guardaron %(count)d instantánea(s) de respaldo automático bajo el lote %(batch)s."
+
+msgid "Action"
+msgstr "Acción"
+
+msgid "All snapshots"
+msgstr "Todas las instantáneas"
+
+msgid "Automatic point-in-time backups taken before edits, publishes, deletes, imports, and restores. Restoring always takes a safety snapshot first."
+msgstr "Respaldos automáticos tomados antes de editar, publicar, eliminar, importar y restaurar. Al restaurar siempre se guarda primero una instantánea de seguridad."
+
+msgid "Backup batches"
+msgstr "Lotes de respaldo"
+
+msgid "Backup snapshot note (optional)"
+msgstr "Nota de la instantánea de respaldo (opcional)"
+
+msgid "Before delete"
+msgstr "Antes de eliminar"
+
+msgid "Before edit"
+msgstr "Antes de editar"
+
+msgid "Before import"
+msgstr "Antes de importar"
+
+msgid "Before publish"
+msgstr "Antes de publicar"
+
+msgid "Before restore"
+msgstr "Antes de restaurar"
+
+msgid "Before unpublish"
+msgstr "Antes de despublicar"
+
+msgid "Clear filters"
+msgstr "Limpiar filtros"
+
+msgid "Confirm & import (auto-snapshot)"
+msgstr "Confirmar e importar (respaldo automático)"
+
+msgid "Conflict strategy"
+msgstr "Estrategia de conflictos"
+
+msgid "Create only (never overwrite existing pages)"
+msgstr "Solo crear (nunca sobrescribir páginas existentes)"
+
+msgid "Created:"
+msgstr "Creadas:"
+
+msgid "Current"
+msgstr "Actual"
+
+msgid "Details"
+msgstr "Detalles"
+
+msgid "Dry-run preview"
+msgstr "Vista previa de simulación"
+
+msgid "Export"
+msgstr "Exportar"
+
+msgid "Export all"
+msgstr "Exportar todo"
+
+msgid "Export all JSON"
+msgstr "Exportar todo en JSON"
+
+msgid "Export page JSON"
+msgstr "Exportar página en JSON"
+
+msgid "Export published only"
+msgstr "Exportar solo publicadas"
+
+msgid "Filter"
+msgstr "Filtrar"
+
+msgid "Filter by slug"
+msgstr "Filtrar por slug"
+
+msgid "Filter by slug…"
+msgstr "Filtrar por slug…"
+
+msgid "Grouped Backup & Import Batches"
+msgstr "Lotes agrupados de respaldo e importación"
+
+msgid "History"
+msgstr "Historial"
+
+msgid "Import & auto-snapshot"
+msgstr "Importar con respaldo automático"
+
+msgid "Import all as draft for review"
+msgstr "Importar todo como borrador para revisar"
+
+msgid "Import complete: %(created)d created, %(updated)d updated, %(unchanged)d unchanged, %(skipped)d skipped."
+msgstr "Importación completada: %(created)d creadas, %(updated)d actualizadas, %(unchanged)d sin cambios, %(skipped)d omitidas."
+
+msgid "Import preview"
+msgstr "Vista previa de importación"
+
+msgid "Import validation failed:"
+msgstr "Falló la validación de la importación:"
+
+msgid "Incoming"
+msgstr "Entrante"
+
+msgid "Inspect"
+msgstr "Inspeccionar"
+
+msgid "Manual snapshot"
+msgstr "Instantánea manual"
+
+msgid "Move pages safely between local, staging, and production. Every overwritten page is automatically snapshotted first so you can roll back in one click."
+msgstr "Mueve páginas de forma segura entre local, pruebas y producción. Cada página sobrescrita se guarda primero en una instantánea automática para revertir en un clic."
+
+msgid "No changes have been written yet."
+msgstr "Todavía no se ha escrito ningún cambio."
+
+msgid "No snapshots yet"
+msgstr "Todavía no hay instantáneas"
+
+msgid "No snapshots yet. Every save, publish, and import creates one."
+msgstr "Todavía no hay instantáneas. Cada guardado, publicación e importación crea una."
+
+msgid "Optional backup note…"
+msgstr "Nota de respaldo opcional…"
+
+msgid "Optional note…"
+msgstr "Nota opcional…"
+
+msgid "Or paste bundle JSON"
+msgstr "O pega el paquete JSON"
+
+msgid "Page deleted. A backup snapshot was saved in Snapshots."
+msgstr "Página eliminada. Se guardó una instantánea de respaldo en Instantáneas."
+
+msgid "Preserve status from bundle"
+msgstr "Conservar el estado del paquete"
+
+msgid "Preview changes (dry run)"
+msgstr "Previsualizar cambios (simulación)"
+
+msgid "Publish status"
+msgstr "Estado de publicación"
+
+msgid "Reason"
+msgstr "Motivo"
+
+msgid "Request body must be valid JSON."
+msgstr "El cuerpo de la solicitud debe ser JSON válido."
+
+msgid "Restore"
+msgstr "Restaurar"
+
+msgid "Restore this snapshot? Your current page state will be snapshotted first."
+msgstr "¿Restaurar esta instantánea? El estado actual de la página se guardará primero en una instantánea."
+
+msgid "Restored '%(title)s' from snapshot #%(id)d."
+msgstr "Se restauró '%(title)s' desde la instantánea #%(id)d."
+
+msgid "Restored from snapshot"
+msgstr "Restaurada desde la instantánea"
+
+msgid "Restoring…"
+msgstr "Restaurando…"
+
+msgid "Roll back batch"
+msgstr "Revertir lote"
+
+msgid "Rolled back %(count)d page(s) from batch %(batch)s."
+msgstr "Se revirtieron %(count)d página(s) del lote %(batch)s."
+
+msgid "Save snapshot"
+msgstr "Guardar instantánea"
+
+msgid "Saved %(count)d snapshot(s) under batch %(batch)s."
+msgstr "Se guardaron %(count)d instantánea(s) en el lote %(batch)s."
+
+msgid "Skipped:"
+msgstr "Omitidas:"
+
+msgid "Slug"
+msgstr "Slug"
+
+msgid "Snapshot"
+msgstr "Instantánea"
+
+msgid "Snapshot all pages"
+msgstr "Crear instantánea de todas las páginas"
+
+msgid "Snapshot note"
+msgstr "Nota de instantánea"
+
+msgid "Snapshot saved"
+msgstr "Instantánea guardada"
+
+msgid "Snapshot saved."
+msgstr "Instantánea guardada."
+
+msgid "Snapshots"
+msgstr "Instantáneas"
+
+msgid "Snapshots & Rollback"
+msgstr "Instantáneas y reversión"
+
+msgid "Snapshots are captured automatically before edits, publishes, deletes, and imports."
+msgstr "Las instantáneas se capturan automáticamente antes de editar, publicar, eliminar e importar."
+
+msgid "Sync & Import"
+msgstr "Sincronizar e importar"
+
+msgid "Sync & Import Pages"
+msgstr "Sincronizar e importar páginas"
+
+msgid "There are no pages to snapshot yet."
+msgstr "Todavía no hay páginas para crear instantáneas."
+
+msgid "Unchanged:"
+msgstr "Sin cambios:"
+
+msgid "Update only (skip slugs missing in this environment)"
+msgstr "Solo actualizar (omitir slugs que no existen en este entorno)"
+
+msgid "Updated:"
+msgstr "Actualizadas:"
+
+msgid "Upload a JSON export file or paste a JSON bundle to continue."
+msgstr "Sube un archivo JSON exportado o pega un paquete JSON para continuar."
+
+msgid "Upload exported JSON file"
+msgstr "Subir archivo JSON exportado"
+
+msgid "Uploaded bundle exceeds the 10 MB limit."
+msgstr "El paquete subido supera el límite de 10 MB."
+
+msgid "Uploaded file must be UTF-8 encoded JSON."
+msgstr "El archivo subido debe ser JSON codificado en UTF-8."
+
+msgid "Upsert (create new + update existing)"
+msgstr "Crear o actualizar (crear nuevas + actualizar existentes)"
+
+msgid "Will auto-snapshot existing page before updating"
+msgstr "Creará una instantánea automática antes de actualizar"
+
+msgid "Will create new page"
+msgstr "Creará una página nueva"
+
+msgid "blocks"
+msgstr "bloques"
+
+msgid "e.g. Pre-launch sync from staging"
+msgstr "p. ej., Sincronización previa al lanzamiento"
+
+msgid "page(s)"
+msgstr "página(s)"
+
+msgid "Backup note must be a string."
+msgstr "La nota de respaldo debe ser texto."
+
+msgid "Could not generate a unique slug for the duplicated page. Please try again."
+msgstr "No se pudo generar un slug único para la página duplicada. Inténtalo de nuevo."
+
+msgid "Import mode must be a string."
+msgstr "El modo de importación debe ser texto."
+
+msgid "Status policy must be a string."
+msgstr "La política de estado debe ser texto."
+
+msgid "A synced section cannot embed itself."
+msgstr "Una sección sincronizada no puede incrustarse a sí misma."
+
+msgid "Add redirect"
+msgstr "Añadir redirección"
+
+msgid "Another synced section already uses this slug."
+msgstr "Otra sección sincronizada ya usa este slug."
+
+msgid "Automatic 301 redirects recorded when published page slugs are renamed."
+msgstr "Redirecciones 301 automáticas registradas al renombrar slugs de páginas publicadas."
+
+msgid "Block copied"
+msgstr "Bloque copiado"
+
+msgid "Blocks JSON"
+msgstr "JSON de bloques"
+
+msgid "Blocks must be valid JSON."
+msgstr "Los bloques deben ser JSON válido."
+
+msgid "Button group"
+msgstr "Grupo de botones"
+
+msgid "CSRF-protected contact or lead capture form with stored submissions."
+msgstr "Formulario de contacto o captación protegido con CSRF y envíos guardados."
+
+msgid "Canonical URL"
+msgstr "URL canónica"
+
+msgid "Choose an image file to upload."
+msgstr "Elige un archivo de imagen para subir."
+
+msgid "Choose image"
+msgstr "Elegir imagen"
+
+msgid "Circular synced block reference detected."
+msgstr "Se detectó una referencia circular en la sección sincronizada."
+
+msgid "Contact form"
+msgstr "Formulario de contacto"
+
+msgid "Copy 48h share preview link"
+msgstr "Copiar enlace de vista previa (48 h)"
+
+msgid "Create a shared announcement bar, footer, or CTA to reuse across pages."
+msgstr "Crea una barra de anuncios, pie o llamada a la acción compartida para reutilizar."
+
+msgid "Create synced section"
+msgstr "Crear sección sincronizada"
+
+msgid "Delete this image permanently?"
+msgstr "¿Eliminar esta imagen permanentemente?"
+
+msgid "Delete this redirect?"
+msgstr "¿Eliminar esta redirección?"
+
+msgid "Delete this submission?"
+msgstr "¿Eliminar este envío?"
+
+msgid "Delete this synced section permanently?"
+msgstr "¿Eliminar esta sección sincronizada permanentemente?"
+
+msgid "Drop a Contact form block onto a published page to start collecting responses."
+msgstr "Arrastra un bloque de formulario a una página publicada para recibir respuestas."
+
+msgid "Edit synced section"
+msgstr "Editar sección sincronizada"
+
+msgid "Embed a shared block group by slug; editing it updates every page."
+msgstr "Incrusta un grupo compartido por slug; editarlo actualiza todas las páginas."
+
+msgid "Enter a valid http(s) or relative URL."
+msgstr "Introduce una URL http(s) o relativa válida."
+
+msgid "Enter a valid locale tag like 'en' or 'es'."
+msgstr "Introduce una etiqueta de idioma válida como 'en' o 'es'."
+
+msgid "Enter two distinct valid slugs for a redirect."
+msgstr "Introduce dos slugs válidos distintos para la redirección."
+
+msgid "Field key"
+msgstr "Clave del campo"
+
+msgid "Form Submissions"
+msgstr "Envíos de formularios"
+
+msgid "Form fields"
+msgstr "Campos del formulario"
+
+msgid "Formatted content"
+msgstr "Contenido con formato"
+
+msgid "Formatted text with headings, bold, italics, links, lists, and quotes."
+msgstr "Texto con formato: encabezados, negrita, cursiva, enlaces, listas y citas."
+
+msgid "From slug"
+msgstr "Slug de origen"
+
+msgid "Hide from search engines (noindex)"
+msgstr "Ocultar a motores de búsqueda (noindex)"
+
+msgid "Homepage"
+msgstr "Inicio"
+
+msgid "Image deleted."
+msgstr "Imagen eliminada."
+
+msgid "Image uploaded."
+msgstr "Imagen subida."
+
+msgid "Input type"
+msgstr "Tipo de campo"
+
+msgid "Invalid page version."
+msgstr "Versión de página no válida."
+
+msgid "Invalid schedule date/time."
+msgstr "Fecha u hora programada no válida."
+
+msgid "Leave empty to generate from title (e.g. docs/intro)"
+msgstr "Déjalo vacío para generarlo del título (p. ej. docs/intro)"
+
+msgid "Library"
+msgstr "Biblioteca"
+
+msgid "Locale"
+msgstr "Idioma"
+
+msgid "Long text"
+msgstr "Texto largo"
+
+msgid "Media Library"
+msgstr "Biblioteca de medios"
+
+msgid "Messages and leads submitted through Contact form blocks."
+msgstr "Mensajes y contactos enviados desde bloques de formulario."
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Name must be between 1 and 160 characters."
+msgstr "El nombre debe tener entre 1 y 160 caracteres."
+
+msgid "New synced section"
+msgstr "Nueva sección sincronizada"
+
+msgid "Next"
+msgstr "Siguiente"
+
+msgid "No images uploaded yet"
+msgstr "Aún no hay imágenes subidas"
+
+msgid "No redirects yet"
+msgstr "Aún no hay redirecciones"
+
+msgid "No submissions yet"
+msgstr "Aún no hay envíos"
+
+msgid "No synced sections yet"
+msgstr "Aún no hay secciones sincronizadas"
+
+msgid "Old slug (e.g. old-promo)"
+msgstr "Slug anterior (p. ej. vieja-promo)"
+
+msgid "Optional alt text"
+msgstr "Texto alternativo opcional"
+
+msgid "Optional note (e.g. Before hero redesign)"
+msgstr "Nota opcional (p. ej. Antes del rediseño)"
+
+msgid "Optional override"
+msgstr "Sustitución opcional"
+
+msgid "Outline"
+msgstr "Contorno"
+
+msgid "Pagination"
+msgstr "Paginación"
+
+msgid "Paste a YouTube, Vimeo, Loom, or MP4/WebM video URL in the Inspector"
+msgstr "Pega una URL de YouTube, Vimeo, Loom o MP4/WebM en el inspector"
+
+msgid "Pick a synced section slug in the Inspector to embed reusable blocks here."
+msgstr "Elige un slug de sección sincronizada en el inspector para incrustar bloques aquí."
+
+msgid "Preview link copied to clipboard"
+msgstr "Enlace de vista previa copiado"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Primary"
+msgstr "Primario"
+
+msgid "Privacy-enhanced YouTube, Vimeo, Loom, or direct MP4/WebM video."
+msgstr "Vídeo de YouTube, Vimeo, Loom sin rastreo o MP4/WebM directo."
+
+msgid "Publish changes"
+msgstr "Publicar cambios"
+
+msgid "Redirect deleted."
+msgstr "Redirección eliminada."
+
+msgid "Redirect saved."
+msgstr "Redirección guardada."
+
+msgid "Redirects"
+msgstr "Redirecciones"
+
+msgid "Redo (Ctrl+Shift+Z)"
+msgstr "Rehacer (Ctrl+Shift+Z)"
+
+msgid "Renaming a published page automatically records a 301 redirect here."
+msgstr "Renombrar una página publicada registra automáticamente una redirección 301 aquí."
+
+msgid "Required"
+msgstr "Obligatorio"
+
+msgid "Reusable block groups embedded by slug; editing one updates every page."
+msgstr "Grupos de bloques reutilizables por slug; editar uno actualiza todas las páginas."
+
+msgid "Rich text"
+msgstr "Texto enriquecido"
+
+msgid "Save manual snapshot"
+msgstr "Guardar instantánea manual"
+
+msgid "Save synced section"
+msgstr "Guardar sección sincronizada"
+
+msgid "Schedule publish (UTC)"
+msgstr "Programar publicación (UTC)"
+
+msgid "Schedule unpublish (UTC)"
+msgstr "Programar despublicación (UTC)"
+
+msgid "Search components…"
+msgstr "Buscar componentes…"
+
+msgid "Second URL"
+msgstr "Segunda URL"
+
+msgid "Second button"
+msgstr "Segundo botón"
+
+msgid "Secondary"
+msgstr "Secundario"
+
+msgid "Set as site homepage"
+msgstr "Establecer como página de inicio"
+
+msgid "Shareable preview links require public_path to be enabled."
+msgstr "Los enlaces compartibles requieren tener public_path activado."
+
+msgid "Shared draft preview"
+msgstr "Vista previa compartida"
+
+msgid "Slug Redirects"
+msgstr "Redirecciones de slug"
+
+msgid "Snapshot preview"
+msgstr "Vista previa de instantánea"
+
+msgid "Social image (OG)"
+msgstr "Imagen social (OG)"
+
+msgid "Standalone primary and optional secondary action buttons."
+msgstr "Botones independientes primario y secundario opcional."
+
+msgid "Submission deleted."
+msgstr "Envío eliminado."
+
+msgid "Submissions"
+msgstr "Envíos"
+
+msgid "Submit label"
+msgstr "Texto del botón de envío"
+
+msgid "Submitted data"
+msgstr "Datos enviados"
+
+msgid "Success message"
+msgstr "Mensaje de éxito"
+
+msgid "Synced Sections"
+msgstr "Secciones sincronizadas"
+
+msgid "Synced section"
+msgstr "Sección sincronizada"
+
+msgid "Synced section created."
+msgstr "Sección sincronizada creada."
+
+msgid "Synced section deleted."
+msgstr "Sección sincronizada eliminada."
+
+msgid "Synced section not found"
+msgstr "Sección sincronizada no encontrada"
+
+msgid "Synced section slug"
+msgstr "Slug de sección sincronizada"
+
+msgid "Synced section updated across all pages."
+msgstr "Sección sincronizada actualizada en todas las páginas."
+
+msgid "Synced sections"
+msgstr "Secciones sincronizadas"
+
+msgid "Take snapshot now"
+msgstr "Tomar instantánea ahora"
+
+msgid "Target slug (e.g. new-promo)"
+msgstr "Slug destino (p. ej. nueva-promo)"
+
+msgid "Thanks! Your message has been received."
+msgstr "¡Gracias! Hemos recibido tu mensaje."
+
+msgid "This page was updated in another session. Reload before saving to avoid overwriting changes."
+msgstr "Esta página se actualizó en otra sesión. Recarga antes de guardar para no sobrescribir cambios."
+
+msgid "To slug"
+msgstr "Slug de destino"
+
+msgid "Undo (Ctrl+Z)"
+msgstr "Deshacer (Ctrl+Z)"
+
+msgid "Unpublish page"
+msgstr "Despublicar página"
+
+msgid "Unpublished changes"
+msgstr "Cambios sin publicar"
+
+msgid "Upload"
+msgstr "Subir"
+
+msgid "Upload PNG, JPEG, GIF, or WebP images to reuse across any page."
+msgstr "Sube imágenes PNG, JPEG, GIF o WebP para reutilizarlas en cualquier página."
+
+msgid "Upload an image above or from any Image block inside the Studio."
+msgstr "Sube una imagen arriba o desde cualquier bloque de Imagen en el editor."
+
+msgid "Upload image"
+msgstr "Subir imagen"
+
+msgid "Uploading…"
+msgstr "Subiendo…"
+
+msgid "Use lowercase letters, numbers, and hyphens for the synced section slug."
+msgstr "Usa minúsculas, números y guiones para el slug de la sección sincronizada."
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "Video URL"
+msgstr "URL del vídeo"
+
+msgid "Video title"
+msgstr "Título del vídeo"
+
+msgid "Viewport preview"
+msgstr "Vista previa de pantalla"
+
+msgid "You have unsaved changes. Leave without saving?"
+msgstr "Tienes cambios sin guardar. ¿Salir sin guardar?"
+
+msgid "announcement-banner"
+msgstr "barra-de-anuncios"
+
+msgid "https://youtu.be/... or /videos/demo.mp4"
+msgstr "https://youtu.be/... o /videos/demo.mp4"
+
+msgid "is required."
+msgstr "es obligatorio."
+
+msgid "is too long."
+msgstr "es demasiado largo."
+
+msgid "must be a valid email address."
+msgstr "debe ser un correo electrónico válido."
+
+msgid "Redirect would create a loop."
+msgstr "La redirección crearía un bucle."

@@ -1,0 +1,10 @@
+<section class="kp-block kp-container kp-stats">
+  <dl class="kp-stats-grid">
+    {% for item in props['items'] %}
+    <div class="kp-stat">
+      <dd class="kp-stat-value">{{ item.value }}</dd>
+      <dt class="kp-stat-label">{{ item.label }}</dt>
+    </div>
+    {% endfor %}
+  </dl>
+</section>

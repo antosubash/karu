@@ -1,0 +1,17 @@
+<section class="kp-block kp-hero kp-theme-{{ props.theme }} kp-align-{{ props.align }}">
+  <div class="kp-container kp-hero-inner">
+    {% if props.eyebrow %}<p class="kp-eyebrow">{{ props.eyebrow }}</p>{% endif %}
+    {% if props.heading %}<h1 class="kp-hero-title">{{ props.heading }}</h1>{% endif %}
+    {% if props.subheading %}<p class="kp-hero-sub">{{ props.subheading }}</p>{% endif %}
+    {% if props.primary_label or props.secondary_label %}
+    <div class="kp-hero-actions">
+      {% if props.primary_label %}
+      <a class="kp-btn kp-btn-primary" href="{{ props.primary_url or '#' }}">{{ props.primary_label }}</a>
+      {% endif %}
+      {% if props.secondary_label %}
+      <a class="kp-btn kp-btn-secondary" href="{{ props.secondary_url or '#' }}">{{ props.secondary_label }}</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</section>

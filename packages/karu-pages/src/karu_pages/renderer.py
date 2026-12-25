@@ -1,0 +1,596 @@
+"""Server-side rendering for pages and component blocks, plus page lookup helpers."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
+from email.utils import format_datetime
+from typing import Any
+from urllib.parse import urlencode
+
+import sqlalchemy as sa
+from karu import db, jsonlib, require_app, services_of
+from karu.db import NotFoundError
+from karu.i18n import current_locale
+from karu.i18n import gettext as _
+from karu.view import view
+from karu.web import Request, Response, redirect
+from markupsafe import Markup
+
+from karu_pages.blocks import BlockValidationError, validate_prop_value, video_source_info
+from karu_pages.caching import (
+    apply_public_cache_headers,
+    compute_etag,
+    get_cached_page,
+    matches_etag,
+    not_modified_response,
+    put_cached_page,
+)
+from karu_pages.components import BlockContext, Component, ComponentRegistry
+from karu_pages.models import Page, PageRedirect, PageSnapshot
+from karu_pages.richtext import render_richtext
+from karu_pages.settings import Settings
+from karu_pages.urls import address, page_public_url, public_address
+
+_CURRENT_PAGE_SLUG: ContextVar[str] = ContextVar("karu_pages_current_slug", default="")
+_CURRENT_PAGE_LOCALE: ContextVar[str] = ContextVar("karu_pages_current_locale", default="")
+_CURRENT_REQUEST: ContextVar[Request | None] = ContextVar(
+    "karu_pages_current_request", default=None
+)
+_RENDERED_TYPES: ContextVar[set[str] | None] = ContextVar("karu_pages_rendered_types", default=None)
+
+_UNKNOWN_BLOCK_TPL = Markup(
+    '<div class="kp-canvas-block kp-canvas-unknown" data-block-id="{id}" data-block-type="{type}">'
+    '<div class="kp-unknown-notice">{notice}: {type}</div></div>'
+)
+_SLOT_TPL = Markup(
+    '<div class="kp-slot" data-slot-parent="{parent}" data-slot-name="{name}" '
+    'data-slot-label="{label}">{inner}{empty}</div>'
+)
+_SLOT_EMPTY_TPL = Markup('<div class="kp-slot-empty">{hint}</div>')
+_CANVAS_BLOCK_TPL = Markup(
+    '<div class="kp-canvas-block" data-block-id="{id}" data-block-type="{type}" '
+    'data-block-label="{label}" draggable="true">'
+    '<div class="kp-block-chrome" data-block-chrome="{id}">'
+    '<span class="kp-block-handle" title="{drag_title}">⋮⋮ {label}</span>'
+    '<span class="kp-block-actions">'
+    '<button type="button" class="kp-mini-btn" data-action="move-up" '
+    'aria-label="{move_up}" title="{move_up}">↑</button>'
+    '<button type="button" class="kp-mini-btn" data-action="move-down" '
+    'aria-label="{move_down}" title="{move_down}">↓</button>'
+    '<button type="button" class="kp-mini-btn" data-action="duplicate" '
+    'aria-label="{duplicate}" title="{duplicate}">⧉</button>'
+    '<button type="button" class="kp-mini-btn kp-mini-danger" data-action="delete" '
+    'aria-label="{delete}" title="{delete}">&times;</button>'
+    "</span></div>"
+    '<div class="kp-block-body">{body}</div>'
+    "</div>"
+)
+_CLIENT_MOUNT_TPL = Markup(
+    '<div class="{cls}" data-kp-client="{widget}" data-kp-block-id="{id}">'
+    "{fallback}"
+    '<script type="application/json" class="kp-client-props">{payload}</script>'
+    "</div>"
+)
+_CLIENT_FALLBACK_TPL = Markup('<div class="kp-map-fallback">{text}</div>')
+
+
+def safe_json(value: Any) -> Markup:  # noqa: ANN401 - arbitrary JSON-serializable payload
+    """Serialize ``value`` to JSON safe for ``<script type="application/json">``."""
+    return Markup(jsonlib.html_safe_json_dumps(value))  # noqa: S704 - HTML-escaped JSON payload
+
+
+def client_mount(
+    widget: str,
+    props: Mapping[str, Any],
+    *,
+    block_id: str = "",
+    class_name: str = "kp-client-root",
+    fallback: str | Markup = "",
+) -> Markup:
+    """Emit a CSP-safe hydration root mounted by ``window.KaruPages.register(widget, fn)``."""
+    rendered_fallback = (
+        fallback
+        if isinstance(fallback, Markup)
+        else (_CLIENT_FALLBACK_TPL.format(text=fallback) if fallback else Markup(""))
+    )
+    return _CLIENT_MOUNT_TPL.format(
+        cls=class_name,
+        widget=widget,
+        id=block_id,
+        fallback=rendered_fallback,
+        payload=safe_json(dict(props)),
+    )
+
+
+def _resolve_locale(explicit: str | None) -> str:
+    if explicit:
+        return explicit.strip().lower()
+    active = current_locale()
+    if active:
+        return active.strip().lower()
+    return services_of(Settings).default_locale
+
+
+async def find_page(
+    slug: str,
+    *,
+    include_drafts: bool = False,
+    locale: str | None = None,
+) -> Page | None:
+    """Return the ``Page`` matching ``slug`` (and optional ``locale``), falling back to default."""
+    settings = services_of(Settings)
+    target_locale = _resolve_locale(locale)
+    base = sa.select(Page) if include_drafts else Page.published()
+    async with db.session(read_only=True) as session:
+        page = (
+            await session.scalars(base.where(Page.slug == slug, Page.locale == target_locale))
+        ).first()
+        if page is not None or locale is not None or target_locale == settings.default_locale:
+            return page
+        return (
+            await session.scalars(
+                base.where(Page.slug == slug, Page.locale == settings.default_locale)
+            )
+        ).first()
+
+
+async def find_homepage(*, locale: str | None = None) -> Page | None:
+    """Return the published page marked ``is_homepage=True`` for ``locale`` (or default)."""
+    settings = services_of(Settings)
+    target_locale = _resolve_locale(locale)
+    async with db.session(read_only=True) as session:
+        page = (
+            await session.scalars(
+                Page.published(locale=target_locale)
+                .where(Page.is_homepage.is_(True))
+                .order_by(Page.id.asc())
+            )
+        ).first()
+        if page is not None or locale is not None or target_locale == settings.default_locale:
+            return page
+        return (
+            await session.scalars(
+                Page.published(locale=settings.default_locale)
+                .where(Page.is_homepage.is_(True))
+                .order_by(Page.id.asc())
+            )
+        ).first()
+
+
+async def render_blocks(
+    blocks: Sequence[Mapping[str, Any]],
+    *,
+    editing: bool = False,
+    registry: ComponentRegistry | None = None,
+) -> Markup:
+    """Render a sequence of block dicts into HTML using the active app's component registry."""
+    active_registry = registry or services_of(Settings).registry
+    app = require_app("karu_pages")
+    parts = [
+        await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
+        for block in blocks
+        if isinstance(block, Mapping)
+    ]
+    return Markup("\n").join(part for part in parts if part)
+
+
+async def render_single_block(
+    block: Mapping[str, Any],
+    *,
+    editing: bool = False,
+    registry: ComponentRegistry | None = None,
+) -> Markup:
+    """Render a single block dict (including any nested slots) into HTML."""
+    active_registry = registry or services_of(Settings).registry
+    app = require_app("karu_pages")
+    return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
+
+
+async def _render_page_with_types(
+    page: Page,
+    *,
+    preview: bool = False,
+    template: str | None = None,
+    request: Request | None = None,
+    preview_label: str | None = None,
+) -> tuple[Response, set[str]]:
+    settings = services_of(Settings)
+    blocks = (page.blocks or []) if preview else page.live_blocks
+    rendered_types: set[str] = set()
+    slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
+    req_tok, types_tok = _CURRENT_REQUEST.set(request), _RENDERED_TYPES.set(rendered_types)
+    try:
+        content = await render_blocks(blocks, editing=False, registry=settings.registry)
+    finally:
+        _RENDERED_TYPES.reset(types_tok)
+        _CURRENT_REQUEST.reset(req_tok)
+        _CURRENT_PAGE_LOCALE.reset(loc_tok)
+        _CURRENT_PAGE_SLUG.reset(slug_tok)
+
+    extra_css, extra_js = settings.assets_for_types(rendered_types)
+    resp = view(
+        template or settings.public_template,
+        {
+            "page": page,
+            "content": content,
+            "is_preview": preview,
+            "preview_label": preview_label,
+            "page_title": page.title if preview else page.live_title,
+            "page_description": page.description if preview else page.live_description,
+            "page_og_image": page.og_image if preview else page.live_og_image,
+            "page_noindex": bool(page.noindex),
+            "page_locale": page.locale,
+            "page_status": page.status,
+            "canonical_url": page.canonical_url or _canonical_for(page, request),
+            "extra_stylesheets": extra_css,
+            "extra_scripts": extra_js,
+        },
+    )
+    return resp, rendered_types
+
+
+async def render_page_response(
+    page: Page,
+    *,
+    preview: bool = False,
+    template: str | None = None,
+    request: Request | None = None,
+    preview_label: str | None = None,
+) -> Response:
+    """Render a ``Page`` model into a complete HTML ``Response``."""
+    resp, _ = await _render_page_with_types(
+        page, preview=preview, template=template, request=request, preview_label=preview_label
+    )
+    return resp
+
+
+async def render_snapshot_preview(
+    snapshot: PageSnapshot,
+    *,
+    template: str | None = None,
+) -> Response:
+    """Render a stored ``PageSnapshot`` in read-only preview mode."""
+    settings = services_of(Settings)
+    rendered_types: set[str] = set()
+    types_tok = _RENDERED_TYPES.set(rendered_types)
+    try:
+        content = await render_blocks(
+            snapshot.blocks or [], editing=False, registry=settings.registry
+        )
+    finally:
+        _RENDERED_TYPES.reset(types_tok)
+    extra_css, extra_js = settings.assets_for_types(rendered_types)
+    return view(
+        template or settings.public_template,
+        {
+            "page": snapshot,
+            "content": content,
+            "is_preview": True,
+            "preview_label": f"{_('Snapshot preview')} #{snapshot.id}",
+            "page_title": snapshot.title,
+            "page_description": snapshot.description,
+            "page_og_image": snapshot.og_image,
+            "page_noindex": True,
+            "page_locale": snapshot.locale,
+            "page_status": snapshot.status,
+            "canonical_url": "",
+            "extra_stylesheets": extra_css,
+            "extra_scripts": extra_js,
+        },
+    )
+
+
+async def _try_cached_response(
+    cache_slug: str,
+    target_locale: str,
+    request: Request | None,
+    cache_ttl: int,
+) -> Response | None:
+    cached = await get_cached_page(cache_slug, target_locale)
+    if cached is None:
+        return None
+    etag = str(cached["etag"])
+    last_mod = cached.get("last_modified")
+    if matches_etag(request, etag):
+        return not_modified_response(etag=etag, cache_ttl=cache_ttl, last_modified=last_mod)
+    resp = Response(
+        body=str(cached["html"]).encode("utf-8"),
+        status=200,
+        media_type="text/html; charset=utf-8",
+    )
+    return apply_public_cache_headers(resp, etag=etag, cache_ttl=cache_ttl, last_modified=last_mod)
+
+
+async def render_page(
+    slug: str,
+    *,
+    template: str | None = None,
+    request: Request | None = None,
+    locale: str | None = None,
+) -> Response:
+    """Look up a published page by ``slug`` and render it with caching, ETag, and redirects."""
+    settings = services_of(Settings)
+    target_locale = _resolve_locale(locale)
+    if template is None and settings.cache_ttl > 0:
+        hit = await _try_cached_response(slug, target_locale, request, settings.cache_ttl)
+        if hit is not None:
+            return hit
+
+    page = await find_page(slug, include_drafts=False, locale=locale)
+    if page is None:
+        redir = await _find_redirect(slug, target_locale)
+        if redir is not None:
+            dest = public_address(redir.to_slug, locale=redir.locale)
+            if dest is not None:
+                return redirect(dest, status=redir.status_code)
+        raise NotFoundError(f"Page {slug!r} was not found.")
+
+    return await _serve_public_page(
+        page, cache_slug=slug, cache_locale=target_locale, template=template, request=request
+    )
+
+
+async def render_homepage(
+    *,
+    template: str | None = None,
+    request: Request | None = None,
+    locale: str | None = None,
+) -> Response:
+    """Render the published page flagged ``is_homepage=True`` (with caching & ETag)."""
+    settings = services_of(Settings)
+    target_locale = _resolve_locale(locale)
+    if template is None and settings.cache_ttl > 0:
+        hit = await _try_cached_response("__homepage__", target_locale, request, settings.cache_ttl)
+        if hit is not None:
+            return hit
+
+    page = await find_homepage(locale=locale)
+    if page is None:
+        raise NotFoundError("Homepage was not found.")
+
+    return await _serve_public_page(
+        page,
+        cache_slug="__homepage__",
+        cache_locale=target_locale,
+        template=template,
+        request=request,
+    )
+
+
+async def _serve_public_page(
+    page: Page,
+    *,
+    cache_slug: str,
+    cache_locale: str,
+    template: str | None,
+    request: Request | None,
+) -> Response:
+    settings = services_of(Settings)
+    resp, rendered_types = await _render_page_with_types(
+        page, preview=False, template=template, request=request
+    )
+    if "form" in rendered_types:
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    html = resp.body.decode("utf-8") if isinstance(resp.body, (bytes, bytearray)) else ""
+    etag = compute_etag(html)
+    last_mod = format_datetime(page.updated_at, usegmt=True) if page.updated_at else None
+    if template is None and settings.cache_ttl > 0:
+        await put_cached_page(
+            cache_slug,
+            cache_locale,
+            {"html": html, "etag": etag, "last_modified": last_mod},
+        )
+    if matches_etag(request, etag):
+        return not_modified_response(
+            etag=etag, cache_ttl=settings.cache_ttl, last_modified=last_mod
+        )
+    return apply_public_cache_headers(
+        resp, etag=etag, cache_ttl=settings.cache_ttl, last_modified=last_mod
+    )
+
+
+async def _find_redirect(slug: str, target_locale: str) -> PageRedirect | None:
+    default_locale = services_of(Settings).default_locale
+    locales = (
+        (target_locale,) if target_locale == default_locale else (target_locale, default_locale)
+    )
+    stmt = sa.select(PageRedirect).where(
+        PageRedirect.from_slug == slug, PageRedirect.locale.in_(locales)
+    )
+    async with db.session(read_only=True) as session:
+        rows = list((await session.scalars(stmt)).all())
+    by_loc = {r.locale: r for r in rows}
+    return by_loc.get(target_locale) or by_loc.get(default_locale)
+
+
+def _canonical_for(page: Page, request: Request | None) -> str:
+    if request is None:
+        return ""
+    path = page_public_url(page) or ""
+    if not path:
+        return ""
+    origin = request.root.rstrip("/")
+    return f"{origin}{path}" if origin else path
+
+
+async def _render_block_node(
+    raw_block: Mapping[str, Any],
+    registry: ComponentRegistry,
+    *,
+    app: Any,  # noqa: ANN401 - Karu App
+    editing: bool,
+    depth: int,
+) -> Markup:
+    if depth > 6:
+        return Markup("")
+    block_type = raw_block.get("type")
+    if not isinstance(block_type, str):
+        return Markup("")
+    component = registry.get(block_type)
+    if component is None:
+        if editing:
+            return _UNKNOWN_BLOCK_TPL.format(
+                id=str(raw_block.get("id", "")),
+                type=block_type,
+                notice=_("Unknown component"),
+            )
+        return Markup("")
+
+    tracked = _RENDERED_TYPES.get()
+    if tracked is not None:
+        tracked.add(component.type)
+
+    raw_id = raw_block.get("id")
+    block_id = raw_id if isinstance(raw_id, str) and raw_id else ""
+    clean_props: Mapping[str, Any] = _sanitize_render_props(component, raw_block.get("props"))
+    raw_slots = raw_block.get("slots")
+    clean_slots: Mapping[str, Any] = raw_slots if isinstance(raw_slots, Mapping) else {}
+
+    rendered_slots: dict[str, Markup] = {}
+    for slot in component.slots:
+        slot_children = clean_slots.get(slot.name, [])
+        if not isinstance(slot_children, list):
+            slot_children = []
+        rendered_children = [
+            await _render_block_node(child, registry, app=app, editing=editing, depth=depth + 1)
+            for child in slot_children
+            if isinstance(child, Mapping)
+        ]
+        inner = Markup("\n").join(rendered_children)
+        if editing:
+            empty_hint = (
+                _SLOT_EMPTY_TPL.format(hint=_("Drop blocks here"))
+                if not slot_children
+                else Markup("")
+            )
+            rendered_slots[slot.name] = _SLOT_TPL.format(
+                parent=block_id,
+                name=slot.name,
+                label=_(slot.label),
+                inner=inner,
+                empty=empty_hint,
+            )
+        else:
+            rendered_slots[slot.name] = inner
+
+    body = await _invoke_component(
+        component, block_id, clean_props, rendered_slots, app=app, editing=editing
+    )
+    if not editing:
+        return body
+
+    return _CANVAS_BLOCK_TPL.format(
+        id=block_id,
+        type=component.type,
+        label=_(component.label),
+        drag_title=_("Drag to reorder"),
+        move_up=_("Move up"),
+        move_down=_("Move down"),
+        duplicate=_("Duplicate"),
+        delete=_("Delete"),
+        body=body,
+    )
+
+
+def _embed_video_helper(raw_url: str) -> dict[str, str] | None:
+    return video_source_info(raw_url, services_of(Settings).allowed_embed_hosts)
+
+
+def _form_action_url(block_id: str) -> str:
+    slug, settings = _CURRENT_PAGE_SLUG.get(), services_of(Settings)
+    if not slug or settings.public_path is None:
+        return "#"
+    url = address("public.forms.store", form_id=block_id, slug=slug)
+    page_loc = _CURRENT_PAGE_LOCALE.get()
+    if page_loc and page_loc != settings.default_locale:
+        return f"{url}?{urlencode({'locale': page_loc})}"
+    return url
+
+
+def _request_session() -> Any:  # noqa: ANN401 - Karu Session
+    req = _CURRENT_REQUEST.get()
+    if req is None:
+        return None
+    try:
+        return req.session
+    except Exception:
+        return None
+
+
+def _form_flash(kind: str, block_id: str) -> str:
+    session = _request_session()
+    val = session.get(f"pages_form_{kind}_{block_id}") if session is not None else None
+    return str(val) if val else ""
+
+
+def _form_csrf_field() -> Markup:
+    session = _request_session()
+    if session is None:
+        return Markup("")
+    return Markup('<input type="hidden" name="_token" value="{}">').format(session.token())
+
+
+async def _invoke_component(
+    component: Component,
+    block_id: str,
+    props: Mapping[str, Any],
+    slots: Mapping[str, Markup],
+    *,
+    app: Any,  # noqa: ANN401 - Karu App
+    editing: bool,
+) -> Markup:
+    if component.render is not None:
+        ctx = BlockContext(
+            block_id=block_id, type=component.type, props=props, slots=slots, editing=editing
+        )
+        rendered = component.render(ctx)
+        if inspect.isawaitable(rendered):
+            rendered = await rendered
+        return rendered if isinstance(rendered, Markup) else Markup.escape(str(rendered))
+
+    if component.template is None:
+        return Markup("")
+    html = app.views.render(
+        component.template,
+        {
+            "block_id": block_id,
+            "block_type": component.type,
+            "props": props,
+            "slots": slots,
+            "editing": editing,
+            "paragraphs": _split_paragraphs,
+            "client_mount": client_mount,
+            "render_richtext": render_richtext,
+            "embed_video_info": _embed_video_helper,
+            "form_action_url": _form_action_url,
+            "form_flash": _form_flash,
+            "form_csrf_field": _form_csrf_field,
+        },
+    )
+    return Markup(html)  # noqa: S704 - Jinja2 autoescaped template output
+
+
+def _split_paragraphs(text: str) -> list[str]:
+    normalized = text.replace("\r\n", "\n").strip()
+    return (
+        [chunk.strip() for chunk in normalized.split("\n\n") if chunk.strip()] if normalized else []
+    )
+
+
+def _sanitize_render_props(component: Component, raw_props: Any) -> dict[str, Any]:  # noqa: ANN401
+    if not isinstance(raw_props, Mapping):
+        return component.default_props()
+    cleaned: dict[str, Any] = {}
+    for prop in component.props:
+        if prop.name in raw_props:
+            try:
+                cleaned[prop.name] = validate_prop_value(prop, raw_props[prop.name], component.type)
+                continue
+            except BlockValidationError:
+                pass
+        cleaned[prop.name] = prop.default_value()
+    return cleaned

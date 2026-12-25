@@ -1,0 +1,242 @@
+# karu-pages
+
+A drag-and-drop visual page builder for [Karu](https://github.com/antosubash/karu) apps. It needs no frontend build step, so it works in any Karu app out of the box, including apps created with `karu new --api` or `karu new --ssr`.
+
+## Add it to an app
+
+```python
+from karu import Options
+from karu.auth import ModelUsers
+from karu_pages import PagesPackage, anyone
+
+Options(
+    packages=(
+        PagesPackage(
+            can_edit=anyone,  # or lambda user: user.is_staff, or an Ability
+        ),
+    ),
+    users=ModelUsers(User),
+)
+```
+
+Run the migration to create the `pages` table:
+
+```bash
+python main.py migrate
+```
+
+Open `/builder` to sign in and build pages. Published pages are served at `/pages/{slug}` by default; static pages ship zero client-side JavaScript, while pages containing interactive blocks (such as the built-in `map`) load their client runtime on demand.
+
+> **Secure by default:** `can_edit` defaults to `no_one`, so nobody can open the builder until you pass a rule (for example `anyone`, a function `lambda user: user.is_admin`, or a Karu `Ability`).
+
+## Features
+
+- **Drag-and-drop visual studio:** Drag components from the categorized palette onto the canvas, reorder blocks, and nest blocks inside `Section` and `Columns` slots.
+- **18 built-in responsive components:**
+  - **Layout:** `section`, `columns` (2 or 3 columns), `divider`, `synced-block`
+  - **Content:** `heading`, `text`, `richtext` (Markdown subset), `quote`, `faq` (zero-JS `<details>` accordion)
+  - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
+  - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (CSRF-protected submissions + honeypot)
+- **Live studio controls:** Desktop / Tablet / Mobile viewport switcher, Undo / Redo (`Ctrl/Cmd+Z`), Layers hierarchy tree, dynamic property inspector (including repeatable item lists), and draft Preview.
+- **Draft & published lifecycle:** Draft pages stay private behind authentication; published pages render clean, light/dark-aware semantic HTML with SEO `<title>`, `<meta name="description">`, and OpenGraph tags.
+- **Safe by design:** Strict Content Security Policy (no inline scripts), CSRF-protected editor endpoints, server-side block schema validation, URL scheme allowlisting (`http`, `https`, `mailto`, relative paths only), and Jinja2 autoescaping.
+
+## Add custom components
+
+Register your own components with typed properties and either a Jinja2 template or a Python renderer. They appear automatically in the drag-and-drop palette, get an auto-generated property inspector, and render live in the canvas:
+
+```python
+from karu_pages import BlockContext, Component, PagesPackage, Prop, Slot
+from markupsafe import Markup, escape
+
+
+def render_callout(ctx: BlockContext) -> Markup:
+    return Markup(
+        f'<aside class="callout callout-{escape(ctx.props["tone"])}">'
+        f"<strong>{escape(ctx.props['title'])}</strong>"
+        f"<p>{escape(ctx.props['body'])}</p>"
+        f"</aside>"
+    )
+
+
+Callout = Component(
+    type="callout",
+    label="Callout",
+    category="Custom",
+    icon="box",
+    props=(
+        Prop("title", "Title", kind="text", default="Heads up"),
+        Prop("body", "Message", kind="textarea", default="Important note."),
+        Prop(
+            "tone",
+            "Tone",
+            kind="select",
+            default="info",
+            options=(("info", "Info"), ("warning", "Warning")),
+        ),
+    ),
+    render=render_callout,
+)
+
+PagesPackage(
+    can_edit=lambda user: user.is_staff,
+    components=(Callout,),
+)
+```
+
+To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query `karu.db.session(read_only=True)` directly. Passing a custom component with the same `type` as a built-in replaces it.
+
+## Extend from other packages
+
+Other Karu packages (and your app's `Options(register=...)` hook) can contribute components, vendor stylesheets, custom SVG palette icons, and starter page presets via `extend(r)` (which wraps Karu's `karu.builder(r, PageBuilder)`):
+
+```python
+from pathlib import Path
+from karu import Registrar
+from karu_pages import BlockContext, Component, Preset, Prop, extend
+from markupsafe import Markup
+
+_HERE = Path(__file__).parent
+
+
+async def render_pricing(ctx: BlockContext) -> Markup:
+    return Markup('<section class="billing-pricing"><h2>{}</h2></section>').format(
+        ctx.props["heading"]
+    )
+
+
+PricingTable = Component(
+    type="billing-pricing",
+    label="Pricing table",
+    category="Billing",
+    icon="pricing",
+    props=(Prop("heading", "Heading", default="Simple pricing"),),
+    render=render_pricing,
+)
+
+
+class BillingPackage:
+    def register(self, r: Registrar) -> None:
+        r.vendor_assets("billing", _HERE / "assets")
+
+        pages = extend(r)
+        pages.component(PricingTable)
+        pages.stylesheet("billing", "pricing.css")
+        pages.icon("pricing", "M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6")
+        pages.preset(
+            Preset(
+                name="pricing",
+                label="Pricing page",
+                description="Hero banner and live pricing tiers.",
+                blocks=lambda: [{"type": "billing-pricing"}],
+            )
+        )
+```
+
+- **Order-independent:** `BillingPackage` works whether it is listed before or after `PagesPackage` in `Options(packages=...)`, and is completely harmless in apps that don't mount `PagesPackage`.
+- **Conflict-safe:** Two packages registering the same component `type` fail fast at startup unless the override passes `replace=True`. Apps can also hide components with `extend(r).remove("faq")`.
+- **Automatic stylesheets:** Every `pages.stylesheet(ns, path)` is loaded in both the drag-and-drop studio and published public pages under the same strict CSP.
+
+## Client-side rendered components (maps, charts, interactive widgets)
+
+Static pages ship **0 KB of JavaScript**. When a page includes a client-rendered component—like the built-in `map` or a third-party chart/calendar widget—`karu-pages` automatically loads its tiny `runtime.js` plus only the vendor scripts and stylesheets declared by the components used on that page (and always loads them inside the visual studio so dragging a widget onto the canvas mounts it live).
+
+1. Emit a CSP-safe mount point with `client_mount(widget, props, block_id=...)` (available both in Python and inside Jinja2 block templates).
+2. Attach `scripts=(VendorAsset("my_pkg", "widget.js"),)` and optional `stylesheets=(...)` to your `Component`.
+3. Register the client mount/cleanup function in your vendor JS file:
+
+```js
+window.KaruPages.register("sparkline", (element, props, { blockId, editing }) => {
+  const chart = mountSparkline(element, props);
+  return () => chart.destroy(); // cleaned up automatically when the editor re-renders the block
+});
+```
+
+You can also replace the built-in `map` component with another library (such as Leaflet or MapLibre GL JS) by registering your own `Component(type="map", ...)` with `extend(r).component(..., replace=True)` and your own vendor JS/CSS assets.
+
+## Sync between environments (dev → staging → prod) & automatic snapshots
+
+Pages are exported into deterministic, Git-friendly JSON bundles keyed by `slug` (never database primary keys), so you can build pages locally or on staging and promote them cleanly to production:
+
+```bash
+# On local / dev:
+python main.py pages:export pages-bundle.json --published-only
+
+# On prod: preview exact diffs first (zero writes)
+python main.py pages:import pages-bundle.json --dry-run
+
+# On prod: import atomically (auto-snapshots every overwritten page under one batch ID)
+python main.py pages:import pages-bundle.json --note "Spring launch sync"
+
+# Need to undo that import? Roll back the whole batch in one command:
+python main.py pages:rollback imp_20261225093500_a1b2c3d4
+```
+
+You can also run the full workflow from the web UI under `/builder/import` (**Sync & Import** with file upload, dry-run diff table, and one-click confirm) and `/builder/snapshots` (**Snapshots & Rollback**), or open the **History** tab inside the visual Studio.
+
+**Automatic content protection:**
+- Every save (`before_update`), publish/unpublish (`before_publish` / `before_unpublish`), deletion (`before_delete`), import overwrite (`before_import`), and rollback (`before_restore`) automatically records a point-in-time snapshot in `pages_snapshots` first.
+- Restoring a snapshot always snapshots the current live state first, so even a rollback is reversible—and deleted pages can be restored cleanly with their history intact.
+- Use `--as-draft` (CLI) or **Import all as draft for review** (UI) to stage synced changes in production before making them live.
+
+## Serve pages on your own routes
+
+Set `public_path=None` to disable the built-in `/pages/{slug}` route and render published pages from your own handlers:
+
+```python
+from karu.web import Request, Response
+from karu_pages import render_page
+
+
+async def show_landing(request: Request) -> Response:
+    return await render_page(request.path_value("slug"))
+```
+
+You can also embed blocks inside your own templates with `await render_blocks(page.blocks)`.
+
+## Options
+
+| Option | Default | What it sets |
+| --- | --- | --- |
+| `can_edit` | `no_one` | Who may open the builder and edit pages: a function or an `Ability` |
+| `editor_path` | `"/builder"` | URL prefix for the page builder studio |
+| `public_path` | `"/pages"` | URL prefix for published pages (`None` disables built-in public routes) |
+| `components` | `()` | Custom `Component` definitions added to the palette |
+| `include_defaults` | `True` | Include the 18 built-in components |
+| `public_template` | `"pages::public/page"` | Jinja2 template wrapping rendered blocks on public and preview pages |
+| `max_snapshots_per_page` | `50` | Retention cap per page (`0` keeps all snapshots indefinitely) |
+| `media_disk` | `None` | Karu storage disk name for uploaded images (`None` uses the app's default disk) |
+| `max_upload_bytes` | `5242880` | Maximum uploaded image size in bytes (5 MB) |
+| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching) |
+| `default_locale` | `"en"` | Default locale tag for new pages and public fallback |
+| `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/` |
+| `enable_sitemap` | `True` | Serves `{public_path}/sitemap.xml` for published indexable pages |
+| `allowed_embed_hosts` | YouTube, Vimeo, Loom | HTTPS hostnames allowed for `video` iframe embeds and CSP `frame-src` |
+| `per_page` | `25` | Default page size for paginated builder tables |
+| `session` | `StartSession()` | Pass your app's `StartSession` if it uses a custom store or cookie settings |
+
+## CLI commands
+
+| Command | What it does |
+| --- | --- |
+| `pages:list` | List all pages with their locale, slug, title, status, and block count |
+| `pages:create <slug> [--title ...] [--locale ...] [--preset blank\|landing\|about] [--publish]` | Create a page from the command line |
+| `pages:publish <slug> [--locale ...]` | Publish a page (auto-snapshots previous state) |
+| `pages:unpublish <slug> [--locale ...]` | Return a page to draft status (auto-snapshots previous state) |
+| `pages:export [output\|-] [--slug ...] [--published-only]` | Export pages to a portable JSON bundle file or stdout |
+| `pages:import <file> [--mode upsert\|create_only\|update_only] [--as-draft] [--dry-run] [--note ...]` | Validate and import a JSON bundle atomically (auto-snapshots overwritten pages) |
+| `pages:snapshots [--slug ...] [--batch ...] [--limit 30]` | List stored automatic and manual snapshots |
+| `pages:snapshot [<slug> \| --all] [--locale ...] [--note ...]` | Capture a manual snapshot of one page or all pages |
+| `pages:rollback <snapshot_id \| batch_id>` | Restore a single snapshot or roll back an entire import batch |
+| `pages:schedule-run` | Publish or unpublish pages whose scheduled timestamp has arrived |
+
+## Lifecycle events
+
+Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `PagePublished`, `PageUnpublished`, `PageDeleted`, `PagesImported`, `SnapshotRestored`, `SyncedBlockSaved`, and `FormSubmitted`.
+
+## What it brings
+
+- **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
+- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0003`).
+- **Assets:** `pages.css`, `editor.css`, `editor.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
+- **Languages:** English and Spanish (`locales/`).

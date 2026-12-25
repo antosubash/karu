@@ -1,11 +1,15 @@
 # Changelog
 
-All notable changes to **Karu** are documented in this file. That includes the `karu-admin` package, which has the same version.
+All notable changes to **Karu** are documented in this file. That includes the `karu-admin` and `karu-pages` packages, which share the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Page builder
+
+- Added the `karu-pages` package: a zero-build drag-and-drop visual page builder and CMS at `/builder` with 18 built-in components (including interactive maps, rich text, video embeds, CSRF-protected forms, and synced sections), cross-package extensibility via `extend(r)`, on-demand client-side hydration, dev-to-prod JSON bundle export/import with automatic snapshots and batch rollback, staged drafts with optimistic locking, scheduled publishing, media library uploads, loop-safe redirects, multi-locale pages, XML sitemap, and public page caching with ETags. See its [README](https://github.com/antosubash/karu/blob/main/packages/karu-pages/README.md).
 
 ### Fixed
 

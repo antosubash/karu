@@ -1,0 +1,11 @@
+<div class="kp-block kp-container">
+  <figure class="kp-quote kp-align-{{ props.align }}">
+    <blockquote class="kp-quote-text">{{ props.quote }}</blockquote>
+    {% if props.author or props.role %}
+    <figcaption class="kp-quote-meta">
+      {% if props.author %}<strong class="kp-quote-author">{{ props.author }}</strong>{% endif %}
+      {% if props.role %}<span class="kp-quote-role">{{ props.role }}</span>{% endif %}
+    </figcaption>
+    {% endif %}
+  </figure>
+</div>

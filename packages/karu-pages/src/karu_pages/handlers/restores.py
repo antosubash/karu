@@ -1,0 +1,71 @@
+"""Restoring a single page snapshot (with automatic pre-restore safety backup)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from karu import services_of
+from karu.auth import user
+from karu.i18n import gettext as _
+from karu.web import Request, Response, json_response, redirect
+
+from karu_pages.renderer import render_blocks
+from karu_pages.settings import Settings
+from karu_pages.snapshots import SnapshotRestoreError, restore_snapshot
+from karu_pages.urls import address, page_public_url, parse_positive_int64
+
+
+async def store(request: Request) -> Response:
+    """Restore one snapshot and return either refreshed Studio JSON or a redirect."""
+    snapshot_id = parse_positive_int64(request, "snapshot", "Snapshot was not found.")
+
+    current = user()
+    actor_id = str(current.auth_id()) if current is not None else None
+    try:
+        page, safety = await restore_snapshot(snapshot_id, actor_id=actor_id)
+    except SnapshotRestoreError as exc:
+        if request.expects_json():
+            return json_response({"error": str(exc)}, status=422)
+        request.session.flash("pages_error", str(exc))
+        return redirect(address("snapshots.index"), status=303)
+
+    if request.expects_json():
+        settings = services_of(Settings)
+        canvas_html = await render_blocks(
+            page.blocks or [], editing=True, registry=settings.registry
+        )
+        return json_response(
+            {
+                "id": page.id,
+                "title": page.title,
+                "slug": page.slug,
+                "locale": page.locale,
+                "description": page.description,
+                "og_image": page.og_image,
+                "canonical_url": page.canonical_url,
+                "noindex": page.noindex,
+                "is_homepage": page.is_homepage,
+                "status": page.status,
+                "is_published": page.is_published,
+                "has_unpublished_changes": page.has_unpublished_changes,
+                "publish_at": _format_dt_local(page.publish_at),
+                "unpublish_at": _format_dt_local(page.unpublish_at),
+                "version": page.version,
+                "public_url": page_public_url(page) if page.is_published else None,
+                "blocks": page.blocks or [],
+                "html": str(canvas_html),
+                "safety_snapshot_id": safety.id if safety is not None else None,
+            }
+        )
+
+    request.session.flash(
+        "pages_status",
+        _("Restored '%(title)s' from snapshot #%(id)d.", title=page.title, id=snapshot_id),
+    )
+    return redirect(address("edit", page.id), status=303)
+
+
+def _format_dt_local(dt: datetime | None) -> str:
+    if dt is None:
+        return ""
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M")

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="{{ page_locale or locale() }}" dir="{{ text_direction() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if is_preview or page_noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
+  <title>{{ page_title }}</title>
+  {% if page_description %}<meta name="description" content="{{ page_description }}">{% endif %}
+  {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}">{% endif %}
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ page_title }}">
+  {% if page_description %}<meta property="og:description" content="{{ page_description }}">{% endif %}
+  {% if canonical_url %}<meta property="og:url" content="{{ canonical_url }}">{% endif %}
+  {% if page_og_image %}<meta property="og:image" content="{{ page_og_image }}">{% endif %}
+  <meta name="twitter:card" content="{{ 'summary_large_image' if page_og_image else 'summary' }}">
+  <meta name="twitter:title" content="{{ page_title }}">
+  {% if page_description %}<meta name="twitter:description" content="{{ page_description }}">{% endif %}
+  {% if page_og_image %}<meta name="twitter:image" content="{{ page_og_image }}">{% endif %}
+  <link rel="stylesheet" href="{{ vendor_asset('pages', 'pages.css') }}">
+  {% for sheet in extra_stylesheets %}
+  <link rel="stylesheet" href="{{ vendor_asset(sheet.namespace, sheet.path) }}">
+  {% endfor %}
+  {% if extra_scripts %}
+  <script src="{{ vendor_asset('pages', 'runtime.js') }}" defer></script>
+  {% for script in extra_scripts %}
+  <script src="{{ vendor_asset(script.namespace, script.path) }}" defer></script>
+  {% endfor %}
+  {% endif %}
+</head>
+<body class="kp-public-body">
+  {% if is_preview %}
+  <div class="kp-preview-banner" role="status">
+    <span>{{ preview_label or _("Preview mode") }} · {{ page_title }} ({{ _(page_status) }})</span>
+  </div>
+  {% endif %}
+  <main class="kp-page">
+    {{ content }}
+  </main>
+</body>
+</html>

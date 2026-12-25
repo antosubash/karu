@@ -1,0 +1,26 @@
+{% set video = embed_video_info(props.url) %}
+<figure class="kp-video">
+  {% if video and video.kind == 'file' %}
+  <div class="kp-video-frame kp-aspect-{{ props.aspect }}">
+    <video controls playsinline preload="metadata" src="{{ video.src }}" title="{{ props.title }}"></video>
+  </div>
+  {% elif video and video.kind == 'embed' %}
+  <div class="kp-video-frame kp-aspect-{{ props.aspect }}">
+    <iframe
+      src="{{ video.src }}"
+      title="{{ props.title }}"
+      loading="lazy"
+      referrerpolicy="strict-origin-when-cross-origin"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+      allowfullscreen
+    ></iframe>
+  </div>
+  {% else %}
+  <div class="kp-video-placeholder">
+    <span>{{ _("Paste a YouTube, Vimeo, Loom, or MP4/WebM video URL in the Inspector") }}</span>
+  </div>
+  {% endif %}
+  {% if props.caption %}
+  <figcaption>{{ props.caption }}</figcaption>
+  {% endif %}
+</figure>

@@ -1,0 +1,240 @@
+/* Interactive Map block styles for karu-pages (loaded on demand when a page has a map). */
+
+.kp-map-heading {
+  margin-bottom: 1rem;
+}
+
+.kp-map-shell {
+  overflow: hidden;
+  border: 1px solid var(--kp-border, #e1e6ee);
+  background: var(--kp-surface, #f5f7fa);
+}
+
+.kp-map-viewport {
+  position: relative;
+  width: 100%;
+  min-height: 220px;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  background-color: light-dark(#e9eef5, #161d29);
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--kp-border, #cbd5e1) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--kp-border, #cbd5e1) 55%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.kp-map-viewport.kp-map-dark {
+  background-color: #121722;
+}
+
+.kp-map-viewport.is-panning {
+  cursor: grabbing;
+}
+
+.kp-map-tiles,
+.kp-map-markers,
+.kp-map-popups {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.kp-map-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 256px;
+  height: 256px;
+  max-width: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  pointer-events: none;
+}
+
+.kp-map-tile.is-loaded {
+  opacity: 1;
+}
+
+.kp-map-tile.is-error {
+  display: none;
+}
+
+.kp-map-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin-left: -13px;
+  margin-top: -34px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 10;
+}
+
+.kp-map-pin:hover,
+.kp-map-pin.is-active {
+  z-index: 20;
+}
+
+.kp-map-pin-shape {
+  fill: var(--kp-accent, #2257bf);
+  stroke: #ffffff;
+  stroke-width: 2;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+}
+
+.kp-map-pin.is-active .kp-map-pin-shape {
+  fill: #e11d48;
+}
+
+.kp-map-pin-dot {
+  fill: #ffffff;
+}
+
+.kp-map-pin-label {
+  margin-top: 2px;
+  padding: 0.12rem 0.42rem;
+  border-radius: 0.35rem;
+  background: rgba(17, 22, 34, 0.85);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.kp-map-popup {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin-left: -120px;
+  width: 240px;
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.6rem;
+  background: var(--kp-card, #ffffff);
+  color: var(--kp-text, #151922);
+  border: 1px solid var(--kp-border, #e1e6ee);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+  z-index: 30;
+  transform-origin: bottom center;
+  margin-top: -100px;
+}
+
+.kp-map-popup-close {
+  position: absolute;
+  top: 0.35rem;
+  inset-inline-end: 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--kp-muted, #566071);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.15rem 0.3rem;
+  border-radius: 0.25rem;
+}
+
+.kp-map-popup-close:hover {
+  background: var(--kp-surface, #f5f7fa);
+}
+
+.kp-map-popup-title {
+  display: block;
+  font-size: 0.9rem;
+  margin-bottom: 0.25rem;
+  padding-inline-end: 1.25rem;
+}
+
+.kp-map-popup-desc {
+  margin: 0 0 0.4rem;
+  font-size: 0.82rem;
+  color: var(--kp-muted, #566071);
+  line-height: 1.4;
+}
+
+.kp-map-popup-coord {
+  font-family: ui-monospace, monospace;
+  font-size: 0.72rem;
+  color: var(--kp-muted, #566071);
+}
+
+.kp-map-controls {
+  position: absolute;
+  top: 0.75rem;
+  inset-inline-end: 0.75rem;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.kp-map-ctrl-btn {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--kp-border, #dce1ea);
+  border-radius: 0.45rem;
+  background: var(--kp-card, #ffffff);
+  color: var(--kp-text, #151922);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.kp-map-ctrl-btn:hover:not(:disabled) {
+  background: var(--kp-surface, #f5f7fa);
+}
+
+.kp-map-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kp-map-hud {
+  position: absolute;
+  inset-inline: 0.65rem;
+  bottom: 0.55rem;
+  z-index: 25;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.kp-map-coords,
+.kp-map-attr {
+  padding: 0.16rem 0.5rem;
+  border-radius: 0.35rem;
+  background: rgba(17, 22, 34, 0.74);
+  color: #edf0f5;
+  font-size: 0.72rem;
+  backdrop-filter: blur(4px);
+}
+
+.kp-map-coords {
+  font-family: ui-monospace, monospace;
+}
+
+.kp-map-fallback {
+  padding: 2rem;
+  text-align: center;
+  color: var(--kp-muted, #566071);
+}
+
+.kp-map-caption {
+  margin-top: 0.65rem;
+  font-size: 0.9rem;
+  color: var(--kp-muted, #566071);
+  text-align: center;
+}

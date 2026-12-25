@@ -1,0 +1,158 @@
+{% extends "pages::page" %}
+{% block title %}{{ page.title }} · {{ _("Page Builder") }}{% endblock %}
+{% block body_class %}kp-editor-body{% endblock %}
+{% block head_extra %}
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <link rel="stylesheet" href="{{ vendor_asset('pages', 'pages.css') }}">
+  {% for sheet in extra_stylesheets %}
+  <link rel="stylesheet" href="{{ vendor_asset(sheet.namespace, sheet.path) }}">
+  {% endfor %}
+  <script src="{{ vendor_asset('pages', 'runtime.js') }}" defer></script>
+  {% for script in extra_scripts %}
+  <script src="{{ vendor_asset(script.namespace, script.path) }}" defer></script>
+  {% endfor %}
+  <script src="{{ vendor_asset('pages', 'editor.js') }}" defer></script>
+{% endblock %}
+{% block body %}
+<div id="kp-editor" class="kp-editor" data-page-id="{{ page.id }}">
+  <header class="kp-toolbar">
+    <div class="kp-toolbar-group">
+      <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.index') }}">← {{ _("Pages") }}</a>
+      <div class="kp-page-meta">
+        <span id="kp-toolbar-title" class="kp-toolbar-title">{{ page.title }}</span>
+        <span id="kp-toolbar-slug" class="kp-toolbar-slug">/{{ page.slug }}</span>
+      </div>
+      <span id="kp-status-pill" class="kp-pill kp-pill-{{ page.status }}">{{ _(page.status) }}</span>
+      <span id="kp-staged-pill" class="kp-pill kp-pill-staged{% if not page.has_unpublished_changes %} kp-hidden{% endif %}">{{ _("Unpublished changes") }}</span>
+    </div>
+
+    <div class="kp-toolbar-group kp-viewport-group" role="group" aria-label="{{ _('Viewport preview') }}">
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm is-active" data-viewport="desktop">{{ _("Desktop") }}</button>
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-viewport="tablet">{{ _("Tablet") }}</button>
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-viewport="mobile">{{ _("Mobile") }}</button>
+    </div>
+
+    <div class="kp-toolbar-group">
+      <span id="kp-save-state" class="kp-save-state" role="status" aria-live="polite">{{ _("Saved") }}</span>
+      <button type="button" id="kp-undo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Undo (Ctrl+Z)') }}">↶</button>
+      <button type="button" id="kp-redo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Redo (Ctrl+Shift+Z)') }}">↷</button>
+      <a id="kp-preview-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.previews.show', page.id) }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
+      <a id="kp-live-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm{% if not public_url %} kp-hidden{% endif %}" href="{{ public_url or '#' }}" target="_blank" rel="noopener">{{ _("View live") }}</a>
+      <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm">{{ _("Save") }}</button>
+      <button type="button" id="kp-publish-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">
+        {% if page.has_unpublished_changes %}{{ _("Publish changes") }}{% elif page.is_published %}{{ _("Unpublish") }}{% else %}{{ _("Publish") }}{% endif %}
+      </button>
+    </div>
+  </header>
+
+  <div id="kp-error-banner" class="kp-error-banner kp-hidden" role="alert"></div>
+
+  <div class="kp-workspace">
+    <aside class="kp-palette" aria-label="{{ _('Components') }}">
+      <div class="kp-panel-head">
+        <h2>{{ _("Components") }}</h2>
+        <label class="kp-sr-only" for="kp-palette-search">{{ _("Filter components") }}</label>
+        <input id="kp-palette-search" type="search" placeholder="{{ _('Search components…') }}">
+      </div>
+      <div id="kp-palette-list" class="kp-palette-list"></div>
+    </aside>
+
+    <main id="content" class="kp-canvas-wrap">
+      <div id="kp-canvas-stage" class="kp-canvas-stage" data-viewport="desktop">
+        <div id="kp-canvas-root" class="kp-page kp-canvas-root" data-drop-root="true">
+          {{ canvas_html }}
+        </div>
+      </div>
+    </main>
+
+    <aside class="kp-inspector" aria-label="{{ _('Inspector') }}">
+      <div class="kp-inspector-tabs" role="tablist">
+        <button type="button" class="kp-tab-btn is-active" data-tab="block" role="tab" aria-selected="true">{{ _("Block") }}</button>
+        <button type="button" class="kp-tab-btn" data-tab="layers" role="tab" aria-selected="false">{{ _("Layers") }}</button>
+        <button type="button" class="kp-tab-btn" data-tab="history" role="tab" aria-selected="false">{{ _("History") }}</button>
+        <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Page") }}</button>
+      </div>
+      <div id="kp-tab-block" class="kp-inspector-body" role="tabpanel"></div>
+      <div id="kp-tab-layers" class="kp-inspector-body kp-hidden" role="tabpanel"></div>
+      <div id="kp-tab-history" class="kp-inspector-body kp-hidden" role="tabpanel">
+        <div class="kp-prop-group">
+          <label for="kp-snapshot-note">{{ _("Save manual snapshot") }}</label>
+          <input id="kp-snapshot-note" type="text" maxlength="255" placeholder="{{ _('Optional note (e.g. Before hero redesign)') }}">
+          <button type="button" id="kp-snapshot-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm kp-full">{{ _("Take snapshot now") }}</button>
+        </div>
+        <hr class="kp-inspector-rule">
+        <div id="kp-history-list" class="kp-history-list"></div>
+      </div>
+      <div id="kp-tab-page" class="kp-inspector-body kp-hidden" role="tabpanel">
+        <div class="kp-prop-group">
+          <label for="kp-page-title">{{ _("Title") }}</label>
+          <input id="kp-page-title" type="text" value="{{ page.title }}" maxlength="255">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-slug">{{ _("URL slug") }}</label>
+          <input id="kp-page-slug" type="text" value="{{ page.slug }}" maxlength="160">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-locale">{{ _("Locale") }}</label>
+          <input id="kp-page-locale" type="text" value="{{ page.locale }}" maxlength="16">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-description">{{ _("Meta description") }}</label>
+          <textarea id="kp-page-description" rows="3" maxlength="500">{{ page.description }}</textarea>
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-og-image">{{ _("Social image (OG)") }}</label>
+          <input id="kp-page-og-image" type="url" value="{{ page.og_image }}" maxlength="500" placeholder="https://… or /pages/_media/…">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-canonical">{{ _("Canonical URL") }}</label>
+          <input id="kp-page-canonical" type="url" value="{{ page.canonical_url }}" maxlength="500" placeholder="{{ _('Optional override') }}">
+        </div>
+        <div class="kp-prop-group">
+          <label class="kp-check">
+            <input id="kp-page-noindex" type="checkbox"{% if page.noindex %} checked{% endif %}>
+            <span>{{ _("Hide from search engines (noindex)") }}</span>
+          </label>
+        </div>
+        <div class="kp-prop-group">
+          <label class="kp-check">
+            <input id="kp-page-homepage" type="checkbox"{% if page.is_homepage %} checked{% endif %}>
+            <span>{{ _("Set as site homepage") }}</span>
+          </label>
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-publish-at">{{ _("Schedule publish (UTC)") }}</label>
+          <input id="kp-page-publish-at" type="datetime-local" value="{{ publish_at_local }}">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-unpublish-at">{{ _("Schedule unpublish (UTC)") }}</label>
+          <input id="kp-page-unpublish-at" type="datetime-local" value="{{ unpublish_at_local }}">
+        </div>
+        <hr class="kp-inspector-rule">
+        <button type="button" id="kp-share-preview-btn" class="kp-ui-btn kp-ui-btn-ghost kp-full kp-page-action-link">{{ _("Copy 48h share preview link") }}</button>
+        <input id="kp-share-preview-output" type="text" readonly class="kp-hidden kp-share-output">
+        <button type="button" id="kp-unpublish-btn" class="kp-ui-btn kp-ui-btn-ghost kp-full kp-page-action-link{% if not page.is_published %} kp-hidden{% endif %}">{{ _("Unpublish page") }}</button>
+        <a class="kp-ui-btn kp-ui-btn-ghost kp-full kp-page-action-link" href="{{ route_path('pages.exports.show', page.id) }}">{{ _("Export page JSON") }}</a>
+        <a id="kp-all-snapshots-link" class="kp-ui-btn kp-ui-btn-ghost kp-full kp-page-action-link" href="{{ route_path('pages.snapshots.index') }}?slug={{ page.slug | urlencode }}">{{ _("All snapshots") }}</a>
+        <hr class="kp-inspector-rule">
+        <form id="kp-delete-page-form" method="post" action="{{ route_path('pages.destroy', page.id) }}">
+          {{ csrf_field() }}
+          <button type="submit" class="kp-ui-btn kp-ui-btn-danger kp-full">{{ _("Delete page") }}</button>
+        </form>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div id="kp-media-modal" class="kp-modal kp-hidden" role="dialog" aria-modal="true" aria-label="{{ _('Choose image') }}">
+  <div class="kp-modal-card">
+    <div class="kp-modal-head">
+      <h3>{{ _("Media Library") }}</h3>
+      <button type="button" id="kp-media-modal-close" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm">&times;</button>
+    </div>
+    <div id="kp-media-modal-body" class="kp-modal-grid"></div>
+  </div>
+</div>
+<datalist id="kp-synced-slugs-list"></datalist>
+<script type="application/json" id="kp-bootstrap">{{ bootstrap_json }}</script>
+{% endblock %}

@@ -1,0 +1,92 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Redirects") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Submissions") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Slug Redirects") }}</h1>
+      <p class="kp-muted">{{ _("Automatic 301 redirects recorded when published page slugs are renamed.") }}</p>
+    </div>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+  {% if flash("pages_error") %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ flash("pages_error") }}</p>
+  {% endif %}
+
+  <form class="kp-upload-bar" method="post" action="{{ route_path('pages.redirects.store') }}">
+    {{ csrf_field() }}
+    <input type="text" name="from_slug" required maxlength="160" placeholder="{{ _('Old slug (e.g. old-promo)') }}">
+    <input type="text" name="to_slug" required maxlength="160" placeholder="{{ _('Target slug (e.g. new-promo)') }}">
+    <input type="text" name="locale" maxlength="16" value="{{ default_locale }}" placeholder="en">
+    <select name="status_code">
+      <option value="301">301</option>
+      <option value="302">302</option>
+    </select>
+    <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Add redirect") }}</button>
+  </form>
+
+  {% if paginator.items %}
+  <div class="kp-table-wrap">
+    <table class="kp-table">
+      <thead>
+        <tr>
+          <th>{{ _("Locale") }}</th>
+          <th>{{ _("From slug") }}</th>
+          <th>{{ _("To slug") }}</th>
+          <th>{{ _("Status") }}</th>
+          <th class="kp-col-actions">{{ _("Actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in paginator.items %}
+        <tr>
+          <td><code>{{ item.locale }}</code></td>
+          <td><code>/{{ item.from_slug }}</code></td>
+          <td><code>/{{ item.to_slug }}</code></td>
+          <td><span class="kp-pill kp-pill-draft">{{ item.status_code }}</span></td>
+          <td class="kp-col-actions">
+            <form method="post" action="{{ route_path('pages.redirects.destroy', item.id) }}" data-confirm="{{ _('Delete this redirect?') }}">
+              {{ csrf_field() }}
+              <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.redirects.index') }}?page={{ paginator.previous_page }}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.redirects.index') }}?page={{ paginator.next_page }}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No redirects yet") }}</h2>
+    <p class="kp-muted">{{ _("Renaming a published page automatically records a 301 redirect here.") }}</p>
+  </div>
+  {% endif %}
+</main>
+<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
+{% endblock %}

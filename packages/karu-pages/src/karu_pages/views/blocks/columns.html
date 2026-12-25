@@ -1,0 +1,9 @@
+<div class="kp-block kp-container">
+  <div class="kp-columns kp-cols-{{ props.count }} kp-gap-{{ props.gap }}">
+    <div class="kp-column">{{ slots.col_1 }}</div>
+    <div class="kp-column">{{ slots.col_2 }}</div>
+    {% if props.count == "3" %}
+    <div class="kp-column">{{ slots.col_3 }}</div>
+    {% endif %}
+  </div>
+</div>

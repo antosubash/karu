@@ -1,0 +1,142 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Snapshots") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.imports.create') }}">{{ _("Sync & Import") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Back to pages") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Snapshots & Rollback") }}</h1>
+      <p class="kp-muted">{{ _("Automatic point-in-time backups taken before edits, publishes, deletes, imports, and restores. Restoring always takes a safety snapshot first.") }}</p>
+    </div>
+    <form class="kp-inline-form" method="post" action="{{ route_path('pages.snapshots.store_all') }}">
+      {{ csrf_field() }}
+      <label class="kp-sr-only" for="kp-all-snap-note">{{ _("Snapshot note") }}</label>
+      <input id="kp-all-snap-note" type="text" name="note" maxlength="255" placeholder="{{ _('Optional backup note…') }}">
+      <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Snapshot all pages") }}</button>
+    </form>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+  {% if flash("pages_error") %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ flash("pages_error") }}</p>
+  {% endif %}
+
+  <div class="kp-dash-controls">
+    <form class="kp-search" method="get" action="{{ route_path('pages.snapshots.index') }}">
+      <label class="kp-sr-only" for="kp-snap-slug">{{ _("Filter by slug") }}</label>
+      <input id="kp-snap-slug" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">
+      {% if batch_filter %}<input type="hidden" name="batch" value="{{ batch_filter }}">{% endif %}
+      <button class="kp-ui-btn kp-ui-btn-ghost" type="submit">{{ _("Filter") }}</button>
+      {% if slug_filter or batch_filter %}
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.snapshots.index') }}">{{ _("Clear filters") }}</a>
+      {% endif %}
+    </form>
+  </div>
+
+  {% if batches %}
+  <section class="kp-batches-section" aria-label="{{ _('Backup batches') }}">
+    <h2 class="kp-section-subtitle">{{ _("Grouped Backup & Import Batches") }}</h2>
+    <div class="kp-batch-grid">
+      {% for batch in batches %}
+      <div class="kp-batch-card">
+        <div class="kp-batch-meta">
+          <div class="kp-batch-head">
+            <code class="kp-batch-id">{{ batch.batch_id }}</code>
+            <span class="kp-pill kp-pill-draft">{{ batch.reason_label }}</span>
+          </div>
+          {% if batch.note %}<p class="kp-batch-note">{{ batch.note }}</p>{% endif %}
+          <p class="kp-muted kp-batch-slugs">
+            {{ batch.count }} {{ _("page(s)") }}: {{ batch.slugs | join(", ") }}
+          </p>
+        </div>
+        <div class="kp-batch-actions">
+          <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.snapshots.index') }}?batch={{ batch.batch_id | urlencode }}">{{ _("Inspect") }}</a>
+          <form method="post" action="{{ route_path('pages.batch_restores.store', batch.batch_id) }}">
+            {{ csrf_field() }}
+            <button class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" type="submit">{{ _("Roll back batch") }}</button>
+          </form>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if rows %}
+  <div class="kp-table-wrap">
+    <table class="kp-table">
+      <thead>
+        <tr>
+          <th>{{ _("Snapshot") }}</th>
+          <th>{{ _("Page") }}</th>
+          <th>{{ _("Reason") }}</th>
+          <th>{{ _("Status") }}</th>
+          <th>{{ _("Blocks") }}</th>
+          <th class="kp-col-actions">{{ _("Actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>
+            <strong>#{{ row.snapshot.id }}</strong>
+            {% if row.snapshot.batch_id %}
+            <div class="kp-row-slug">{{ row.snapshot.batch_id }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="kp-row-title">{{ row.snapshot.title }}</div>
+            <div class="kp-row-slug">/{{ row.snapshot.slug }}</div>
+          </td>
+          <td>
+            <span class="kp-pill kp-pill-draft">{{ row.reason_label }}</span>
+            {% if row.snapshot.note %}
+            <div class="kp-row-slug">{{ row.snapshot.note }}</div>
+            {% endif %}
+          </td>
+          <td><span class="kp-pill kp-pill-{{ row.snapshot.status }}">{{ _(row.snapshot.status) }}</span></td>
+          <td class="kp-muted">{{ row.block_count }}</td>
+          <td class="kp-col-actions">
+            <div class="kp-row-actions">
+              <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ row.preview_url }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
+              <form method="post" action="{{ route_path('pages.restores.store', row.snapshot.id) }}">
+                {{ csrf_field() }}
+                <button class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" type="submit">{{ _("Restore") }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if paginator and paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.snapshots.index') }}?page={{ paginator.previous_page }}{% if slug_filter %}&slug={{ slug_filter | urlencode }}{% endif %}{% if batch_filter %}&batch={{ batch_filter | urlencode }}{% endif %}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.snapshots.index') }}?page={{ paginator.next_page }}{% if slug_filter %}&slug={{ slug_filter | urlencode }}{% endif %}{% if batch_filter %}&batch={{ batch_filter | urlencode }}{% endif %}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No snapshots yet") }}</h2>
+    <p class="kp-muted">{{ _("Snapshots are captured automatically before edits, publishes, deletes, and imports.") }}</p>
+  </div>
+  {% endif %}
+</main>
+{% endblock %}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="{{ locale() }}" dir="{{ text_direction() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}{% endblock %} · {{ _("Page Builder") }}</title>
+  <link rel="stylesheet" href="{{ vendor_asset('pages', 'editor.css') }}">
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="{% block body_class %}kp-studio-shell{% endblock %}">
+  <a class="kp-skip" href="#content">{{ _("Skip to the content") }}</a>
+  {% block body %}{% endblock %}
+</body>
+</html>

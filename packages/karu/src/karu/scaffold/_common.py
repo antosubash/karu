@@ -200,6 +200,9 @@ def _service_settings(slug: str, *, db: str, redis: bool) -> dict[str, str]:
         settings["DB_URL"] = f"postgresql+psycopg://postgres:postgres@127.0.0.1:5432/{slug}"
     if redis:
         settings["REDIS_URL"] = "redis://127.0.0.1:6379/0"
+        # Queued jobs run in another process, which can't see a cache or broadcasts in memory.
+        for name in ("QUEUE_DRIVER", "CACHE_DRIVER", "BROADCAST_DRIVER"):
+            settings[name] = "redis"
     return settings
 
 
@@ -229,16 +232,19 @@ def readme_services(app_name: str, *, db: str, redis: bool) -> str:
     else:
         database = "The database is the SQLite file `storage/karu.db`. Tests use one in memory."
     queue = (
-        "Redis must be running at `REDIS_URL`.\nTo run jobs in a worker, set `QUEUE_DRIVER=redis`."
+        "Jobs wait in Redis until `queue:work` runs them, so keep it running next to the server.\n"
+        "Redis must be running at `REDIS_URL`; the cache and broadcasts use it too.\n"
+        "To run jobs at once instead, inside the request that dispatches them, set\n"
+        "`QUEUE_DRIVER=sync`."
         if redis
-        else "To run jobs in a worker, set `QUEUE_DRIVER=database` and add a migration that "
+        else "Jobs run at once, inside the request that dispatches them.\nTo run jobs in a worker, "
+        "set `QUEUE_DRIVER=database` and add a migration that "
         "calls\n`karu.queue.create_queue_tables`, or create the app with `--redis`."
     )
     return (
         "\n## Database\n\n"
         f"{database}\n\n"
         "## Jobs and scheduled tasks\n\n"
-        "Jobs run at once, inside the request that dispatches them.\n"
         f"{queue}\n\n"
         "```bash\n"
         "uv run python main.py queue:work      # run queued jobs\n"

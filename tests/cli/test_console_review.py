@@ -116,7 +116,7 @@ async def test_key_generate_asks_before_replacing_a_production_key(tmp_path: Pat
 
     ctx, _ = _context(params=params, force=True)
     assert await KeyGenerateCommand().handle(ctx) == 0
-    assert "old" not in env_file.read_text()
+    assert "base64:old\n" not in env_file.read_text()
 
     env_file.write_text("APP_ENV=local\nAPP_KEY=base64:old\n")
     ctx, _ = _context(params=params, input_fn=lambda _prompt: pytest.fail("asked"))

@@ -33,7 +33,7 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
 | `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--ssr` app (see [Build Login](authentication.md)) |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
-| `--redis` | Installs `karu[redis]` and seeds `REDIS_URL` in `.env` |
+| `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |
 | `--no-git` | Skips `git init` |
 | `--karu-source=<src>` | Installs Karu from `pypi`, a local checkout path, or `git+<url>[@<rev>]` (default `auto`) |

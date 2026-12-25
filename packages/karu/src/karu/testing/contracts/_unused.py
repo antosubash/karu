@@ -18,7 +18,13 @@ __all__ = ["Code", "unused_pages", "unused_templates"]
 _SOURCES = (".tsx", ".ts", ".jsx", ".js", ".vue", ".svelte")
 _PAGES = (".tsx", ".jsx", ".vue", ".svelte")
 # `from "x"`, `import "x"` and `import("x")` of a file of the app's own.
-_IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*["']((?:\.{1,2}|@)/[^"']+)["']""")
+_IMPORT = re.compile(
+    r"""(?:\bfrom|\bimport)\s*\(?\s*["']((?:\.{1,2}|@|~|/resources/js)/[^"']+)["']"""
+)
+_ALIASES = ("@/", "~/", "/resources/js/")
+# Files beside the pages that are no pages: tests and stories.
+_ASIDE_NAMES = (".test.", ".spec.", ".stories.")
+_ASIDE_FOLDERS = {"__tests__", "__mocks__"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,10 +76,13 @@ def unused_pages(root: Path, code: Code, *, framework: str) -> Iterator[str]:
             continue
         folder = source.parent.relative_to(scripts).as_posix()
         for target in _IMPORT.findall(source.read_text(encoding="utf-8")):
-            path = target[2:] if target.startswith("@/") else posixpath.join(folder, target)
+            alias = next((alias for alias in _ALIASES if target.startswith(alias)), None)
+            path = target.removeprefix(alias) if alias else posixpath.join(folder, target)
             imported.add(_stem(posixpath.normpath(path)))
     for page in sorted(pages.rglob("*")):
-        if page.suffix not in _PAGES or ".test." in page.name or ".spec." in page.name:
+        if page.suffix not in _PAGES or any(part in page.name for part in _ASIDE_NAMES):
+            continue
+        if _ASIDE_FOLDERS.intersection(page.relative_to(pages).parts):
             continue
         name = page.relative_to(pages).with_suffix("").as_posix()
         path = f"pages/{name}"
@@ -96,9 +105,10 @@ def unused_templates(root: Path, code: Code) -> Iterator[str]:
     if not pages.is_dir():
         return
     mentioned = {_view_name(text) for text in code.strings}
-    for template in views.rglob("*.html"):
-        for text in re.findall(r"""["']([\w./-]+)["']""", template.read_text(encoding="utf-8")):
-            mentioned.add(_view_name(text))
+    for source in views.rglob("*"):
+        if source.is_file():
+            text = source.read_text(encoding="utf-8", errors="replace")
+            mentioned.update(map(_view_name, re.findall(r"""["']([\w./-]+)["']""", text)))
     for template in sorted(pages.rglob("*.html")):
         if _view_name(template.relative_to(views).as_posix()) not in mentioned:
             yield template.relative_to(root).as_posix()

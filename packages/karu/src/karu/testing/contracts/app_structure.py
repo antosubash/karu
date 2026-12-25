@@ -92,10 +92,10 @@ def _problems(app: App) -> Iterator[_Problem]:
             yield name, advice
         for wanted, advice in _rendered(app, root, path):
             yield name, f"{advice}: {wanted}"
-        if (unused := _unused_class(module, folder, path.stem)) and not code.mentions(
-            unused, besides=(name, "app/models/__init__.py")
-        ):
-            yield name, f"nothing uses {unused}; use it, or delete the file"
+        unused = _expected_in_use(module, folder, path.stem)
+        besides = (name, "app/models/__init__.py")
+        if unused and not any(code.mentions(one, besides=besides) for one in unused):
+            yield name, f"nothing uses {unused[-1]}; use it, or delete the file"
         if folder == "handlers" and not _has_test(root, path.stem):
             yield f"tests/feature/test_{path.stem}.py", f"write it, to test {name}"
     for page in unused_pages(root, code, framework="Error"):
@@ -104,14 +104,21 @@ def _problems(app: App) -> Iterator[_Problem]:
         yield template, "no code or template names it; delete it"
 
 
-def _unused_class(module: ModuleType, folder: str, stem: str) -> str | None:
-    """The name that other code has to mention, for a kind that nothing lists."""
+def _expected_in_use(module: ModuleType, folder: str, stem: str) -> list[str]:
+    """For a kind that nothing lists: the names of which other code has to mention one.
+
+    Those are what the file defines under its own name, a class after a function.
+    """
     if folder != "blocks" and not (folder == "models" and stem.endswith("_policy")):
-        return None
-    found = _named(module, stem)
-    if found is None or _is_subclass(found, orm.Model):
-        return None
-    return next(name for name, value in vars(module).items() if value is found)
+        return []
+    named = {
+        name: value
+        for name, value in vars(module).items()
+        if name[0] != "_" and _plain(name) == _plain(stem) and _is_own(module, value)
+    }
+    if any(_is_subclass(value, orm.Model) for value in named.values()):
+        return []
+    return sorted(named, key=lambda name: name[:1].isupper())
 
 
 def _has_test(root: Path, stem: str) -> bool:

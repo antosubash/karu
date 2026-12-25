@@ -155,7 +155,7 @@ RIGHT = {
         "class ApiPrincipal: ...\n"
         "async def api_principal() -> ApiPrincipal:\n    return ApiPrincipal()"
     ),
-    "app/blocks/banner.py": "Banner = object()",
+    "app/blocks/banner.py": "def banner() -> None: ...\nBanner = object()",
     "app/actions/use_banner.py": (
         "from app.blocks.banner import Banner\nasync def use_banner() -> object:\n    return Banner"
     ),
@@ -164,6 +164,10 @@ RIGHT = {
     "resources/js/pages/Posts/_Row.tsx": "export default function Row() { return null; }",
     "resources/js/pages/Posts/Index.tsx": 'import Row from "./_Row";\nexport default Row;',
     "app/actions/show_posts.py": "async def show_posts() -> str:\n    return 'Posts/Index'",
+    "resources/js/pages/Posts/Index.stories.tsx": "export default {};",
+    "resources/js/pages/Posts/__tests__/render.tsx": "export default {};",
+    "resources/views/partials/nav.jinja": '{% include "pages/posts/intro.html" %}',
+    "resources/views/pages/posts/intro.html": "intro",
     "resources/views/pages/posts/_row.html": "row",
     "resources/views/pages/posts/list.html": '{% include "pages/posts/_row.html" %}',
     "app/actions/list_posts.py": "async def list_posts() -> str:\n    return 'pages.posts.list'",

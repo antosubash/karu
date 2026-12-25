@@ -620,7 +620,7 @@ async def update(request: Request) -> Response:
     return redirect("/login", status=303)
 ```
 
-The answer is the same for an address without an account, and the mail is queued, so neither the text nor the time tells them apart. A link works once, for an hour. A changed password ends every login of the account.
+The answer is the same for an address without an account, and with a queue driver other than `sync` the mail is sent later, so neither the text nor the time tells them apart. A link works once, for an hour. A changed password ends every login of the account.
 
 `resources/js/pages/PasswordResets/Create.tsx`
 

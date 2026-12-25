@@ -294,3 +294,33 @@ async def test_a_blank_confirmation_is_looked_for_in_its_own_row(order: int) -> 
     with pytest.raises(ValidationError) as caught:
         await _validated(_Pairs, {"rows": rows}, set())
     assert list(caught.value.errors) == [f"rows.{1 if order == 1 else 0}.pw"]
+
+
+class _Kept(BaseModel):
+    x: str = ""
+
+
+class _Needed(BaseModel):
+    x: str
+
+
+class _Both(BaseModel):
+    pair: tuple[_Kept, _Needed]
+
+
+async def test_each_place_of_a_tuple_keeps_its_own_rules() -> None:
+    sent = {"pair": [{"x": None}, {"x": None}]}
+    with pytest.raises(ValidationError) as caught:
+        await _validated(_Both, sent, {"pair.0.x", "pair.1.x"})
+    assert list(caught.value.errors) == ["pair.1.x"]
+
+
+class _Lists(BaseModel):
+    x: list[str] = Field(None, validate_default=True)
+
+
+async def test_a_left_out_field_whose_default_is_refused_is_no_crash() -> None:
+    env = read_testing_env({"APP_KEY": generate_key()})
+    async with App(Options(env=env)) as app, app.scope():
+        with pytest.raises(ValidationError):
+            await validate(_Lists, _Input({"x": None}, repeatable={"x"}, blanks={"x"}))

@@ -16,6 +16,7 @@ from pydantic.fields import FieldInfo
 
 from karu._internal.annotations import (
     annotation_of,
+    config_owner,
     field_infos,
     input_keys,
     union_choices,
@@ -44,7 +45,7 @@ def _keys_of(content: Any, loc: Iterable[str | int]) -> Keys | None:
     return tuple(keys) if keys and node in (None, "") else None
 
 
-def _field_at(tp: Any, keys: tuple[str, ...]) -> FieldInfo | None:
+def _field_at(tp: Any, keys: tuple[str, ...], outer: Any = None) -> FieldInfo | None:
     """Return the field that reads the value at ``keys``, or ``None`` if there is none.
 
     It follows the declared types only, and stops at a union: which member reads the input
@@ -54,19 +55,21 @@ def _field_at(tp: Any, keys: tuple[str, ...]) -> FieldInfo | None:
     if union_choices(tp):
         return None
     if isinstance(tp, type) and issubclass(tp, RootModel):
-        return _field_at(field_infos(tp)["root"].annotation, keys)
-    for name, info in field_infos(tp).items():
-        for path in input_keys(tp, name, info):
+        return _field_at(field_infos(tp)["root"].annotation, keys, outer)
+    outer = config_owner(tp, outer)
+    for name, info in field_infos(tp, outer).items():
+        for path in input_keys(tp, name, info, outer):
             if keys[: len(path)] == tuple(map(str, path)):
                 rest = keys[len(path) :]
-                return _field_at(annotation_of(info), rest) if rest else info
+                return _field_at(annotation_of(info), rest, outer) if rest else info
     args = get_args(tp)
     kind = get_origin(tp)
     if len(keys) > 1 and isinstance(kind, type) and args:
         if issubclass(kind, Mapping):
-            return _field_at(args[-1], keys[1:])
+            return _field_at(args[-1], keys[1:], outer)
         if issubclass(kind, (Sequence, AbstractSet)):
-            return _field_at(args[0], keys[1:])
+            fixed = kind is tuple and args[-1] is not Ellipsis  # each place has its own type
+            return _field_at(args[int(keys[1]) if fixed else 0], keys[1:], outer)
     return None
 
 

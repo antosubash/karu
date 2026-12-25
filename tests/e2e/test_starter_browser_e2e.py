@@ -619,3 +619,87 @@ async def test_expired_csrf_keeps_form_input_and_shows_alert(
     assert await page.get_by_role("alert").count() == 0
     assert console_errors == []
     assert page_errors == []
+
+
+@pytest.mark.e2e
+async def test_an_error_is_shown_at_its_field(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, _page_errors = browser_page
+
+    await page.goto(f"{base_url}/notes")
+    await page.locator("#note-body").fill("Text I don't want to lose")
+    await page.get_by_role("button", name="Save note").click()
+
+    title = page.locator("#note-title[aria-invalid=true]")
+    await title.wait_for()
+    error = page.locator("#" + await title.get_attribute("aria-describedby"))
+    assert await error.inner_text()
+    border = await title.evaluate("e => getComputedStyle(e).borderTopColor")
+    assert border == await error.evaluate("e => getComputedStyle(e).color")
+    assert border != await page.locator("#note-body").evaluate(
+        "e => getComputedStyle(e).borderTopColor"
+    )
+    assert await page.locator("#note-body").input_value() == "Text I don't want to lose"
+
+
+# The markup of the login page in the "Build Login" guide.
+_PLAIN_FORM = """
+<main>
+  <h1>Log in</h1>
+  <p role="status">Your password is changed.</p>
+  <form>
+    <label>Email <input type="email" aria-invalid="true" aria-describedby="email-error"></label>
+    <p id="email-error" role="alert">Wrong address or password.</p>
+    <label>Password <input type="password"></label>
+    <label><input type="checkbox"> Remember me</label>
+    <button>Log in</button>
+    <input type="submit" value="Send">
+    <button class="p-1">Own look</button>
+  </form>
+  <a href="/a">Forgot your password?</a><a href="/b">Sign up</a>
+</main>
+"""
+
+
+@pytest.mark.e2e
+async def test_a_plain_form_is_usable_without_classes(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, _page_errors = browser_page
+    await page.set_viewport_size({"width": 390, "height": 844})
+    await page.goto(base_url)
+    await page.get_by_role("heading", name="Karu").wait_for()
+    await page.evaluate("html => { document.body.innerHTML = html }", _PLAIN_FORM)
+
+    async def style(selector: str, name: str) -> str:
+        return await page.locator(selector).evaluate("(e, name) => getComputedStyle(e)[name]", name)
+
+    field = await page.locator("input[type=password]").bounding_box()
+    assert field["x"] >= 16
+    assert field["x"] + field["width"] <= 390 - 16
+    assert field["height"] >= 44
+    assert await style("input[type=password]", "borderTopWidth") == "1px"
+    assert await style("input[type=password]", "fontSize") == "16px"
+    assert await style("input[type=email]", "borderTopColor") == await style(
+        "#email-error", "color"
+    )
+
+    checkbox = await page.locator("input[type=checkbox]").bounding_box()
+    assert checkbox["width"] < 24
+
+    button = "button:not([class])"
+    assert (await page.locator(button).bounding_box())["height"] >= 44
+    assert await style(button, "backgroundColor") != "rgba(0, 0, 0, 0)"
+    for name in ("backgroundColor", "color", "minHeight"):
+        assert await style("input[type=submit]", name) == await style(button, name)
+    assert await style("button.p-1", "backgroundColor") == "rgba(0, 0, 0, 0)"
+    assert await style("[role=status]", "backgroundColor") != "rgba(0, 0, 0, 0)"
+
+    first = await page.locator("main > a").first.bounding_box()
+    second = await page.locator("main > a").last.bounding_box()
+    assert second["x"] >= first["x"] + first["width"] + 8 or second["y"] > first["y"]

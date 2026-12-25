@@ -346,14 +346,32 @@ export default function Index({ posts }: Props) {
       >
         <label>
           {_("Title")}
-          <input value={form.data.title} onChange={(e) => form.setData("title", e.target.value)} />
+          <input
+            value={form.data.title}
+            onChange={(e) => form.setData("title", e.target.value)}
+            aria-invalid={Boolean(form.errors.title)}
+            aria-describedby="title-error"
+          />
         </label>
-        {form.errors.title?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.title && (
+          <p id="title-error" role="alert">
+            {form.errors.title.join(" ")}
+          </p>
+        )}
         <label>
           {_("Text")}
-          <textarea value={form.data.body} onChange={(e) => form.setData("body", e.target.value)} />
+          <textarea
+            value={form.data.body}
+            onChange={(e) => form.setData("body", e.target.value)}
+            aria-invalid={Boolean(form.errors.body)}
+            aria-describedby="body-error"
+          />
         </label>
-        {form.errors.body?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.body && (
+          <p id="body-error" role="alert">
+            {form.errors.body.join(" ")}
+          </p>
+        )}
         <button disabled={form.processing}>{_("Save")}</button>
       </form>
     </main>

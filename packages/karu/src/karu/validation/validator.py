@@ -247,6 +247,7 @@ class _Input:
             if err["type"] in _LIST_ERRORS
             and err["loc"]
             and err["loc"][0] in self.repeatable
+            and err["loc"][0] in self.content  # a blank field may have been left out
             and err["input"] == self.content[err["loc"][0]]  # and not something inside it
             and not isinstance(err["input"], (list, dict, NoneType))  # brackets made these
         }

@@ -12,21 +12,27 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
   return (
     <>
       <Head title={`${app_name} — Karu`} />
-      <main className="mx-auto flex min-h-dvh max-w-3xl flex-col justify-center px-4 py-8 sm:px-6 sm:py-16">
-        <div className="rounded-3xl border border-border bg-surface p-6 shadow-sm sm:p-12">
-          <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-xs font-medium text-accent">
-            Karu v{version} · {app_env}
+      <header className="flex min-h-15 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 sm:px-6">
+        <span className="flex items-center gap-2.5 font-bold text-ink">
+          <span
+            aria-hidden="true"
+            className="grid size-7 place-items-center rounded-md bg-accent text-on-accent"
+          >
+            {Array.from(app_name)[0]?.toUpperCase()}
           </span>
-          <h1 className="mt-6 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-            Karu <span className="text-accent">— கரு</span>
-          </h1>
-          <p className="mt-3 text-lg font-medium text-ink">{app_name}</p>
-          <p className="mt-3 text-base leading-relaxed text-ink-muted sm:text-sm">
-            {_(
-              "Your new Karu application is ready with Inertia v3, React, TypeScript, Tailwind CSS, and Vite.",
-            )}
-          </p>
-        </div>
+          {app_name}
+        </span>
+      </header>
+      <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-16">
+        <h1 className="text-3xl font-bold tracking-tight text-ink sm:text-4xl">Karu — கரு</h1>
+        <p className="mt-3 text-lg text-ink-muted">
+          {_(
+            "Your new Karu application is ready with Inertia v3, React, TypeScript, Tailwind CSS, and Vite.",
+          )}
+        </p>
+        <p className="mt-8 text-sm text-ink-muted">
+          Karu v{version} · {app_env}
+        </p>
       </main>
     </>
   );

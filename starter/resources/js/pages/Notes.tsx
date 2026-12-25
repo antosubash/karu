@@ -52,87 +52,72 @@ export default function Notes({ notes }: NotesProps) {
         </div>
 
         {flashStatus ? (
-          <div
-            role="status"
-            className="mb-6 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm font-medium text-ink"
-          >
-            {flashStatus}
-          </div>
+          <p role="status">{flashStatus}</p>
         ) : null}
 
-        <section className="rounded-3xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+        <section className="rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">
           <h2 className="text-base font-semibold text-ink">{_("Create a note")}</h2>
-          <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <form onSubmit={handleSubmit}>
             <div>
-              <label
-                htmlFor="note-title"
-                className="block text-sm font-medium text-ink"
-              >
+              <label htmlFor="note-title">
                 {_("Title")}
               </label>
               <input
                 id="note-title"
                 name="title"
+                aria-invalid={titleError ? true : undefined}
+                aria-describedby={titleError ? "note-title-error" : undefined}
                 dir="auto"
                 type="text"
                 value={form.data.title}
                 onChange={(e) => form.setData("title", e.target.value)}
                 placeholder={_("Ship Karu Inertia v3 starter")}
-                className="mt-1.5 min-h-11 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-base text-ink placeholder-ink-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 sm:text-sm"
               />
               {titleError ? (
-                <p className="mt-1.5 text-xs font-medium text-danger">
+                <p id="note-title-error" role="alert">
                   {titleError}
                 </p>
               ) : null}
             </div>
 
             <div>
-              <label
-                htmlFor="note-body"
-                className="block text-sm font-medium text-ink"
-              >
+              <label htmlFor="note-body">
                 {_("Body")}
               </label>
               <textarea
                 id="note-body"
                 name="body"
+                aria-invalid={bodyError ? true : undefined}
+                aria-describedby={bodyError ? "note-body-error" : undefined}
                 dir="auto"
                 rows={3}
                 value={form.data.body}
                 onChange={(e) => form.setData("body", e.target.value)}
                 placeholder={_("Optional details...")}
-                className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-base text-ink placeholder-ink-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 sm:text-sm"
               />
               {bodyError ? (
-                <p className="mt-1.5 text-xs font-medium text-danger">
+                <p id="note-body-error" role="alert">
                   {bodyError}
                 </p>
               ) : null}
             </div>
 
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={form.processing}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-              >
-                {form.processing ? _("Saving...") : _("Save note")}
-              </button>
-            </div>
+            <button type="submit" disabled={form.processing}>
+              {form.processing ? _("Saving...") : _("Save note")}
+            </button>
           </form>
         </section>
 
         <section className="mt-8 space-y-3">
           {notes.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-ink-muted">
+            <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-ink-muted">
               {_("No notes yet. Create your first note above.")}
             </div>
           ) : (
             notes.map((note) => (
               <article
                 key={note.id}
-                className="rounded-2xl border border-border bg-surface p-5"
+                className="rounded-xl border border-border bg-surface p-5"
               >
                 <div className="flex items-start justify-between gap-4">
                   <h3 dir="auto" className="text-base font-semibold text-ink">

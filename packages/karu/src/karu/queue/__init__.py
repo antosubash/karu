@@ -47,6 +47,7 @@ from karu.queue.contracts import (
     validate_unique_for,
 )
 from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
+from karu.queue.failed import FailedJob
 from karu.queue.job import (
     FunctionJob,
     JobRegistry,
@@ -97,6 +98,7 @@ __all__ = [
     "DatabaseDriver",
     "DiscardDriver",
     "Driver",
+    "FailedJob",
     "Failer",
     "FunctionJob",
     "Job",

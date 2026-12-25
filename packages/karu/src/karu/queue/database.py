@@ -229,6 +229,13 @@ class DatabaseDriver:
         )
         return rows
 
+    async def latest_failed(self, limit: int) -> list[dict[str, Any]]:
+        """Return the newest failed jobs first, without reading the older ones."""
+        rows: list[dict[str, Any]] = await (
+            self._db.table(self._failed_table).order_by("id", "desc").limit(limit).get()
+        )
+        return rows
+
     async def failed_count(self) -> int:
         return max(0, int(await self._db.table(self._failed_table).count()))
 

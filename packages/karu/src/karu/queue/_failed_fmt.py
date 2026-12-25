@@ -10,6 +10,7 @@ from typing import Any
 from karu.queue.contracts import JobEnvelope
 
 __all__ = [
+    "error_message",
     "extract_job_name",
     "format_failed_at",
     "format_failed_records",
@@ -32,7 +33,7 @@ def printable(text: str) -> str:
     return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
 
 
-def _message(raw: Any) -> str:
+def error_message(raw: Any) -> str:
     """The error of a stored exception: what follows the frames of its last traceback."""
     lines = [line.rstrip() for line in printable(str(raw or "")).strip().splitlines()]
     starts = [i for i, line in enumerate(lines) if line.startswith("Traceback (")]
@@ -44,7 +45,7 @@ def _message(raw: Any) -> str:
 
 
 def _summarize_exception(raw: Any, max_len: int = 60) -> str:
-    summary = _message(raw).splitlines()[0]
+    summary = error_message(raw).splitlines()[0]
     if len(summary) > max_len:
         return summary[: max_len - 1] + "…"
     return summary
@@ -81,7 +82,7 @@ def format_failed_records(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
             "job": extract_job_name(r.get("payload")),
             "connection": str(r.get("connection", "")),
             "queue": str(r.get("queue", "")),
-            "exception": _message(r.get("exception")).splitlines()[0],
+            "exception": error_message(r.get("exception")).splitlines()[0],
             "failed_at": format_failed_at(r.get("failed_at")),
         }
         for r in rows

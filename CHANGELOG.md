@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Console:** `c.secret("Password")` asks a question in a command without showing what is typed.
-- **Auth:** `ModelUsers` has `model`, `email_field` and `password_field`, so that a package can create a user in any app.
+- **Auth:** `ModelUsers` has `create()`, `model`, `email_field`, `password_field` and `remember_token_field`, so that a package can create a user in any app.
+- **Auth:** `redirect_to` of `Authenticate`, `RedirectIfAuthenticated` and `RequireVerifiedEmail` can be a function that returns the address for each request.
 - **Views:** a package can bring its own error pages. A route group with `.error_views("billing")` uses `billing::errors/<status>` and `billing::errors/<N>xx` before the app's error views.
 - **URLs:** `app.urls.route_path("posts.show", post)`, and `route_path()` in templates, give a route's address without the host. Links made with it stay on the host the visitor is on.
 - **Testing:** `karu.testing.postgres_schema()` gives a test an empty PostgreSQL schema of its own.

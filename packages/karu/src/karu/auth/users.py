@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 from karu._internal.scope import require_app
 from karu.auth._user_rows import UserRows
@@ -59,11 +60,28 @@ class ModelUsers[U]:
         """The model's field that holds the password hash."""
         return self._password_field
 
+    @property
+    def remember_token_field(self) -> str | None:
+        """The model's field that holds the remember token, or None: nobody can stay logged in."""
+        return self._remember_token_field if self._rows.has(self._remember_token_field) else None
+
     def _resolve_db(self) -> DB:
         if self._db is not None:
             return self._db
         db: DB = require_app("karu.auth.ModelUsers").db
         return db
+
+    async def create(self, **fields: Any) -> U:
+        """Save a new user where this provider reads them, with the address in lower case.
+
+        The password must be hashed already.
+        """
+        if isinstance(email := fields.get(self._email_field), str):
+            fields[self._email_field] = email.strip().lower()
+        created = self._model_cls(**fields)
+        async with self._resolve_db().session() as session:
+            session.add(created)
+        return created
 
     async def find_by_id(self, user_id: int | str) -> U | None:
         found: U | None = await self._rows.find(self._resolve_db(), user_id)

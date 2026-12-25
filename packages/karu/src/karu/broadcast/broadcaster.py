@@ -21,6 +21,8 @@ class BroadcastRecorder(Protocol):
 
     def record(self, message: BroadcastMessage, *, queued: bool) -> None: ...
 
+    def record_ended_access(self, user: str, channel: str | None) -> None: ...
+
 
 def _payload_of(event: Any) -> Any:
     shape = getattr(event, "broadcast_with", None)
@@ -133,6 +135,18 @@ class Broadcaster:
             self._fake.record(message, queued=False)
             return
         await self.driver.publish(message)
+
+    async def end_access(self, user: str, channel: str | None = None) -> None:
+        """End the access of the user with this ``user_key`` on every node.
+
+        Apps call ``karu.broadcast.disconnect_user()`` and ``remove_from_channel()``. It also
+        works while a fake records broadcasts.
+        """
+        self.hub.end_access(user, channel)
+        if self._fake is not None:
+            self._fake.record_ended_access(user, channel)
+            return
+        await self.driver.end_access(user, channel)
 
     async def _enqueue(self, message: BroadcastMessage, event: Any) -> None:
         from karu.queue._manager_helpers import is_shared_driver

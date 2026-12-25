@@ -27,6 +27,7 @@ from karu.reverb import ChannelHub, is_internal_event
 __all__ = ["RedisDriver"]
 
 _logger = logging.getLogger("karu.broadcast")
+IDLE_SECONDS = 15.0
 
 
 class RedisDriver:
@@ -68,6 +69,8 @@ class RedisDriver:
         self._reconnect_delay = reconnect_delay
         self._task: asyncio.Task[None] | None = None
         self._ready = asyncio.Event()
+        self._tried = asyncio.Event()  # the first attempt to subscribe worked, or failed
+        self._missed_messages = False
         self.history: RedisHistory | None = None
         self.presence: RedisPresence | None = None
         if int(history) > 0:
@@ -98,6 +101,10 @@ class RedisDriver:
             return
         await self._client().publish(self.channel, encode_json(payload))
 
+    async def end_access(self, user: str, channel: str | None) -> None:
+        order = {"end_access": {"user": user, "channel": channel}, "node": self.node_id}
+        await self._client().publish(self.channel, encode_json(order))
+
     def start_soon(self) -> None:
         """Start the listener from sync code (e.g. a hub connect hook) when a loop runs."""
         if self.presence is not None:
@@ -109,16 +116,23 @@ class RedisDriver:
                 )
 
     async def start(self, *, timeout: float = 5.0) -> None:
-        """Start the listener (idempotent) and wait until the subscription is active."""
+        """Start the listener (idempotent) and wait until the subscription is active.
+
+        Doesn't wait while Redis is down: sockets opened meanwhile are closed once it is back.
+        """
         self.start_soon()
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._ready.wait(), timeout)
+        try:
+            await asyncio.wait_for(self._tried.wait(), timeout)
+        except TimeoutError:
+            self._missed_messages = True
 
     async def stop(self) -> None:
         if self.presence is not None:
             await self.presence.stop()
         task, self._task = self._task, None
         self._ready.clear()
+        self._tried.clear()
+        self._missed_messages = False
         if task is not None:
             await cancel_task(task)
 
@@ -127,6 +141,8 @@ class RedisDriver:
             try:
                 await self._listen()
             except Exception:
+                self._missed_messages = True
+                self._tried.set()
                 _logger.warning("broadcast redis listener failed; reconnecting", exc_info=True)
             await asyncio.sleep(self._reconnect_delay)
 
@@ -134,22 +150,49 @@ class RedisDriver:
         pubsub = self._client().pubsub()
         try:
             await pubsub.subscribe(self.channel)
-            self._ready.set()
-            async for item in pubsub.listen():
-                if item.get("type") == "message":
+            pinged = False
+            while True:
+                # A timeout of its own, or a client set to a socket_timeout would take a quiet
+                # channel for a lost connection. The ping tells them apart.
+                item = await pubsub.get_message(timeout=IDLE_SECONDS)
+                if item is None:
+                    if pinged:
+                        raise ConnectionError("Redis no longer answers on the pub/sub connection.")
+                    await pubsub.ping()
+                    pinged = True
+                    continue
+                pinged = False
+                if item.get("type") == "subscribe":  # also after the client reconnected by itself
+                    self._subscribed()
+                elif item.get("type") == "message":
                     await self._deliver(item.get("data"))
         finally:
             self._ready.clear()
             with contextlib.suppress(Exception):  # must not replace a cancellation
                 await pubsub.aclose()
 
+    def _subscribed(self) -> None:
+        if self._missed_messages:
+            self.hub.missed_messages()
+        else:
+            self.hub.ended.reset()
+        self._missed_messages = True  # if it happens again
+        self._ready.set()
+        self._tried.set()
+
     async def _deliver(self, raw: Any) -> None:
         try:
             seqs, body = split_sequenced(raw)
-            message = BroadcastMessage.from_payload(decode_json(body))
+            payload = decode_json(body)
+            if "end_access" in payload:
+                if payload["node"] != self.node_id:
+                    ended = payload["end_access"]
+                    self.hub.end_access(ended["user"], ended["channel"])
+                return
+            message = BroadcastMessage.from_payload(payload)
             if len(seqs) == len(message.channels):
                 message = replace(message, seqs=tuple(seqs))
-        except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        except (ValueError, TypeError, KeyError, AttributeError, UnicodeDecodeError):
             _logger.warning("dropping malformed broadcast message from redis")
             return
         await deliver_locally(self.hub, message)

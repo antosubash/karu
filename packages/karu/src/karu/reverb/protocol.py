@@ -9,7 +9,8 @@ from typing import Any
 from karu._internal.json import decode_json
 from karu._internal.scope import current_unit
 from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
-from karu.reverb.connection import SOCKET_ID_KEY, ChannelMember, Connection
+from karu.reverb.access import ACCESS_LIFETIME, Access, AccessEndedError
+from karu.reverb.connection import ACCESS_ENDED_CLOSE, SOCKET_ID_KEY, ChannelMember, Connection
 from karu.reverb.handshake import current_user_id, run_websocket_handshake
 from karu.reverb.hub import ChannelHub, MaxChannelsExceededError
 from karu.reverb.resume import parse_since_seq, subscribe_and_reply
@@ -46,32 +47,39 @@ def member_from_auth(outcome: object, fallback_id: object = None) -> ChannelMemb
 
 async def _authorize(
     hub: ChannelHub, conn: Connection, channel: str, data: dict[str, Any], signer: Any
-) -> tuple[bool, ChannelMember | None]:
-    """Signed ``auth`` token from POST /broadcasting/auth, else the hub's authorizers."""
+) -> tuple[Access | None, ChannelMember | None]:
+    """Return the access that allows the subscription, or None, and the presence member.
+
+    Signed ``auth`` token from POST /broadcasting/auth, else the hub's authorizers.
+    """
     presence = channel.startswith("presence-")
     token = data.get("auth")
     if token is not None and channel.startswith(RESTRICTED_PREFIXES):
         raw_cd = data.get("channel_data") if presence else None
         channel_data = raw_cd if isinstance(raw_cd, str) else None
-        if not isinstance(signer, ChannelAuthSigner) or not signer.verify(
-            token, conn.socket_id, channel, channel_data
-        ):
-            return False, None
+        access = (
+            signer.verify(token, conn.socket_id, channel, channel_data)
+            if isinstance(signer, ChannelAuthSigner)
+            else None
+        )
+        if access is None or hub.ended.now() - access.checked_at > ACCESS_LIFETIME:
+            return None, None
         if not presence:
-            return True, None
+            return access, None
         try:
             parsed = decode_json(channel_data or "")
         except ValueError:
-            return False, None
+            return None, None
         member = member_from_auth(parsed)
-        return member is not None, member
+        return (access if member is not None else None), member
+    access = Access(conn.user, hub.ended.now())
     outcome = await hub.can_subscribe(channel, conn.ws)
     if not outcome:
-        return False, None
+        return None, None
     if not presence:
-        return True, None
+        return access, None
     member = member_from_auth(outcome, current_user_id())
-    return member is not None, member
+    return (access if member is not None else None), member
 
 
 async def _subscribe(hub: ChannelHub, conn: Connection, data: dict[str, Any], signer: Any) -> None:
@@ -83,12 +91,16 @@ async def _subscribe(hub: ChannelHub, conn: Connection, data: dict[str, Any], si
     if not valid_since:
         hub.send(conn, "karu:error", {"message": "Invalid since_seq."}, channel=channel)
         return
-    allowed, member = await _authorize(hub, conn, channel, data, signer)
-    if not allowed:
+    access, member = await _authorize(hub, conn, channel, data, signer)
+    if access is None:
         hub.send(conn, "karu:subscription_error", {"status": 403}, channel=channel)
         return
     try:
-        await subscribe_and_reply(hub, conn, channel, member=member, since_seq=since_seq)
+        await subscribe_and_reply(
+            hub, conn, channel, member=member, since_seq=since_seq, access=access
+        )
+    except AccessEndedError:
+        hub.drop(conn, ACCESS_ENDED_CLOSE)  # the client connects again and is checked again
     except MaxChannelsExceededError:
         hub.send(
             conn,
@@ -157,9 +169,6 @@ async def serve(
             await ws.close(code=1008)
             return
     await ws.accept()
-    broadcaster = getattr(app, "_broadcaster", None)
-    if broadcaster is not None:
-        await broadcaster.start()
     conn = target.connect(ws)
     conn.presence_events = True
     if (unit := current_unit()) is not None:
@@ -191,4 +200,4 @@ async def serve(
     finally:
         target.disconnect(ws)
         if conn.closing is not None:
-            await conn.closing  # so that the client sees 4008, not the default code
+            await conn.closing  # so that the client sees its code, not the default one

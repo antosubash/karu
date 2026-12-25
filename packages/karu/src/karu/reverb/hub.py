@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import re
 from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
 from typing import Any
 
 from karu.reverb._authorize import (
@@ -14,9 +15,18 @@ from karu.reverb._authorize import (
     compile_channel_pattern,
     invoke_authorizer,
 )
+from karu.reverb.access import (
+    ACCESS_LIFETIME,
+    Access,
+    AccessEndedError,
+    EndedAccess,
+    current_access,
+)
 from karu.reverb.backends import MEMBER_ADDED, MEMBER_REMOVED, HistoryBackend, PresenceBackend
 from karu.reverb.connection import (
+    ACCESS_ENDED_CLOSE,
     DEFAULT_OUTBOX_SIZE,
+    RECONNECT_CLOSE,
     SLOW_CONSUMER_CLOSE,
     ChannelMember,
     Connection,
@@ -49,6 +59,7 @@ class ChannelHub:
         *,
         outbox_size: int = DEFAULT_OUTBOX_SIZE,
         max_channels_per_connection: int = DEFAULT_MAX_CHANNELS_PER_CONNECTION,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         if int(outbox_size) < 1:
             raise ValueError("ChannelHub outbox_size must be >= 1.")
@@ -60,6 +71,7 @@ class ChannelHub:
         self._channels: dict[str, dict[str, Connection]] = {}
         self._by_ws: dict[int, Connection] = {}
         self._by_socket: dict[str, Connection] = {}
+        self.ended = EndedAccess(clock)
         self._closing: set[asyncio.Task[Any]] = set()
         self.on_connect: Callable[[Connection], None] | None = None
         self.presence: PresenceBackend | None = None
@@ -102,12 +114,18 @@ class ChannelHub:
         return conn if conn is not None and conn.ws is ws_or_socket_id else None
 
     def connect(self, ws: Any) -> Connection:
-        """Register ``ws`` (idempotent) and return its Connection with a fresh socket id."""
+        """Register ``ws`` (idempotent) and return its Connection with a fresh socket id.
+
+        The connection belongs to ``auth.user()``. It is closed at once if that user's access
+        ended while the socket was being opened, or if that was too long ago to tell.
+        """
         existing = self.connection(ws)
         if existing is not None:
             return existing
+        access = current_access()
         conn = Connection(
             ws,
+            user=access.user if access is not None else "",
             outbox_size=self.outbox_size,
             on_overflow=self.drop_slow,
             on_dead=self._drop_dead,
@@ -116,6 +134,14 @@ class ChannelHub:
         self._by_socket[conn.socket_id] = conn
         if self.on_connect is not None:
             self.on_connect(conn)
+        if (
+            conn.user
+            and access is not None
+            and (
+                self.ended.covers(access) or self.ended.now() - access.checked_at > ACCESS_LIFETIME
+            )
+        ):
+            self.drop(conn, ACCESS_ENDED_CLOSE)
         return conn
 
     def socket_id(self, ws: Any) -> str | None:
@@ -123,11 +149,26 @@ class ChannelHub:
         conn = self.connection(ws)
         return conn.socket_id if conn is not None else None
 
-    def subscribe(self, channel: str, ws: Any, *, member: ChannelMember | None = None) -> None:
-        """Subscribe ``ws`` to ``channel``, optionally recording presence ``member`` metadata."""
+    def subscribe(
+        self,
+        channel: str,
+        ws: Any,
+        *,
+        member: ChannelMember | None = None,
+        access: Access | None = None,
+    ) -> None:
+        """Subscribe ``ws`` to ``channel``, optionally recording presence ``member`` metadata.
+
+        ``access`` is the check that allowed it. Raises ``AccessEndedError`` if it no longer holds.
+        """
         conn = self.connect(ws) if not isinstance(ws, Connection) else ws
         if conn.closed:  # dropped while its authorizer ran: nothing would ever unsubscribe it
             return
+        if access is not None:
+            if self.ended.covers(access, channel):
+                raise AccessEndedError(channel)
+            if access.user:
+                conn.users.add(access.user)
         if channel not in conn.channels and len(conn.channels) >= self.max_channels_per_connection:
             raise MaxChannelsExceededError(
                 f"Max channel subscriptions ({self.max_channels_per_connection}) exceeded."
@@ -154,10 +195,12 @@ class ChannelHub:
         elif announce:
             self._fanout(channel, MEMBER_ADDED, member.to_dict(), except_socket=conn.socket_id)
 
-    async def join(self, channel: str, ws: Any, member: ChannelMember) -> list[ChannelMember]:
+    async def join(
+        self, channel: str, ws: Any, member: ChannelMember, *, access: Access | None = None
+    ) -> list[ChannelMember]:
         """Subscribe a presence ``member`` and return the (cluster-wide) roster after joining."""
         conn = self.connect(ws) if not isinstance(ws, Connection) else ws
-        self.subscribe(channel, conn, member=member)
+        self.subscribe(channel, conn, member=member, access=access)
         if self.presence is None:
             return self.members(channel)
         await self.presence.settle((channel, conn.socket_id))
@@ -204,11 +247,38 @@ class ChannelHub:
         ):
             self._fanout(channel, MEMBER_REMOVED, member.to_dict())
 
+    def end_access(self, user: str, channel: str | None = None) -> None:
+        """End the access of the user with this ``user_key`` on this node.
+
+        Closes their sockets, or with ``channel`` only unsubscribes them from it. Use
+        ``karu.broadcast.disconnect_user()`` and ``remove_from_channel()`` to reach every node.
+        """
+        self.ended.add(user, channel)
+        for conn in [c for c in self._by_socket.values() if user in c.users]:
+            if channel is None:
+                self.drop(conn, ACCESS_ENDED_CLOSE)
+            elif channel in conn.channels:
+                self._leave(conn, channel)
+                self.send(conn, "karu:subscription_error", {"status": 403}, channel=channel)
+
+    def missed_messages(self) -> None:
+        """Make every client connect again, because this node was cut off from the others.
+
+        It may have missed broadcasts and the end of someone's access.
+        """
+        self.ended.reset()
+        for conn in list(self._by_socket.values()):
+            self.drop(conn, RECONNECT_CLOSE)
+
     def drop_slow(self, conn: Connection) -> None:
         """Disconnect a socket that doesn't keep up and close it with code 4008."""
+        self.drop(conn, SLOW_CONSUMER_CLOSE)
+
+    def drop(self, conn: Connection, code: int) -> None:
+        """Stop delivering to a socket now, and close it with ``code``."""
         self.disconnect(conn.ws)
         try:
-            task = asyncio.get_running_loop().create_task(conn.close_socket(SLOW_CONSUMER_CLOSE))
+            task = asyncio.get_running_loop().create_task(conn.close_socket(code))
         except RuntimeError:
             return
         conn.closing = task

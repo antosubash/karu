@@ -68,7 +68,9 @@ __all__ = [
 class UnitScope:
     """Isolated per-unit-of-work state stored in a single ContextVar."""
 
-    __slots__ = ("app", "clock", "extras", "finisher", "locale", "once", "request")
+    __slots__ = (
+        "app", "clock", "extras", "finisher", "locale", "once", "request", "started_at",
+    )  # fmt: skip
 
     def __init__(
         self,
@@ -82,6 +84,7 @@ class UnitScope:
     ) -> None:
         self.app = app
         self.clock: Clock = clock if clock is not None else SystemClock()
+        self.started_at = self.clock.now()
         self.once: OnceStore | None = once
         self.finisher: Finisher | None = finisher
         self.request: Any = request

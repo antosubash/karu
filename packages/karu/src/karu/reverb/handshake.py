@@ -12,6 +12,7 @@ from karu._internal.scope import current_unit
 __all__ = [
     "WS_MIDDLEWARE_SCOPE_KEY",
     "WS_ROUTE_SCOPE_KEY",
+    "WS_UNIT_KEY",
     "HandshakeRejectedError",
     "HandshakeResult",
     "authenticate_websocket",
@@ -22,6 +23,7 @@ __all__ = [
 
 WS_MIDDLEWARE_SCOPE_KEY = "karu.ws_middleware"
 WS_ROUTE_SCOPE_KEY = "karu.ws_route"
+WS_UNIT_KEY = "karu.ws_unit"  # set on the unit of work of a socket
 _logger = logging.getLogger("karu.reverb")
 
 
@@ -97,6 +99,7 @@ async def run_websocket_handshake(ws: Any) -> HandshakeResult:
     from karu.middleware.base import compose
     from karu.web.response import no_content
 
+    unit = current_unit()
     stack = tuple(ws.scope.get(WS_MIDDLEWARE_SCOPE_KEY, ()))
     req = _handshake_request(ws)
     resolved: dict[str, Any] = {}
@@ -108,7 +111,6 @@ async def run_websocket_handshake(ws: Any) -> HandshakeResult:
         resolved["user"] = await resolve_session_user(request)
         return no_content()
 
-    unit = current_unit()
     previous_request = unit.request if unit is not None else None
     if unit is not None:
         unit.request = req

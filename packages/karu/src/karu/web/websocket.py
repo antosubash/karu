@@ -17,6 +17,7 @@ from karu.middleware.security import TrustHosts
 from karu.reverb.handshake import (
     WS_MIDDLEWARE_SCOPE_KEY,
     WS_ROUTE_SCOPE_KEY,
+    WS_UNIT_KEY,
     HandshakeRejectedError,
 )
 from karu.web._ws_origin import WS_ORIGIN_REASON, ws_origin_allowed
@@ -264,7 +265,10 @@ async def run_websocket(
     )
     reporter = resolve_reporter(app)
     try:
-        async with enter_unit(app, reporter=reporter):
+        if (broadcaster := getattr(app, "_broadcaster", None)) is not None:
+            await broadcaster.start()  # hear of logouts before the handler checks the user
+        async with enter_unit(app, reporter=reporter) as unit:
+            unit.set_extra(WS_UNIT_KEY, True)
             if timeout is not None and timeout > 0:
                 cm = asyncio.timeout(timeout)
                 try:

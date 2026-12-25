@@ -7,6 +7,7 @@ from typing import Any
 
 from karu.broadcast.channels import Channel
 from karu.broadcast.contracts import BroadcastMessage
+from karu.reverb.access import user_key
 from karu.testing._fakes import InstalledFake, track
 
 __all__ = ["BroadcastFake", "fake_broadcast"]
@@ -37,6 +38,7 @@ class BroadcastFake(InstalledFake):
         super().__init__(broadcaster.swap_recorder, self)
         self._messages: list[BroadcastMessage] = []
         self._queued: list[BroadcastMessage] = []
+        self._ended_access: list[tuple[str, str | None]] = []
 
     @property
     def messages(self) -> list[BroadcastMessage]:
@@ -52,6 +54,9 @@ class BroadcastFake(InstalledFake):
         self._messages.append(message)
         if queued:
             self._queued.append(message)
+
+    def record_ended_access(self, user: str, channel: str | None) -> None:
+        self._ended_access.append((user, channel))
 
     def broadcasts(
         self, event: EventSpec | None = None, *, on: str | Channel | None = None
@@ -107,6 +112,16 @@ class BroadcastFake(InstalledFake):
         found = self.broadcasts(event, on=on)
         if found:
             raise AssertionError(f"Unexpected broadcast of {_label(event)}: {found!r}")
+
+    def assert_disconnected(self, user: Any) -> None:
+        """Assert the user's sockets were closed, as after a logout or ``disconnect_user()``."""
+        if (user_key(user), None) not in self._ended_access:
+            raise AssertionError(f"Expected {user!r} to be disconnected.")
+
+    def assert_removed_from(self, channel: str | Channel, user: Any) -> None:
+        """Assert ``remove_from_channel()`` was called for the user."""
+        if (user_key(user), str(channel)) not in self._ended_access:
+            raise AssertionError(f"Expected {user!r} to be removed from {str(channel)!r}.")
 
     def assert_nothing_broadcast(self) -> None:
         if self.messages:

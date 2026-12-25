@@ -17,6 +17,7 @@ from karu.reverb import (
     MEMBER_ADDED,
     RESUME_FAILED,
     SUBSCRIPTION_SUCCEEDED,
+    Access,
     ChannelAuthSigner,
     ChannelHub,
     ChannelMember,
@@ -205,9 +206,11 @@ async def test_local_history_forgets_idle_channels(monkeypatch: pytest.MonkeyPat
 
 def test_non_ascii_auth_token_is_refused() -> None:
     signer = ChannelAuthSigner([b"k" * 32])
-    assert signer.verify(signer.sign("1.2", "private-a"), "1.2", "private-a") is True
-    for token in ("é" * 64, "\ud800", ""):
-        assert signer.verify(token, "1.2", "private-a") is False
+    access = Access("ada", 1.5)
+    token = signer.sign("1.2", "private-a", access=access)
+    assert signer.verify(token, "1.2", "private-a") == access
+    for wrong in ("é" * 64, "\ud800", "", token.replace(".ada", ".eve"), token[:64]):
+        assert signer.verify(wrong, "1.2", "private-a") is None
 
 
 async def test_authorizer_that_misses_a_parameter_fails_closed() -> None:

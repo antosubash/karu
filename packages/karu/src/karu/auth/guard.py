@@ -21,12 +21,14 @@ from karu.auth.contracts import (
 )
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
 from karu.auth.via import queue_auth_cookie, set_current_user, user, via_remember
+from karu.broadcast.access import disconnect_after_login_ends
 from karu.cookie import Cookie
 from karu.cookie import forget as forget_cookie
 from karu.crypt.types import MissingKeyError
 from karu.event.dispatcher import Dispatcher
 from karu.hash.hasher import Hasher
 from karu.rate.limiter import RateLimiter
+from karu.reverb.access import identity_key, user_key
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
@@ -171,13 +173,16 @@ class SessionGuard[U: Authenticatable]:
         if (dispatcher := self._get_events(request)) is not None:
             await dispatcher.dispatch(event)
 
-    def _start_session(
+    async def _start_session(
         self, request: Request, u: Authenticatable, *, former_proofs: Sequence[str] = ()
     ) -> None:
         """Bind ``u`` to the session under a new id."""
         sess = request.session
         if sess is None:
             return
+        former = self._session_user_key(request)
+        if former is not None and former != user_key(u):
+            await disconnect_after_login_ends(former)
         sess.regenerate(destroy_old=True)
         sess.user_id = u.auth_id()
         proofs = [_sign_login(request, u, _SESSION), *former_proofs]
@@ -312,7 +317,7 @@ class SessionGuard[U: Authenticatable]:
             found = await self._load_user(sent["id"])
         if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
             return None
-        self._start_session(request, found)
+        await self._start_session(request, found)
         set_current_user(found, remember=True)
         return found
 
@@ -394,7 +399,7 @@ class SessionGuard[U: Authenticatable]:
         elif self._cookie_name in request.cookies or self._read_remember_cookie(request):
             self._queue_forget_cookie(request)  # it would log its user in again later
         had_login = request.session is not None and request.session.user_id is not None
-        self._start_session(request, stored)
+        await self._start_session(request, stored)
         set_current_user(u, remember=False)
         try:
             await self._dispatch(request, LoggedIn(user=u, remember=remember))
@@ -402,6 +407,7 @@ class SessionGuard[U: Authenticatable]:
             if (sess := request.session) is not None:  # an error response still saves it
                 if had_login:
                     sess.invalidate()  # the data belongs to whoever was logged in before
+                    await disconnect_after_login_ends(user_key(stored))
                 else:
                     sess.user_id = None
                     sess.forget(_LOGIN_KEY)
@@ -413,19 +419,30 @@ class SessionGuard[U: Authenticatable]:
             request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         return cookie
 
+    @staticmethod
+    def _session_user_key(request: Request) -> str | None:
+        """Name who logged in to this session, even if that login no longer counts."""
+        sess = request.session
+        login = sess.get(_LOGIN_KEY) if sess is not None else None
+        if sess is None or sess.user_id is None or not isinstance(login, dict):
+            return None
+        return identity_key(str(login.get("type")), sess.user_id)
+
     async def logout(self, request: Request) -> Cookie:
         """Log out here and cancel the user's remember cookies on every device.
 
         Emits LoggedOut. A listener that fails is reported and doesn't undo the logout.
         """
+        former = self._session_user_key(request)
         current = await self._logged_in_user(request)
         if current is not None:
             await self._users.update_remember_token(current, None)
-        return await self._end_session(request, current)
+        return await self._end_session(request, current, former)
 
     async def logout_current_device(self, request: Request) -> Cookie:
         """Log out here only: remember cookies on the user's other devices keep working."""
-        return await self._end_session(request, await self._logged_in_user(request))
+        former = self._session_user_key(request)
+        return await self._end_session(request, await self._logged_in_user(request), former)
 
     async def _logged_in_user(self, request: Request) -> U | None:
         """Return who is logged in here, or was bound by ``via()`` or ``set_current_user()``."""
@@ -437,11 +454,13 @@ class SessionGuard[U: Authenticatable]:
             return stored if _is_same_user(stored, bound) else None
         return found
 
-    async def _end_session(self, request: Request, current: U | None) -> Cookie:
+    async def _end_session(self, request: Request, current: U | None, former: str | None) -> Cookie:
         if request.session is not None:
             request.session.invalidate()
         set_current_user(None)
         forget = self._queue_forget_cookie(request)
+        for key in {former, user_key(current) if current is not None else None} - {None}:
+            await disconnect_after_login_ends(str(key))
         try:
             await self._dispatch(request, LoggedOut(user=current))
         except Exception as exc:  # raising here would keep the old session cookie in the browser
@@ -517,8 +536,9 @@ class SessionGuard[U: Authenticatable]:
         if not await self._users.update_password(u, hashed, verified=verified):
             raise UnauthorizedError("The password was changed by another request.")
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
+        await disconnect_after_login_ends(user_key(u))
         # The old proofs count again if a transaction around this is rolled back.
         if request is not None and renewed:
-            self._start_session(request, u, former_proofs=renewed)
+            await self._start_session(request, u, former_proofs=renewed)
         if request is not None and remembered:
             self._queue_remember_cookie(request, u, former_proofs=remembered)

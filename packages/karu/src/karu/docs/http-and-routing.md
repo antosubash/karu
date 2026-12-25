@@ -161,7 +161,31 @@ Every `App` owns one in-process hub at `app.reverb` (`ChannelHub`) and one `app.
 2. The server sends `{"event": "karu:connection_established", "data": {"socket_id": "..."}}`. Clients send that id back as the `X-Socket-ID` header on HTTP requests.
 3. Client frames: `{"event": "karu:subscribe", "data": {"channel", "auth"?, "channel_data"?, "since_seq"?}}`, `karu:unsubscribe`, `karu:ping` (→ `karu:pong`); anything else goes to `serve(ws, on_message=fn)` or gets `karu:error`; a binary frame closes the socket with `1003`. Replies: `karu_internal:subscription_succeeded` (presence: `{"presence": {"ids", "hash", "count"}}` — the cluster-wide roster; with history also `"seq"`, the channel's latest sequence number), `karu:subscription_error` (`403`), `karu_internal:resume_failed` (see below), and for presence peers `karu_internal:member_added` / `karu_internal:member_removed`. Channel names allow 1-200 of ASCII letters, digits and `_ - = @ , . ;` (no `:`).
 
-**Channel auth route.** Call `karu.broadcast.routes(router)` inside your web middleware group to register `POST /broadcasting/auth` (name `broadcasting.auth`); session, auth and CSRF middleware apply as for any route. Input (form or JSON): `socket_id`, `channel_name`. It runs the hub authorizers and returns `{"auth": "<hmac>"}` (+ `channel_data` for presence) — an HMAC-SHA256 over `socket_id:channel[:channel_data]` keyed by an HKDF subkey of `APP_KEY` (rotation-aware). Send it as `auth` in `karu:subscribe`; the socket verifies it without needing the session. `400` for malformed input, `403` when unauthorized. If a channel authorizer *raises*, the route answers `500` (only a falsy result is `403`) and the normal error reporter logs it once with a note naming the channel.
+**Channel auth route.** Call `karu.broadcast.routes(router)` inside your web middleware group to register `POST /broadcasting/auth` (name `broadcasting.auth`); session, auth and CSRF middleware apply as for any route. Input (form or JSON): `socket_id`, `channel_name`. It runs the hub authorizers and returns `{"auth": "<token>"}` (+ `channel_data` for presence): an HMAC-SHA256 over the socket id, the channel, the presence data, the user and the time, keyed by an HKDF subkey of `APP_KEY` (rotation-aware). Send it as `auth` in `karu:subscribe`; the socket verifies it without needing the session. A token is valid for five minutes, on that socket only. `400` for malformed input, `403` when unauthorized. If a channel authorizer *raises*, the route answers `500` (only a falsy result is `403`) and the normal error reporter logs it once with a note naming the channel.
+
+**When a user loses access.** A socket is checked when it connects and when it subscribes, not again for each message. So end its access when the user loses theirs:
+
+```python
+from karu import broadcast
+
+
+async def remove_member(room: Room, user: User) -> None:
+    await room.remove(user)
+    await broadcast.remove_from_channel(broadcast.PresenceChannel(f"room.{room.id}"), user)
+
+
+async def block(user: User) -> None:
+    await user.block()
+    await broadcast.disconnect_user(user)  # closes all their sockets
+```
+
+- Both reach every server with `BROADCAST_DRIVER=redis`, and wait for the active transaction to commit. Make the change first, so that the user is refused when the client tries again. `user` is the object `auth.user()` returns, of the same class.
+- `SessionGuard` disconnects the user after a logout, a new password (also one set with a reset link) and when someone else logs in to the same session. If you end a session in another way, such as `session.invalidate()`, store a password hash yourself, or delete an account, call `disconnect_user()` yourself.
+- A disconnected socket is closed with `4001` (`ACCESS_ENDED_CLOSE`). All of the user's sockets are closed, on their other devices too. Clients should connect again, as `karuLive` does: a device that is still logged in is let in again. A user removed from a channel gets `karu:subscription_error` with status `403` for it.
+- A server that lost its connection to Redis may have missed messages or the end of someone's access. Once it is back, it closes all its sockets with `4200` (`RECONNECT_CLOSE`), and clients connect again and load what they missed.
+- A handler with its own protocol should subscribe soon after `authenticate_websocket()`: after five minutes the hub no longer trusts that check, and closes the socket.
+- Keep the clocks of your servers synchronized: a channel token made before a logout is refused by its time.
+- A session that expires doesn't close the socket that was opened with it.
 
 **Broadcasting events (`karu.broadcast`).** An event opts in by defining `broadcast_on()` (protocol `BroadcastsOn`), returning channel names or `Channel("news")` / `PrivateChannel("orders.1")` / `PresenceChannel("room.1")`. Optional: `broadcast_as()` (event name, default class name), `broadcast_with()` (payload, default the event's JSON fields through the fail-closed encoder — `SecretStr` raises), `broadcast_when()`, class attributes `broadcast_queued = True` (publish from a `karu.broadcast.publish` queue job; otherwise it publishes synchronously), `broadcast_queue`, `broadcast_connection`. Dispatching it with `karu.event.dispatch(event)` broadcasts after the dispatcher's listeners and, inside a transaction, after commit. Faked or muted events do not broadcast.
 
@@ -194,7 +218,7 @@ async def move(request: Request) -> Response:
 | `log` | Logs `broadcast.published` with channels and event name. |
 | `null` | Discards. |
 
-Custom drivers implement `BroadcastDriver` (`name`, `async publish(message)`) and should pass `karu.testing.contracts.contract_broadcast_driver` (plus `contract_broadcast_presence` / `contract_broadcast_history` when they attach those backends).
+Custom drivers implement `BroadcastDriver` (`name`, `async publish(message)`, and `async end_access(user, channel)`, which calls `hub.end_access(user, channel)` on the other servers) and should pass `karu.testing.contracts.contract_broadcast_driver` (plus `contract_broadcast_presence` / `contract_broadcast_history` when they attach those backends).
 
 **Presence across nodes.** With `BROADCAST_DRIVER=redis` the driver attaches a `RedisPresence` backend to the hub, so presence is cluster-wide: `subscription_succeeded` rosters, `await app.broadcaster.members(channel)` (→ `hub.roster`, sorted by id) and `member_added` / `member_removed` include users connected to *any* node. Each subscribed socket owns one Redis entry (`<prefix>:presence:<channel>`, a ZSET scored by its last heartbeat from the App clock) and a per-member counter dedupes several sockets, tabs or nodes of the same user: `member_added` fires when a user's first socket joins (to everyone but that socket), `member_removed` when the last one leaves. Every node with sockets re-beats its entries every `BROADCAST_PRESENCE_HEARTBEAT` (default `10s`) and reaps entries older than `BROADCAST_PRESENCE_TTL` (default `30s`), so a crashed node's members disappear from rosters after the TTL and one surviving node (Lua-atomic removal) announces `member_removed`. Graceful shutdown leaves immediately. The `local` driver keeps the per-process roster (`hub.presence is None`). Tests: `await driver.presence.sweep()` runs one heartbeat/reap pass, `await driver.presence.abandon()` simulates a crash, and `client.travel(...)` moves the clock the TTL is measured with.
 

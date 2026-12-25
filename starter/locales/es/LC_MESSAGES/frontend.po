@@ -167,3 +167,7 @@ msgstr[2] "{n} notas"
 msgid "{status} — Error"
 msgstr "{status} — Error"
 
+#: resources/js/components/FlashBanner.tsx
+msgid "Dismiss"
+msgstr "Cerrar"
+

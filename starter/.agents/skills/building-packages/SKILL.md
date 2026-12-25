@@ -45,14 +45,17 @@ karu-announcements/
 - ✓ So do commands (`announcements:publish`), route names (`announcements.index`), tables (`announcements`, `announcements_reads`), features, rate limiters, view namespaces and channels (`private-announcements.{id}`).
 - ✓ Migrations are named `announcements_0001_create_announcements` and are numbered. Never change one that was released.
 
-**The app's data**
+**The app's data & auth**
 - ✓ No foreign key to a table of the app. A package's migrations run first, so keep a user's id in an indexed `user_id` column.
 - Never import from `app`. Take what the package needs from the app as an option, such as a function that says who may publish.
-- Routes that change data, or that show what is private, ask such an option, and allow nobody when it is missing.
+- Routes that change data, or that show what is private, ask such an option, and allow nobody when it is missing. Put `Authenticate` before your access middleware on every protected route, and if the package needs `Options(users=...)`, fail fast in `r.on_startup(...)` when `users` is unset. Sign out with `logout_current_device()`.
+- Keep handler modules to standard resource verbs (`index`, `create`, `store`, `show`, `edit`, `update`, `destroy`), as in `building-modules`.
 
-**The rest**
+**Extensibility, errors & the rest**
+- Let other packages extend yours cleanly with `karu.builder(r, ...)` (order-independent, conflict-safe at boot).
+- `r.errors(Errors(report=..., render=...))` composes across packages and the app: every `report` hook runs isolated, and `render` hooks run app-first then packages in registration order until one returns a `Response`.
 - Put text that a person reads through `gettext`, ship `locales/`, and add it with `r.translations(...)`. An app can translate it again.
-- Need `karu>=` the version you test with, and nothing else unless the package can't work without it.
+- Need `karu>=` the version you test with, and nothing else unless the package can't work without it. Guard optional extras (such as `croniter` for `schedule`) before registering optional hooks.
 - Say what changed in a `CHANGELOG.md`, with a new major version for a changed option, setting, table or route name.
 
 ## Working on it

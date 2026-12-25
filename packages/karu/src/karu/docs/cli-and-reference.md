@@ -252,3 +252,42 @@ uv run python main.py admin:grant ada@example.com
   - `admin:prune-history --days=365` — prune old audit history entries
 
 See `packages/karu-admin/README.md` for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
+
+## Page Builder (`karu-pages`)
+
+`karu-pages` is a companion package (versioned alongside Karu) that adds a drag-and-drop visual page builder and CMS at `/builder` and serves published pages at `/pages/{slug}` with zero frontend build required.
+
+### Installing and Wiring
+
+```bash
+uv add karu-pages
+```
+
+```python
+from karu import Options
+from karu.auth import ModelUsers
+from karu_pages import PagesPackage, anyone
+
+options = Options(
+    users=ModelUsers(User, remember_token_col="remember_token_hash"),
+    packages=(
+        PagesPackage(
+            can_edit=anyone,  # defaults to no_one; pass a function or Ability
+        ),
+    ),
+)
+```
+
+Create its tables (`pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_media`, `pages_form_submissions`):
+
+```bash
+uv run python main.py migrate
+```
+
+### Key Features and Commands
+
+- **Visual builder & zero-JS public pages:** 18 built-in components, strict CSP, automatic point-in-time snapshots, draft/publish lifecycle, redirects, synced sections, forms, media library, and sitemaps.
+- **Cross-package extensibility:** Other packages contribute custom components, vendor stylesheets, SVG icons, and presets via `karu_pages.extend(r)` (backed by `karu.builder(r, PageBuilder)`).
+- **Page Builder CLI commands:** `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import [--dry-run] [--as-draft]`, `pages:snapshots`, `pages:snapshot`, `pages:rollback <id>`, `pages:schedule-run`.
+
+See `packages/karu-pages/README.md` for full options, custom components, client-rendered widgets, and lifecycle events.

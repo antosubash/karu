@@ -43,7 +43,7 @@ Start with `building-modules` for conventions and `writing-karu-apps` for app wi
 
 | Area | Skill (`.agents/skills/`) | Bundled guide (`karu.docs`) |
 | --- | --- | --- |
-| App wiring, routes, middleware, CLI, deploy, OpenAPI | `writing-karu-apps` | `getting-started.md`, `structure-and-config.md`, `http-and-routing.md`, `deployment-and-observability.md`, `cli-and-reference.md` |
+| App wiring, routes, middleware, CLI, deploy, monitoring, OpenAPI | `writing-karu-apps` | `getting-started.md`, `structure-and-config.md`, `http-and-routing.md`, `deployment-and-observability.md`, `cli-and-reference.md` |
 | Standard file shapes & full module example | `building-modules` (`examples.md`) | `getting-started.md` |
 | Queries, migrations, ORM models, factories, seeders | `database-and-models` | `database-and-migrations.md`, `models-and-factories.md` |
 | Validation, uploads, sessions, CSRF, cache, rate limits, auth | `validation-and-auth` | `validation-and-security.md`, `authentication.md` |

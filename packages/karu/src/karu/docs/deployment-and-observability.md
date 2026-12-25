@@ -173,3 +173,47 @@ Key behaviours:
 - **W3C `traceparent` propagation:** `Kernel` extracts incoming `traceparent` headers onto `UnitScope`, and `karu.httpclient` forwards `traceparent` on outbound requests. Set `TRACING_IGNORE_INCOMING_HEADERS=true` on public-facing services so external callers cannot force 100% sampling or forge trace IDs.
 - **Secret redaction:** `OTelTracer` redacts span names, attributes, exception messages, and tracebacks using the same rules and `log_secret_keys` as `karu.log`.
 - **Testing:** Pass `Options(tracer=RecordingTracer())` (from `karu.testing` or `karu.tracing`) and assert on `tracer.spans` or `tracer.find("http.request")`.
+
+## Error Reporting Composition (`Errors`)
+
+Both the app (`Options(errors=Errors(...))`) and packages (`registrar.errors(Errors(...))`) can attach error hooks without overwriting one another:
+
+- **`report(exc, request)`:** Every registered reporter runs for unexpected exceptions and `5xx` `HttpError`s (unless ignored). Each hook is isolated so a failing reporter never suppresses other reporters.
+- **`render(request, exc)`:** The app's renderer runs first, followed by package renderers in registration order, until one returns a `Response` (falling back to Karu's default renderer when all return `None`).
+
+```python
+from karu import Options
+from karu.web import Errors, Request
+
+
+async def report_to_tracker(exc: BaseException, request: Request) -> None:
+    await tracker.capture(exc, request_id=request.request_id, path=request.path)
+
+
+options = Options(errors=Errors(report=report_to_tracker))
+```
+
+## Operational Monitoring & Alerting Standard
+
+Karu separates monitoring into three layers that work together without external SaaS lock-in:
+
+1. **Probes:** Keep `Routes(health="/up", ready="/ready")` enabled so orchestrators detect dead processes (`/up`) and unhealthy DB/Redis or pending migrations (`/ready` -> `503`).
+2. **Telemetry:** Ship JSON logs (`LOG_CHANNEL=stderr` or `daily`, `LOG_FORMAT=json`) with `Options(log_secret_keys=...)`, enable Prometheus `/metrics` with `METRICS_AUTH_TOKEN`, attach OpenTelemetry (`karu[otel]`, `TRACING_IGNORE_INCOMING_HEADERS=true`), and forward unexpected exceptions via `Errors(report=...)`.
+3. **Operational health (`karu-admin`) & scheduled upkeep:**
+   - Enable `AdminPackage(can_operate=...)` to inspect what **needs attention**: pending migrations, unreachable caches, queues with jobs waiting > 5 minutes (`app.queue.waiting_since()`), failed jobs, late/failed/unknown scheduled tasks, and failed or abandoned workflows (last 7 days).
+   - Schedule proactive alerts and standard upkeep in `app/commands/schedule.py`:
+
+```python
+from karu.schedule import Schedule
+
+
+def register(s: Schedule) -> None:
+    s.command("admin:check", "--mail=ops@example.com").every_five_minutes()
+    s.command("admin:prune-history", "--days=365").daily()
+    s.command("workflow:recover").every_five_minutes()
+    s.command("workflow:prune").daily()
+    s.command("ai:prune", "--days=90").daily()
+```
+
+- `admin:check --mail=...` deduplicates alerts through a shared cache (Redis or database) and mails new problems immediately, repeat reminders daily, and increasing failure counts at most hourly.
+- **External liveness check:** A stopped `schedule:work` cannot mail you about itself — also run `python main.py admin:check` (exits `1` when problems exist) or curl `/ready` from external cron or uptime monitoring.

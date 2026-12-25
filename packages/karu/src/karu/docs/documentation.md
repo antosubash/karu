@@ -90,7 +90,10 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `wa
 | `karu[ai]` | `pydantic-ai-slim>=2.84,<3` | `karu.ai` agents and chat (add your provider, e.g. `pydantic-ai-slim[anthropic]`) |
 | `karu[otel]` | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` | Per-`App` OpenTelemetry `OTelTracer` and OTLP HTTP exporter |
 
-Companion package: `karu-admin` adds a server-rendered `/admin` panel for models, failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
+Companion packages:
+
+- `karu-admin` adds a server-rendered `/admin` panel for models, operational monitoring ("needs attention", `admin:check`), failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
+- `karu-pages` adds a drag-and-drop visual page builder and CMS at `/builder` with automatic snapshots and environment sync (see [CLI and Reference](cli-and-reference.md#page-builder-karu-pages)).
 
 ## Quickstart
 

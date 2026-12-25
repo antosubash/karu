@@ -68,6 +68,16 @@ There is no `utils`, `helpers`, `common` or `policies` folder. Shared clients an
 - A job may run twice, so check whether the work is already done.
 - Dispatch events and jobs after the database block, so that they see the saved row.
 
+**Authentication**
+- Declare the user provider once on `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`, shared by `Authenticate()`, `request.app.session_guard`, WebSockets, `karu-admin`, and `karu-pages`.
+- Model auth endpoints as resource handlers (`registrations`, `sessions`, `email_verifications`, `password_resets`), never custom verbs like `login` or `register`.
+- Lowercase emails in forms (`StringConstraints(to_lower=True)`) and models, verify credentials via `attempt_throttled()`, throttle every auth route, queue verification/reset mails (`queue=True`), and call `karu.broadcast.disconnect_user(user)` after manual session or password changes. Follow `authentication.md` in `karu.docs`.
+
+**Monitoring & operations**
+- Keep `Routes(health="/up", ready="/ready")` configured for orchestrator liveness and readiness checks.
+- Log structured fields through `karu.log` with `Options(log_secret_keys=...)` for app-specific secrets, compose error trackers via `Options(errors=Errors(report=...))`, enable `/metrics` with `METRICS_AUTH_TOKEN`, and set `TRACING_IGNORE_INCOMING_HEADERS=true` when using `karu[otel]` behind public traffic.
+- For operational health, configure `karu-admin` (`AdminPackage(can_operate=...)`) and schedule `admin:check --mail=...`, `admin:prune-history --days=365`, `workflow:recover`, `workflow:prune`, and `ai:prune`. See `deployment-and-observability.md`.
+
 **Live updates**
 - Start the name of each channel with `private-` or `presence-` unless everyone may read it, and register who may join in `app/routes/channels.py`.
 

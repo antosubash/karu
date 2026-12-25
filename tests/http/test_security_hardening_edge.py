@@ -209,7 +209,7 @@ async def test_sec11_file_rule_empty_filename_and_bounded_read() -> None:
             del offset
 
     big_errors = await rule.check(_SpyUpload(), ctx)
-    assert any("must not exceed 1024 bytes" in e for e in big_errors)
+    assert any("must not exceed 1 KB" in e for e in big_errors)
     assert reads and reads[0] is not None and reads[0] <= 65536
 
     # Understated/missing size: reads at most max(max_bytes + 1, SNIFF_BYTES) and catches overflow.
@@ -234,7 +234,7 @@ async def test_sec11_file_rule_empty_filename_and_bounded_read() -> None:
     assert no_size_reads[-1] == 65536  # max(1024 + 1, SNIFF_BYTES)
 
     over_by_one = await rule.check(_NoSizeUpload(b"x" * 1025), ctx)
-    assert any("must not exceed 1024 bytes" in e for e in over_by_one)
+    assert any("must not exceed 1 KB" in e for e in over_by_one)
 
 
 async def test_sec05_production_warnings_support_stdlib_logger(

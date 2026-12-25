@@ -70,6 +70,7 @@ SPANISH = (
 )
 FRAMEWORK = (
     pair("The {field} field is required.", "El campo {field} es obligatorio.")
+    + pair("The {field} field: {message}", "{field}: {message}")
     + pair("Input should be greater than {gt}", "Debe ser mayor que {gt}")
     + 'msgid "String should have at least {min_length} character"\n'
     + 'msgid_plural "String should have at least {min_length} characters"\n'
@@ -243,8 +244,8 @@ async def test_validation_messages_are_translated(client: TestClient) -> None:
     body = {"name": "x", "age": 3}
     headers = {**ES, "Accept": "application/json"}
     errors = (await client.post("/signup", json=body, headers=headers)).json()["errors"]
-    assert errors["name"] == ["Al menos 3 caracteres"]
-    assert errors["age"] == ["Debe ser mayor que 17"]
+    assert errors["name"] == ["name: Al menos 3 caracteres"]
+    assert errors["age"] == ["age: Debe ser mayor que 17"]
     wrong_code = {"name": "Ana", "age": 30, "code": "b"}
     errors = (await client.post("/signup", json=wrong_code, headers=headers)).json()["errors"]
     assert errors["code"] == ["Hola debe contener a."]
@@ -254,7 +255,7 @@ async def test_validation_messages_are_translated(client: TestClient) -> None:
     empty = (await client.post("/signup", json=blank, headers=headers)).json()["errors"]
     assert empty["age"] == ["El campo age es obligatorio."]
     plain = (await client.post("/signup", json=body, headers={"Accept": "application/json"})).json()
-    assert plain["errors"]["name"] == ["String should have at least 3 characters"]
+    assert plain["errors"]["name"] == ["The name field: String should have at least 3 characters"]
 
 
 async def test_error_details_are_translated(client: TestClient) -> None:
@@ -588,6 +589,7 @@ async def test_a_count_pydantic_leaves_out_is_not_shown_as_none(options: Options
     path.write_text(
         HEADER
         + pair("more", "más")
+        + pair("The {field} field: {message}", "{field}: {message}")
         + f'msgid "{text % ""}"\nmsgid_plural "{text % "s"}"\n'
         + 'msgstr[0] "Máximo {max_length}, no {actual_length}"\n'
         + 'msgstr[1] "Máximo {max_length}, no {actual_length}"\n',
@@ -601,7 +603,7 @@ async def test_a_count_pydantic_leaves_out_is_not_shown_as_none(options: Options
         set_locale("es")
         with pytest.raises(ValidationError) as caught:
             await validate(Tagged, {"tags": ["a", "b", "c"]})
-    assert caught.value.errors == {"tags": ["Máximo 2, no más"]}
+    assert caught.value.errors == {"tags": ["tags: Máximo 2, no más"]}
 
 
 async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path) -> None:
@@ -666,7 +668,7 @@ async def test_choices_objects_and_json_wording_are_translated(options: Options)
         set_locale("es")
         with pytest.raises(ValidationError) as caught:
             await validate(_Order, {"size": "x", "address": 1, "wait": "1 xyz"})
-        assert caught.value.errors["size"] == ["Debe ser 's', 'm' o 'l'"]
+        assert caught.value.errors["size"] == ["size: Debe ser 's', 'm' o 'l'"]
         json_errors = {
             "model_type": "Input should be an object",
             "time_delta_parsing": "Input should be a valid duration, bad",
@@ -704,7 +706,7 @@ async def test_choices_objects_and_json_wording_are_translated(options: Options)
 
         with pytest.raises(ValidationError) as caught:
             await validate(_Price, {"price": "1"})
-        assert caught.value.errors["price"] == ["Debe ser mayor que 1.50"]
+        assert caught.value.errors["price"] == ["price: Debe ser mayor que 1.50"]
 
 
 async def test_a_browser_that_changed_language_twice_gets_the_right_messages(

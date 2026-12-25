@@ -112,6 +112,35 @@ async def proxy_events(request: Request) -> Response:
     return stream(chunks(), media_type="text/event-stream")
 ```
 
+**Retries.** `retry(3)` repeats `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` requests. A `POST` or `PATCH` may have taken effect before it failed, so it is sent once and Karu raises `HttpRetryWarning`. Pass `retry(3, allow_non_idempotent=True)` when the receiver can take the same request twice, for example because you send an idempotency key, or `allow_non_idempotent=False` to keep sending it once without the warning.
+
+### Signed webhooks
+
+To let a receiver check that a webhook came from your app, install `karu[webhooks]` and sign it with [`standardwebhooks`](https://pypi.org/project/standardwebhooks/). Sign the exact bytes that you send, so pass them as `content=`, not `json=`:
+
+```python
+from uuid import uuid4
+
+from standardwebhooks import Webhook
+
+from karu import dates, httpclient, jsonlib
+
+
+async def deliver(url: str, secret: str, payload: dict[str, object]) -> None:
+    message_id, now = f"msg_{uuid4().hex}", dates.now()
+    body = jsonlib.dumps_bytes(payload)
+    headers = {
+        "content-type": "application/json",
+        "webhook-id": message_id,
+        "webhook-timestamp": str(int(now.timestamp())),
+        "webhook-signature": Webhook(secret).sign(message_id, now, body),
+    }
+    response = await httpclient.post(url, content=body, headers=headers)
+    response.ensure_successful()
+```
+
+A secret is `whsec_` followed by base64, such as `"whsec_" + base64.b64encode(secrets.token_bytes(32)).decode()`. Store it encrypted, one for each receiver. To check an incoming webhook, pass the raw body and the headers to `Webhook(secret).verify(body, headers)`, which raises `WebhookVerificationError` for a wrong signature or a timestamp more than five minutes old or ahead. A retried delivery should keep its `webhook-id`, so that the receiver can ignore a repeat: take it as an argument of your job.
+
 ## Subprocess Execution (`karu.process`)
 
 Fluent async subprocess wrapper with timeouts and process-group cleanup (`PendingProcess`, `RunningProcess`, `Result`):

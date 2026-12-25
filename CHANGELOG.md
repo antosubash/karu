@@ -19,12 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Admin:** by default only an operator (`can_operate`) may now change, delete or restore someone else's account if it can use the panel, and only an operator may give an account access to it. Before, anyone who could edit users could take over such an account.
 - **`karu new`:** new React apps style plain forms, buttons, links and messages that have no `class`, so pages from the "Build Login" guide are ready to use. `app.css` has utilities for the new brand colors, and the welcome page is simpler. The guide now shows each error at its field, also to screen readers.
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+- **`karu new`:** React and `--ssr` apps answer `/ready`, which checks the database, as `--api` apps do. Their `.env` names the SQLite database for it.
 
 ### Fixed
 
 - **Errors:** 403, 419 and 429 error pages, including `errors/` views and the Inertia `Error` page, get a message in plain words. Expired and throttled pages have a "Try again" link, also in the `Error` page of new apps; `errors/` views get it as `retry_url`.
 - **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.
 - **`karu new --ssr`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
+- **`karu new`:** React apps say so when a form or link can't reach the server, instead of doing nothing, and `flash.error` and `flash.status` have types from the start, so following the "Build Login" guide no longer breaks `types:check`.
 
 ## [0.0.4] - 2026-12-25
 

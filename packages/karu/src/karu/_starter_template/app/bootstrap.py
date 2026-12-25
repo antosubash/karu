@@ -40,7 +40,7 @@ def create_options(env: Env | None = None) -> Options:
     return Options(
         env=env,
         base_path=APP_ROOT,
-        routes=Routes(web=web.register, api=api.register),
+        routes=Routes(web=web.register, api=api.register, ready="/ready"),
         register=register,
         middleware=_configure_middleware,
         migrations=MIGRATIONS,

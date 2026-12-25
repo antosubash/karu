@@ -167,8 +167,9 @@ def test_env_example_and_readme_name_the_chosen_services(tmp_path: Path, kind: s
     assert "karu[sqlite,testing]" in _pyproject(target)["dependency-groups"]["dev"]
 
 
-def test_a_sqlite_api_app_has_its_database_checked_for_readiness(tmp_path: Path) -> None:
-    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_sqlite_app_has_its_database_checked_for_readiness(tmp_path: Path, kind: str) -> None:
+    target = _scaffold(kind, tmp_path)
     for name in (".env", ".env.example"):
         assert "DB_URL=sqlite+aiosqlite:///storage/karu.db" in (target / name).read_text()
 

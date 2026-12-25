@@ -39,7 +39,7 @@ def test_the_guide_works_in_a_new_app(tmp_path: Path) -> None:
         assert done.returncode == 0, done.stdout + done.stderr
 
     files = FILE.findall(text)
-    assert len(files) == 21
+    assert len(files) == 20
     for name, code in files:
         if "<time>" in name:
             (path,) = target.glob(name.replace("<time>", "*"))

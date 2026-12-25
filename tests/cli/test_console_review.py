@@ -182,3 +182,49 @@ async def test_facade_json_calls_take_a_payload_like_the_client() -> None:
         for call in (httpclient.post_json, httpclient.put_json, httpclient.patch_json):
             assert await call("https://api.test/items", {"name": "a"}) == {"ok": True}
     assert [request.content for request, _ in fake._recorded] == [b'{"name":"a"}'] * 3
+
+
+class _Stdin(io.StringIO):
+    def __init__(self, text: str, *, tty: bool) -> None:
+        super().__init__(text)
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+def test_a_secret_is_not_shown_while_it_is_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def _getpass(prompt: str) -> str:
+        asked.append(prompt)
+        return " typed with spaces "
+
+    monkeypatch.setattr("getpass.getpass", _getpass)
+    monkeypatch.setattr(sys, "stdin", _Stdin("shown\n", tty=True))
+    ctx, out = _context()
+    assert ctx.secret("Password") == " typed with spaces "
+    assert asked == ["Password: "]
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    ("piped", "answer"),
+    [("from a pipe\n", "from a pipe"), (" from Windows \r\n", " from Windows "), ("", "")],
+)
+def test_a_secret_can_be_piped_in(monkeypatch: pytest.MonkeyPatch, piped: str, answer: str) -> None:
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: pytest.fail("asked the terminal"))
+    monkeypatch.setattr(sys, "stdin", _Stdin(piped, tty=False))
+    assert _context()[0].secret("Password") == answer
+
+
+def test_a_secret_uses_the_injected_answers() -> None:
+    assert _context(input_fn=lambda _prompt: "hunter2")[0].secret("Password") == "hunter2"
+
+
+def test_questions_without_an_input_stream_have_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", None)
+    ctx, _ = _context()
+    assert ctx.secret("Password") == ""
+    assert ctx.ask("Name", "Ada") == "Ada"
+    assert _context(input_fn=lambda _prompt: "hunter2")[0].secret("Password") == "hunter2"

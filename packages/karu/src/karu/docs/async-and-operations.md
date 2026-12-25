@@ -381,10 +381,11 @@ Outside an app scope the default timezone is UTC. Changing `APP_TIMEZONE` from `
 
 ## Console (`karu.console`)
 
-Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`).
+Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `secret()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`).
 
 - **The app.** `c.app` is the running app, or `None` outside one. `c.require_app()` returns it, and `c.require_service("cache", "Cache manager")` returns `app.cache`. Without an app or that service, the command ends with an error message and exit code 1.
 - **Non-interactive input.** When stdin is closed or not a TTY (cron, CI, `docker exec` without `-t`, `</dev/null`), `ask()`/`confirm()` return their default instead of raising `EOFError`; `confirm_to_proceed()` then prints `Command cancelled: no interactive input. Re-run with --force.` and returns `False` (built-ins exit 1).
+- **Passwords.** `secret("Password")` asks without showing what is typed, and returns it with its spaces. It reads a piped answer too, and returns `""` when there is none.
 - **Markup.** `info()`/`warning()`/`error()` print the message as plain text, so user data containing `[...]` is never interpreted; pass `markup=True` to use Rich markup. Lines are never soft-wrapped, so long paths stay copyable. `table()` renders `str` cells as plain text too (`markup=True` interprets them); pass `rich.text.Text` (e.g. `Text("UP", style="green")`) or any Rich renderable for styled cells.
 - **Arguments and options.** Declare them with [Click](https://click.palletsprojects.com/en/stable/parameters/) in `params`, and read the parsed values from `c.params`:
 

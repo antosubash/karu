@@ -44,6 +44,21 @@ class ModelUsers[U]:
         self._remember_token_field = self._rows.field(remember_token_col)
         self._db = db
 
+    @property
+    def model(self) -> type[U]:
+        """The class of the users, for code that creates one."""
+        return self._model_cls
+
+    @property
+    def email_field(self) -> str:
+        """The model's field that holds the email address."""
+        return self._email_field
+
+    @property
+    def password_field(self) -> str:
+        """The model's field that holds the password hash."""
+        return self._password_field
+
     def _resolve_db(self) -> DB:
         if self._db is not None:
             return self._db

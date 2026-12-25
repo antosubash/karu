@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import getpass
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
@@ -182,11 +184,17 @@ class ConsoleContext:
                 return
         self.console.print(grid)
 
-    def _read_input(self, prompt: str) -> str | None:
+    def _read_input(self, prompt: str, *, hidden: bool = False) -> str | None:
         """Read one answer; ``None`` when stdin is closed or not interactive (EOF)."""
-        reader = self.input_fn if self.input_fn is not None else input
         try:
-            return reader(prompt)
+            if self.input_fn is not None:
+                return self.input_fn(prompt)
+            if sys.stdin is None:  # the process was started without one
+                raise EOFError
+            if hidden and sys.stdin.isatty():
+                return getpass.getpass(prompt)
+            # A piped answer: getpass() would ignore it and read from the terminal.
+            return input(prompt).removesuffix("\r")
         except EOFError:
             self.console.print("", markup=False)
             return None
@@ -196,6 +204,14 @@ class ConsoleContext:
         raw = self._read_input(f"{prompt}{suffix}: ")
         answer = raw.strip() if raw is not None else ""
         return answer if answer else default
+
+    def secret(self, prompt: str) -> str:
+        """Ask for a password or key without showing what is typed.
+
+        The answer is returned as it was typed, spaces included. It is empty without a TTY, unless
+        the answer is piped in.
+        """
+        return self._read_input(f"{prompt}: ", hidden=True) or ""
 
     def confirm(self, prompt: str, default: bool = False) -> bool:
         """Ask a yes/no question; EOF (no TTY, ``</dev/null``) answers with ``default``."""

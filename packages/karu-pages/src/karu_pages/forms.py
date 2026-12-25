@@ -22,6 +22,19 @@ from karu.web import Request
 from karu_pages.settings import Settings
 
 
+@contextmanager
+def in_language(locale: str) -> Generator[None]:
+    """Write in ``locale``, never in the language of whoever happens to be asking.
+
+    ``use_locale`` keeps the current language when the app lacks the one asked for, so the
+    app's own language, which it always has, is chosen first.
+    """
+    app_locale = require_app("karu_pages").config.app.locale
+    default_locale = services_of(Settings).default_locale
+    with use_locale(app_locale), use_locale(default_locale), use_locale(locale):
+        yield
+
+
 @dataclass(frozen=True, slots=True)
 class FormState:
     """What one form of the page shows again after a submission was refused."""
@@ -84,7 +97,7 @@ def notify(slug: str, fields: list[tuple[str, str]]) -> None:
     app = require_app("karu_pages")
 
     async def send() -> None:
-        with use_locale(settings.default_locale):
+        with in_language(settings.default_locale):
             subject = _("New message from the page {page}").format(page=f"/{slug}")
             lines = [f"{label}: {value}" for label, value in fields]
             lines += ["", app.url_for("pages.form_submissions.index")]

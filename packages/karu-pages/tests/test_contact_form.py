@@ -202,16 +202,23 @@ async def test_the_apps_own_address_is_accepted_behind_a_proxy() -> None:
         (await client.post(SEND, data=FILLED, headers=headers)).assert_status(303)
 
 
-async def test_the_cached_page_is_in_its_own_language_whoever_asked_first() -> None:
+@pytest.mark.parametrize("app_locale", ["en", "es"])
+async def test_the_cached_page_is_in_one_language_whoever_asked_first(app_locale: str) -> None:
     blocks = [{"id": "contact", "type": "form", "props": {"success_message": "", "fields": []}}]
-    options = app_options(PagesPackage(), APP_LOCALE="en")
+    options = app_options(PagesPackage(), APP_LOCALE=app_locale)
     options = replace(options, locales_path=str(Path(karu_pages.__file__).parent / "locales"))
     async with Browser(options) as client, client.refresh_database():
         async with client.app.scope(), db.session() as session:
             session.add(Page(title="Hello", slug="hello", status="published", blocks=blocks))
 
+        shown = []
         for language in ("es", "en"):
-            shown = await client.get(
+            answer = await client.get(
                 "/pages/hello?locale=en", headers={"accept-language": language}
             )
-            shown.assert_ok().assert_see("Thanks! Your message has been received.")
+            shown.append(answer.assert_ok().text)
+
+        assert shown[0] == shown[1]
+        # English when the app has it, or else its own language.
+        app_has_english = "en" in client.app.translations.locales
+        assert ("Your message has been received." in shown[0]) == app_has_english

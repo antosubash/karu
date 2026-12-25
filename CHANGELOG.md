@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Logging:** the text of a Pydantic `ValidationError` keeps the field, the reason and the type of the input, and the input itself is redacted, in logs, traces, debug pages, the console and the admin panel. `scrub_value()` does the same.
+- **Console:** `workflow:inspect` and `schedule:run` leave out what the log leaves out, and so does the traceback of a command that fails. `karu.run()` returns `1` for such an error, unless `sys.excepthook` was replaced.
 - **Generators:** `make:notification` and `make:workflow` add the migration for their tables if the app's code has none.
 - **Queue drivers:** `contract_queue_driver` now requires `pop()` to return the new `JobEnvelope.traceparent` and `request_id`, and checks `failed_count()` against `failed_jobs()` where a driver has it. A driver of your own that stores the fields one by one needs the two new ones.
 - **Testing:** `contract_app_structure` reports pages, `pages/` templates, policies and builder blocks that nothing uses. An app that has some will see its standards test fail until it deletes them or lists them in `exempt`.

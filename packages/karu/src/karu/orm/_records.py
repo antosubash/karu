@@ -47,7 +47,7 @@ async def find_by_key(db: Any, model_cls: type[Any], key: Any, *, load: Any = ()
     """Return the current record for a ``key_of()``, or ``None``. Deleted ones are left out."""
     try:
         parts = Cursor.decode(key).values
-    except InvalidCursorError:  # as a job that 0.1.0 queued holds it
+    except InvalidCursorError:  # as a job queued by an earlier version holds it
         parts = (key["uuid"] if isinstance(key, dict) else key,)
     columns, values = _compared(model_cls, parts)
     same = [column == value for column, value in zip(columns, values, strict=True)]

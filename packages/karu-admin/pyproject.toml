@@ -1,6 +1,6 @@
 [project]
 name = "karu-admin"
-version = "0.2.2"
+version = "0.0.0"
 description = "An admin panel for Karu apps"
 readme = "README.md"
 license = "MIT"
@@ -22,7 +22,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # The release workflow sets this to the version of the release, which is the same for both.
-dependencies = ["karu[db,i18n]>=0.2.2"]
+dependencies = ["karu[db,i18n]>=0.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/antosubash/karu"

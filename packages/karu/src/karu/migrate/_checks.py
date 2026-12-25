@@ -40,7 +40,7 @@ def _problems(conn: Any) -> list[str]:
 def _misread_rules(conn: Any, inspector: sa.Inspector, table: str) -> list[str]:
     """Find rules on one column that carry the name of another.
 
-    Karu 0.2.1 and older read ``unique("a", "b")`` as a rule on ``a`` with the name ``b``.
+    Early versions of Karu read ``unique("a", "b")`` as a rule on ``a`` with the name ``b``.
     """
     found: list[str] = []
     columns = {col["name"] for col in inspector.get_columns(table)}
@@ -60,7 +60,7 @@ def _misread_rules(conn: Any, inspector: sa.Inspector, table: str) -> list[str]:
             meant = f'{kind}("{on[0]}", "{name}"{options})'
             found.append(
                 f"Table {table!r}: the {kind} rule {name!r} covers only {on[0]!r}. If the "
-                f"migration says {meant}, Karu 0.2.1 made the wrong rule. Repair it in a new "
+                f"migration says {meant}, an earlier Karu made it wrongly. Repair it in a new "
                 f'migration with drop_{kind}("{name}") and {meant}, and add every other rule '
                 f"that your migrations start with {on[0]!r}: the database may have merged them "
                 'into this one. The guide "Database and Migrations" shows how.'
@@ -94,8 +94,8 @@ def _invalid_values(conn: Any, inspector: sa.Inspector, table: str) -> list[str]
             kind = kind if column.kind == "decimal" else column.kind
             found.append(
                 f"Table {table!r}: {int(count)} value(s) of {name!r} are not a valid {kind}. "
-                'Karu 0.2.1 stored such values without an error. The guide "Database and '
-                'Migrations" shows how to find and correct them.'
+                "An earlier version of Karu stored such values without an error. The guide "
+                '"Database and Migrations" shows how to find and correct them.'
             )
     return found
 

@@ -72,6 +72,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Keep each pull request small and about one thing.
 - Title it as a conventional commit, such as `fix(queue): ...`.
 - Never publish a release without the maintainer's go-ahead.
+- Releases are patch releases unless the maintainer names another bump. Run the release workflow with its default, `patch`, and don't write a changelog section, guide or dependency minimum that needs any other number. PyPI never takes a file name twice, so a number that was once published stays used: the workflow lists them and skips them.
 
 ## Review and Ship
 

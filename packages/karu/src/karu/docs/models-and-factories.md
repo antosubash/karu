@@ -1,6 +1,6 @@
 # Models and Factories
 
-Karu's models are [SQLAlchemy](https://docs.sqlalchemy.org/en/21/orm/) models. `karu.orm` adds the base class, mixins and column types below. An app written with 0.1.0 models finds what replaces them in [Upgrading](upgrading.md).
+Karu's models are [SQLAlchemy](https://docs.sqlalchemy.org/en/21/orm/) models. `karu.orm` adds the base class, mixins and column types below.
 
 ## Models (`karu.orm`)
 

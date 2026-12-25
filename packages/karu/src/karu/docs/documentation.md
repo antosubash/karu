@@ -18,7 +18,6 @@
 10. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
 11. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
 12. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
-13. [Upgrading](upgrading.md) — what to change in an app written for an earlier version.
 
 ## Architecture Principles
 

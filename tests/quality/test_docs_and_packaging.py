@@ -49,7 +49,6 @@ EXPECTED_DOCS = (
     "models-and-factories.md",
     "structure-and-config.md",
     "testing.md",
-    "upgrading.md",
     "validation-and-security.md",
 )
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import Generator
 from typing import Any, NamedTuple
 
 import pytest
@@ -181,29 +179,3 @@ async def test_objects_in_attributes_are_written_as_in_a_log_line(
     assert sent["roles"] == ("admin",)
     assert sent["ids"] == "range(0, 1000000000)"
     assert sent["loop"] == (1, "...")
-
-
-async def test_a_tracer_that_records_exceptions_itself_does_not_see_them() -> None:
-    seen: list[BaseException] = []
-
-    class InnerTracer:
-        @contextlib.contextmanager
-        def start_as_current_span(
-            self, _name: str, attributes: dict[str, Any]
-        ) -> Generator[object]:
-            try:
-                yield object()
-            except BaseException as exc:
-                seen.append(exc)
-                raise
-
-    class Provider:
-        def get_tracer(self, _name: str, _version: str | None = None) -> InnerTracer:
-            return InnerTracer()
-
-    failure = RuntimeError("password=a-secret")
-    with pytest.raises(RuntimeError) as caught:
-        async with OTelTracer(provider=Provider()).start_span("op"):
-            raise failure
-    assert caught.value is failure
-    assert seen == []

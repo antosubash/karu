@@ -249,26 +249,15 @@ class OTelTracer:
             kwargs["context"] = parent_ctx
         try:
             cm = self._tracer.start_as_current_span(name, **kwargs)
-            records_itself = False
         except TypeError:
-            records_itself = True
             cm = self._tracer.start_as_current_span(name, attributes=filtered)
-        failure: BaseException | None = None
         with cm as raw_span:
             adapter = _OTelSpanAdapter(raw_span, keys)
             try:
                 yield adapter
             except BaseException as exc:
                 adapter.record_exception(exc)
-                if not records_itself:
-                    raise
-                failure = exc
-        # Raised only here, because a tracer that records it itself would send it as it is.
-        if failure is not None:
-            try:
-                raise failure
-            finally:
-                del failure  # breaks the cycle with its traceback
+                raise
 
     def force_flush(self, timeout_millis: int = 5000) -> bool:
         """Flush buffered spans on the underlying TracerProvider if supported."""

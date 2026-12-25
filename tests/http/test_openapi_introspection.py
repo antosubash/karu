@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from pydantic import BaseModel
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, OpenAPIConfig, Options, Routes
+from karu import App, OpenAPIConfig, Options, Routes, db, orm
 from karu.auth import Authenticate, via
 from karu.openapi import generate_openapi, openapi
 from karu.rate import Throttle
@@ -180,3 +181,26 @@ async def test_openapi_middleware_introspection_and_explicit_override_precedence
         assert ov_op["responses"]["401"] == {"description": "Custom 401"}
     finally:
         await app.close()
+
+
+async def test_openapi_infers_the_404_of_a_lookup_by_key() -> None:
+    class Base(orm.Model, DeclarativeBase):
+        pass
+
+    class Post(Base):
+        __tablename__ = "openapi_posts"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+
+    async def find_post(request: Request) -> Response:
+        async with db.session() as session:
+            return json_response(await orm.from_key(session, Post, request.query_params.get("id")))
+
+    def routes(router: Router) -> None:
+        router.get("/post", find_post)
+
+    application = App(Options(routes=Routes(web=routes)))
+    try:
+        assert "404" in generate_openapi(application)["paths"]["/post"]["get"]["responses"]
+    finally:
+        await application.close()

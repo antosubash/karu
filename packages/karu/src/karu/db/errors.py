@@ -144,9 +144,14 @@ def _message_of(exc: BaseException) -> str:
 
 def is_unusable_value(exc: Exception) -> bool:
     """Return True if a value doesn't fit the column's type or range, so no row can have it."""
+    if (_extract_sqlstate(exc) or "").startswith("22"):  # PostgreSQL's class for such values
+        return True
     # The sqlite3 module raises OverflowError, which SQLAlchemy passes on as it is.
     causes = (exc, exc.__cause__, getattr(exc.__cause__, "orig", None))
-    return any(isinstance(cause, (DataError, OverflowError)) for cause in causes)
+    if any(isinstance(cause, (DataError, OverflowError)) for cause in causes):
+        return True
+    # A driver's own error, which has no SQLSTATE if the driver itself refused the value.
+    return any(kind.__name__ == "DataError" for cause in causes for kind in type(cause).__mro__)
 
 
 def is_connection_lost(exc: BaseException) -> bool:

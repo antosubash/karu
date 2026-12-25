@@ -14,7 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Auth:** `redirect_to` of `Authenticate`, `RedirectIfAuthenticated` and `RequireVerifiedEmail` can be a function that returns the address for each request.
 - **Views:** a package can bring its own error pages. A route group with `.error_views("billing")` uses `billing::errors/<status>` and `billing::errors/<N>xx` before the app's error views.
 - **URLs:** `app.urls.route_path("posts.show", post)`, and `route_path()` in templates, give a route's address without the host. Links made with it stay on the host the visitor is on.
+- **Models:** `orm.hidden_fields(Post)` names the fields that must not be shown, for code that works with any model, and `orm.from_key(session, Post, text)` finds the record for a key that isn't in the route, or answers with a 404.
 - **Testing:** `karu.testing.postgres_schema()` gives a test an empty PostgreSQL schema of its own.
+
+### Fixed
+
+- **Models:** `orm.from_route()` answers with a `404` instead of a `500` for a key that the column can't have, such as a too large number on PostgreSQL or a date without a time zone. It finds records by an enum whose values are numbers.
+- **Models:** `orm.from_route()` raises an error for a model whose primary key has several columns. It used the first column alone, which could find the wrong record. Set `__route_key__` to a unique column.
 
 ## [0.2.2] - 2026-12-25
 

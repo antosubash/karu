@@ -7,7 +7,7 @@
 {% block content %}
 {% if note %}<p class="notice">{{ note }}</p>{% endif %}
 {% for problem in problems %}<p class="problem" role="alert">{{ problem }}</p>{% endfor %}
-<form class="edit" method="post" action="{{ send_to }}">
+<form class="edit" method="post" action="{{ send_to }}"{% if inputs | selectattr("kind", "equalto", "file") | list %} enctype="multipart/form-data"{% endif %}>
   {{ csrf_field() }}
   {% if marks.value %}<input type="hidden" name="{{ marks.name }}" value="{{ marks.value }}">{% endif %}
   {% for item in inputs %}
@@ -27,6 +27,12 @@
 {{ item.value }}</textarea>
   {% elif item.kind in ("number", "decimal") %}
   <input {{ common }} type="number" step="{{ '1' if item.kind == 'number' else 'any' }}" value="{{ item.value }}">
+  {% elif item.kind == "file" %}
+  {% if item.value %}
+  <p>{{ _("Current file: {path}", path=item.value) }}</p>
+  {% if not item.required %}<p><label><input type="checkbox" name="{{ item.remove }}" value="1"{% if item.removing %} checked{% endif %}> {{ _("Remove the file") }}</label></p>{% endif %}
+  {% endif %}
+  <input {{ common }} type="file">
   {% elif item.kind == "line" %}
   <input {{ common }} type="text" value="{{ item.value }}">
   {% else %}

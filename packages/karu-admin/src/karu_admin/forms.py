@@ -19,7 +19,8 @@ from karu import jsonlib
 from karu.dates import app_timezone, local
 from karu.i18n import gettext as _
 from karu.orm import Json, Numeric
-from karu.validation import FieldRule, ValidationError, validate
+from karu.validation import FieldRule, UploadedFile, ValidationError, validate
+from karu.validation import field as rule_on
 from karu.web import Request
 from pydantic import AfterValidator, BaseModel, create_model
 from pydantic import Field as Limits
@@ -27,8 +28,9 @@ from pydantic_core import PydanticKnownError
 from sqlalchemy.orm.base import LoaderCallableStatus
 
 from karu_admin.fields import Field, plain_type
+from karu_admin.uploads import Upload
 
-__all__ = ["Form", "Input", "form_of"]
+__all__ = ["Form", "Input", "form_of", "remove_box"]
 
 
 _LEAVE_OUT = object()
@@ -58,6 +60,9 @@ class Input:
 
     blank: Any = None
     """What an empty field means. ``_LEAVE_OUT`` is for a field that then gets its default."""
+
+    upload: Upload | None = None
+    """Where the file goes, if the field takes one."""
 
     @property
     def name(self) -> str:
@@ -124,6 +129,11 @@ class Form:
     model: type[BaseModel]
     inputs: tuple[Input, ...]
 
+    @property
+    def uploads(self) -> dict[str, Upload]:
+        """Return where the files of this form go, by the name of their column."""
+        return {item.name: item.upload for item in self.inputs if item.upload}
+
     async def read_new(
         self, request: Request, sent: Mapping[str, str], *rules: FieldRule
     ) -> dict[str, Any]:
@@ -149,12 +159,20 @@ class Form:
         second click on the button.
         """
         current = self.marks(record)
-        touched = [
-            item
-            for item in self.inputs
-            if item.name in sent
-            and item.mark(sent[item.name]) not in (shown.get(item.name), current[item.name])
-        ]
+        touched = []
+        for item in self.inputs:
+            if item.upload:  # a new file, or a tick in the box that removes the old one
+                removed = remove_box(item.name) in sent and not item.required
+                changed = await request.file(item.name) is not None or (
+                    removed and getattr(record, item.name) not in (None, "")
+                )
+            else:
+                changed = item.name in sent and item.mark(sent[item.name]) not in (
+                    shown.get(item.name),
+                    current[item.name],
+                )
+            if changed:
+                touched.append(item)
         return await self._read(request, touched, sent, rules)
 
     async def _read(
@@ -165,8 +183,20 @@ class Form:
         rules: Iterable[FieldRule],
     ) -> dict[str, Any]:
         given: dict[str, Any] = {}
+        blanks: dict[str, Any] = {}  # fields without a file, which Pydantic doesn't check
         errors: dict[str, list[str]] = {}
+        rules = list(rules)
         for item in inputs:
+            if item.upload:  # a text that was sent for it is never taken as a path
+                if (file := await request.file(item.name)) is not None:
+                    given[item.name] = file
+                    if item.upload.rule:
+                        rules.append(rule_on(item.name, item.upload.rule))
+                elif item.required:
+                    errors[item.name] = [_("Choose a file.")]
+                elif item.blank is not _LEAVE_OUT:
+                    blanks[item.name] = item.blank
+                continue
             try:
                 value = item.read(sent.get(item.name, ""))
             except (ValueError, OverflowError):
@@ -182,11 +212,18 @@ class Form:
         needed = {item.name for item in self.inputs if not item.nullable}
         if empty := [name for name, value in values.items() if value is None and name in needed]:
             raise ValidationError({name: [_("This field can't be empty.")] for name in empty})
-        return values
+        return values | blanks
 
     def marks(self, record: object) -> dict[str, str]:
         """Return a short mark of each value that the page shows, to tell later what was touched."""
-        return {i.name: i.mark(i.text(getattr(record, i.name))) for i in self.inputs}
+        return {
+            i.name: i.mark(i.text(getattr(record, i.name))) for i in self.inputs if not i.upload
+        }
+
+
+def remove_box(name: str) -> str:
+    """Return the name of the box that removes the file of a field."""
+    return f"_remove-{name}"
 
 
 def _with_plain_lines(text: str) -> str:
@@ -194,7 +231,13 @@ def _with_plain_lines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> Form:
+def form_of(
+    model: type[Any],
+    fields: Iterable[Field],
+    *,
+    creating: bool,
+    uploads: Mapping[str, Upload] | None = None,
+) -> Form:
     """Return the form for what the constructor of a model takes.
 
     The constructor of an ``orm.Model`` leaves out what the app or the database fills in, such as
@@ -208,7 +251,9 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         column = _column(model, field.name)
         if column is None or not _is_for_people(model, field.name, column, creating=creating):
             continue
-        if (described := _describe(field)) is None:
+        upload = (uploads or {}).get(field.name)
+        described = ("file", UploadedFile, {}) if upload else _describe(field)
+        if described is None:
             continue
         kind, annotation, choices = described
         default = _default(model, field.name, column)
@@ -225,6 +270,7 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
             choices=choices,
             default=default,
             blank=blank,
+            upload=upload,
         )
         inputs.append(item)
         accepted = annotation | None if column.nullable else annotation

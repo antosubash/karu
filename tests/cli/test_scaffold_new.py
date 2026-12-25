@@ -9,13 +9,17 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
 from rich.console import Console as RichConsole
 
 import karu
+from karu import App, Brand, Options
+from karu.brand import ThemeTokens
 from karu.cli import main as cli_main
+from karu.config import Env
 from karu.console import Console
 from karu.console.builtin import standalone_commands
 from karu.scaffold import scaffold_app
@@ -231,6 +235,37 @@ def test_inertia_scaffold_is_wired_for_sessions_csrf_auth_and_errors(tmp_path: P
     assert (target / "app" / "models" / "user.py").is_file()
     assert "# demo" in (target / "AGENTS.md").read_text(encoding="utf-8")
     assert (target / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
+
+
+@pytest.mark.parametrize(
+    ("scheme", "expected"),
+    [
+        ("light dark", '<source srcset="/dark%20logo.svg" media="(prefers-color-scheme: dark)">'),
+        ("dark", '<source srcset="/dark%20logo.svg">'),
+        ("light", None),
+    ],
+)
+async def test_ssr_layout_shows_the_brand_logo_for_its_color_scheme(
+    tmp_path: Path, scheme: Any, expected: str | None
+) -> None:
+    target = _scaffold("ssr", tmp_path)
+    brand = Brand(
+        name="Acme",
+        logo="/logo.svg",
+        logo_dark="/dark logo.svg",
+        tokens=ThemeTokens(color_scheme=scheme),
+    )
+    views = str(target / "resources" / "views")
+    app = App(Options(env=Env({"APP_ENV": "testing"}), views_path=views, brand=brand))
+    async with app.scope():
+        page = app.views.render("layouts/base", {})
+    assert '<img src="/logo.svg" alt="Acme">' in page
+    assert "brand-mark" not in page
+    if expected is None:
+        assert "<source" not in page
+    else:
+        assert expected in page
+    assert (f'data-theme="{scheme}"' in page) == (scheme != "light dark")
 
 
 def test_ssr_apps_answer_unknown_addresses_in_the_visitors_language(tmp_path: Path) -> None:

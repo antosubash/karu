@@ -6,6 +6,163 @@ from karu.scaffold._common import GITIGNORE, MAIN_PY, MIGRATIONS_INIT, TESTS_CON
 
 __all__ = ["SSR_TEMPLATE_FILES"]
 
+_APP_CSS = """\
+/* The look of the app. This file is yours: change what you like.
+   The colors, fonts and corners (--karu-*) come from Brand in app/bootstrap.py.
+   Rules in :where() are defaults that any class of your own overrides. */
+* { box-sizing: border-box; }
+:root {
+  font: 1rem/1.55 var(--karu-font-sans);
+  background: var(--karu-bg);
+  color: var(--karu-ink);
+}
+body { margin: 0; min-height: 100dvh; }
+main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
+.top, main {
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
+}
+h1, h2, h3 { line-height: 1.25; letter-spacing: -.015em; margin-block: 0 .5rem; }
+h1 { font-size: clamp(1.6rem, 1.3rem + 1.5vw, 2.1rem); }
+p { margin-block: 0 1rem; }
+:where(a) { color: var(--karu-accent); text-underline-offset: .2em; }
+img { max-width: 100%; height: auto; }
+:focus-visible { outline: 3px solid var(--karu-focus); outline-offset: 2px; }
+
+/* Page header */
+.top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .5rem 1.25rem; min-height: 3.75rem;
+  background: var(--karu-surface); border-block-end: 1px solid var(--karu-border);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: .6rem; min-height: 2.75rem;
+  color: inherit; font-weight: 700; text-decoration: none;
+}
+.brand img { display: block; height: 1.75rem; width: auto; }
+.brand-mark {
+  display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
+  color: var(--karu-on-accent); background: var(--karu-accent);
+  border-radius: calc(var(--karu-radius) * .7);
+}
+.skip { position: absolute; inset-block-start: -4rem; inset-inline-start: 1rem; }
+.skip:focus {
+  inset-block-start: .5rem; padding: .6rem 1rem;
+  background: var(--karu-surface); border-radius: var(--karu-radius);
+}
+
+/* Forms */
+:where(label) { display: block; margin-block: 1rem .35rem; font-weight: 550; }
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+  [type="file"], [type="image"], [type="submit"], [type="button"], [type="reset"]),
+  textarea, select) {
+  display: block; width: 100%; min-height: 2.75rem; padding: .6rem .8rem;
+  font: inherit; font-size: max(1rem, 16px); color: inherit;
+  background: var(--karu-surface); border: 1px solid var(--karu-field-border);
+  border-radius: var(--karu-radius);
+}
+:where([type="checkbox"], [type="radio"]) {
+  width: 1.2rem; height: 1.2rem; margin: 0; flex: none; accent-color: var(--karu-accent);
+}
+:where(label:has(> [type="checkbox"], > [type="radio"])) {
+  display: flex; align-items: center; gap: .6rem; min-height: 2.75rem;
+  margin-block: .25rem; font-weight: 400;
+}
+:where([type="checkbox"] + label, [type="radio"] + label) {
+  display: inline-block; margin: 0; margin-inline-start: .4rem; font-weight: 400;
+}
+[aria-invalid="true"] { border-color: var(--karu-danger); }
+.field-error { margin-block: .35rem 0; color: var(--karu-danger); font-weight: 500; }
+
+/* Buttons, and links that look like one */
+:where(button, [type="submit"], .button) {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 2.75rem; padding: .55rem 1.15rem;
+  font: inherit; font-weight: 600; text-decoration: none; cursor: pointer;
+  color: var(--karu-on-accent); background: var(--karu-accent);
+  border: 1px solid transparent; border-radius: var(--karu-radius);
+}
+:where(button:hover, [type="submit"]:hover, .button:hover) { background: var(--karu-accent-hover); }
+:where(button:disabled, [type="submit"]:disabled) { opacity: .6; cursor: not-allowed; }
+.quiet {
+  color: var(--karu-ink); background: var(--karu-surface); border-color: var(--karu-field-border);
+}
+.quiet:hover { background: var(--karu-surface-subtle); }
+.danger, .danger:hover { color: var(--karu-on-danger); background: var(--karu-danger); }
+form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
+
+/* Cards and messages */
+.card {
+  padding: clamp(1.25rem, 4vw, 1.75rem);
+  background: var(--karu-surface); border: 1px solid var(--karu-border);
+  border-radius: calc(var(--karu-radius) * 1.5);
+}
+.card > :first-child, .card > form > label:first-of-type { margin-block-start: 0; }
+.muted { color: var(--karu-ink-muted); }
+.notice, .warning, .problem {
+  padding: .75rem 1rem; font-weight: 500; border: 1px solid; border-radius: var(--karu-radius);
+}
+.notice { color: var(--karu-success); background: var(--karu-success-surface); }
+.warning { color: var(--karu-warning); background: var(--karu-warning-surface); }
+.problem { color: var(--karu-danger); background: var(--karu-danger-surface); }
+"""
+
+_BASE_HTML = """\
+{% set scheme = brand.tokens.color_scheme %}
+{% set mode = theme_mode() or (scheme if scheme != "light dark" else "") %}
+<!doctype html>
+<html lang="{{ locale() }}" dir="{{ text_direction() }}"\
+{% if mode %} data-theme="{{ mode }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  {% block head %}{{ head().title(app_name | default('{{app_name}}')).render() }}{% endblock %}
+  <link rel="stylesheet" href="{{ theme_stylesheet() }}">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <a class="skip" href="#content">{{ _("Skip to the content") }}</a>
+  <header class="top">
+    <a class="brand" href="/">
+      {% if brand.logo %}
+      <picture>
+        {% if brand.logo_dark and mode != "light" %}
+        <source srcset="{{ brand.logo_dark | replace(' ', '%20') }}"\
+{% if not mode %} media="(prefers-color-scheme: dark)"{% endif %}>
+        {% endif %}
+        <img src="{{ brand.logo }}" alt="{{ brand.name }}">
+      </picture>
+      {% else %}
+      <span class="brand-mark" aria-hidden="true">{{ brand.name[:1] | upper }}</span>
+      {{ brand.name }}
+      {% endif %}
+    </a>
+  </header>
+  <main id="content">{% block content %}{% endblock %}</main>
+</body>
+</html>
+"""
+
+_HOME_HTML = """\
+{% extends "layouts/base.html" %}
+{% block content %}
+  <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>
+  <p class="muted">{{ _("Pure-Python Jinja2 SSR powered by Karu.") }}</p>
+  {% if flash("status") %}<p class="notice" role="status">{{ flash("status") }}</p>{% endif %}
+  <div class="card">
+    <form method="post" action="/">
+      {{ csrf_field() }}
+      {% set problem = error("name") %}
+      <label for="name">{{ _("Your name") }}</label>
+      <input id="name" name="name" value="{{ old('name') }}" autocomplete="name"\
+{% if problem %} aria-invalid="true" aria-describedby="name-error"{% endif %}>
+      {% if problem %}<p class="field-error" id="name-error">{{ problem }}</p>{% endif %}
+      <button>{{ _("Say hello") }}</button>
+    </form>
+  </div>
+{% endblock %}
+"""
+
 SSR_TEMPLATE_FILES: dict[str, str] = {
     ".env.example": (
         "APP_NAME={{app_name}}\n"
@@ -142,75 +299,9 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    return redirect("/", status=303)\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,
-    "public/css/app.css": (
-        "* { box-sizing: border-box; }\n"
-        ":root {\n"
-        "  color-scheme: var(--karu-color-scheme, light dark);\n"
-        "  font: 1rem/1.5 var(--karu-font-sans, system-ui, -apple-system, sans-serif);\n"
-        "  background: var(--karu-bg, light-dark(#f8fafc, #0f1419));\n"
-        "  color: var(--karu-ink, light-dark(#0f172a, #eef2f7));\n"
-        "}\n"
-        "body {\n"
-        "  margin: 0;\n"
-        "  min-height: 100dvh;\n"
-        "  padding: max(1.25rem, env(safe-area-inset-top)) "
-        "max(1rem, env(safe-area-inset-inline-end)) "
-        "max(2rem, env(safe-area-inset-bottom)) "
-        "max(1rem, env(safe-area-inset-inline-start));\n"
-        "}\n"
-        "main { max-width: 44rem; margin: 0 auto; }\n"
-        "a { color: var(--karu-accent, light-dark(#1d4ed8, #60a5fa)); }\n"
-        "label { display: block; margin-block: .75rem .35rem; font-weight: 500; }\n"
-        "input, textarea, select {\n"
-        "  display: block; width: 100%; min-height: 2.75rem; margin-block-start: .35rem;\n"
-        "  padding: .6rem .75rem; font: inherit; font-size: max(1rem, 16px);\n"
-        "  color: inherit; background: var(--karu-surface, light-dark(#ffffff, #171d24));\n"
-        "  border: 1px solid var(--karu-border, light-dark(#dce3ec, #2b3544));\n"
-        "  border-radius: var(--karu-radius, .5rem);\n"
-        "}\n"
-        "button {\n"
-        "  display: inline-flex; align-items: center; justify-content: center;\n"
-        "  min-height: 2.75rem; margin-block-start: 1rem; padding: .6rem 1.2rem;\n"
-        "  font: inherit; font-weight: 600; cursor: pointer;\n"
-        "  color: var(--karu-on-accent, light-dark(#ffffff, #09111f));\n"
-        "  background: var(--karu-accent, light-dark(#1d4ed8, #60a5fa));\n"
-        "  border: 1px solid transparent; border-radius: var(--karu-radius, .5rem);\n"
-        "}\n"
-        "@media (min-width: 48rem) { body { padding: 2.5rem 1.5rem; } }\n"
-    ),
-    "resources/views/layouts/base.html": (
-        "<!doctype html>\n"
-        '<html lang="{{ locale() }}" dir="{{ text_direction() }}"'
-        '{% if theme_mode() %} data-theme="{{ theme_mode() }}"{% endif %}>\n'
-        "<head>\n"
-        '  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1, '
-        'viewport-fit=cover">\n'
-        "  {% block head %}"
-        "{{ head().title(app_name | default('{{app_name}}')).render() }}"
-        "{% endblock %}\n"
-        '  <link rel="stylesheet" href="{{ theme_stylesheet() }}">\n'
-        '  <link rel="stylesheet" href="/static/css/app.css">\n'
-        "</head>\n"
-        "<body>\n"
-        "  <main>{% block content %}{% endblock %}</main>\n"
-        "</body>\n"
-        "</html>\n"
-    ),
-    "resources/views/pages/home.html": (
-        '{% extends "layouts/base.html" %}\n'
-        "{% block content %}\n"
-        '  <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>\n'
-        '  <p>{{ _("Pure-Python Jinja2 SSR powered by Karu.") }}</p>\n'
-        "  {% if flash('status') %}<p>{{ flash('status') }}</p>{% endif %}\n"
-        "  {% if error('name') %}<p>{{ error('name') }}</p>{% endif %}\n"
-        '  <form method="post" action="/">\n'
-        "    {{ csrf_field() }}\n"
-        '    <label>{{ _("Your name") }} <input name="name" value="{{ old(\'name\') }}"></label>\n'
-        '    <button>{{ _("Say hello") }}</button>\n'
-        "  </form>\n"
-        "{% endblock %}\n"
-    ),
+    "public/css/app.css": _APP_CSS,
+    "resources/views/layouts/base.html": _BASE_HTML,
+    "resources/views/pages/home.html": _HOME_HTML,
     "tests/feature/test_home.py": (
         '"""Feature tests for the {{app_name}} home page."""\n\n'
         "from __future__ import annotations\n\n"
@@ -235,7 +326,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "    with client.without_csrf():\n"
         '        await client.post("/", data={"name": ""}, headers={"Accept": "text/html"})\n'
         '    form = await client.get("/", headers={"Accept": "text/html"})\n'
-        '    form.assert_see(\'name="name" value=""\')\n\n\n'
+        '    form.assert_see(\'aria-invalid="true" aria-describedby="name-error"\')\n\n\n'
         "async def test_stylesheet_is_served(client: TestClient) -> None:\n"
         '    css = await client.get("/static/css/app.css")\n'
         "    css.assert_ok()\n"

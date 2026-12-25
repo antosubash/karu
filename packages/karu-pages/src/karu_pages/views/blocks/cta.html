@@ -1,0 +1,13 @@
+<section class="kp-block kp-container">
+  <div class="kp-cta kp-theme-{{ props.theme }}">
+    <div class="kp-cta-copy">
+      {% if props.heading %}<h2 class="kp-cta-title">{{ props.heading }}</h2>{% endif %}
+      {% if props.body %}<p class="kp-cta-body">{{ props.body }}</p>{% endif %}
+    </div>
+    {% if props.button_label %}
+    <div class="kp-cta-action">
+      <a class="kp-btn kp-btn-primary" href="{{ props.button_url or '#' }}">{{ props.button_label }}</a>
+    </div>
+    {% endif %}
+  </div>
+</section>

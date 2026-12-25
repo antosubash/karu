@@ -1,0 +1,79 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Media Library") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Submissions") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.snapshots.index') }}">{{ _("Snapshots") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Media Library") }}</h1>
+      <p class="kp-muted">{{ _("Upload PNG, JPEG, GIF, or WebP images to reuse across any page.") }}</p>
+    </div>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+  {% if flash("pages_error") %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ flash("pages_error") }}</p>
+  {% endif %}
+
+  <form class="kp-upload-bar" method="post" action="{{ route_path('pages.media.store') }}" enctype="multipart/form-data">
+    {{ csrf_field() }}
+    <input type="file" name="file" accept="image/png,image/jpeg,image/gif,image/webp" required>
+    <input type="text" name="alt" maxlength="255" placeholder="{{ _('Optional alt text') }}">
+    <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Upload image") }}</button>
+  </form>
+
+  {% if items %}
+  <div class="kp-media-grid">
+    {% for item in items %}
+    <div class="kp-media-card">
+      <div class="kp-media-thumb">
+        <img src="{{ item.url }}" alt="{{ item.alt or item.filename }}" loading="lazy">
+      </div>
+      <div class="kp-media-meta">
+        <div class="kp-media-name" title="{{ item.filename }}">{{ item.filename }}</div>
+        <div class="kp-muted">{{ (item.size_bytes / 1024) | round(1) }} KB · {{ item.content_type }}</div>
+        <code class="kp-media-url">{{ item.url }}</code>
+      </div>
+      <div class="kp-media-actions">
+        <form method="post" action="{{ route_path('pages.media.destroy', item.id) }}" data-confirm="{{ _('Delete this image permanently?') }}">
+          {{ csrf_field() }}
+          <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% if paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.media.index') }}?page={{ paginator.previous_page }}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.media.index') }}?page={{ paginator.next_page }}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No images uploaded yet") }}</h2>
+    <p class="kp-muted">{{ _("Upload an image above or from any Image block inside the Studio.") }}</p>
+  </div>
+  {% endif %}
+</main>
+<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
+{% endblock %}

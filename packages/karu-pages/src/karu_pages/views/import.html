@@ -1,0 +1,144 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Sync & Import") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}">{{ _("Export all") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.snapshots.index') }}">{{ _("Snapshots") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Back to pages") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard kp-narrow-wide">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Sync & Import Pages") }}</h1>
+      <p class="kp-muted">{{ _("Move pages safely between local, staging, and production. Every overwritten page is automatically snapshotted first so you can roll back in one click.") }}</p>
+    </div>
+    <div class="kp-header-actions">
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}">{{ _("Export all JSON") }}</a>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}?published_only=1">{{ _("Export published only") }}</a>
+    </div>
+  </div>
+
+  {% if errors %}
+  <div class="kp-alert kp-alert-error" role="alert">
+    <strong>{{ _("Import validation failed:") }}</strong>
+    <ul class="kp-error-list">
+      {% for err in errors %}
+      <li>{{ err }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if report and report.dry_run %}
+  <section class="kp-card kp-preview-card" aria-label="{{ _('Import preview') }}">
+    <div class="kp-preview-head">
+      <div>
+        <h2>{{ _("Dry-run preview") }}</h2>
+        <p class="kp-muted">
+          {{ _("No changes have been written yet.") }}
+          {{ _("Created:") }} <strong>{{ report.created | length }}</strong> ·
+          {{ _("Updated:") }} <strong>{{ report.updated | length }}</strong> ·
+          {{ _("Unchanged:") }} <strong>{{ report.unchanged | length }}</strong> ·
+          {{ _("Skipped:") }} <strong>{{ report.skipped | length }}</strong>
+        </p>
+      </div>
+      <form method="post" action="{{ route_path('pages.imports.store') }}">
+        {{ csrf_field() }}
+        <input type="hidden" name="intent" value="apply">
+        <input type="hidden" name="mode" value="{{ mode }}">
+        <input type="hidden" name="status_policy" value="{{ status_policy }}">
+        <input type="hidden" name="note" value="{{ note }}">
+        <input type="hidden" name="bundle_json" value="{{ bundle_text }}">
+        <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Confirm & import (auto-snapshot)") }}</button>
+      </form>
+    </div>
+
+    {% if report.diffs %}
+    <div class="kp-table-wrap">
+      <table class="kp-table">
+        <thead>
+          <tr>
+            <th>{{ _("Slug") }}</th>
+            <th>{{ _("Action") }}</th>
+            <th>{{ _("Incoming") }}</th>
+            <th>{{ _("Current") }}</th>
+            <th>{{ _("Details") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for diff in report.diffs %}
+          <tr>
+            <td><code>/{{ diff.slug }}</code></td>
+            <td><span class="kp-pill kp-pill-diff-{{ diff.action }}">{{ diff.action }}</span></td>
+            <td>
+              <strong>{{ diff.title }}</strong>
+              <div class="kp-row-slug">{{ _(diff.status) }} · {{ diff.block_count }} {{ _("blocks") }}</div>
+            </td>
+            <td class="kp-muted">
+              {% if diff.current_title %}
+              {{ diff.current_title }}
+              <div class="kp-row-slug">{{ _(diff.current_status) }} · {{ diff.current_block_count }} {{ _("blocks") }}</div>
+              {% else %}
+              —
+              {% endif %}
+            </td>
+            <td class="kp-muted">
+              {% if diff.action == 'update' %}
+              {{ _("Will auto-snapshot existing page before updating") }}
+              {% elif diff.action == 'create' %}
+              {{ _("Will create new page") }}
+              {% else %}
+              {{ diff.reason }}
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <form class="kp-card" method="post" action="{{ route_path('pages.imports.store') }}" enctype="multipart/form-data">
+    {{ csrf_field() }}
+    <div class="kp-sync-grid">
+      <div>
+        <label for="kp-import-mode">{{ _("Conflict strategy") }}</label>
+        <select id="kp-import-mode" name="mode">
+          <option value="upsert"{% if mode == 'upsert' %} selected{% endif %}>{{ _("Upsert (create new + update existing)") }}</option>
+          <option value="create_only"{% if mode == 'create_only' %} selected{% endif %}>{{ _("Create only (never overwrite existing pages)") }}</option>
+          <option value="update_only"{% if mode == 'update_only' %} selected{% endif %}>{{ _("Update only (skip slugs missing in this environment)") }}</option>
+        </select>
+      </div>
+      <div>
+        <label for="kp-import-status">{{ _("Publish status") }}</label>
+        <select id="kp-import-status" name="status_policy">
+          <option value="preserve"{% if status_policy == 'preserve' %} selected{% endif %}>{{ _("Preserve status from bundle") }}</option>
+          <option value="draft"{% if status_policy == 'draft' %} selected{% endif %}>{{ _("Import all as draft for review") }}</option>
+        </select>
+      </div>
+    </div>
+
+    <label for="kp-import-note">{{ _("Backup snapshot note (optional)") }}</label>
+    <input id="kp-import-note" name="note" type="text" maxlength="255" value="{{ note }}" placeholder="{{ _('e.g. Pre-launch sync from staging') }}">
+
+    <label for="kp-import-file">{{ _("Upload exported JSON file") }}</label>
+    <input id="kp-import-file" name="bundle_file" type="file" accept=".json,application/json">
+
+    <label for="kp-import-json">{{ _("Or paste bundle JSON") }}</label>
+    <textarea id="kp-import-json" name="bundle_json" rows="10" class="kp-code-area" placeholder='{"format": "karu-pages", "version": 1, "pages": [...]}'>{{ bundle_text }}</textarea>
+
+    <div class="kp-form-actions">
+      <button class="kp-ui-btn kp-ui-btn-primary" type="submit" name="intent" value="preview">{{ _("Preview changes (dry run)") }}</button>
+      <button class="kp-ui-btn kp-ui-btn-ghost" type="submit" name="intent" value="apply">{{ _("Import & auto-snapshot") }}</button>
+    </div>
+  </form>
+</main>
+{% endblock %}

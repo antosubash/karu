@@ -1,0 +1,10 @@
+<div class="kp-block kp-container kp-heading kp-align-{{ props.align }}">
+  {% if props.eyebrow %}<p class="kp-eyebrow">{{ props.eyebrow }}</p>{% endif %}
+  {% if props.level == "h1" %}
+  <h1 class="kp-h1">{{ props.text }}</h1>
+  {% elif props.level == "h3" %}
+  <h3 class="kp-h3">{{ props.text }}</h3>
+  {% else %}
+  <h2 class="kp-h2">{{ props.text }}</h2>
+  {% endif %}
+</div>

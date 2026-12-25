@@ -1,0 +1,47 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Edit synced section") if item else _("New synced section") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">← {{ _("Synced sections") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard kp-narrow-form">
+  <h1>{{ _("Edit synced section") if item else _("New synced section") }}</h1>
+  {% if error %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <form
+    class="kp-form-card"
+    method="post"
+    action="{{ route_path('pages.synced_blocks.update', item.id) if item else route_path('pages.synced_blocks.store') }}"
+  >
+    {{ csrf_field() }}
+    <div class="kp-field">
+      <label for="sb-name">{{ _("Name") }}</label>
+      <input id="sb-name" name="name" type="text" required maxlength="160" value="{{ (old.name if old is defined else item.name) if (old is defined or item) else '' }}">
+    </div>
+    <div class="kp-field">
+      <label for="sb-slug">{{ _("Slug") }}</label>
+      <input id="sb-slug" name="slug" type="text" maxlength="160" placeholder="announcement-banner" value="{{ (old.slug if old is defined else item.slug) if (old is defined or item) else '' }}">
+    </div>
+    <div class="kp-field">
+      <label for="sb-desc">{{ _("Description") }}</label>
+      <input id="sb-desc" name="description" type="text" maxlength="500" value="{{ (old.description if old is defined else item.description) if (old is defined or item) else '' }}">
+    </div>
+    <div class="kp-field">
+      <label for="sb-blocks">{{ _("Blocks JSON") }}</label>
+      <textarea id="sb-blocks" name="blocks_json" rows="12" class="kp-code-area">{{ blocks_json }}</textarea>
+    </div>
+    <div class="kp-form-actions">
+      <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Save synced section") }}</button>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Cancel") }}</a>
+    </div>
+  </form>
+</main>
+{% endblock %}

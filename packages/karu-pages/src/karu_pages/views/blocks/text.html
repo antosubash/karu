@@ -1,0 +1,5 @@
+<div class="kp-block kp-container kp-text kp-align-{{ props.align }}{% if props.lead %} kp-text-lead{% endif %}">
+  {% for para in paragraphs(props.body) %}
+  <p>{{ para }}</p>
+  {% endfor %}
+</div>

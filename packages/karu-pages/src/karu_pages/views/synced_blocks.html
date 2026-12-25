@@ -1,0 +1,83 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Synced Sections") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Submissions") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.synced_blocks.create') }}">+ {{ _("New synced section") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Synced Sections") }}</h1>
+      <p class="kp-muted">{{ _("Reusable block groups embedded by slug; editing one updates every page.") }}</p>
+    </div>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+
+  {% if paginator.items %}
+  <div class="kp-table-wrap">
+    <table class="kp-table">
+      <thead>
+        <tr>
+          <th>{{ _("Name") }}</th>
+          <th>{{ _("Slug") }}</th>
+          <th>{{ _("Blocks") }}</th>
+          <th class="kp-col-actions">{{ _("Actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in paginator.items %}
+        <tr>
+          <td>
+            <a class="kp-row-title" href="{{ route_path('pages.synced_blocks.edit', item.id) }}">{{ item.name }}</a>
+            {% if item.description %}<div class="kp-muted">{{ item.description }}</div>{% endif %}
+          </td>
+          <td><code>{{ item.slug }}</code></td>
+          <td class="kp-muted">{{ item.blocks | length }}</td>
+          <td class="kp-col-actions">
+            <div class="kp-row-actions">
+              <a class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" href="{{ route_path('pages.synced_blocks.edit', item.id) }}">{{ _("Edit") }}</a>
+              <form method="post" action="{{ route_path('pages.synced_blocks.destroy', item.id) }}" data-confirm="{{ _('Delete this synced section permanently?') }}">
+                {{ csrf_field() }}
+                <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.synced_blocks.index') }}?page={{ paginator.previous_page }}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.synced_blocks.index') }}?page={{ paginator.next_page }}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No synced sections yet") }}</h2>
+    <p class="kp-muted">{{ _("Create a shared announcement bar, footer, or CTA to reuse across pages.") }}</p>
+    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.synced_blocks.create') }}">{{ _("Create synced section") }}</a>
+  </div>
+  {% endif %}
+</main>
+<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
+{% endblock %}

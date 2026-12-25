@@ -1,0 +1,14 @@
+<section class="kp-block kp-container kp-cards">
+  {% if props.heading %}<h2 class="kp-h2 kp-cards-heading">{{ props.heading }}</h2>{% endif %}
+  <div class="kp-cards-grid kp-cols-{{ props.columns }}">
+    {% for item in props['items'] %}
+    <article class="kp-card">
+      {% if item.title %}<h3 class="kp-card-title">{{ item.title }}</h3>{% endif %}
+      {% if item.body %}<p class="kp-card-body">{{ item.body }}</p>{% endif %}
+      {% if item.link_label %}
+      <a class="kp-card-link" href="{{ item.link_url or '#' }}">{{ item.link_label }} →</a>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>

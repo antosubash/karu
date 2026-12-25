@@ -1,0 +1,23 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Sign in") }}{% endblock %}
+{% block body %}
+<main id="content" class="kp-auth-card">
+  <h1>{{ _("Page Builder") }}</h1>
+  <p class="kp-muted">{{ _("Sign in with your account to build and publish pages.") }}</p>
+  {% if error("email") %}<p class="kp-alert kp-alert-error" role="alert">{{ error("email") }}</p>{% endif %}
+  <form method="post" action="{{ route_path('pages.login.store') }}">
+    {{ csrf_field() }}
+    <label for="email">{{ _("Email") }}</label>
+    <input id="email" name="email" type="email" value="{{ old('email') }}" required autocomplete="email" autofocus>
+    <label for="password">{{ _("Password") }}</label>
+    <input id="password" name="password" type="password" required autocomplete="current-password">
+    {% if can_stay %}
+    <label class="kp-check">
+      <input type="checkbox" name="remember" value="1">
+      <span>{{ _("Stay signed in") }}</span>
+    </label>
+    {% endif %}
+    <button type="submit" class="kp-ui-btn kp-ui-btn-primary kp-full">{{ _("Sign in") }}</button>
+  </form>
+</main>
+{% endblock %}

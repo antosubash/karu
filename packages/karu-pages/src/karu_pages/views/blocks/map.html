@@ -1,0 +1,7 @@
+<figure class="kp-block kp-container kp-map-block">
+  {% if props.heading %}<h2 class="kp-h2 kp-map-heading">{{ props.heading }}</h2>{% endif %}
+  <div class="kp-map-shell{% if props.rounded %} kp-rounded{% endif %}">
+    {{ client_mount("map", props, block_id=block_id, class_name="kp-map-mount", fallback=_("Interactive map")) }}
+  </div>
+  {% if props.caption %}<figcaption class="kp-map-caption">{{ props.caption }}</figcaption>{% endif %}
+</figure>

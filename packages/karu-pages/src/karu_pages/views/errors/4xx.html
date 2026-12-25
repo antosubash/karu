@@ -1,0 +1,9 @@
+{% extends "pages::page" %}
+{% block title %}{{ message }}{% endblock %}
+{% block body %}
+<main id="content" class="kp-auth-card">
+  <p class="kp-muted">{{ status }}</p>
+  <h1>{{ message }}</h1>
+  <p><a href="{{ route_path('pages.index') }}">{{ _("Back to pages") }}</a></p>
+</main>
+{% endblock %}

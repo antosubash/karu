@@ -1,0 +1,15 @@
+<section class="kp-block kp-container kp-faq">
+  {% if props.heading %}<h2 class="kp-h2 kp-faq-heading">{{ props.heading }}</h2>{% endif %}
+  <div class="kp-faq-list">
+    {% for item in props['items'] %}
+    <details class="kp-faq-item">
+      <summary class="kp-faq-question">{{ item.question }}</summary>
+      <div class="kp-faq-answer">
+        {% for para in paragraphs(item.answer) %}
+        <p>{{ para }}</p>
+        {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+</section>

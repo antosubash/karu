@@ -1,0 +1,126 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Pages") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Submissions") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.snapshots.index') }}">{{ _("Snapshots") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.imports.create') }}">{{ _("Sync & Import") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}">{{ _("Export all") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.create') }}">+ {{ _("New page") }}</a>
+    <form method="post" action="{{ route_path('pages.logout') }}">
+      {{ csrf_field() }}
+      <button class="kp-ui-btn kp-ui-btn-ghost" type="submit">{{ _("Sign out") }}</button>
+    </form>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Pages") }}</h1>
+      <p class="kp-muted">{{ _("Create, arrange, and publish pages with drag-and-drop components.") }}</p>
+    </div>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+  {% if flash("pages_error") %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ flash("pages_error") }}</p>
+  {% endif %}
+
+  <div class="kp-dash-controls">
+    <nav class="kp-tabs" aria-label="{{ _('Filter by status') }}">
+      <a href="{{ route_path('pages.index') }}{% if locale_filter or query %}?{% if locale_filter %}locale={{ locale_filter | urlencode }}{% if query %}&{% endif %}{% endif %}{% if query %}q={{ query | urlencode }}{% endif %}{% endif %}"{% if not status_filter %} aria-current="page"{% endif %}>{{ _("All") }}</a>
+      <a href="{{ route_path('pages.index') }}?status=published{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}{% if query %}&q={{ query | urlencode }}{% endif %}"{% if status_filter == 'published' %} aria-current="page"{% endif %}>{{ _("Published") }}</a>
+      <a href="{{ route_path('pages.index') }}?status=draft{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}{% if query %}&q={{ query | urlencode }}{% endif %}"{% if status_filter == 'draft' %} aria-current="page"{% endif %}>{{ _("Draft") }}</a>
+    </nav>
+    <form class="kp-search" method="get" action="{{ route_path('pages.index') }}">
+      {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+      <label class="kp-sr-only" for="pages-locale">{{ _("Locale") }}</label>
+      <input id="pages-locale" type="text" name="locale" value="{{ locale_filter }}" maxlength="16" placeholder="{{ _('Locale') }}" class="kp-locale-input">
+      <label class="kp-sr-only" for="pages-q">{{ _("Search pages") }}</label>
+      <input id="pages-q" type="search" name="q" value="{{ query }}" placeholder="{{ _('Search title or slug…') }}">
+      <button class="kp-ui-btn kp-ui-btn-ghost" type="submit">{{ _("Search") }}</button>
+    </form>
+  </div>
+
+  {% if rows %}
+  <div class="kp-table-wrap">
+    <table class="kp-table">
+      <thead>
+        <tr>
+          <th>{{ _("Page") }}</th>
+          <th>{{ _("Status") }}</th>
+          <th>{{ _("Blocks") }}</th>
+          <th class="kp-col-actions">{{ _("Actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>
+            <a class="kp-row-title" href="{{ route_path('pages.edit', row.page.id) }}">{{ row.page.title }}</a>
+            <div class="kp-row-slug">
+              /{{ row.page.slug }} · <span class="kp-locale-tag">{{ row.page.locale }}</span>
+              {% if row.page.is_homepage %} · <span class="kp-pill kp-pill-published">{{ _("Homepage") }}</span>{% endif %}
+            </div>
+          </td>
+          <td>
+            <span class="kp-pill kp-pill-{{ row.page.status }}">{{ _(row.page.status) }}</span>
+            {% if row.has_unpublished_changes %}
+            <span class="kp-pill kp-pill-staged">{{ _("Unpublished changes") }}</span>
+            {% endif %}
+          </td>
+          <td class="kp-muted">{{ row.block_count }}</td>
+          <td class="kp-col-actions">
+            <div class="kp-row-actions">
+              <a class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" href="{{ route_path('pages.edit', row.page.id) }}">{{ _("Edit") }}</a>
+              <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.previews.show', row.page.id) }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
+              {% if row.public_url %}
+              <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ row.public_url }}" target="_blank" rel="noopener">{{ _("View live") }}</a>
+              {% endif %}
+              <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.exports.show', row.page.id) }}">{{ _("Export") }}</a>
+              <form method="post" action="{{ route_path('pages.copies.store', row.page.id) }}">
+                {{ csrf_field() }}
+                <button class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" type="submit">{{ _("Duplicate") }}</button>
+              </form>
+              <form method="post" action="{{ route_path('pages.destroy', row.page.id) }}" data-confirm="{{ _('Delete this page permanently?') }}">
+                {{ csrf_field() }}
+                <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.index') }}?page={{ paginator.previous_page }}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}{% if query %}&q={{ query | urlencode }}{% endif %}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.index') }}?page={{ paginator.next_page }}{% if status_filter %}&status={{ status_filter | urlencode }}{% endif %}{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}{% if query %}&q={{ query | urlencode }}{% endif %}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No pages found") }}</h2>
+    <p class="kp-muted">{{ _("Start with a blank canvas or pick a starter template.") }}</p>
+    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.create') }}">{{ _("Create your first page") }}</a>
+  </div>
+  {% endif %}
+</main>
+<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
+{% endblock %}

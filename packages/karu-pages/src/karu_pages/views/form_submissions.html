@@ -1,0 +1,91 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Form Submissions") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Form Submissions") }}</h1>
+      <p class="kp-muted">{{ _("Messages and leads submitted through Contact form blocks.") }}</p>
+    </div>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+
+  <div class="kp-dash-controls">
+    <form class="kp-search" method="get" action="{{ route_path('pages.form_submissions.index') }}">
+      <label class="kp-sr-only" for="kp-sub-slug">{{ _("Filter by slug") }}</label>
+      <input id="kp-sub-slug" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">
+      <button class="kp-ui-btn kp-ui-btn-ghost" type="submit">{{ _("Filter") }}</button>
+    </form>
+  </div>
+
+  {% if paginator.items %}
+  <div class="kp-table-wrap">
+    <table class="kp-table">
+      <thead>
+        <tr>
+          <th>{{ _("Page") }}</th>
+          <th>{{ _("Submitted data") }}</th>
+          <th class="kp-col-actions">{{ _("Actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in paginator.items %}
+        <tr>
+          <td>
+            <code>/{{ item.page_slug }}</code>
+            <div class="kp-muted">{{ item.form_id }}</div>
+          </td>
+          <td>
+            <dl class="kp-sub-dl">
+              {% for k, v in item.data.items() %}
+              <dt>{{ k }}</dt>
+              <dd>{{ v }}</dd>
+              {% endfor %}
+            </dl>
+          </td>
+          <td class="kp-col-actions">
+            <form method="post" action="{{ route_path('pages.form_submissions.destroy', item.id) }}" data-confirm="{{ _('Delete this submission?') }}">
+              {{ csrf_field() }}
+              <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.form_submissions.index') }}?page={{ paginator.previous_page }}{% if slug_filter %}&slug={{ slug_filter | urlencode }}{% endif %}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.form_submissions.index') }}?page={{ paginator.next_page }}{% if slug_filter %}&slug={{ slug_filter | urlencode }}{% endif %}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No submissions yet") }}</h2>
+    <p class="kp-muted">{{ _("Drop a Contact form block onto a published page to start collecting responses.") }}</p>
+  </div>
+  {% endif %}
+</main>
+<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
+{% endblock %}

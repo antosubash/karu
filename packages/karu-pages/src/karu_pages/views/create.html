@@ -1,0 +1,52 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("New page") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">← {{ _("Pages") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-form-card">
+  <h1>{{ _("New page") }}</h1>
+  <p class="kp-muted">{{ _("Give your page a title and choose a starting layout.") }}</p>
+
+  <form method="post" action="{{ route_path('pages.store') }}">
+    {{ csrf_field() }}
+
+    <label for="title">{{ _("Title") }}</label>
+    <input id="title" name="title" type="text" value="{{ old('title') }}" required maxlength="255" placeholder="{{ _('e.g. Pricing') }}" autofocus>
+    {% if error("title") %}<p class="kp-field-error">{{ error("title") }}</p>{% endif %}
+
+    <label for="slug">{{ _("URL slug") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <input id="slug" name="slug" type="text" value="{{ old('slug') }}" maxlength="160" placeholder="{{ _('Leave empty to generate from title (e.g. docs/intro)') }}">
+    {% if error("slug") %}<p class="kp-field-error">{{ error("slug") }}</p>{% endif %}
+
+    <label for="locale">{{ _("Locale") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <input id="locale" name="locale" type="text" value="{{ old('locale') or default_locale }}" maxlength="16" placeholder="en">
+    {% if error("locale") %}<p class="kp-field-error">{{ error("locale") }}</p>{% endif %}
+
+    <label for="description">{{ _("Meta description") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <textarea id="description" name="description" rows="2" maxlength="500" placeholder="{{ _('Short summary shown in search results') }}">{{ old('description') }}</textarea>
+    {% if error("description") %}<p class="kp-field-error">{{ error("description") }}</p>{% endif %}
+
+    <fieldset class="kp-presets">
+      <legend>{{ _("Starter template") }}</legend>
+      {% for preset in presets %}
+      <label class="kp-preset-option">
+        <input type="radio" name="preset" value="{{ preset.name }}"{% if loop.first %} checked{% endif %}>
+        <span>
+          <strong>{{ _(preset.label) }}</strong>
+          <small>{{ _(preset.description) }}</small>
+        </span>
+      </label>
+      {% endfor %}
+    </fieldset>
+
+    <div class="kp-form-actions">
+      <button type="submit" class="kp-ui-btn kp-ui-btn-primary">{{ _("Create & open editor") }}</button>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Cancel") }}</a>
+    </div>
+  </form>
+</main>
+{% endblock %}

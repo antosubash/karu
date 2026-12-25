@@ -1,0 +1,8 @@
+<div class="kp-button-group kp-align-{{ props.align }} kp-btn-size-{{ props.size }}">
+  {% if props.label %}
+  <a class="kp-btn kp-btn-{{ props.style }}" href="{{ props.url or '#' }}">{{ props.label }}</a>
+  {% endif %}
+  {% if props.secondary_label %}
+  <a class="kp-btn kp-btn-secondary" href="{{ props.secondary_url or '#' }}">{{ props.secondary_label }}</a>
+  {% endif %}
+</div>

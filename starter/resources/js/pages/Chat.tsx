@@ -78,7 +78,7 @@ function Conversation({
           <button
             type="button"
             onClick={startOver}
-            className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink transition hover:border-accent/60"
+            className="inline-flex min-h-11 items-center rounded-lg border border-field-border bg-surface px-4 text-sm font-medium text-ink transition hover:border-accent/60"
           >
             {_("New chat")}
           </button>
@@ -87,7 +87,7 @@ function Conversation({
         {configured ? null : (
           <div
             role="status"
-            className="mb-6 rounded-2xl border border-border bg-surface-subtle px-4 py-3 text-sm text-ink"
+            className="mb-6 rounded-xl border border-border bg-surface-subtle px-4 py-3 text-sm text-ink"
           >
             {_("No AI model is set up yet. Install a provider, for example:")}{" "}
             <code dir="ltr" className="font-mono">uv add 'pydantic-ai-slim[anthropic]'</code>
@@ -98,7 +98,7 @@ function Conversation({
 
         <section aria-live="polite" className="flex-1 space-y-4">
           {messages.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-ink-muted">
+            <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-ink-muted">
               {_("Ask something about your notes.")}
             </div>
           ) : (
@@ -115,8 +115,8 @@ function Conversation({
                   dir="auto" // the writer's own language, whatever the page's is
                   className={
                     message.role === "user"
-                      ? "ms-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-accent/15 px-4 py-3 text-sm leading-relaxed text-ink"
-                      : "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl border border-border bg-surface px-4 py-3 text-sm leading-relaxed text-ink"
+                      ? "ms-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-xl bg-accent-surface px-4 py-3 text-sm leading-relaxed text-ink"
+                      : "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-xl border border-border bg-surface px-4 py-3 text-sm leading-relaxed text-ink"
                   }
                 >
                   {text || _("Thinking…")}
@@ -148,13 +148,13 @@ function Conversation({
             onChange={(e) => setDraft(e.target.value)}
             autoComplete="off"
             placeholder={_("Which notes mention shipping?")}
-            className="min-h-11 min-w-0 flex-1 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-base text-ink placeholder-ink-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 sm:text-sm"
+            className="min-h-11 min-w-0 flex-1 rounded-lg border border-field-border bg-surface px-3.5 py-2.5 text-base text-ink placeholder-ink-muted"
           />
           {busy ? (
             <button
               type="button"
               onClick={stop}
-              className="min-h-11 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:border-accent/60 sm:px-5"
+              className="min-h-11 rounded-lg border border-field-border bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:border-accent/60 sm:px-5"
             >
               {_("Stop")}
             </button>
@@ -162,7 +162,7 @@ function Conversation({
             <button
               type="submit"
               disabled={!configured || !draft.trim()}
-              className="min-h-11 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 sm:px-5"
+              className="min-h-11 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 sm:px-5"
             >
               {_("Send")}
             </button>

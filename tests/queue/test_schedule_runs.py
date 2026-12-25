@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from karu import App, Options
+from karu import App, Options, require_app
 from karu.config import read_testing_env
 from karu.schedule import Schedule, ScheduledTaskStarting
 from karu.schedule.commands import _run_every_minute
@@ -268,3 +268,62 @@ async def test_a_slow_run_neither_delays_nor_skips_the_next_minutes(
     async with asyncio.timeout(3.0):
         await _run_every_minute(Clock(), stop, run)
     assert minutes == [16, 17, 18, 19]
+
+
+async def test_a_task_runs_now_although_it_is_not_due() -> None:
+    def configure(s: Schedule) -> None:
+        s.call(ran.append, 1).monthly().when(lambda: False).on_one_server()
+        s.call(ran.append, 2).monthly()
+        s.job(object).monthly().name("broken")
+
+    started: list[str] = []
+    app = _app(
+        configure,
+        register=lambda r: r.listen(
+            ScheduledTaskStarting, lambda e: started.append(app.schedule.key_of(e.task))
+        ),
+    )
+    async with app:
+        first, second, broken = app.schedule.tasks
+        for _again in range(2):
+            assert (await app.schedule.run_task(app, first)).status == "done"
+        assert (await app.schedule.run_task(app, second)).status == "done"
+        outcome = await app.schedule.run_task(app, broken)
+    assert (outcome.status, outcome.name) == ("failed", "broken")
+    assert outcome.error is not None
+    assert ran == [1, 1, 2]
+    label = first.display_name()
+    assert started == [label, label, f"{label}#2", "broken"]
+    with pytest.raises(ValueError, match="isn't a task of this schedule"):
+        Schedule().key_of(first)
+
+
+async def test_a_task_that_runs_already_is_not_run_again_now() -> None:
+    entered, leave = asyncio.Event(), asyncio.Event()
+
+    async def slow() -> None:
+        entered.set()
+        await leave.wait()
+
+    app = _app(lambda s: s.call(slow).every_minute().without_overlapping())
+    async with app:
+        (task,) = app.schedule.tasks
+        running = asyncio.create_task(app.schedule.run_due_report(app, now=NOW))
+        await entered.wait()
+        assert (await app.schedule.run_task(app, task)).status == "skipped"
+        leave.set()
+        assert (await running).ok
+        assert (await app.schedule.run_task(app, task)).status == "done"
+
+
+async def test_listeners_can_use_the_app() -> None:
+    def listener(_event: ScheduledTaskStarting) -> None:
+        ran.append(require_app("the test"))
+
+    app = _app(
+        lambda s: s.call(int).every_minute(),
+        register=lambda r: r.listen(ScheduledTaskStarting, listener),
+    )
+    async with app:
+        await app.schedule.run_due(app, now=NOW)
+    assert ran == [app]

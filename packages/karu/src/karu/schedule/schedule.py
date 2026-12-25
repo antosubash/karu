@@ -17,6 +17,7 @@ from karu.schedule._events import (
     ScheduledTaskSkipped,
     ScheduledTaskStarting,
     ScheduleRunReport,
+    TaskOutcome,
 )
 from karu.schedule._helpers import (
     between_window,
@@ -34,6 +35,7 @@ __all__ = [
     "ScheduledTaskFinished",
     "ScheduledTaskSkipped",
     "ScheduledTaskStarting",
+    "TaskOutcome",
 ]
 
 
@@ -294,6 +296,27 @@ class Schedule:
                     f"Unknown job: {job_name_of(task.target)}. Add it to the app's jobs."
                 )
         return problems
+
+    def key_of(self, task: ScheduledTask) -> str:
+        """Return what tells the task apart from the others, the same in every process.
+
+        This is its ``display_name()``, with a number after it if an earlier task without a
+        ``name()`` has the same.
+        """
+        for key, known in self._keyed_tasks():
+            if known is task:
+                return key
+        raise ValueError(f"{task.display_name()!r} isn't a task of this schedule.")
+
+    async def run_task(self, app: Any, task: ScheduledTask) -> TaskOutcome:
+        """Run one of the tasks now, whether or not it is due, and return how it went.
+
+        ``when()``, ``between()`` and ``on_one_server()`` say when and where the schedule runs it,
+        so they don't count here. ``without_overlapping()`` does: the outcome is then ``skipped``.
+        """
+        from karu.schedule import _runner
+
+        return await _runner.run_task(app, task, self.key_of(task))
 
     async def run_due_report(
         self, app: Any, *, now: datetime | None = None, printed: bool = False

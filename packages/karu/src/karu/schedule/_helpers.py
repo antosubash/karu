@@ -104,14 +104,15 @@ def _guard_key(prefix: str, task_key: str) -> str:
 
 
 async def acquire_schedule_guards(
-    app: Any, task: Any, task_key: str, current: datetime
+    app: Any, task: Any, task_key: str, current: datetime | None
 ) -> tuple[Any, str]:
     """Acquire per-slot on_one_server key and overlap lock; returns (lock, skip_reason).
 
-    The task may run when ``skip_reason`` is empty. ``task_key`` identifies the task, and must be
+    The task may run when ``skip_reason`` is empty. ``current`` is None for a run outside the
+    schedule, which no other server can have taken. ``task_key`` identifies the task, and must be
     the same on every server.
     """
-    if task._on_one_server:
+    if task._on_one_server and current is not None:
         slot = current.strftime("%Y%m%d%H%M")
         ttl = max(60.0, float(task._overlap_ttl))
         key = f"{_guard_key('schedule:once', task_key)}:{slot}"

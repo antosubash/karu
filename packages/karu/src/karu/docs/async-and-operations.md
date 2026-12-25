@@ -337,6 +337,8 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 **Outcomes.** `await app.schedule.run_due_report(app)` runs every due task and returns a `ScheduleRunReport` (`ran`, `failed`, `skipped` name lists, `ok`, and `outcomes` with `status`, `duration_ms`, `error`, `reason`); `run_due()` returns just the `ran` names. A task skipped because another server already ran it this minute (`on_one_server()`) or because its previous run still holds the lock (`without_overlapping()`) is reported as skipped with that reason, not as "not due". Task errors also go to the app error reporter.
 
+**One task now.** `await app.schedule.run_task(app, task)` runs one entry of `app.schedule.tasks`, due or not, and returns its `TaskOutcome`. Its events, logs and `without_overlapping()` work as in the schedule, while `when()`, `between()` and `on_one_server()` don't count. `app.schedule.key_of(task)` gives a text that tells the task apart from the others in every process, for example to store its last run.
+
 ### Running workers and process signals
 
 `queue:work`, `schedule:work`, `serve` and `reverb:start` stop gracefully on `SIGTERM` or `SIGINT` (Ctrl+C): the in-flight job/task/request finishes, ticks stop, `on_shutdown` hooks run and the process exits **0** — the same for all four, so a supervisor can treat any non-zero status as a failure (`serve` used to exit `-15` because uvicorn re-raised the signal). Exit codes: `0` success or graceful stop; `1` command error or failed boot; `2` a wrong argument or option; `130` Ctrl+C before the app finished starting.

@@ -25,7 +25,7 @@ from karu.schedule._helpers import acquire_schedule_guards, require_croniter
 if TYPE_CHECKING:
     from karu.schedule.schedule import ScheduledTask
 
-__all__ = ["invoke_task", "run_due_tasks"]
+__all__ = ["invoke_task", "run_due_tasks", "run_task"]
 
 
 def _log(app: Any, level: str, event: str, **fields: Any) -> None:
@@ -83,7 +83,8 @@ async def _emit(app: Any, label: str, event: Any) -> None:
     """Dispatch a lifecycle event; a listener's error must not affect the task."""
     try:
         with _own_cancellation_fails():
-            await app.events.dispatch(event)
+            async with app.scope():
+                await app.events.dispatch(event)
     except Exception as exc:
         await app.error_reporter.report(exc, phase="schedule.listener", task=label)
 
@@ -118,15 +119,32 @@ async def _failed(
 async def _run_if_due(
     app: Any, task: ScheduledTask, key: str, current: datetime, level: str
 ) -> TaskOutcome | None:
-    label = task.display_name()
     t0 = time.perf_counter()
     try:
         with _own_cancellation_fails():
             async with app.scope():
                 if not await task.is_due(current):
                     return None
+    except Exception as exc:  # a filter; the other tasks must still run
+        return await _failed(app, task, task.display_name(), exc, t0)
+    return await run_task(app, task, key, current=current, level=level)
+
+
+async def run_task(
+    app: Any,
+    task: ScheduledTask,
+    key: str,
+    *,
+    current: datetime | None = None,
+    level: str = "info",
+) -> TaskOutcome:
+    """Run a task unless a guard is in the way. ``current`` is the minute it was scheduled for."""
+    label = task.display_name()
+    t0 = time.perf_counter()
+    try:
+        with _own_cancellation_fails():
             lock, reason = await acquire_schedule_guards(app, task, key, current)
-    except Exception as exc:  # a filter or the cache; the other tasks must still run
+    except Exception as exc:  # the cache; the other tasks must still run
         return await _failed(app, task, label, exc, t0)
     if reason:
         await _emit(app, label, ScheduledTaskSkipped(task=task, reason=reason))

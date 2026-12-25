@@ -78,7 +78,7 @@ def parse_duration(raw: str) -> float:
 class Env:
     """Immutable snapshot of environment values with error-collecting typed getters."""
 
-    __slots__ = ("_source", "_values", "dotenv_path", "errors", "root")
+    __slots__ = ("_read", "_source", "_values", "dotenv_path", "errors", "root")
 
     def __init__(
         self,
@@ -93,6 +93,7 @@ class Env:
         self.dotenv_path: Path | None = dotenv_path
         self.errors: list[ValueError] = []
         self._source: str | None = None
+        self._read: set[str] = set()
 
     @contextmanager
     def attributed(self, source: str) -> Generator[None]:
@@ -113,8 +114,17 @@ class Env:
         """Record a configuration problem (deduplicated, attributed to the active Package)."""
         self._report(message)
 
+    def _raw(self, key: str) -> str | None:
+        self._read.add(key)
+        return self._values.get(key)
+
     def has(self, key: str) -> bool:
+        self._read.add(key)
         return key in self._values
+
+    def read_names(self) -> frozenset[str]:
+        """The names asked for so far: settings this app has a use for."""
+        return frozenset(self._read)
 
     @overload
     def get(self, key: str, default: str) -> str: ...
@@ -122,11 +132,12 @@ class Env:
     def get(self, key: str, default: None = None) -> str | None: ...
     def get(self, key: str, default: str | None = None) -> str | None:
         """Return the raw value for ``key`` or ``default`` (None) when unset."""
-        return self._values.get(key, default)
+        value = self._raw(key)
+        return default if value is None else value
 
     def require(self, key: str) -> str:
         """Return the value for ``key``; record a startup error if unset or blank."""
-        raw = self._values.get(key)
+        raw = self._raw(key)
         if raw is None or not raw.strip():
             self._report(f"{key} is required but not set")
             return ""
@@ -134,7 +145,7 @@ class Env:
 
     def string(self, key: str, default: str = "") -> str:
         """Return the value for ``key``, or ``default`` when it is unset or blank."""
-        raw = self._values.get(key)
+        raw = self._raw(key)
         return default if raw is None or not raw.strip() else raw
 
     def choice(self, key: str, default: str, choices: Collection[str]) -> str:
@@ -152,7 +163,7 @@ class Env:
         return default
 
     def int_(self, key: str, default: int = 0) -> int:
-        raw = self._values.get(key)
+        raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
         try:
@@ -162,7 +173,7 @@ class Env:
             return default
 
     def float_(self, key: str, default: float = 0.0) -> float:
-        raw = self._values.get(key)
+        raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
         try:
@@ -176,7 +187,7 @@ class Env:
         return value
 
     def bool_(self, key: str, default: bool = False) -> bool:
-        raw = self._values.get(key)
+        raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
         normalized = raw.strip().lower()
@@ -188,7 +199,7 @@ class Env:
         return default
 
     def duration(self, key: str, default: float = 0.0) -> float:
-        raw = self._values.get(key)
+        raw = self._raw(key)
         if raw is None or not raw.strip():
             return default
         try:
@@ -204,7 +215,7 @@ class Env:
         *,
         sep: str = ",",
     ) -> tuple[str, ...]:
-        raw = self._values.get(key)
+        raw = self._raw(key)
         if raw is None:
             return default
         cleaned = raw.strip()
@@ -213,7 +224,8 @@ class Env:
         return tuple(item.strip() for item in cleaned.split(sep) if item.strip())
 
     def secret(self, key: str, default: str = "") -> SecretStr:
-        return SecretStr(self._values.get(key, default))
+        value = self._raw(key)
+        return SecretStr(default if value is None else value)
 
     def as_dict(self) -> dict[str, str]:
         return dict(self._values)

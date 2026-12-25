@@ -55,6 +55,21 @@ async def _check_db(app: Any, timeout: float) -> str:
         return "error"
 
 
+async def _check_migrations(app: Any, timeout: float) -> str:
+    # Once everything has run it stays that way while this process lives, so look no further.
+    if getattr(app, "_migrations_ran", False):
+        return "ok"
+    from karu._boot_state_checks import pending_migrations
+
+    try:
+        if await asyncio.wait_for(pending_migrations(app), timeout=timeout):
+            return "pending"
+    except Exception:
+        return "error"
+    app._migrations_ran = True
+    return "ok"
+
+
 async def _check_redis(app: Any, timeout: float) -> str:
     try:
         client = app.redis.from_("default")
@@ -74,9 +89,14 @@ async def build_readiness_response(
     if stop_event is not None and stop_event.is_set():
         return json_response({"status": "shutting_down", "checks": {}}, status=503)
 
+    config = getattr(app, "config", None)
     checks: dict[str, str] = {}
     if _has_configured_db(app):
         checks["db"] = await _check_db(app, timeout)
+    # A test's database is set up by the tests that need one, so the app is not judged by it.
+    testing = str(getattr(getattr(config, "app", None), "env", "")).lower() == "testing"
+    if getattr(app, "migrations", None) and not testing and checks.get("db", "ok") == "ok":
+        checks["migrations"] = await _check_migrations(app, timeout)
     if _has_configured_redis(app):
         checks["redis"] = await _check_redis(app, timeout)
 

@@ -11,6 +11,7 @@ from typing import Any
 import click
 from rich.text import Text
 
+from karu._boot_state_checks import warn_about_state
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.signals import stop_on_signals, wait_for_stop
@@ -130,6 +131,7 @@ class ScheduleWorkCommand:
             for problem in problems:
                 c.error(problem)
             return 1
+        await warn_about_state(c.app)
         stop_event: asyncio.Event = c.app.stop_event
         c.info("Running scheduled tasks. Press Ctrl+C (or send SIGTERM) to stop.")
 

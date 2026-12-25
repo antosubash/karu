@@ -305,9 +305,30 @@ Changing `auth_password()` in any other way, such as by saving a new hash on the
 
 **Pages of signed-in users stay out of the browser's cache.** An HTML response made while `auth.user()` is set gets `Cache-Control: no-store`, so that the Back button doesn't show it after a logout. A `Cache-Control` header that you set yourself is kept, unless it only says `private`.
 
-**Store email addresses in lower case.** `ModelUsers.find_by_email()` looks for the address as typed and in lower case. An address saved as `Ada@Example.com` is only found when it is typed exactly like that.
+**Store email addresses in lower case.** `ModelUsers.find_by_email()` looks for the address as typed and in lower case. An address saved as `Ada@Example.com` is only found when it is typed exactly like that. The `User` model of a new app changes `email` to lower case whenever it is set. Do the same in the form, so that `Unique` compares what will be stored:
 
-**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. Queue it instead of sending it there: otherwise the response takes longer for addresses that have an account. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
+```python
+from typing import Annotated
+
+from pydantic import BaseModel, StringConstraints
+from karu.validation import Unique, field
+
+type EmailAddress = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, to_lower=True, max_length=255, pattern=r"^[^@\s]+@[^@\s]+$"
+    ),
+]
+
+
+class RegisterForm(BaseModel):
+    email: EmailAddress
+
+
+form = await request.validate(RegisterForm, field("email", Unique("users", "email")))
+```
+
+**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. Queue it (`make_password_reset_sender(app.mail, queue=True)` from `karu.mail`) instead of sending it there, with a queue driver other than `sync`: otherwise the response takes longer for addresses that have an account. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
 
 **Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`). `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
 
@@ -325,6 +346,7 @@ router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only ne
 ```
 
 `auth.id()` returns the principal's `auth_id()`, else its `int`/`str` `id` attribute, so token principals and `set_current_user()` guests need not implement the whole `Authenticatable` protocol; a bound principal with neither raises `TypeError` instead of returning `None` (so per-user rate-limit or cache keys never collapse into one shared bucket).
+- **Sending the verification mail.** Queue it, or a mail server that is down fails the registration after the user was saved: `await send_verification_email(request.app, user, "verification.verify", make_verification_sender(request.app.mail, queue=True))`, with the name of your route that calls `verify_email_request`. With `QUEUE_DRIVER=sync`, the default, the mail is still sent during the request; choose another driver and run `queue:work` in production.
 - Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `await verify_email_request(request, user, *, users=None, events=None) -> bool`. It checks the link, calls `user.mark_email_as_verified()` and stores the fields that this changed through `users` (by default `Options.users`). For users from another provider, pass that one as `users=`. With a user provider that has no `mark_email_as_verified(user)`, save the user yourself.
 - Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
 

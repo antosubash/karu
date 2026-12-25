@@ -17,6 +17,7 @@ from karu.web.response import Response
 __all__ = ["EncryptCookies"]
 
 _DECRYPTED_COOKIES_KEY = "karu.decrypted_cookies"
+COOKIE_SEALER_KEY = "karu.cookie_sealer"
 _PRE_ENCRYPTED_COOKIES_KEY = "karu.pre_encrypted_cookies"
 
 
@@ -65,9 +66,16 @@ class EncryptCookies:
                 continue
         request.replace_cookies(decrypted)
 
+        def seal(cookie: Cookie) -> Cookie:
+            if _matches_any(cookie.name, self._except):
+                return cookie
+            return encrypt_cookie(cookie, encrypter)
+
         unit = current_unit()
         if unit is not None:
             unit.set_extra(_DECRYPTED_COOKIES_KEY, frozenset(decrypted_names))
+            # For cookies added to a response that doesn't come back through here.
+            unit.set_extra(COOKIE_SEALER_KEY, seal)
 
         resp = await next(request)
 
@@ -81,12 +89,8 @@ class EncryptCookies:
             return resp
         updated_cookies: list[Cookie] = []
         for item in resp.cookies:
-            if (
-                _matches_any(item.name, self._except)
-                or item.name in pre_encrypted
-                or (item.max_age == 0 and item.value == "")
-            ):
+            if item.name in pre_encrypted or (item.max_age == 0 and item.value == ""):
                 updated_cookies.append(item)
             else:
-                updated_cookies.append(encrypt_cookie(item, encrypter))
+                updated_cookies.append(seal(item))
         return resp._clone(cookies=updated_cookies)

@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Generator
-from datetime import date
 from typing import Any, NamedTuple
 
-import httpx2
 import pytest
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 import karu.tracing
 from karu import App, Options, Routes
@@ -142,34 +140,47 @@ async def test_an_exception_in_a_span_that_is_not_recorded_is_not_formatted() ->
             raise UnprintableError
 
 
-async def test_objects_in_attributes_are_written_as_their_text(
+async def test_objects_in_attributes_are_written_as_in_a_log_line(
     tracer: OTelTracer, exporter: InMemorySpanExporter
 ) -> None:
-    class Plain:
-        pass
+    class Masked(BaseModel):
+        ssn: str
+
+        def __repr__(self) -> str:
+            return "Masked(***)"
 
     class Card(NamedTuple):
         owner: str
         password: str
 
+    class Unprintable:
+        def __repr__(self) -> str:
+            raise AssertionError("formatted")
+
+    loop: list[Any] = [1]
+    loop.append(loop)
     attributes: dict[str, Any] = {
-        "url": httpx2.URL("https://example.com/a"),
-        "errors": [ValueError("nope"), RuntimeError("password=a-secret")],
-        "by_day": {"monday": date(2026, 1, 5), "token": "b-secret"},
-        "parts": [b"abc"],
-        "card": Card("Ann", "c-secret"),
-        "plain": Plain(),
+        "masked": Masked(ssn="a-secret"),
+        "card": Card("Ann", "b-secret"),
+        "error": RuntimeError("password=c-secret"),
+        "password": Unprintable(),
+        "fields": ["password", "email"],
+        "roles": {"admin"},
+        "ids": range(10**9),
+        "loop": loop,
     }
     async with tracer.start_span("op", attributes):
         pass
     (span,) = exporter.get_finished_spans()
     sent = dict(span.attributes or {})
-    assert sent["url"] == "https://example.com/a"
-    assert sent["errors"] == ("nope", "password=[REDACTED]")
-    assert sent["by_day"] == {"monday": "2026-01-05", "token": "[REDACTED]"}
-    assert sent["parts"] == ("abc",)
+    assert "-secret" not in repr(sent)
+    assert sent["masked"] == "Masked(***)"
     assert sent["card"] == {"owner": "Ann", "password": "[REDACTED]"}
-    assert sent["plain"] is None
+    assert sent["password"] == "[REDACTED]"
+    assert sent["fields"] == ("password", "email")
+    assert sent["roles"] == ("admin",)
+    assert sent["ids"] == "range(0, 1000000000)"
+    assert sent["loop"] == (1, "...")
 
 
 async def test_a_tracer_that_records_exceptions_itself_does_not_see_them() -> None:

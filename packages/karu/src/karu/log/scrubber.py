@@ -37,7 +37,6 @@ __all__ = [
     "is_refused_secret",
     "is_secret_key",
     "make_scrub_processor",
-    "object_fields",
     "scrub_processor",
     "scrub_url",
     "scrub_value",
@@ -65,7 +64,7 @@ _LIST_TYPES = (list, tuple, Set, deque, ValuesView)
 _LOG_KEY_TYPES = (str, int, float, type(None))  # the keys that json.dumps accepts
 
 
-def object_fields(value: Any) -> dict[str, Any] | None:
+def _object_fields(value: Any) -> dict[str, Any] | None:
     """The fields that the generated ``repr`` of a dataclass, model or named tuple shows.
 
     ``None`` for any other object, and for a class with its own ``__repr__``, which may mask data.
@@ -149,7 +148,7 @@ class _Scrubber:
             fields: Any = value
         else:
             own_form = getattr(type(value), "__structlog__", None)
-            fields = own_form(value) if callable(own_form) else object_fields(value)
+            fields = own_form(value) if callable(own_form) else _object_fields(value)
         if fields is None:
             return self._scrub_text(repr(value))  # what the renderer would write
         if not isinstance(fields, Mapping):

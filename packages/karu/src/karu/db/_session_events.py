@@ -19,7 +19,8 @@ from sqlalchemy.util import await_only
 
 from karu.db.errors import translate_db_error
 from karu.db.tx import TransactionScope
-from karu.tracing.context import extract_sql_operation
+from karu.db.tx_context import mark_sticky, needs_statement_savepoint, statement_in_tx
+from karu.tracing.context import NoOpTracer, active_tracer, extract_sql_operation
 
 __all__ = ["configure_session_events", "watch_session"]
 
@@ -66,13 +67,23 @@ def _run(cursor: Any, statement: str, params: Any, context: Any, method: str) ->
         return False  # SQLAlchemy runs it
     args = (cursor, statement) if method == "do_execute_no_params" else (cursor, statement, params)
     send = getattr(context.dialect, method)
+    db, tx, is_write = watched.db, watched.tx, _is_write(statement)
+    if isinstance(active_tracer(), NoOpTracer) and not (
+        tx.as_committed or needs_statement_savepoint(tx)
+    ):
+        # Nothing here has to wait, so save the way through asynchronous code and back.
+        if is_write and db.sticky:
+            mark_sticky(db.identity)
+        with statement_in_tx(tx, sql_hint=statement, params_hint=params, is_write=is_write):
+            send(*args, context=context)
+        return True
     await_only(
-        watched.db._execute(
+        db._execute(
             lambda conn: conn.run_sync(lambda _: send(*args, context=context)),
             sql_hint=statement,
             params_hint=params,
-            is_write=_is_write(statement),
-            tx=watched.tx,
+            is_write=is_write,
+            tx=tx,
         )
     )
     return True

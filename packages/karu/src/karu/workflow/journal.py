@@ -40,6 +40,10 @@ _STORE_RETRY_DELAYS = (0.1, 0.5)
 
 #: Operations that suspend the run, which would stop the other branches of a ``parallel`` too.
 _WAITS = ("sleep", "signal", "child")
+#: Operations whose automatic names depend on call order and would swap saved results side by side.
+_KEYED_SIDE_BY_SIDE = frozenset(
+    {"child", "uuid", "now", "claim_token", "resume_url", "signal_drain"}
+)
 #: Events that say how an operation failed.
 _FAILURES = ("step_failed", "child_failed", "signal_timeout")
 #: The methods whose events have another name.
@@ -86,9 +90,9 @@ class Journal:
         self._changed_at = asyncio.get_running_loop().time()
         self._changed = asyncio.Event()  # set, and replaced, whenever one of these changes
         self._unheard: set[tuple[str, str]] = set()  # failures the workflow was never told of
-        self._loaded_seq = max((ev.seq for ev in events), default=0)  # the last from before
+        self._seen_failures: set[tuple[str, str]] = set()  # failures recorded or replayed here
+        self._heard_by_task: dict[tuple[asyncio.Task[Any], str], int] = {}
         self._write_lock = asyncio.Lock()
-        self._reached = 0  # the last event that this turn has replayed or saved
         # A turn may run inside a test's transaction, but nothing in it in one of its own.
         self._outer_tx: Any = current_tx()
         self._outer_depth: int = getattr(self._outer_tx, "depth", 0)
@@ -102,6 +106,13 @@ class Journal:
         scope = active_scope.get()
         return scope if scope is not None and scope.ctx is self else self._root
 
+    def _note_handled_by_current_task(self) -> None:
+        """If this task already caught a failure before the turn ended, mark it handled."""
+        task = asyncio.current_task()
+        scope = self._scope()
+        if task is not None and (heard := self._heard_by_task.get((task, scope.path))) is not None:
+            scope.last_used = max(scope.last_used, heard)
+
     async def _enter(
         self, kind: str, auto: str, explicit: str | None
     ) -> tuple[str, str, WorkflowEvent | None]:
@@ -110,6 +121,7 @@ class Journal:
         A second operation under the same name is refused: it would silently replay the first.
         """
         if self._ended is not None:
+            self._note_handled_by_current_task()
             await self._stop(self._ended)
         scope = self._check_open()
         if self._opened_transaction():
@@ -118,10 +130,20 @@ class Journal:
                 "database transaction, which could roll back the workflow's history. Open the "
                 "transaction inside a step, with no other ctx call in it."
             )
-        scope.last_used = self._reached
+        scope.last_used = max(scope.last_used, scope.reached)
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         if explicit is None:
+            if kind in _KEYED_SIDE_BY_SIDE and asyncio.current_task() is not scope.task:
+                method = _METHODS.get(kind, kind)
+                await self._refuse(
+                    f"Workflow {self._run.name!r} calls ctx.{method}() without a key= in a task "
+                    "that runs beside the workflow or step itself, such as one of "
+                    "asyncio.gather(). When the run is replayed, the order of such calls can "
+                    "change, and they would get each other's saved results. Give the call its own "
+                    "key=. To keep what this run has saved, give each call its key from the "
+                    f'history, such as key="{auto}:1".'
+                )
             scope.counts[auto] += 1
             name = f"{auto}:{scope.counts[auto]}"
         else:
@@ -140,8 +162,6 @@ class Journal:
             # No name or path contains " >#": see replay.py.
             key = stored_key(f"{scope.key(name)} >#{attempt}")
         saved = self._history.get((kind, key))
-        if saved is not None:
-            self._reached = max(self._reached, saved.seq)
         return name, key, saved
 
     async def _enter_group(self, key: str | None) -> str:
@@ -151,9 +171,10 @@ class Journal:
         may have got results that aren't its own.
         """
         if self._ended is not None:
+            self._note_handled_by_current_task()
             await self._stop(self._ended)
         scope = self._check_open()
-        scope.last_used = self._reached
+        scope.last_used = max(scope.last_used, scope.reached)
         if key is not None:
             group = keyed_group(key)
         elif asyncio.current_task() is scope.task:
@@ -226,9 +247,10 @@ class Journal:
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
         If it started anything after a failure, it may have handled that one, which then stays. So
-        does every failure it was told of if it ended because of a mistake of its own. After a
-        refused ``ctx.parallel()``, though, neither it nor the steps around the call could react
-        to what failed in this turn. An older failure may be one that the replay didn't reach.
+        does every failure it was told of if it ended because of a mistake of its own. Only
+        failures that this turn actually recorded or replayed are considered, so an already handled
+        failure further down the workflow stays untouched even after code changes, while an
+        unhandled failure replayed beside a refused call is undone in one retry.
         """
         is_refused = scope is None and isinstance(self._ended, _RefusedError)
         inner = self._ended.scope if is_refused else scope or self._root
@@ -244,8 +266,8 @@ class Journal:
                 (event.kind, event.key) in self._unheard
                 or (
                     (undoes or is_refused)
+                    and (event.kind, event.key) in self._seen_failures
                     and event.seq > reached[failure["scope"]]
-                    and not (is_refused and event.seq <= self._loaded_seq)
                 )
             )
         ]
@@ -292,9 +314,18 @@ class Journal:
     def _saved_error(self, event: WorkflowEvent) -> WorkflowError:
         """The exception for a failure in the history: the same in every turn."""
         failure = event.decode_payload()
-        self._reached = max(self._reached, event.seq)
-        if not any(scope.closed for scope in self._scope().chain()):
+        self._seen_failures.add((event.kind, event.key))
+        chain = list(self._scope().chain())
+        if not any(scope.closed for scope in chain):
             self._unheard.discard((event.kind, event.key))
+            for scope in chain:
+                if scope.path == failure["scope"]:
+                    scope.reached = max(scope.reached, event.seq)
+            if (task := asyncio.current_task()) is not None:
+                heard_key = (task, failure["scope"])
+                self._heard_by_task[heard_key] = max(
+                    self._heard_by_task.get(heard_key, 0), event.seq
+                )
         error: WorkflowError
         if failure.get("cancelled"):
             error = WorkflowCancelledError(failure["error"])
@@ -326,7 +357,7 @@ class Journal:
             self._history[(kind, key)] = event
             if kind in _FAILURES:
                 self._unheard.add((kind, key))
-            self._reached = max(self._reached, event.seq)
+                self._seen_failures.add((kind, key))
             self._undo_behind(event)
             return event
 
@@ -342,9 +373,9 @@ class Journal:
     def _remember(self, kind: str, key: str, payload: Any) -> None:
         """Keep an event the store recorded with a signal read, for a retry within this turn."""
         # Later than all before it, and not later than the next one: only this turn adds events.
-        self._reached = max((event.seq for event in self._history.values()), default=0) + 1
+        seq = max((event.seq for event in self._history.values()), default=0) + 1
         self._history[(kind, key)] = WorkflowEvent(
-            seq=self._reached,
+            seq=seq,
             run_id=self._run.id,
             kind=kind,
             key=key,
@@ -486,6 +517,7 @@ class Journal:
 
         A wait next to it goes on only once the workflow has reacted to the failure.
         """
+        self._seen_failures.add((event.kind, event.key))
         with self._start_at(self._now()):
             await asyncio.sleep(0)
         raise self._saved_error(event)

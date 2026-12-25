@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -13,6 +13,7 @@ resolution-markers = [
 [manifest]
 members = [
     "karu",
+    "karu-admin",
     "karu-starter",
     "karu-workspace",
 ]
@@ -1053,6 +1054,35 @@ requires-dist = [
 provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webhooks", "bcrypt", "social", "schedule", "i18n", "testing", "ai", "otel"]
 
 [[package]]
+name = "karu-admin"
+version = "0.1.0"
+source = { editable = "packages/karu-admin" }
+dependencies = [
+    { name = "karu", extra = ["db", "i18n"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "karu", extra = ["sqlite", "testing"] },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/karu" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "karu", extras = ["sqlite", "testing"], editable = "packages/karu" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "ruff", specifier = ">=0.8" },
+    { name = "ty", specifier = ">=0.0.29" },
+]
+
+[[package]]
 name = "karu-starter"
 version = "0.2.2"
 source = { virtual = "starter" }
@@ -1071,6 +1101,7 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
+    { name = "karu-admin" },
     { name = "playwright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1087,6 +1118,7 @@ dev = [
 [package.metadata.requires-dev]
 dev = [
     { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
+    { name = "karu-admin", editable = "packages/karu-admin" },
     { name = "playwright", specifier = ">=1.49" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },

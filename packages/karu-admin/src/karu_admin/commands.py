@@ -1,0 +1,148 @@
+"""Commands that let people into the panel and shut them out."""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any
+
+import click
+import sqlalchemy as sa
+from karu import services_of
+from karu.auth import Authenticatable, ModelUsers, MustVerifyEmail, Users, check_ability
+from karu.console import ConsoleContext
+from karu.db import UniqueViolationError
+from karu.hash import PasswordRule
+
+from karu_admin.access import add_member, is_member, members, remove_member
+from karu_admin.models import AdminMember
+from karu_admin.settings import Settings
+
+_PASSWORD_RULE = PasswordRule().min(8).max(255)
+
+
+class GrantCommand:
+    """Let a user into the panel, and create the account if there is none."""
+
+    name = "admin:grant"
+    description = "Let a user into the admin panel, creating the account if needed."
+    params = (click.Argument(["email"]),)
+
+    async def handle(self, c: ConsoleContext) -> int:
+        users, email = c.require_app().users, c.params["email"].strip()
+        found = await users.find_by_email(email)
+        if found is None:
+            found = await _create_user(c, users, email)
+        elif isinstance(found, MustVerifyEmail) and not found.has_verified_email():
+            c.warning(f"The account {email} never proved that this address is theirs.")
+            if not c.confirm("Let its owner in anyway?", default=False):
+                raise click.ClickException("Nobody was let in.")
+        await add_member(users, found, email)
+        if not await _can_enter(found):
+            c.error(f"{email} is a member now, but the app's own can_enter still refuses them.")
+            return 1
+        c.info(f"{email} can use the admin panel.")
+        return 0
+
+
+class RevokeCommand:
+    """Shut a user out of the panel. The account itself stays."""
+
+    name = "admin:revoke"
+    description = "Shut a user out of the admin panel."
+    params = (click.Argument(["email"]),)
+
+    async def handle(self, c: ConsoleContext) -> int:
+        users, email = c.require_app().users, c.params["email"].strip()
+        found = await users.find_by_email(email)
+        removed = await remove_member(None if found is None else found.auth_id(), email)
+        # Someone who changed their address since is found by id only.
+        people = [found, *[await users.find_by_id(user_id) for user_id in removed]]
+        if any([person is not None and await _can_enter(person) for person in people]):
+            c.error(f"The app's own can_enter still lets {email} in.")
+            return 1
+        if not removed:
+            c.error(f"{email} was not let into the admin panel.")
+            return 1
+        c.info(f"{email} can no longer use the admin panel.")
+        return 0
+
+
+class MembersCommand:
+    """List who was let into the panel."""
+
+    name = "admin:members"
+    description = "List the users who can use the admin panel."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        found = await members()
+        if not found:
+            c.info("Nobody yet. Let someone in with: admin:grant <email>")
+            return 0
+        rows = [(m.email, m.user_id, m.created_at, await _is_current(c, m)) for m in found]
+        c.table(("Email", "User", "Since", "Can enter"), rows)
+        return 0
+
+
+async def _is_current(c: ConsoleContext, member: AdminMember) -> str:
+    """Return whether the account is still the one that was let in."""
+    user = await c.require_app().users.find_by_id(member.user_id)
+    return "yes" if user is not None and await is_member(user) else "no, grant again"
+
+
+async def _can_enter(user: Authenticatable) -> bool:
+    return (await check_ability(services_of(Settings).can_enter, user=user)).allowed
+
+
+async def _create_user(c: ConsoleContext, users: Users[Any], email: str) -> Authenticatable:
+    if not isinstance(users, ModelUsers):
+        raise click.ClickException(f"No user has the address {email}. Create the account first.")
+    asked = _fields_to_ask(users)
+    if not c.confirm(f"No user has the address {email}. Create the account?", default=True):
+        raise click.ClickException("Nobody was let in.")
+    values = {name: _answer(c, name.replace("_", " ").capitalize()) for name in asked}
+    password = c.secret("Password")
+    if problems := _PASSWORD_RULE.validate(password):
+        raise click.ClickException(" ".join(problems))
+    if c.secret("Password again") != password:
+        raise click.ClickException("The passwords are not the same.")
+    values[users.email_field] = email
+    values[users.password_field] = await c.require_app().hasher.make(password)
+    try:
+        created = await users.create(**values)
+    except UniqueViolationError as exc:
+        raise click.ClickException("Another account already has one of these values.") from exc
+    if isinstance(created, MustVerifyEmail):  # whoever runs this command vouches for the address
+        await users.mark_email_as_verified(created)
+    # As the database has it: some round the time of creation.
+    found = await users.find_by_email(email)
+    if found is None:
+        raise click.ClickException("The account was saved, but the app doesn't find it.")
+    return found
+
+
+def _fields_to_ask(users: ModelUsers[Any]) -> list[str]:
+    """Return the text fields that a new user must have, besides the address and password.
+
+    Only a model that names its fields in the constructor, such as an ``orm.Model``, can tell.
+    """
+    name, columns = users.model.__name__, sa.inspect(users.model).columns
+    parameters = inspect.signature(users.model).parameters.values()
+    if any(p.kind is p.VAR_KEYWORD for p in parameters):
+        raise click.ClickException(f"Create the {name} in the app first: this command can't.")
+    required = [p.name for p in parameters if p.default is p.empty]
+    given = {users.email_field, users.password_field}
+    required = [name for name in required if name not in given]
+    other = [n for n in required if n not in columns or columns[n].type.python_type is not str]
+    if other:
+        raise click.ClickException(
+            f"A new {name} also needs {', '.join(other)}, which this command can't "
+            "ask for. Create the account in the app first."
+        )
+    return required
+
+
+def _answer(c: ConsoleContext, question: str) -> str:
+    answer = c.ask(question)
+    if not answer:
+        raise click.ClickException(f"{question} is required.")
+    return answer

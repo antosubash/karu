@@ -1,0 +1,56 @@
+"""The pages of the panel, with the middleware that they need."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from karu.auth import Authenticate, via
+from karu.i18n import SetLocale
+from karu.middleware import CacheHeaders, SecurityHeaders
+from karu.routing import Router
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+
+from karu_admin.handlers import dashboard, sessions
+from karu_admin.middleware import RequireAccess, signed_in_user
+from karu_admin.urls import login_address
+
+# The panel loads nothing from elsewhere and has no scripts or styles in its pages.
+_CONTENT_POLICY = (
+    "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+
+
+def routes_at(path: str, session: StartSession) -> Callable[[Router], None]:
+    """Return a function that registers the panel under ``path``.
+
+    The routes have no stack of the app, so the panel works the same in every app.
+    """
+
+    def register(router: Router) -> None:
+        pages = router.prefix(path).name("admin.").error_views("admin")
+        pages.middleware(
+            SecurityHeaders(frame_options="DENY", content_security_policy=_CONTENT_POLICY),
+            CacheHeaders(cache_control="no-store"),
+            EncryptCookies(),
+            session,
+            via(signed_in_user).optional(),
+            SetLocale(),  # after the user, who can have a preferred language
+            ValidateCSRFToken(),
+        ).group(_pages)
+
+    return register
+
+
+def _pages(router: Router) -> None:
+    router.get("/login", sessions.create).name("login")
+    router.post("/login", sessions.store).name("login.store")
+    router.post("/logout", sessions.destroy).name("logout")
+    router.middleware(Authenticate(redirect_to=login_address), RequireAccess()).group(
+        _private_pages
+    )
+
+
+def _private_pages(router: Router) -> None:
+    """Every page but the sign-in goes here, so that none can be left open by mistake."""
+    router.get("/", dashboard.index).name("dashboard")

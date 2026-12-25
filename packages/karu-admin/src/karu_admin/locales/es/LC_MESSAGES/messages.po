@@ -1,0 +1,73 @@
+
+msgid ""
+msgstr ""
+"Project-Id-Version: karu-admin\n"
+"POT-Creation-Date: 2026-12-25 06:07+0000\n"
+"PO-Revision-Date: 2026-12-25 06:07+0000\n"
+"Language: es\n"
+"Plural-Forms: nplurals=3; plural=(n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+#: views/layout.html views/page.html
+msgid "Admin"
+msgstr "Administración"
+
+#: views/dashboard.html
+msgid "App"
+msgstr "Aplicación"
+
+#: views/errors/4xx.html
+msgid "Back to the overview"
+msgstr "Volver al resumen"
+
+#: views/dashboard.html
+msgid "Debug mode is on in production. It shows visitors details of errors: set APP_DEBUG=false."
+msgstr "El modo de depuración está activo en producción y muestra a los visitantes detalles de los errores: configura APP_DEBUG=false."
+
+#: views/login.html
+msgid "Email address"
+msgstr "Correo electrónico"
+
+#: views/dashboard.html
+msgid "Environment"
+msgstr "Entorno"
+
+#: views/errors/403.html
+msgid "No access"
+msgstr "Sin acceso"
+
+#: views/dashboard.html
+msgid "Overview"
+msgstr "Resumen"
+
+#: views/login.html
+msgid "Password"
+msgstr "Contraseña"
+
+#: views/errors/403.html views/login.html
+msgid "Sign in"
+msgstr "Iniciar sesión"
+
+#: views/errors/403.html views/layout.html
+msgid "Sign out"
+msgstr "Cerrar sesión"
+
+#: views/page.html
+msgid "Skip to the content"
+msgstr "Saltar al contenido"
+
+#: views/login.html
+msgid "Stay signed in"
+msgstr "Mantener la sesión iniciada"
+
+#: handlers/sessions.py
+msgid "These credentials don't match an account."
+msgstr "Estos datos no corresponden a ninguna cuenta."
+
+#: views/errors/403.html
+msgid "Your account can't use this page. Ask an administrator, or sign in with another account."
+msgstr "Tu cuenta no puede usar esta página. Consulta a un administrador o inicia sesión con otra cuenta."
+

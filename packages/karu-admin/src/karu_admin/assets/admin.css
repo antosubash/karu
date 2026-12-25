@@ -1,0 +1,85 @@
+/* The whole look of the panel. Sides are named start and end, so that it also works right to left. */
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#f6f7f9, #14161a);
+  --card: light-dark(#fff, #1d2025);
+  --text: light-dark(#1b1f27, #e8eaee);
+  --soft: light-dark(#5b6472, #a2abb9);
+  --line: light-dark(#dde1e7, #343942);
+  --main: light-dark(#1f5fbf, #7fb0ff);
+  --on-main: light-dark(#fff, #0d1420);
+  --bad: light-dark(#b3261e, #ff9a92);
+  --bad-back: light-dark(#fdecea, #3a1c1a);
+  font: 1rem/1.5 system-ui, sans-serif;
+  background: var(--back);
+  color: var(--text);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 1rem; }
+a { color: var(--main); }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+
+.skip { position: absolute; inset-inline-start: 1rem; inset-block-start: -4rem; }
+.skip:focus { inset-block-start: 1rem; background: var(--card); padding: .5rem 1rem; }
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem 1.5rem;
+  background: var(--card);
+  border-block-end: 1px solid var(--line);
+}
+.brand { font-weight: 600; color: inherit; text-decoration: none; }
+.content { padding: 1.5rem; max-width: 80rem; }
+
+.card {
+  width: min(26rem, 100% - 2rem);
+  margin: 12vh auto 2rem;
+  padding: 2rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+}
+.status { margin: 0; color: var(--soft); }
+
+label { display: block; margin-block: 1rem .25rem; font-weight: 500; }
+label.check { font-weight: 400; }
+input:not([type="checkbox"]) {
+  width: 100%;
+  padding: .55rem .7rem;
+  font: inherit;
+  color: inherit;
+  background: var(--back);
+  border: 1px solid var(--soft);
+  border-radius: .4rem;
+}
+[aria-invalid="true"] { border-color: var(--bad) !important; }
+
+button {
+  padding: .55rem 1.1rem;
+  font: inherit;
+  font-weight: 500;
+  color: var(--on-main);
+  background: var(--main);
+  border: 1px solid var(--main);
+  border-radius: .4rem;
+  cursor: pointer;
+}
+button.quiet { color: inherit; background: none; border-color: var(--line); }
+.card button { margin-block-start: 1.25rem; width: 100%; }
+
+.problem {
+  padding: .7rem 1rem;
+  color: var(--bad);
+  background: var(--bad-back);
+  border-radius: .4rem;
+}
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; margin: 0; }
+.facts div { padding: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: .75rem; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }

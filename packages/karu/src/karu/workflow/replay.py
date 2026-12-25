@@ -69,8 +69,10 @@ class Scope:
     ended: bool = False
     #: Whether the workflow or attempt is over, so that nothing may start in this scope any more.
     closed: bool = False
-    #: The last event that this turn had reached when an operation was last started here.
+    #: The last failure that this turn had delivered here when an operation was last started.
     last_used: int = 0
+    #: The last failure that this turn has delivered to this scope.
+    reached: int = 0
     #: The task that runs the workflow or attempt itself.
     task: asyncio.Task[Any] | None = None
     used: set[tuple[str, str]] = field(default_factory=set)

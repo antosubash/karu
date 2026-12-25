@@ -269,9 +269,7 @@ class WorkflowContext(Journal):
         """
         if not branches:
             return []
-        scope = self._scope()
         resolved = named_branches(await self._enter_group(key), branches)
-        scope.last_used = self._reached
         if (error := self._branches_error(resolved)) is not None:
             raise error
 

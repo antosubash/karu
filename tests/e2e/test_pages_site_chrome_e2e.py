@@ -33,7 +33,7 @@ async def test_a_header_made_in_the_builder_shows_on_published_pages(tmp_path: A
         await page.click("button[type=submit]")
         await page.goto(f"{server.url}/builder/synced-blocks")
         await page.get_by_role("button", name="Create site header").click()
-        await expect(page.locator("[data-block-type=menu]")).to_contain_text("Home")
+        await expect(page.locator("[data-block-type=site-menu]")).to_contain_text("Karu")
 
         await page.goto(f"{server.url}/builder/new")
         await page.fill("#title", "About")
@@ -42,6 +42,6 @@ async def test_a_header_made_in_the_builder_shows_on_published_pages(tmp_path: A
         await expect(page.locator("#kp-publish-btn")).to_have_text("Unpublish")
 
         await page.goto(f"{server.url}/pages/about")
-        await expect(page.locator(".kp-site-header nav a").first).to_be_visible()
+        await expect(page.locator(".kp-site-header nav")).to_be_visible()
         assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         await browser.close()

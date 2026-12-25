@@ -202,10 +202,13 @@ async def destroy(request: Request) -> Response:
 
 def _starting_blocks(slug: str) -> list[dict[str, Any]]:
     """Give a new site header a menu to start from."""
-    registry = services_of(Settings).registry
-    if slug != SITE_HEADER or registry.get("menu") is None:
+    settings = services_of(Settings)
+    component = settings.registry.get("site-menu")
+    if slug != SITE_HEADER or component is None or component.template != "pages::blocks/menu":
         return []
-    return validate_blocks([{"type": "menu"}], registry)
+    # "/" is only a page here when the homepage is mounted.
+    props = {} if settings.mount_homepage else {"items": []}
+    return validate_blocks([{"type": "site-menu", "props": props}], settings.registry)
 
 
 def _validate_fields(name: str, slug: str) -> str:

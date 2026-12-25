@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from karu.web import Request, Response
+from urllib.parse import urlencode
+
+from karu import services_of
+from karu.db import NotFoundError
+from karu.web import Request, Response, redirect
 
 from karu_pages.blocks import is_valid_locale, normalize_locale
 from karu_pages.renderer import render_homepage
+from karu_pages.settings import Settings
 
 
 async def show(request: Request) -> Response:
@@ -16,4 +21,11 @@ async def show(request: Request) -> Response:
         cand = normalize_locale(raw_locale, default="")
         if is_valid_locale(cand):
             explicit_locale = cand
-    return await render_homepage(request=request, locale=explicit_locale)
+    try:
+        return await render_homepage(request=request, locale=explicit_locale)
+    except NotFoundError:
+        default = services_of(Settings).default_locale
+        if explicit_locale is None or explicit_locale == default:
+            raise
+        # A menu on a page in that language leads here: send it to the homepage there is.
+        return redirect(f"/?{urlencode({'locale': default})}")

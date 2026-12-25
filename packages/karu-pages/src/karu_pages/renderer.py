@@ -193,7 +193,7 @@ async def _render_regions(locale: str) -> dict[str, Markup]:
 
 
 def _home_url() -> str:
-    """Return where the brand in a menu leads, or nothing when the site has no homepage."""
+    """Return where the brand in a menu leads, or nothing when no homepage is mounted."""
     settings = services_of(Settings)
     if not settings.mount_homepage:
         return ""

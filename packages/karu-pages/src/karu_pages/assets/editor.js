@@ -155,7 +155,7 @@
     stats: "M4 18V12M10 18V7M16 18V10M21 18H3",
     cta: "M3 7h18v10H3zM7 12h6M15 12h2",
     box: "M4 6l8-3 8 3v12l-8 3-8-3zM12 3v18",
-    menu: "M4 6h16M4 12h16M4 18h16",
+    "site-menu": "M4 6h16M4 12h16M4 18h16",
     ...(data.icons || {}),
   };
 

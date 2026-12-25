@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import sqlalchemy as sa
@@ -13,6 +14,13 @@ from karu_pages.models import SyncedBlock
 SITE_HEADER = "site-header"
 SITE_FOOTER = "site-footer"
 REGIONS = (SITE_HEADER, SITE_FOOTER)
+# A region's slug, alone or with a language code after it.
+_REGION = re.compile(rf"(?:{'|'.join(REGIONS)})(?:-[a-z]{{2,3}}(?:-[a-z0-9]{{2,8}})?)?")
+
+
+def is_region(slug: str) -> bool:
+    """Return whether a synced section with ``slug`` shows around pages."""
+    return _REGION.fullmatch(slug) is not None
 
 
 def region_slugs(region: str, locale: str) -> tuple[str, str]:

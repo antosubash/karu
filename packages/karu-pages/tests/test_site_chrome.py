@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from karu import db
 from pages_app import Browser, app_options, create_user, extract_meta_csrf, sign_in
 
-from karu_pages import Page, PagesPackage, SyncedBlock, anyone, export_bundle
+from karu_pages import Page, PagesPackage, SyncedBlock, anyone, export_bundle, import_bundle
 
 
 @asynccontextmanager
@@ -50,7 +50,7 @@ def _section(slug: str, *blocks: dict[str, Any]) -> SyncedBlock:
 async def test_a_header_and_footer_surround_every_published_page() -> None:
     menu = {
         "id": "menu1",
-        "type": "menu",
+        "type": "site-menu",
         "props": {
             "items": [
                 {"label": "About us", "url": "/pages/about"},
@@ -133,7 +133,34 @@ async def test_the_list_offers_to_create_the_header_once() -> None:
         created.assert_status(303)
         async with client.app.scope(), db.session(read_only=True) as session:
             header = (await session.scalars(sa.select(SyncedBlock))).one()
-        assert [block["type"] for block in header.blocks] == ["menu"]
+        assert [block["type"] for block in header.blocks] == ["site-menu"]
         again = (await client.get("/builder/synced-blocks")).text
         assert "Create site header" not in again
         assert "Create site footer" in again
+
+
+async def test_an_import_as_drafts_puts_no_header_on_live_pages() -> None:
+    bundle = {
+        "format": "karu-pages",
+        "version": 2,
+        "pages": [],
+        "synced_blocks": [
+            {"slug": slug, "name": slug, "blocks": []}
+            for slug in ("site-header", "site-footer-es", "site-header-promo-banner", "offer")
+        ],
+    }
+    async with _site() as client, client.app.scope():
+        report = await import_bundle(bundle, status_policy="draft")
+        assert report.synced_skipped == ("site-header", "site-footer-es")
+        assert report.synced_created == ("site-header-promo-banner", "offer")
+
+
+async def test_the_homepage_link_of_a_language_without_one_still_leads_somewhere() -> None:
+    package = PagesPackage(can_edit=anyone, mount_homepage=True)
+    async with _site(package) as client:
+        home = _page("home")
+        home.is_homepage = True
+        await _add(client, home)
+        moved = await client.get("/?locale=es")
+        moved.assert_redirect("/?locale=en")
+        (await client.get("/?locale=en")).assert_ok()

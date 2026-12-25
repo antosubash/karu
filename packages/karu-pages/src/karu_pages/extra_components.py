@@ -281,10 +281,10 @@ def extra_components() -> tuple[Component, ...]:
             ),
         ),
         Component(
-            type="menu",
+            type="site-menu",
             label=gettext_noop("Menu"),
             category=gettext_noop("Layout"),
-            icon="menu",
+            icon="site-menu",
             description=gettext_noop(
                 "Links across the site, with the brand's logo or name. Best in the site header."
             ),

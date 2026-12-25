@@ -176,7 +176,7 @@ You can also replace the built-in `map` component with another library (such as 
 
 ## Site header, menu and footer
 
-A synced section with the slug `site-header` or `site-footer` shows around every published page. **Synced Sections** has a button to create each one; a new header starts with a **Menu** block, which lists your links, marks the current page and can show the brand's logo or name (a link to the homepage when `mount_homepage` is on). For one language, add its code to the slug, such as `site-header-es`; other languages keep the plain one.
+A synced section with the slug `site-header` or `site-footer` shows around every published page. **Synced Sections** has a button to create each one; a new `site-header` starts with a **Menu** block, which lists your links, marks the current page and can show the brand's logo or name (a link to the homepage when `mount_homepage` is on). For one language, add its code to the slug, such as `site-header-es`; other languages keep the plain one. An import as drafts creates no header or footer, since it would show at once.
 
 A custom `public_template` gets the two as `site_header` and `site_footer`.
 

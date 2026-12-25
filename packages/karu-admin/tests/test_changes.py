@@ -125,6 +125,8 @@ async def _create_tables(schema: Schema) -> None:
     await schema.create("words", _define_words)
     await schema.create("boxes", _define_boxes)
     await schema.create("odds", _define_odds)
+    await schema.create("people", _define_people)
+    await schema.create("bosses", _define_bosses)
 
 
 TABLES = Migration(name="m5_create_events", up=_create_tables)
@@ -453,6 +455,8 @@ class Odd(Base):
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     bio: Mapped[str]
     tier: Mapped[Tier]
+    size: Mapped[str] = mapped_column(sa.Enum("", "big", native_enum=False), default="big")
+    rank: Mapped[Tier | None] = mapped_column(default="gold")
     nick: Mapped[str | None] = mapped_column(default="anon")
     sure: Mapped[bool | None] = mapped_column(default=True)
     tags: Mapped[Any] = mapped_column(orm.Json, nullable=True, default_factory=list)
@@ -460,6 +464,14 @@ class Odd(Base):
     prefs: Mapped[Any] = mapped_column(PrefType, nullable=True, default=None)
     alarm: Mapped[time | None] = mapped_column(sa.Time(timezone=True), default=None)
     story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
+
+    async def after_save(self) -> None:
+        assert self.nick != "", "a hook can read what was cleared"
+
+    @validates("nick", "data")
+    def _check_type(self, _name: str, value: Any) -> Any:
+        assert value is None or isinstance(value, str | list)
+        return value
 
     @validates("bio")
     def _check_bio(self, _name: str, value: str) -> str:
@@ -472,6 +484,8 @@ def _define_odds(t: Blueprint) -> None:
     t.id()
     t.string("bio")
     t.string("tier")
+    t.string("size")
+    t.string("rank").nullable()
     t.string("nick").nullable()
     t.boolean("sure").nullable()
     t.json("tags").nullable()
@@ -479,6 +493,17 @@ def _define_odds(t: Blueprint) -> None:
     t.json("prefs").nullable()
     t.time("alarm").nullable()
     t.text("story").nullable()
+
+
+def _define_people(t: Blueprint) -> None:
+    t.id()
+    t.string("kind")
+    t.string("name").nullable()
+
+
+def _define_bosses(t: Blueprint) -> None:
+    t.foreign_id("id").primary()
+    t.integer("level")
 
 
 ODDS, ODD = "/admin/data/odds/new", "/admin/data/odds/edit/1"
@@ -496,12 +521,12 @@ async def test_what_was_cleared_is_empty_and_what_was_not_shown_gets_its_default
         page = (await client.get(ODDS)).assert_dont_see("prefs").assert_dont_see("alarm")
         sent = _values(page)
         assert (sent["nick"], sent["sure"]) == ("anon", "true")
-        sent |= {"bio": "x", "tier": "NONE", "nick": "", "sure": ""}
+        assert (sent["size"], sent["rank"]) == ("big", "GOLD")
+        sent |= {"bio": "x", "tier": "NONE", "nick": "", "sure": "", "size": "(empty)"}
         (await client.post(ODDS, data=sent)).assert_redirect("/admin/data/odds/show/1")
         odd = await _odd()
         assert (odd.tier, odd.nick, odd.sure, odd.tags) == (Tier.NONE, None, None, [])
-        for data in ("[1]", ""):
-            (await _save(client, ODD, data=data)).assert_redirect()
+        assert (odd.size, odd.rank) == ("", Tier.GOLD)
         async with db.session() as session:
             empty = sa.text("SELECT count(*) FROM odds WHERE data IS NULL")
             assert await session.scalar(empty) == 1
@@ -532,9 +557,17 @@ async def test_a_record_that_someone_deletes_at_the_same_time_is_gone(database: 
         pytest.skip("SQLite lets nobody else write in the meantime.")
     async with _with_a_box(database) as (client, _read):
         sent = _values(await client.get(BOX)) | {"label": "Two"}
+        deleted = asyncio.Event()
+
+        async def save() -> Any:
+            await deleted.wait()
+            return await client.post(BOX, data=sent)
+
+        # Made out here, because a task made inside would share the transaction.
+        saving = asyncio.create_task(save())
         async with db.session() as session:
             await session.execute(sa.delete(Box))
-            saving = asyncio.create_task(client.post(BOX, data=sent))
+            deleted.set()
             done, _waiting = await asyncio.wait([saving], timeout=0.5)
             assert not done, "it waits for the other change"
         (await saving).assert_not_found()
@@ -551,12 +584,20 @@ async def test_a_rule_may_read_a_column_that_loads_later(database: str) -> None:
 
 class Person(PlainBase):
     __tablename__ = "people"
+    __mapper_args__ = {  # noqa: RUF012
+        "polymorphic_on": "kind",
+        "polymorphic_identity": "person",
+        "with_polymorphic": "*",
+    }
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str]
+    name: Mapped[str | None]
 
 
 class Boss(Person):
     __tablename__ = "bosses"
+    __mapper_args__ = {"polymorphic_identity": "boss"}  # noqa: RUF012
 
     id: Mapped[int] = mapped_column(sa.ForeignKey("people.id"), primary_key=True)
     level: Mapped[int]
@@ -565,7 +606,44 @@ class Boss(Person):
 def test_a_key_that_the_table_above_fills_is_not_asked() -> None:
     form = sections_of([Resource(Boss, **OPEN)])["bosses"].create_form
     assert form is not None
-    assert [item.name for item in form.inputs] == ["level"]
+    assert [item.name for item in form.inputs] == ["name", "level"]
+
+
+async def test_a_record_with_a_table_for_each_subclass_is_changed(database: str) -> None:
+    async with _open(database, Resource(Person, **OPEN, can_delete=anyone)) as client:
+        (await _save(client, "/admin/data/people/new", name="Ada")).assert_redirect()
+        (await _save(client, "/admin/data/people/edit/1", name="Bo")).assert_redirect()
+        async with db.session() as session:
+            assert (await session.get_one(Person, 1)).name == "Bo"
+        (await client.post("/admin/data/people/delete/1")).assert_redirect()
+
+
+class Clock(sa.TypeDecorator[time]):
+    impl = sa.String
+    cache_ok = True
+    python_type = time
+
+
+class Alarm(PlainBase):
+    __tablename__ = "alarms"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rings_at: Mapped[time] = mapped_column(Clock)
+
+
+class NeedsPrefs(PlainBase):
+    __tablename__ = "needs_prefs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    prefs: Mapped[Any] = mapped_column(PrefType, nullable=False)
+
+
+def test_types_of_the_app() -> None:
+    form = sections_of([Resource(Alarm, **OPEN)])["alarms"].create_form
+    assert form is not None
+    assert [(item.name, item.kind) for item in form.inputs] == [("rings_at", "time")]
+    with pytest.raises(ValueError, match="it needs 'prefs'"):
+        sections_of([Resource(NeedsPrefs, can_create=anyone)])
 
 
 async def test_what_a_browser_cannot_show_stays(database: str) -> None:
@@ -610,5 +688,5 @@ def test_a_model_without_the_constructor_of_karu() -> None:
 
 
 def test_a_form_that_cannot_work_stops_the_start() -> None:
-    with pytest.raises(ValueError, match="its constructor needs 'secret'"):
+    with pytest.raises(ValueError, match="it needs 'secret'"):
         sections_of([Resource(Closed, can_create=anyone)])

@@ -53,9 +53,6 @@ class Input:
     blank: Any = None
     """What an empty field means. ``_LEAVE_OUT`` is for a field that then gets its default."""
 
-    null: Any = None
-    """What to store for None, where SQLAlchemy would make something else of it."""
-
     @property
     def name(self) -> str:
         """Return the name of the column, which the form and its errors use."""
@@ -162,8 +159,7 @@ class Form:
         needed = {item.name for item in self.inputs if not item.nullable}
         if empty := [name for name, value in values.items() if value is None and name in needed]:
             raise ValidationError({name: [_("This field can't be empty.")] for name in empty})
-        nulls = {item.name: item.null for item in self.inputs}
-        return {name: nulls[name] if value is None else value for name, value in values.items()}
+        return values
 
     def marks(self, record: object) -> dict[str, str]:
         """Return a short mark of each value that the page shows, to tell later what was touched."""
@@ -183,22 +179,22 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     """
     inputs: list[Input] = []
     types: dict[str, Any] = {}
+    missing: set[str] = set()
     for field in fields:
         column = _column(model, field.name)
         if column is None or not _is_for_people(model, field.name, column, creating=creating):
             continue
+        has_default = _has_default(model, field.name, column)
         if (described := _describe(field)) is None:
+            if not column.nullable and not has_default:
+                missing.add(field.name)
             continue
         kind, annotation, choices = described
-        default, blank, null = _default(column), None, None
+        default, blank = _default(column), None
         if not column.nullable and default == "":
             blank = ""  # such a column is never NULL, but can be empty
-        elif creating and column.nullable and default not in (None, ""):
-            null = sa.null()  # someone cleared the default, which SQLAlchemy would put back
-        elif creating and _has_default(model, field.name, column):
-            blank = _LEAVE_OUT
-        if isinstance(field.column.type, sa.JSON) and not field.column.type.none_as_null:
-            null = sa.null()  # and not the null of JSON
+        elif creating and has_default and not (column.nullable and default not in (None, "")):
+            blank = _LEAVE_OUT  # and None if someone cleared the default that the page showed
         item = Input(
             field=field,
             kind=kind,
@@ -208,7 +204,6 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
             choices=choices,
             default=default,
             blank=blank,
-            null=null,
         )
         inputs.append(item)
         accepted = annotation | None if column.nullable else annotation
@@ -216,9 +211,10 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     labels = {item.name: item.field.label for item in inputs}
     base = type("Labelled", (BaseModel,), {"labels": classmethod(lambda _cls: labels)})
     made = create_model(f"{model.__name__}Form", __base__=base, **types)
-    if creating and (missing := sorted(_needed(model) - labels.keys())):
+    missing |= _needed(model) - labels.keys()
+    if creating and missing:
         raise ValueError(
-            f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
+            f"The panel can't create a {model.__name__}: it needs {min(missing)!r}, "
             "which the form doesn't have."
         )
     return Form(made, tuple(inputs))
@@ -259,15 +255,25 @@ def _needed(model: type[Any]) -> set[str]:
 
 
 def _has_default(model: type[Any], name: str, column: sa.Column[Any]) -> bool:
-    """Return whether a new record can be made without a value for the column."""
+    """Return whether a new record gets a value for the column if nobody gives one, or NULL."""
     if _parameters(model) is not None:
         return name not in _needed(model)
-    return column.default is not None or column.server_default is not None
+    return column.nullable or column.default is not None or column.server_default is not None
 
 
 def _default(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - whatever a column holds
     default = column.default
-    return default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
+    value = default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
+    if value is None or isinstance(value, Enum):
+        return value
+    # The app may also have written what the database stores: the member's name or its value.
+    if isinstance(column.type, sa.Enum):
+        return column.type.enum_class[value] if column.type.enum_class else value
+    try:
+        python = column.type.python_type
+    except NotImplementedError:
+        return value
+    return python(value) if issubclass(python, Enum) else value
 
 
 def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
@@ -301,7 +307,7 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
         # A plain ``Mapped[Decimal]`` doesn't say how many digits the table has.
         digits = Limits(max_digits=kind.precision, decimal_places=kind.scale)
         return "decimal", Annotated[Decimal, digits], {}
-    if python is time and kind.timezone:
+    if python is time and isinstance(kind, sa.Time) and kind.timezone:
         return None  # browsers have no field for a time of day with a zone
     simple: dict[type[Any], tuple[str, Any]] = {
         float: ("decimal", Annotated[float, Limits(allow_inf_nan=False)]),

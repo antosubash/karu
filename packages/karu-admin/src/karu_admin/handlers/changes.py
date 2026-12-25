@@ -53,6 +53,9 @@ async def store(request: Request) -> Response:
                 record = section.model(**values)
             session.add(record)
             await session.flush()
+            for name in [name for name, value in values.items() if value is None]:
+                with _refusals(name):
+                    setattr(record, name, None)  # SQLAlchemy puts a default for None when it adds
             key = key_text(getattr(record, section.key.key))
     except (ValidationError, DBError) as exc:
         return await _show_form(section, form, sent, problems=_problems(exc))

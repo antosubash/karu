@@ -15,7 +15,12 @@ from app.bootstrap import APP_ROOT, create_options
 @pytest.fixture
 async def client() -> AsyncGenerator[TestClient]:
     """A client for the real application, configured for testing."""
-    values = {"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"}
+    values = {
+        "APP_KEY": generate_key(),
+        # Not UTC, so that a test notices a time that is not converted to local time.
+        "APP_TIMEZONE": "Asia/Kolkata",
+        "SESSION_SECURE_COOKIE": "false",
+    }
     env = read_testing_env(values, root=APP_ROOT)
     async with TestClient(create_options(env)) as test_client:
         yield test_client

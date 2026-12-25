@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from types import NoneType
 from typing import Any
 
-from pydantic import TypeAdapter
+from pydantic import MISSING, BaseModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
@@ -19,9 +19,10 @@ from karu._internal.errors import BadRequestError, HttpError
 from karu._internal.json import decode_json
 from karu._internal.password_fields import spelling
 from karu._internal.scope import current_unit, get_attr_without_masking
-from karu.middleware.input import ConvertEmptyStrings, TrimStrings
+from karu.middleware.input import EmptyToNone, TrimStrings
 from karu.validation._format import (
     extract_pydantic_errors,
+    is_blank_error,
     model_rules,
     path_has_failed,
     run_phase_0,
@@ -35,6 +36,7 @@ from karu.validation._typed import (
     locate,
     locate_one,
     plain_fields,
+    strip_union_labels,
 )
 from karu.validation.errors import ValidationError, has_secret_values, model_dont_flash
 from karu.validation.precognition import (
@@ -92,7 +94,7 @@ _LIST_ERRORS = frozenset(
 def _has_custom_transform(request: Any) -> bool:
     """Return True when a transform may have turned a JSON value into any other object."""
     owners = (getattr(fn, "__self__", None) for fn in getattr(request, "_transforms", ()))
-    return not all(isinstance(owner, (TrimStrings, ConvertEmptyStrings)) for owner in owners)
+    return not all(isinstance(owner, (TrimStrings, EmptyToNone)) for owner in owners)
 
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
@@ -105,6 +107,13 @@ def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     if _UNSAFE_RAW_JSON_BYTES_RE.search(raw_bytes) is not None:
         return False
     return b'"' not in raw_bytes or _SAFE_JSON_STRINGS_RE.fullmatch(raw_bytes) is not None
+
+
+def _blank_paths(request: Any) -> Collection[str]:
+    """Return the fields that the client left blank, as they are read from the request."""
+    owners = (getattr(fn, "__self__", None) for fn in getattr(request, "_transforms", ()))
+    found = [owner.paths for owner in owners if isinstance(owner, EmptyToNone)]
+    return found[0] if len(found) == 1 else set().union(*found)
 
 
 def _locate_field(*args: Any) -> list[FieldTarget]:
@@ -203,6 +212,8 @@ class _Input:
     from_json: bool = False
     repeatable: Collection[str] = ()
     """The keys that came from a query string or form, where a key is repeated for each item."""
+    blanks: Collection[str] = ()
+    """The paths of the fields that the client left blank, which are ``None`` in the content."""
 
     @classmethod
     def of(cls, data: Any) -> _Input:
@@ -235,9 +246,49 @@ class _Input:
         }
         return replace(self, content={**self.content, **lone}) if lone else None
 
+    def with_defaults(self, cls: Any, exc: PydanticValidationError) -> _Input | None:
+        """Read a blank field that refuses ``None`` as the model's default for it.
+
+        A blank string is what a browser sends for a field that was not filled in. Where the
+        default is ``""`` the field gets the client's own ``""``, so it counts as sent.
+        Otherwise it is left out. A required or ``MISSING`` field stays refused.
+        """
+        content, used = self.content, set()
+        branches: dict[tuple[str, ...], Any] = {}
+        for err in exc.errors(include_url=False):
+            if err["input"] is not None or not is_blank_error(err["type"], None):
+                continue
+            keys = strip_union_labels(cls, err["loc"])
+            target = locate_one(cls, self.content, keys, branches)
+            info = target.info
+            if target.path not in self.blanks or target.path in used or target.value is not None:
+                continue
+            if info is None or info.is_required() or info.default is MISSING:
+                continue
+            used.add(target.path)
+            value = "" if info.default == "" else MISSING
+            content = _replaced(content, target.path.split("."), value)
+        if not used:
+            return None
+        return replace(self, content=content, blanks=set(self.blanks) - used)
+
+
+def _replaced(node: Any, keys: Sequence[str], value: Any) -> Any:
+    """Return a copy of ``node`` with another value at ``keys``; ``MISSING`` removes the key."""
+    key, *rest = keys
+    copy: Any = list(node) if isinstance(node, list) else dict(node)
+    at: Any = int(key) if isinstance(node, list) else key
+    if rest:
+        copy[at] = _replaced(copy[at], rest, value)
+    elif value is MISSING:
+        del copy[at]
+    else:
+        copy[at] = value
+    return copy
+
 
 def _run_phase_1(
-    adapter: TypeAdapter[Any], data: _Input
+    cls: Any, adapter: TypeAdapter[Any], data: _Input
 ) -> tuple[Any, Any, PydanticValidationError | None]:
     """Return the input as Pydantic read it, and the validated model or the error."""
     try:
@@ -246,7 +297,9 @@ def _run_phase_1(
         if (with_lists := data.with_lists(exc)) is not None:
             # A validator that expects text may fail in any way on a list.
             with contextlib.suppress(Exception):
-                return _run_phase_1(adapter, with_lists)
+                return _run_phase_1(cls, adapter, with_lists)
+        if data.blanks and (with_defaults := data.with_defaults(cls, exc)) is not None:
+            return _run_phase_1(cls, adapter, with_defaults)
         return data.content, UNRESOLVED, exc
 
 
@@ -326,6 +379,10 @@ async def validate[T](
     when the handler validates something else afterwards, or ``precognitive=False`` to validate
     as in any other request. A call from a rule or ``authorize()`` always does the latter.
     """
+    if isinstance(cls, (Mapping, list, str, bytes, bytearray, BaseModel)) or (
+        isinstance(data, type) and issubclass(data, BaseModel)
+    ):
+        raise TypeError("validate expects (model_cls, data), not (data, model_cls). Swap them.")
     active_request = request
     if active_request is None and (unit := current_unit()) is not None:
         active_request = unit.request
@@ -336,7 +393,7 @@ async def validate[T](
 
     given = _Input.of(data)
     from_json = given.from_json or isinstance(given.content, bytes)
-    data, validated, failure = _run_phase_1(adapter_for(cls), given)
+    data, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
     rules = [*model_rules(cls), *inline_rules]
@@ -346,6 +403,8 @@ async def validate[T](
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
     old_input = submitted if isinstance(submitted, Mapping) else {}
+    if given.blanks and isinstance(given.content, Mapping):
+        old_input = given.content  # with the fields that a default replaced
     if isinstance(submitted, Source):  # which has its secrets in the clear
         old_input = {name: getattr(validated, name) for name in field_infos(type(validated))}
 
@@ -449,7 +508,12 @@ async def validate_request[T](
     try:
         return await validate(
             cls,
-            _Input(payload, is_json and not _has_custom_transform(request), repeatable),
+            _Input(
+                payload,
+                is_json and not _has_custom_transform(request),
+                repeatable,
+                _blank_paths(request),
+            ),
             *inline_rules,
             bag=bag,
             request=request,

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError as PydanticValidationError
+from pydantic_core.core_schema import ErrorType
 
 from karu._internal.errors import ForbiddenError
 from karu.i18n._pydantic import translate_pydantic
@@ -17,6 +18,8 @@ from karu.validation.rule import FieldError, FieldRule
 __all__ = [
     "call_hook",
     "extract_pydantic_errors",
+    "field_name",
+    "is_blank_error",
     "model_labels",
     "model_rules",
     "path_has_failed",
@@ -28,6 +31,15 @@ __all__ = [
 _RAISED_AFTER_FIELDS = frozenset({"value_error", "assertion_error", "too_short"})
 # Besides the types ending in "_type", what Pydantic answers to a ``None``.
 _REFUSE_NONE = frozenset({"enum", "literal_error"})
+
+
+# Pydantic's own messages, which say "Input ..." without naming a field.
+_PYDANTIC_WORDED = frozenset(get_args(ErrorType)) - {"value_error", "assertion_error"}
+
+
+def field_name(path: str) -> str:
+    """Return how a message names a field that has no label: ``first_name`` as "first name"."""
+    return path if path.startswith("__") else path.replace("_", " ")
 
 
 def format_loc(cls: Any, loc: Sequence[int | str]) -> str:
@@ -64,7 +76,7 @@ def model_labels(cls: Any) -> Mapping[str, str]:
     return labels if isinstance(labels, Mapping) else {}
 
 
-def _is_blank(err_type: str, value: Any) -> bool:
+def is_blank_error(err_type: str, value: Any) -> bool:
     """Return True if the error only says that a value is missing or empty."""
     if err_type == "missing":
         return True
@@ -80,14 +92,16 @@ def _apply_overrides(
     *,
     blank: bool,
 ) -> str:
+    label = labels.get(field_path)
     for key in (f"{field_path}.{err_type}", field_path, err_type):
         if key in messages:
-            return messages[key].replace(":attribute", labels.get(field_path, field_path))
+            return messages[key].replace(":attribute", label or field_name(field_path))
     if blank:
-        return tr("The {field} field is required.", field=labels.get(field_path, field_path))
-    if (label := labels.get(field_path)) is not None:
-        return tr("The {field} field: {message}", field=label, message=default_msg)
-    return default_msg
+        return tr("The {field} field is required.", field=label or field_name(field_path))
+    if label is None and (field_path == "__root__" or err_type not in _PYDANTIC_WORDED):
+        return default_msg  # an app's own sentence, or about the input as a whole
+    named = label or field_name(field_path)
+    return tr("The {field} field: {message}", field=named, message=default_msg)
 
 
 def extract_pydantic_errors(
@@ -121,7 +135,7 @@ def extract_pydantic_errors(
             raw_msg,
             messages,
             labels,
-            blank=bool(raw_loc) and _is_blank(err["type"], err.get("input")),
+            blank=bool(raw_loc) and is_blank_error(err["type"], err.get("input")),
         )
         messages_at_path = errors.setdefault(path, [])
         if msg not in messages_at_path:

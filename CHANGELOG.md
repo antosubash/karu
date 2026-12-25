@@ -14,10 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Validation:** messages name fields one way. Underscores become spaces (`The first name field is required.`), and Pydantic's messages name their field (`The quantity field: Input should be greater than 0`). Tests that assert the old text need updating.
+- **Validation:** `FileRule` and `ImageRule` give the size limit in readable units (`must not exceed 2 MB`) instead of bytes. Apps with translations have a new message to translate: `The {field} must not exceed {size}.`
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Fixed
 
+- **Validation:** a blank form field with a default, such as `slug: str = ""` or `count: int = 1`, is no longer refused as required. It gets its default. This also fixes creating a page in the page builder with only a title. A password and its confirmation that are both left blank count as matching.
+- **Validation:** `validate()` called with its arguments the wrong way round raises a `TypeError` that says so.
 - **Admin:** `admin:members` now formats membership timestamps with `display.text_of()` instead of raw microsecond ISO strings.
 - **CLI:** `default_commands()` now registers `ai:prune` only when `pydantic_ai` (`karu[ai]`) is installed, matching the optional-extra gating of `sqlalchemy` commands.
 - **Localization:** `i18n:extract` no longer reports untranslated counts as needing translation for English source locales, matching `i18n:check`.

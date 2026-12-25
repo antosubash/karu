@@ -231,6 +231,8 @@ class Confirmed:
                 sent_as = ctx.field_path.rpartition(".")[2]
                 confirmation, _ = ctx.other((*parents, f"{sent_as}_confirmation"))
         # A form that sends one item for a list has the item itself as the confirmation.
+        if _is_blank(confirmation) and _is_blank(value):
+            return None  # an optional secret that was left blank, twice
         if confirmation != value and [confirmation] != value:
             return tr("The {field} confirmation does not match.", field=ctx.label)
         return None

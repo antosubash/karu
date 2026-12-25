@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 import click
@@ -10,6 +11,7 @@ from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu.console._click import Duration, ValueOption
 from karu.console.command import ConsoleContext
+from karu.log.scrubber import scrub_value
 from karu.workflow.types import (
     ACTIVE_STATUSES,
     TERMINAL_STATUSES,
@@ -99,14 +101,15 @@ class WorkflowInspectCommand:
             c.error(str(exc))
             return 1
 
+        shown = partial(scrub_value, extra_secret_keys=c.require_app().options.log_secret_keys)
         summary_rows = [
             ("ID", run.id),
             ("Workflow", run.name),
             ("Status", run.status),
             ("Parent", run.parent_run_id or "-"),
-            ("Payload", encode_json_str(run.payload)),
-            ("Result", encode_json_str(run.result) if run.result is not None else "-"),
-            ("Error", run.error or "-"),
+            ("Payload", encode_json_str(shown(run.payload))),
+            ("Result", encode_json_str(shown(run.result)) if run.result is not None else "-"),
+            ("Error", shown(run.error) or "-"),
             ("Waiting Signal", run.waiting_signal or "-"),
             ("Wake At", run.wake_at.isoformat() if run.wake_at else "-"),
             ("Created At", run.created_at.isoformat()),
@@ -121,7 +124,7 @@ class WorkflowInspectCommand:
                     ev.kind,
                     ev.key,
                     # Whoever has the token or link can resume the run.
-                    "<hidden>" if ev.kind in _SECRET_EVENTS else ev.payload_json,
+                    "<hidden>" if ev.kind in _SECRET_EVENTS else shown(ev.payload_json),
                     ev.created_at.isoformat(),
                 )
                 for ev in events

@@ -137,6 +137,7 @@ Karu automatically redacts values whose key matches or ends with any name in `ka
 
 - Add application-specific sensitive keys with `Options(log_secret_keys=("pin_code", "ssn"))` — these also redact longer suffixes (`user_pin_code`) and debug error pages.
 - Pass passphrases with spaces as structured fields (`log.info("auth", passphrase=val)`), never interpolated into a message string.
+- What a Pydantic `ValidationError` quotes of the rejected input is redacted. The field, the reason and the type of the input stay.
 - Use `log.with_hidden(key=val)` for scope-bound attributes that should not appear on normal log lines.
 
 ### Standard Library `logging` Bridge

@@ -28,6 +28,8 @@ from karu.log._secret_text import (
 )
 
 _MAX_DEPTH = 16
+# What Pydantic's ``errors()`` has for each error, next to the ``input`` that was wrong.
+_ERROR_DETAILS = frozenset({"type", "loc", "msg"})
 # For text that is only a URL, so the password can hold anything.
 _WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:/]*):.*@", re.DOTALL)
 
@@ -107,6 +109,15 @@ def _next_free_key(key: str, taken: Mapping[Any, Any], repeats: Counter[str]) ->
             return name
 
 
+def _hide_rejected_input(error: dict[Any, Any]) -> None:
+    """Redact what one of Pydantic's ``errors()`` repeats of the input."""
+    if "input" in error:
+        error["input"] = REDACTED
+    context = error.get("ctx")
+    if isinstance(context, dict) and "tag" in context:
+        context["tag"] = REDACTED
+
+
 class _Scrubber:
     """Redacts values with one set of secret key names."""
 
@@ -160,6 +171,8 @@ class _Scrubber:
             if isinstance(name, str) and name in shown:
                 name = _next_free_key(name, shown, repeats)
             shown[name] = self.scrub(item, key=_key_text(k), parents=inside)
+        if shown.keys() >= _ERROR_DETAILS:
+            _hide_rejected_input(shown)
         return shown
 
     def scrub_key(self, key: Any) -> Any:

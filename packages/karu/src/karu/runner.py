@@ -58,6 +58,9 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
     exit status ``1`` without a Python traceback. Pass ``--traceback`` (or set
     ``KARU_TRACEBACK=1``) to see the full traceback.
 
+    Any other error prints its traceback, redacted as a log line is, and returns ``1`` too. If
+    ``sys.excepthook`` was replaced, the error is raised instead, so that the hook gets it.
+
     Without ``Options.env``/``Options.base_path`` the ``.env`` file is read from the entry
     script's project (``python path/to/app/main.py`` works from any directory), not the cwd.
     """
@@ -83,5 +86,13 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
             text = traceback.format_exc()
         else:
             text = f"{exc}\n(re-run with --traceback or KARU_TRACEBACK=1 for a traceback)"
+        print(scrub_value(text, extra_secret_keys=options.log_secret_keys), file=sys.stderr)
+        return 1
+    except Exception:
+        # A hook, such as an error tracker's, gets the error itself.
+        if sys.excepthook is not sys.__excepthook__:
+            raise
+        # Python would print the traceback with the secrets in it.
+        text = traceback.format_exc()
         print(scrub_value(text, extra_secret_keys=options.log_secret_keys), file=sys.stderr)
         return 1

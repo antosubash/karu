@@ -24,6 +24,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from karu_admin.accounts import (
     email_note,
     forbid_protected,
+    is_operator,
     is_protected,
     keeps_accounts,
     refusal,
@@ -54,7 +55,7 @@ async def store(request: Request) -> Response:
     section = await find_section(request)
     await authorize(section.can_create)
     form = _given(section.create_form)
-    sent = await _sent(request)
+    sent, operator = await _sent(request), await is_operator()
     try:
         values = await form.read_new(request, sent, *_rules(section, form))
         async with db.session() as session:
@@ -62,7 +63,7 @@ async def store(request: Request) -> Response:
                 record = section.model(**values)
             session.add(record)
             await session.flush()
-            if await is_protected(record):
+            if await is_protected(record, operator=operator):
                 raise ValidationError({"": [refusal(record)]})
             session.add(of_record("record.create", section, record, values))
             key = key_text(getattr(record, section.key.key))
@@ -79,7 +80,7 @@ async def edit(request: Request) -> Response:
     async with db.session(read_only=True) as session:
         record = await find_record(session, section, request)
         await authorize(section.can_edit, record)
-        await forbid_protected(record)
+        await forbid_protected(record, operator=await is_operator())
         form = _given(form)
         texts = {item.name: item.text(getattr(record, item.name)) for item in form.inputs}
         marks = jsonlib.dumps(form.marks(record))
@@ -96,7 +97,8 @@ async def update(request: Request) -> Response:
             lock = keeps_accounts(section.model)
             record = await find_record(session, section, request, lock=lock)
             await authorize(section.can_edit, record)
-            await forbid_protected(record)
+            operator = await is_operator()
+            await forbid_protected(record, operator=operator)
             form, key = _given(form), getattr(record, section.key.key)
             rules = _rules(section, form)
             values = await form.read_changes(request, sent, _shown(sent), record, *rules)
@@ -106,7 +108,9 @@ async def update(request: Request) -> Response:
             if values:
                 session.add(of_record("record.update", section, record, values))
                 await session.flush()
-                if await is_protected(record):  # as the account is with the change
+                if await is_protected(
+                    record, operator=operator
+                ):  # as the account is with the change
                     raise ValidationError({"": [refusal(record)]})
     except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:

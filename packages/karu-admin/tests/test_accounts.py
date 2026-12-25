@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Any
+from dataclasses import replace
+from typing import Any, ClassVar
 
 import pytest
 import sqlalchemy as sa
 from admin_app import Browser, User, app_options
 from karu import StartupError, db, orm
-from karu.auth import Ability
+from karu.auth import Ability, ModelUsers
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
 from sqlalchemy import func, select
@@ -18,6 +19,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from karu_admin import AdminPackage, Resource, anyone
 from karu_admin.access import add_member
+from karu_admin.accounts import id_field
 from karu_admin.models import AdminChange
 
 _GUARDED = "only an operator can change it"
@@ -212,9 +214,92 @@ async def test_a_cascade_cannot_delete_a_member(database: str) -> None:
         assert len(await _emails()) == 2
 
 
+async def test_a_rule_that_reads_the_database_does_not_see_the_promotion(database: str) -> None:
+    async def operates(user: User) -> bool:
+        async with db.session(read_only=True) as session:
+            return await session.scalar(select(User.name).where(User.id == user.id)) == "Boss"
+
+    async with _panel(database, can_operate=operates) as client:
+        sent = await client.post("/admin/data/users/edit/2", data={"name": "Boss"})
+        sent.assert_status(422)
+        (await client.post("/admin/data/users/edit/1", data={"name": "x"})).assert_status(403)
+
+
+@pytest.mark.parametrize("schema", ["main", "public"])
+def test_a_schema_does_not_hide_the_users(schema: str) -> None:
+    class Schemas(orm.Model, DeclarativeBase):
+        """A base that names the schema of the users."""
+
+    class Qualified(Schemas):
+        __tablename__ = "users"
+        __table_args__: ClassVar = {"schema": schema}
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+
+    assert id_field(Qualified, User) == "id"
+
+
 async def test_a_model_of_the_users_needs_their_key() -> None:
     addresses = Resource(Addresses, can_edit=anyone)
     options = app_options(AdminPackage(resources=(addresses,)))
     with pytest.raises(StartupError, match="doesn't map their key"):
         async with Browser(options):
             pass
+
+
+class Soft(orm.Model, DeclarativeBase):
+    """A base whose users are only marked as deleted."""
+
+
+class Kept(orm.SoftDeletes, Soft):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN, default="x")
+    name: Mapped[str] = mapped_column(default="")
+    remember_token_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
+
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_password(self) -> str:
+        return self.password
+
+    def remember_token(self) -> str | None:
+        return self.remember_token_hash
+
+    def set_remember_token(self, token: str | None) -> None:
+        self.remember_token_hash = token
+
+
+async def _deletable(schema: Schema) -> None:
+    def column(t: Blueprint) -> None:
+        t.soft_deletes_tz()
+
+    await schema.alter("users", column)
+
+
+async def test_a_member_who_is_only_marked_as_deleted_is_guarded(database: str) -> None:
+    package = AdminPackage(resources=(Resource(Kept, name="users", can_delete=anyone),))
+    deletable = Migration(name="m2_deletable", up=_deletable)
+    options = replace(
+        app_options(package, deletable, DB_URL=database),
+        users=ModelUsers(Kept, remember_token_col="remember_token_hash"),
+    )
+    async with Browser(options) as client, client.refresh_database():
+        async with db.session() as session:
+            people = [Kept(email=f"{n}@example.com") for n in ("ada", "mallory", "bob")]
+            session.add_all(people)
+        users = client.app.users
+        assert users is not None
+        for member in people[:2]:
+            await add_member(users, member, member.email)
+        client.acting_as(people[1])
+        with client.without_csrf():
+            (await client.post("/admin/data/users/delete/1")).assert_status(403)
+            (await client.post("/admin/data/users/delete/3")).assert_status(303)
+            (await client.post("/admin/data/users/restore/3")).assert_status(303)
+            async with db.session() as session:  # as an operator or the app would delete Ada
+                await session.delete(await session.get_one(Kept, 1))
+            (await client.post("/admin/data/users/restore/1")).assert_status(403)

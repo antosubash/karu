@@ -24,6 +24,7 @@ __all__ = [
     "email_note",
     "forbid_protected",
     "id_field",
+    "is_operator",
     "is_protected",
     "keeps_accounts",
     "refusal",
@@ -33,16 +34,26 @@ __all__ = [
 def id_field(model: type[Any], users: type[Any]) -> str | None:
     """Return the field of ``model`` that holds a user's id, or None if it holds no users.
 
-    Tables are compared by name, because another ``DeclarativeBase`` can map the same one.
+    Tables are compared by name, because another ``DeclarativeBase`` can map the same one. A schema
+    that only one of the two names doesn't tell them apart: it can be the default one.
     """
     mine, theirs = sa.inspect(model), sa.inspect(users)
-    if not {t.fullname for t in mine.tables} & {t.fullname for t in theirs.tables}:
+    shared = [
+        (m, t)
+        for m in mine.tables
+        for t in theirs.tables
+        if isinstance(m, sa.Table)
+        and isinstance(t, sa.Table)
+        and m.name == t.name
+        and (m.schema is None or t.schema is None or m.schema == t.schema)
+    ]
+    if not shared:
         return None
     key = theirs.get_property_by_column(theirs.primary_key[0])
-    ids = {(c.table.fullname, c.name) for c in key.columns}
+    ids = {(mapped.name, c.name) for mapped, t in shared for c in key.columns if c.table is t}
     for attribute in mine.column_attrs:
         if any(
-            isinstance(c, sa.Column) and (c.table.fullname, c.name) in ids
+            isinstance(c, sa.Column) and (getattr(c.table, "name", ""), c.name) in ids
             for c in attribute.columns
         ):
             return attribute.key
@@ -58,7 +69,15 @@ def keeps_accounts(model: type[Any]) -> bool:
     return users is not None and id_field(model, users) is not None
 
 
-async def is_protected(record: object) -> bool:
+async def is_operator() -> bool:
+    """Ask whether the signed-in user is an operator. Ask before changing anything.
+
+    A rule that reads the database would otherwise see a promotion that isn't saved yet.
+    """
+    return await allows(services_of(Settings).can_operate)
+
+
+async def is_protected(record: object, *, operator: bool) -> bool:
     """Return whether the signed-in user may not change this record, because of whose it is.
 
     It reads the account as the open transaction has it, so it also tells after a flush whether
@@ -68,7 +87,7 @@ async def is_protected(record: object) -> bool:
     if model is None or (field := id_field(type(record), model)) is None:
         return False
     settings, users = services_of(Settings), require_app("karu_admin").users
-    if users is None or await allows(settings.can_operate):
+    if users is None or operator:
         return False
     if isinstance(users, ModelUsers):
         key = getattr(record, field)
@@ -90,9 +109,9 @@ async def is_protected(record: object) -> bool:
     )
 
 
-async def forbid_protected(record: object) -> None:
+async def forbid_protected(record: object, *, operator: bool) -> None:
     """Answer with a 403 if the signed-in user may not change this record's account."""
-    if await is_protected(record):
+    if await is_protected(record, operator=operator):
         raise ForbiddenError
 
 

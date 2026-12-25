@@ -1,21 +1,32 @@
-"""Public handler accepting CSRF-protected submissions from built-in ``form`` blocks."""
+"""Public handler accepting submissions from built-in ``form`` blocks."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
+from urllib.parse import quote, urlencode
 
 import sqlalchemy as sa
-from karu import db
+from karu import db, services_of
 from karu.db import NotFoundError
+from karu.i18n import current_locale
 from karu.i18n import gettext as _
-from karu.web import Request, Response, json_response, redirect
+from karu.web import (
+    ForbiddenError,
+    Request,
+    Response,
+    TooManyAttemptsError,
+    json_response,
+    redirect,
+)
 
 from karu_pages.blocks import is_valid_locale, normalize_locale, normalize_slug
 from karu_pages.events import FormSubmitted, emit
-from karu_pages.models import FormSubmission, SyncedBlock
-from karu_pages.renderer import find_page
+from karu_pages.forms import FormState, comes_from_this_site, notify, showing
+from karu_pages.models import FormSubmission, Page, SyncedBlock
+from karu_pages.renderer import find_page, render_page_response
+from karu_pages.settings import Settings
 from karu_pages.urls import page_public_url
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -24,6 +35,10 @@ _MAX_FIELD_LEN = 4000
 
 async def store(request: Request) -> Response:
     """Validate and record a submission from a published page's ``form`` block."""
+    # Before anything else, so that another website can't use up a visitor's attempts.
+    if not comes_from_this_site(request):
+        raise ForbiddenError(_("This form can only be sent from its own website."))
+
     slug = request.path_value("slug")
     form_id = request.path_value("form_id")
     raw_locale = request.query_params.get("locale", "").strip()
@@ -40,50 +55,67 @@ async def store(request: Request) -> Response:
     block = await _find_form_block(page.live_blocks, form_id)
     if block is None:
         raise NotFoundError("Form block was not found.")
-
     raw_props = block.get("props")
     props: Mapping[str, Any] = raw_props if isinstance(raw_props, Mapping) else {}
-    success_msg = str(props.get("success_message") or _("Thanks! Your message has been received."))
-    back_url = page_public_url(page) or "/"
 
+    async def accept(request: Request) -> Response:
+        return await _accept(request, page, form_id, props)
+
+    throttle = services_of(Settings).form_throttle
+    if throttle is None:
+        return await accept(request)
+    try:
+        return await throttle.handle(request, accept)
+    except TooManyAttemptsError as exc:
+        if request.expects_json():
+            raise
+        values = await _typed_values(request, _fields(props))
+        message = _("Too many attempts were made. Please wait a few minutes and try again.")
+        resp = await _show_again(
+            request, page, FormState(form_id, values=values, message=message), status=429
+        )
+        for name, value in exc.headers.items():
+            resp = resp.with_header(name, value)
+        return resp
+
+
+async def _accept(request: Request, page: Page, form_id: str, props: Mapping[str, Any]) -> Response:
+    success_msg = str(props.get("success_message") or _("Thanks! Your message has been received."))
     form_data = await request.form()
     if str(form_data.get("_kp_hp") or "").strip():
         if request.expects_json():
             return json_response({"submitted": True, "message": success_msg}, status=201)
-        request.session.flash(f"pages_form_ok_{form_id}", success_msg)
-        return redirect(back_url, status=303)
+        return _sent(page, form_id)
 
-    raw_fields = props.get("fields")
-    fields: list[Any] = raw_fields if isinstance(raw_fields, list) else []
+    fields = _fields(props)
+    values = await _typed_values(request, fields)
     cleaned: dict[str, str] = {}
-    errors: list[str] = []
-    for field_spec in fields:
-        if not isinstance(field_spec, Mapping):
-            continue
-        key = str(field_spec.get("name") or "").strip()
-        label = str(field_spec.get("label") or key)
-        kind = str(field_spec.get("kind") or "text")
-        required = bool(field_spec.get("required"))
-        if not key:
-            continue
-        raw_val = str(form_data.get(key) or "").strip()
-        if len(raw_val) > _MAX_FIELD_LEN:
-            errors.append(f"{label} {_('is too long.')}")
-            continue
-        if required and not raw_val:
-            errors.append(f"{label} {_('is required.')}")
-            continue
-        if kind == "email" and raw_val and not _EMAIL_RE.fullmatch(raw_val):
-            errors.append(f"{label} {_('must be a valid email address.')}")
-            continue
-        cleaned[key] = raw_val
+    labelled: list[tuple[str, str]] = []
+    errors: dict[str, str] = {}
+    for key, label, spec in fields:
+        value = values[key].strip()
+        if len(value) > _MAX_FIELD_LEN:
+            errors[key] = f"{label} {_('is too long.')}"
+        elif spec.get("required") and not value:
+            errors[key] = f"{label} {_('is required.')}"
+        elif spec.get("kind") == "email" and value and not _EMAIL_RE.fullmatch(value):
+            errors[key] = f"{label} {_('must be a valid email address.')}"
+        else:
+            cleaned[key] = value
+            labelled.append((label, value))
 
     if errors:
-        msg = " ".join(errors)
         if request.expects_json():
-            return json_response({"error": msg}, status=422)
-        request.session.flash(f"pages_form_err_{form_id}", msg)
-        return redirect(back_url, status=303)
+            return json_response(
+                {
+                    "error": " ".join(errors.values()),
+                    "errors": {key: [message] for key, message in errors.items()},
+                },
+                status=422,
+            )
+        return await _show_again(
+            request, page, FormState(form_id, values=values, errors=errors), status=422
+        )
 
     submission = FormSubmission(
         page_id=page.id,
@@ -95,6 +127,7 @@ async def store(request: Request) -> Response:
         session.add(submission)
         await session.flush()
 
+    notify(page.slug, labelled)
     await emit(
         FormSubmitted(
             submission_id=submission.id,
@@ -109,8 +142,45 @@ async def store(request: Request) -> Response:
             {"submitted": True, "id": submission.id, "message": success_msg},
             status=201,
         )
-    request.session.flash(f"pages_form_ok_{form_id}", success_msg)
-    return redirect(back_url, status=303)
+    return _sent(page, form_id)
+
+
+def _fields(props: Mapping[str, Any]) -> list[tuple[str, str, Mapping[str, Any]]]:
+    """Return ``(name, label, settings)`` of the fields the block declares."""
+    raw_fields = props.get("fields")
+    found = []
+    for spec in raw_fields if isinstance(raw_fields, list) else []:
+        if isinstance(spec, Mapping) and (key := str(spec.get("name") or "").strip()):
+            found.append((key, str(spec.get("label") or key), spec))
+    return found
+
+
+async def _typed_values(
+    request: Request, fields: Sequence[tuple[str, str, Mapping[str, Any]]]
+) -> dict[str, str]:
+    """Return what was typed in the declared fields. An uploaded file counts as nothing."""
+    form_data = await request.form()
+    values = {}
+    for key, _label, _spec in fields:
+        raw = form_data.get(key)
+        values[key] = raw if isinstance(raw, str) else ""
+    return values
+
+
+async def _show_again(request: Request, page: Page, state: FormState, *, status: int) -> Response:
+    """Render the page with what was typed, for this visitor alone."""
+    with showing(state):
+        resp = await render_page_response(page, request=request)
+    return resp.with_status(status).with_header("Cache-Control", "private, no-store")
+
+
+def _sent(page: Page, form_id: str) -> Response:
+    """Redirect to the page, whose form shows its success message to this address."""
+    url = page_public_url(page) or "/"
+    # Without ?locale the visitor's browser would choose the language of the page.
+    if "?" not in url and current_locale() != page.locale:
+        url = f"{url}?{urlencode({'locale': page.locale})}"
+    return redirect(f"{url}#kp-sent-{quote(form_id, safe='')}", status=303)
 
 
 async def _find_form_block(

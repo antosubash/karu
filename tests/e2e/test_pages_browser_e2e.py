@@ -154,3 +154,26 @@ async def test_blocks_in_a_template_of_the_app_keep_their_buttons(
 def _dark(pair: Any) -> str:
     digits = pair.dark.removeprefix("#")
     return f"rgb({', '.join(str(int(digits[at : at + 2], 16)) for at in (0, 2, 4))})"
+
+
+async def test_a_message_is_sent_and_a_refused_one_keeps_what_was_typed(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    await page.goto(page_url)
+    sent = page.locator(".kp-form-sent")
+    assert not await sent.is_visible()
+
+    # The browser's own check is skipped, to see the server's.
+    await page.evaluate("document.querySelector('.kp-public-form').noValidate = true")
+    await page.fill(".kp-form-block input[type=email]", "not an address")
+    await page.click(".kp-form-block button[type=submit]")
+    await page.wait_for_load_state()
+    field = page.locator(".kp-form-block input[type=email]")
+    assert await field.input_value() == "not an address"
+    assert await field.evaluate("element => element === document.activeElement")
+
+    await field.fill("ada@example.com")
+    await page.click(".kp-form-block button[type=submit]")
+    await page.wait_for_url("**#kp-sent-a-form")
+    assert await sent.is_visible()

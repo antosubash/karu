@@ -104,13 +104,11 @@ def routes_at(
             mounted = router.prefix(public_path).name("pages.public.")
             mounted.middleware(
                 SecurityHeaders(content_security_policy=public_csp),
-            ).group(lambda r: _public_routes(r, session=session, enable_sitemap=enable_sitemap))
+            ).group(lambda r: _public_routes(r, enable_sitemap=enable_sitemap))
 
         if mount_homepage:
-            router.name("pages.public.").middleware(
+            router.name("pages.public.").shareable().middleware(
                 SecurityHeaders(content_security_policy=public_csp),
-                EncryptCookies(),
-                session,
                 SetLocale(),
             ).group(lambda r: r.get("/", homepages.show).name("homepage"))
 
@@ -178,21 +176,18 @@ def _private_builder_routes(router: Router) -> None:
     router.post("/{page}/delete", pages.destroy).name("destroy")
 
 
-def _public_routes(
-    router: Router,
-    *,
-    session: StartSession,
-    enable_sitemap: bool,
-) -> None:
+def _public_routes(router: Router, *, enable_sitemap: bool) -> None:
     if enable_sitemap:
         router.get("/sitemap.xml", sitemaps.show).name("sitemap")
     router.get("/_media/{media}", public_media.show).name("media.show")
     router.middleware(ValidateSignature(), SetLocale()).group(
         lambda r: r.get("/_preview/{page}", public_previews.show).name("preview.show")
     )
-    router.middleware(EncryptCookies(), session, SetLocale(), ValidateCSRFToken()).group(
+    # No session and no CSRF token: see ``karu_pages.forms``.
+    router.middleware(SetLocale()).group(
         lambda r: r.post("/_forms/{form_id}/{slug:path}", forms.store).name("forms.store")
     )
-    router.middleware(EncryptCookies(), session, SetLocale()).group(
+    # Pages are the same for every visitor, so they set no cookie and caches can share them.
+    router.shareable().middleware(SetLocale()).group(
         lambda r: r.get("/{slug:path}", public.show).name("show")
     )

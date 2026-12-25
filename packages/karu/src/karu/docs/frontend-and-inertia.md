@@ -12,7 +12,7 @@ Karu renders templates synchronously with Jinja2 (`enable_async=False`) via `Vie
 
 Configure directories with `VIEWS_PATH` (default `"resources/views"`) and `PUBLIC_PATH` (default `"public"`).
 
-### Classic Jinja2 SSR (No Node / Vite)
+### Jinja2 pages (No Node / Vite)
 
 Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitScope` ContextVars (zero global mutable state):
 

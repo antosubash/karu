@@ -1,4 +1,4 @@
-"""Pure-Python Jinja2 SSR template files for `karu new --jinja`."""
+"""Pure-Python Jinja2 template files for `karu new --jinja`."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ _HOME_HTML = """\
 {% extends "layouts/base.html" %}
 {% block content %}
   <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>
-  <p class="muted">{{ _("Pure-Python Jinja2 SSR powered by Karu.") }}</p>
+  <p class="muted">{{ _("Pages rendered with Jinja2, powered by Karu.") }}</p>
   {% if flash("status") %}<p class="notice" role="status">{{ flash("status") }}</p>{% endif %}
   <div class="card">
     <form method="post" action="/">
@@ -199,7 +199,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ),
     "main.py": MAIN_PY,
     "app/database/migrations/__init__.py": MIGRATIONS_INIT,
-    "app/__init__.py": '"""{{app_name}} Jinja2 SSR package."""\n',
+    "app/__init__.py": '"""{{app_name}} Jinja2 package."""\n',
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} Jinja2 app."""\n\n'
         "from __future__ import annotations\n\n"
@@ -264,7 +264,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from app.handlers import home\n\n"
         '_PUBLIC_ROOT = Path(__file__).resolve().parents[2] / "public"\n\n\n'
         "def register(router: Router, cfg: Config) -> None:\n"
-        '    """Register Jinja2 SSR web routes."""\n'
+        '    """Register Jinja2 web routes."""\n'
         "    del cfg\n"
         '    router.get("/", home.index).name("home")\n'
         '    router.post("/", home.store).name("home.store")\n\n\n'

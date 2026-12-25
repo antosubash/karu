@@ -192,7 +192,7 @@ def scaffold_app(
         _write_template_files(target, SSR_TEMPLATE_FILES, replacements)
         if auth:
             _copy_paths(template_root, target, replacements, AUTH_FILES_FROM_REACT)
-        description = "{{app_name}} Jinja2 SSR app built with Karu"
+        description = "{{app_name}} Jinja2 app built with Karu"
     else:
         _copy_tree(template_root, target, replacements)
         description = "{{app_name}} built with Karu"

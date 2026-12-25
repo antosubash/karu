@@ -296,9 +296,11 @@ async def test_benchmark_queue_dispatch_and_pop() -> None:
         await db.close()
 
 
+_REQUEST_BENCHMARK = Path(__file__).parents[2] / "benchmarks" / "request_cpu.py"
+
+
 async def test_the_request_benchmark_runs(tmp_path: Path) -> None:
-    script = Path(__file__).parents[2] / "benchmarks" / "request_cpu.py"
-    benchmark = runpy.run_path(str(script))
+    benchmark = runpy.run_path(str(_REQUEST_BENCHMARK))
     results = await benchmark["measure"](
         f"sqlite:///{tmp_path / 'x.db'}", rounds=1, round_seconds=0.001
     )
@@ -306,3 +308,15 @@ async def test_the_request_benchmark_runs(tmp_path: Path) -> None:
     assert all(value > 0 for value in results.values())
     table = benchmark["report"](results, results)
     assert table.count("+0.0%") == len(results)
+
+
+async def test_the_request_benchmark_survives_a_coarse_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = time.process_time
+    monkeypatch.setattr(time, "process_time", lambda: clock() // 0.0156 * 0.0156)
+    benchmark = runpy.run_path(str(_REQUEST_BENCHMARK))
+    results = await benchmark["measure"](
+        f"sqlite:///{tmp_path / 'x.db'}", rounds=1, round_seconds=0.04
+    )
+    assert all(value > 0 for value in results.values())

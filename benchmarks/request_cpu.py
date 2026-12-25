@@ -128,6 +128,13 @@ async def send_request(app: App, method: str, path: str) -> None:
     await app(request_scope(method, path), receive, send)
 
 
+async def _cpu_seconds(app: App, method: str, path: str, count: int) -> float:
+    started = time.process_time()
+    for _ in range(count):
+        await send_request(app, method, path)
+    return time.process_time() - started
+
+
 async def cpu_microseconds(
     app: App, method: str, path: str, *, rounds: int, round_seconds: float
 ) -> float:
@@ -136,16 +143,13 @@ async def cpu_microseconds(
     Other programs can only make a round slower, so the fastest one varies the least.
     """
     count = 50
-    fastest = math.inf
-    for number in range(rounds + 1):
-        started = time.process_time()
-        for _ in range(count):
-            await send_request(app, method, path)
-        each = (time.process_time() - started) / count
-        if number > 0:  # the first round fills caches
-            fastest = min(fastest, each)
-        count = max(1, int(round_seconds / each))
-    return fastest * 1e6
+    while (spent := await _cpu_seconds(app, method, path, count)) < round_seconds:
+        # Also fills caches. The clock of some systems doesn't see a short round at all.
+        count = (
+            count * 2 if spent == 0 else max(count + 1, math.ceil(count * round_seconds / spent))
+        )
+    times = [await _cpu_seconds(app, method, path, count) for _ in range(rounds)]
+    return min(times) / count * 1e6
 
 
 async def measure(

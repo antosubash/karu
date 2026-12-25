@@ -8,7 +8,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from karu import db, jsonlib
+from karu import Routes, db, jsonlib
+from karu.routing import Router
+from karu.web import Request, Response, json_response
 from karu_admin import AdminPackage
 from karu_admin import anyone as any_admin
 from pages_app import Browser, app_options, create_user, extract_meta_csrf, sign_in
@@ -215,3 +217,21 @@ async def test_builder_links_to_the_admin_panel_and_shares_its_sign_in() -> None
         await sign_in(client)
         (await client.get("/builder")).assert_ok().assert_see('href="/admin"')
         (await client.get("/admin")).assert_ok()
+
+
+async def test_builder_ignores_an_app_route_that_needs_parameters() -> None:
+    def routes(router: Router) -> None:
+        router.get("/teams/{team}/admin", _nothing).name("admin.dashboard")
+
+    options = app_options(PagesPackage(can_edit=anyone))
+    async with (
+        Browser(replace(options, routes=Routes(web=routes))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client)
+        await sign_in(client)
+        (await client.get("/builder")).assert_ok().assert_dont_see("/teams/")
+
+
+async def _nothing(request: Request) -> Response:
+    return json_response({})

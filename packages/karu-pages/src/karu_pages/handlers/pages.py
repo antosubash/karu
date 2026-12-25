@@ -93,8 +93,10 @@ async def index(request: Request) -> Response:
 
 
 def _admin_path(request: Request) -> str:
-    urls = request.app.urls
-    return urls.route_path("admin.dashboard") if urls.has("admin.dashboard") else ""
+    try:
+        return request.app.urls.route_path("admin.dashboard")
+    except KeyError:  # no such route, or one that needs parameters we don't have
+        return ""
 
 
 async def create(request: Request) -> Response:

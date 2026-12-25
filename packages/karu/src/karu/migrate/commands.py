@@ -13,6 +13,7 @@ from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.db.errors import DBError
 from karu.migrate._checks import find_problems
+from karu.migrate.migration import MigrationStatus
 from karu.scaffold._make_migration import MakeMigrationCommand
 from karu.schema.dump import dump_schema
 
@@ -116,33 +117,36 @@ class MigrateStatusCommand:
         migrator = c.app.migrator()
         statuses = await migrator.status()
         missing = await migrator.missing()
+        gone = {item.name for item in missing}
+        statuses = [*statuses, *missing]
+
+        def state(item: MigrationStatus) -> str:
+            if item.name in gone:
+                return "Missing"
+            return "Ran" if item.ran else "Pending"
+
         if c.params["json"]:
             records = [
                 {
                     "migration": item.name,
-                    "status": "Ran" if item.ran else "Pending",
+                    "status": state(item),
                     "ran": bool(item.ran),
                     "batch": item.batch,
                     "ran_at": str(item.ran_at) if item.ran_at is not None else None,
                 }
                 for item in statuses
             ]
-            records += [
-                {"migration": name, "status": "Missing", "ran": True, "batch": None, "ran_at": None}
-                for name in missing
-            ]
             c.echo_raw(encode_json_str(records))
             return 0
         rows = [
             (
                 item.name,
-                "Ran" if item.ran else "Pending",
+                state(item),
                 str(item.batch) if item.batch is not None else "-",
                 str(item.ran_at) if item.ran_at is not None else "-",
             )
             for item in statuses
         ]
-        rows += [(name, "Missing", "-", "-") for name in missing]
         c.table(
             ("Migration", "Status", "Batch", "Ran At"),
             rows,

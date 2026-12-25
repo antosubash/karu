@@ -18,6 +18,7 @@ from karu.migrate.migration import Migration
 class _Failing:
     name = "boom"
     description = "Fail."
+    with_ticks = False
 
     def __init__(self, error: Exception) -> None:
         self.error = error
@@ -45,7 +46,7 @@ async def test_a_failing_migration_is_named_with_a_remedy() -> None:
     code, out = await _run("migrate", migrations=(Migration("2026_01_01_bad", _bad),))
     assert code == 1
     assert "While running migration 2026_01_01_bad." in out
-    assert "karu migrate" in out and "Traceback" not in out
+    assert "earlier migration" in out and "Traceback" not in out
 
 
 async def test_a_connection_error_says_what_to_check() -> None:
@@ -80,3 +81,45 @@ async def test_migrate_status_lists_migrations_that_are_gone(tmp_path: Any) -> N
     console = Console(app=app, console=RichConsole(file=out, force_terminal=False, width=200))
     assert await console.arun(("migrate:status",)) == 0
     assert "2026_01_01_gone" in out.getvalue() and "Missing" in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        sqlite3.OperationalError('near "SELEC": syntax error'),
+        sqlite3.ProgrammingError("Incorrect number of bindings supplied."),
+    ],
+)
+async def test_a_bad_query_keeps_its_traceback(error: Exception) -> None:
+    with pytest.raises(type(error)):
+        await _run("boom", commands=(_Failing(error),))
+
+
+async def test_a_missing_database_is_not_a_missing_migration() -> None:
+    command = _Failing(sqlite3.OperationalError('FATAL: database "app" does not exist'))
+    code, out = await _run("boom", commands=(command,))
+    assert code == 1
+    assert "Create the database" in out and "karu migrate" not in out
+
+
+async def test_secret_keys_of_the_app_are_redacted() -> None:
+    command = _Failing(ConnectionError("Connection refused pin=1234"))
+    _, out = await _run("boom", commands=(command,), log_secret_keys=("pin",))
+    assert "1234" not in out
+
+
+async def test_a_worker_that_dies_on_a_server_logs_its_traceback() -> None:
+    logged: list[dict[str, Any]] = []
+
+    class _Logger:
+        def error(self, event: str, **fields: Any) -> None:
+            logged.append(fields)
+
+    command = _Failing(ConnectionError("Connection refused"))
+    command.with_ticks = True
+    app = App(Options(env=read_testing_env({"APP_ENV": "production"}), commands=(command,)))
+    app.logger = _Logger()
+    console = Console(app=app, commands=app.commands, console=RichConsole(file=io.StringIO()))
+    assert await console.arun(("boom",)) == 1
+    assert [fields["command"] for fields in logged] == ["boom"]
+    assert isinstance(logged[0]["exc_info"], ConnectionError)

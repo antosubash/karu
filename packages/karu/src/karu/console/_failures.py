@@ -1,31 +1,50 @@
-"""Say in a line why a command could not reach or change what it works on."""
+"""Say in a few lines why a command could not reach or change what it works on."""
 
 from __future__ import annotations
+
+import re
+from collections.abc import Collection
 
 from karu.log.scrubber import scrub_value
 
 __all__ = ["service_failure"]
 
-# Errors of these packages come from the database or Redis, not from a mistake in a command.
+# Errors of these packages come from the database or Redis.
 _SERVICE_PACKAGES = frozenset({"sqlalchemy", "redis", "psycopg", "sqlite3", "aiosqlite"})
-# What the error says (lower case), and what to do about it.
+_MISSING_TABLE = re.compile(r'no such table|relation "[^"]*" does not exist')
+# What a known failure says (lower case), and what to do about it. A failure that matches none
+# of these may well be a mistake in the code, so it keeps its traceback.
 _REMEDIES = (
-    (("no such table", "undefinedtable", "does not exist"), "Run `karu migrate`."),
+    (re.compile(r'database "[^"]*" does not exist'), "Create the database first."),
     (
-        ("connection refused", "could not connect", "connecting to", "connection failed"),
+        re.compile(r"connection refused|could not connect|connecting to|connection failed"),
         "Is the server running, and is the URL in your settings right?",
     ),
-    (("unable to open database",), "Does the folder of the DB_URL file exist and allow writing?"),
     (
-        ("not null constraint", "not-null constraint", "without a default", "contains null"),
-        "Give the new column a default, or make it nullable().",
+        re.compile(r"unable to open database"),
+        "Does the folder of the DB_URL file exist and allow writing?",
     ),
-    (("unique constraint",), "The row is already there."),
+    (
+        re.compile(r"not null constraint|not-null constraint|without a default|contains null"),
+        "A column that can't be empty has no value: give a new column a default, or make it "
+        "nullable().",
+    ),
+    (re.compile(r"unique constraint"), "A value that has to be unique is there already."),
 )
 
 
-def service_failure(exc: BaseException) -> str | None:
-    """The cause and remedy of a database or connection error, or ``None`` for any other."""
+def _remedy(command: str, cause: str) -> str | None:
+    if _MISSING_TABLE.search(cause):
+        if command.startswith("migrate"):
+            return "Does an earlier migration create that table?"
+        return "Run `karu migrate`."
+    return next((remedy for sign, remedy in _REMEDIES if sign.search(cause)), None)
+
+
+def service_failure(
+    command: str, exc: BaseException, *, secret_keys: Collection[str] = ()
+) -> str | None:
+    """The cause and remedy of a known database or connection error, else ``None``."""
     package = type(exc).__module__.partition(".")[0]
     # By name: karu.db can't be imported without the "db" extra.
     from_karu_db = any(cls.__module__ == "karu.db.errors" for cls in type(exc).__mro__)
@@ -33,8 +52,15 @@ def service_failure(exc: BaseException) -> str | None:
         return None
     text = str(exc).strip()
     cause = text.splitlines()[0] if text else type(exc).__name__
-    lines = [*getattr(exc, "__notes__", ()), f"{type(exc).__name__}: {cause}"]
-    lower = cause.lower()
-    lines += [remedy for signs, remedy in _REMEDIES if any(sign in lower for sign in signs)][:1]
-    lines.append("Re-run with --traceback or KARU_TRACEBACK=1 for the full error.")
-    return str(scrub_value("\n".join(lines)))
+    remedy = _remedy(command, cause.lower())
+    if remedy is None:
+        if not isinstance(exc, ConnectionError):
+            return None
+        remedy = "Is the server running, and is the URL in your settings right?"
+    lines = [
+        *getattr(exc, "__notes__", ()),
+        f"{type(exc).__name__}: {cause}",
+        remedy,
+        "Set KARU_TRACEBACK=1 to see the full error.",
+    ]
+    return str(scrub_value("\n".join(lines), extra_secret_keys=secret_keys))

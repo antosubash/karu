@@ -52,6 +52,22 @@ def _is_missing_extra_error(exc: RuntimeError | ImportError) -> bool:
     return "karu[" in msg and ("install" in lower or "requires" in lower or "required" in lower)
 
 
+def _report_failure(command: Command, ctx: ConsoleContext, exc: Exception) -> bool:
+    """Print a known database or connection failure in a few lines; ``False`` for any other."""
+    options = getattr(ctx.app, "options", None)
+    secret_keys = getattr(options, "log_secret_keys", ())
+    failure = service_failure(command.name, exc, secret_keys=secret_keys)
+    if failure is None:
+        return False
+    ctx.error(f"{command.name} failed. {failure}")
+    # A worker that dies on a server leaves its traceback in the app's log.
+    logger = getattr(ctx.app, "logger", None)
+    local = ctx.env_name.strip().lower() in ("local", "testing")
+    if logger is not None and not local and _wants_ticks(command, ctx):
+        logger.error("command.failed", command=command.name, exc_info=exc)
+    return True
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
@@ -88,18 +104,12 @@ async def _run_command(
             return int(await command.handle(ctx))
         finally:
             await lock.release()
-    except (RuntimeError, ImportError) as exc:
-        if _is_missing_extra_error(exc):
+    except Exception as exc:
+        if isinstance(exc, RuntimeError | ImportError) and _is_missing_extra_error(exc):
             ctx.error(str(exc))
             return 1
-        if show_traceback or (failure := service_failure(exc)) is None:
+        if show_traceback or not _report_failure(command, ctx, exc):
             raise
-        ctx.error(f"{command.name} failed. {failure}")
-        return 1
-    except Exception as exc:
-        if show_traceback or (failure := service_failure(exc)) is None:
-            raise
-        ctx.error(f"{command.name} failed. {failure}")
         return 1
 
 
@@ -140,12 +150,6 @@ class Console:
             self.register(cmd)
         for cmd in commands:
             self.register(cmd)
-
-    async def _dispatch(
-        self, command: Command, ctx: ConsoleContext, isolated_code: int | None
-    ) -> int:
-        show = self._show_traceback
-        return await _run_command(command, ctx, isolated_code, show_traceback=show)
 
     def register(self, command: Command) -> None:
         name = getattr(command, "name", "")

@@ -188,10 +188,14 @@ class Migrator:
                 )
         return out
 
-    async def missing(self) -> list[str]:
+    async def missing(self) -> list[MigrationStatus]:
         """Migrations the database has run that are no longer registered."""
         registered = {migration.name for migration in self.migrations}
-        return sorted(name for name in await self._applied_rows() if name not in registered)
+        return [
+            MigrationStatus(name=name, ran=True, batch=int(row["batch"]), ran_at=row["ran_at"])
+            for name, row in sorted((await self._applied_rows()).items())
+            if name not in registered
+        ]
 
     async def _run_unlocked(self) -> list[str]:
         existing_tables = set(await self.schema.tables())

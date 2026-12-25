@@ -20,7 +20,7 @@ from karu._internal.scope import (
     set_log_attrs,
 )
 from karu.metrics.collectors import record_http_finish, record_http_start
-from karu.middleware.base import MiddlewareStacks, compose
+from karu.middleware.base import Middleware, MiddlewareStacks, as_middleware, chain
 from karu.routing.matcher import CompiledRoute, CompiledRouter, Fallback
 from karu.tracing.context import parse_traceparent, set_trace_context
 from karu.web._exchange import HttpExchange, KernelSettings
@@ -95,9 +95,9 @@ class Kernel:
             access_level,
         )
 
-    def _stack_for(self, route: CompiledRoute) -> tuple[Any, ...]:
+    def _stack_for(self, route: CompiledRoute) -> tuple[Middleware, ...]:
         base = self._middleware.for_name(route.stack).without(route.without_middleware)
-        return (*base, *route.middleware) if route.middleware else base
+        return (*base, *map(as_middleware, route.middleware)) if route.middleware else base
 
     def _is_page(self, request: Request) -> bool:
         if is_api_path(request.path, self._api_prefix):
@@ -108,7 +108,7 @@ class Kernel:
         return request.is_inertia or "text/html" in accept or accept in ("", "*/*")
 
     async def _run_fallback(self, request: Request, fallback: Fallback) -> Response:
-        chain = guard_handler(fallback.handler)
+        handler = guard_handler(fallback.handler)
         if fallback.stack is not None:
             # In the web stack only pages run the group: an unknown API address must not start a
             # session, and a missing asset must not use up the messages flashed for the next
@@ -117,8 +117,8 @@ class Kernel:
             if fallback.stack == "web" and not self._is_page(request):
                 raise NotFoundError()
             base = self._middleware.for_name(fallback.stack).without(fallback.without)
-            chain = compose((*base, *fallback.middleware), chain)
-        resp = await chain(request)
+            handler = chain((*base, *map(as_middleware, fallback.middleware)), handler)
+        resp = await handler(request)
         check_unawaited(request)
         return resp
 
@@ -149,18 +149,18 @@ class Kernel:
         )
         if route.shareable:
             hide_visitor(request)
-        chain = compose(self._stack_for(route), guard_handler(route.handler))
+        handler = chain(self._stack_for(route), guard_handler(route.handler))
         if route.timeout is not None and route.timeout > 0:
             deadline = asyncio.timeout(route.timeout)
             try:
                 async with deadline:
-                    resp = await chain(request)
+                    resp = await handler(request)
             except TimeoutError as exc:
                 if not deadline.expired():
                     raise  # the handler's own TimeoutError, e.g. from a database call
                 raise RequestTimeoutError("Request handler timed out.") from exc
         else:
-            resp = await chain(request)
+            resp = await handler(request)
         check_unawaited(request)  # an un-awaited authorize() in route middleware fails closed too
         return resp
 

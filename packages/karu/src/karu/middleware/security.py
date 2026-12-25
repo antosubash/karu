@@ -48,10 +48,11 @@ class SecurityHeaders:
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
+        headers = resp.headers.mutablecopy()
         for name, value in self._headers.items():
-            if value and name not in resp.headers and _applies(value, name, request, resp):
-                resp = resp.with_header(name, value)
-        return resp
+            if value and name not in headers and _applies(value, name, request, resp):
+                headers[name] = value
+        return resp._clone(headers=headers)  # one copy instead of one for each header
 
 
 def _applies(value: str, name: str, request: Request, resp: Response) -> bool:

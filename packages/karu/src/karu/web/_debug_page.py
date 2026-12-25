@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from karu.i18n._translate import current_locale
+from karu.log._secret_text import normalize_extra_keys, redact_text
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web.request import Request
 from karu.web.response import Response
@@ -81,10 +82,7 @@ def scrub_secret_text(text: str, request: Request) -> str:
     """Redact secrets in ``text``, including the request's own secret header values."""
     keys = _app_secret_keys(request)
     values = {str(val) for key, val in request.headers.items() if _is_secret_header(key, keys)}
-    # First, while the values are still whole in ``text``, and one that has another in it before it.
-    for value in sorted(values - {""}, key=len, reverse=True):
-        text = text.replace(value, REDACTED)
-    return str(scrub_value(text, extra_secret_keys=keys))
+    return redact_text(text, normalize_extra_keys(keys), also=values)
 
 
 def _app_secret_keys(request: Request) -> Collection[str]:

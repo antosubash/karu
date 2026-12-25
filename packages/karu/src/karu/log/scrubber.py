@@ -154,7 +154,9 @@ class _Scrubber:
         repeats: Counter[str] = Counter()
         for k, item in fields.items():
             name = self.scrub_key(k)
-            if name != k and name in shown:
+            # Compare text only: a column, for example, refuses to be compared.
+            is_same = isinstance(k, str) and name == k
+            if isinstance(name, str) and not is_same and name in shown:
                 name = _next_free_key(name, shown, repeats)
             shown[name] = self.scrub(item, key=_key_text(k), parents=inside)
         return shown

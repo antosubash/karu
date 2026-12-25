@@ -64,13 +64,28 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
         ("Invalid option 'password=hunter2': unknown", f"Invalid option 'password={R}': unknown"),
         ("Command 'deploy --token hunter2': failed", f"Command 'deploy --token {R}': failed"),
         ("('password=hunter2', 3)", f"('password={R}', 3)"),
-        ("Invalid credentials: password='a b hunter2'", f"Invalid credentials: password={R}"),
-        ("Invalid credentials: password: hunter2 x", f"Invalid credentials: password: {R} x"),
+        ("Invalid credentials: password='a b hunter2'", f"Invalid credentials: {R}"),
+        ("Invalid credentials: password: hunter2 x", f"Invalid credentials: {R} {R} x"),
         ("Invalid credentials: a;password = hunter2 x", f"Invalid credentials: {R} x"),
         ("Invalid credentials: a;password='b hunter2' x", f"Invalid credentials: {R} x"),
-        ("Invalid token: Cookie: a=1; sid=hunter2", f"Invalid token: Cookie: {R}"),
+        ("Invalid token: Cookie: a=1; sid=hunter2", f"Invalid token: {R} {R}"),
         ('/x?a=1&password="b hunter2"', f"/x?a=1&password={R}"),
+        ("Invalid credentials: 'password': 'a hunter2' x", f"Invalid credentials: {R}: {R} x"),
+        ("password=hunter2-token==", f"password={R}"),
+        ("password=hunter2-secret:hunter2 a", f"password={R} a"),
+        ("Cookie: XSRF-TOKEN=abc; session=hunter2\nHost: a", f"Cookie: {R}\nHost: a"),
+        ("Authorization: token=abc, response=hunter2", f"Authorization: {R}"),
+        ('"Cookie: a="b"; sid=hunter2", 1', f'"Cookie: {R}", 1'),
+        (r'C:\"password": hunter2', rf'C:\"password": {R}'),
+        ("cookie='''hunter2''' x\nb = 1\nq = '''z'''", f"cookie={R}\nb = 1\nq = '''z'''"),
+        ('/x?user%5Bpassword%5D="b hunter2"&a=1', f"/x?user%5Bpassword%5D={R}&a=1"),
+        ("password%3D'hunter2'", f"password%3D{R}"),
+        ('/x?token=hunter2#top', f"/x?token={R}#top"),
+        ("a &password: hunter2 &password= hunter2", f"a &password: {R} &password= {R}"),
+        ("/x?" + "y" * 70 + "_token=hunter2", "/x?" + "y" * 70 + f"_token={R}"),
         # Source lines in a traceback
+        ("api_key: Optional[str] = 'a hunter2'", f"api_key: {R}"),
+        ("password=ab(c)-hunter2 b=1", f"password={R} b=1"),
         ("if password == 'hunter2':", f"if password == {R}:"),
         ("if password != 'hunter2':", f"if password != {R}:"),
         ("api_key: str = 'a hunter2'", f"api_key: {R}"),
@@ -195,6 +210,19 @@ def test_keys_that_differ_only_in_their_secret_are_all_kept() -> None:
     assert (line[f"token={R}"], line[f"token={R} (2)"]) == (1, 2)
 
 
+def test_a_key_that_refuses_to_be_compared_can_be_logged() -> None:
+    class Column:
+        __hash__ = object.__hash__
+
+        def __eq__(self, other: object) -> bool:
+            raise TypeError("no")
+
+        def __repr__(self) -> str:
+            return "User.posts"
+
+    assert scrub_value({Column(): 3, "a": 1}) == {"User.posts": 3, "a": 1}
+
+
 def test_names_that_an_app_adds_also_cover_longer_names() -> None:
     assert is_secret_key("user_pin", extra_secret_keys=["pin"])
     assert is_secret_key("userPin", extra_secret_keys=["pin"])
@@ -235,7 +263,9 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
         "\\", "password ", "password=\\'", "\\'password\\'", "'password': ", "password: a,", "%25",
         "%3D", "token%3D", "a-", "--token ", "https://a", "cookie: =\"", "cookie: a='", "cookie:",
         "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t", "25",
-        "token:cookie:", "'''cookie://", "a;password='", "password=';", "'a=", "password: a| b",
+        "token:cookie:", "'password\":", "'password': ", "'''cookie://", "cookie=\\'a\\'x\n", 
+        "cookie='''a''' x\n",
+        "\"cookie: a=\"", "a;password='", "password=';", "'a=", "password: a| b",
         "'cookie:",
         "'password=", "password:password=", "password=f(", "a;password=x(", "password=\'\'\'",
     ],

@@ -48,36 +48,27 @@ def task_id(task: ScheduledTask) -> str:
 
 
 async def on_starting(event: ScheduledTaskStarting) -> None:
-    await _save(event.task, event.started_at, status="running", duration_ms=None, error=None)
+    """Replace the last run, whatever its time says: another server's clock can be ahead."""
+    values = {"status": "running", "duration_ms": None, "error": None, **_times(event)}
+    row = {"task": task_id(event.task), **values}
+    await db.table(_TABLE).upsert([row], ["task"], list(values))
 
 
 async def on_finished(event: ScheduledTaskFinished) -> None:
-    await _save(
-        event.task,
-        event.started_at,
-        status="done",
-        duration_ms=event.duration_ms,
-        error=None,
-        succeeded_at=event.started_at,
-    )
+    await _end(event, status="done", error=None, succeeded_at=event.started_at)
 
 
 async def on_failed(event: ScheduledTaskFailed) -> None:
     error = str(without_secrets(f"{type(event.error).__name__}: {event.error}"))
     # PostgreSQL refuses NUL in a text, and UTF-8 half a character.
     error = error.replace("\0", "?").encode("utf-8", "replace").decode("utf-8")
-    await _save(
-        event.task,
-        event.started_at,
-        status="failed",
-        duration_ms=event.duration_ms,
-        error=error[:_ERROR_LENGTH],
-    )
+    await _end(event, status="failed", error=error[:_ERROR_LENGTH])
 
 
 async def on_skipped(event: ScheduledTaskSkipped) -> None:
     """Note that the scheduler is alive, although this task still runs."""
-    await _runs_of(event.task).update({"seen_at": now()})
+    if not event.by_hand:
+        await _run_of(event.task).update({"seen_at": now() + _ROUNDING})
 
 
 async def last_runs() -> dict[str, AdminTaskRun]:
@@ -91,16 +82,28 @@ def is_late(task: ScheduledTask, run: AdminTaskRun) -> bool:
 
     Only the task itself knows when a filter such as ``weekdays()`` lets it run.
     """
-    due = None if task.filter_labels else task.next_due(run.seen_at + _ROUNDING)
+    if task.filter_labels or run.seen_at is None:
+        return False
+    due = task.next_due(run.seen_at)
     return due is not None and due + _GRACE < now()
 
 
-async def _save(task: ScheduledTask, started_at: datetime, **values: object) -> None:
-    """Store a step of a run, unless a later run of the task has started since."""
-    values |= {"started_at": started_at, "seen_at": now()}
-    if not await _runs_of(task).where("started_at", "<=", started_at).update(values):
-        await db.table(_TABLE).upsert([{"task": task_id(task), **values}], ["task"])
+async def _end(event: ScheduledTaskFinished | ScheduledTaskFailed, **values: object) -> None:
+    """Store how a run ended, unless a later run of the task has started since."""
+    values |= {"duration_ms": event.duration_ms, **_times(event)}
+    earlier = _run_of(event.task).where("started_at", "<=", event.started_at)
+    if not await earlier.update(values):  # a filter can fail before the first run
+        await db.table(_TABLE).upsert([{"task": task_id(event.task), **values}], ["task"])
 
 
-def _runs_of(task: ScheduledTask) -> db.Query:
+def _times(
+    event: ScheduledTaskStarting | ScheduledTaskFinished | ScheduledTaskFailed,
+) -> dict[str, datetime]:
+    times = {"started_at": event.started_at}
+    if not event.by_hand:
+        times["seen_at"] = max(event.started_at + _ROUNDING, now())
+    return times
+
+
+def _run_of(task: ScheduledTask) -> db.Query:
     return db.table(_TABLE).where("task", task_id(task))

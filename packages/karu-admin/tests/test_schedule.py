@@ -109,9 +109,40 @@ async def test_a_long_task_is_not_late_but_one_whose_process_died_is() -> None:
         (await client.get(PAGE)).assert_see("Running since").assert_dont_see("Late")
         client.travel(timedelta(minutes=11))  # nobody looked at the schedule since
         (await client.get(PAGE)).assert_see("Running since").assert_see("Late")
+        # A press doesn't bring the scheduler back.
+        (await client.post(_run_address(client, 0))).assert_redirect(PAGE)
+        assert await client.app.wait_background()
+        (await client.get(PAGE)).assert_see("Running since").assert_see("Late")
         leave.set()
         assert (await running).ok
         (await client.get(PAGE)).assert_see("Done").assert_dont_see("Late")
+
+
+async def test_a_run_that_ends_just_before_the_next_does_not_hide_a_missed_one() -> None:
+    async with _open() as client:
+
+        def slow() -> None:
+            client.travel(timedelta(minutes=59, seconds=40))
+
+        client.app.schedule.call(slow).hourly()
+        await client.app.schedule.run_due_report(client.app)
+        client.travel(timedelta(minutes=5, seconds=30))
+        (await client.get(PAGE)).assert_see("Late")
+
+
+async def test_a_clock_that_was_ahead_does_not_stop_the_records() -> None:
+    fails = [False, True]
+
+    def sometimes() -> None:
+        if fails.pop(0):
+            raise RuntimeError("the later run")
+
+    async with _open(lambda s: s.call(sometimes).hourly()) as client:
+        client.travel(timedelta(days=1))
+        await client.app.schedule.run_due_report(client.app)
+        client.travel(timedelta(days=-1, hours=1))
+        await client.app.schedule.run_due_report(client.app)
+        (await client.get(PAGE)).assert_see("Failed").assert_see("the later run")
 
 
 async def test_an_older_run_does_not_replace_a_newer_one() -> None:

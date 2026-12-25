@@ -23,7 +23,7 @@ def _define_task_runs(t: Blueprint) -> None:
     t.string("task").unique()
     t.string("status")
     t.timestamp_tz("started_at")
-    t.timestamp_tz("seen_at")
+    t.timestamp_tz("seen_at").nullable()
     t.timestamp_tz("succeeded_at").nullable()
     t.float_("duration_ms").nullable()
     t.text("error").nullable()

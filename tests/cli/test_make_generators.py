@@ -262,7 +262,8 @@ def test_fields_reach_the_model_the_migration_and_the_factory(tmp_path: Path) ->
     target = scaffold_app("demo", dest_dir=tmp_path)
     fields = (
         "author:User editor:User? parent:Post? title subtitle:string? body:text price:decimal "
-        "weight:float serial:bigint starts_on published_at is_open views_count"
+        "weight:float serial:bigint starts_on published_at is_open views_count "
+        "starts_at ends_at opens_at:time closes_at:time ends_on status weekday:int"
     )
     for step in (
         ("make:model", "Post", *fields.split(), "-m", "-f"),
@@ -285,7 +286,9 @@ def test_fields_reach_the_model_the_migration_and_the_factory(tmp_path: Path) ->
         done = cli(target, *step)
         assert done.returncode == 0, done.stdout + done.stderr
     (target / "tests/feature/test_post_model.py").write_text(
-        """from karu.testing import TestClient
+        """import pytest
+from karu.db import ForeignKeyViolationError
+from karu.testing import TestClient
 
 from app.database.factories.post_factory import PostFactory
 from app.database.factories.tag_factory import TagFactory
@@ -297,11 +300,23 @@ async def test_rows_can_be_saved(client: TestClient) -> None:
         first = await PostFactory().for_parent(UserFactory(), relation="author").create()
         second = await PostFactory().create(author_id=first.author_id, parent_id=first.id)
         assert second.parent_id == first.id
+        assert first.ends_at > first.starts_at and first.ends_on > first.starts_on
+        assert first.closes_at > first.opens_at
+        assert first.status == "draft" and 0 <= first.weekday <= 6
+        with pytest.raises(ForeignKeyViolationError):  # its posts need the author
+            await client.app.db.table("users").where("id", first.author_id).delete()
         assert (await TagFactory().create()).slug
 """,
         encoding="utf-8",
     )
     assert_checks_pass(target)
+    post = (target / "app/models/post.py").read_text(encoding="utf-8")
+    assert "title: Mapped[str] = mapped_column(String(255))" in post
+    assert "opens_at: Mapped[time]\n" in post
+    migration = next((target / "app/database/migrations").glob("*_create_posts.py")).read_text()
+    assert 't.time("opens_at")' in migration
+    assert 'on_delete="restrict"' in migration and 'on_delete="set null"' in migration
+    assert "cascade" not in migration
     pages = (target / "app/models/page.py").read_text(encoding="utf-8")
     assert 'ForeignKey("wiki_pages.id")' in pages
     found = next((target / "app/database/migrations").glob("*_seen_at_to_tags.py")).read_text()
@@ -444,10 +459,9 @@ def test_make_model_hides_password_and_queued_listeners_type_check(tmp_path: Pat
     assert done.returncode == 0, done.stdout + done.stderr
 
     model = (target / "app/models/account.py").read_text(encoding="utf-8")
-    assert "password: Mapped[str] = mapped_column(info=orm.HIDDEN)" in model
-    assert (
-        "password_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)" in model
-    )
+    assert "password: Mapped[str] = mapped_column(String(255), info=orm.HIDDEN)" in model
+    assert "password_hash: Mapped[str | None] = mapped_column(" in model
+    assert "String(255), info=orm.HIDDEN, default=None" in model
     assert "api_password: Mapped[str] = mapped_column(info=orm.HIDDEN)" in model
     assert "    has_password: Mapped[bool]\n" in model
 

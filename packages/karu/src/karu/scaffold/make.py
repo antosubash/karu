@@ -70,8 +70,13 @@ __all__ = [
 def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[str]) -> str:
     related = [field.type for field in fields if field.target is not None]
     orm = "from sqlalchemy.orm import Mapped, mapped_column"
+    core = ["ForeignKey"] if related else []
+    if any(field.type == "string" for field in fields):
+        core.append("String")
     if related:
-        orm = f"from sqlalchemy import ForeignKey\n{orm}, relationship"
+        orm += ", relationship"
+    if core:
+        orm = f"from sqlalchemy import {', '.join(core)}\n{orm}"
     lines = []
     for field in fields:
         options = ""

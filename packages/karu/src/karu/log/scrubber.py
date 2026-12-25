@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import re
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping, Set, ValuesView
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from karu._internal.json import is_secret_type
 from karu.log._secret_text import (
+    OPTION_RE,
     REDACTED,
     SECRET_KEYS,
     names_secret,
@@ -96,6 +97,15 @@ def _is_pair(value: Any) -> bool:
     return isinstance(value[0], (str, bytes) if isinstance(value, tuple) else bytes)
 
 
+def _next_free_key(key: str, taken: Mapping[Any, Any], repeats: Counter[str]) -> str:
+    """``key`` with a number, for keys that differ only in the secret that was redacted."""
+    while True:
+        repeats[key] += 1
+        name = f"{key} ({repeats[key] + 1})"
+        if name not in taken:
+            return name
+
+
 class _Scrubber:
     """Redacts values with one set of secret key names."""
 
@@ -140,10 +150,14 @@ class _Scrubber:
             return self._scrub_text(repr(value))  # what the renderer would write
         if not isinstance(fields, Mapping):
             return self.scrub(fields, parents=inside)
-        return {
-            self.scrub_key(k): self.scrub(item, key=_key_text(k), parents=inside)
-            for k, item in fields.items()
-        }
+        shown: dict[Any, Any] = {}
+        repeats: Counter[str] = Counter()
+        for k, item in fields.items():
+            name = self.scrub_key(k)
+            if name != k and name in shown:
+                name = _next_free_key(name, shown, repeats)
+            shown[name] = self.scrub(item, key=_key_text(k), parents=inside)
+        return shown
 
     def scrub_key(self, key: Any) -> Any:
         """Return ``key`` as a key that a log line can have, without secrets."""
@@ -157,7 +171,7 @@ class _Scrubber:
         scrubbed: list[Any] = []
         option: str | None = None  # ``--password``, whose value is the next item of a command
         for item in items:
-            is_option = isinstance(item, str) and item.startswith("-")
+            is_option = isinstance(item, str) and OPTION_RE.match(item) is not None
             scrubbed.append(self.scrub(item, key=None if is_option else option, parents=parents))
             option = item if is_option and item.startswith("--") else None
         return scrubbed
@@ -167,13 +181,11 @@ class _Scrubber:
         value = member.value
         if isinstance(value, _PLAIN_TYPES):
             return member
-        if isinstance(value, str):
-            # ``PASSWORD = "password"`` names a field.
-            if self._names_secret(member.name) and not self._names_secret(value):
-                return REDACTED
-            before = value
-        else:
-            before = repr(value)
+        # ``PASSWORD = "password"`` names a field.
+        is_name = isinstance(value, str) and self._names_secret(value)
+        if self._names_secret(member.name) and not is_name:
+            return REDACTED
+        before = value if isinstance(value, str) else repr(value)
         cleaned = self.scrub(value, parents=parents)
         shown = cleaned if isinstance(cleaned, str) else repr(cleaned)
         return member if shown == before else cleaned
@@ -212,11 +224,14 @@ def make_scrub_processor(
         event_dict: MutableMapping[str, Any],
     ) -> MutableMapping[str, Any]:
         del logger, method_name
+        repeats: Counter[str] = Counter()
         for key in list(event_dict):
             value = scrubber.scrub(event_dict[key], key=str(key))
             shown = scrubber.scrub_key(key)
             if shown != key:
                 del event_dict[key]
+                if shown in event_dict:
+                    shown = _next_free_key(shown, event_dict, repeats)
             event_dict[shown] = value
         return event_dict
 

@@ -80,11 +80,11 @@ def scrub_headers(
 def scrub_secret_text(text: str, request: Request) -> str:
     """Redact secrets in ``text``, including the request's own secret header values."""
     keys = _app_secret_keys(request)
-    cleaned = str(scrub_value(text, extra_secret_keys=keys))
-    for key, val in request.headers.items():
-        if val and _is_secret_header(str(key), keys):
-            cleaned = cleaned.replace(str(val), REDACTED)
-    return cleaned
+    values = {str(val) for key, val in request.headers.items() if _is_secret_header(key, keys)}
+    # First, while the values are still whole in ``text``, and one that has another in it before it.
+    for value in sorted(values - {""}, key=len, reverse=True):
+        text = text.replace(value, REDACTED)
+    return str(scrub_value(text, extra_secret_keys=keys))
 
 
 def _app_secret_keys(request: Request) -> Collection[str]:

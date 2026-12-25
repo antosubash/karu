@@ -21,8 +21,12 @@ _HELPERS = {
     "_SEPARATOR_RE",
     "_PART_END_RE",
     "_QUERY_VALUE_RE",
-    "_FIELD_VALUE_RE",
-    "_HEADER_VALUE_RE",
+    "OPTION_RE",
+    "_ENCLOSED_VALUE_RE",
+    "_BARE_VALUE_RE",
+    "_ANNOTATED_RE",
+    "_HEADER_OBJECT_RE",
+    "_OPENING_QUOTE_RE",
     "_MAY_HOLD_SECRET_RE",
 }
 _SEARCHES = {

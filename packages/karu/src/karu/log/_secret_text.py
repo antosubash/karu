@@ -72,9 +72,10 @@ def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
 
 @lru_cache(maxsize=1024)
 def _is_secret_name(key: str, extra_keys: frozenset[str]) -> bool:
+    suffixes = (*_SECRET_KEY_SUFFIXES, *(f"_{name}" for name in extra_keys))
     last_part = next(filter(None, reversed(_PART_END_RE.split(key))), "")  # of ``card[pin]``
     return any(
-        name in SECRET_KEYS or name in extra_keys or name.endswith(_SECRET_KEY_SUFFIXES)
+        name in SECRET_KEYS or name in extra_keys or name.endswith(suffixes)
         for text in (key, last_part)
         for name in (_normalize_key(text), _normalize_key(_WORD_START_RE.sub("_", text)))
     )
@@ -107,51 +108,58 @@ _QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]{1,64})=")
 # ``user%5Bpassword%5D=x``, or a URL or JSON inside a query: ``next=%2Freset%3Ftoken%3Dx``. Each
 # further encoding turns the ``%`` into ``%25``.
 _ENCODED_NAME_RE = re.compile(
-    r"""(?:%(?:25)*[0-9A-F]{2}|(?<![\w%-]))([\w-]++)
-        (?:(?:%(?:25)*(?:5D|2[27]))++(?:%(?:25)*3[AD]|=)|%(?:25)*3[AD])""",
+    r"""(?:%(?:25){0,8}[0-9A-F]{2}|(?<![\w%-]))([\w-]++)
+        (?:(?:%(?:25){0,8}(?:5D|2[27]))++(?:%(?:25){0,8}3[AD]|=)|%(?:25){0,8}3[AD])""",
     re.VERBOSE | re.IGNORECASE,
 )
+# The start of an option in a command. A password such as ``-hunter2`` isn't one.
+_OPTION = r"(?:--[A-Za-z]|-[A-Za-z0-9]?(?:[\s'\"\\]|\Z))"
+OPTION_RE = re.compile(_OPTION)
 _FIELD_NAME_RE = re.compile(
-    r"""
+    rf"""
     # password=x, x-api-key: x, user[password]=x and API key: x
     (?<![\w-])((?:(?i:access|api|app|private|secret)[ ](?=(?i:key)\b))?[\w-]++)
-        \]?[^\S\n]*+(?::=|=>|[=:])[^\S\n]*+
+        \]?[^\S\n]*+(?:[:!]=|=>|==?=?|:)[^\S\n]*+
     # --password x
-    | (?<![\w-])(--[\w-]++)[ \t]++(?=[^\s-])
+    | (?<![\w-])(--[\w-]++)[ \t]++(?!{_OPTION})(?=\S)
     # 'password': 'x', also in JSON inside a string, and config['password'] = 'x'
-    | (?<!\\)(\\*+['"])([^'"\\\n]{1,64})\3\]?\s*+(?::=|=>|[=:])\s*+
+    | (?<!\\)(\\*+['"])([^'"\\\n]{{1,64}})\3\]?\s*+(?:[:!]=|=>|==?=?|:)\s*+
     # ('password', 'x') and [b'password', b'x']
-    | (?:\(b?|\[b)(\\*+['"])([^'"\\\n]{1,64})\5,\s*+
+    | (?:\(b?|\[b)(\\*+['"])([^'"\\\n]{{1,64}})\5,\s*+
     # ['--password', 'x']
-    | (?<!\\)(\\*+['"])(--[\w-]{1,64})\7,\s*+(?=\\*+['"][^-])
+    | (?<!\\)(\\*+['"])(--[\w-]{{1,64}})\7,\s*+(?=\\*+['"](?!{_OPTION}))
     """,
     re.VERBOSE,
 )
 
 # Punctuation ends a bare value only when no more of the value, or another field, follows it.
 _INSIDE_VALUE = r"(?=[\w!@#$%^*+~])(?!amp;|[\w-]{1,64}\]?[ ]?[=:])"
-_QUERY_VALUE_RE = re.compile(rf"(?:[^&#\s'\"]|['\"]{_INSIDE_VALUE})++")
+_QUERY_VALUE_RE = re.compile(rf"(?!['\"])(?:[^&#\s'\"]|['\"]{_INSIDE_VALUE})++")
 # A string that was cut off runs to the end of the line, so that the rest of a traceback stays
 # readable. An escaped one ends at a quote with as many backslashes as it started with.
-_QUOTED_VALUE = (
-    r"""b?(?:'(?:[^'\\]|\\.)*+'|"(?:[^"\\]|\\.)*+"|(\\++)(['"]).*?(?<!\\)\1\2|\\*+['"][^\n]*)"""
+_QUOTED = (
+    r"""(?i:[rbuf]{0,2})(?:\'{3}.*?\'{3}|"{3}.*?"{3}|(?:\'{3}|"{3})[^\n]*"""
+    r"""|'(?:[^'\\]|\\.)*+'|"(?:[^"\\]|\\.)*+"|(\\++)(['"]).*?(?<!\\)\1\2|\\*+['"][^\n]*)"""
 )
 _BRACKETED = r"[^()\[\]{}]"
 for _ in range(3):  # how deep a collection over several lines can be
     _BRACKETED = rf"(?:[^()\[\]{{}}]|[(\[{{]{_BRACKETED}*+[)\]}}])"
-_FIELD_VALUE_RE = re.compile(
-    rf"{_QUOTED_VALUE}"
-    rf"|[\w.]*[(\[{{](?:{_BRACKETED}*+[)\]}}]|[^\n]*)"  # a call or a collection
-    rf"|(?:[^\s,)\]}}&'\"]|[,&'\")\]}}]{_INSIDE_VALUE})++",
+_CALL_OR_COLLECTION = rf"[\w.]*[(\[{{](?:{_BRACKETED}*+[)\]}}]|[^\n]*)"
+_BARE = rf"(?:[^\s,)\]}}&'\"]|[,&'\")\]}}]{_INSIDE_VALUE})++"
+_ENCLOSED_VALUE_RE = re.compile(
+    rf"{re.escape(REDACTED)}|{_QUOTED}|{_CALL_OR_COLLECTION}(?:(?=[\w!@#$%^*+~]){_BARE})?",
     re.DOTALL,
 )
-# ``Cookie: a=1; b=2`` and ``Authorization: Digest user="x", response="y"`` take the whole line.
-_HEADER_VALUE_RE = re.compile(
-    rf"None(?=[,)\]}}])|{_QUOTED_VALUE}"
-    r"""|(?:=\\*+"[^"\r\n]*"|[^\r\n'"]|['"](?=\w))++""",
-    re.DOTALL,
-)
+_BARE_VALUE_RE = re.compile(_BARE)
+# The rest of ``api_key: str | None = 'x'`` after ``str``.
+_ANNOTATED_RE = re.compile(r"[ \t]*+(?:\|[ \t]*+[\w.\[\]]++[ \t]*+)*+=[ \t]*+")
+# ``Cookie: a=1; b=2`` and ``Authorization: Digest user="x", response="y"`` take the whole line,
+# but in ``f(cookie=make(a), b=1)`` the value ends before the comma.
 _HEADER_NAMES = ("authorization", "cookie")
+_HEADER_OBJECT_RE = re.compile(
+    rf"(?:None|{_QUOTED}|{_CALL_OR_COLLECTION})(?=[ \t]*+(?:[,)\]}}\r\n]|\Z))", re.DOTALL
+)
+_OPENING_QUOTE_RE = re.compile(r"\\{0,64}['\"]\Z")
 
 # Every match of a pattern above has one of these characters, which
 # ``tests/core/test_log_scrubber_speed.py`` proves. Most values in a log line, such as a path or
@@ -173,26 +181,92 @@ def redact_text(text: str, extra_keys: frozenset[str]) -> str:
         cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
     cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
     cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
-    cleaned = _redact_values(cleaned, extra_keys, _QUERY_NAME_RE, _QUERY_VALUE_RE)
+    cleaned = _redact_query(cleaned, extra_keys, _QUERY_NAME_RE)
     if "%" in text:
-        cleaned = _redact_values(cleaned, extra_keys, _ENCODED_NAME_RE, _QUERY_VALUE_RE)
-    return _redact_values(cleaned, extra_keys, _FIELD_NAME_RE, _FIELD_VALUE_RE)
+        cleaned = _redact_query(cleaned, extra_keys, _ENCODED_NAME_RE)
+    return _redact_fields(cleaned, extra_keys)
 
 
-def _redact_values(
-    text: str, extra_keys: frozenset[str], name_re: re.Pattern[str], value_re: re.Pattern[str]
-) -> str:
-    """Redact the value after each secret name; other values can hold such names themselves."""
+def _redact_query(text: str, extra_keys: frozenset[str], name_re: re.Pattern[str]) -> str:
     parts: list[str] = []
     done = 0
     for field in name_re.finditer(text):
-        name = field[field.lastindex or 0]
-        if field.start() < done or not names_secret(name, extra_keys):
+        if field.start() < done or not names_secret(field[1], extra_keys):
             continue
-        # Only a header that is written without quotes has spaces in its value.
-        is_header = field.lastindex == 1 and name.lower().endswith(_HEADER_NAMES)
-        takes_line = is_header and value_re is _FIELD_VALUE_RE
-        if value := (_HEADER_VALUE_RE if takes_line else value_re).match(text, field.end()):
+        if value := _QUERY_VALUE_RE.match(text, field.end()):
             parts += text[done : field.end()], REDACTED
             done = value.end()
     return "".join((*parts, text[done:]))
+
+
+def _redact_fields(text: str, extra_keys: frozenset[str]) -> str:
+    """Redact the value after each secret name; quoted values can hold such names themselves."""
+    parts: list[str] = []
+    done = 0  # everything before it is in ``parts``
+    is_bare = False  # whether the last redacted value was a bare one
+    position = 0
+    while field := _FIELD_NAME_RE.search(text, position):
+        group = field.lastindex or 0
+        position = field.end()
+        if field.start() < done and not is_bare:
+            position = done
+            continue
+        if not names_secret(field[group], extra_keys):
+            if group > 2:  # what is inside the quotes can be a field, as in 'password=x': 1
+                position = field.start(group)
+            continue
+        if group == 1 and _starts_with_secret_field(text, position, extra_keys):
+            continue
+        # In ``credentials: a;password='b c'`` the inner value goes on after the outer one.
+        end, bare = _find_value_end(text, field, is_inner=position <= done)
+        if end is None:
+            continue
+        if field.start() >= done:
+            parts += text[done : field.end()], REDACTED
+        if end >= done:
+            done, is_bare = end, bare
+        if not is_bare:
+            position = done
+    return "".join((*parts, text[done:]))
+
+
+def _starts_with_secret_field(text: str, position: int, extra_keys: frozenset[str]) -> bool:
+    """Whether the value there is a field, as in ``Invalid credentials: password='x'``."""
+    inner = _FIELD_NAME_RE.match(text, position)
+    return (
+        inner is not None
+        and inner.lastindex in (1, 2)
+        and names_secret(inner[1] or inner[2], extra_keys)
+    )
+
+
+def _find_value_end(text: str, field: re.Match[str], *, is_inner: bool) -> tuple[int | None, bool]:
+    """Where the value of ``field`` ends, or None without one, and whether it is a bare one.
+
+    A bare value inside another one ends where that one does, so ``is_inner`` skips it.
+    """
+    start = field.end()
+    if field.lastindex == 1 and field[1].lower().endswith(_HEADER_NAMES):
+        return _find_header_end(text, field), False
+    if value := _ENCLOSED_VALUE_RE.match(text, start):
+        return value.end(), False
+    if is_inner or not (value := _BARE_VALUE_RE.match(text, start)):
+        return None, True
+    if field.lastindex == 1 and (default := _ANNOTATED_RE.match(text, value.end())):
+        start = default.end()
+        if enclosed := _ENCLOSED_VALUE_RE.match(text, start):
+            return enclosed.end(), False
+        value = _BARE_VALUE_RE.match(text, start) or value
+    return value.end(), True
+
+
+def _find_header_end(text: str, field: re.Match[str]) -> int | None:
+    if value := _HEADER_OBJECT_RE.match(text, field.end()):
+        return value.end()
+    end_of_value = r"[\r\n]"
+    # In 'Cookie: a=1' the quote that opens before the name ends the header.
+    if quote := _OPENING_QUOTE_RE.search(text, max(0, field.start() - 65), field.start()):
+        end_of_value += rf"|(?<!\\){re.escape(quote[0])}(?!\w)"
+    end = re.compile(end_of_value).search(text, field.end())
+    stop = end.start() if end else len(text)
+    return stop if stop > field.end() else None

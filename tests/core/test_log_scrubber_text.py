@@ -54,7 +54,35 @@ _JSON = json.dumps({"password": 'hunter2"x', "size": 3})
         ("curl -H 'Cookie: a=1; b=hunter2' https://h", f"curl -H 'Cookie: {R}' https://h"),
         ("authorization=Token hunter2", f"authorization={R}"),
         ("Request(cookie=None, name='x')", f"Request(cookie={R}, name='x')"),
+        ('Cookie: prefs={"a":"b c"}; sid=hunter2\nHost: a', f"Cookie: {R}\nHost: a"),
+        ("Authorization: Digest user='a', response='hunter2'", f"Authorization: {R}"),
+        (r'{"h": "Cookie: p={\"a\":1}; b=hunter2", "c": 1}', f'{{"h": "Cookie: {R}", "c": 1}}'),
+        ("Request(cookie=Cookie(name='sid', value='hunter2'))", f"Request(cookie={R})"),
+        ("f(cookie={'sid': 'hunter2'}, a=1)", f"f(cookie={R}, a=1)"),
+        ("f(authorization=('ann', 'hunter2'))", f"f(authorization={R})"),
+        # Fields inside other text
+        ("Invalid option 'password=hunter2': unknown", f"Invalid option 'password={R}': unknown"),
+        ("Command 'deploy --token hunter2': failed", f"Command 'deploy --token {R}': failed"),
+        ("('password=hunter2', 3)", f"('password={R}', 3)"),
+        ("Invalid credentials: password='a b hunter2'", f"Invalid credentials: password={R}"),
+        ("Invalid credentials: password: hunter2 x", f"Invalid credentials: password: {R} x"),
+        ("Invalid credentials: a;password = hunter2 x", f"Invalid credentials: {R} x"),
+        ("Invalid credentials: a;password='b hunter2' x", f"Invalid credentials: {R} x"),
+        ("Invalid token: Cookie: a=1; sid=hunter2", f"Invalid token: Cookie: {R}"),
+        ('/x?a=1&password="b hunter2"', f"/x?a=1&password={R}"),
+        # Source lines in a traceback
+        ("if password == 'hunter2':", f"if password == {R}:"),
+        ("if password != 'hunter2':", f"if password != {R}:"),
+        ("api_key: str = 'a hunter2'", f"api_key: {R}"),
+        ("api_key: str | None = 'a hunter2'", f"api_key: {R}"),
+        ("password=f'a hunter2', b=1", f"password={R}, b=1"),
+        ('password = """a\n\'hunter2\'"""\nb = 1', f"password = {R}\nb = 1"),
+        ('password = """a \'hunter2\'\nb = 1', f"password = {R}\nb = 1"),
+        ("password=ab(c)hunter2 b=1", f"password={R} b=1"),
         # Command lines
+        ("mysql --password -hunter2 -h db", f"mysql --password {R} -h db"),
+        ("mysql --password -h h3 --token --b", "mysql --password -h h3 --token --b"),
+        ("['mysql', '--password', '-hunter2', '-h']", f"['mysql', '--password', {R}, '-h']"),
         ("mysql --password hunter2 -h db", f"mysql --password {R} -h db"),
         ("['mysql', '--password', 'hunter2', '-h']", f"['mysql', '--password', {R}, '-h']"),
         # Quoted names
@@ -123,6 +151,10 @@ class _Setting(enum.StrEnum):
     LINK = "/reset?token=hunter2"
 
 
+class _Binary(enum.Enum):
+    SECRET = b"hunter2"
+
+
 class _Plain(enum.Enum):
     PASSWORD = "password"  # the name of a field, not a secret
     NUMBER = 3
@@ -130,7 +162,13 @@ class _Plain(enum.Enum):
 
 
 def test_enum_members_and_paths_are_redacted() -> None:
-    values = [_Url.CACHE, *_Setting, Path("/x?token=hunter2"), PurePosixPath("password=hunter2")]
+    values = [
+        _Url.CACHE,
+        _Binary.SECRET,
+        *_Setting,
+        Path("/x?token=hunter2"),
+        PurePosixPath("password=hunter2"),
+    ]
     assert "hunter2" not in repr(scrub_value(values))
     assert "hunter2" not in repr([scrub_value(value) for value in values])
     kept = [*_Plain, Path("/srv/app")]
@@ -148,6 +186,21 @@ def test_keys_of_a_mapping_are_redacted() -> None:
         assert list(shown.values()) == [1, 2]
 
 
+def test_keys_that_differ_only_in_their_secret_are_all_kept() -> None:
+    shown = scrub_value({"/x?token=a": 1, "/x?token=b": 2, "/x?token=c": 3})
+    assert shown == {f"/x?token={R}": 1, f"/x?token={R} (2)": 2, f"/x?token={R} (3)": 3}
+    stream = io.StringIO()
+    create_logger(LogConfig(format="json"), stream=stream).info("x", **{"token=a": 1, "token=b": 2})
+    line = json.loads(stream.getvalue())
+    assert (line[f"token={R}"], line[f"token={R} (2)"]) == (1, 2)
+
+
+def test_names_that_an_app_adds_also_cover_longer_names() -> None:
+    assert is_secret_key("user_pin", extra_secret_keys=["pin"])
+    assert is_secret_key("userPin", extra_secret_keys=["pin"])
+    assert not is_secret_key("spin", extra_secret_keys=["pin"])
+
+
 def test_names_of_nested_fields_are_secret() -> None:
     for name in ("user[password]", "user.password", "user%5Bpassword%5D", "--api-key", "api key"):
         assert is_secret_key(name), name
@@ -162,6 +215,7 @@ def test_a_secret_option_of_a_command_is_redacted() -> None:
     command = ["mysql", "--password", "hunter2", "-h", "db"]
     assert scrub_value(command) == ["mysql", "--password", R, "-h", "db"]
     assert scrub_value(tuple(command)) == ("mysql", "--password", R, "-h", "db")
+    assert scrub_value(["--password", "-hunter2", "-h"]) == ["--password", R, "-h"]
     assert scrub_value([[b"cookie", b"hunter2"]])[0][1] == R
 
 
@@ -180,13 +234,17 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
     [
         "\\", "password ", "password=\\'", "\\'password\\'", "'password': ", "password: a,", "%25",
         "%3D", "token%3D", "a-", "--token ", "https://a", "cookie: =\"", "cookie: a='", "cookie:",
-        "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t",
+        "password=((", "password=[(\n", "password=a&", "password=[()", "cookie=\\", "\t", "25",
+        "token:cookie:", "'''cookie://", "a;password='", "password=';", "'a=", "password: a| b", "'cookie:",
+        "'password=", "password:password=", "password=f(", "a;password=x(", "password=\'\'\'",
     ],
 )  # fmt: skip
 def test_long_text_takes_linear_time(piece: str) -> None:
     text = piece * (60_000 // len(piece))
     started = time.perf_counter()
-    scrub_value([text, f"password={text}", SimpleNamespace(cookie=text)])
+    scrub_value(
+        [text, f"%{text}", f"password=;{text}", f"password={text}", SimpleNamespace(cookie=text)]
+    )
     assert time.perf_counter() - started < 1.5
 
 

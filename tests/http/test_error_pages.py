@@ -69,12 +69,16 @@ async def test_the_traceback_in_the_log_is_redacted() -> None:
 
 async def test_debug_answers_hide_the_secrets_that_the_log_hides() -> None:
     async def boom(request: Request) -> Response:
-        raise RuntimeError("pin_code=hunter2 password: hunter2 sent swordfish")
+        raise RuntimeError("pin_code=hunter2 sent swordfish and a=1; csrf-token=zz; sid=marlin")
 
     options = _options(
         lambda r: r.get("/boom", boom), env={"APP_DEBUG": "true"}, log_secret_keys=("pin_code",)
     )
-    headers = {"Pin-Code": "swordfish", "Referer": "http://h/reset?token=hunter2&page=1"}
+    headers = {
+        "Pin-Code": "swordfish",
+        "Referer": "http://h/reset?token=hunter2&page=1",
+        "Cookie": "a=1; csrf-token=zz; sid=marlin",
+    }
     async with TestClient(options) as client:
         for accept in (_HTML, _JSON):
             text = (await client.get("/boom", headers=headers | accept)).text
@@ -82,6 +86,7 @@ async def test_debug_answers_hide_the_secrets_that_the_log_hides() -> None:
             assert "[REDACTED]" in text
             assert "hunter2" not in text
             assert "swordfish" not in text
+            assert "marlin" not in text
 
 
 async def test_database_errors_answer_with_their_status() -> None:

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import sys
+from collections.abc import Generator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +18,7 @@ __all__ = [
     "TraceContext",
     "active_traceparent",
     "active_tracer",
+    "continue_trace",
     "current_trace_context",
     "extract_sql_operation",
     "extract_url_span_attrs",
@@ -117,6 +120,29 @@ def set_trace_context(ctx: TraceContext | None) -> None:
     unit = current_unit()
     if unit is not None:
         unit.set_extra(_TRACE_CONTEXT_KEY, ctx)
+
+
+@contextlib.contextmanager
+def continue_trace(traceparent: str | None, *, leave_span: bool) -> Generator[None]:
+    """Make a stored ``traceparent`` the parent of the spans that start in the block.
+
+    With ``leave_span``, it also replaces a span that is active around the block, such as that of
+    the code that runs a queue worker. A missing or damaged ``traceparent`` changes nothing.
+    """
+    ctx = parse_traceparent(traceparent)
+    if ctx is None:
+        yield
+        return
+    set_trace_context(ctx)
+    otel: Any = sys.modules.get("opentelemetry.context") if leave_span else None
+    if otel is None:
+        yield
+        return
+    token = otel.attach(otel.Context())
+    try:
+        yield
+    finally:
+        otel.detach(token)
 
 
 def active_traceparent() -> str | None:

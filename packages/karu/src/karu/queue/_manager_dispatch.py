@@ -20,6 +20,7 @@ from karu.queue._report import log_job_event, report_queue_error
 from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
 from karu.queue.chains import Batch, BatchOutcome
 from karu.queue.contracts import JobEnvelope, now_ts, runs_inline
+from karu.tracing.context import active_traceparent
 
 __all__ = [
     "dispatch_batch_impl",
@@ -49,7 +50,10 @@ async def _push_observed(
             if runs_inline(drv):
                 await _run_inline(manager, drv, envelopes, ignore_failures=ignore_failures)
             else:
-                await push_many(drv, envelopes)
+                parent = active_traceparent()  # this span, if there is a tracer
+                await push_many(
+                    drv, [replace(e, traceparent=parent or e.traceparent) for e in envelopes]
+                )
                 for env in envelopes:
                     record_queue_job(manager.app, env.queue, "dispatched")
         except BaseException as exc:

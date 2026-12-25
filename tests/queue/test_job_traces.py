@@ -13,6 +13,7 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+import karu.tracing
 from karu import App, Options, Routes, require_app
 from karu.config.env import read_testing_env
 from karu.httpclient import Client
@@ -72,6 +73,14 @@ def _app(tracer: Any = None, driver: str = "memory") -> App:
     )
 
 
+def _trace_ids(spans: Sequence[ReadableSpan], *names: str) -> set[str]:
+    return {
+        f"{span.context.trace_id:032x}"
+        for span in spans
+        if span.name in names and span.context is not None
+    }
+
+
 def _named(spans: Sequence[ReadableSpan], name: str) -> list[ReadableSpan]:
     return [span for span in spans if span.name == name]
 
@@ -110,8 +119,43 @@ async def test_a_job_continues_the_trace_of_its_request(how: str, driver: str, r
             assert sent.headers["traceparent"].split("-")[1] == _TRACE_ID
 
 
-async def test_a_job_forwards_the_trace_without_a_tracer() -> None:
-    app = _app()
+async def test_a_worker_inside_another_span_keeps_the_traces_apart() -> None:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    app = _app(OTelTracer(provider))
+    with HttpFake():
+        async with TestClient(app) as client:
+            await client.get("/one", headers={"traceparent": _INCOMING})
+            async with app.scope(), karu.tracing.start("cron"):
+                await Worker(app.queue, stop_when_empty=True).run()
+                async with karu.tracing.start("after"):
+                    pass
+    spans = exporter.get_finished_spans()
+    assert _trace_ids(spans, "queue.process", "http.client") == {_TRACE_ID}
+    assert _trace_ids(spans, "cron") == _trace_ids(spans, "after") != {_TRACE_ID}
+
+
+@pytest.mark.parametrize("chain", [False, True])
+async def test_a_job_joins_the_trace_of_its_dispatch_outside_a_request(chain: bool) -> None:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    app = _app(OTelTracer(provider))
+    with HttpFake():
+        async with app:
+            async with app.scope():
+                jobs = [_SendWebhook(), _SendWebhook()] if chain else [_SendWebhook()]
+                await app.queue.dispatch_chain(jobs)
+            await Worker(app.queue, stop_when_empty=True).run()
+    spans = exporter.get_finished_spans()
+    assert len(_named(spans, "queue.process")) == len(jobs)
+    assert len(_trace_ids(spans, "queue.dispatch", "queue.process", "http.client")) == 1
+
+
+@pytest.mark.parametrize("driver", ["memory", "sync"])
+async def test_a_job_forwards_the_trace_without_a_tracer(driver: str) -> None:
+    app = _app(driver=driver)
     with HttpFake() as fake:
         async with TestClient(app) as client:
             await client.get("/one", headers={"traceparent": _INCOMING})

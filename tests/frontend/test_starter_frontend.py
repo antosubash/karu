@@ -347,3 +347,10 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
     )
     assert "home" in route_res.stdout
     assert "api.ping" in route_res.stdout
+
+
+def test_new_apps_have_the_stylesheet_of_the_starter() -> None:
+    # The browser tests only open the starter.
+    template = REPO_ROOT / "packages/karu/src/karu/_starter_template"
+    path = "resources/css/app.css"
+    assert (template / path).read_text("utf-8") == (STARTER_ROOT / path).read_text("utf-8")

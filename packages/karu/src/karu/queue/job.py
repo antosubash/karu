@@ -116,6 +116,7 @@ def job(
     max_wait: float | None = ...,
     middleware: tuple[Any, ...] = ...,
     after_commit: bool = ...,
+    dont_retry: type[BaseException] | tuple[type[BaseException], ...] = ...,
 ) -> JobDecorator: ...
 def job(
     target: Any = None,
@@ -131,6 +132,7 @@ def job(
     max_wait: float | None = _UNSET,
     middleware: tuple[Any, ...] = _UNSET,
     after_commit: bool = _UNSET,
+    dont_retry: type[BaseException] | tuple[type[BaseException], ...] = _UNSET,
 ) -> Any:
     """Decorate a job class or async/sync function with default queue metadata.
 
@@ -140,6 +142,8 @@ def job(
 
     ``debounce_for`` waits that many seconds after each dispatch and then runs only the latest one;
     ``max_wait`` caps the wait when dispatches keep coming.
+
+    After an error of a class in ``dont_retry``, the job fails at once, whatever ``tries`` says.
     """
     explicit: dict[str, Any] = {
         "queue": queue,
@@ -151,6 +155,7 @@ def job(
         "debounce_for": debounce_for,
         "max_wait": max_wait,
         "after_commit": after_commit,
+        "dont_retry": dont_retry,
     }
     if unique_for is not _UNSET:
         validate_unique_for(unique_for)

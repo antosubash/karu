@@ -493,3 +493,21 @@ def test_app_boot_validates_seeders() -> None:
     s2 = seeder("dup", lambda _db: None)
     with pytest.raises(StartupError, match="Duplicate seeder name"):
         App(Options(seeders=(s1, s2)))
+
+
+@dataclass
+class _Plain:
+    name: str
+
+
+def test_a_factory_that_no_longer_fits_its_model_is_named() -> None:
+    class StaleFactory(Factory[_Plain]):
+        model = _Plain
+
+        def definition(self, fake: Any) -> dict[str, Any]:
+            return {"old_name": "x"}
+
+    with pytest.raises(TypeError) as caught:
+        StaleFactory().make()
+    (note,) = caught.value.__notes__
+    assert "StaleFactory gave ['old_name']" in note

@@ -11,6 +11,7 @@ import pytest
 from scaffolded_apps import assert_checks_pass, cli, run
 
 from karu.scaffold import scaffold_app
+from karu.scaffold._fields import Field
 from karu.scaffold._make_migration import create_migration_file, register_migration
 from karu.scaffold._registry import append_entry
 
@@ -255,6 +256,146 @@ def test_classes_in_a_package_file_are_imported_from_the_package(tmp_path: Path)
     for name in ("tell_readers", "__init__"):
         written = (target / f"app/listeners/{name}.py").read_text()
         assert "from app.events import PostPublished\n" in written
+
+
+def test_fields_reach_the_model_the_migration_and_the_factory(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    fields = (
+        "author:User editor:User? parent:Post? title subtitle:string? body:text price:decimal "
+        "weight:float serial:bigint starts_on published_at is_open views_count"
+    )
+    for step in (
+        ("make:model", "Post", *fields.split(), "-m", "-f"),
+        ("make:model", "Tag", "slug", "-m", "-f"),
+        ("make:model", "OrganizationMembership", "name", "-m", "--table=memberships"),
+        (
+            "make:model",
+            "Invitation",
+            "organization_membership:OrganizationMembership?",
+            "second_membership:OrganizationMembership",
+            "post:Post",
+            "-m",
+            "-f",
+        ),
+        ("make:model", "Page", "above:Page?", "--table=wiki_pages", "-m"),
+        ("make:migration", "add_note_and_seen_at_to_tags"),
+        ("make:migration", "add_owner_to_tags", "owner:User"),
+        ("make:migration", "add_from_and_class_to_users"),
+    ):
+        done = cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    (target / "tests/feature/test_post_model.py").write_text(
+        """from karu.testing import TestClient
+
+from app.database.factories.post_factory import PostFactory
+from app.database.factories.tag_factory import TagFactory
+from app.database.factories.user_factory import UserFactory
+
+
+async def test_rows_can_be_saved(client: TestClient) -> None:
+    async with client.refresh_database():
+        first = await PostFactory().for_parent(UserFactory(), relation="author").create()
+        second = await PostFactory().create(author_id=first.author_id, parent_id=first.id)
+        assert second.parent_id == first.id
+        assert (await TagFactory().create()).slug
+""",
+        encoding="utf-8",
+    )
+    assert_checks_pass(target)
+    pages = (target / "app/models/page.py").read_text(encoding="utf-8")
+    assert 'ForeignKey("wiki_pages.id")' in pages
+    found = next((target / "app/database/migrations").glob("*_seen_at_to_tags.py")).read_text()
+    assert 't.string("note", 255).nullable()' in found
+    assert 't.timestamp_tz("seen_at").nullable()' in found
+
+
+@pytest.mark.parametrize(
+    ("field", "advice"),
+    [
+        ("title:strin", "Unknown type 'strin' of title"),
+        ("Title", "write name:type"),
+        ("id:int", "'id' already means something else"),
+        ("class", "'class' already means something else"),
+        ("relationship:string?", "'relationship' already means something else"),
+        ("date:date?", "'date' already means something else"),
+        ("owner:Team", "make:model Team"),
+        ("name", "The field 'name' is there twice"),
+    ],
+)
+def test_wrong_fields_are_refused(tmp_path: Path, field: str, advice: str) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    done = cli(target, "make:model", "Post", "name", field)
+    assert done.returncode == 1
+    assert advice in " ".join((done.stdout + done.stderr).split())
+    assert not (target / "app/models/post.py").exists()
+
+
+def test_a_relation_follows_the_table_and_the_key_of_its_model(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    model = target / "app/models/account.py"
+    assert cli(target, "make:model", "Account").returncode == 0
+    source = model.read_text(encoding="utf-8")
+    key = "    id: Mapped[int] = mapped_column(primary_key=True, init=False)\n"
+    for base, python, column in (
+        ("Uuid7Key", "UUID", "uuid"),
+        ("UlidKey", "str", "ulid"),
+    ):
+        changed = source.replace(key, "").replace("(orm.", f"(orm.{base}, orm.")
+        model.write_text(changed.replace('"accounts"', '"ledger"'), encoding="utf-8")
+        done = cli(target, "make:model", f"{column.title()}Order", "account:Account", "-m")
+        assert done.returncode == 0, done.stdout + done.stderr
+        written = (target / f"app/models/{column}_order.py").read_text(encoding="utf-8")
+        assert f'account_id: Mapped[{python}] = mapped_column(ForeignKey("ledger.id"))' in written
+        (path,) = (target / "app/database/migrations").glob(f"*_create_{column}_orders.py")
+        assert f't.{column}("account_id").index().constrained("ledger"' in path.read_text()
+    model.write_text(source.replace(key, key.replace("int", "bytes")), encoding="utf-8")
+    done = cli(target, "make:model", "Refund", "account:Account")
+    assert done.returncode == 1
+    assert "write the relation by hand" in " ".join((done.stdout + done.stderr).split())
+
+
+def test_a_relation_finds_its_model_from_another_folder(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    folder = "--dir=app/billing/models"
+    for step in (("Bill", "payer:User", folder), ("Line", "bill:Bill", folder)):
+        done = cli(target, "make:model", *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    models = target / "app/billing/models"
+    assert "from app.models.user import User" in (models / "bill.py").read_text(encoding="utf-8")
+    line = (models / "line.py").read_text(encoding="utf-8")
+    assert "from app.billing.models.bill import Bill" in line
+    for step in (
+        ("make:migration", "add_bill_to_users", "bill:Bill"),
+        ("make:model", "Loose", "--dir=.", "-f"),
+    ):
+        done = cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    # app/models can't import from a folder that imports app/models.
+    assert cli(target, "make:model", "Receipt", "bill:Bill").returncode == 1
+    (factory,) = target.rglob("loose_factory.py")
+    assert "from loose import Loose" in factory.read_text(encoding="utf-8")
+
+
+def test_a_long_required_field_stays_valid_python() -> None:
+    line = Field("a" * 90, "string").model()
+    compile(f"class Post:\n{line}", "post.py", "exec")
+
+
+def test_a_migration_name_gives_usable_columns_once(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    done = cli(target, "make:migration", "add_2fa_to_users")
+    assert done.returncode == 1
+    assert "Invalid column '2fa'" in done.stdout + done.stderr
+    assert cli(target, "make:migration", "add_note_and_note_to_users").returncode == 0
+    (path,) = (target / "app/database/migrations").glob("*_note_to_users.py")
+    assert path.read_text(encoding="utf-8").count('t.string("note"') == 1
+
+
+def test_a_created_table_has_its_own_columns_once(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    done = cli(target, "make:migration", "create_posts", "title", "created_at")
+    assert done.returncode == 1
+    assert "'created_at' already means something else" in done.stdout + done.stderr
 
 
 def test_handlers_follow_what_the_app_can_show(tmp_path: Path) -> None:

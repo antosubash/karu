@@ -26,6 +26,7 @@ __all__ = [
     "is_keyword",
     "make_params",
     "module_defining",
+    "package_of",
     "snake_case",
     "target_dir",
     "uses_flat_layout",
@@ -71,9 +72,17 @@ def module_defining(folder: Path, name: str) -> str | None:
     return None
 
 
+def package_of(directory: Path, root: Path | None) -> str:
+    """The dotted name of a folder of code."""
+    resolved = directory.resolve()
+    if root is not None and resolved.is_relative_to(root.resolve()):
+        return ".".join(resolved.relative_to(root.resolve()).parts)
+    return ".".join(resolved.parts[-2:])
+
+
 def import_path(package: str, module: str) -> str:
     """Where to import from what ``module`` of ``package`` defines."""
-    return package if module == "__init__" else f"{package}.{module}"
+    return package if module == "__init__" else f"{package}.{module}".lstrip(".")
 
 
 def class_name(c: ConsoleContext, *, prefix: str = "") -> str | None:

@@ -3,7 +3,7 @@
 Posts that a user writes and may publish later. These commands made the files, except the action, which has no generator. Then they were filled in:
 
 ```bash
-uv run python main.py make:model Post -m -f
+uv run python main.py make:model Post author:User title body:text 'published_at?' -m -f
 uv run python main.py make:policy Post
 uv run python main.py make:seeder PostSeeder
 uv run python main.py make:handler Posts
@@ -40,8 +40,7 @@ from karu.schema import Blueprint, Schema
 
 def _define(t: Blueprint) -> None:
     t.id()
-    t.foreign_id("user_id").index()
-    t.foreign("user_id", "users", on_delete="cascade")
+    t.foreign_id("author_id").index().constrained("users", on_delete="cascade")
     t.string("title", 200)
     t.text("body")
     t.timestamp_tz("published_at").nullable().index()
@@ -80,7 +79,7 @@ class Post(orm.Timestamps, Base):
     __tablename__ = "posts"
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     title: Mapped[str]
     body: Mapped[str]
     published_at: Mapped[datetime | None] = mapped_column(default=None)
@@ -106,7 +105,7 @@ from app.models.user import User
 
 
 def _is_author(user: User, post: Post) -> bool:
-    return post.user_id == user.id
+    return post.author_id == user.id
 
 
 class PostPolicy:
@@ -134,7 +133,7 @@ if TYPE_CHECKING:
 
 
 class PostFactory(Factory[Post]):
-    """``await PostFactory().create(user_id=user.id)`` saves one draft."""
+    """``await PostFactory().create(author_id=user.id)`` saves one draft."""
 
     model = Post
 
@@ -158,7 +157,7 @@ from app.database.factories.user_factory import UserFactory
 
 async def _run(db: DB) -> None:
     author = await UserFactory().create(db=db)
-    await PostFactory().count(10).create_many({"user_id": author.id}, db=db)
+    await PostFactory().count(10).create_many({"author_id": author.id}, db=db)
 
 
 PostSeeder = seeder("posts", _run)
@@ -226,7 +225,7 @@ async def store(request: Request) -> Response:
         raise UnauthorizedError
     form = await validate_request(request, PostForm)
     async with db.session() as session:
-        session.add(Post(user_id=user.id, title=form.title, body=form.body))
+        session.add(Post(author_id=user.id, title=form.title, body=form.body))
     inertia.flash("status", _("Post saved."), request=request)
     return redirect("/posts", status=303)
 
@@ -540,8 +539,8 @@ from app.database.factories.user_factory import UserFactory
 async def test_anyone_can_list_published_posts(client: TestClient) -> None:
     async with client.refresh_database():
         author = await UserFactory().create()
-        await PostFactory().create(user_id=author.id, title="Hello", published_at=now())
-        await PostFactory().create(user_id=author.id, title="A draft")
+        await PostFactory().create(author_id=author.id, title="Hello", published_at=now())
+        await PostFactory().create(author_id=author.id, title="A draft")
         page = (await client.get("/posts")).assert_ok().assert_inertia("Posts/Index")
         assert [post["title"] for post in page.props["posts"]["items"]] == ["Hello"]
 
@@ -559,7 +558,7 @@ async def test_a_member_can_write_a_post_with_a_title(client: TestClient) -> Non
 async def test_only_the_author_can_change_or_delete_a_post(client: TestClient) -> None:
     async with client.refresh_database():
         author, other = await UserFactory().count(2).create_many()
-        post = await PostFactory().create(user_id=author.id)
+        post = await PostFactory().create(author_id=author.id)
         new = {"title": "New", "body": "Text"}
         with client.without_csrf():
             client.acting_as(other)
@@ -588,7 +587,7 @@ from app.notifications.post_is_online import PostIsOnline
 async def test_publishing_queues_a_mail_to_the_author(client: TestClient) -> None:
     async with client.refresh_database():
         author = await UserFactory().create()
-        post = await PostFactory().create(user_id=author.id)
+        post = await PostFactory().create(author_id=author.id)
         client.acting_as(author)
         with client.fake_queue() as queue, client.without_csrf():
             (await client.post(f"/posts/{post.id}/published")).assert_status(303)
@@ -598,7 +597,7 @@ async def test_publishing_queues_a_mail_to_the_author(client: TestClient) -> Non
 async def test_the_author_gets_the_mail(client: TestClient) -> None:
     async with client.refresh_database():
         author = await UserFactory().create()
-        post = await PostFactory().create(user_id=author.id)
+        post = await PostFactory().create(author_id=author.id)
         with client.fake_notifications() as sent:
             await MailAuthor(post_id=post.id).handle()
             assert sent.sent(PostIsOnline)
@@ -607,7 +606,7 @@ async def test_the_author_gets_the_mail(client: TestClient) -> None:
 async def test_the_command_publishes_drafts(client: TestClient) -> None:
     async with client.refresh_database():
         author = await UserFactory().create()
-        await PostFactory().create(user_id=author.id)
+        await PostFactory().create(author_id=author.id)
         result = await client.command().run("posts:publish-drafts", "--limit=5")
         assert "Published 1 posts." in result.output
 ```
@@ -629,8 +628,8 @@ from app.database.factories.user_factory import UserFactory
 async def test_shows_only_what_a_reader_may_see(client: TestClient) -> None:
     async with client.refresh_database():
         author = await UserFactory().create()
-        draft = await PostFactory().create(user_id=author.id)
-        post = await PostFactory().create(user_id=author.id, published_at=now())
+        draft = await PostFactory().create(author_id=author.id)
+        post = await PostFactory().create(author_id=author.id, published_at=now())
         shown = await client.get(f"/api/posts/{post.id}")
         assert shown.assert_ok().json().keys() == {"id", "title", "published_at"}
         (await client.get(f"/api/posts/{draft.id}")).assert_not_found()

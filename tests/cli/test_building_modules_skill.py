@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -32,7 +33,7 @@ def test_the_example_module_works_in_a_new_app(tmp_path: Path) -> None:
     commands = re.findall(r"^uv run python main\.py (make:.*)$", text, re.MULTILINE)
     assert len(commands) == 13
     for command in commands:
-        done = cli(target, *command.split())
+        done = cli(target, *shlex.split(command))
         assert done.returncode == 0, done.stdout + done.stderr
 
     examples = EXAMPLE.findall(text)

@@ -151,6 +151,14 @@ user = await user_factory.create()
 
 Chaining methods (`count`, `state`, `sequence`, `with_seed`, `unique`, `for_parent`, `has`) return `Self`, so helper methods on a `Factory` subclass stay typed across chains (`UserFactory().admin().count(3)`).
 
+Give a row its parent with `for_parent()`, and its children with `has()`:
+
+```python
+await PostFactory().create(author_id=user.id)
+await PostFactory().for_parent(UserFactory(), relation="author").create()
+await UserFactory().has(PostFactory(), 3, relation="author").create()
+```
+
 ## Seeders (`karu.seed`)
 
 Define seeders with `Seeder`, `FunctionSeeder`, or `seeder(name, fn)` (where `fn` receives `db` positionally: `async def seed_users(db: DB) -> None: ...`, wrapped via `UserSeeder = seeder("users", seed_users)`), register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:

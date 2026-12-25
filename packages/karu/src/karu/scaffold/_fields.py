@@ -1,0 +1,247 @@
+"""The ``name:type`` fields of ``make:model`` and ``make:migration``, such as ``title:string``."""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections.abc import Callable, Container, Iterable
+from dataclasses import dataclass
+from keyword import kwlist
+from pathlib import Path
+
+from karu.scaffold._make_base import module_defining
+
+__all__ = [
+    "FIELD_HELP",
+    "MODEL_NAMES",
+    "TABLE_NAMES",
+    "Field",
+    "Target",
+    "find_target",
+    "guess_fields",
+    "import_lines",
+    "model_folders",
+    "parse_fields",
+]
+
+_FIELD_RE = re.compile(r"([a-z][a-z0-9_]*)(?::([A-Za-z][A-Za-z0-9_]*))?(\?)?")
+TABLE_NAMES = frozenset({"id", "created_at", "updated_at"})
+# Fields can't have these names: the base class or the body of the class uses them.
+MODEL_NAMES = frozenset(
+    {*TABLE_NAMES, *kwlist, "metadata", "registry", "mapped_column", "relationship"}
+    | {"bool", "date", "datetime", "float", "int", "str"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Kind:
+    """How one type is written in a migration, a model and a factory."""
+
+    column: str
+    python: str
+    fake: str
+    imports: tuple[str, ...] = ()  # for the annotation
+    fake_imports: tuple[str, ...] = ()
+
+
+_DECIMAL = "from decimal import Decimal"
+_NOW, _TODAY = "from karu.dates import now", "from karu.dates import today"
+_KINDS = {
+    "string": _Kind('string("{name}", 255)', "str", "fake.sentence(nb_words=3)"),
+    "text": _Kind('text("{name}")', "str", "fake.paragraph()"),
+    "int": _Kind('integer("{name}")', "int", "fake.random_int()"),
+    "bigint": _Kind('big_integer("{name}")', "int", "fake.random_int()"),
+    "float": _Kind('float_("{name}")', "float", "1.5"),
+    "bool": _Kind('boolean("{name}")', "bool", "False"),
+    "decimal": _Kind(
+        'decimal("{name}", 10, 2)', "Decimal", 'Decimal("9.99")', (_DECIMAL,), (_DECIMAL,)
+    ),
+    "date": _Kind('date("{name}")', "date", "today()", ("from datetime import date",), (_TODAY,)),
+    "datetime": _Kind(
+        'timestamp_tz("{name}")', "datetime", "now()", ("from datetime import datetime",), (_NOW,)
+    ),
+}
+_KEYS = {
+    "Uuid7Key": _Kind('uuid("{name}")', "UUID", "", ("from uuid import UUID",)),
+    "UlidKey": _Kind('ulid("{name}")', "str", ""),
+    "": _Kind('foreign_id("{name}")', "int", ""),
+}
+FIELD_HELP = (
+    f"Fields as name:type, where the type is {', '.join(_KINDS)}, or a model, as in "
+    "author:User. End with ? when it may be empty."
+)
+_FAKE_BY_NAME = {"name": "fake.name()", "email": "fake.email()", "slug": "fake.slug()"}
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    """The model that a relation points to."""
+
+    name: str
+    table: str
+    key: str = ""  # the class in karu.orm that gives it its id, or empty for a number
+    module: str = ""
+
+
+def model_folders(root: Path) -> list[Path]:
+    """Where an app keeps its models: ``app/models`` first, then other ``models`` folders."""
+    app = root / "app"
+    usual = app / "models"
+    return [usual, *sorted(path for path in app.rglob("models") if path != usual)]
+
+
+def find_target(name: str, folders: Iterable[Path]) -> tuple[Target, Path]:
+    """Read a model's table and key from its file, without running it."""
+    for folder in folders:
+        module = module_defining(folder, name)
+        if module is None:
+            continue
+        tree = ast.parse((folder / f"{module}.py").read_text(encoding="utf-8"))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
+        values = {
+            ast.unparse(target): node.value
+            for node in cls.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+        }
+        table = values.get("__tablename__")
+        named = isinstance(table, ast.Constant) and isinstance(table.value, str)
+        bases = {ast.unparse(base).rpartition(".")[2] for base in cls.bases}
+        key = next((key for key in ("Uuid7Key", "UlidKey") if key in bases), "")
+        id_type = next(
+            (
+                ast.unparse(node.annotation)
+                for node in cls.body
+                if isinstance(node, ast.AnnAssign) and ast.unparse(node.target) == "id"
+            ),
+            None,
+        )
+        if not named or (not key and id_type != "Mapped[int]"):
+            raise ValueError(f"Can't read the table and id of {name}: write the relation by hand.")
+        return Target(name, str(ast.literal_eval(table)), key, module), folder
+    raise ValueError(f"There is no {name} model in app/models. Create it first: make:model {name}")
+
+
+@dataclass(frozen=True, slots=True)
+class Field:
+    """One column. ``author:User`` is the column ``author_id`` and the relation ``author``."""
+
+    name: str
+    type: str
+    nullable: bool = False
+    relation: str | None = None
+    target: Target | None = None  # what the relation points to
+
+    @property
+    def _kind(self) -> _Kind:
+        return _KINDS[self.type] if self.target is None else _KEYS[self.target.key]
+
+    def migration(self) -> str:
+        """Its lines in a migration."""
+        ending = ".nullable()" if self.nullable else ""
+        if self.target is None:
+            return f"    t.{self._kind.column.format(name=self.name)}{ending}\n"
+        # The rows go with the one they belong to, or stay when they can do without it.
+        on_delete = "set null" if self.nullable else "cascade"
+        rule = f'.constrained("{self.target.table}", on_delete="{on_delete}")'
+        return _wrapped(f"    t.{self._kind.column.format(name=self.name)}{ending}.index(){rule}")
+
+    def model(self, relation_options: str = "") -> str:
+        """Its lines in a model."""
+        python = f"{self._kind.python} | None" if self.nullable else self._kind.python
+        args = [f'ForeignKey("{self.target.table}.id")'] if self.target else []
+        args += ["default=None"] if self.nullable else []
+        value = f" = mapped_column({', '.join(args)})" if args else ""
+        line = _wrapped(f"    {self.name}: Mapped[{python}]{value}")
+        if self.relation is None:
+            return line
+        related = f"{self.type} | None" if self.nullable else self.type
+        call = f"relationship({relation_options}init=False)"
+        return line + _wrapped(f"    {self.relation}: Mapped[{related}] = {call}")
+
+    def factory(self) -> str | None:
+        """Its entry in a factory. The caller gives what a relation points to."""
+        if self.relation is not None or self.nullable:
+            return None
+        value = _FAKE_BY_NAME.get(self.name) if self.type == "string" else None
+        return f'"{self.name}": {value or self._kind.fake}'
+
+    def imports(self) -> tuple[str, ...]:
+        return self._kind.imports
+
+    def factory_imports(self) -> tuple[str, ...]:
+        return self._kind.fake_imports if self.factory() else ()
+
+
+def _wrapped(line: str) -> str:
+    """The line, with the arguments of its last call on their own line when it is too long."""
+    if len(line) <= 100 or not line.endswith(")"):
+        return f"{line}\n"
+    depth = 0
+    for at in range(len(line) - 1, 0, -1):
+        depth += {")": 1, "(": -1}.get(line[at], 0)
+        if depth == 0:
+            return f"{line[: at + 1]}\n        {line[at + 1 : -1]}\n    )\n"
+    return f"{line}\n"
+
+
+def parse_fields(
+    raw: Iterable[str], find: Callable[[str], Target], *, taken: Container[str] = ()
+) -> list[Field]:
+    """The fields of a command line. Raises ``ValueError`` that says which one is wrong.
+
+    ``find`` looks up the model of a relation. ``taken`` has names that are used already.
+    """
+    fields: list[Field] = []
+    for text in raw:
+        match = _FIELD_RE.fullmatch(text)
+        if match is None:
+            raise ValueError(f"Invalid field {text!r}: write name:type, e.g. title:string.")
+        name, kind, optional = match[1], match[2] or _guess(match[1]), match[3] is not None
+        relation = name.removesuffix("_id") if kind[0].isupper() else None
+        if relation is None and kind not in _KINDS:
+            raise ValueError(f"Unknown type {kind!r} of {name}: use {', '.join(_KINDS)}.")
+        names = (f"{relation}_id", relation) if relation else (name,)
+        for used in names:
+            if used in taken:
+                raise ValueError(f"Invalid field {text!r}: {used!r} already means something else.")
+            if any(used in (field.name, field.relation) for field in fields):
+                raise ValueError(f"The field {used!r} is there twice.")
+        fields.append(Field(names[0], kind, optional, relation, find(kind) if relation else None))
+    return fields
+
+
+def guess_fields(names: Iterable[str]) -> list[Field]:
+    """Added columns of which only the names are known."""
+    fields = {name: Field(name, _guess(name)) for name in names}
+    for name in fields:
+        if re.fullmatch(r"[a-z][a-z0-9_]*", name) is None:
+            raise ValueError(f"Invalid column {name!r}: start it with a letter.")
+    return list(fields.values())
+
+
+def _guess(name: str) -> str:
+    """The type of a field without one, from the usual endings."""
+    if name.endswith("_id"):
+        return "bigint"  # no foreign key: the name does not say for sure which table
+    if name.endswith("_at"):
+        return "datetime"
+    if name.endswith(("_on", "_date")):
+        return "date"
+    if name.startswith(("is_", "has_")):
+        return "bool"
+    if name.endswith("_count"):
+        return "int"
+    return "string"
+
+
+def import_lines(lines: Iterable[str]) -> str:
+    """``from module import name`` statements, sorted and with one for each module."""
+    names: dict[str, set[str]] = {}
+    for line in lines:
+        module, _, name = line.removeprefix("from ").partition(" import ")
+        names.setdefault(module, set()).add(name)
+    return "".join(
+        f"from {module} import {', '.join(sorted(found))}\n"
+        for module, found in sorted(names.items())
+    )

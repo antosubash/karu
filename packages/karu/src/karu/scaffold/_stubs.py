@@ -48,11 +48,10 @@ MODEL = '''"""{name} model."""
 
 from __future__ import annotations
 
-from karu import orm
-from sqlalchemy.orm import Mapped, mapped_column
-
+{python_imports}from karu import orm
+{sqlalchemy_imports}
 from app.models.base import Base
-
+{model_imports}
 
 class {name}(orm.Timestamps, Base):
     """A persisted row of the ``{table}`` table."""
@@ -60,16 +59,15 @@ class {name}(orm.Timestamps, Base):
     __tablename__ = "{table}"
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    name: Mapped[str]
-'''
+{fields}'''
 
 FACTORY = '''"""Factory producing {name} rows for tests and seeders."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+{python_imports}from typing import TYPE_CHECKING, Any
 
-from karu.factory import Factory
+{karu_imports}from karu.factory import Factory
 
 from {model_module} import {name}
 
@@ -78,13 +76,12 @@ if TYPE_CHECKING:
 
 
 class {name}Factory(Factory[{name}]):
-    """``await {name}Factory().count(3).create_many()`` inside an app scope."""
+    """{about}"""
 
     model = {name}
 
     def definition(self, fake: Faker) -> dict[str, Any]:
-        return {{"name": fake.name()}}
-'''
+{definition}'''
 
 MIGRATION_CREATE = '''"""Migration: {snake}."""
 
@@ -116,8 +113,7 @@ from karu.schema import Blueprint, Schema
 
 
 def _define(t: Blueprint) -> None:
-    t.string("{column}", 255).nullable()
-
+{columns}
 
 async def up(schema: Schema) -> None:
     """Alter the {table} table."""

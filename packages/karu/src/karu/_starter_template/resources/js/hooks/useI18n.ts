@@ -4,6 +4,8 @@ import { usePage } from "@inertiajs/react";
 /** What Karu shares in the `i18n` prop: messages from `locales/<locale>/LC_MESSAGES/frontend.po`. */
 export interface I18nProps {
   locale: string;
+  /** Which way that language is written. */
+  dir: "ltr" | "rtl";
   locales: string[];
   /** The language's own messages first, then those of the languages it falls back to. */
   catalogs: { messages: Record<string, string | string[]>; plural: number[] }[];

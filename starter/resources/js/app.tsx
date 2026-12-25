@@ -1,5 +1,6 @@
 import "../css/app.css";
 import { createInertiaApp } from "@inertiajs/react";
+import { followPageLanguage } from "./lib/language";
 import { inertiaOptions } from "./inertia";
 import { karuLive } from "./lib/karuLive";
 
@@ -9,3 +10,5 @@ void createInertiaApp({
   ...inertiaOptions,
   live: karuLive(), // connects only while a page has live props
 });
+
+followPageLanguage(); // <html lang dir>, which a visit without a reload leaves alone

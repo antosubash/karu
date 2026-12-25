@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{ locale() }}">
+<html lang="{{ locale() }}" dir="{{ direction() }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,7 +8,7 @@
     {{ vite("resources/js/app.tsx") }}
     {{ inertia_head }}
   </head>
-  <body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+  <body class="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
     {{ inertia_body }}
   </body>
 </html>

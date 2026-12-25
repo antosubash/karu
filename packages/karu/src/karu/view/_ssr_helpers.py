@@ -24,6 +24,7 @@ from karu.i18n import (
     ngettext,
     npgettext,
     pgettext,
+    text_direction,
 )
 from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS
 from karu.session.session import current_session
@@ -141,6 +142,7 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("pgettext", pgettext)
     engine.register_function("npgettext", npgettext)
     engine.register_function("locale", current_locale)
+    engine.register_function("direction", text_direction)
     engine.register_filter("json", _json_filter)
     engine.register_filter("dateformat", _formatter(format_date))
     engine.register_filter("datetimeformat", _formatter(format_datetime))

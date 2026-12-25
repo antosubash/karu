@@ -68,7 +68,11 @@ def summary(name: str, count: int, status: str) -> list[str]:
 - **`pgettext(context, text)`** keeps apart equal texts that need different translations. `npgettext` combines both.
 - **`gettext_noop(text)`** marks a constant. Module-level code runs before there is a language, so translate it where you use it.
 
-Jinja templates have the same functions as globals, plus `locale()`: `<html lang="{{ locale() }}">` and `{{ _("Hello {name}", name=user.name) }}`. The result is escaped as usual. Don't translate in a `{% set %}` at the top of a file that others `{% import %}`: Jinja runs it once and keeps the first visitor's language. Translate inside the macro instead.
+Jinja templates have the same functions as globals, plus `locale()` and `direction()`: `<html lang="{{ locale() }}" dir="{{ direction() }}">` and `{{ _("Hello {name}", name=user.name) }}`. The result is escaped as usual. Don't translate in a `{% set %}` at the top of a file that others `{% import %}`: Jinja runs it once and keeps the first visitor's language. Translate inside the macro instead.
+
+## Right to left
+
+`direction()` in a template, and `karu.i18n.text_direction()` in Python, give `"rtl"` for languages such as Arabic, Hebrew and Persian, and `"ltr"` otherwise. `karu new` apps set it on `<html>`, and React apps keep `lang` and `dir` in step after visits that don't reload the page (`resources/js/lib/language.ts`). `useI18n().dir` has the same value. In your styles, say start and end rather than left and right, such as Tailwind's `ms-4` and `text-start`, and flip arrows with `rtl:rotate-180`.
 
 ## Which language is used
 
@@ -143,7 +147,7 @@ Translate your own texts as usual: `raise ValueError(_("Title is required."))` i
 
 ## React
 
-Every page receives the `i18n` prop with the messages of `frontend.po`. The browser keeps it, so it's sent once per language. `useI18n` from `resources/js/hooks/useI18n.ts` reads it:
+Every page receives the `i18n` prop with the messages of `frontend.po`. For dates from the server, `karu new` apps have `<DateTime value={post.created_at} />` (`resources/js/components/DateTime.tsx`), which shows them in the reader's language and time zone. The browser keeps it, so it's sent once per language. `useI18n` from `resources/js/hooks/useI18n.ts` reads it:
 
 ```tsx
 import { useI18n } from "../hooks/useI18n";

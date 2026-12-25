@@ -1,1 +1,6 @@
 @import "tailwindcss";
+
+/* Light or dark, as the system is set: also scrollbars and form controls. */
+:root {
+  color-scheme: light dark;
+}

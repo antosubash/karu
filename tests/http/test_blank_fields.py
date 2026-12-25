@@ -1,12 +1,12 @@
-"""A form field left blank takes the model's default, and messages name their field."""
+"""A form field left blank takes the model's default."""
 
 from __future__ import annotations
 
 import time
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import pytest
-from pydantic import MISSING, AliasPath, BaseModel, Field, field_validator
+from pydantic import MISSING, AliasPath, BaseModel, FailFast, Field, RootModel
 
 from karu import App, Options, Routes
 from karu.config import read_testing_env
@@ -113,35 +113,6 @@ async def test_a_password_left_blank_twice_is_confirmed() -> None:
         assert response.status_code == 200, response.text
 
 
-class _Line(BaseModel):
-    unit_price: float = Field(gt=0)
-    line_code: str
-
-    @field_validator("line_code")
-    @classmethod
-    def _known(cls, value: str) -> str:
-        if value != "a":
-            raise ValueError("That code is not known.")
-        return value
-
-
-async def test_messages_name_their_field_in_one_style() -> None:
-    env = read_testing_env({"APP_KEY": generate_key()})
-    async with App(Options(env=env)) as app, app.scope():
-        with pytest.raises(ValidationError) as caught:
-            await validate(_Line, {"unit_price": 0, "line_code": "b"})
-    assert caught.value.errors == {
-        "unit_price": ["The unit price field: Input should be greater than 0"],
-        "line_code": ["That code is not known."],
-    }
-
-
-async def test_validate_refuses_its_arguments_the_wrong_way_round() -> None:
-    for data, model in (({"name": "x"}, _Row), (_Row(name="x"), _Row), ("{}", _Row)):
-        with pytest.raises(TypeError, match=r"expects \(model_cls, data\)"):
-            await validate(data, model)  # ty: ignore[invalid-argument-type]
-
-
 class _Cat(BaseModel):
     kind: Literal["cat"]
     note: str = "purrs"
@@ -157,35 +128,35 @@ class _Note(BaseModel):
 
 
 class _Shapes(BaseModel):
-    pet: _Cat | _Dog
-    tagged: _Cat | _Dog = Field(discriminator="kind")
     rows: dict[str, _Note] = Field(default_factory=dict)
     count: int = Field(1, validation_alias=AliasPath("meta", "c"))
     dotted: int = Field(2, alias="item.count")
     code: str = Field("", min_length=2)
 
 
-async def test_blank_fields_in_unions_aliases_and_keys_with_dots() -> None:
-    env = read_testing_env({"APP_KEY": generate_key()})
-    async with App(Options(env=env)) as app, app.scope():
-        sent = {
-            "pet": {"kind": "cat", "note": None},
-            "tagged": {"kind": "dog", "note": None},
-            "rows": {"x.y": {"note": None}},
-            "meta": {"c": None},
-            "item.count": None,
-            "code": None,
-        }
-        blanks = {"pet.note", "tagged.note", "rows.x.y.note", "meta.c", "item.count", "code"}
-        read = await validate(_Shapes, _blank_input(sent, blanks))
-    assert read.model_dump() == {
-        "pet": {"kind": "cat", "note": "purrs"},
-        "tagged": {"kind": "dog", "note": "barks"},
-        "rows": {"x.y": {"note": ""}},
-        "count": 1,
-        "dotted": 2,
-        "code": "",
-    }
+async def test_blank_fields_in_dicts_aliases_and_keys_with_dots() -> None:
+    sent = {"rows": {"x.y": {"note": None}}, "meta": {"c": None}, "item.count": None, "code": None}
+    read = await _validated(_Shapes, sent, {"rows.x.y.note", "meta.c", "item.count", "code"})
+    assert read.model_dump() == {"rows": {"x.y": {"note": ""}}, "count": 1, "dotted": 2, "code": ""}
+
+
+class _Mode(BaseModel):
+    mode: Literal["a", "b"] = "a"
+    name: str = "x"
+
+
+async def test_a_blank_choice_takes_its_default() -> None:
+    read = await _validated(_Mode, {"mode": None, "name": None}, {"mode", "name"})
+    assert (read.mode, read.name) == ("a", "x")
+
+
+class _Pets(BaseModel):
+    pet: _Cat | _Dog
+
+
+async def test_a_blank_field_inside_a_union_stays_required() -> None:
+    with pytest.raises(ValidationError):
+        await _validated(_Pets, {"pet": {"kind": "cat", "note": None}}, {"pet.note"})
 
 
 async def test_a_blank_entry_of_a_dict_or_list_is_not_dropped() -> None:
@@ -238,3 +209,88 @@ async def _tags(request: Request) -> Response:
     except ValidationError as exc:
         return json_response({key: exc.old_input[key] for key in ("tags", "count")})
     return json_response({})
+
+
+class _Root(RootModel[list[_Row]]):
+    pass
+
+
+class _Code(BaseModel):
+    code: str = Field("", min_length=2)
+
+
+class _Plain(BaseModel):
+    a: str = "m"
+
+
+class _Either(BaseModel):
+    v: _Plain | dict[str, int]
+
+
+class _Strict(BaseModel):
+    note: str | MISSING = MISSING
+
+
+class _Holder(BaseModel):
+    pet: _Strict
+
+
+class _FailFast(BaseModel):
+    rows: Annotated[list[_Row], FailFast()]
+
+
+class _Pair(BaseModel):
+    pw: str = ""
+
+
+class _Pairs(BaseModel):
+    rows: list[_Pair]
+
+    @staticmethod
+    def rules() -> list[Any]:
+        return [field("rows.*.pw", Confirmed("rows.*.pw2"))]
+
+
+async def _validated(model: type[Any], content: Any, blanks: set[str]) -> Any:
+    env = read_testing_env({"APP_KEY": generate_key()})
+    async with App(Options(env=env)) as app, app.scope():
+        return await validate(model, _blank_input(content, blanks))
+
+
+async def test_a_list_as_the_whole_body_takes_defaults() -> None:
+    read = await _validated(_Root, [{"name": "a", "note": None}], {"0.note"})
+    assert read.root[0].note == ""
+
+
+async def test_a_default_that_the_type_refuses_is_used_when_it_is_the_only_blank() -> None:
+    assert (await _validated(_Code, {"code": None}, {"code"})).code == ""
+
+
+@pytest.mark.parametrize(
+    ("model", "content", "blank"),
+    [
+        (_Either, {"v": {"a": None}}, "v.a"),
+        (_Holder, {"pet": {"note": None}}, "pet.note"),
+    ],
+)
+async def test_a_union_or_missing_field_does_not_let_a_blank_through(
+    model: type[BaseModel], content: dict[str, Any], blank: str
+) -> None:
+    with pytest.raises(ValidationError):
+        await _validated(model, content, {blank})
+
+
+async def test_a_fail_fast_list_does_not_exhaust_the_stack() -> None:
+    rows = [{"name": "a", "note": None} for _ in range(3000)]
+    blanks = {f"rows.{index}.note" for index in range(len(rows))}
+    with pytest.raises(ValidationError):
+        await _validated(_FailFast, {"rows": rows}, blanks)
+    assert len((await _validated(_FailFast, {"rows": rows[:5]}, blanks)).rows) == 5
+
+
+@pytest.mark.parametrize("order", [1, -1])
+async def test_a_blank_confirmation_is_looked_for_in_its_own_row(order: int) -> None:
+    rows = [{"pw": "", "pw2": ""}, {"pw": ""}][::order]
+    with pytest.raises(ValidationError) as caught:
+        await _validated(_Pairs, {"rows": rows}, set())
+    assert list(caught.value.errors) == [f"rows.{1 if order == 1 else 0}.pw"]

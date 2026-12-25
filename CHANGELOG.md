@@ -15,14 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Brand:** the default theme has a new look: a blue-green accent on cool grays, with slightly rounder corners. **Apps that don't set these tokens change color when they upgrade.** To keep the old look, pass `ThemeTokens(bg=ColorPair("#f8fafc", "#0f1419"), surface=ColorPair("#ffffff", "#171d24"), surface_subtle=ColorPair("#f1f5f9", "#1e2630"), border=ColorPair("#dce3ec", "#2b3544"), ink=ColorPair("#0f172a", "#eef2f7"), ink_muted=ColorPair("#4b586c", "#98a6b8"), accent=ColorPair("#1d4ed8", "#60a5fa"), on_accent=ColorPair("#ffffff", "#09111f"), danger=ColorPair("#be123c", "#fb7185"), danger_surface=ColorPair("#fff1f2", "#3b1320"), radius="0.5rem")` to your `Brand(tokens=...)`.
 - **`karu new --ssr`:** new apps have a page header with the brand's logo or name, and styles for forms, cards, messages and buttons. The defaults use `:where()`, so any class of your own overrides them.
-- **Validation:** messages name fields one way. Underscores become spaces (`The first name field is required.`), and Pydantic's messages name their field (`The quantity field: Input should be greater than 0`). Tests that assert the old text need updating.
-- **Validation:** `FileRule` and `ImageRule` give the size limit in readable units (`must not exceed 2 MB`) instead of bytes. Apps with translations have a new message to translate: `The {field} must not exceed {size}.`
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Fixed
 
 - **Validation:** a blank form field with a default, such as `slug: str = ""` or `count: int = 1`, is no longer refused as required. It gets its default. This also fixes creating a page in the page builder with only a title. A password and its confirmation that are both left blank count as matching.
-- **Validation:** `validate()` called with its arguments the wrong way round raises a `TypeError` that says so.
 
 ## [0.0.4] - 2026-12-25
 

@@ -11,8 +11,7 @@ from pydantic import PlainValidator, WithJsonSchema
 from pydantic_core import PydanticCustomError
 from starlette.datastructures import UploadFile
 
-from karu.i18n._translate import tr
-from karu.number.format import file_size
+from karu.i18n._translate import tr, trn
 from karu.validation._mime import SNIFF_BYTES, sniff_mime
 from karu.validation.rule import ValidationContext
 
@@ -109,10 +108,11 @@ class FileRule:
         if self._max_bytes is not None and total_size > self._max_bytes:
             errors.append(
                 self._message
-                or tr(
-                    "The {field} must not exceed {size}.",
+                or trn(
+                    "The {field} must not exceed {n} byte.",
+                    "The {field} must not exceed {n} bytes.",
+                    self._max_bytes,
                     field=ctx.label,
-                    size=file_size(self._max_bytes, max_precision=2),
                 )
             )
         if self._mimes:

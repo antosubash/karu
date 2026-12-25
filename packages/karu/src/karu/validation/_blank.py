@@ -6,16 +6,22 @@ A browser sends an empty string for a field that was not filled in, which Karu r
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
-from typing import Any, Literal, get_args, get_origin
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from typing import Any, get_args, get_origin
 
-from pydantic import MISSING
+from pydantic import MISSING, RootModel
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.fields import FieldInfo
 
-from karu._internal.annotations import field_infos, input_keys, union_choices, unwrap
+from karu._internal.annotations import (
+    annotation_of,
+    field_infos,
+    input_keys,
+    union_choices,
+    unwrap,
+)
 from karu.validation._format import is_blank_error
-from karu.validation._typed import UNRESOLVED, locate_one
 
 __all__ = ["Keys", "replaced", "with_defaults"]
 
@@ -38,54 +44,30 @@ def _keys_of(content: Any, loc: Iterable[str | int]) -> Keys | None:
     return tuple(keys) if keys and node in (None, "") else None
 
 
-def _ruled_out(choice: Any, parent: Any) -> bool:
-    """Whether a tag that the client sent, such as ``kind``, names another union member."""
-    if not isinstance(parent, Mapping):
-        return False
-    for name, info in field_infos(choice).items():
-        if get_origin(info.annotation) is Literal:
-            keys = input_keys(choice, name, info)
-            sent = [parent[k[0]] for k in keys if len(k) == 1 and k[0] in parent]
-            if sent and sent[0] not in get_args(info.annotation):
-                return True
-    return False
+def _field_at(tp: Any, keys: tuple[str, ...]) -> FieldInfo | None:
+    """Return the field that reads the value at ``keys``, or ``None`` if there is none.
 
-
-def _declarations(
-    cls: Any, content: Any, keys: Keys, branches: dict[Any, Any]
-) -> list[FieldInfo | None]:
-    """Return the fields that may read the value at ``keys``, over every union member.
-
-    ``None`` stands for a member that would read it as an entry of a ``dict``.
+    It follows the declared types only, and stops at a union: which member reads the input
+    is for Pydantic to say, so a blank field inside one stays as it is.
     """
-    found: list[FieldInfo | None] = []
-    parent = content
-    for depth in range(len(keys)):
-        if depth:
-            parent = parent[keys[depth - 1]]
-        owner: Any = cls
-        if depth:
-            names = [str(key) for key in keys[:depth]]
-            owner = locate_one(cls, content, names, branches).annotation
-        if owner is UNRESOLVED:
-            continue
-        owner = unwrap(owner)
-        rest = tuple(map(str, keys[depth:]))
-        for choice in map(unwrap, union_choices(owner) or [owner]):
-            kind = get_origin(choice) or choice
-            is_dict = isinstance(kind, type) and issubclass(kind, Mapping)
-            if is_dict and not field_infos(choice) and len(rest) == 1:
-                found.append(None)
-            if _ruled_out(choice, parent):
-                continue
-            for name, info in field_infos(choice).items():
-                if any(tuple(map(str, k)) == rest for k in input_keys(choice, name, info)):
-                    found.append(info)
-    return found
-
-
-def _has_default(info: FieldInfo | None) -> bool:
-    return info is not None and not info.is_required() and info.default is not MISSING
+    tp = unwrap(tp)
+    if union_choices(tp):
+        return None
+    if isinstance(tp, type) and issubclass(tp, RootModel):
+        return _field_at(field_infos(tp)["root"].annotation, keys)
+    for name, info in field_infos(tp).items():
+        for path in input_keys(tp, name, info):
+            if keys[: len(path)] == tuple(map(str, path)):
+                rest = keys[len(path) :]
+                return _field_at(annotation_of(info), rest) if rest else info
+    args = get_args(tp)
+    kind = get_origin(tp)
+    if len(keys) > 1 and isinstance(kind, type) and args:
+        if issubclass(kind, Mapping):
+            return _field_at(args[-1], keys[1:])
+        if issubclass(kind, (Sequence, AbstractSet)):
+            return _field_at(args[0], keys[1:])
+    return None
 
 
 def replaced(content: Any, changes: Mapping[Keys, Any]) -> Any:
@@ -124,13 +106,11 @@ def with_defaults(
 
     Where the default is ``""`` the field gets the client's own ``""``, so it counts as sent.
     Otherwise, or when the type refuses ``""`` too, it is left out. A required field, a
-    ``MISSING`` one, and an entry of a list or ``dict`` stay refused, also when only one
-    member of a union would read the value so.
+    ``MISSING`` one, an entry of a list or ``dict``, and a field inside a union stay refused.
     """
     changes: dict[Keys, Any] = {}
     now_filled = set(filled)
     dropped: list[Keys] = []
-    branches: dict[Any, Any] = {}
     for err in exc.errors(include_url=False):
         keys = _keys_of(content, err["loc"])
         if keys is None or isinstance(keys[-1], int):
@@ -143,10 +123,10 @@ def with_defaults(
         blank = err["input"] is None and is_blank_error(err["type"], None)
         if not blank or path not in blanks:
             continue
-        declared = _declarations(cls, content, keys, branches)
-        if not declared or not all(map(_has_default, declared)):
+        info = _field_at(cls, tuple(map(str, keys)))
+        if info is None or info.is_required() or info.default is MISSING:
             continue
-        if all(info is not None and info.default == "" for info in declared):
+        if info.default == "":
             changes[keys] = ""
             now_filled.add(path)
         else:

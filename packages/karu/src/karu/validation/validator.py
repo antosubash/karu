@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from types import NoneType
 from typing import Any
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
@@ -358,10 +358,6 @@ async def validate[T](
     when the handler validates something else afterwards, or ``precognitive=False`` to validate
     as in any other request. A call from a rule or ``authorize()`` always does the latter.
     """
-    if isinstance(cls, (Mapping, list, str, bytes, bytearray, BaseModel)) or (
-        isinstance(data, type) and issubclass(data, BaseModel)
-    ):
-        raise TypeError("validate expects (model_cls, data), not (data, model_cls). Swap them.")
     active_request = request
     if active_request is None and (unit := current_unit()) is not None:
         active_request = unit.request

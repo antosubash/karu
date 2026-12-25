@@ -7,26 +7,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 0.0.4
+
+- **Upgrade the packages together.** `karu-admin` and `karu-pages` require exactly this version of `karu`.
+- **Set `APP_KEY` in production, and `DB_URL` if the app uses a database.** An app that runs with `APP_ENV=production` (also the default) no longer starts without what it needs; see "Production startup" below. On a developer's machine set `APP_ENV=local`.
+- **Check how your app looks.** The default theme and the pages of `karu-pages` changed. "Brand" below has the values that keep the old default theme. `karu-pages` pages had colors of their own before (accent `#2257bf` and `#6ea0ff`, background `#ffffff` and `#0f1115`, radius `0.75rem`), which those values don't restore.
+- **If you built your login from the older "Build Login" guide,** move the password reset token from the path to the query string: change your route to `/reset-password` and read the token with `request.query_params.get("token", "")`.
+- **If you use `karu-admin`,** run `karu migrate`: it has a new table for the setup wizard.
+- **Your standards test may fail on unused files.** Delete them or list them in `exempt`; see "Testing" below.
+- **Update tests that assert message texts.** Validation messages and the message for an expired form changed.
+- **If you use `karu-pages`,** published pages have no session any more, and contact forms need `TRUSTED_PROXIES` behind a proxy. A synced section named `site-header` or `site-footer`, also with a language such as `site-header-de`, now shows on published pages. See "Page builder" below.
+
 ### Added
 
-- **Admin:** first-run setup wizard at `/admin/setup` and `admin:setup` CLI command. While no admin exists (with the default `is_member` access rule), `/admin` leads to `/admin/setup` to check readiness (`karu migrate`) and guide setup. `admin:setup` prints a 30-minute one-time signed link that creates the first admin account (or signs in with an existing account), records setup completion in `admin_setup` (`admin_0004_create_setup`), signs the admin in, and permanently closes `/admin/setup` (`404`). `admin:grant` also closes setup.
+- **Generators:** `make:agent`, and `make:handler --actions` for JSON handlers.
+- **CLI:** `karu new --admin` creates an app with the `karu-admin` panel at `/admin`.
+- **`karu agents:update`:** updates an app's `AGENTS.md` and agent skills after an upgrade. See "Upgrading" in the getting started guide.
+- **Testing:** `app/blocks/` is a standard folder of an app.
+- **Admin:** first-run setup wizard at `/admin/setup` and `admin:setup` CLI command. Until the first admin is set up (with the default `is_member` access rule), `/admin` leads to `/admin/setup` to check readiness (`karu migrate`) and guide setup. `admin:setup` prints a 30-minute one-time signed link that creates the first admin account (or signs in with an existing account), records setup completion in `admin_setup` (`admin_0004_create_setup`), signs the admin in, and permanently closes `/admin/setup` (`404`). `admin:grant` also closes setup.
 - **Brand:** new `ThemeTokens` colors `on_danger`, `success`, `success_surface`, `warning`, `warning_surface`, `field_border` and `accent_surface`, and the calculated CSS properties `--karu-accent-hover` and `--karu-focus`. In debug mode, `serve` warns (`brand.low_contrast`) about hex brand colors that are too hard to read, and `karu.brand.contrast_problems()` and `contrast_ratio()` check them in your tests.
 - **Metrics:** `queue:work --metrics-port=9100` serves the worker's own metrics, so that Prometheus sees the `processed` and `failed` counts of `karu_queue_jobs_total`. The new gauge `karu_queue_failed_jobs` reports the stored failed jobs of each queue connection that several processes share, also in the web server's `/metrics`. A gauge is left out while its store doesn't answer, instead of repeating the last number.
+- **Scaffold:** `karu new --auth` starts a React or `--jinja` app with sign-up, login, email verification and password reset, with their pages and tests. The "Build Login" guide explains them, and how to add them to an existing app; it no longer has you copy the code by hand.
+- **Scaffold:** `karu new --api` starts with the token table, a `GET /api/current-token` route that needs a token, and rate limits around it.
+- **Scaffold:** new apps have a `Dockerfile` and a `.dockerignore` that keeps `.env` out of the image. See "Containers" in the deployment guide.
+- **Scaffold:** new React apps have `resources/js/lib/karuChannels.ts`, a typed client for channels, presence and broadcast notifications. It shares its socket with live props.
+- **API tokens (`karu.auth`):** hashed tokens with scopes, an expiry, the last use and optionally a user they act for. `create_api_tokens_table()` makes the table, `via(api_token)` signs requests in, `RequireTokenScopes` and `token_allows()` check scopes, `app.api_tokens` creates and revokes tokens, and so do the commands `token:create`, `token:list`, `token:revoke` and `token:prune`. OpenAPI lists the scopes of each route, and `acting_as(user, scopes=[...])` signs in with a token in tests.
+- **Queue:** `queue:show` prints a failed job's ID, arguments, attempts and request ID, and `queue:failed --json` has `job_id`, `attempts` and `request_id`. `FailedJob` has the same fields, and `without_secrets()` returns it as people may see it.
+- **Queue:** every line that is logged while a job runs has its `job` and `job_id`, and the `request_id` of the request that dispatched it.
+- **Queue:** `@job(dont_retry=SomeError)`, with an exception class or a tuple of them, fails a job at once after an error that another try can't fix.
+- **Feature flags:** the commands `feature:override` and `feature:reset` switch a flag from the command line. They need a shared store, such as `FEATURE_STORE=database`.
+- **Views:** the `strftime` filter shows a moment in `APP_TIMEZONE` and needs no Babel: `{{ booking.starts_at|strftime("%d.%m.%Y %H:%M") }}`.
+- **Testing:** `client.as_browser()` makes `TestClient` ask for pages, as a browser does, so guests are redirected to the login page instead of getting `401`. The tests of new apps run in a time zone other than UTC, so they notice times that aren't converted.
+- **Generators:** a `time` field type. A field can no longer be named `time`.
+- **Docs:** a new guide, `theming.md`, explains how to set your brand and keep pages easy to read and use, with example brands. The skills of new apps have the same rules.
+- **Admin:** records are named by their title (`Resource(title=)`, by default `name`, `title` or `label`) in headings, lists, references and the history, references can be chosen by name and searched by it, and `Resource(singular=)` names one record.
+- **Admin:** forms can take files: `Resource(uploads={Post.image: Upload("posts", rule=ImageRule(...))})` stores the file and saves its path in the column.
+- **Admin:** before a record is deleted, a page of its own says how many other records go along with it, by the database's cascades and by the models' relationships.
+- **Admin:** the panel's menu links to the page builder when the app has it, and the builder's header links to the panel when the app adds `AdminPackage`.
+- **Page builder:** a site header and footer (synced sections `site-header` and `site-footer`), and a `site-menu` block.
+- **Page builder:** exports include images, synced sections, the homepage mark and canonical URLs. The bundle format is now version 2, which older releases refuse. The size limit went from 10 MB to 100 MB, held by the upload limit in the web import.
+- **Page builder:** `BlockContext.locale`, `page_locale` in block templates, `render_blocks(locale=...)` and `Component(cache=False)`.
+- **Page builder:** `PagesPackage(form_throttle=..., form_notify=...)`, and errors at each field in the contact form and in its JSON `errors`.
 
 ### Changed
 
+- **Logging:** the text of a Pydantic `ValidationError` keeps the field, the reason and the type of the input, and the input itself is redacted, in logs, traces, debug pages, the console and the admin panel. `scrub_value()` does the same.
+- **Console:** `workflow:inspect` and `schedule:run` leave out what the log leaves out, and so does the traceback of a command that fails. `karu.run()` returns `1` for such an error, unless `sys.excepthook` was replaced.
+- **Generators:** `make:notification` and `make:workflow` add the migration for their tables if the app's code has none.
+- **Queue drivers:** `contract_queue_driver` now requires `pop()` to return the new `JobEnvelope.traceparent` and `request_id`, and checks `failed_count()` against `failed_jobs()` where a driver has it. A driver of your own that stores the fields one by one needs the two new ones.
+- **Testing:** `contract_app_structure` reports pages, `pages/` templates, policies and builder blocks that nothing uses. An app that has some will see its standards test fail until it deletes them or lists them in `exempt`.
 - **Page builder:** synced sections are edited in the visual editor instead of as JSON. The builder's `POST /synced-blocks/{id}/update` form route is now `PUT /synced-blocks/{id}` with a JSON body.
 - **Errors:** an expired form now says "This page expired. Please try again." instead of "CSRF token mismatch.", in JSON answers too. The `X-CSRF-Error` header and the status (419) are the same.
 - **Brand:** the default theme has a new look: a blue-green accent on cool grays, with slightly rounder corners. **Apps that don't set these tokens change color when they upgrade.** To keep the old look, pass `ThemeTokens(bg=ColorPair("#f8fafc", "#0f1419"), surface=ColorPair("#ffffff", "#171d24"), surface_subtle=ColorPair("#f1f5f9", "#1e2630"), border=ColorPair("#dce3ec", "#2b3544"), ink=ColorPair("#0f172a", "#eef2f7"), ink_muted=ColorPair("#4b586c", "#98a6b8"), accent=ColorPair("#1d4ed8", "#60a5fa"), on_accent=ColorPair("#ffffff", "#09111f"), danger=ColorPair("#be123c", "#fb7185"), danger_surface=ColorPair("#fff1f2", "#3b1320"), radius="0.5rem")` to your `Brand(tokens=...)`.
-- **`karu new --ssr`:** new apps have a page header with the brand's logo or name, and styles for forms, cards, messages and buttons. The defaults use `:where()`, so any class of your own overrides them.
+- **`karu new --jinja`:** new apps have a page header with the brand's logo or name, and styles for forms, cards, messages and buttons. The defaults use `:where()`, so any class of your own overrides them.
 - **Admin:** by default only an operator (`can_operate`) may now change, delete or restore someone else's account if it can use the panel, and only an operator may give an account access to it. Before, anyone who could edit users could take over such an account.
-- **`karu new`:** new React apps style plain forms, buttons, links and messages that have no `class`, so pages from the "Build Login" guide are ready to use. `app.css` has utilities for the new brand colors, and the welcome page is simpler. The guide now shows each error at its field, also to screen readers.
+- **`karu new`:** new React apps style plain forms, buttons, links and messages that have no `class`, so plain forms, such as a login form, are ready to use. `app.css` has utilities for the new brand colors, and the welcome page is simpler.
 - **Admin:** the panel uses the new brand colors for field borders, hover, the current menu item, messages and delete buttons.
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
-- **`karu new`:** React and `--ssr` apps answer `/ready`, which checks the database, as `--api` apps do. Their `.env` names the SQLite database for it.
+- **`karu new`:** React and `--jinja` apps answer `/ready`, which checks the database, as `--api` apps do. Their `.env` names the SQLite database for it.
+- **Production startup (breaking):** with `APP_ENV=production`, which is the default when `APP_ENV` is unset, the web server, `reverb:start`, `queue:work`, `schedule:work`, `schedule:run` and your own commands with `with_ticks` no longer start without `APP_KEY`. An app with migrations or a database-backed driver also needs `DB_URL`. Before, they started, on the default SQLite file when `DB_URL` was unset; only the web server warned about an empty `APP_KEY`. To keep SQLite, set `DB_URL=sqlite+aiosqlite:///storage/karu.db`. On a developer's machine set `APP_ENV=local`.
+- **"Build Login" guide:** the link in a password reset mail has its token in the query string, which Karu's request log leaves out, instead of in the path. If you followed the older guide, change your route to `/reset-password` and read the token with `request.query_params.get("token", "")`.
+- **Validation:** messages name fields one way. Underscores become spaces (`The first name field is required.`), and Pydantic's messages name their field (`The quantity field: Input should be greater than 0`). Tests that assert the old text need updating.
+- **Validation:** `FileRule` and `ImageRule` give the size limit in readable units (`must not exceed 2 MB`) instead of bytes. Apps with translations have a new message to translate: `The {field} must not exceed {size}.`
+- **HTTP client:** the messages of `HttpClientError` and `HttpConnectionError` now name the method and host of the request, such as `HTTP request failed with status 500 (POST api.example.com).`. A connection error without a text of its own no longer quotes the whole URL.
+- **`serve` and `reverb:start`:** a server that can't start exits with code 1, not 3.
+- **Mail:** the password reset and email verification mails also have an HTML version, with a button and the name and colors of your brand. The plain text stays, and `template=` still replaces the HTML.
+- **Errors:** the built-in error pages have the look of your brand and a link to your first page. The debug page is styled too, fits a phone and has a dark mode, and so do the pages behind the links that resume a workflow.
+- **`karu new`:** `--ssr` is now `--jinja`. The old name still works for now.
+- **`karu new --redis`:** new apps use Redis for the queue, the cache and broadcasts (`QUEUE_DRIVER`, `CACHE_DRIVER` and `BROADCAST_DRIVER`). Jobs no longer run inside the request, so keep `queue:work` running next to the server.
+- **`karu new`:** `karuLive.ts` in new apps now needs `karuSocket.ts` beside it. To update an older app, copy `karuLive.ts`, `karuSocket.ts` and `karuChannels.ts` together.
+- **Generators:** `make:model` and `make:migration` write `on_delete="restrict"` for a required relation instead of `"cascade"`. Migrations you already have are unchanged.
+- **Generators:** `make:model` writes the length of a `string` column into the model. Factories give an end a later time than its start, and integers from 1 to 100.
+- **Generators:** `make:model User` writes a user that can sign in. It refuses fields that would replace the login's members.
+- **Admin:** short text columns are asked for in one line instead of a text area, and what a model's `@validates` methods refuse is shown at its field.
+- **Page builder:** published pages use the colors, corners, font and icons of your `Brand`, so sites made with `karu-pages` look different after an upgrade. The styles of the blocks are in a CSS layer, so a rule in your own stylesheet wins over them without `!important` or a stronger selector.
+- **Page builder:** the editor, login and lists use your `Brand` too. Fields are easier to see and don't make iPhones zoom in.
+- **Page builder:** published pages and the mounted homepage have no session, so they can be cached. In a custom `public_template` or component, `csrf_field()`, `flash()` and the signed-in user are not available, and the block template helpers `form_flash` and `form_csrf_field` are gone. The language of a page follows the page, not a saved choice.
+- **Page builder:** contact forms are refused (403) when sent from another website or a sibling subdomain, and limited to 10 attempts in 10 minutes per network. Behind a proxy, set `TRUSTED_PROXIES`.
+- **Page builder:** a refused message from a browser is answered with the page and status 422, not a redirect.
+- **Page builder:** a synced section that already has the slug `site-header` or `site-footer` now shows on every published page, and one with a language suffix, such as `site-footer-fr`, on the pages in that language. A custom `public_template` gets them as `site_header` and `site_footer`.
+- **Page builder:** scheduled dates are entered and shown in the editor's own time instead of UTC, and the editor and page list show what is scheduled.
+- **Page builder:** `--published-only` exports the published copy of a page, without later unpublished edits.
+- **Page builder:** new starter texts for the built-in blocks and presets. The default alt text of the Image block is now empty.
+- **Page builder:** `/?locale=xx` for a language without a homepage redirects to the default language's instead of answering 404.
 
 ### Fixed
 
+- **Generators:** `make:policy` uses "an" where the model's name needs it.
+- **Testing:** the structure check accepts a function that has a class of the same name beside it.
 - **Page builder:** editing a synced section no longer opens with its name, slug and description blank.
 - **Page builder:** when the session ends, the editor asks you to sign in again and retry, and unsaved changes are kept in the browser and offered back after a reload.
 - **Page builder:** a refused value (such as a number out of range) is shown on its block and field. The other blocks are still drawn, and a refused save says which block it is about.
@@ -35,13 +103,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Errors:** 403, 419 and 429 error pages, including `errors/` views and the Inertia `Error` page, get a message in plain words. Expired and throttled pages have a "Try again" link, also in the `Error` page of new apps; `errors/` views get it as `retry_url`.
 - **Metrics:** `karu_db_pool_overflow` is `0` for a pool that isn't full, instead of a negative number.
 - **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.
-- **`karu new --ssr`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
+- **`karu new --jinja`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
 - **Admin:** `admin:grant` creates an account only for a yes answer (`y`, `yes`, `true` or `1`), no longer for other piped text or no input, and asks yes or no for required boolean fields such as `is_staff`, so it can create the first admin of such an app.
-- **`karu new`:** React apps say so when a form or link can't reach the server, instead of doing nothing, and `flash.error` and `flash.status` have types from the start, so following the "Build Login" guide no longer breaks `types:check`.
+- **`karu new`:** React apps say so when a form or link can't reach the server, instead of doing nothing, and `flash.error` and `flash.status` have types from the start, so a page that reads them no longer breaks `types:check`.
 - **Auth:** a `via()` guard answers `401` with `WWW-Authenticate: Bearer`, plus `error="invalid_token"` when nobody accepted the token that was sent.
 - **OpenAPI:** query parameters keep the defaults of their model, and the query parameter that a handler gives to `cursor_paginate(cursor=...)` is listed.
 - **Rate limits:** with two `Throttle`s around each other, the `X-RateLimit-*` headers of a successful response show the inner limit, as those of an error already did.
 - **Testing:** `acting_as()` takes any object with an `id`, as `auth.id()` does, and not only one with `auth_id()`.
+- **Validation:** a blank form field with a default, such as `slug: str = ""` or `count: int = 1`, is no longer refused as required. It gets its default. This also fixes creating a page in the page builder with only a title. A password and its confirmation that are both left blank count as matching.
+- **Validation:** `validate()` called with its arguments the wrong way round raises a `TypeError` that says so.
+- **Login:** a visitor who sends an Inertia form after their login ended sees "Please log in to continue." on the login page, and returns to the page with the form after logging in. Before, the login page appeared without a word. `Authenticate` puts the message in the flashed `error`. A template form gets it too while its session still exists; without one it gets the page for expired forms, whose link leads through the login back to the form.
+- **Auth:** the error for a user model that lacks a method no longer repeats the word "User".
+- **Tracing:** a queued job now continues the trace of the code that dispatched it, instead of starting a new one, and forwards its `traceparent` on outbound requests. The `queue.dispatch` and `queue.process` spans have the job's ID in `messaging.message.id`.
+- **Queue:** `queue:show` and `queue:failed` redact secrets as the log does, and a queued mail that can't be read isn't quoted in the log.
+- **Several workers:** an app that names no `BROADCAST_DRIVER` and registers no channel now starts with several workers, such as a new `--api` app. A broadcast or a web socket then raises until you name a driver. Before, every worker failed to start and Uvicorn kept restarting them.
+- **Server:** a request cut off at shutdown answers 503, and the server's listening lines are JSON when the logs are JSON.
+- **Routing:** a conflicting-routes error names both routes' handlers and names.
+- **Scaffold:** `make:package` writes a package that depends on `karu[db]` and has a `.gitignore`, and a new app's `.env` says to set the PostgreSQL user and password.
+- **Docs:** the `validation-and-auth` agent skill no longer names `Throttle.per_minute()`, which doesn't exist, and the AI guide's `useChat` example shows the message of a refused request instead of its JSON.
+- **Page builder:** a page written left to right was shown right to left to a visitor with a right-to-left language.
+- **Page builder:** the title of a card in a dark section is readable in light mode, forms have a margin on phones, and their fields and messages are easy to see.
+- **Page builder:** a refused contact form no longer clears what was typed.
 
 ## [0.0.4] - 2026-12-25
 

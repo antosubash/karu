@@ -5,10 +5,9 @@ from __future__ import annotations
 import hashlib
 import inspect
 from collections.abc import Iterable, Mapping
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from enum import Enum
 from functools import partial
 from math import isfinite
@@ -102,9 +101,8 @@ class Input:
         plain = _with_plain_lines(text).strip()
         if self.kind in ("time", "datetime-local") and plain.count(":") == 2:
             plain = plain.removesuffix(":00")  # as browsers do
-        if self.kind == "decimal":
-            with suppress(InvalidOperation):
-                plain = str(Decimal(plain).normalize())  # 1.5 is 1.50
+        if self.kind == "decimal" and "." in plain and "e" not in plain.lower():
+            plain = plain.rstrip("0").rstrip(".")  # 1.50 is 1.5
         return hashlib.sha256(plain.encode(errors="replace")).hexdigest()[:16]
 
     def _moment(self, value: datetime) -> datetime:

@@ -419,6 +419,7 @@ async def test_the_table_decides_how_many_digits_there_are(database: str) -> Non
         page = await client.get(page.assert_redirect().headers["location"])
         page.assert_see_text("Nothing was changed.")
         assert (await read()).weight == Decimal("1234567890.1234")
+        (await _save(client, BOX, weight="1e9999999")).assert_status(422)
 
 
 async def test_a_value_that_only_the_type_refuses(database: str) -> None:
@@ -689,6 +690,15 @@ class Filled(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     state: Mapped[str] = mapped_column(server_default="new")
+
+
+def test_long_decimals_are_told_apart() -> None:
+    form = sections_of([Resource(Box, **OPEN)])["boxes"].edit_form
+    assert form is not None
+    weight = next(item for item in form.inputs if item.name == "weight")
+    long = "12345678901234567890.123456789"
+    assert weight.mark(f"{long}1") != weight.mark(f"{long}2")
+    assert weight.mark(f"{long}0") == weight.mark(long)
 
 
 def test_what_the_constructor_needs_is_required() -> None:

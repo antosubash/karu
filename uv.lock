@@ -16,6 +16,7 @@ members = [
     "karu-admin",
     "karu-pages",
     "karu-starter",
+    "karu-teams",
     "karu-workspace",
 ]
 
@@ -1128,6 +1129,39 @@ requires-dist = [
 ]
 
 [[package]]
+name = "karu-teams"
+version = "0.0.5"
+source = { editable = "packages/karu-teams" }
+dependencies = [
+    { name = "karu", extra = ["db", "i18n"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "karu", extra = ["postgres", "sqlite", "testing"] },
+    { name = "karu-admin" },
+    { name = "karu-pages" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/karu" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "karu", extras = ["postgres", "sqlite", "testing"], editable = "packages/karu" },
+    { name = "karu-admin", editable = "packages/karu-admin" },
+    { name = "karu-pages", editable = "packages/karu-pages" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "ruff", specifier = ">=0.8" },
+    { name = "ty", specifier = ">=0.0.29" },
+]
+
+[[package]]
 name = "karu-workspace"
 version = "0.0.5"
 source = { virtual = "." }
@@ -1137,6 +1171,7 @@ dev = [
     { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
     { name = "karu-admin" },
     { name = "karu-pages" },
+    { name = "karu-teams" },
     { name = "playwright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1155,6 +1190,7 @@ dev = [
     { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
     { name = "karu-admin", editable = "packages/karu-admin" },
     { name = "karu-pages", editable = "packages/karu-pages" },
+    { name = "karu-teams", editable = "packages/karu-teams" },
     { name = "playwright", specifier = ">=1.49" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },

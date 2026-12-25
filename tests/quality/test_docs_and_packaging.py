@@ -82,7 +82,11 @@ def test_version_is_consistent() -> None:
     expected = _read_pyproject_version(REPO_ROOT / "packages/karu/pyproject.toml")
     assert re.fullmatch(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?", expected)
     assert karu.__version__ == expected
-    optional = ("packages/karu-admin/pyproject.toml", "packages/karu-pages/pyproject.toml")
+    optional = (
+        "packages/karu-admin/pyproject.toml",
+        "packages/karu-pages/pyproject.toml",
+        "packages/karu-teams/pyproject.toml",
+    )
     for rel in (
         "pyproject.toml",
         "packages/karu/pyproject.toml",
@@ -95,7 +99,7 @@ def test_version_is_consistent() -> None:
         assert requires == [f"karu[db,i18n]=={karu.__version__}"], rel
 
 
-@pytest.mark.parametrize("package", ["karu", "karu-admin", "karu-pages"])
+@pytest.mark.parametrize("package", ["karu", "karu-admin", "karu-pages", "karu-teams"])
 def test_package_license_and_pypi_metadata(package: str) -> None:
     root_license = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
     pkg_license = (REPO_ROOT / "packages" / package / "LICENSE").read_text(encoding="utf-8")

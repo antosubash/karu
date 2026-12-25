@@ -101,6 +101,7 @@ The guides ship inside the package, so they match the version you have installed
 - [Testing](packages/karu/src/karu/docs/testing.md)
 - [Admin panel](packages/karu-admin/README.md), a separate package
 - [Page builder](packages/karu-pages/README.md), a separate package
+- [Roles and permissions](packages/karu-teams/README.md), a separate package
 
 ## Design
 

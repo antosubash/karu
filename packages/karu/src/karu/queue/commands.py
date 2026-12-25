@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any
 
 import click
 
@@ -15,13 +18,13 @@ from karu.console._reload import RELOAD_OPTION
 from karu.console._serve import url_host
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import (
-    extract_job_name,
     format_failed_at,
     format_failed_records,
     format_failed_table_rows,
     printable,
 )
 from karu.queue.contracts import Failer, QueueError, Sizer
+from karu.queue.failed import FailedJob
 from karu.queue.worker import Worker
 
 __all__ = [
@@ -36,6 +39,21 @@ __all__ = [
 
 
 _CONNECTION = ValueOption(["--connection"], help="Queue connection, if not the default.")
+
+
+def _shown(c: ConsoleContext, record: Mapping[str, Any]) -> FailedJob:
+    """Read a stored record for the terminal, without the secrets that the app's log leaves out."""
+    job = FailedJob.from_record(record).without_secrets(c.app.options.log_secret_keys)
+    return replace(
+        job,
+        uuid=printable(job.uuid),
+        connection=printable(job.connection),
+        queue=printable(job.queue),
+        exception=printable(job.exception),
+        job_name=printable(job.job_name),
+        job_id=printable(job.job_id),
+        request_id=None if job.request_id is None else printable(job.request_id),
+    )
 
 
 class QueueWorkCommand:
@@ -164,16 +182,16 @@ class QueueFailedCommand:
                 return 0
             c.info("Selected queue connection does not store failed jobs.")
             return 0
-        rows = await drv.failed_jobs()
+        jobs = [_shown(c, record) for record in await drv.failed_jobs()]
         if as_json:
-            c.echo_raw(encode_json_str(format_failed_records(rows)))
+            c.echo_raw(encode_json_str(format_failed_records(jobs)))
             return 0
-        if not rows:
+        if not jobs:
             c.info("No failed jobs.")
             return 0
         c.table(
             ("UUID", "Job", "Connection", "Queue", "Exception", "Failed At"),
-            format_failed_table_rows(rows),
+            format_failed_table_rows(jobs),
             title="Failed Jobs",
             no_wrap_columns=("UUID", "Job", "Failed At"),
         )
@@ -185,7 +203,7 @@ class QueueShowCommand:
     """Show one failed job with its whole traceback."""
 
     name = "queue:show"
-    description = "Show a failed queue job and its traceback."
+    description = "Show a failed queue job with its arguments and traceback, without secrets."
     params = (click.Argument(["uuid"]), _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -199,11 +217,20 @@ class QueueShowCommand:
         if record is None:
             c.error(f"Failed job {fail_uuid} not found.")
             return 1
-        c.echo_raw(f"Job:        {extract_job_name(record.get('payload'))}")
-        c.echo_raw(f"Connection: {record.get('connection', '')}")
-        c.echo_raw(f"Queue:      {record.get('queue', '')}")
-        c.echo_raw(f"Failed at:  {format_failed_at(record.get('failed_at'))}")
-        c.echo_raw(f"\n{printable(str(record.get('exception', '')))}")
+        job = _shown(c, record)
+        arguments = encode_json_str(job.arguments)
+        if job.is_from_karu:
+            arguments = "not shown, because Karu's own jobs can have private links in them"
+        c.echo_raw(f"Job:        {job.job_name or '-'}")
+        c.echo_raw(f"Job ID:     {job.job_id or '-'}")
+        c.echo_raw(f"Arguments:  {printable(arguments)}")
+        c.echo_raw(f"Attempts:   {job.attempts}")
+        if job.request_id is not None:
+            c.echo_raw(f"Request ID: {job.request_id}")
+        c.echo_raw(f"Connection: {job.connection}")
+        c.echo_raw(f"Queue:      {job.queue}")
+        c.echo_raw(f"Failed at:  {format_failed_at(job.failed_at)}")
+        c.echo_raw(f"\n{job.exception}")
         return 0
 
 

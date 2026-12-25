@@ -128,6 +128,7 @@ async def test_queue_failed_tty_and_retry_missing_uuid(
 
     class _AppStub:
         queue = mgr
+        options = Options()
 
     app = _AppStub()
     await mgr.dispatch(DispatchChargeJob(42))

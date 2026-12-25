@@ -6,7 +6,7 @@ import asyncio
 import signal
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
@@ -60,6 +60,7 @@ class _RegEvent:
 class _AppStub:
     queue: QueueManager
     stop_event: asyncio.Event
+    options: Options = field(default_factory=Options)
 
 
 async def test_listener_registration_preserves_queued_metadata() -> None:

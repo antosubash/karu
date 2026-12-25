@@ -44,8 +44,8 @@ class _State:
     visitor: Visitor
     is_new: bool
     used: bool = False
-    answered: bool = False
-    """Whether the response came back through ``IdentifyVisitor``."""
+    returned: bool = False
+    """Whether the handler's response is on its way out, so that it can no longer change."""
 
 
 def visitor(request: Request) -> Visitor:
@@ -62,6 +62,8 @@ def visitor(request: Request) -> Visitor:
             "add it after EncryptCookies."
         )
     if not state.used:
+        if state.returned:  # such as inside a stream, after the headers are decided
+            raise KaruError("Call karu.feature.visitor() before returning the response.")
         state.used = True
         request.add_vary("Cookie")
         add_response_hook(unit, functools.partial(_finish, request, unit, state))
@@ -69,15 +71,23 @@ def visitor(request: Request) -> Visitor:
 
 
 def _cookie(request: Request, state: _State) -> Cookie:
+    """Build the cookie with the session cookie's reach, such as across subdomains."""
     config = getattr(getattr(request.app, "config", None), "session", None)
-    secure = bool(getattr(config, "secure", True))
-    return forever(VISITOR_COOKIE, state.visitor.id, secure=secure)
+    same_site = str(getattr(config, "same_site", "lax")).lower()
+    return forever(
+        VISITOR_COOKIE,
+        state.visitor.id,
+        secure=bool(getattr(config, "secure", True)),
+        domain=getattr(config, "domain", None),
+        path=str(getattr(config, "path", "/")),
+        samesite="strict" if same_site == "strict" else "none" if same_site == "none" else "lax",
+    )
 
 
 def _finish(request: Request, unit: UnitScope, state: _State, response: Response) -> Response:
-    """Handle an error response, which never came back through the middleware."""
+    """Cover a response that didn't come from the middleware, such as an error page."""
     response = mark_private(response)
-    if state.answered or not state.is_new:
+    if not state.is_new or any(c.name == VISITOR_COOKIE for c in response.cookies):
         return response
     cookie = _cookie(request, state)
     if (seal := unit.get_extra(COOKIE_SEALER_KEY)) is not None:
@@ -100,10 +110,13 @@ class IdentifyVisitor:
         is_new = not _ID_RE.fullmatch(known)
         state = _State(Visitor(secrets.token_hex(16) if is_new else known), is_new)
         unit.set_extra(_STATE_KEY, state)
+        sealed_outside = unit.get_extra(COOKIE_SEALER_KEY) is not None
         response = await next(request)
+        if not sealed_outside and unit.get_extra(COOKIE_SEALER_KEY) is not None:
+            raise KaruError("Put IdentifyVisitor() after EncryptCookies() in the middleware stack.")
+        state.returned = True
         if not state.used:
             return response
-        state.answered = True
         # Mark it here too, so that middleware around this one sees a private response.
         response = mark_private(response)
         return response.with_cookie(_cookie(request, state)) if state.is_new else response

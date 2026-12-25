@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import AsyncGenerator
 
 import pytest
 
 from karu import Options, Routes
+from karu._internal.errors import KaruError
 from karu.config.env import read_testing_env
 from karu.crypt import Encrypter
 from karu.feature import (
@@ -19,7 +21,7 @@ from karu.middleware import CacheHeaders, MiddlewareStacks, Next
 from karu.routing import Router
 from karu.session import EncryptCookies
 from karu.testing import TestClient
-from karu.web import HttpError, Request, Response, abort, json_response
+from karu.web import HttpError, Request, Response, abort, json_response, stream
 
 
 async def _variant(request: Request) -> Response:
@@ -37,12 +39,23 @@ async def _missing(request: Request) -> Response:
     return abort(404)
 
 
+async def _late(request: Request) -> Response:
+    async def chunks() -> AsyncGenerator[str]:
+        try:
+            yield visitor(request).id
+        except KaruError as exc:
+            yield str(exc)
+
+    return stream(chunks())
+
+
 def _routes(r: Router) -> None:
     cached = [CacheHeaders(cache_control="public, max-age=60")]
     r.get("/variant", _variant).middleware(*cached)
     r.get("/gated", _plain).middleware(RequireFeature("new", scope=visitor))
     r.get("/plain", _plain).middleware(*cached)
     r.get("/missing", _missing)
+    r.get("/late", _late)
 
 
 async def _note_errors(request: Request, next: Next) -> Response:
@@ -110,3 +123,14 @@ async def test_the_id_survives_the_cookie_settings(except_: tuple[str, ...]) -> 
         assert "set-cookie" in missing.headers
         assert first.json() == second.json()
         assert "set-cookie" not in second.headers
+
+
+async def test_late_calls_and_a_wrong_order_are_refused() -> None:
+    def backwards(s: MiddlewareStacks) -> None:
+        s.web.append(IdentifyVisitor(), EncryptCookies())
+
+    env = read_testing_env({"SESSION_SECURE_COOKIE": "false"})
+    async with TestClient(Options(env=env, routes=Routes(web=_routes), middleware=_stacks)) as c:
+        assert "before returning" in (await c.get("/late")).text
+    async with TestClient(Options(env=env, routes=Routes(web=_routes), middleware=backwards)) as c:
+        assert (await c.get("/plain")).status_code == 500

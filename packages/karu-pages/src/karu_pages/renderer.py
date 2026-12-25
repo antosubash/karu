@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from email.utils import format_datetime
 from typing import Any
@@ -203,24 +203,26 @@ async def _render_page_with_types(
         _CURRENT_PAGE_SLUG.reset(slug_tok)
 
     extra_css, extra_js = settings.assets_for_types(rendered_types)
-    resp = view(
-        template or settings.public_template,
-        {
-            "page": page,
-            "content": content,
-            "is_preview": preview,
-            "preview_label": preview_label,
-            "page_title": page.title if preview else page.live_title,
-            "page_description": page.description if preview else page.live_description,
-            "page_og_image": page.og_image if preview else page.live_og_image,
-            "page_noindex": bool(page.noindex),
-            "page_locale": page.locale,
-            "page_status": page.status,
-            "canonical_url": page.canonical_url or _canonical_for(page, request),
-            "extra_stylesheets": extra_css,
-            "extra_scripts": extra_js,
-        },
-    )
+    # A template of the app can have texts of its own. A preview speaks to the editor.
+    with nullcontext() if preview else in_language(page.locale):
+        resp = view(
+            template or settings.public_template,
+            {
+                "page": page,
+                "content": content,
+                "is_preview": preview,
+                "preview_label": preview_label,
+                "page_title": page.title if preview else page.live_title,
+                "page_description": page.description if preview else page.live_description,
+                "page_og_image": page.og_image if preview else page.live_og_image,
+                "page_noindex": bool(page.noindex),
+                "page_locale": page.locale,
+                "page_status": page.status,
+                "canonical_url": page.canonical_url or _canonical_for(page, request),
+                "extra_stylesheets": extra_css,
+                "extra_scripts": extra_js,
+            },
+        )
     return resp, rendered_types
 
 

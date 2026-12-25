@@ -13,7 +13,6 @@ from karu.rate import Throttle
 from karu.testing.mail import MailFake
 from pages_app import Browser, app_options
 
-import karu_pages
 from karu_pages import FormSubmission, Page, PagesPackage
 
 SEND = "/pages/_forms/contact/hello?locale=en"
@@ -202,23 +201,22 @@ async def test_the_apps_own_address_is_accepted_behind_a_proxy() -> None:
         (await client.post(SEND, data=FILLED, headers=headers)).assert_status(303)
 
 
-@pytest.mark.parametrize("app_locale", ["en", "es"])
-async def test_the_cached_page_is_in_one_language_whoever_asked_first(app_locale: str) -> None:
+async def test_the_cached_page_is_in_one_language_whoever_asked_first(tmp_path: Path) -> None:
+    header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n\n'
+    thanks = 'msgid "Thanks! Your message has been received."\nmsgstr "Danke!"\n'
+    for name, catalog in (("es", header), ("de", header + thanks)):
+        folder = tmp_path / name / "LC_MESSAGES"
+        folder.mkdir(parents=True)
+        (folder / "messages.po").write_text(catalog, encoding="utf-8")
     blocks = [{"id": "contact", "type": "form", "props": {"success_message": "", "fields": []}}]
-    options = app_options(PagesPackage(), APP_LOCALE=app_locale)
-    options = replace(options, locales_path=str(Path(karu_pages.__file__).parent / "locales"))
+    options = app_options(PagesPackage(), APP_LOCALE="es")
+    options = replace(options, locales_path=str(tmp_path))
     async with Browser(options) as client, client.refresh_database():
         async with client.app.scope(), db.session() as session:
             session.add(Page(title="Hello", slug="hello", status="published", blocks=blocks))
 
-        shown = []
-        for language in ("es", "en"):
-            answer = await client.get(
-                "/pages/hello?locale=en", headers={"accept-language": language}
-            )
-            shown.append(answer.assert_ok().text)
+        # The app has no English for the page: the German visitor must not decide.
+        answer = await client.get("/pages/hello?locale=en", headers={"accept-language": "de"})
 
-        assert shown[0] == shown[1]
-        # English when the app has it, or else its own language.
-        app_has_english = "en" in client.app.translations.locales
-        assert ("Your message has been received." in shown[0]) == app_has_english
+        answer.assert_ok()
+        assert "Danke!" not in answer.text

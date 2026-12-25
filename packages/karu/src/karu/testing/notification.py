@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any
 
 from karu.notification.types import Notification, SentNotification
-from karu.testing._fakes import InstalledFake, swap_interceptor
+from karu.testing._fakes import InstalledFake, swap_interceptor, track
 
 __all__ = ["NotificationFake", "fake_notifications"]
 
@@ -24,6 +24,8 @@ def _same_notifiable(actual: Any, expected: Any) -> bool:
 
 class NotificationFake(InstalledFake):
     """Record notifications sent on a single App's NotificationManager without delivering them."""
+
+    reads = ("sent",)
 
     def __init__(self, app_or_client: Any) -> None:
         app = getattr(app_or_client, "app", app_or_client)
@@ -107,4 +109,4 @@ class NotificationFake(InstalledFake):
 
 def fake_notifications(app_or_client: Any) -> NotificationFake:
     """Create a ``NotificationFake`` context manager bound to ``app_or_client``."""
-    return NotificationFake(app_or_client)
+    return track(app_or_client, NotificationFake(app_or_client), "fake_notifications")

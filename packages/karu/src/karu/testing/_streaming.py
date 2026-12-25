@@ -5,30 +5,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, MutableMapping
-from dataclasses import dataclass
 from typing import Any
 
 import httpx2
 
-from karu._internal.json import decode_json
+from karu.testing._sse import ServerSentEvent, SSEParser
 from karu.testing.web import TestResponse
 
 __all__ = ["ServerSentEvent", "StreamingTestResponse", "open_stream"]
 
 type ASGIApp = Callable[[MutableMapping[str, Any], Any, Any], Awaitable[None]]
-
-
-@dataclass(frozen=True, slots=True)
-class ServerSentEvent:
-    """One parsed SSE frame (``event`` defaults to ``"message"`` per the SSE spec)."""
-
-    data: str = ""
-    event: str = "message"
-    id: str | None = None
-    retry: int | None = None
-
-    def json(self) -> Any:
-        return decode_json(self.data)
 
 
 class _QueueStream(httpx2.AsyncByteStream):
@@ -58,28 +44,10 @@ class StreamingTestResponse(TestResponse):
 
     async def sse(self) -> AsyncIterator[ServerSentEvent]:
         """Yield parsed Server-Sent Events as they arrive (comments are skipped)."""
-        data: list[str] = []
-        fields: dict[str, str] = {}
+        parser = SSEParser()
         async for line in self._response.aiter_lines():
-            if line == "":
-                if data or fields:
-                    retry = fields.get("retry", "")
-                    yield ServerSentEvent(
-                        data="\n".join(data),
-                        event=fields.get("event") or "message",
-                        id=fields.get("id"),
-                        retry=int(retry) if retry.isdigit() else None,
-                    )
-                data, fields = [], {}
-                continue
-            if line.startswith(":"):
-                continue
-            name, _, value = line.partition(":")
-            value = value.removeprefix(" ")
-            if name == "data":
-                data.append(value)
-            elif name in ("event", "id", "retry"):
-                fields[name] = value
+            if (event := parser.feed(line)) is not None:
+                yield event
 
 
 def _asgi_scope(request: httpx2.Request) -> dict[str, Any]:

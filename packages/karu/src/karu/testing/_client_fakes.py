@@ -6,6 +6,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from karu.testing._disk import DiskFake
+from karu.testing._fakes import track
+from karu.testing._lottery import LotteryFake
 from karu.testing.ai import AIFake, AIResponses
 from karu.testing.broadcast import BroadcastFake
 from karu.testing.event import EventFake
@@ -16,7 +19,6 @@ from karu.testing.notification import NotificationFake
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.search import SearchFake
-from karu.testing.storage import StorageFake
 from karu.testing.websocket import WebSocketSession
 from karu.testing.workflow import WorkflowFake
 
@@ -29,32 +31,46 @@ class ClientFakesMixin:
     _app: Any
     _base_url: str
 
+    _pending_fakes: list[Any]
+
+    def _require_fakes_entered(self) -> None:
+        """Fail if a fake of this client was made and never entered, before anything real runs."""
+        pending, self._pending_fakes = self._pending_fakes, []
+        for fake in pending:
+            if not fake.entered:
+                raise RuntimeError(fake.never_entered())
+
     def fake_events(self, *, except_: Sequence[type[Any]] = ()) -> EventFake:
-        return EventFake(self._app.events, except_=except_)
+        """Record this App's events instead of running listeners (``with``/``async with``)."""
+        return track(self, EventFake(self._app.events, except_=except_), "fake_events")
 
     def fake_queue(self) -> QueueFake:
-        return QueueFake(self._app.queue)
+        """Record this App's jobs instead of running them (``with``/``async with``)."""
+        return track(self, QueueFake(self._app.queue), "fake_queue")
 
-    def fake_disk(self, name: str | None = None) -> StorageFake:
-        """Replace the named disk, or the app's default disk, with a fake."""
-        return self._app.storage.fake(name)
+    def fake_disk(self, name: str | None = None) -> DiskFake:
+        """``with client.fake_disk() as disk:`` replaces the named, or default, disk."""
+        return track(self, DiskFake(self._app.storage, name), "fake_disk")
 
     def fake_http(self) -> HttpFake:
-        return HttpFake()
+        """Answer outbound HTTP requests from rules (``with``/``async with``)."""
+        return track(self, HttpFake(), "fake_http")
 
     def fake_process(self) -> ProcessFake:
-        return ProcessFake()
+        """Answer subprocess calls from rules (``with``/``async with``)."""
+        return track(self, ProcessFake(), "fake_process")
 
     def fake_mail(self) -> MailFake:
-        return MailFake(self._app.mail)
+        """Record this App's mail instead of sending it (``with``/``async with``)."""
+        return track(self, MailFake(self._app.mail), "fake_mail")
 
     def fake_broadcast(self) -> BroadcastFake:
         """Record this App's broadcasts instead of publishing them (``with``/``async with``)."""
-        return BroadcastFake(self._app.broadcaster)
+        return track(self, BroadcastFake(self._app.broadcaster), "fake_broadcast")
 
     def features(self) -> FeatureFake:
         """Swap this App's FeatureManager for a recording fake (``with``/``async with``)."""
-        return FeatureFake(self._app)
+        return track(self, FeatureFake(self._app), "features")
 
     def fake_features(self) -> FeatureFake:
         """Alias for ``client.features()``."""
@@ -62,19 +78,23 @@ class ClientFakesMixin:
 
     def fake_notifications(self) -> NotificationFake:
         """Record this App's notifications instead of delivering them (``with``/``async with``)."""
-        return NotificationFake(self._app)
+        return track(self, NotificationFake(self._app), "fake_notifications")
 
     def fake_search(self) -> SearchFake:
         """Swap this App's SearchManager for a recording fake (``with``/``async with``)."""
-        return SearchFake(self._app)
+        return track(self, SearchFake(self._app), "fake_search")
 
     def fake_workflows(self) -> WorkflowFake:
         """Swap this App's WorkflowManager for a recording fake (``with``/``async with``)."""
-        return WorkflowFake(self._app)
+        return track(self, WorkflowFake(self._app), "fake_workflows")
 
     def fake_ai(self, responses: AIResponses = "Fake answer.") -> AIFake:
         """Answer this App's agents without a real model (``with``/``async with``)."""
-        return AIFake(self._app, responses)
+        return track(self, AIFake(self._app, responses), "fake_ai")
+
+    def lottery(self, sequence: Sequence[bool]) -> LotteryFake:
+        """Fix the outcome of lottery draws (``with``)."""
+        return track(self, LotteryFake(sequence), "lottery")
 
     def websocket(
         self,
@@ -89,6 +109,7 @@ class ClientFakesMixin:
         ``async with client.websocket("/ws") as ws: await ws.send_json(...)``;
         ``await ws.receive_json()`` raises ``WebSocketClosed`` when the server closes.
         """
+        self._require_fakes_entered()
         jar: dict[str, str] = dict(getattr(self, "cookies", {}))
         if cookies:
             jar.update(cookies)

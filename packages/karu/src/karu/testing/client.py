@@ -5,9 +5,9 @@ from __future__ import annotations
 import contextvars
 import warnings
 from collections.abc import Mapping, MutableMapping, Sequence
-from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from datetime import datetime
-from typing import Any, Self
+from typing import Any, Never, Self
 
 import httpx2
 
@@ -29,11 +29,13 @@ from karu.testing._cookies import (
     parse_cookie_expiry_updates,
     prune_expired_cookie_jar,
 )
+from karu.testing._fakes import track
 from karu.testing._helpers import (
     JSON_UNSET,
     build_post_json_kwargs,
     fake_file,
     fake_image,
+    refuse_positional_body,
 )
 from karu.testing._modes import ClientModes
 from karu.testing._secure_context import insecure_secure_cookie_name
@@ -66,6 +68,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         self._cookies = httpx2.Cookies(ScopedCookieJar())
         self._cookie_expiries: dict[CookieKey, datetime] = {}
         self._warned_secure: set[str] = set()
+        self._pending_fakes: list[Any] = []
         self._http: httpx2.AsyncClient | None = None
         self._stack: AsyncExitStack | None = None
         self._session_sink_var: contextvars.ContextVar[dict[str, Any] | None] = (
@@ -100,6 +103,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
 
     async def tick(self, name: str) -> None:
         """Run the named registered Tick once inside an app scope (ticks never autostart here)."""
+        self._require_fakes_entered()
         await self._app.run_tick(name)
 
     def config(self) -> Config:
@@ -115,15 +119,12 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         return await self._app.wait_background(timeout=timeout)
 
     def scope(self, *, with_finish: bool = True) -> AbstractAsyncContextManager[UnitScope]:
+        self._require_fakes_entered()
         return self._app.scope(with_finish=with_finish)
 
     def command(self) -> CommandTester:
+        self._require_fakes_entered()
         return CommandTester(self._app)
-
-    def lottery(self, sequence: Sequence[bool]) -> AbstractContextManager[None]:
-        from karu.lottery import fix
-
-        return fix(sequence)
 
     def refresh_database(
         self,
@@ -134,13 +135,14 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         scope: bool = True,
     ) -> RefreshDatabase:
         """Roll back each test; also binds ``client.scope()`` for model calls in the block."""
-        return RefreshDatabase(
+        refresh = RefreshDatabase(
             self,
             seed=seed,
             statement_savepoints=statement_savepoints,
             fresh=fresh,
             scope=scope,
         )
+        return track(self, refresh, "refresh_database")
 
     async def seed_once(
         self,
@@ -172,6 +174,8 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
             stack, self._stack = self._stack, None
             self._http = None
             await stack.aclose()
+        if exc_type is None:  # a fake that nothing ran after: don't let the test pass unnoticed
+            self._require_fakes_entered()
 
     async def _asgi_entry(self, scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
         sink = self._session_sink_var.get()
@@ -221,6 +225,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
 
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         client = self._require_http()
+        self._require_fakes_entered()
         self._prune_expired_cookies()
         req_cookies = kwargs.pop("cookies", None)
         sink: dict[str, Any] = {}
@@ -239,33 +244,39 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         self._record_cookie_expiries(response)
         raw_session = sink.get("data")
         session_data = raw_session if isinstance(raw_session, Mapping) else None
-        return TestResponse(response, session_data=session_data)
+        return TestResponse(
+            response, session_data=session_data, hint=self._acting_as_hint(response.status_code)
+        )
 
     async def get(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("GET", url, **kwargs)
 
-    async def post(self, url: str, **kwargs: Any) -> TestResponse:
+    async def post(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("post", body)
         return await self.request("POST", url, **kwargs)
 
     async def post_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """POST JSON via ``data`` or ``json=`` (``None`` -> ``null``, omitted -> ``{}``)."""
         return await self.post(url, **build_post_json_kwargs(data, kwargs))
 
-    async def put(self, url: str, **kwargs: Any) -> TestResponse:
+    async def put(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("put", body)
         return await self.request("PUT", url, **kwargs)
 
     async def put_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """PUT JSON via ``data`` or ``json=`` (``None`` -> ``null``, omitted -> ``{}``)."""
         return await self.put(url, **build_post_json_kwargs(data, kwargs))
 
-    async def patch(self, url: str, **kwargs: Any) -> TestResponse:
+    async def patch(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("patch", body)
         return await self.request("PATCH", url, **kwargs)
 
     async def patch_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """PATCH JSON via ``data`` or ``json=`` (``None`` -> ``null``, omitted -> ``{}``)."""
         return await self.patch(url, **build_post_json_kwargs(data, kwargs))
 
-    async def delete(self, url: str, **kwargs: Any) -> TestResponse:
+    async def delete(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("delete", body)
         return await self.request("DELETE", url, **kwargs)
 
     async def delete_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:

@@ -509,9 +509,9 @@ async def test_config_options_registrar_testclient_and_shutdown(tmp_path: Path) 
         assert client.app.mail.use("custom_mail") is custom_mail
         assert client.app.http is fake_http_client
 
-        sf = client.fake_disk("local")
-        assert isinstance(sf, StorageFake)
-        await client.app.storage.disk("local").put("a.txt", b"data")
+        with client.fake_disk("local") as sf:
+            assert isinstance(sf, StorageFake)
+            await client.app.storage.disk("local").put("a.txt", b"data")
         sf.assert_exists("a.txt")
 
         with client.fake_http() as hf:

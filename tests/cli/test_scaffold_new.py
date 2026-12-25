@@ -152,7 +152,7 @@ async def test_new_rejects_unknown_options(tmp_path: Path) -> None:
 
 
 async def test_new_adds_the_login_with_auth(tmp_path: Path) -> None:
-    code, out = await _new(["demo", f"--dir={tmp_path}", "--ssr", "--auth"])
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--jinja", "--auth"])
     assert code == 0, out
     assert (tmp_path / "demo/app/handlers/sessions.py").is_file()
 
@@ -377,3 +377,12 @@ def test_bundled_template_pyproject_matches_the_renderer() -> None:
         "{{app_name}} built with Karu", extras=karu_extras("sqlite", redis=False), sources=""
     )
     assert bundled.read_text(encoding="utf-8") == expected
+
+
+@pytest.mark.parametrize("flag", ["--jinja", "--ssr"])
+async def test_the_jinja_app_answers_to_its_old_name_too(flag: str, tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", flag, "--no-git"])
+
+    assert code == 0, out
+    assert (tmp_path / "demo" / "resources" / "views").is_dir()
+    assert not (tmp_path / "demo" / "package.json").exists()

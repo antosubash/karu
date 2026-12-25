@@ -1,4 +1,4 @@
-"""Pure-Python Jinja2 SSR template files for `karu new --ssr`."""
+"""Pure-Python Jinja2 SSR template files for `karu new --jinja`."""
 
 from __future__ import annotations
 
@@ -188,7 +188,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ".gitignore": GITIGNORE,
     "README.md": (
         "# {{app_name}}\n\n"
-        "Classic Jinja2 SSR app built with Karu (pure Python, no Node/Vite).\n\n"
+        "Classic Jinja2 app built with Karu (pure Python, no Node/Vite).\n\n"
         "## Quickstart\n\n"
         "```bash\n"
         "uv sync\n"
@@ -201,7 +201,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     "app/database/migrations/__init__.py": MIGRATIONS_INIT,
     "app/__init__.py": '"""{{app_name}} Jinja2 SSR package."""\n',
     "app/bootstrap.py": (
-        '"""Application wiring for the {{app_name}} Jinja2 SSR app."""\n\n'
+        '"""Application wiring for the {{app_name}} Jinja2 app."""\n\n'
         "from __future__ import annotations\n\n"
         "from pathlib import Path\n\n"
         "from karu import App, Options, Registrar, Routes\n"

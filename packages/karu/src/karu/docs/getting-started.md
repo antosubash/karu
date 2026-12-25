@@ -5,7 +5,7 @@ This guide walks through installing Karu, understanding how a Karu application i
 ## Prerequisites
 
 - **Python 3.12+** and [uv](https://docs.astral.sh/uv/)
-- **[pnpm](https://pnpm.io/)** and **Node.js 22+** (only for the default React + Inertia frontend; skip with `--api` or `--ssr`)
+- **[pnpm](https://pnpm.io/)** and **Node.js 22+** (only for the default React + Inertia frontend; skip with `--api` or `--jinja`)
 
 ## Creating a New App
 
@@ -29,9 +29,9 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | Flag | What it creates |
 | --- | --- |
 | *(default)* | Full-stack Inertia v3 + React + Vite + Tailwind app with `User` model, sessions, CSRF, and localization |
-| `--ssr` | Server-rendered Jinja2 HTML app with sessions, CSRF, `karu.head`, and `public_asset_handler` (no Node required) |
+| `--jinja` | Server-rendered Jinja2 HTML app (formerly `--ssr`, which still works) with sessions, CSRF, `karu.head`, and `public_asset_handler` (no Node required) |
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
-| `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--ssr` app (see [Build Login](authentication.md)) |
+| `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--jinja` app (see [Build Login](authentication.md)) |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
 | `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |

@@ -136,6 +136,7 @@ def scaffold_app(
     dest_dir: Path | None = None,
     force: bool = False,
     api: bool = False,
+    jinja: bool = False,
     ssr: bool = False,
     auth: bool = False,
     karu_source: str | None = "auto",
@@ -147,10 +148,12 @@ def scaffold_app(
     ``karu_source`` picks where the app installs karu from (see
     :func:`karu.scaffold.source.resolve_karu_source`); ``auth`` adds sign-up, login, email
     verification and password reset; ``db`` (``sqlite``/``postgres``) and
-    ``redis`` choose the ``karu[...]`` extras and seed ``.env``.
+    ``redis`` choose the ``karu[...]`` extras and seed ``.env``. ``ssr`` is the old name of
+    ``jinja``.
     """
-    if api and ssr:
-        raise ValueError("Cannot combine --api and --ssr.")
+    jinja = jinja or ssr
+    if api and jinja:
+        raise ValueError("Cannot combine --api and --jinja.")
     if api and auth:
         raise ValueError("Cannot combine --api and --auth: an API app has no login pages.")
     valid_name = _validate_name(name)
@@ -175,17 +178,17 @@ def scaffold_app(
         "{{app_name}}": valid_name,
         "{{app_slug}}": slug,
         "{{app_name_kebab}}": kebab,
-        **agents_tokens("api" if api else "ssr" if ssr else "react"),
+        **agents_tokens("api" if api else "ssr" if jinja else "react"),
     }
     template_root = files("karu").joinpath("_starter_template")
     if not template_root.is_dir():
         raise FileNotFoundError("Bundled Karu starter template not found in package data.")
-    if api or ssr:
+    if api or jinja:
         _copy_paths(template_root, target, replacements, _SHARED_PATHS)
     if api:
         _write_template_files(target, API_TEMPLATE_FILES, replacements)
         description = "{{app_name}} JSON API built with Karu"
-    elif ssr:
+    elif jinja:
         _write_template_files(target, SSR_TEMPLATE_FILES, replacements)
         if auth:
             _copy_paths(template_root, target, replacements, AUTH_FILES_FROM_REACT)
@@ -194,8 +197,8 @@ def scaffold_app(
         _copy_tree(template_root, target, replacements)
         description = "{{app_name}} built with Karu"
     if auth:
-        add_auth(files("karu").joinpath("_auth_template"), target, react=not ssr)
-    _write_template_files(target, container_files(frontend=not (api or ssr)), replacements)
+        add_auth(files("karu").joinpath("_auth_template"), target, react=not jinja)
+    _write_template_files(target, container_files(frontend=not (api or jinja)), replacements)
     pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
     # Settings an API app starts with on a developer's machine; production sets its own.

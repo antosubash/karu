@@ -60,7 +60,7 @@ You need [uv](https://docs.astral.sh/uv/), and [pnpm](https://pnpm.io/) for the 
 uvx karu new my-app
 cd my-app
 uv sync
-pnpm install && pnpm run build   # skip with --api or --ssr
+pnpm install && pnpm run build   # skip with --api or --jinja
 uv run python main.py migrate
 uv run python main.py serve      # http://127.0.0.1:8000
 ```
@@ -69,8 +69,8 @@ Run the app's tests with `uv run pytest`, and list its commands with `uv run pyt
 
 Options for `karu new`:
 
-- `--api` creates a JSON API and `--ssr` creates an app with Jinja2 pages. Neither needs Node.
-- `--auth` adds sign-up, login, email verification and password reset pages. It works with React and with `--ssr`.
+- `--api` creates a JSON API and `--jinja` creates an app with Jinja2 pages. Neither needs Node.
+- `--auth` adds sign-up, login, email verification and password reset pages. It works with React and with `--jinja`.
 - `--db=postgres` uses PostgreSQL instead of SQLite, and `--redis` adds Redis.
 - `--no-git` skips `git init`, which otherwise runs unless the app is inside a repository already.
 - `--karu-source` sets where the app installs Karu from: `pypi`, a path to a Karu checkout, or `git+<url>[@<rev>]`.

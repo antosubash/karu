@@ -1,6 +1,6 @@
 # karu-pages
 
-A drag-and-drop visual page builder for [Karu](https://github.com/antosubash/karu) apps. It needs no frontend build step, so it works in any Karu app out of the box, including apps created with `karu new --api` or `karu new --ssr`.
+A drag-and-drop visual page builder for [Karu](https://github.com/antosubash/karu) apps. It needs no frontend build step, so it works in any Karu app out of the box, including apps created with `karu new --api` or `karu new --jinja`.
 
 ## Add it to an app
 

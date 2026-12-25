@@ -4,7 +4,7 @@
 
 ```bash
 uvx karu new my-app --auth          # React pages
-uvx karu new my-app --ssr --auth    # Jinja2 templates, without Node.js
+uvx karu new my-app --jinja --auth    # Jinja2 templates, without Node.js
 ```
 
 The code is in your app, and is yours to change. An app without the flag starts without these pages, and can [get them later](#add-it-to-an-existing-app). The reference for each part is in [Validation and Security](validation-and-security.md#authentication--authorization-karuauth).
@@ -31,7 +31,7 @@ After the steps that `karu new` prints, open `/register`, sign up and follow the
 | `app/actions/send_verification_link.py`, `app/actions/send_password_reset_link.py`, `app/actions/reset_password.py` | What the handlers share |
 | `app/models/user.py` | The `User`, with the methods that email verification needs (`MustVerifyEmail`) |
 
-`tests/feature/` has a test file for each handler. The pages are in `resources/js/pages/`, or in `resources/views/pages/` with `--ssr`. In a template, `auth_user()` is the signed-in user or `None`.
+`tests/feature/` has a test file for each handler. The pages are in `resources/js/pages/`, or in `resources/views/pages/` with `--jinja`. In a template, `auth_user()` is the signed-in user or `None`.
 
 ## Add pages for members
 
@@ -71,7 +71,7 @@ The token is in the query string of the link, because Karu's request log leaves 
 
 ## Add it to an existing app
 
-Commit your work first. Then, in the app's folder, make the same app twice, without and with the login, and apply the difference to yours. Use the name of your app, and add `--ssr` if it was made with it:
+Commit your work first. Then, in the app's folder, make the same app twice, without and with the login, and apply the difference to yours. Use the name of your app, and add `--jinja` if it was made with it:
 
 ```bash
 uv run karu new my-app --no-git --dir=../login/without
@@ -90,4 +90,4 @@ uv run pytest
 
 A React app also needs `pnpm run types:check && pnpm run build`. If the check doesn't know `flash.status`, the app is older than these types: copy `resources/js/global.d.ts` and `resources/js/components/FlashBanner.tsx` from the new app.
 
-An app made with `--ssr` gets the `users` table with this. If yours has users already, keep your model and add the three methods `auth_email()`, `has_verified_email()` and `mark_email_as_verified()` to it.
+An app made with `--jinja` gets the `users` table with this. If yours has users already, keep your model and add the three methods `auth_email()`, `has_verified_email()` and `mark_email_as_verified()` to it.

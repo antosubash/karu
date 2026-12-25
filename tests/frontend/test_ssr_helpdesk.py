@@ -246,7 +246,7 @@ def test_default_dont_flash_excludes_csrf_token_and_method() -> None:
 
 
 # ---------------------------------------------------------------------------
-# HELP-007: --ssr scaffold .env.example MAIL_* hints and smoke assertion
+# HELP-007: --jinja scaffold .env.example MAIL_* hints and smoke assertion
 # ---------------------------------------------------------------------------
 
 

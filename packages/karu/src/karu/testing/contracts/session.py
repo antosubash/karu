@@ -53,12 +53,12 @@ async def contract_session_store(store: Any) -> None:
         check(await store.destroy(live_id) is False, "second destroy() must return False")
 
         # Expiry
-        await store.write(expiring_id, {"temp": 1}, 0.06)
+        await store.write(expiring_id, {"temp": 1}, 0.5)
         check(
             await store.read(expiring_id) == {"temp": 1},
             "short-lived session must be readable before expiry",
         )
-        await asyncio.sleep(0.11)
+        await asyncio.sleep(0.6)
         check(await store.read(expiring_id) is None, "expired session must read as None")
 
         # Sessions of one user, whether the app passes the id as a number or as text

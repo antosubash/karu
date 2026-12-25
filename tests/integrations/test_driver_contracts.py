@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import logging
 import uuid
@@ -107,6 +108,22 @@ async def test_cache_contract_redis() -> None:
 
 async def test_session_contract_memory() -> None:
     await contract_session_store(MemorySessionStore())
+
+
+class _SlowSessionStore(MemorySessionStore):
+    """Wraps MemorySessionStore with a short latency on read to emulate a loaded DB runner."""
+
+    def __init__(self, read_delay: float) -> None:
+        super().__init__()
+        self._read_delay = read_delay
+
+    async def read(self, session_id: str) -> dict[str, Any] | None:
+        await asyncio.sleep(self._read_delay)
+        return await super().read(session_id)
+
+
+async def test_session_contract_slow_store() -> None:
+    await contract_session_store(_SlowSessionStore(read_delay=0.08))
 
 
 async def test_session_contract_file(tmp_path: Path) -> None:

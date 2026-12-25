@@ -85,7 +85,12 @@ async def _desks(schema: Schema) -> None:
     await schema.create("stickies", stickies)
 
 
+def _boxes(t: Blueprint) -> None:
+    t.id()
+
+
 async def _create(schema: Schema) -> None:
+    await schema.create("boxes", _boxes)
     await _desks(schema)
     await schema.create("services", _services)
     await schema.create("appointments", _appointments)
@@ -203,3 +208,35 @@ async def test_it_says_what_the_relationships_really_do(database: str) -> None:
         page = await client.get("/admin/data/desks/delete/1")
         page.assert_see_text("Drawers: 1").assert_see_text("Logs: 2")
         page.assert_dont_see("Stickies")
+
+
+class Box(Base):
+    """Cascades to many parts, one of which leads back to it."""
+
+    __tablename__ = "boxes"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    parts: Mapped[list[Part]] = relationship(cascade="all", back_populates="box", init=False)
+
+
+class Part(Base):
+    """Is in a table that names no key."""
+
+    __tablename__ = "parts"
+
+    id: Mapped[int] = mapped_column(sa.Integer, nullable=False, init=False)
+    box_id: Mapped[int] = mapped_column(sa.ForeignKey("boxes.id"), nullable=False)
+    box: Mapped[Box] = relationship(cascade="all", back_populates="parts", init=False)
+    __mapper_args__ = {"primary_key": [id]}  # noqa: RUF012
+
+
+async def test_many_parts_that_lead_back_are_counted(database: str) -> None:
+    async with _panel(database, Resource(Box, can_delete=anyone)) as client:
+        async with db.session() as session:
+            session.add(Box())
+            await session.flush()
+            await session.execute(sa.text("create table parts (id integer, box_id integer)"))
+            rows = [{"id": n} for n in range(1200)]
+            await session.execute(sa.text("insert into parts values (:id, 1)"), rows)
+        page = await client.get("/admin/data/boxes/delete/1")
+        page.assert_see_text("Parts: more than 1000").assert_dont_see("Boxes: ")

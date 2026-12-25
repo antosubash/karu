@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import batched
 from typing import Any
 
 import sqlalchemy as sa
@@ -18,6 +19,9 @@ __all__ = ["MOST", "Lost", "also_deleted"]
 
 MOST = 1000
 """The most rows of one table that are counted through the database's keys."""
+
+_AT_ONCE = 500
+"""How many keys go into one query: a database takes only so many values."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +49,8 @@ async def also_deleted(session: AsyncSession, record: object) -> list[Lost]:
 def _count(session: Session, record: object) -> list[Lost]:
     state = sa.inspect(record)
     # The same walk that session.delete() takes.
-    along = [item for item, *_ in state.mapper.cascade_iterator("delete", state)]
+    walk = state.mapper.cascade_iterator("delete", state)
+    along = [item for item, *_ in walk if item is not record]  # a cascade can lead back
     gone = [record, *along]
     mappers = [sa.inspect(type(item)) for item in gone]
     connection = session.connection()
@@ -60,19 +65,22 @@ def _count(session: Session, record: object) -> list[Lost]:
     # The rows that the app deletes itself, as the database has them.
     found: dict[_Name, set[tuple[Any, ...]]] = {}
     waiting: list[tuple[_Name, list[dict[str, Any]], bool]] = []
-    tables: dict[sa.Table, list[tuple[Any, ...]]] = {}
+    tables: dict[sa.Table, tuple[list[sa.Column[Any]], list[tuple[Any, ...]]]] = {}
     for item, mapper in zip(gone, mappers, strict=True):
         for table in mapper.tables:
-            key = tuple(
-                getattr(item, mapper.get_property_by_column(column).key)
-                for column in table.primary_key
-            )
-            tables.setdefault(table, []).append(key)
-    for table, ids in tables.items():
+            # A table without a key of its own can have one that the model names.
+            columns = list(table.primary_key) or [c for c in mapper.primary_key if c.table is table]
+            if columns:
+                value = tuple(getattr(item, mapper.get_property_by_column(c).key) for c in columns)
+                tables.setdefault(table, (columns, []))[1].append(value)
+    for table, (columns, ids) in tables.items():
         name = (table.schema, table.name)
         query = sa.select(sa.text("*")).select_from(table)
-        query = query.where(sa.tuple_(*table.primary_key).in_(ids))
-        rows = [dict(row) for row in connection.execute(query).mappings()]
+        rows = [
+            dict(row)
+            for some in batched(ids, _AT_ONCE)
+            for row in connection.execute(query.where(sa.tuple_(*columns).in_(some))).mappings()
+        ]
         found[name] = {tuple(row[c] for c in keys.get(name, ())) for row in rows}
         waiting.append((name, rows, True))
 
@@ -89,15 +97,19 @@ def _count(session: Session, record: object) -> list[Lost]:
             if not wanted:
                 continue
             query = sa.select(sa.text("*")).select_from(sa.table(child[1], schema=child[0]))
-            query = query.where(sa.tuple_(*map(sa.column, referring)).in_(wanted))
+            matches = sa.tuple_(*map(sa.column, referring))
             new = []
-            for row in connection.execute(query.limit(MOST + 1)).mappings():
-                if primary := keys.get(child):  # without one, rows can't be told apart
-                    key = tuple(row[c] for c in primary)
-                    if key in found.setdefault(child, set()):
-                        continue
-                    found[child].add(key)
-                new.append(dict(row))
+            for some in batched(wanted, _AT_ONCE):
+                batch = query.where(matches.in_(some)).limit(MOST + 1)
+                for row in connection.execute(batch).mappings():
+                    if primary := keys.get(child):  # without one, rows can't be told apart
+                        key = tuple(row[c] for c in primary)
+                        if key in found.setdefault(child, set()):
+                            continue
+                        found[child].add(key)
+                    new.append(dict(row))
+                if len(new) > MOST:
+                    break
             if new:
                 counts[child] = min(counts.get(child, 0) + len(new), MOST + 1)
                 if counts[child] <= MOST:  # or else it is "more than" already

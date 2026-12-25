@@ -7,6 +7,7 @@ from karu.auth import user
 from karu.i18n import gettext as _
 from karu.web import Request, Response, json_response, redirect
 
+from karu_pages.navigation import format_chrome_ref
 from karu_pages.renderer import render_blocks
 from karu_pages.scheduling import format_instant
 from karu_pages.settings import Settings
@@ -44,6 +45,8 @@ async def store(request: Request) -> Response:
                 "canonical_url": page.canonical_url,
                 "noindex": page.noindex,
                 "is_homepage": page.is_homepage,
+                "header_slug": format_chrome_ref(page.header_slug),
+                "footer_slug": format_chrome_ref(page.footer_slug),
                 "status": page.status,
                 "is_published": page.is_published,
                 "has_unpublished_changes": page.has_unpublished_changes,

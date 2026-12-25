@@ -27,7 +27,7 @@ async def editor_view(
     urls: Mapping[str, str],
     context: Mapping[str, Any],
 ) -> Response:
-    """Render the editor for one record, ``kind`` being ``page`` or ``synced``."""
+    """Render the Studio editor for ``page``, ``synced``, ``header``, or ``footer``."""
     settings = services_of(Settings)
     canvas_html = await render_blocks(
         blocks, editing=True, registry=settings.registry, locale=record.get("locale")
@@ -50,6 +50,7 @@ async def editor_view(
             "render_block": address("block_previews.store"),
             "media": address("media.index"),
             "media_upload": address("media.store"),
+            "menus": address("menus.index"),
             "synced_blocks": address("synced_blocks.index"),
             **urls,
         },

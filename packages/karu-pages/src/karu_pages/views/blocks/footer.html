@@ -1,0 +1,84 @@
+<div class="kp-footer kp-theme-{{ props.theme or 'muted' }}">
+  <div class="kp-container kp-footer-inner">
+    <div class="kp-footer-top{% if not brand %} kp-footer-no-brand{% endif %}">
+      {% if brand %}
+      <div class="kp-footer-brand-col">
+        <a class="kp-navbar-brand" href="{{ brand.href }}">
+          {% if brand.logo %}
+          <picture>
+            {% if brand.logo_dark %}
+            <source srcset="{{ brand.logo_dark | replace(' ', '%20') }}" media="(prefers-color-scheme: dark)">
+            {% endif %}
+            <img class="kp-navbar-logo" src="{{ brand.logo }}" alt="{{ brand.name }}">
+          </picture>
+          {% else %}
+          <span class="kp-brand-mark" aria-hidden="true">{{ brand.initial }}</span>
+          {% endif %}
+          {% if brand.name %}<span class="kp-navbar-brand-name">{{ brand.name }}</span>{% endif %}
+        </a>
+        {% if brand.tagline %}
+        <p class="kp-footer-tagline">{{ brand.tagline }}</p>
+        {% endif %}
+        {% if social_links %}
+        <ul class="kp-footer-social" aria-label="{{ _('Social links') }}">
+          {% for social in social_links %}
+          <li><a class="kp-nav-link" href="{{ social.url }}" target="_blank" rel="noopener noreferrer">{{ social.label }}</a></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if columns %}
+      <div class="kp-footer-columns">
+        {% for col in columns %}
+        <nav class="kp-footer-col" aria-label="{{ col.heading }}">
+          <h3 class="kp-footer-heading">{{ col.heading }}</h3>
+          {% if col.links %}
+          <ul class="kp-footer-list">
+            {% for item in col.links %}
+            {% if item.href %}
+            <li>
+              <a class="kp-nav-link" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}{% if editing and item.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+            </li>
+            {% endif %}
+            {% for child in item.children %}
+            <li>
+              <a class="kp-nav-sublink" href="{{ child.href }}"{% if child.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ child.label }}{% if editing and child.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+            </li>
+            {% endfor %}
+            {% endfor %}
+          </ul>
+          {% elif editing %}
+          <p class="kp-footer-hint">{{ _("Menu not found or empty:") }} <code>{{ col.slug }}</code></p>
+          {% endif %}
+        </nav>
+        {% endfor %}
+      </div>
+      {% elif editing %}
+      <div class="kp-footer-hint">{{ _("Add footer menu columns in the Inspector.") }}</div>
+      {% endif %}
+    </div>
+
+    {% if copyright_text or bottom_items %}
+    <div class="kp-footer-bottom">
+      {% if copyright_text %}
+      <p class="kp-footer-copy">{{ copyright_text }}</p>
+      {% endif %}
+      {% if bottom_items %}
+      <nav class="kp-footer-bottom-nav" aria-label="{{ bottom_menu.name or _('Legal navigation') }}">
+        <ul class="kp-footer-bottom-list">
+          {% for item in bottom_items %}
+          {% if item.href %}
+          <li>
+            <a class="kp-nav-link" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}</a>
+          </li>
+          {% endif %}
+          {% endfor %}
+        </ul>
+      </nav>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>

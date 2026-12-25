@@ -6,23 +6,29 @@
   if (!bootstrapEl) return;
 
   const data = JSON.parse(bootstrapEl.textContent || "{}");
-  // A synced section is edited like a page, without publishing, history or page settings.
+  // Synced sections and header/footer chrome share the Studio without publishing or history.
   const isSynced = data.kind === "synced";
+  const isChrome = data.kind === "header" || data.kind === "footer";
+  const isSection = isSynced || isChrome;
   const DRAFT_FIELDS = isSynced
     ? ["title", "slug", "description"]
-    : [
-        "title",
-        "slug",
-        "locale",
-        "description",
-        "og_image",
-        "canonical_url",
-        "noindex",
-        "is_homepage",
-        "publish_at",
-        "unpublish_at",
-      ];
-  const toVersion = (value) => (isSynced ? String(value || "") : Number(value || 1));
+    : isChrome
+      ? ["title", "slug", "locale", "description", "is_default"]
+      : [
+          "title",
+          "slug",
+          "locale",
+          "description",
+          "og_image",
+          "canonical_url",
+          "noindex",
+          "is_homepage",
+          "header_slug",
+          "footer_slug",
+          "publish_at",
+          "unpublish_at",
+        ];
+  const toVersion = (value) => (isSection ? String(value || "") : Number(value || 1));
 
   const componentsByType = new Map();
   for (const comp of data.components || []) {
@@ -43,6 +49,9 @@
       canonical_url: data.page.canonical_url || "",
       noindex: Boolean(data.page.noindex),
       is_homepage: Boolean(data.page.is_homepage),
+      is_default: Boolean(data.page.is_default),
+      header_slug: data.page.header_slug || "__default__",
+      footer_slug: data.page.footer_slug || "__default__",
       status: data.page.status || "draft",
       is_published: Boolean(data.page.is_published),
       has_unpublished_changes: Boolean(data.page.has_unpublished_changes),
@@ -114,6 +123,9 @@
   const pageCanonicalInput = document.getElementById("kp-page-canonical");
   const pageNoindexInput = document.getElementById("kp-page-noindex");
   const pageHomepageInput = document.getElementById("kp-page-homepage");
+  const pageHeaderSelect = document.getElementById("kp-page-header-slug");
+  const pageFooterSelect = document.getElementById("kp-page-footer-slug");
+  const chromeDefaultInput = document.getElementById("kp-chrome-default");
   const pagePublishAtInput = document.getElementById("kp-page-publish-at");
   const pageUnpublishAtInput = document.getElementById("kp-page-unpublish-at");
   const sharePreviewBtn = document.getElementById("kp-share-preview-btn");
@@ -124,6 +136,7 @@
   const mediaModalBodyEl = document.getElementById("kp-media-modal-body");
   const mediaModalCloseBtn = document.getElementById("kp-media-modal-close");
   const syncedSlugsListEl = document.getElementById("kp-synced-slugs-list");
+  const menuSlugsListEl = document.getElementById("kp-menu-slugs-list");
   const editorEl = document.getElementById("kp-editor");
   const sessionBannerEl = document.getElementById("kp-session-banner");
   const sessionMessageEl = document.getElementById("kp-session-message");
@@ -151,6 +164,8 @@
     button: "M4 8h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zm4 4h8",
     form: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
     synced: "M4 12a8 8 0 0 1 13.7-5.6L20 4v6h-6l2.3-2.3A6 6 0 1 0 18 12",
+    navbar: "M3 5h18v5H3zM6 7.5h3M12 7.5h6M3 13h18M3 18h12",
+    footer: "M3 13h18v6H3zM6 16h4M12 16h6M3 6h18M3 9.5h12",
     cards: "M3 6h8v12H3zM13 6h8v12h-8z",
     stats: "M4 18V12M10 18V7M16 18V10M21 18H3",
     cta: "M3 7h18v10H3zM7 12h6M15 12h2",
@@ -565,6 +580,9 @@
         canonical_url: state.page.canonical_url,
         noindex: state.page.noindex,
         is_homepage: state.page.is_homepage,
+        is_default: state.page.is_default,
+        header_slug: state.page.header_slug,
+        footer_slug: state.page.footer_slug,
         publish_at: state.page.publish_at || null,
         unpublish_at: state.page.unpublish_at || null,
         version: state.page.version,
@@ -582,6 +600,13 @@
         state.page.canonical_url = payload.canonical_url || "";
         state.page.noindex = Boolean(payload.noindex);
         state.page.is_homepage = Boolean(payload.is_homepage);
+        if (payload.is_default !== undefined) state.page.is_default = Boolean(payload.is_default);
+        if (payload.header_slug !== undefined) {
+          state.page.header_slug = payload.header_slug || "__default__";
+        }
+        if (payload.footer_slug !== undefined) {
+          state.page.footer_slug = payload.footer_slug || "__default__";
+        }
         state.page.publish_at = payload.publish_at || "";
         state.page.unpublish_at = payload.unpublish_at || "";
         state.page.has_unpublished_changes = Boolean(payload.has_unpublished_changes);
@@ -713,6 +738,13 @@
     }
     if (pageNoindexInput) pageNoindexInput.checked = Boolean(state.page.noindex);
     if (pageHomepageInput) pageHomepageInput.checked = Boolean(state.page.is_homepage);
+    if (chromeDefaultInput) chromeDefaultInput.checked = Boolean(state.page.is_default);
+    if (pageHeaderSelect && pageHeaderSelect.value !== state.page.header_slug) {
+      pageHeaderSelect.value = state.page.header_slug;
+    }
+    if (pageFooterSelect && pageFooterSelect.value !== state.page.footer_slug) {
+      pageFooterSelect.value = state.page.footer_slug;
+    }
     // Only when it differs: assigning would wipe a date that is half typed.
     for (const [input, instant] of [
       [pagePublishAtInput, state.page.publish_at],
@@ -1549,6 +1581,11 @@
     if (prop.kind === "number") input.step = "any";
     if (prop.name === "synced_slug" && syncedSlugsListEl) {
       input.setAttribute("list", "kp-synced-slugs-list");
+    } else if (
+      (prop.name === "menu_slug" || prop.name === "bottom_menu_slug") &&
+      menuSlugsListEl
+    ) {
+      input.setAttribute("list", "kp-menu-slugs-list");
     }
     input.value = currentVal == null ? "" : String(currentVal);
     if (prop.placeholder) input.placeholder = prop.placeholder;
@@ -1767,6 +1804,22 @@
     }
   }
 
+  async function loadMenuSlugs() {
+    if (!menuSlugsListEl || !urls.menus) return;
+    try {
+      const payload = await getJson(urls.menus);
+      menuSlugsListEl.textContent = "";
+      for (const item of payload.items || []) {
+        const opt = document.createElement("option");
+        opt.value = item.slug;
+        opt.label = `${item.name} (${item.locale})`;
+        menuSlugsListEl.appendChild(opt);
+      }
+    } catch (_err) {
+      // Optional autocomplete; ignore network hiccups.
+    }
+  }
+
   async function generateSharePreview() {
     if (!urls.share_preview || !sharePreviewBtn) return;
     sharePreviewBtn.disabled = true;
@@ -1954,6 +2007,27 @@
     if (pageHomepageInput) {
       pageHomepageInput.addEventListener("change", () => {
         state.page.is_homepage = pageHomepageInput.checked;
+        markDirty(true);
+      });
+    }
+
+    if (pageHeaderSelect) {
+      pageHeaderSelect.addEventListener("change", () => {
+        state.page.header_slug = pageHeaderSelect.value;
+        markDirty(true);
+      });
+    }
+
+    if (pageFooterSelect) {
+      pageFooterSelect.addEventListener("change", () => {
+        state.page.footer_slug = pageFooterSelect.value;
+        markDirty(true);
+      });
+    }
+
+    if (chromeDefaultInput) {
+      chromeDefaultInput.addEventListener("change", () => {
+        state.page.is_default = chromeDefaultInput.checked;
         markDirty(true);
       });
     }
@@ -2241,6 +2315,12 @@
       state.page.canonical_url = payload.canonical_url || "";
       state.page.noindex = Boolean(payload.noindex);
       state.page.is_homepage = Boolean(payload.is_homepage);
+      if (payload.header_slug !== undefined) {
+        state.page.header_slug = payload.header_slug || "__default__";
+      }
+      if (payload.footer_slug !== undefined) {
+        state.page.footer_slug = payload.footer_slug || "__default__";
+      }
       state.page.status = payload.status;
       state.page.is_published = Boolean(payload.is_published);
       state.page.has_unpublished_changes = Boolean(payload.has_unpublished_changes);
@@ -2338,5 +2418,6 @@
   }
   syncPageMetaUI();
   loadSyncedSlugs();
+  loadMenuSlugs();
   offerDraft();
 })();

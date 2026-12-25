@@ -9,6 +9,15 @@ from karu_pages.blocks import (
 )
 from karu_pages.builder import PageBuilder, Preset, VendorStylesheet, extend
 from karu_pages.builtins import builtin_components
+from karu_pages.chrome import (
+    get_footer,
+    get_header,
+    get_menu,
+    get_site_chrome,
+    render_footer,
+    render_header,
+    render_menu,
+)
 from karu_pages.components import (
     BlockContext,
     Component,
@@ -18,7 +27,9 @@ from karu_pages.components import (
     VendorAsset,
 )
 from karu_pages.events import (
+    ChromeSaved,
     FormSubmitted,
+    MenuSaved,
     PageDeleted,
     PagePublished,
     PageSaved,
@@ -32,11 +43,14 @@ from karu_pages.models import (
     FormSubmission,
     MediaAsset,
     Page,
+    PageMenu,
     PageRedirect,
     PageSnapshot,
+    SiteChrome,
     SyncedBlock,
 )
 from karu_pages.mounts import client_mount
+from karu_pages.navigation import MenuValidationError, validate_menu_items
 from karu_pages.package import PagesPackage
 from karu_pages.presets import builtin_presets, starter_preset
 from karu_pages.renderer import (
@@ -75,6 +89,7 @@ __all__ = [
     "BlockContext",
     "BlockValidationError",
     "BundleError",
+    "ChromeSaved",
     "Component",
     "ComponentRegistry",
     "FormSubmission",
@@ -82,10 +97,13 @@ __all__ = [
     "ImportReport",
     "MediaAsset",
     "MediaUploadError",
+    "MenuSaved",
+    "MenuValidationError",
     "Page",
     "PageBuilder",
     "PageDeleted",
     "PageDiff",
+    "PageMenu",
     "PagePublished",
     "PageRedirect",
     "PageSaved",
@@ -97,6 +115,7 @@ __all__ = [
     "Prop",
     "Rule",
     "ScheduleReport",
+    "SiteChrome",
     "Slot",
     "SnapshotRestoreError",
     "SnapshotRestored",
@@ -116,6 +135,10 @@ __all__ = [
     "extend",
     "find_homepage",
     "find_page",
+    "get_footer",
+    "get_header",
+    "get_menu",
+    "get_site_chrome",
     "import_bundle",
     "list_snapshots",
     "media_url",
@@ -124,7 +147,10 @@ __all__ = [
     "normalize_slug",
     "parse_bundle",
     "render_blocks",
+    "render_footer",
+    "render_header",
     "render_homepage",
+    "render_menu",
     "render_page",
     "render_page_response",
     "render_richtext",
@@ -136,4 +162,5 @@ __all__ = [
     "snapshot_all_pages",
     "starter_preset",
     "validate_blocks",
+    "validate_menu_items",
 ]

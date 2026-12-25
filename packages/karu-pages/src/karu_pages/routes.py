@@ -18,6 +18,7 @@ from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu_pages.handlers import (
     batch_restores,
     block_previews,
+    chrome,
     copies,
     exports,
     form_submissions,
@@ -25,6 +26,7 @@ from karu_pages.handlers import (
     homepages,
     imports,
     media,
+    menus,
     pages,
     previews,
     public,
@@ -146,6 +148,18 @@ def _private_builder_routes(router: Router) -> None:
     router.post("/synced-blocks/{synced_block}/delete", synced_blocks.destroy).name(
         "synced_blocks.destroy"
     )
+    router.get("/menus", menus.index).name("menus.index")
+    router.get("/menus/new", menus.create).name("menus.create")
+    router.post("/menus/new", menus.store).name("menus.store")
+    router.get("/menus/{menu}/edit", menus.edit).name("menus.edit")
+    router.put("/menus/{menu}", menus.update).name("menus.update")
+    router.post("/menus/{menu}/delete", menus.destroy).name("menus.destroy")
+    router.get("/chrome", chrome.index).name("chrome.index")
+    router.get("/chrome/new", chrome.create).name("chrome.create")
+    router.post("/chrome/new", chrome.store).name("chrome.store")
+    router.get("/chrome/{chrome}/edit", chrome.edit).name("chrome.edit")
+    router.put("/chrome/{chrome}", chrome.update).name("chrome.update")
+    router.post("/chrome/{chrome}/delete", chrome.destroy).name("chrome.destroy")
     router.get("/redirects", redirects.index).name("redirects.index")
     router.post("/redirects", redirects.store).name("redirects.store")
     router.post("/redirects/{redirect}/delete", redirects.destroy).name("redirects.destroy")

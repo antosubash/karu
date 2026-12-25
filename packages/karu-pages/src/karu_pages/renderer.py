@@ -15,7 +15,6 @@ from karu import db, require_app, services_of
 from karu.db import NotFoundError
 from karu.i18n import current_locale
 from karu.i18n import gettext as _
-from karu.view import view
 from karu.web import Request, Response, redirect
 from markupsafe import Markup
 
@@ -33,7 +32,7 @@ from karu_pages.caching import (
     not_modified_response,
     put_cached_page,
 )
-from karu_pages.chrome import SITE_FOOTER, SITE_HEADER, load_regions
+from karu_pages.chrome import render_public_view, resolve_page_chrome
 from karu_pages.components import BlockContext, Component, ComponentRegistry
 from karu_pages.forms import form_state, in_language
 from karu_pages.models import Page, PageRedirect, PageSnapshot
@@ -183,15 +182,6 @@ async def render_single_block(
         return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
 
 
-async def _render_regions(locale: str) -> dict[str, Markup]:
-    """Return the site header and footer of a page in ``locale``, as template variables."""
-    regions = await load_regions(locale)
-    return {
-        "site_header": await render_blocks(regions[SITE_HEADER], locale=locale),
-        "site_footer": await render_blocks(regions[SITE_FOOTER], locale=locale),
-    }
-
-
 def _home_url() -> str:
     """Return where the brand in a menu leads, or nothing when no homepage is mounted."""
     settings = services_of(Settings)
@@ -215,42 +205,48 @@ async def _render_page_with_types(
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
     types_tok = _RENDERED_TYPES.set(rendered_types)
     paths = (public_address(page.slug, locale=page.locale), public_address(page.slug))
-    paths_tok = _CURRENT_PAGE_PATHS.set(
-        frozenset(path for path in (*paths, page_public_url(page)) if path)
-    )
+    all_paths = tuple(path for path in (*paths, page_public_url(page)) if path)
+    paths_tok = _CURRENT_PAGE_PATHS.set(frozenset(all_paths))
     try:
         # The blocks' own texts are in the page's language, whoever asks: the page is cached
         # and shared. A language the app lacks leaves a default one.
         with in_language(page.locale):
             content = await render_blocks(blocks, editing=False, registry=settings.registry)
-            around = await _render_regions(page.locale)
+            if request is not None:
+                qs = str(request.query_params)
+                current_path = f"{request.path}?{qs}" if qs else request.path
+            else:
+                current_path = page_public_url(page)
+            site_header, site_footer, chrome_types, site_chrome = await resolve_page_chrome(
+                page,
+                preview=preview,
+                current_path=current_path,
+                extra_paths=all_paths,
+            )
+            rendered_types.update(chrome_types)
     finally:
         _CURRENT_PAGE_PATHS.reset(paths_tok)
         _RENDERED_TYPES.reset(types_tok)
         _CURRENT_PAGE_LOCALE.reset(loc_tok)
         _CURRENT_PAGE_SLUG.reset(slug_tok)
 
-    extra_css, extra_js = settings.assets_for_types(rendered_types)
     # A template of the app can have texts of its own. A preview speaks to the editor.
     with nullcontext() if preview else in_language(page.locale):
-        resp = view(
+        resp = render_public_view(
             template or settings.public_template,
-            {
-                "page": page,
-                "content": content,
-                **around,
-                "is_preview": preview,
-                "preview_label": preview_label,
-                "page_title": page.title if preview else page.live_title,
-                "page_description": page.description if preview else page.live_description,
-                "page_og_image": page.og_image if preview else page.live_og_image,
-                "page_noindex": bool(page.noindex),
-                "page_locale": page.locale,
-                "page_status": page.status,
-                "canonical_url": page.canonical_url or _canonical_for(page, request),
-                "extra_stylesheets": extra_css,
-                "extra_scripts": extra_js,
-            },
+            page=page,
+            content=content,
+            site_header=site_header,
+            site_footer=site_footer,
+            site_chrome=site_chrome,
+            is_preview=preview,
+            preview_label=preview_label,
+            page_title=page.title if preview else page.live_title,
+            page_description=page.description if preview else page.live_description,
+            page_og_image=page.og_image if preview else page.live_og_image,
+            page_noindex=bool(page.noindex),
+            canonical_url=page.canonical_url or _canonical_for(page, request),
+            rendered_types=rendered_types,
         )
     return resp, rendered_types
 
@@ -286,28 +282,27 @@ async def render_snapshot_preview(
             registry=settings.registry,
             locale=snapshot.locale,
         )
-        around = await _render_regions(snapshot.locale)
+        site_header, site_footer, chrome_types, site_chrome = await resolve_page_chrome(
+            snapshot, preview=True
+        )
+        rendered_types.update(chrome_types)
     finally:
         _RENDERED_TYPES.reset(types_tok)
-    extra_css, extra_js = settings.assets_for_types(rendered_types)
-    return view(
+    return render_public_view(
         template or settings.public_template,
-        {
-            "page": snapshot,
-            "content": content,
-            **around,
-            "is_preview": True,
-            "preview_label": f"{_('Snapshot preview')} #{snapshot.id}",
-            "page_title": snapshot.title,
-            "page_description": snapshot.description,
-            "page_og_image": snapshot.og_image,
-            "page_noindex": True,
-            "page_locale": snapshot.locale,
-            "page_status": snapshot.status,
-            "canonical_url": "",
-            "extra_stylesheets": extra_css,
-            "extra_scripts": extra_js,
-        },
+        page=snapshot,
+        content=content,
+        site_header=site_header,
+        site_footer=site_footer,
+        site_chrome=site_chrome,
+        is_preview=True,
+        preview_label=f"{_('Snapshot preview')} #{snapshot.id}",
+        page_title=snapshot.title,
+        page_description=snapshot.description,
+        page_og_image=snapshot.og_image,
+        page_noindex=True,
+        canonical_url="",
+        rendered_types=rendered_types,
     )
 
 

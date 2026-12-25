@@ -15,7 +15,7 @@ from karu.i18n import gettext_noop
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from karu_pages.blocks import BlockValidationError, validate_blocks
-from karu_pages.caching import bump_cache_generation
+from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import SnapshotRestored, emit
 from karu_pages.models import Page, PageSnapshot
 from karu_pages.redirects import clear_redirect_for_slug
@@ -90,6 +90,8 @@ async def record_snapshot(
         description=page.description,
         og_image=page.og_image,
         noindex=page.noindex,
+        header_slug=page.header_slug,
+        footer_slug=page.footer_slug,
         status=page.status,
         blocks=copy.deepcopy(page.blocks or []),
         published_at=page.published_at,
@@ -274,7 +276,7 @@ async def restore_snapshot(
             "Cannot restore snapshot because another page already uses its slug."
         ) from exc
 
-    await bump_cache_generation()
+    await bump_chrome_cache_generation()
     await emit(SnapshotRestored(snapshot_id, None, (page.slug,), actor_id=actor_id))
     return page, safety
 
@@ -396,7 +398,7 @@ async def restore_batch(
             "Cannot restore batch because one of its slugs conflicts with another page."
         ) from exc
 
-    await bump_cache_generation()
+    await bump_chrome_cache_generation()
     await emit(
         SnapshotRestored(
             snapshot_id=None,
@@ -438,6 +440,7 @@ def _apply_fields_from_snapshot(
         snapshot.og_image,
         snapshot.noindex,
     )
+    page.header_slug, page.footer_slug = snapshot.header_slug, snapshot.footer_slug
     page.status, page.blocks, page.published_at = (
         snapshot.status,
         validated_blocks,
@@ -513,6 +516,8 @@ async def _recreate_page_from_snapshot(
         description=snapshot.description,
         og_image=snapshot.og_image,
         noindex=snapshot.noindex,
+        header_slug=snapshot.header_slug,
+        footer_slug=snapshot.footer_slug,
         status=snapshot.status,
         blocks=validated_blocks,
         published_title=snapshot.title if is_pub else None,

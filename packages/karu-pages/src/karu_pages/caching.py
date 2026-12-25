@@ -24,19 +24,26 @@ async def current_generation() -> int:
     return int(raw) if isinstance(raw, int) and raw >= 0 else 0
 
 
-async def bump_cache_generation() -> None:
-    """Atomically invalidate all cached public pages in O(1) via ``cache.increment``."""
+async def bump_page_cache_generation() -> None:
+    """Atomically invalidate cached public pages only (leaving shared chrome caches warm)."""
     app = require_app("karu_pages")
     await app.cache.increment(_GEN_KEY, 1)
+
+
+async def bump_cache_generation() -> None:
+    """Atomically invalidate cached public pages and shared chrome caches in O(1)."""
+    from karu_pages.chrome_cache import bump_chrome_cache_generation
+
+    await bump_chrome_cache_generation()
 
 
 async def forget_page_cache(slug: str, locale: str) -> None:
     """Invalidate one cached public page (and fallback-locale entries when default locale)."""
     settings = services_of(Settings)
     if locale == settings.default_locale:
-        # Other locales can cache fallback renders of default_locale pages; bump generation
+        # Other locales can cache fallback renders of default_locale pages; bump page generation
         # so no fallback locale entry can serve stale/unpublished/deleted content.
-        await bump_cache_generation()
+        await bump_page_cache_generation()
         return
     app = require_app("karu_pages")
     gen = await current_generation()

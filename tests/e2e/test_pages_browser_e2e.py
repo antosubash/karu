@@ -177,3 +177,142 @@ async def test_a_message_is_sent_and_a_refused_one_keeps_what_was_typed(
     await page.click(".kp-form-block button[type=submit]")
     await page.wait_for_url("**#kp-sent-a-form")
     assert await sent.is_visible()
+
+
+async def test_header_and_footer_menus_work_on_desktop_and_phone_with_accessible_contrast(
+    tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    from karu_pages import PageMenu, SiteChrome
+
+    env = read_testing_env(
+        {"APP_KEY": generate_key(), "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'chrome.db'}"}
+    )
+    options = Options(
+        env=env,
+        packages=(PagesPackage(),),
+        users=ModelUsers(User),
+        brand=Brand(name="Northstar", tagline="Built for speed.", tokens=RED),
+    )
+    async with live_server(options) as server:
+        await server.app.migrator().run()
+        async with server.app.scope(), db.session() as session:
+            session.add_all(
+                [
+                    PageMenu(
+                        name="Main",
+                        slug="main",
+                        items=[
+                            {
+                                "id": "m1",
+                                "label": "About",
+                                "kind": "page",
+                                "page_slug": "about",
+                                "url": "",
+                                "target": "",
+                                "children": [],
+                            },
+                            {
+                                "id": "m2",
+                                "label": "Resources",
+                                "kind": "url",
+                                "url": "",
+                                "page_slug": "",
+                                "target": "",
+                                "children": [
+                                    {
+                                        "id": "m3",
+                                        "label": "Guides",
+                                        "kind": "url",
+                                        "url": "/guides",
+                                        "page_slug": "",
+                                        "target": "",
+                                        "children": [],
+                                    }
+                                ],
+                            },
+                        ],
+                    ),
+                    PageMenu(
+                        name="Company",
+                        slug="footer-company",
+                        items=[
+                            {
+                                "id": "f1",
+                                "label": "Privacy",
+                                "kind": "url",
+                                "url": "/privacy",
+                                "page_slug": "",
+                                "target": "",
+                                "children": [],
+                            }
+                        ],
+                    ),
+                    SiteChrome(
+                        kind="header",
+                        name="Main Header",
+                        slug="main-header",
+                        is_default=True,
+                        blocks=[
+                            _block(
+                                "navbar",
+                                menu_slug="main",
+                                brand_mode="app",
+                                cta_label="Get started",
+                                cta_url="/start",
+                            )
+                        ],
+                    ),
+                    SiteChrome(
+                        kind="footer",
+                        name="Main Footer",
+                        slug="main-footer",
+                        is_default=True,
+                        blocks=[
+                            _block(
+                                "footer",
+                                brand_mode="app",
+                                columns=[{"menu_slug": "footer-company", "heading": ""}],
+                                copyright="© {year} {brand}.",
+                                theme="dark",
+                            )
+                        ],
+                    ),
+                    Page(
+                        title="About",
+                        slug="about",
+                        status="published",
+                        published_title="About",
+                        published_blocks=[_block("heading", text="About Northstar")],
+                        blocks=[_block("heading", text="About Northstar")],
+                        published_at=now(),
+                    ),
+                ]
+            )
+
+        page, console_errors, _page_errors = browser_page
+        await page.set_viewport_size({"width": 1280, "height": 800})
+        await page.goto(f"{server.url}/pages/about")
+
+        # Desktop shows header nav & active link + dark footer with readable contrast
+        assert await page.locator(".kp-navbar-nav a[aria-current='page']").text_content() == "About"
+        await page.locator(".kp-nav-trigger").click()
+        assert await page.locator(".kp-nav-submenu a", has_text="Guides").is_visible()
+
+        for mode in ("light", "dark"):
+            await page.emulate_media(color_scheme=mode)
+            for selector in (
+                ".kp-navbar-brand-name",
+                ".kp-navbar-nav .kp-nav-link",
+                ".kp-footer .kp-footer-heading",
+                ".kp-footer .kp-nav-link",
+            ):
+                text, back = await page.locator(selector).first.evaluate(COLORS_BEHIND_TEXT)
+                assert contrast_ratio(text, back) >= 4.5, (mode, selector)
+
+        # Phone switches cleanly to zero-JS mobile menu with no horizontal overflow
+        await page.set_viewport_size({"width": 390, "height": 844})
+        assert await page.evaluate("document.documentElement.scrollWidth") == 390
+        assert await page.locator(".kp-nav-mobile-toggle").is_visible()
+        await page.locator(".kp-nav-mobile-toggle").click()
+        assert await page.locator(".kp-nav-mobile-panel a", has_text="Guides").is_visible()
+        assert not [err for err in console_errors if "favicon" not in err and "404" not in err]

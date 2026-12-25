@@ -1,0 +1,99 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("Headers & Footers") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.menus.index') }}">{{ _("Menus") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.create') }}?kind=footer">+ {{ _("New footer") }}</a>
+    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.chrome.create') }}?kind=header">+ {{ _("New header") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-dashboard">
+  <div class="kp-dash-header">
+    <div>
+      <h1>{{ _("Headers & Footers") }}</h1>
+      <p class="kp-muted">{{ _("Build reusable site headers and footers visually. Each page can inherit the default, pick a variant, or hide them.") }}</p>
+    </div>
+  </div>
+
+  {% if flash("pages_status") %}
+  <p class="kp-alert kp-alert-notice" role="status">{{ flash("pages_status") }}</p>
+  {% endif %}
+
+  <div class="kp-dash-controls">
+    <nav class="kp-tabs" aria-label="{{ _('Filter by region') }}">
+      <a href="{{ route_path('pages.chrome.index') }}{% if locale_filter %}?locale={{ locale_filter | urlencode }}{% endif %}"{% if not kind_filter %} aria-current="page"{% endif %}>{{ _("All") }}</a>
+      <a href="{{ route_path('pages.chrome.index') }}?kind=header{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}"{% if kind_filter == 'header' %} aria-current="page"{% endif %}>{{ _("Headers") }}</a>
+      <a href="{{ route_path('pages.chrome.index') }}?kind=footer{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}"{% if kind_filter == 'footer' %} aria-current="page"{% endif %}>{{ _("Footers") }}</a>
+    </nav>
+  </div>
+
+  {% if paginator.items %}
+  <div class="kp-table-wrap">
+    <table class="kp-table">
+      <thead>
+        <tr>
+          <th>{{ _("Name") }}</th>
+          <th>{{ _("Region") }}</th>
+          <th>{{ _("Slug") }}</th>
+          <th>{{ _("Locale") }}</th>
+          <th>{{ _("Blocks") }}</th>
+          <th class="kp-col-actions">{{ _("Actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in paginator.items %}
+        <tr>
+          <td>
+            <a class="kp-row-title" href="{{ route_path('pages.chrome.edit', item.id) }}">{{ item.name }}</a>
+            {% if item.is_default %} · <span class="kp-pill kp-pill-published">{{ _("Default") }}</span>{% endif %}
+            {% if item.description %}<div class="kp-muted">{{ item.description }}</div>{% endif %}
+          </td>
+          <td><span class="kp-pill kp-pill-draft">{{ _("Header") if item.kind == "header" else _("Footer") }}</span></td>
+          <td><code>{{ item.slug }}</code></td>
+          <td><span class="kp-locale-tag">{{ item.locale }}</span></td>
+          <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ item.blocks | length }}</td>
+          <td class="kp-col-actions">
+            <div class="kp-row-actions">
+              <a class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" href="{{ route_path('pages.chrome.edit', item.id) }}">{{ _("Edit") }}</a>
+              <form method="post" action="{{ route_path('pages.chrome.destroy', item.id) }}" data-confirm="{{ _('Delete this header or footer permanently?') }}">
+                {{ csrf_field() }}
+                <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if paginator.last_page > 1 %}
+  <nav class="kp-pager" aria-label="{{ _('Pagination') }}">
+    {% if paginator.has_previous_page %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.chrome.index') }}?page={{ paginator.previous_page }}{% if kind_filter %}&kind={{ kind_filter }}{% endif %}{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}">← {{ _("Previous") }}</a>
+    {% endif %}
+    <span class="kp-muted">{{ _("Page") }} {{ paginator.current_page }} / {{ paginator.last_page }}</span>
+    {% if paginator.has_more_pages %}
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.chrome.index') }}?page={{ paginator.next_page }}{% if kind_filter %}&kind={{ kind_filter }}{% endif %}{% if locale_filter %}&locale={{ locale_filter | urlencode }}{% endif %}">{{ _("Next") }} →</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No headers or footers yet") }}</h2>
+    <p class="kp-muted">{{ _("Create a default header or footer and design it in the visual Studio.") }}</p>
+    <div class="kp-form-actions">
+      <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.chrome.create') }}?kind=header">{{ _("Create header") }}</a>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.create') }}?kind=footer">{{ _("Create footer") }}</a>
+    </div>
+  </div>
+  {% endif %}
+</main>
+<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
+{% endblock %}

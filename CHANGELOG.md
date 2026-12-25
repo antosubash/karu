@@ -16,10 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **If you use `karu-admin`,** run `karu migrate`: it has a new table for the setup wizard.
 - **Your standards test may fail on unused files.** Delete them or list them in `exempt`; see "Testing" below.
 - **Update tests that assert message texts.** Validation messages and the message for an expired form changed.
-- **If you use `karu-pages`,** published pages have no session any more, and contact forms need `TRUSTED_PROXIES` behind a proxy. A synced section named `site-header` or `site-footer`, also with a language such as `site-header-de`, now shows on published pages. See "Page builder" below.
+- **If you use `karu-pages`,** run `karu migrate` (new `pages_menus`, `pages_chrome`, and per-page `header_slug`/`footer_slug` columns). Published pages have no session any more, and contact forms need `TRUSTED_PROXIES` behind a proxy. A synced section named `site-header` or `site-footer`, also with a language such as `site-header-de`, now shows on published pages as fallback when no default `SiteChrome` exists. See "Page builder" below.
 
 ### Added
 
+- **Page builder:** reusable 2-level navigation menus (`PageMenu`, `/builder/menus`), Studio-edited named headers and footers (`SiteChrome`, `/builder/chrome`) with responsive zero-JS `navbar` and `footer` blocks, per-page header/footer overrides (`Site default`, named variant, or `None`) with fallback to `site-header`/`site-footer` synced sections, multi-layer per-`App` L1 + shared L2 `karu.cache` caching (`chrome_cache_ttl`), and SSR helpers (`get_menu`, `render_menu`, `get_header`, `render_header`, `get_footer`, `render_footer`, `get_site_chrome`).
 - **Generators:** `make:agent`, and `make:handler --actions` for JSON handlers.
 - **CLI:** `karu new --admin` creates an app with the `karu-admin` panel at `/admin`.
 - **`karu agents:update`:** updates an app's `AGENTS.md` and agent skills after an upgrade. See "Upgrading" in the getting started guide.

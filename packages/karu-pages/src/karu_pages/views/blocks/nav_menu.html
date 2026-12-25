@@ -1,0 +1,43 @@
+<nav class="kp-nav-menu kp-nav-menu-{{ variant }}" aria-label="{{ aria_label }}">
+  <ul class="kp-nav-list">
+    {% for item in items %}
+    <li class="kp-nav-item{% if item.children %} kp-nav-has-children{% endif %}">
+      {% if item.children and variant == 'navbar' %}
+      <details class="kp-nav-dropdown">
+        <summary class="kp-nav-trigger">
+          <span>{{ item.label }}</span>
+          <span class="kp-nav-caret" aria-hidden="true">▾</span>
+        </summary>
+        <ul class="kp-nav-submenu">
+          {% if item.href %}
+          <li>
+            <a class="kp-nav-sublink" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}</a>
+          </li>
+          {% endif %}
+          {% for child in item.children %}
+          <li>
+            <a class="kp-nav-sublink" href="{{ child.href }}"{% if child.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ child.label }}{% if editing and child.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% else %}
+      {% if item.href %}
+      <a class="kp-nav-link" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}{% if editing and item.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+      {% else %}
+      <span class="kp-nav-label">{{ item.label }}</span>
+      {% endif %}
+      {% if item.children %}
+      <ul class="kp-nav-sublist">
+        {% for child in item.children %}
+        <li>
+          <a class="kp-nav-link" href="{{ child.href }}"{% if child.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ child.label }}{% if editing and child.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</nav>

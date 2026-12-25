@@ -85,6 +85,29 @@ class SyncedBlockSaved:
 
 
 @dataclass(frozen=True, slots=True)
+class MenuSaved:
+    """Fired after a navigation menu is created, updated, or deleted."""
+
+    menu_id: int
+    slug: str
+    locale: str
+    action: str
+    actor_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ChromeSaved:
+    """Fired after a header or footer region is created, updated, or deleted."""
+
+    chrome_id: int
+    kind: str
+    slug: str
+    locale: str
+    action: str
+    actor_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class FormSubmitted:
     """Fired after a visitor submits a built-in ``form`` block on a published page."""
 

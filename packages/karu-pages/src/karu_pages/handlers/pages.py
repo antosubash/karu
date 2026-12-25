@@ -28,8 +28,11 @@ from karu_pages.blocks import (
     validate_blocks,
 )
 from karu_pages.caching import forget_page_cache
+from karu_pages.chrome import list_chrome_options
+from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import PageDeleted, PageSaved, emit
 from karu_pages.models import Page
+from karu_pages.navigation import format_chrome_ref, parse_chrome_ref
 from karu_pages.redirects import clear_redirect_for_slug, record_slug_redirect
 from karu_pages.scheduling import format_instant, is_overdue
 from karu_pages.settings import Settings
@@ -191,6 +194,7 @@ async def edit(request: Request) -> Response:
     """Render the visual drag-and-drop page builder studio for one page."""
     page = await _find_or_404(request)
     pub_url = page_public_url(page) if page.is_published else None
+    chrome_options = await list_chrome_options(page.locale)
     record = {
         "id": page.id,
         "title": page.title,
@@ -201,6 +205,8 @@ async def edit(request: Request) -> Response:
         "canonical_url": page.canonical_url,
         "noindex": page.noindex,
         "is_homepage": page.is_homepage,
+        "header_slug": format_chrome_ref(page.header_slug),
+        "footer_slug": format_chrome_ref(page.footer_slug),
         "status": page.status,
         "is_published": page.is_published,
         "has_unpublished_changes": page.has_unpublished_changes,
@@ -228,6 +234,9 @@ async def edit(request: Request) -> Response:
         context={
             "page": page,
             "public_url": pub_url,
+            "chrome_options": chrome_options,
+            "header_ref": format_chrome_ref(page.header_slug),
+            "footer_ref": format_chrome_ref(page.footer_slug),
         },
     )
 
@@ -244,13 +253,14 @@ async def update(request: Request) -> Response:
     actor_id = str(current.auth_id()) if current is not None else None
     old_slug = ""
     old_locale = ""
+    nav_routing_changed = False
 
     try:
         async with db.session() as session:
             page = await session.scalar(sa.select(Page).where(Page.id == page_id).with_for_update())
             if page is None:
                 raise NotFoundError("Page was not found.")
-            old_slug, old_locale = page.slug, page.locale
+            old_slug, old_locale, old_homepage = page.slug, page.locale, page.is_homepage
 
             if "version" in payload and payload["version"] is not None:
                 raw_ver = payload["version"]
@@ -297,7 +307,10 @@ async def update(request: Request) -> Response:
                         old_slug=page.slug,
                         new_slug=next_slug,
                     )
-                if parsed["is_homepage"] and (not page.is_homepage or next_locale != page.locale):
+                cleared_other_homepage = bool(
+                    parsed["is_homepage"] and (not page.is_homepage or next_locale != page.locale)
+                )
+                if cleared_other_homepage:
                     await session.execute(
                         sa.update(Page)
                         .where(Page.locale == next_locale, Page.id != page.id)
@@ -308,6 +321,14 @@ async def update(request: Request) -> Response:
                     setattr(page, field, val)
                 page.version = (page.version or 1) + 1
                 await clear_redirect_for_slug(session, locale=page.locale, slug=page.slug)
+                nav_routing_changed = cleared_other_homepage or (
+                    page.is_published
+                    and (
+                        page.slug != old_slug
+                        or page.locale != old_locale
+                        or page.is_homepage != old_homepage
+                    )
+                )
 
             await session.flush()
     except UniqueViolationError:
@@ -318,6 +339,8 @@ async def update(request: Request) -> Response:
 
     await forget_page_cache(old_slug, old_locale)
     await forget_page_cache(page.slug, page.locale)
+    if nav_routing_changed:
+        await bump_chrome_cache_generation()
     await emit(
         PageSaved(
             page_id=page.id,
@@ -340,6 +363,8 @@ async def update(request: Request) -> Response:
             "canonical_url": page.canonical_url,
             "noindex": page.noindex,
             "is_homepage": page.is_homepage,
+            "header_slug": format_chrome_ref(page.header_slug),
+            "footer_slug": format_chrome_ref(page.footer_slug),
             "status": page.status,
             "is_published": page.is_published,
             "has_unpublished_changes": page.has_unpublished_changes,
@@ -359,11 +384,12 @@ async def destroy(request: Request) -> Response:
     current = user()
     actor_id = str(current.auth_id()) if current is not None else None
     settings = services_of(Settings)
+    was_published = False
     async with db.session() as session:
         page = await session.get(Page, page_id)
         if page is None:
             raise NotFoundError("Page was not found.")
-        deleted_slug, deleted_locale = page.slug, page.locale
+        deleted_slug, deleted_locale, was_published = page.slug, page.locale, page.is_published
         await detach_page_snapshots(session, page.id)
         await record_snapshot(
             session,
@@ -377,6 +403,8 @@ async def destroy(request: Request) -> Response:
         await session.delete(page)
 
     await forget_page_cache(deleted_slug, deleted_locale)
+    if was_published:
+        await bump_chrome_cache_generation()
     await emit(PageDeleted(page_id, deleted_slug, deleted_locale, actor_id=actor_id))
 
     if request.expects_json():
@@ -402,6 +430,8 @@ def _parse_update_fields(
         "canonical_url": page.canonical_url,
         "noindex": page.noindex,
         "is_homepage": page.is_homepage,
+        "header_slug": page.header_slug,
+        "footer_slug": page.footer_slug,
         "publish_at": page.publish_at,
         "unpublish_at": page.unpublish_at,
         "blocks": page.blocks or [],
@@ -471,6 +501,16 @@ def _parse_update_fields(
         result["noindex"] = bool(payload["noindex"])
     if "is_homepage" in payload:
         result["is_homepage"] = bool(payload["is_homepage"])
+
+    for chrome_field in ("header_slug", "footer_slug"):
+        if chrome_field in payload:
+            try:
+                result[chrome_field] = parse_chrome_ref(payload[chrome_field])
+            except ValueError:
+                return {}, {
+                    "error": _("Use lowercase letters, numbers, and hyphens for the slug."),
+                    "field": chrome_field,
+                }
 
     for dt_field in ("publish_at", "unpublish_at"):
         if dt_field in payload:

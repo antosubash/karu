@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,6 +22,7 @@ from karu_pages.blocks import (
     validate_blocks,
 )
 from karu_pages.bundle_media import BundleMedia, is_media_url
+from karu_pages.chrome_sync import parse_bundle_chrome, parse_page_chrome_refs
 from karu_pages.components import ComponentRegistry
 from karu_pages.media import sniff_image_kind
 from karu_pages.settings import Settings
@@ -51,6 +52,8 @@ class SiteBundle:
     pages: list[dict[str, Any]]
     synced_blocks: list[dict[str, Any]]
     media: list[BundleMedia]
+    menus: list[dict[str, Any]] = field(default_factory=list)
+    chrome: list[dict[str, Any]] = field(default_factory=list)
 
 
 def dumps_bundle(bundle: Mapping[str, Any]) -> str:
@@ -201,11 +204,16 @@ def parse_site(
                 continue
             homepages.add(loc)
 
+        chrome_refs, refs_ok = parse_page_chrome_refs(entry, label=label, slug=slug, errors=errors)
+        if not refs_ok:
+            continue
+
         parsed.append(
             {
                 # None where the bundle says nothing, as version 1 ones: what is there stays.
                 "canonical_url": canonical_url,
                 "is_homepage": None if is_homepage is None else bool(is_homepage),
+                **chrome_refs,
                 "slug": slug,
                 "locale": loc,
                 "title": title,
@@ -220,12 +228,16 @@ def parse_site(
 
     synced = _parse_synced(data.get("synced_blocks", []), registry, errors)
     media = _parse_media(data.get("media", []), errors)
+    menus, chrome, chrome_errors = parse_bundle_chrome(
+        data, registry, default_locale=default_locale
+    )
+    errors.extend(chrome_errors)
     if errors:
         raise BundleError(
             f"Import bundle failed validation with {len(errors)} error(s).",
             errors=errors,
         )
-    return SiteBundle(pages=parsed, synced_blocks=synced, media=media)
+    return SiteBundle(pages=parsed, synced_blocks=synced, media=media, menus=menus, chrome=chrome)
 
 
 def _parse_synced(
@@ -302,6 +314,8 @@ def wrap_bundle(
     pages: list[dict[str, Any]],
     synced_blocks: list[dict[str, Any]] | None = None,
     media: list[dict[str, Any]] | None = None,
+    menus: list[dict[str, Any]] | None = None,
+    chrome: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return a bundle of the current version."""
     return {
@@ -310,6 +324,8 @@ def wrap_bundle(
         "exported_at": dates.now().isoformat(),
         "pages": pages,
         "synced_blocks": synced_blocks or [],
+        "menus": menus or [],
+        "chrome": chrome or [],
         "media": media or [],
     }
 

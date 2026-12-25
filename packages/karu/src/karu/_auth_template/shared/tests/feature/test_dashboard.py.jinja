@@ -1,0 +1,28 @@
+"""Feature tests for the dashboard."""
+
+from __future__ import annotations
+
+from karu.testing import TestClient
+
+from app.database.factories.user_factory import UserFactory
+
+
+async def test_shows_the_signed_in_user(client: TestClient) -> None:
+    async with client.refresh_database():
+        user = await UserFactory().create(name="Ada")
+        with client.as_browser(), client.acting_as(user):
+            page = await client.get("/dashboard")
+{% if react %}
+        page.assert_inertia("Dashboard/Index").where("auth.user.name", "Ada")
+{% else %}
+        page.assert_see("Ada")
+{% endif %}
+
+
+async def test_guests_and_unverified_users_are_turned_away(client: TestClient) -> None:
+    async with client.refresh_database():
+        user = await UserFactory().unverified().create()
+        with client.as_browser():
+            (await client.get("/dashboard")).assert_redirect("/login")
+            with client.acting_as(user):
+                (await client.get("/dashboard")).assert_redirect("/verify-email")

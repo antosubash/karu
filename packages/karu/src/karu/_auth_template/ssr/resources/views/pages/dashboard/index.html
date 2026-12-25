@@ -1,0 +1,6 @@
+{% extends "layouts/base.html" %}
+{% block head %}{{ head().title(_("Dashboard")).render() }}{% endblock %}
+{% block content %}
+  <h1>{{ _("Dashboard") }}</h1>
+  <p class="muted">{{ _("You are logged in as {name}.", name=auth_user().name) }}</p>
+{% endblock %}

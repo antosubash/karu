@@ -86,6 +86,6 @@ markers = [
 extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "packages/karu-pages/src", "packages/karu-pages/tests", "starter", "tests"]
 
 [tool.ty.src]
-# The bundled app template is its own project (its `app` package would resolve to starter/app
-# here); tests/cli/test_scaffold_new.py type-checks generated apps standalone instead.
-exclude = ["packages/karu/src/karu/_starter_template"]
+# The bundled app templates are projects of their own (their `app` package would resolve to
+# starter/app here); tests/cli/test_scaffold_new.py type-checks generated apps standalone instead.
+exclude = ["packages/karu/src/karu/_starter_template", "packages/karu/src/karu/_auth_template"]

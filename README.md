@@ -70,6 +70,7 @@ Run the app's tests with `uv run pytest`, and list its commands with `uv run pyt
 Options for `karu new`:
 
 - `--api` creates a JSON API and `--ssr` creates an app with Jinja2 pages. Neither needs Node.
+- `--auth` adds sign-up, login, email verification and password reset pages. It works with React and with `--ssr`.
 - `--db=postgres` uses PostgreSQL instead of SQLite, and `--redis` adds Redis.
 - `--no-git` skips `git init`, which otherwise runs unless the app is inside a repository already.
 - `--karu-source` sets where the app installs Karu from: `pypi`, a path to a Karu checkout, or `git+<url>[@<rev>]`.

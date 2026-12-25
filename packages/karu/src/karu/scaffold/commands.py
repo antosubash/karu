@@ -65,6 +65,11 @@ class NewCommand:
         click.Option(
             ["--ssr"], is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite)."
         ),
+        click.Option(
+            ["--auth"],
+            is_flag=True,
+            help="Add sign-up, login, email verification and password reset pages.",
+        ),
         ValueOption(
             ["--db"],
             type=click.Choice(DB_CHOICES),
@@ -89,6 +94,7 @@ class NewCommand:
                 force=c.force,
                 api=api,
                 ssr=ssr,
+                auth=c.params["auth"],
                 karu_source=c.params["karu_source"],
                 db=c.params["db"],
                 redis=c.params["redis"],

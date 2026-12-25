@@ -31,7 +31,7 @@ Key exports in `karu.validation`:
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`, `FieldError`.
 - Built-in rules: `Email`, `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`, `UploadFile` (Starlette's class, re-exported), `UploadedFile` (Pydantic field type for uploads).
-- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them.
+- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them. A handler that raises `ValidationError` itself passes the values to show again: `ValidationError({"email": [message]}, old_input={"email": form.email})`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
 > **Omitted vs explicit `null`:** Declare the field as `nickname: str | MISSING | None = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
@@ -264,7 +264,7 @@ Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", 
 
 ## Authentication & Authorization (`karu.auth`)
 
-To add sign-up, login, email verification and password reset to a new app, follow [Build Login](authentication.md).
+`karu new --auth` makes an app with sign-up, login, email verification and password reset. [Build Login](authentication.md) explains them, and how to add them to an existing app.
 
 Guards and helpers:
 

@@ -84,7 +84,7 @@ The `building-modules` skill has the standard shape of each file, with examples,
 
 - `help [command]`, `list`, `info`, `docs:search <query> [--limit=<n>]`
 - `key:generate [--show] [--env-file=<path>] [--force]`
-- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--no-git] [--karu-source=auto|pypi|<path>|git+<url>]`
+- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--auth] [--db=sqlite|postgres] [--redis] [--no-git] [--karu-source=auto|pypi|<path>|git+<url>]`
 
 **App commands (via `uv run python main.py <cmd>`):**
 

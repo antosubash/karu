@@ -1,19 +1,26 @@
-"""The look of a new `karu new --ssr` app in a real browser."""
+"""New apps in a real browser: the look of `--ssr`, and the login of `--auth`."""
 
 from __future__ import annotations
 
 import asyncio
+import html
 import os
+import re
 import socket
+import subprocess
 import sys
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
+from browser_helpers import is_ci
 
 from karu.scaffold import scaffold_app
+
+STARTER = Path(__file__).resolve().parents[2] / "starter"
 
 type BrowserPage = tuple[Any, list[str], list[str]]
 
@@ -29,33 +36,128 @@ _LINKS = """
 """
 
 
-@pytest.fixture
-async def ssr_app(tmp_path: Path) -> AsyncGenerator[str]:
-    """Serve a new app the way its README says."""
-    target = scaffold_app("clinic", dest_dir=tmp_path, ssr=True)
+@asynccontextmanager
+async def _served(target: Path) -> AsyncGenerator[tuple[str, Path]]:
+    """Serve a new app the way its README says. Yields its address and what it prints."""
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "DB_"))}
-    process = await asyncio.create_subprocess_exec(
-        sys.executable, "main.py", "serve", f"--port={port}",
-        cwd=target, env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-    )  # fmt: skip
     url = f"http://127.0.0.1:{port}"
-    try:
-        async with asyncio.timeout(30), httpx2.AsyncClient() as http:
-            while True:
-                try:
-                    (await http.get(f"{url}/up")).raise_for_status()
-                    break
-                except httpx2.TransportError:
-                    assert process.returncode is None, "the app stopped"
-                    await asyncio.sleep(0.1)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "DB_"))}
+    env["APP_URL"] = url
+    output = target / "serve.log"
+    with output.open("wb") as log:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "main.py", "serve", f"--port={port}",
+            cwd=target, env=env, stdout=log, stderr=log,
+        )  # fmt: skip
+        try:
+            async with asyncio.timeout(30), httpx2.AsyncClient() as http:
+                while True:
+                    try:
+                        (await http.get(f"{url}/up")).raise_for_status()
+                        break
+                    except httpx2.TransportError:
+                        assert process.returncode is None, output.read_text()
+                        await asyncio.sleep(0.1)
+            yield url, output
+        finally:
+            if process.returncode is None:
+                process.terminate()
+            await process.wait()
+
+
+@pytest.fixture
+async def ssr_app(tmp_path: Path) -> AsyncGenerator[str]:
+    target = scaffold_app("clinic", dest_dir=tmp_path, ssr=True)
+    async with _served(target) as (url, _output):
         yield url
-    finally:
-        if process.returncode is None:
-            process.terminate()
-        await process.wait()
+
+
+def _run(target: Path, *command: str) -> None:
+    done = subprocess.run(  # noqa: S603
+        command, cwd=target, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def _build_react(target: Path) -> None:
+    """Check and build the frontend with the packages of the starter, which are the same."""
+    modules = STARTER / "node_modules"
+    if not modules.is_dir():
+        if is_ci():
+            pytest.fail("run `pnpm --dir starter install` first")
+        pytest.skip("the starter's packages are not installed")
+    (target / "node_modules").symlink_to(modules)
+    _run(target, "node", "node_modules/typescript/bin/tsc", "--noEmit")
+    _run(target, "node", "node_modules/vite/bin/vite.js", "build")
+
+
+async def _mailed_link(output: Path, path: str) -> str:
+    """The newest link to ``path`` in the mails, which the app prints."""
+    async with asyncio.timeout(10):
+        while not (
+            found := re.findall(rf"http://[\w.:]+{re.escape(path)}[^\s\"\\]*", output.read_text())
+        ):
+            await asyncio.sleep(0.1)
+    return html.unescape(found[-1])
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
+async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, ssr: bool) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, ssr=ssr, auth=True)
+    if not ssr:
+        await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    await page.set_viewport_size({"width": 390, "height": 844})
+
+    async def fill(**fields: str) -> None:
+        for label, value in fields.items():
+            await page.get_by_label(label.replace("_", " "), exact=True).fill(value)
+
+    async def press(button: str) -> None:
+        await page.get_by_role("main").get_by_role("button", name=button, exact=True).click()
+
+    async with _served(target) as (url, output):
+        await page.goto(url)
+        await page.get_by_role("link", name="Sign up").click()
+        await fill(Name="Ada", Email="Ada@example.com", Password="short", Password_again="short")
+        await press("Sign up")
+        await page.get_by_role("alert").wait_for()
+        assert await page.get_by_label("Email", exact=True).input_value() == "Ada@example.com"
+        await fill(Password="correct horse", Password_again="correct horse")
+        await press("Sign up")
+        await page.get_by_role("heading", name="Check your mail").wait_for()
+
+        await page.goto(await _mailed_link(output, "/verify-email/"))
+        await page.get_by_text("You are logged in as Ada.").wait_for()
+        assert await page.evaluate("document.documentElement.scrollWidth") == 390
+        await page.get_by_role("button", name="Log out").click()
+        await page.get_by_role("link", name="Log in").click()
+
+        await page.get_by_role("link", name="Forgot your password?").click()
+        await fill(Email="ada@example.com")
+        await press("Send me a link")
+        await page.get_by_role("status").wait_for()
+        await page.goto(await _mailed_link(output, "/reset-password?"))
+        await fill(Password="another horse", Password_again="another horse")
+        await press("Change password")
+        await page.get_by_role("status").get_by_text("Your password is changed.").wait_for()
+
+        await fill(Email="ada@example.com", Password="correct horse")
+        await press("Log in")
+        await page.get_by_role("alert").get_by_text("These credentials").wait_for()
+        assert await page.get_by_label("Email", exact=True).input_value() == "ada@example.com"
+        await page.wait_for_function("document.querySelector('[type=password]').value === ''")
+        await fill(Password="another horse")
+        await page.get_by_label("Remember me").check()
+        await press("Log in")
+        await page.get_by_text("You are logged in as Ada.").wait_for()
+        cookies = {cookie["name"] for cookie in await page.context.cookies()}
+        assert "karu_remember" in cookies
+    assert not page_errors
 
 
 @pytest.mark.e2e

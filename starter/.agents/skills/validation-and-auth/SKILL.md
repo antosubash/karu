@@ -12,7 +12,7 @@ uv run python main.py docs:search "validation"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `validation-and-security.md` inside `docs_dir()` (`karu.docs`). To build sign-up, login, email verification and password reset, follow `authentication.md` there.
+Read `validation-and-security.md` inside `docs_dir()` (`karu.docs`). For sign-up, login, email verification and password reset, don't write your own: `karu new --auth` makes them, and `authentication.md` there says how they work and how to add them to an existing app.
 
 ## Validation (`karu.validation`)
 
@@ -84,7 +84,7 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 - `logout()` also cancels remember cookies on other devices, `logout_current_device()` doesn't, and `logout_other_devices(request, current_password)` keeps only this login. With `SESSION_DRIVER=cookie` a copied cookie survives a logout; use a server-side driver when that matters. Call `karu.broadcast.disconnect_user(user)` after manual session invalidation, password hash updates, or account deletion.
 - Store email addresses in lower case, and lower them in the form with `StringConstraints(to_lower=True)`, so that `Unique` compares what is stored.
 - **`Authenticatable.remember_token()` collision:** Because `remember_token` is a method on `Authenticatable`, declare `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)` and expose `def remember_token(self) -> str | None: return self.remember_token_hash`.
-- **`Authenticate` JSON vs HTML:** `TestClient` sends `Accept: */*` by default (returning `401` JSON); pass `headers={"Accept": "text/html"}` when asserting redirects to `/login`.
+- **`Authenticate` JSON vs HTML:** `TestClient` sends `Accept: */*` by default (returning `401` JSON); use `client.as_browser()` when asserting redirects to `/login`.
 - Current actor helpers: `require_user(User)` (the signed-in user, or a 401), `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, and the async checks `await check_ability()`, `await authorize(ability, *args)`, `await allows()`, `await denies()`. Always `await` them: an un-awaited `authorize()` fails the request closed with a `500` (`authorization-not-awaited`), and an un-awaited `allows()` used as a bool raises `TypeError`. `Ability(fn)` calls `fn(user, *args)` returning `Decision | bool`. `auth.id()` reads `auth_id()` or `id` from any bound principal (e.g. a `via()` token owner).
 - Password reset & verification (queue both mails, with `make_password_reset_sender(app.mail, queue=True)` and `make_verification_sender(app.mail, queue=True)`): `PasswordBroker`, `create_password_reset_tokens_table`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.

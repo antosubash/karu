@@ -27,13 +27,17 @@ from karu.scaffold.source import detect_karu_project, resolve_karu_source
 
 KARU_PROJECT = Path(karu.__file__).resolve().parent.parent.parent
 KINDS = ("api", "inertia", "ssr")
+AUTH_KINDS = ("inertia-auth", "ssr-auth")
 
 # These tests start several programs one after another, which takes long on a slow machine.
 pytestmark = pytest.mark.timeout(600)
 
 
 def _scaffold(kind: str, dest: Path) -> Path:
-    return scaffold_app("demo", dest_dir=dest, api=kind == "api", ssr=kind == "ssr")
+    base, _, auth = kind.partition("-")
+    return scaffold_app(
+        "demo", dest_dir=dest, api=base == "api", ssr=base == "ssr", auth=bool(auth)
+    )
 
 
 def _pyproject(target: Path) -> dict:
@@ -134,6 +138,19 @@ async def test_new_rejects_unknown_options(tmp_path: Path) -> None:
     code, out = await _new(["demo", f"--dir={tmp_path}", "--apii"])
     assert code == 2
     assert "--api" in out
+
+
+async def test_new_adds_the_login_with_auth(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--ssr", "--auth"])
+    assert code == 0, out
+    assert (tmp_path / "demo/app/handlers/sessions.py").is_file()
+
+
+async def test_new_refuses_a_login_for_an_api(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--api", "--auth"])
+    assert code == 1
+    assert "no login pages" in out
+    assert not (tmp_path / "demo").exists()
 
 
 def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
@@ -315,7 +332,7 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", KINDS + AUTH_KINDS)
 def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) -> None:
     target = _scaffold(kind, tmp_path)
     # Started from another folder: an app must find its own files wherever it is run from.

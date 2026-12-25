@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from app.handlers.notes import NoteForm
+from app.handlers.notes import NoteForm, NoteItem
 from app.models import Note
 from karu import db, orm
 from karu.validation import validate_request
@@ -27,14 +27,14 @@ async def index(request: Request) -> Response:
     query = select(Note).order_by(Note.id.desc())
     async with db.session(read_only=True) as session:
         paginator = await orm.paginate(session, query, page=page_num, per_page=per_page)
-    return json_response(paginator.to_dict())
+    return json_response(paginator.map(NoteItem.model_validate).to_dict())
 
 
 async def show(request: Request) -> Response:
     """Fetch a single note by route parameter."""
     async with db.session(read_only=True) as session:
         note = await orm.from_route(session, Note, request)
-    return json_response(note)
+    return json_response(NoteItem.model_validate(note))
 
 
 async def store(request: Request) -> Response:
@@ -42,4 +42,4 @@ async def store(request: Request) -> Response:
     form = await validate_request(request, NoteForm)
     async with db.session() as session:
         session.add(note := Note(title=form.title, body=form.body))
-    return created(note)
+    return created(NoteItem.model_validate(note))

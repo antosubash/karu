@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from app.models import Note
@@ -16,7 +18,7 @@ class NoteForm(BaseModel):
     """Validation schema for creating a note through the web form or the JSON API."""
 
     title: str = Field(default="", min_length=1, max_length=120, validate_default=True)
-    body: str | None = None
+    body: str | None = Field(default=None, max_length=10_000)
 
     @field_validator("title", mode="before")
     @classmethod
@@ -31,11 +33,25 @@ class NoteForm(BaseModel):
         return value
 
 
+class NoteItem(BaseModel):
+    """What a client gets to see of a note."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    body: str | None
+    created_at: datetime | None
+    updated_at: datetime | None
+
+
 async def index(request: Request) -> Response:
     """Render the Inertia Notes page with persisted notes."""
     async with db.session(read_only=True) as session:
         paginator = await orm.paginate(session, select(Note).order_by(Note.id.desc()), per_page=50)
-    return await inertia.render("Notes", {"notes": paginator.items}, request=request)
+    return await inertia.render(
+        "Notes", {"notes": paginator.map(NoteItem.model_validate).items}, request=request
+    )
 
 
 async def store(request: Request) -> Response:

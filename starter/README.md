@@ -9,6 +9,16 @@ uv run python starter/main.py migrate
 uv run python starter/main.py serve
 ```
 
+## Tests
+
+```bash
+uv sync --dev               # at the repository root: installs pytest
+cd starter && uv run pytest
+```
+
+`tests/test_standards.py` checks the app against the standards in
+`.agents/skills/building-modules/SKILL.md`.
+
 ## Server-side rendering
 
 Pages render in the browser unless you turn this on. With it, visitors and search engines get

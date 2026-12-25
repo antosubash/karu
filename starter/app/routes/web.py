@@ -34,7 +34,7 @@ def _inertia_routes(router: Router) -> None:
     router.fallback(not_found.show)  # in the group, so it has the session and language
     router.get("/", welcome.index).name("home")
     router.get("/notes", notes.index).name("notes.index")
-    router.post("/notes", notes.store).name("notes.store")
+    router.post("/notes", notes.store).name("notes.store").middleware(Throttle(30, prefix="notes"))
     router.post("/locale", locale.update).name("locale.update")
     router.get("/chat", chat.index).name("chat.index")
     router.post("/chat", chat.store).name("chat.store").middleware(Throttle(20, prefix="chat"))

@@ -709,11 +709,12 @@ def test_starter_auth_has_no_module_level_instances() -> None:
     starter_dir = str(Path(__file__).resolve().parents[2] / "starter")
     if starter_dir not in sys.path:
         sys.path.insert(0, starter_dir)
-    from app.handlers import auth as starter_auth
+    from app.handlers import api_csrf_tokens, api_current_users, api_registrations, api_sessions
     from app.models.user import User as StarterUser
 
-    for forbidden in ("USER_PROVIDER", "SESSION_STORE", "GUARD"):
-        assert not hasattr(starter_auth, forbidden)
+    for module in (api_csrf_tokens, api_current_users, api_registrations, api_sessions):
+        for forbidden in ("USER_PROVIDER", "SESSION_STORE", "GUARD"):
+            assert not hasattr(module, forbidden)
 
     u = StarterUser(name="A", email="a@e.test", password="pw")
     u.mark_email_as_verified()

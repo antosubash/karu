@@ -3,7 +3,7 @@ name: validation-and-auth
 description: Implement Karu validation, Precognition, sessions, CSRF, cookie encryption, cache/Redis, rate limiting, hashing, and auth/OAuth2 flows.
 ---
 
-# Validation, Security, and Auth (`v0.2.1`)
+# Validation, Security, and Auth
 
 Locate the bundled guide for exact exports and env vars:
 
@@ -72,7 +72,7 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 
 ## Rate Limiting (`karu.rate`) & Hashing (`karu.hash`)
 
-- **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows keyed by client IP network with **IPv6 `/64` grouping** (`request.ip_network`) or a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
+- **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows, counted by signed-in user when it comes after `Authenticate()`, else by IP network (`request.ip_network`), or by a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
 - **Password hashing:** `app.hasher` (`Hasher`) defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`make`, `check`, `needs_rehash`, `dummy_check`, `close`). Install `karu[bcrypt]` for bcrypt. Enforce `PasswordRule` and `MAX_PASSWORD_BYTES`.
 
 ## Auth, Policies & OAuth2 (`karu.auth`, `karu.auth.social`)
@@ -80,10 +80,10 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 - Guards & middleware: `SessionGuard`, `ViaGuard`, `via(...)`, `Users`, `ModelUsers`, `Authenticatable`, `MustVerifyEmail`, `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
 - Log users in with `request.app.session_guard.attempt_throttled(...)` or `.login(request, user)`; setting `session.user_id` logs nobody in. A login counts only for guards of the same user class, and ends when the password hash changes.
 - `logout()` also cancels remember cookies on other devices, `logout_current_device()` doesn't, and `logout_other_devices(request, current_password)` keeps only this login. With `SESSION_DRIVER=cookie` a copied cookie survives a logout; use a server-side driver when that matters.
-- Store email addresses in lower case.
+- Store email addresses in lower case, and lower them in the form with `StringConstraints(to_lower=True)`, so that `Unique` compares what is stored.
 - **`Authenticatable.remember_token()` collision:** Because `remember_token` is a method on `Authenticatable`, declare `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)` and expose `def remember_token(self) -> str | None: return self.remember_token_hash`.
 - **`Authenticate` JSON vs HTML:** `TestClient` sends `Accept: */*` by default (returning `401` JSON); pass `headers={"Accept": "text/html"}` when asserting redirects to `/login`.
 - Current actor helpers: `require_user(User)` (the signed-in user, or a 401), `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, and the async checks `await check_ability()`, `await authorize(ability, *args)`, `await allows()`, `await denies()`. Always `await` them: an un-awaited `authorize()` fails the request closed with a `500` (`authorization-not-awaited`), and an un-awaited `allows()` used as a bool raises `TypeError`. `Ability(fn)` calls `fn(user, *args)` returning `Decision | bool`. `auth.id()` reads `auth_id()` or `id` from any bound principal (e.g. a `via()` token owner).
-- Password reset & verification (queue the reset mail): `PasswordBroker`, `create_password_reset_tokens_table`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
+- Password reset & verification (queue both mails, with `make_password_reset_sender(app.mail, queue=True)` and `make_verification_sender(app.mail, queue=True)`): `PasswordBroker`, `create_password_reset_tokens_table`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
 - Social OAuth2 (`karu.auth.social`, needs `karu[social]`): Register `GitHubProvider`, `GoogleProvider`, or `MicrosoftProvider` on `Options(social_providers={...})` and access via `app.social` (`SocialManager`, `OAuthConfig`, `OAuthError`, `SocialUser`, `validate_oauth_url`). A custom `OAuthProvider` whose provider returns an `id_token` must set `jwks_url` and `issuers`.

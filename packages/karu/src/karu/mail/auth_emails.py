@@ -24,13 +24,22 @@ def _extract_user_email(user: Any) -> str:
     raise ValueError(f"Cannot determine email address for user {user!r}.")
 
 
+async def _deliver(mailer: Mailer, email: Email, *, queue: bool) -> Any:
+    return await (mailer.queue(email) if queue else mailer.send(email))
+
+
 def make_password_reset_sender(
     mailer: Mailer,
     *,
     subject: str | None = None,
     template: str | None = None,
+    queue: bool = False,
 ) -> Callable[[Any, str, str], Awaitable[Any]]:
-    """Return an async ``PasswordBroker`` ``on_send_reset`` callback using ``mailer``."""
+    """Return an async ``PasswordBroker`` ``on_send_reset`` callback using ``mailer``.
+
+    With ``queue=True`` a queue worker sends the mail, so that a slow or broken mail server
+    doesn't hold up or fail the request. The ``sync`` queue still sends it during the request.
+    """
 
     async def _send_reset(user: Any, token: str, url: str) -> Any:
         with use_locale(preferred_locale(user)):
@@ -43,7 +52,7 @@ def make_password_reset_sender(
             )
             if template is not None:
                 email.view(template, {"user": user, "token": token, "url": url})
-            return await mailer.send(email)
+            return await _deliver(mailer, email, queue=queue)
 
     return _send_reset
 
@@ -53,8 +62,13 @@ def make_verification_sender(
     *,
     subject: str | None = None,
     template: str | None = None,
+    queue: bool = False,
 ) -> Callable[[Any, str], Awaitable[Any]]:
-    """Return an async ``send_verification_email`` callback using ``mailer``."""
+    """Return an async ``send_verification_email`` callback using ``mailer``.
+
+    With ``queue=True`` a queue worker sends the mail, so that a slow or broken mail server
+    doesn't hold up or fail the request. The ``sync`` queue still sends it during the request.
+    """
 
     async def _send_verification(user: Any, url: str) -> Any:
         with use_locale(preferred_locale(user)):
@@ -63,6 +77,6 @@ def make_verification_sender(
             email.text(tr("Verify your email address by visiting:\n{url}", url=url))
             if template is not None:
                 email.view(template, {"user": user, "url": url})
-            return await mailer.send(email)
+            return await _deliver(mailer, email, queue=queue)
 
     return _send_verification

@@ -7,6 +7,7 @@ from pathlib import Path
 from app.bootstrap import create_options
 from app.database.factories import NoteFactory
 from app.database.seeders.note_seeder import NoteSeeder
+from app.models import User
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient
@@ -89,6 +90,13 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
 
         missing = await client.get("/api/notes/999999")
         missing.assert_status(404)
+
+
+def test_a_users_email_is_stored_in_lower_case() -> None:
+    user = User(name="Ada", email="Ada@Example.com", password="x")
+    assert user.email == "ada@example.com"
+    user.email = "ADA@example.org"
+    assert user.email == "ada@example.org"
 
 
 async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -14,6 +15,7 @@ from rich.console import Console as RichConsole
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
 from karu.console._click import check_params, parse, split_params, unknown_command_message
+from karu.console._failures import service_failure
 from karu.console._reload import reload_wanted, run_reloading
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
@@ -50,10 +52,28 @@ def _is_missing_extra_error(exc: RuntimeError | ImportError) -> bool:
     return "karu[" in msg and ("install" in lower or "requires" in lower or "required" in lower)
 
 
+def _report_failure(command: Command, ctx: ConsoleContext, exc: Exception) -> bool:
+    """Print a known database or connection failure in a few lines; ``False`` for any other."""
+    options = getattr(ctx.app, "options", None)
+    secret_keys = getattr(options, "log_secret_keys", ())
+    failure = service_failure(command.name, exc, secret_keys=secret_keys)
+    if failure is None:
+        return False
+    ctx.error(f"{command.name} failed. {failure}")
+    # A worker that dies on a server leaves its traceback in the app's log.
+    logger = getattr(ctx.app, "logger", None)
+    local = ctx.env_name.strip().lower() in ("local", "testing")
+    if logger is not None and not local and _wants_ticks(command, ctx):
+        logger.error("command.failed", command=command.name, exc_info=exc)
+    return True
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
     isolated_code: int | None,
+    *,
+    show_traceback: bool,
 ) -> int:
     try:
         if isolated_code is None:
@@ -84,11 +104,13 @@ async def _run_command(
             return int(await command.handle(ctx))
         finally:
             await lock.release()
-    except (RuntimeError, ImportError) as exc:
-        if _is_missing_extra_error(exc):
+    except Exception as exc:
+        if isinstance(exc, RuntimeError | ImportError) and _is_missing_extra_error(exc):
             ctx.error(str(exc))
             return 1
-        raise
+        if show_traceback or not _report_failure(command, ctx, exc):
+            raise
+        return 1
 
 
 class Console:
@@ -104,11 +126,13 @@ class Console:
         search_fn: SearchFn | None = None,
         env_name: str | None = None,
         defaults: Sequence[Command] | None = None,
+        show_traceback: bool = False,
     ) -> None:
         self._app = app
         self._console = console if console is not None else RichConsole()
         self._input_fn = input_fn
         self._search_fn = search_fn
+        self._show_traceback = show_traceback or os.environ.get("KARU_TRACEBACK") in ("1", "true")
         if env_name is not None:
             self._env_name = env_name
         elif app is not None:
@@ -190,14 +214,18 @@ class Console:
         )
 
         if self._app is None:
-            return await _run_command(command, ctx, isolated_code)
+            return await _run_command(
+                command, ctx, isolated_code, show_traceback=self._show_traceback
+            )
 
         if reload_wanted(command, ctx):
             return await run_reloading(command, ctx)
 
         if getattr(command, "manages_lifespan", False) or not enter_app:
             async with enter_unit(self._app):
-                return await _run_command(command, ctx, isolated_code)
+                return await _run_command(
+                    command, ctx, isolated_code, show_traceback=self._show_traceback
+                )
 
         wants_ticks = _wants_ticks(command, ctx)
         await self._app._startup(hooks=_wants_startup_hooks(command, ctx))
@@ -205,7 +233,9 @@ class Console:
             async with enter_unit(self._app):
                 if wants_ticks:
                     self._app.start_ticks(_tick_process(command))
-                return await _run_command(command, ctx, isolated_code)
+                return await _run_command(
+                    command, ctx, isolated_code, show_traceback=self._show_traceback
+                )
         finally:
             await self._app._shutdown()
 

@@ -18,7 +18,7 @@ from karu.log.scrubber import scrub_value
 from karu.web.body import ASGIReceive
 from karu.web.conditional import cache_directives
 from karu.web.request import LifecycleHook, Request
-from karu.web.response import Response
+from karu.web.response import Response, is_html
 from karu.web.send import ASGISend
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
@@ -80,10 +80,9 @@ def keep_private_page_unstored(request: Request, resp: Response) -> Response:
     The Back button shows cached pages without asking the server, also after a logout. A handler
     that sets ``Cache-Control`` decides for itself; ``private`` alone is what Karu adds.
     """
-    content_type = resp.headers.get("content-type") or resp.media_type or ""
     if (
         resp.headers.get("cache-control", "private") != "private"
-        or not content_type.lower().startswith("text/html")
+        or not is_html(resp)
         or request.user() is None
     ):
         return resp
@@ -138,7 +137,6 @@ def mark_private(resp: Response) -> Response:
 
 def log_access(
     app: Any,
-    env: str,
     req: Request,
     status: int,
     ms: float,
@@ -153,12 +151,7 @@ def log_access(
     level = access_level.strip().lower()
     if level == "off":
         return
-    if level == "info":
-        log_fn = app_logger.info
-    elif level == "debug":
-        log_fn = app_logger.debug
-    else:
-        log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
+    log_fn = app_logger.debug if level == "debug" else app_logger.info
     with contextlib.suppress(Exception):
         log_fn(
             "http.request",

@@ -129,6 +129,79 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 
 `db.session(read_only=True)` is for blocks that only read. The database refuses every change that the session sends, raw SQL included. When no transaction is open, the session reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then. Inside an open transaction (so also in tests with `RefreshDatabase`), or with an in-memory SQLite database, it does share it, and can't write in the block either.
 
+## Two Requests at Once
+
+Code that reads a row, decides, and then writes is not safe by itself. On PostgreSQL two requests can both read `stock == 1`, and both sell the last item:
+
+```python
+async with db.session() as session:
+    product = await session.get_one(Product, product_id)
+    if product.stock > 0:
+        product.stock -= 1  # WRONG: the other request has read the same number
+```
+
+On SQLite this block is safe, because a session that can write takes the write lock when it opens. Don't count on that if the app may move to PostgreSQL.
+
+**Let the database decide.** Put the condition into the write, and look at how many rows it changed. This works on every database and waits for nobody longer than the write itself:
+
+```python
+from karu import db
+
+
+async def take_one(product_id: int) -> bool:
+    """Take one item, or return False when none is left."""
+    query = db.table("products").where("id", product_id).where("stock", ">", 0)
+    return await query.decrement("stock") == 1
+```
+
+**Or lock the row**, when the decision needs more than a condition in SQL. `with_for_update=True` makes the next request wait at its read until this block ends. SQLite ignores it, and needs no row lock:
+
+```python
+from karu import db
+
+from app.models import Product
+
+
+async def take(product_id: int, amount: int) -> bool:
+    async with db.session() as session:
+        product = await session.get_one(Product, product_id, with_for_update=True)
+        if product.stock < amount:
+            return False
+        product.stock -= amount
+    return True
+```
+
+In a query, use `select(...).with_for_update()`, or `.lock_for_update()` on the query builder. Lock rows in the same order everywhere, such as by `id`, or two requests can end up waiting for each other. Keep slow work, such as HTTP calls, outside the block.
+
+- **A row that must exist only once** (one order for a cart, one vote for a user) needs a unique index, because there is no row to lock before the first one is written. The second write raises `UniqueViolationError`, which answers `409` if nobody catches it.
+- **Work that is more than a database change**, such as a call to a payment service, needs a [cache lock](async-and-operations.md) (`app.cache.lock`), with a cache store that all processes share.
+
+**Test it outside `RefreshDatabase`.** That keeps everything on one connection, so the two requests take turns and the unsafe code passes. Use a real database, and give each attempt its own scope:
+
+```python
+import asyncio
+
+from karu.testing import TestClient, require_postgres
+
+from app.actions.take_one import take_one
+from app.bootstrap import create_options
+from app.database.factories.product_factory import ProductFactory
+
+
+async def test_the_last_item_is_sold_once() -> None:
+    env = {"DB_URL": require_postgres("postgresql://karu:karu@127.0.0.1:5432/shop_test")}
+    async with TestClient(create_options(), env=env) as client:
+        await client.command().run("migrate:fresh", "--force")
+        async with client.scope():
+            product = await ProductFactory().create(stock=1)
+
+        async def attempt() -> bool:
+            async with client.scope():
+                return await take_one(product.id)
+
+        assert sorted(await asyncio.gather(attempt(), attempt())) == [False, True]
+```
+
 ## Schema Builder (`karu.schema`)
 
 Define portable DDL with `Schema` (or the `schema` helper) and `Blueprint`:

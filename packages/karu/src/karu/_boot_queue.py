@@ -8,6 +8,7 @@ from typing import Any
 
 from karu._boot_queue_checks import validate_cache_backed_jobs, validate_redis_queue_connections
 from karu._internal.callables import call_with_accepted, resolve_option_or_factory
+from karu._internal.choices import one_of
 from karu._internal.clock import AppClockProxy
 from karu._internal.redis_config import check_connection, connection_for
 from karu.event.queued import (
@@ -67,12 +68,22 @@ def validate_queue_config(
             )
         )
     if opts.workflow_store is None and cfg.workflow.store not in _BUILTIN_WORKFLOW_STORES:
-        errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {cfg.workflow.store!r}."))
+        errors.append(
+            ValueError(
+                f"Unsupported WORKFLOW_STORE: {cfg.workflow.store!r}. "
+                f"Use one of: {one_of(_BUILTIN_WORKFLOW_STORES)}."
+            )
+        )
     validate_redis_queue_connections(opts, cfg, queue_connections, errors)
     validate_cache_backed_jobs(opts, cfg, jobs, queue_connections, errors)
     driver = cfg.queue.driver
     if driver not in BUILTIN_QUEUE_CONNECTIONS and driver not in queue_connections:
-        errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))
+        errors.append(
+            ValueError(
+                f"Unsupported QUEUE_DRIVER: {driver!r}. "
+                f"Use one of: {one_of(BUILTIN_QUEUE_CONNECTIONS | set(queue_connections))}."
+            )
+        )
         return
     if driver == "redis" and "redis" not in queue_connections:
         check_connection("queue", opts, cfg, errors)

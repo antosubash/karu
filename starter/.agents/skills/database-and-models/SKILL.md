@@ -3,7 +3,7 @@ name: database-and-models
 description: Use karu.db, karu.schema, forward-only karu.migrate, SQLAlchemy models with karu.orm, relations, pagination, factories, seeders, and RefreshDatabase.
 ---
 
-# Database and Models (`v0.2.1`)
+# Database and Models
 
 Locate the bundled guides for full details:
 
@@ -67,6 +67,7 @@ class Post(orm.Timestamps, orm.SoftDeletes, Base):
 ```
 
 - Sessions: `async with db.session() as session:` commits at the end of the block and rolls back on an error. `db.session(read_only=True)` refuses writes. A session shares the transaction of an open `db.transaction()`.
+- Two requests can change one row at once: never read, decide and write without a condition in the write or `with_for_update=True`. See "Two Requests at Once" in `database-and-migrations.md`.
 - Models take keywords only. Put `init=False` on keys the database makes and on relations.
 - Relations are never loaded by themselves: add `options=[selectinload(Post.comments)]` to the query. Reading an unloaded one raises.
 - Hidden from output: `mapped_column(info=orm.HIDDEN)`. Encrypted: `orm.EncryptedText`. JSON: `orm.PydanticJSON(Type)`. Dates: `orm.UtcDateTime`.

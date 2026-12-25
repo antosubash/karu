@@ -13,6 +13,7 @@ from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.db.errors import DBError
 from karu.migrate._checks import find_problems
+from karu.migrate.migration import MigrationStatus
 from karu.scaffold._make_migration import MakeMigrationCommand
 from karu.schema.dump import dump_schema
 
@@ -113,12 +114,22 @@ class MigrateStatusCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()
-        statuses = await c.app.migrator().status()
+        migrator = c.app.migrator()
+        statuses = await migrator.status()
+        missing = await migrator.missing()
+        gone = {item.name for item in missing}
+        statuses = [*statuses, *missing]
+
+        def state(item: MigrationStatus) -> str:
+            if item.name in gone:
+                return "Missing"
+            return "Ran" if item.ran else "Pending"
+
         if c.params["json"]:
             records = [
                 {
                     "migration": item.name,
-                    "status": "Ran" if item.ran else "Pending",
+                    "status": state(item),
                     "ran": bool(item.ran),
                     "batch": item.batch,
                     "ran_at": str(item.ran_at) if item.ran_at is not None else None,
@@ -130,7 +141,7 @@ class MigrateStatusCommand:
         rows = [
             (
                 item.name,
-                "Ran" if item.ran else "Pending",
+                state(item),
                 str(item.batch) if item.batch is not None else "-",
                 str(item.ran_at) if item.ran_at is not None else "-",
             )
@@ -142,6 +153,8 @@ class MigrateStatusCommand:
             title="Migration Status",
             no_wrap_columns=("Status", "Batch"),
         )
+        if missing:
+            c.warning("Missing migrations ran on this database but are not registered any more.")
         return 0
 
 

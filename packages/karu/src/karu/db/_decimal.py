@@ -226,7 +226,7 @@ def fit_expressions(statement: Any) -> Any:
     if not isinstance(statement, sa.Update | sa.Insert):
         return statement
     model = statement._propagate_attrs.get("plugin_subject")
-    columns = statement.table.c if model is None else model.columns
+    columns = statement.table.c if model is None else model.mapper.columns
     clause = statement._post_values_clause
 
     def fitted(values: Any) -> dict[Any, Any]:
@@ -251,6 +251,7 @@ def _fit_expression(columns: Any, key: Any, value: Any) -> Any:
     scale = getattr(getattr(column, "type", None), "scale", None)
     if scale is None or not is_decimal(column) or not isinstance(value, sa.ClauseElement):
         return value
-    if isinstance(value, sa.BindParameter) and value.type is column.type:
-        return value  # the type has rounded it
+    if isinstance(value, sa.BindParameter):
+        # SQLAlchemy gives a value without a type the type of the column, which rounds it.
+        return value if value.type._isnull else sa.type_coerce(value, column.type)
     return sa.func.decimal_round(value, scale)

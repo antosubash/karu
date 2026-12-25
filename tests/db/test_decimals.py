@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, aliased, mapped_column
 
 from karu import orm
 from karu._internal.json import SecretStr
@@ -453,3 +453,16 @@ async def test_a_key_that_is_not_a_number_finds_nothing(sqlite_db: DB) -> None:
     async with sqlite_db.session() as s:
         for key in ("abc", "1e10000000"):
             assert await s.get(Item, key) is None
+
+
+async def test_statements_refuse_what_the_column_can_not_hold(sqlite_db: DB) -> None:
+    await Schema(sqlite_db).create("dec_items", _items)
+    await _fill(sqlite_db, "1.00")
+    for model in (Item, aliased(Item), Item.__table__):
+        async with sqlite_db.session() as s:
+            await s.execute(sa.update(model).values(price=Decimal("2.505")))  # ty: ignore[invalid-argument-type]
+            assert await s.scalar(sa.select(Item.price)) == Decimal("2.51")
+        for value in (Decimal("123456789"), sa.literal(Decimal("123456789"))):
+            with pytest.raises(DBError, match="too large"):
+                async with sqlite_db.session() as s:
+                    await s.execute(sa.update(model).values(price=value))  # ty: ignore[invalid-argument-type]

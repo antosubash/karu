@@ -29,7 +29,10 @@ async def test_sends_a_guest_to_its_own_sign_in_page(client: TestClient) -> None
 async def test_shows_notes_and_users_without_secrets(client: TestClient) -> None:
     async with client.refresh_database():
         member = await UserFactory().create(
-            email="ada@example.com", email_verified_at=now(), password="a-secret-hash"
+            email="ada@example.com",
+            email_verified_at=now(),
+            password="a-secret-hash",
+            remember_token_hash="another-secret-hash",
         )
         await NoteFactory().create(title="Buy milk")
         (await client.command().run("admin:grant", "ada@example.com")).assert_success()
@@ -37,4 +40,7 @@ async def test_shows_notes_and_users_without_secrets(client: TestClient) -> None
 
         (await client.get("/admin/data/notes")).assert_ok().assert_see("Buy milk")
         users = (await client.get("/admin/data/users")).assert_ok().assert_see("ada@example.com")
-        assert "a-secret-hash" not in users.text
+        record = (await client.get(f"/admin/data/users/show/{member.id}")).assert_ok()
+        for page in (users, record):
+            assert "a-secret-hash" not in page.text
+            assert "another-secret-hash" not in page.text

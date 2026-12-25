@@ -104,6 +104,7 @@ The rules for each kind of file are in the `building-modules` skill, and `contra
 | Localization | JSON files in `lang/` | gettext `.po` files in `locales/`, read with Babel | The standard format and tools in Python, which translators already use |
 | Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](implementation-plan.md#scope) |
 | AI agents | An SDK of its own | Pydantic AI agents, connected to the app by `ai.Karu()` | An established Python library already does the model side well |
+| API tokens | A guard that the app gives its own lookup | A table of hashed tokens with scopes, and `via(api_token)` | Every API needs one, and it is easy to get wrong. *Scopes* is the usual word in Python, and `Ability` already names a policy |
 | Lost connections | Retries reads and writes once | Retries safe reads, and writes only when marked idempotent | A retried write can be applied twice |
 | File size | Split by responsibility, not line count | Split by responsibility, with a tested limit of about 600 lines | Keeps modules reviewable |
 

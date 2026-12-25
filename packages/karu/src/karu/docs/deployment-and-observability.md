@@ -41,9 +41,13 @@ When running more than one web worker or separate queue/scheduler processes:
 | `CACHE_DRIVER` | `redis` or `database` (or `failover`) | Rate limits, login throttling, unique/debounced jobs, and `on_one_server()` locks must be shared across processes |
 | `SESSION_DRIVER` | `database`, `redis`, or `cookie` | Never use `memory` or local `file` across multiple servers; use `database`/`redis` when logout must revoke copied cookies |
 | `QUEUE_DRIVER` | `redis` or `database` | Workers cannot see `sync`/`memory` jobs |
-| `BROADCAST_DRIVER` | `redis` (or `null` if unused) | Boot refuses `BROADCAST_DRIVER=local` when `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1 |
+| `BROADCAST_DRIVER` | `redis` (or `null` if unused) | `local` only reaches sockets in its own process; see below |
 | `FEATURE_STORE` | `database` | Required if feature flags or admin overrides must agree across processes |
 | `WORKFLOW_STORE` | `database` | Default outside tests; requires `workflows_migration()` |
+
+With more than one worker, startup stops when `BROADCAST_DRIVER=local` is set, or when the app registers a channel with `registrar.channel()` and names no driver. An app that does neither starts, and a broadcast or a web socket then raises an error until you set `BROADCAST_DRIVER`. A driver given in `Options(config=...)` counts as set.
+
+Uvicorn starts a worker again when it fails to start, without end. If the log repeats a `StartupError`, stop the server and fix the setting it names.
 
 ### Process Signals and Exit Codes
 

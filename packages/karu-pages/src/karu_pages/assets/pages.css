@@ -1,24 +1,41 @@
-/* Public page & built-in block styles for karu-pages. Works in light and dark mode, zero JS. */
+/* Styles of published pages and the built-in blocks, in light and dark mode, without scripts.
+   Colors, corners and fonts come from the app's brand (/_karu/theme.css). The values behind the
+   commas are for a page template of your own that doesn't link it.
+   Everything is in a layer, so that a stylesheet of the app wins without stronger selectors. The
+   other names are the layers of Tailwind, for an app that links it after this file: its reset
+   stays below the blocks, and its utilities win. */
+@layer theme, base, karu-pages, components, utilities;
+
+@layer karu-pages {
 
 :root {
-  color-scheme: light dark;
-  --kp-bg: light-dark(#ffffff, #0f1115);
-  --kp-surface: light-dark(#f5f7fa, #181c22);
-  --kp-card: light-dark(#ffffff, #1b2028);
-  --kp-text: light-dark(#151922, #edf0f5);
-  --kp-muted: light-dark(#566071, #9aa4b5);
-  --kp-border: light-dark(#e1e6ee, #2b323e);
-  --kp-accent: light-dark(#2257bf, #6ea0ff);
-  --kp-accent-text: light-dark(#ffffff, #0b1220);
-  --kp-dark-bg: #111622;
-  --kp-dark-text: #f4f6fa;
-  --kp-dark-muted: #aeb7c8;
-  --kp-radius: 0.75rem;
+  color-scheme: var(--karu-color-scheme, light dark);
+  --kp-bg: var(--karu-bg, light-dark(#f6f8f8, #0e1517));
+  --kp-surface: var(--karu-surface-subtle, light-dark(#ecf1f1, #1e2a2e));
+  --kp-card: var(--karu-surface, light-dark(#ffffff, #162023));
+  --kp-text: var(--karu-ink, light-dark(#10201f, #e9f1f2));
+  --kp-muted: var(--karu-ink-muted, light-dark(#4c5f61, #9fb1b5));
+  --kp-border: var(--karu-border, light-dark(#d5dfe0, #2d3c41));
+  --kp-field-border: var(--karu-field-border, light-dark(#7e8c8d, #788689));
+  --kp-accent: var(--karu-accent, light-dark(#0b6072, #6fc9dc));
+  --kp-accent-hover: var(--karu-accent-hover, var(--kp-accent));
+  --kp-accent-text: var(--karu-on-accent, light-dark(#ffffff, #06191e));
+  --kp-focus: var(--karu-focus, var(--kp-accent));
+  --kp-danger: var(--karu-danger, light-dark(#b3202c, #ff9490));
+  --kp-danger-bg: var(--karu-danger-surface, light-dark(#fdeeee, #3a171a));
+  --kp-ok: var(--karu-success, light-dark(#1c6b3a, #7fd49b));
+  --kp-ok-bg: var(--karu-success-surface, light-dark(#e8f5ec, #12301e));
+  --kp-warn: var(--karu-warning, light-dark(#7a4a00, #f0c36a));
+  --kp-warn-bg: var(--karu-warning-surface, light-dark(#fdf3dc, #35280d));
+  --kp-control-radius: var(--karu-radius, 0.625rem);
+  --kp-radius: calc(var(--kp-control-radius) * 1.2);
+  --kp-font: var(--karu-font-sans, system-ui, sans-serif);
+  --kp-mono: var(--karu-font-mono, ui-monospace, monospace);
 }
 
 .kp-public-body {
   margin: 0;
-  font: 1rem/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 1rem/1.6 var(--kp-font);
   background: var(--kp-bg);
   color: var(--kp-text);
   -webkit-font-smoothing: antialiased;
@@ -27,7 +44,7 @@
 .kp-page {
   box-sizing: border-box;
   container-type: inline-size;
-  color: var(--kp-text);
+  font-family: var(--kp-font);
   background: var(--kp-bg);
 }
 
@@ -35,6 +52,11 @@
 .kp-page *::before,
 .kp-page *::after {
   box-sizing: border-box;
+}
+
+.kp-page :focus-visible {
+  outline: 3px solid var(--kp-ring);
+  outline-offset: 2px;
 }
 
 .kp-preview-banner {
@@ -45,8 +67,9 @@
   text-align: center;
   font-size: 0.875rem;
   font-weight: 600;
-  background: #f59e0b;
-  color: #1c1917;
+  background: var(--kp-warn-bg);
+  color: var(--kp-warn);
+  border-bottom: 1px solid;
 }
 
 .kp-container {
@@ -68,37 +91,64 @@
 .kp-align-center { text-align: center; }
 .kp-align-right { text-align: end; }
 
-/* Themes */
-.kp-theme-default {
-  background: var(--kp-bg);
+/* Themes. Blocks take these colors from the nearest theme or box around them, so that they stay
+   readable in any nesting. */
+.kp-page,
+.kp-theme-default,
+.kp-theme-muted,
+.kp-card,
+.kp-faq-item,
+.kp-stat,
+.kp-quote,
+.kp-form-block,
+.kp-richtext blockquote,
+.kp-richtext code {
   color: var(--kp-text);
 }
 
-.kp-theme-muted {
-  background: var(--kp-surface);
-  color: var(--kp-text);
+:root,
+.kp-theme-default,
+.kp-theme-muted,
+.kp-card,
+.kp-faq-item,
+.kp-stat,
+.kp-quote,
+.kp-form-block,
+.kp-richtext blockquote,
+.kp-richtext code {
+  --kp-soft: var(--kp-muted);
+  --kp-strong: var(--kp-accent);
+  --kp-btn: var(--kp-accent);
+  --kp-btn-hover: var(--kp-accent-hover);
+  --kp-btn-text: var(--kp-accent-text);
+  --kp-ring: var(--kp-focus);
 }
+
+.kp-theme-default { background: var(--kp-bg); }
+.kp-theme-muted { background: var(--kp-surface); }
 
 .kp-theme-accent {
+  --kp-soft: var(--kp-accent-text);
+  --kp-strong: var(--kp-accent-text);
+  --kp-btn: var(--kp-accent-text);
+  --kp-btn-hover: color-mix(in oklab, var(--kp-accent-text) 88%, var(--kp-accent));
+  --kp-btn-text: var(--kp-accent);
+  --kp-ring: var(--kp-accent-text);
   background: var(--kp-accent);
   color: var(--kp-accent-text);
 }
 
-.kp-theme-accent .kp-eyebrow,
-.kp-theme-accent .kp-hero-sub,
-.kp-theme-accent .kp-cta-body {
-  color: color-mix(in srgb, var(--kp-accent-text) 82%, transparent);
-}
-
+/* Always dark. The boxes and buttons in it use the brand's dark colors. */
 .kp-theme-dark {
-  background: var(--kp-dark-bg);
-  color: var(--kp-dark-text);
-}
-
-.kp-theme-dark .kp-eyebrow,
-.kp-theme-dark .kp-hero-sub,
-.kp-theme-dark .kp-cta-body {
-  color: var(--kp-dark-muted);
+  --kp-soft: #aeb7c8;
+  --kp-strong: #f4f6fa;
+  --kp-btn: var(--kp-accent);
+  --kp-btn-hover: var(--kp-accent-hover);
+  --kp-btn-text: var(--kp-accent-text);
+  --kp-ring: #f4f6fa;
+  color-scheme: dark;
+  background: color-mix(in oklab, var(--kp-accent) 12%, #0c0d0d);
+  color: #f4f6fa;
 }
 
 /* Section */
@@ -138,7 +188,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--kp-accent);
+  color: var(--kp-strong);
 }
 
 .kp-h1,
@@ -164,7 +214,7 @@
 .kp-text-lead {
   font-size: 1.15rem;
   line-height: 1.65;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
 }
 
 /* Quote */
@@ -193,7 +243,7 @@
   font-size: 0.92rem;
 }
 .kp-quote.kp-align-center .kp-quote-meta { justify-content: center; }
-.kp-quote-role { color: var(--kp-muted); }
+.kp-quote-role { color: var(--kp-soft); }
 
 /* FAQ */
 .kp-faq-heading { margin-bottom: 1.5rem; }
@@ -221,13 +271,13 @@
 .kp-faq-question::after {
   content: "+";
   font-size: 1.2rem;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
   flex-shrink: 0;
 }
 .kp-faq-item[open] .kp-faq-question::after { content: "−"; }
 .kp-faq-answer {
   margin-top: 0.75rem;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
 }
 .kp-faq-answer p { margin: 0 0 0.6rem; }
 .kp-faq-answer p:last-child { margin-bottom: 0; }
@@ -261,7 +311,7 @@
 .kp-image-caption {
   margin-top: 0.65rem;
   font-size: 0.9rem;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
   text-align: center;
 }
 
@@ -287,7 +337,7 @@
   margin: 0 0 1.75rem;
   font-size: clamp(1.05rem, 2vw, 1.25rem);
   line-height: 1.55;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
   max-width: 58ch;
 }
 .kp-hero.kp-align-center .kp-hero-sub { margin-inline: auto; }
@@ -303,32 +353,25 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0.72rem 1.35rem;
-  border-radius: 0.55rem;
+  min-height: 2.75rem;
+  padding: 0.6rem 1.35rem;
+  border-radius: var(--kp-control-radius);
+  font: inherit;
   font-weight: 600;
-  font-size: 0.96rem;
   text-decoration: none;
   border: 1px solid transparent;
-  transition: transform 0.12s ease, opacity 0.12s ease;
+  cursor: pointer;
 }
-.kp-btn:hover { opacity: 0.92; }
+.kp-btn:hover { text-decoration: underline; }
 .kp-btn-primary {
-  background: var(--kp-accent);
-  color: var(--kp-accent-text);
+  background: var(--kp-btn);
+  color: var(--kp-btn-text);
 }
+.kp-btn-primary:hover { background: var(--kp-btn-hover); text-decoration: none; }
 .kp-btn-secondary {
   background: transparent;
   color: inherit;
   border-color: currentColor;
-  opacity: 0.85;
-}
-.kp-theme-accent .kp-btn-primary {
-  background: var(--kp-accent-text);
-  color: var(--kp-accent);
-}
-.kp-theme-dark .kp-btn-primary {
-  background: #ffffff;
-  color: #111622;
 }
 
 /* Cards */
@@ -353,13 +396,13 @@
 }
 .kp-card-body {
   margin: 0;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
   font-size: 0.96rem;
 }
 .kp-card-link {
   margin-top: auto;
   padding-top: 0.4rem;
-  color: var(--kp-accent);
+  color: var(--kp-strong);
   text-decoration: none;
   font-weight: 600;
   font-size: 0.92rem;
@@ -384,10 +427,10 @@
   font-size: clamp(1.65rem, 3vw, 2.25rem);
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: var(--kp-accent);
+  color: var(--kp-strong);
 }
 .kp-stat-label {
-  color: var(--kp-muted);
+  color: var(--kp-soft);
   font-size: 0.92rem;
   font-weight: 500;
 }
@@ -404,7 +447,7 @@
 }
 .kp-cta-copy { max-width: 42rem; }
 .kp-cta-title { margin: 0 0 0.5rem; font-size: clamp(1.35rem, 2.5vw, 1.85rem); font-weight: 750; }
-.kp-cta-body { margin: 0; opacity: 0.88; }
+.kp-cta-body { margin: 0; color: var(--kp-soft); }
 
 /* Responsive via container queries (works in both real viewports and editor preview sizes) */
 @container (max-width: 46rem) {
@@ -437,17 +480,17 @@
   margin: 1rem 0;
   padding: 0.75rem 1rem;
   border-inline-start: 3px solid var(--kp-accent);
-  background: var(--kp-muted-bg);
+  background: var(--kp-surface);
   border-radius: 0.35rem;
 }
 .kp-richtext code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--kp-mono);
   font-size: 0.88em;
   padding: 0.1em 0.35em;
   border-radius: 0.25rem;
-  background: var(--kp-muted-bg);
+  background: var(--kp-surface);
 }
-.kp-richtext a { color: var(--kp-accent); text-decoration: underline; }
+.kp-richtext a { color: var(--kp-strong); text-decoration: underline; }
 
 /* Standalone Button group */
 .kp-button-group {
@@ -459,10 +502,10 @@
 .kp-button-group.kp-align-right { justify-content: flex-end; }
 .kp-btn-ghost {
   background: transparent;
-  color: var(--kp-accent);
-  border: 1.5px solid var(--kp-accent);
+  color: var(--kp-strong);
+  border: 1.5px solid var(--kp-strong);
 }
-.kp-btn-size-sm .kp-btn { padding: 0.48rem 0.95rem; font-size: 0.88rem; }
+.kp-btn-size-sm .kp-btn { min-height: 2.25rem; padding: 0.35rem 0.95rem; font-size: 0.88rem; }
 .kp-btn-size-lg .kp-btn { padding: 0.85rem 1.65rem; font-size: 1.05rem; }
 
 /* Video */
@@ -491,41 +534,53 @@
   border-radius: var(--kp-radius);
   text-align: center;
   color: var(--kp-muted);
-  background: var(--kp-muted-bg);
+  background: var(--kp-surface);
 }
 .kp-video figcaption {
   margin-top: 0.55rem;
   font-size: 0.9rem;
-  color: var(--kp-muted);
+  color: var(--kp-soft);
   text-align: center;
 }
 
 /* Contact form */
 .kp-form-block {
-  max-width: 38rem;
-  margin-inline: auto;
+  width: min(38rem, 100% - 3rem);
+  margin: 1.75rem auto;
   padding: 1.75rem;
   border: 1px solid var(--kp-border);
   border-radius: var(--kp-radius);
   background: var(--kp-card);
 }
+.kp-container .kp-form-block { width: min(38rem, 100%); }
 .kp-form-heading { margin: 0 0 0.4rem; font-size: 1.45rem; }
-.kp-form-desc { margin: 0 0 1.25rem; color: var(--kp-muted); }
+.kp-form-desc { margin: 0 0 1.25rem; color: var(--kp-soft); }
 .kp-public-form { display: flex; flex-direction: column; gap: 0.95rem; }
 .kp-form-field { display: flex; flex-direction: column; gap: 0.3rem; }
 .kp-form-field label { font-size: 0.9rem; font-weight: 600; }
 .kp-form-field input,
 .kp-form-field textarea {
+  width: 100%;
+  min-height: 2.75rem;
   font: inherit;
-  padding: 0.62rem 0.78rem;
-  border: 1px solid var(--kp-border);
-  border-radius: 0.45rem;
-  background: var(--kp-bg);
-  color: var(--kp-fg);
+  font-size: max(1rem, 16px); /* smaller text makes iOS zoom in */
+  padding: 0.6rem 0.78rem;
+  border: 1px solid var(--kp-field-border);
+  border-radius: var(--kp-control-radius);
+  background: var(--kp-card);
+  color: var(--kp-text);
 }
+.kp-form-block .kp-alert {
+  margin: 0 0 1rem;
+  padding: 0.7rem 1rem;
+  border: 1px solid;
+  border-radius: var(--kp-control-radius);
+}
+.kp-form-block .kp-alert-notice { background: var(--kp-ok-bg); color: var(--kp-ok); }
+.kp-form-block .kp-alert-error { background: var(--kp-danger-bg); color: var(--kp-danger); }
 .kp-hp-field {
   position: absolute;
-  left: -9999px;
+  clip-path: inset(50%);
   width: 1px;
   height: 1px;
   overflow: hidden;
@@ -539,7 +594,9 @@
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 650;
-  background: var(--kp-muted-bg);
+  background: var(--kp-surface);
   border: 1px solid var(--kp-border);
   color: var(--kp-muted);
+}
+
 }

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>{% block title %}{% endblock %} · {{ _("Page Builder") }}</title>
+  <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ vendor_asset('pages', 'editor.css') }}">
   {% block head_extra %}{% endblock %}
 </head>

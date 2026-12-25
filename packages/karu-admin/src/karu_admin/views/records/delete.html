@@ -1,0 +1,20 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Delete {key}?", key=key) }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ key }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<p>{{ _("You can restore it later.") if section.restores else _("This can't be undone.") }}</p>
+{% if also %}
+<p>{{ _("These records are deleted along with it:") }}</p>
+<ul class="also">
+  {% for one in also %}<li>{{ _(one.label) }}: {{ one.rows }}</li>{% endfor %}
+</ul>
+{% endif %}
+<form class="actions" method="post" action="{{ send_to }}">
+  {{ csrf_field() }}
+  <button class="danger" type="submit">{{ _("Delete this record") }}</button>
+  <a href="{{ back }}">{{ _("Cancel") }}</a>
+</form>
+{% endblock %}

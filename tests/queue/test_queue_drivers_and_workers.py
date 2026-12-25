@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from console_helpers import console_ctx
 
+from karu import Options
 from karu._internal.clock import FrozenClock
 from karu._internal.json import SecretStr
 from karu._internal.scope import enter_unit, get_hidden_log_attrs, set_hidden_log_attrs
@@ -65,6 +66,7 @@ class _AppStub:
     queue: QueueManager
     env: Any = None
     cache: Any = None
+    options: Options = field(default_factory=Options)
 
 
 async def _exercise_driver_contract(driver: Any, clock: FrozenClock, *, conn_name: str) -> None:

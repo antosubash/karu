@@ -111,7 +111,7 @@ Some columns are only shown: a time of day with a zone, a type that your app def
 
 ### Delete and restore
 
-The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database isn't checked. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it, except that [accounts are guarded](#users-are-special). The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.
+The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. Before someone confirms, a page of its own says how many records go along, by your relationships' cascades and by `ON DELETE CASCADE` in the database (from tables in the same schema). The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database can still remove such records. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it, except that [accounts are guarded](#users-are-special). The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.
 
 ### Users are special
 

@@ -826,3 +826,15 @@ msgstr "Se te dio acceso al panel de administración con esta dirección de corr
 #: accounts.py
 msgid "This person was let into the admin panel with this email address. If you change it, they are shut out until someone runs admin:grant with the new one."
 msgstr "A esta persona se le dio acceso al panel de administración con esta dirección de correo. Si la cambias, perderá el acceso hasta que alguien ejecute admin:grant con la nueva."
+
+#: handlers/deletions.py
+msgid "more than {n}"
+msgstr "más de {n}"
+
+#: views/records/delete.html
+msgid "These records are deleted along with it:"
+msgstr "Estos registros se eliminan junto con él:"
+
+#: views/records/delete.html
+msgid "Delete {key}?"
+msgstr "¿Eliminar {key}?"

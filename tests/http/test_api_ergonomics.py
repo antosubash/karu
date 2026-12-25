@@ -284,6 +284,7 @@ async def test_queue_failed_and_stop_when_empty() -> None:
 
     class _AppStub:
         queue = mgr
+        options = Options()
 
     app = _AppStub()
     await mgr.dispatch(OpsJob(1))
@@ -348,6 +349,7 @@ async def test_queue_failed_json_on_non_failer_driver() -> None:
 
     class _AppStub:
         queue = mgr
+        options = Options()
 
     app = _AppStub()
     assert await _failed_json(app) == []

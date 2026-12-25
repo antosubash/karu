@@ -216,7 +216,7 @@ async def move(request: Request) -> Response:
 
 | Driver | Behaviour |
 | --- | --- |
-| `local` (default) | Delivers into this process's hub only. Boot fails with `StartupError` when `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1. Queued broadcasts on a shared queue (`redis`/`database`) are deferred in-process via `app.background` instead, since a worker cannot reach this process's sockets. A broadcast sent from a worker, the scheduler or a command reaches nobody, and logs a warning once. |
+| `local` (default) | Delivers into this process's hub only. With `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1, boot fails with `StartupError` when you set it or register a channel, and otherwise publishing and connecting a socket raise. Queued broadcasts on a shared queue (`redis`/`database`) are deferred in-process via `app.background` instead, since a worker cannot reach this process's sockets. A broadcast sent from a worker, the scheduler or a command reaches nobody, and logs a warning once. |
 | `redis` | `PUBLISH`es each message on the `BROADCAST_PREFIX` pub/sub channel (Redis connection `BROADCAST_REDIS_CONNECTION`, default `default`); every node's listener (started on its first socket, `serve()`, or `await app.broadcaster.start()`; reconnects automatically; stopped at shutdown) delivers to its local hub, honouring `except_socket`. Queue workers and CLI processes only publish. Also makes presence cluster-wide and, with `BROADCAST_HISTORY`, sequences messages in Redis (below). |
 | `log` | Logs `broadcast.published` with channels and event name. |
 | `null` | Discards. |
@@ -294,6 +294,7 @@ When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced
 | `inertia-location` | `inertia.location()` for Inertia visits (409) |
 | `unauthenticated` | `Authenticate` — 401 for JSON/`Accept` clients, redirect to login otherwise |
 | `email-unverified` | `RequireVerifiedEmail` redirect (JSON clients get `forbidden`) |
+| `insufficient-scope` | `RequireTokenScopes`, for an API token without the scope (403) |
 | `forbidden` | `ForbiddenError`, policy denials (403) |
 | `throttled` | `Throttle` / login throttling (429) |
 | `conflict` | a duplicate value for a unique column (`UniqueViolationError`) or a broken foreign key (`ForeignKeyViolationError`), both 409 |

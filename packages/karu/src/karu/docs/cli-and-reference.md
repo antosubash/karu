@@ -56,6 +56,10 @@ Every command supports:
 | `migrate:check` | — | Detect legacy constraint or SQLite type issues that need a repair migration |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run every migration |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database DDL (`app/database/schema/schema.sql` by default) |
+| `token:create` | `<name> --scope=<scope>... [--user=<id>] [--days=<n>]` | Create an [API token](validation-and-security.md#api-tokens) and print it once |
+| `token:list` | — | List API tokens, without their secrets |
+| `token:revoke` | `<id>` | Revoke an API token |
+| `token:prune` | `--days=<n>` | Delete API tokens that expired at least `<n>` days ago |
 | `db:seed` | `[--seeder=<name> \| --class=<name>] [--mute-events] [--force]` | Run registered database seeders |
 
 ### Queue, Workflow & Scheduler Commands
@@ -64,7 +68,7 @@ Every command supports:
 | --- | --- | --- |
 | `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--shutdown-timeout=<sec>] [--quiet] [--metrics-port=<port>] [--metrics-host=127.0.0.1] [--reload]` | Process queued jobs in priority queue order |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed jobs |
-| `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job's payload and traceback |
+| `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job's arguments, attempts and traceback, without secrets |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Re-queue one or all failed jobs |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete one failed job record |
 | `queue:flush` | `[--connection=<name>]` | Delete all failed job records |

@@ -99,6 +99,7 @@ def _private_pages(router: Router) -> None:
     router.post("/data/{section}/new", changes.store).name("changes.store")
     router.get("/data/{section}/edit/{record}", changes.edit).name("changes.edit")
     router.post("/data/{section}/edit/{record}", changes.update).name("changes.update")
+    router.get("/data/{section}/delete/{record}", deletions.create).name("deletions.create")
     router.post("/data/{section}/delete/{record}", deletions.store).name("deletions.store")
     router.post("/data/{section}/restore/{record}", deletions.destroy).name("deletions.destroy")
     router.middleware(RequireOperator()).group(_operator_pages)

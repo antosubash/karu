@@ -207,6 +207,18 @@ async def show_landing(request: Request) -> Response:
 
 You can also embed blocks inside your own templates with `await render_blocks(page.blocks)`.
 
+## Change the look
+
+Published pages use the colors, corners, font and icons of the app's `Brand`, in light and dark mode. A section with the `dark` theme is always dark, and the cards, forms and buttons in it use the brand's dark colors.
+
+To go further, add a stylesheet with `pages.stylesheet(...)`. The styles of the built-in blocks are in the CSS layer `karu-pages`, so a rule of your own that is not in a layer wins without a stronger selector:
+
+```css
+.kp-hero-title { font-weight: 500; }
+```
+
+Write your own components with the brand's properties, such as `var(--karu-accent)`. A template of your own (`public_template`) needs `<link rel="stylesheet" href="{{ theme_stylesheet() }}">` before `pages.css` to follow the brand.
+
 ## Options
 
 | Option | Default | What it sets |

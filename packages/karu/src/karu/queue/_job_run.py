@@ -17,11 +17,15 @@ from karu._internal.scope import (
     _find_reporter,
     after_commit_callbacks,
     enter_unit,
+    get_log_attrs,
+    merge_cow_attrs,
     set_hidden_log_attrs,
+    set_log_attrs,
 )
 from karu._internal.signals import being_cancelled
 from karu.metrics.collectors import record_queue_job
 from karu.queue._debounce import claim_debounced
+from karu.queue._job_options import is_permanent
 from karu.queue._manager_helpers import push_unique, queue_span_attrs, queue_tracer
 from karu.queue._report import contained, log_job_event, report_queue_error
 from karu.queue.contracts import (
@@ -38,6 +42,7 @@ from karu.queue.contracts import (
     now_ts,
     runs_inline,
 )
+from karu.queue.failed import error_to_log
 from karu.queue.job import FunctionJob, job_middleware_of
 from karu.tracing.context import active_traceparent, continue_trace
 
@@ -78,6 +83,7 @@ class JobRun:
         """Run the job in its own unit and tracing span, and return the job's result."""
         attrs = queue_span_attrs(self.envelope)
         async with enter_unit(self.manager.app, clock=self.manager.clock) as unit:
+            self._name_job_in_logs()
             tracer = queue_tracer(self.manager)
             # A job that runs at once is inside the span of its dispatch, and stays there.
             with continue_trace(self.envelope.traceparent, leave_span=self._can_retry):
@@ -90,6 +96,13 @@ class JobRun:
                         if rethrow:
                             raise error
         return self.result
+
+    def _name_job_in_logs(self) -> None:
+        """Let every line that is logged during the job say which job it is, and for whom."""
+        attrs = {"job": self.envelope.job_name, "job_id": self.envelope.id}
+        if self.envelope.request_id is not None:
+            attrs["request_id"] = self.envelope.request_id
+        set_log_attrs(merge_cow_attrs(get_log_attrs(), attrs))
 
     async def _process(self, unit: Any) -> BaseException | None:
         if self.envelope.locale is not None:
@@ -130,7 +143,7 @@ class JobRun:
         elif isinstance(error, JobReleasedError):
             await self._release(error)
         else:
-            await self._retry_or_fail(error)
+            await self._retry_or_fail(error, permanent=is_permanent(job_obj, error))
         await self._emit_processed(job_obj, error)
         return None if isinstance(error, JobReleasedError) else error
 
@@ -247,9 +260,13 @@ class JobRun:
             return self.driver.retry_after
         return 0.0
 
-    async def _retry_or_fail(self, error: BaseException) -> None:
-        fields = {"error": f"{type(error).__name__}: {error}", "duration_ms": self._elapsed_ms()}
-        if self._can_retry and self.envelope.attempts < self.envelope.max_tries:
+    async def _retry_or_fail(self, error: BaseException, *, permanent: bool = False) -> None:
+        fields = {
+            "error": error_to_log(self.envelope.job_name, error),
+            "duration_ms": self._elapsed_ms(),
+        }
+        tries_left = self.envelope.attempts < self.envelope.max_tries
+        if self._can_retry and tries_left and not permanent:
             delay = max(_backoff_delay(self.envelope), self._thread_grace())
             held = await self.driver.release(self.receipt_id, self.envelope, delay=delay)
             self.outcome = "released"

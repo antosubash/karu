@@ -9,7 +9,7 @@ uvx karu new my-app --ssr --auth    # Jinja2 templates, without Node.js
 
 The code is in your app, and is yours to change. An app without the flag starts without these pages, and can [get them later](#add-it-to-an-existing-app). The reference for each part is in [Validation and Security](validation-and-security.md#authentication--authorization-karuauth).
 
-`--auth` isn't for an app made with `--api`, which has no sessions. Such an app signs requests in with [tokens](validation-and-security.md#authentication--authorization-karuauth) (`via()`).
+`--auth` isn't for an app made with `--api`, which has no sessions. Such an app signs requests in with [API tokens](validation-and-security.md#api-tokens).
 
 ## Try it
 

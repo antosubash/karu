@@ -238,7 +238,7 @@ def test_quoted_chained_traceback_keeps_outer_error() -> None:
     raw = format_job_exception(caught.value)
     job = FailedJob.from_record({"exception": raw})
     assert job.error.startswith("RuntimeError: worker failed:")
-    (row,) = format_failed_records([{"uuid": "u", "exception": raw}])
+    (row,) = format_failed_records([FailedJob.from_record({"uuid": "u", "exception": raw})])
     assert row["exception"] == "RuntimeError: worker failed:"
 
 
@@ -255,12 +255,14 @@ async def test_task_group_and_unraised_exception_group_summaries() -> None:
             tg.create_task(boom())
 
     raw = format_job_exception(caught.value)
-    (row,) = format_failed_records([{"uuid": "u", "exception": raw}])
+    (row,) = format_failed_records([FailedJob.from_record({"uuid": "u", "exception": raw})])
     assert row["exception"] == "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)"
 
     unraised = ExceptionGroup("unhandled errors in a TaskGroup", [ValueError("x")])
     raw_unraised = format_job_exception(unraised)
-    (row_unraised,) = format_failed_records([{"uuid": "u", "exception": raw_unraised}])
+    (row_unraised,) = format_failed_records(
+        [FailedJob.from_record({"uuid": "u", "exception": raw_unraised})]
+    )
     assert (
         row_unraised["exception"]
         == "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)"

@@ -17,18 +17,12 @@
 {% if protected %}<p class="count">{{ _("This account can use the admin panel, so only an operator can change it.") }}</p>{% endif %}
 {% if edit_url %}<p><a class="button" href="{{ edit_url }}">{{ _("Edit") }}</a></p>{% endif %}
 {% if can_operate %}<p><a href="{{ history_url }}">{{ _("Who changed this record") }}</a></p>{% endif %}
-{% if deletion %}
+{% if deletion and deletion.deleted %}
 <form class="actions" method="post" action="{{ deletion.url }}">
   {{ csrf_field() }}
-  {% if deletion.deleted %}
   <button type="submit">{{ _("Restore") }}</button>
-  {% else %}
-  <details>
-    <summary>{{ _("Delete") }}</summary>
-    <p>{{ _("You can restore it later.") if section.restores else _("This can't be undone.") }}</p>
-    <button class="danger" type="submit">{{ _("Delete this record") }}</button>
-  </details>
-  {% endif %}
 </form>
+{% elif deletion %}
+<p class="actions"><a class="danger" href="{{ deletion.url }}">{{ _("Delete") }}</a></p>
 {% endif %}
 {% endblock %}

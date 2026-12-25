@@ -65,6 +65,8 @@ def _text(t: Blueprint) -> ColumnDef:
         ("2026", lambda t: t.date("v")),
         ("now", lambda t: t.timestamp_tz("v")),
         ("2026-01-01 25:00:00", lambda t: t.datetime("v")),
+        ("2026-01-01 24:00:00x", lambda t: t.datetime("v")),
+        ("2026-01-02 03:04:05x", lambda t: t.date("v")),
         ("noon", lambda t: t.time("v")),
         ("{oops", lambda t: t.json("v")),
     ],
@@ -84,8 +86,19 @@ async def test_text_that_does_not_fit_stops_the_change(db: DB, value: str, new: 
         ("42", lambda t: t.integer("v"), 42),
         ("12.5", lambda t: t.decimal("v"), Decimal("12.50")),
         ("2026-01-02", lambda t: t.date("v"), date(2026, 1, 2)),
-        ("2026-01-02T03:04:05+00:00", lambda t: t.date("v"), date(2026, 1, 2)),
+        ("2026-01-02T00:00:00+00:00", lambda t: t.date("v"), date(2026, 1, 2)),
         ("2026-01-02 03:04:05", lambda t: t.datetime("v"), datetime(2026, 1, 2, 3, 4, 5)),
+        (
+            "2026-01-02T23:00:00-05:00",
+            lambda t: t.timestamp_tz("v"),
+            datetime(2026, 1, 3, 4, tzinfo=UTC),
+        ),
+        (
+            "2026-01-02 03:04:05",
+            lambda t: t.timestamp_tz("v"),
+            datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+        ),
+        ("abc", lambda t: t.binary("v"), b"abc"),
         ("03:04:05", lambda t: t.time("v"), time(3, 4, 5)),
         ('{"a": 1}', lambda t: t.json("v"), '{"a": 1}'),
     ],
@@ -101,6 +114,7 @@ async def test_sqlite_converts_text_that_fits(
     [
         (lambda t: t.integer("v"), 5, _text, "5"),
         (lambda t: t.decimal("v"), 5, _text, "5.00"),
+        (lambda t: t.decimal("v", 18, 0), 123456789012345678, _text, "123456789012345678"),
         (lambda t: t.boolean("v"), True, _text, "true"),
         (lambda t: t.date("v"), date(2026, 1, 2), _text, "2026-01-02"),
         (lambda t: t.integer("v"), 5, lambda t: t.decimal("v", 8, 3), Decimal("5.000")),
@@ -129,6 +143,18 @@ async def test_using_says_how_to_convert(db: DB) -> None:
     using = "CAST(replace(v, ' EUR', '') AS NUMERIC)"
     price = await _change(db, _text, "12.50 EUR", lambda t: t.decimal("v"), using)
     assert price == Decimal("12.50")
+
+
+async def test_using_may_contain_a_percent_sign(db: DB) -> None:
+    using = "CASE WHEN v LIKE '%5%' THEN 1 ELSE 0 END"
+    assert await _change(db, _text, "152", lambda t: t.integer("v").default(0), using) == 1
+
+
+async def test_text_with_more_digits_than_sqlite_keeps_is_refused(sqlite_db: DB) -> None:
+    for value, digits in (("12345678901234567890", (20, 0)), ("1234567890.1234567891", (20, 10))):
+        await Schema(sqlite_db).drop_if_exists("changes")
+        with pytest.raises(DBError, match="not a valid decimal"):
+            await _change(sqlite_db, _text, value, lambda t, d=digits: t.decimal("v", *d))
 
 
 async def test_what_using_gives_is_checked(sqlite_db: DB) -> None:

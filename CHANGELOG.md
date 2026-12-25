@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Brand:** new `ThemeTokens` colors `on_danger`, `success`, `success_surface`, `warning`, `warning_surface`, `field_border` and `accent_surface`, and the calculated CSS properties `--karu-accent-hover` and `--karu-focus`. In debug mode, `serve` warns (`brand.low_contrast`) about hex brand colors that are too hard to read, and `karu.brand.contrast_problems()` and `contrast_ratio()` check them in your tests.
+- **Views:** the `strftime` filter shows a moment in `APP_TIMEZONE` and needs no Babel: `{{ booking.starts_at|strftime("%d.%m.%Y %H:%M") }}`.
+- **Testing:** `client.as_browser()` makes `TestClient` ask for pages, as a browser does, so guests are redirected to the login page instead of getting `401`. The tests of new apps run in a time zone other than UTC, so they notice times that aren't converted.
 
 ### Changed
 

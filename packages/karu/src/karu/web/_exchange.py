@@ -8,7 +8,6 @@ from typing import Any, NamedTuple
 
 from karu._internal.errors import ClientDisconnectedError
 from karu._internal.protocols import ErrorReporterProtocol
-from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
 from karu.middleware.base import Middleware, Next, compose
 from karu.validation.precognition import PrecognitionShortCircuit
@@ -152,7 +151,7 @@ class HttpExchange:
         resp = apply_reason(resp, request, debug=settings.debug, env=settings.env)
         for header in request.vary:
             resp = resp.with_vary(header)
-        resp = keep_cookies_private(apply_response_hooks(self._unit, resp))
+        resp = keep_cookies_private(resp)
         if "x-request-id" not in resp.headers:
             resp = resp.with_header("X-Request-Id", request.request_id)
 

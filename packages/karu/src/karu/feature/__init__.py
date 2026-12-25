@@ -23,7 +23,6 @@ from karu.feature.types import (
     FeatureScope,
     FeatureStore,
 )
-from karu.feature.visitor import IdentifyVisitor, Visitor, visitor
 
 __all__ = [
     "GLOBAL_SCOPE_KEY",
@@ -35,12 +34,10 @@ __all__ = [
     "FeatureResolver",
     "FeatureScope",
     "FeatureStore",
-    "IdentifyVisitor",
     "MemoryFeatureStore",
     "RequireFeature",
     "Rollout",
     "ScopedFeatures",
-    "Visitor",
     "activate",
     "active",
     "all_active",
@@ -57,7 +54,6 @@ __all__ = [
     "some_active",
     "value",
     "values",
-    "visitor",
     "when",
 ]
 

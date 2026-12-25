@@ -219,34 +219,9 @@ variant = await feature.for_scope(current_user).value("pricing-tier")
 - **Everyone at once:** when a rollout is finished, `await feature.for_everyone().activate("new-checkout")` (optionally with a `value`), `.deactivate(name)` or `.forget(name)` changes every scope with a stored value and returns how many. `activate` and `deactivate` skip scopes that were never checked, which still run the resolver, so update the resolver too.
 - **Your own store:** a custom `FeatureStore` needs `get`, `set`, `add` (store only if absent, and say whether it did), `update_all`, `delete`, `purge` and `stored_names`; check it with `contract_feature_store`.
 
-### Rollouts and visitors
+### Rollouts
 
-`Rollout(percent)` turns a flag on for a share of users. A scope keeps its answer between requests, raising the percentage only adds scopes, and nothing is written to the store. `activate()` still decides for one scope, but `for_everyone()` only reaches scopes with a stored value: to switch a rollout off, set it to `Rollout(0)`.
-
-For visitors who aren't signed in, add `IdentifyVisitor()` to the `web` stack after `EncryptCookies()` and use `visitor(request)` as the scope. It works with `RequireFeature(..., scope=visitor)` too:
-
-```python
-from karu import Options
-from karu.feature import IdentifyVisitor, Rollout, active, visitor
-from karu.middleware import MiddlewareStacks
-from karu.session import EncryptCookies
-from karu.web import Request, Response, json_response
-
-
-def stacks(s: MiddlewareStacks) -> None:
-    s.web.append(EncryptCookies(), IdentifyVisitor())
-
-
-async def home(request: Request) -> Response:
-    return json_response({"redesign": await active("redesign", scope=visitor(request))})
-
-
-options = Options(middleware=stacks, features={"redesign": Rollout(10)})
-```
-
-The `karu_visitor` cookie is only set when `visitor()` is called, and those responses are marked `private`, so a shared cache never serves one visitor's variant to another. A `bool` or `Rollout` flag stores nothing for visitors. A resolver function still stores its answer per visitor, including one row for each request that arrives without the cookie, as from crawlers. Prefer `Rollout` for public pages, and remove finished flags with `feature:purge`. Call a `Rollout` inside a resolver with your own `salt`: `Rollout(10, salt="redesign")(scope)`.
-
-A cookie that your own JavaScript or a CDN sets arrives as missing while `EncryptCookies` is in the stack; list its name in `EncryptCookies(except_=[...])` to read it.
+`Rollout(percent)` turns a flag on for a share of scopes, such as users: `features={"redesign": Rollout(10)}`. A scope keeps its answer between requests, raising the percentage only adds scopes, and nothing is written to the store. A check without a scope is off (and logged) unless the percentage is 100. `activate()` still decides for one scope, but `for_everyone()` only reaches scopes with a stored value: to switch a rollout off, set it to `Rollout(0)`. Call a `Rollout` inside a resolver with your own `salt`: `Rollout(10, salt="redesign")(scope)`.
 
 ## Notifications (`karu.notification`)
 

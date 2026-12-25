@@ -21,7 +21,6 @@ from karu.feature.types import (
     validate_feature_definition,
     validate_feature_name,
 )
-from karu.feature.visitor import Visitor
 
 __all__ = ["EveryoneFeatures", "FeatureManager", "ScopedFeatures"]
 
@@ -276,8 +275,8 @@ class FeatureManager:
         resolved = json_value(
             defn if isinstance(defn, bool) else await await_if_needed(defn(scope))
         )
-        if isinstance(defn, Rollout) or (isinstance(defn, bool) and isinstance(scope, Visitor)):
-            return resolved  # the same every time, so a row per visitor would add nothing
+        if isinstance(defn, Rollout):
+            return resolved  # the same every time, so a row per scope would add nothing
         if not await self._store.add(key, scope_key, resolved):
             # Another check or an activate() stored a value while the resolver ran: it wins.
             found, stored = await self._store.get(key, scope_key)

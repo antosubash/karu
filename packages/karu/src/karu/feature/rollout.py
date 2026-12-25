@@ -42,7 +42,7 @@ class Rollout:
         if scope is None:
             _logger.warning(
                 "feature.rollout_without_scope: %r is off for a check without a scope; pass a "
-                "user or karu.feature.visitor(request)",
+                "user or another scope",
                 self.salt,
             )
             return False

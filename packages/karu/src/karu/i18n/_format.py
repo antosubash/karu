@@ -84,7 +84,8 @@ def format_datetime(value: datetime, format: str = "medium") -> str:
 def format_time(value: time | datetime, format: str = "medium") -> str:
     """Format a time of day. A ``datetime`` is first moved to ``APP_TIMEZONE``.
 
-    A plain ``time`` has no time zone, so it can't be formatted as ``long`` or ``full``.
+    A plain ``time`` has no time zone, so ``long``, ``full`` and patterns that name a zone, such
+    as ``HH:mm z``, raise for it.
     """
     _required(value, "format_time", (time, datetime))
     if not isinstance(value, datetime) and value.tzinfo is None and _names_zone(format):

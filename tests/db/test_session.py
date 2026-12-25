@@ -111,11 +111,12 @@ async def test_missing_and_extra_rows(notes: DB) -> None:
             (await s.scalars(sa.select(Note))).one()
 
 
-async def test_listeners_and_spans_see_each_statement_once(notes: DB) -> None:
+@pytest.mark.parametrize("traced", [True, False])
+async def test_listeners_and_spans_see_each_statement_once(notes: DB, traced: bool) -> None:
     events: list[QueryEvent] = []
     notes.on_query(events.append)
     tracer = RecordingTracer()
-    app = App(Options(env=read_testing_env(), db=notes, tracer=tracer))
+    app = App(Options(env=read_testing_env(), db=notes, tracer=tracer if traced else None))
     async with app.scope(), notes.session() as s:
         s.add(Note(label="a"))
         await s.flush()
@@ -129,7 +130,7 @@ async def test_listeners_and_spans_see_each_statement_once(notes: DB) -> None:
     assert [e.sql.split()[0] for e in events] == ["INSERT", "SELECT", "SELECT", "UPDATE", "SELECT"]
     assert [e.is_write for e in events] == [True, False, False, True, False]
     assert [e.error is None for e in events] == [True, True, True, True, False]
-    assert [span.name for span in tracer.spans] == ["db.query"] * 5
+    assert [span.name for span in tracer.spans] == (["db.query"] * 5 if traced else [])
 
 
 async def test_many_rows_in_one_flush(notes: DB) -> None:

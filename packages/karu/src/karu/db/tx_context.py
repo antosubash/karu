@@ -32,10 +32,12 @@ __all__ = [
     "get_db_tx",
     "is_writer_forced",
     "mark_sticky",
+    "needs_statement_savepoint",
     "reset_db_tx",
     "reset_test_tx",
     "run_after_commit",
     "run_in_tx",
+    "statement_in_tx",
     "without_sticky",
     "writer",
 ]
@@ -149,6 +151,27 @@ async def run_after_commit(callbacks: Sequence[Callable[[], Awaitable[Any] | Any
         raise ExceptionGroup("Several after-commit callbacks failed", errors)
 
 
+def needs_statement_savepoint(tx: Any) -> bool:
+    """Return True if each statement gets a savepoint, so that a test survives a failed one."""
+    return tx.statement_savepoints and tx.db.dialect.name == "postgresql"
+
+
+@contextlib.contextmanager
+def statement_in_tx(tx: Any, *, sql_hint: Any, params_hint: Any, is_write: bool) -> Generator[None]:
+    """Guard one statement of a transaction, map its error and tell the query listeners."""
+    start, err = time.perf_counter(), None
+    try:
+        with tx.operation_guard():
+            yield
+    except BaseException as exc:
+        err = str(exc)
+        tx.db._raise_mapped(exc)
+    finally:
+        tx.db._emit(
+            sql_hint, params_hint, start, is_write=is_write, is_replica=tx.is_replica, error=err
+        )
+
+
 async def run_in_tx[T](
     tx: Any,
     fn: Callable[[AsyncConnection], Awaitable[T]],
@@ -162,21 +185,9 @@ async def run_in_tx[T](
 
     ``undo_on_error`` puts it in a savepoint, for a caller that catches the error and commits.
     """
-    start, err = time.perf_counter(), None
-    if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
-        undo_on_error = True
-    try:
-        async with tx.turn():
-            with tx.operation_guard():
-                if not undo_on_error:
-                    return await fn(tx.conn)
-                async with tx.conn.begin_nested():
-                    return await fn(tx.conn)
-    except BaseException as exc:
-        err = str(exc)
-        tx.db._raise_mapped(exc)
-    finally:
-        tx.db._emit(
-            sql_hint, params_hint, start, is_write=is_write, is_replica=tx.is_replica, error=err
-        )
-    raise AssertionError("unreachable")  # pragma: no cover
+    async with tx.turn():
+        with statement_in_tx(tx, sql_hint=sql_hint, params_hint=params_hint, is_write=is_write):
+            if not (undo_on_error or needs_statement_savepoint(tx)):
+                return await fn(tx.conn)
+            async with tx.conn.begin_nested():
+                return await fn(tx.conn)

@@ -166,6 +166,8 @@ class JobEnvelope:
     chain_catch: tuple[dict[str, Any], ...] = ()
     debounce_key: str | None = None
     locale: str | None = None
+    traceparent: str | None = None
+    """The trace that the job continues, as a W3C ``traceparent``."""
 
     def to_dict(self) -> dict[str, Any]:
         """Convert envelope into a strictly JSON-serializable dictionary."""
@@ -190,6 +192,7 @@ class JobEnvelope:
             "chain_catch": list(self.chain_catch),
             "debounce_key": self.debounce_key,
             "locale": self.locale,
+            "traceparent": self.traceparent,
         }
 
     def to_json(self) -> str:
@@ -239,6 +242,7 @@ class JobEnvelope:
             chain_catch=chain_catch,
             debounce_key=None if data.get("debounce_key") is None else str(data["debounce_key"]),
             locale=None if data.get("locale") is None else str(data["locale"]),
+            traceparent=None if data.get("traceparent") is None else str(data["traceparent"]),
         )
 
     @classmethod

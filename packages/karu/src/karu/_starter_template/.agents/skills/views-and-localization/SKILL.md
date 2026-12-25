@@ -71,7 +71,8 @@ label = pgettext("door", "Open")
 
 ### Formatting Dates & Numbers
 
-- Jinja filters: `|dateformat`, `|datetimeformat`, `|timeformat`, `|currencyformat("EUR")`, `|decimalformat`, `|percentformat`.
+- Without Babel: `{{ booking.starts_at|strftime("%d.%m.%Y %H:%M") }}` shows a moment in `APP_TIMEZONE`. Never call `.strftime()` on it in a template: stored times are UTC.
+- With `karu[i18n]`, in the reader's language: `|dateformat`, `|datetimeformat`, `|timeformat`, `|currencyformat("EUR")`, `|decimalformat`, `|percentformat`.
 - Python helpers in `karu.i18n`: `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal`, `format_percent`.
 
 ### Extraction, Verification & Tests

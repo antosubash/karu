@@ -7,15 +7,18 @@ from dataclasses import replace
 
 import pytest
 from admin_app import PASSWORD, Browser, User, app_options
-from karu import Routes, db
-from karu.auth import Ability, Authenticate
+from karu import Routes, db, orm
+from karu.auth import Ability, Authenticate, ModelUsers
 from karu.inertia import InertiaMiddleware
 from karu.middleware import MiddlewareStacks
+from karu.migrate import Migration
 from karu.routing import Router
+from karu.schema import Blueprint, Schema
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing.web import TestResponse
 from karu.web import NotFoundError, Request, Response, html
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu_admin import AdminPackage, Resource, is_member
 from karu_admin.access import add_member, members
@@ -289,6 +292,62 @@ async def test_grant_creates_no_half_made_account(
     assert said in " ".join(done.output.split())
     async with db.session() as session:
         assert (await session.scalars(select(User))).all() == []
+
+
+@pytest.mark.parametrize("answers", [("banana",), ("",)], ids=["another-word", "empty"])
+async def test_only_yes_creates_an_account(client: Browser, answers: tuple[str, ...]) -> None:
+    done = await client.command().answer(*answers).run("admin:grant", "zed@example.com")
+    assert done.exit_code == 1
+    assert "Nobody was let in" in done.output
+    async with db.session() as session:
+        assert (await session.scalars(select(User))).all() == []
+
+
+class Staffed(orm.Model, DeclarativeBase):
+    """A base whose users say whether they are staff."""
+
+
+class Worker(Staffed):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    is_staff: Mapped[bool]
+    name: Mapped[str] = mapped_column(default="")
+    remember_token_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
+
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_password(self) -> str:
+        return self.password
+
+    def remember_token(self) -> str | None:
+        return self.remember_token_hash
+
+    def set_remember_token(self, token: str | None) -> None:
+        self.remember_token_hash = token
+
+
+@pytest.mark.parametrize(("answer", "staff"), [("y", True), ("", False)])
+async def test_grant_asks_yes_or_no_for_a_flag(answer: str, staff: bool) -> None:
+    async def add_flag(schema: Schema) -> None:
+        def column(t: Blueprint) -> None:
+            t.boolean("is_staff").default(False)
+
+        await schema.alter("users", column)
+
+    options = replace(
+        app_options(AdminPackage(), Migration(name="m2_staff", up=add_flag)),
+        users=ModelUsers(Worker, remember_token_col="remember_token_hash"),
+    )
+    async with Browser(options) as client, client.refresh_database():
+        answers = ("y", answer, PASSWORD, PASSWORD)
+        done = await client.command().answer(*answers).run("admin:grant", "grace@example.com")
+        done.assert_success()
+        async with db.session() as session:
+            assert [w.is_staff for w in await session.scalars(select(Worker))] == [staff]
 
 
 async def test_unmatched_admin_paths_stay_in_admin_middleware_and_error_views() -> None:

@@ -45,7 +45,7 @@
             {% if item.description %}<div class="kp-muted">{{ item.description }}</div>{% endif %}
           </td>
           <td><code>{{ item.slug }}</code></td>
-          <td class="kp-muted">{{ item.blocks | length }}</td>
+          <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ item.blocks | length }}</td>
           <td class="kp-col-actions">
             <div class="kp-row-actions">
               <a class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" href="{{ route_path('pages.synced_blocks.edit', item.id) }}">{{ _("Edit") }}</a>

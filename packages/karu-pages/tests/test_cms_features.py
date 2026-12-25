@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import struct
 import zlib
 from datetime import timedelta
@@ -10,7 +9,7 @@ from datetime import timedelta
 import sqlalchemy as sa
 from karu import Options, Registrar, dates, db
 from karu.config import read_testing_env
-from pages_app import Browser, app_options, create_user, sign_in
+from pages_app import Browser, app_options, create_user, extract_meta_csrf, sign_in
 
 from karu_pages import (
     FormSubmission,
@@ -259,30 +258,22 @@ async def test_synced_blocks_and_cycle_protection() -> None:
         await sign_in(client, email="sync@example.com")
 
         csrf = _csrf((await client.get("/builder/synced-blocks/new")).text)
-        blocks_v1 = json.dumps([{"type": "heading", "props": {"text": "Spring Promo"}}])
         res = await client.post(
             "/builder/synced-blocks/new",
-            data={
-                "_token": csrf,
-                "name": "Promo Banner",
-                "slug": "promo-banner",
-                "blocks_json": blocks_v1,
-            },
+            data={"_token": csrf, "name": "Promo Banner", "slug": "promo-banner"},
         )
         res.assert_status(303)
+        editor_url = res.headers["location"]
+        save_url = editor_url.removesuffix("/edit")
+        promo = {"title": "Promo Banner", "slug": "promo-banner"}
+        token = {"X-CSRF-Token": extract_meta_csrf((await client.get(editor_url)).text)}
+        spring = [{"type": "heading", "props": {"text": "Spring Promo"}}]
+        saved = await client.put(save_url, json={**promo, "blocks": spring}, headers=token)
+        saved.assert_ok()
 
         # Reject direct self-cycle
-        self_cycle = await client.post(
-            "/builder/synced-blocks/new",
-            data={
-                "_token": csrf,
-                "name": "Loop",
-                "slug": "loop",
-                "blocks_json": json.dumps(
-                    [{"type": "synced-block", "props": {"synced_slug": "loop"}}]
-                ),
-            },
-        )
+        itself = [{"type": "synced-block", "props": {"synced_slug": "promo-banner"}}]
+        self_cycle = await client.put(save_url, json={**promo, "blocks": itself}, headers=token)
         self_cycle.assert_status(422)
 
         async with client.app.scope(), db.session() as session:
@@ -292,7 +283,6 @@ async def test_synced_blocks_and_cycle_protection() -> None:
                 )
             ).first()
             assert sb is not None
-            sb_id = sb.id
             page = Page(
                 title="Landing",
                 slug="landing",
@@ -307,17 +297,9 @@ async def test_synced_blocks_and_cycle_protection() -> None:
         (await client.get("/pages/landing")).assert_ok().assert_see("Spring Promo")
 
         # Update synced section -> public cache is busted automatically!
-        edit_csrf = _csrf((await client.get(f"/builder/synced-blocks/{sb_id}/edit")).text)
-        upd = await client.post(
-            f"/builder/synced-blocks/{sb_id}/update",
-            data={
-                "_token": edit_csrf,
-                "name": "Promo Banner",
-                "slug": "promo-banner",
-                "blocks_json": json.dumps([{"type": "heading", "props": {"text": "Summer Sale"}}]),
-            },
-        )
-        upd.assert_status(303)
+        summer = [{"type": "heading", "props": {"text": "Summer Sale"}}]
+        upd = await client.put(save_url, json={**promo, "blocks": summer}, headers=token)
+        upd.assert_ok()
         (await client.get("/pages/landing")).assert_ok().assert_see("Summer Sale")
 
         # Indirect A -> B -> A cycle renders cleanly without infinite recursion

@@ -120,7 +120,7 @@ Templates have filters that write a value the way the current language does, wit
 {{ stats.share|percentformat }}              {# 25 %, for 0.25 #}
 ```
 
-In Python, `karu.i18n` has the same as `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal` and `format_percent`. Moments are shown in `APP_TIMEZONE`, and a naive `datetime` is read as UTC. A missing value such as `None` raises instead of being formatted, so write `{% if post.published_at %}` around optional ones. `karu.number` doesn't depend on the language.
+In Python, `karu.i18n` has the same as `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal` and `format_percent`. Moments are shown in `APP_TIMEZONE`, and a naive `datetime` is read as UTC. A missing value such as `None` raises instead of being formatted, so write `{% if post.published_at %}` around optional ones. `karu.number` doesn't depend on the language, and neither does the filter `{{ post.published_at|strftime("%Y-%m-%d %H:%M") }}`, which shows a moment in `APP_TIMEZONE` without Babel.
 
 ## Jobs, emails and notifications
 

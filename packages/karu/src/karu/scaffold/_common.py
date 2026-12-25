@@ -96,7 +96,12 @@ TESTS_CONFTEST = (
     "@pytest.fixture\n"
     "async def client() -> AsyncGenerator[TestClient]:\n"
     '    """A client for the real application, configured for testing."""\n'
-    '    values = {"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"}\n'
+    "    values = {\n"
+    '        "APP_KEY": generate_key(),\n'
+    "        # Not UTC, so that a test notices a time that is not converted to local time.\n"
+    '        "APP_TIMEZONE": "Asia/Kolkata",\n'
+    '        "SESSION_SECURE_COOKIE": "false",\n'
+    "    }\n"
     "    env = read_testing_env(values, root=APP_ROOT)\n"
     "    async with TestClient(create_options(env)) as test_client:\n"
     "        yield test_client\n"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
 from jinja2 import Undefined, pass_context
@@ -12,6 +13,7 @@ from markupsafe import Markup
 from karu._internal.errors import KaruError, ScopeError
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
+from karu.dates import local
 from karu.i18n import (
     current_locale,
     format_currency,
@@ -136,6 +138,17 @@ def _formatter(fn: Callable[..., str]) -> Callable[..., str]:
     return apply
 
 
+def _strftime(value: date | time, format: str) -> str:
+    """``{{ booking.starts_at|strftime("%d.%m.%Y %H:%M") }}``: a moment in ``APP_TIMEZONE``.
+
+    It needs no Babel, and writes the same in every language.
+    """
+    if not isinstance(value, (date, time)):
+        raise TypeError(f"strftime can't format {value!r}; check for a missing value first.")
+    moment = local(value) if isinstance(value, datetime) else value
+    return moment.strftime(format)
+
+
 def register_ssr_helpers(engine: ViewEngine) -> None:
     """Register request-scoped classic SSR globals backed by active UnitScope ContextVars.
 
@@ -161,6 +174,7 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("locale", current_locale)
     engine.register_function("text_direction", text_direction)
     engine.register_filter("json", _json_filter)
+    engine.register_filter("strftime", _formatter(_strftime))
     engine.register_filter("dateformat", _formatter(format_date))
     engine.register_filter("datetimeformat", _formatter(format_datetime))
     engine.register_filter("timeformat", _formatter(format_time))

@@ -13,6 +13,8 @@ from karu.testing.contracts._helpers import require_capability as check
 
 __all__ = ["contract_lapsed_jobs", "contract_queue_driver"]
 
+_TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
 
 def _make_envelope(
     queue: str, name: str, payload: dict[str, Any], delay: float = 0.0
@@ -25,6 +27,7 @@ def _make_envelope(
         queue=queue,
         available_at=now + delay if delay > 0 else now,
         created_at=now,
+        traceparent=_TRACEPARENT,
     )
 
 
@@ -58,6 +61,7 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         receipt1, got1 = popped1
         check(got1.job_name == "contract.job", f"unexpected job_name: {got1.job_name!r}")
         check(got1.payload in ({"seq": 1}, {"seq": 2}), f"unexpected payload: {got1.payload!r}")
+        check(got1.traceparent == _TRACEPARENT, "pop() must return the job's traceparent")
         check(got1.attempts >= 1, f"attempts must be >= 1 after pop(), got {got1.attempts}")
         if isinstance(driver, Renewer):
             check(driver.retry_after > 0, "retry_after must be positive")

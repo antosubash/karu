@@ -221,7 +221,7 @@ Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic 
 
 In text, a value is redacted when its name comes before it, as in `api_key=x`, `password: x`, JSON, a query string, a header or `--password x`. An unquoted value ends at the first space, so log a passphrase with spaces as a field (`log.info("login", passphrase=value)`) and not inside a message.
 
-The text of a Pydantic `ValidationError` keeps the field, the reason and the type of the input, but the input itself is redacted, whatever its name is. The same goes for the `input` of `error.errors()`.
+The text of a Pydantic `ValidationError` keeps the field, the reason and the type of the input, but the input itself is redacted, whatever its name is. The same goes for the `input` of `error.errors()`. A key that the client chose, such as an extra field, is a field name and stays.
 
 - Emit logs: `debug`, `info`, `warning`, `error`, `exception`, `logger`.
 - Scope attributes: `with_`, `without`, `with_hidden`, `without_hidden`, `hidden`, `attrs`, `value`.

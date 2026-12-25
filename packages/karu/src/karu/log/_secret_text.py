@@ -125,12 +125,22 @@ _INLINE_BASIC_RE = re.compile(
 )
 
 # --- Rejected input --------------------------------------------------------------------------
-# Pydantic's errors quote it: ``[type=int_type, input_value='x', input_type=str]``.
-# Without an end, as in a text that was cut off, the value takes the rest of the text.
-
+# Pydantic's errors quote it: ``[type=int_type, input_value='x', input_type=str]``. It ends at the
+# last end on its line, because it can have one in it, even if that hides the next error of a text
+# without line breaks. Without an end, as in a text that was cut off, it takes the rest.
 _INPUT_END = r"(?=, input_type=[^\s\],]++\])"
-_REJECTED_INPUT_RE = re.compile(rf", input_value=(.*{_INPUT_END}|(?s:.*?)(?:{_INPUT_END}|\Z))")
-_REJECTED_TAG_RE = re.compile(r"Input tag '((?s:.*?))(?:(?=' found using )|\Z)")
+_REJECTED_INPUT_RE = re.compile(
+    r"\[(?:(?:type|field_name)=[^\n\[\]]{1,200}?, )?input_value="
+    rf"(.*{_INPUT_END}|(?s:.*?)(?:{_INPUT_END}|\Z))"
+)
+_REJECTED_TAG_RE = re.compile(r"Input tag \\*+'((?s:.*?))(?:(?=\\*+' found using )|\Z)")
+# The text of ``errors()`` has it after these names: {'loc': ..., 'msg': ..., 'input': 'x',
+# 'ctx': {'discriminator': ..., 'tag': 'x'}}.
+_NAMES_BEFORE_INPUT = {
+    "input": tuple(re.compile(rf"{name}\\*+['\"]\s*+:") for name in ("loc", "msg")),
+    "tag": (re.compile(r"discriminator\\*+['\"]\s*+:"),),
+}
+_MAX_BEFORE_INPUT = 1_000
 
 # --- Names and their values ------------------------------------------------------------------
 # The last group that takes part in a match of these is the name.
@@ -287,10 +297,23 @@ def _find_fields(text: str, extra_keys: frozenset[str]) -> Iterator[_Span]:
         # What is inside the quotes of a name can be a field, as in ``'password=x': 1``, and what
         # follows a name can be one too, as in ``user[password]=x``.
         position = field.start(group) if group > 2 else field.end(group)
-        if names_secret(field[group], extra_keys):
+        if names_secret(field[group], extra_keys) or _names_rejected_input(text, field):
             end = _find_value_end(text, field)
             if end > field.end():
                 yield field.end(), end
+
+
+def _names_rejected_input(text: str, field: re.Match[str]) -> bool:
+    names = _NAMES_BEFORE_INPUT.get(field[4] or "")
+    if names is None:
+        return False
+    position = max(0, field.start() - _MAX_BEFORE_INPUT)
+    for name in names:
+        found = name.search(text, position, field.start())
+        if found is None:
+            return False
+        position = found.end()
+    return True
 
 
 def _find_value_end(text: str, field: re.Match[str]) -> int:

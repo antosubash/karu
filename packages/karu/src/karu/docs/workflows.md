@@ -192,7 +192,7 @@ When deploying a new workflow class, deploy updated workers *before* web process
 | Command | Purpose |
 | --- | --- |
 | `workflow:list [--status=<status>] [--limit=50]` | List workflow runs |
-| `workflow:inspect <run_id>` | Show run metadata, payload, result, and full replay history |
+| `workflow:inspect <run_id>` | Show run metadata, payload, result, and replay history, without secrets |
 | `workflow:cancel <run_id>` | Cancel an active run |
 | `workflow:retry <run_id>` | Retry a failed, cancelled, or stranded run |
 | `workflow:recover` | Re-queue runs overdue by more than a minute |

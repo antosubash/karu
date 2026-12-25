@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import sys
 import time
 import traceback
 from typing import Annotated, Any, Literal
@@ -13,7 +14,9 @@ from typing import Annotated, Any, Literal
 import pytest
 from console_helpers import console_ctx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic_core import PydanticSerializationError
 
+import karu
 from karu import App, Options, Routes
 from karu.config import LogConfig, read_testing_env
 from karu.log.logger import create_logger
@@ -90,9 +93,17 @@ def test_a_tag_that_no_model_has_is_left_out() -> None:
     either = TypeAdapter(Annotated[Card | Cash, Field(discriminator="kind")])
     with pytest.raises(ValidationError) as refused:
         either.validate_python({"kind": f"it's\n{SENT}"})
-    shown = scrub_value(str(refused.value))
+    error = refused.value
+    shown = scrub_value(str(error))
     assert SENT not in shown
     assert f"Input tag '{REDACTED}' found using 'kind' does not match any of the expected" in shown
+    for text in (repr({"error": str(error)}), repr(repr(str(error))), repr(error.errors())):
+        shown = scrub_value(text)
+        assert SENT not in shown
+        assert "found using" in shown
+    for details in (error.errors(), error.errors(include_input=False)):
+        assert SENT not in str(scrub_value(details))
+        assert SENT not in scrub_value(f"bad: {details}")
 
 
 def test_an_error_inside_another_text_is_covered_too() -> None:
@@ -120,8 +131,47 @@ def test_the_details_of_an_error_are_covered_too() -> None:
     assert scrub_value({"type": "text", "input": "kept"}) == {"type": "text", "input": "kept"}
 
 
+@pytest.mark.parametrize("value", [f"it's {SENT}", {"a": [SENT, {"b": SENT}]}, [SENT], 'a"' + SENT])
+def test_the_details_of_an_error_in_a_text_are_covered_too(value: Any) -> None:
+    error = _error(value)
+    for text in (
+        f"bad: {error.errors()}",
+        error.json(),
+        json.dumps(error.json()),
+        error.json(indent=2),
+    ):
+        shown = scrub_value(text)
+        assert SENT not in shown
+        assert "number" in shown
+        assert "Input should be a valid" in shown
+
+
+def test_an_error_of_a_dump_is_covered_too() -> None:
+    with pytest.raises(PydanticSerializationError) as refused:
+        TypeAdapter(int).dump_python(SENT, warnings="error")  # ty: ignore[invalid-argument-type]
+    shown = scrub_value(str(refused.value))
+    assert SENT not in shown
+    assert "input_type=str" in shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "    build(name, input_value=value)\n    ^^^^^\nKeyError: missing column price",
+        '{"msg":"start, input_value=5","user":"bob","status":500}',
+        "{'input': 'kept', 'tag': 'kept'}",
+        "{'type': 'text', 'input': 'kept'}",
+    ],
+)
+def test_text_that_only_looks_like_an_error_stays(text: str) -> None:
+    assert scrub_value(text) == text
+
+
 def test_the_search_takes_linear_time() -> None:
-    for part in (", input_value=", ", input_value=a, input_type=", "Input tag '", ", input_type="):
+    for part in (
+        "[input_value=", "[type=a, input_value=a, input_type=", "Input tag '", ", input_type=",
+        "[type=", "'input': ", "'loc': 'msg': 'input': ", "'loc': ", "'loc': 'msg': 'input': [",
+    ):  # fmt: skip
         start = time.perf_counter()
         scrub_value(part * 20_000)
         assert time.perf_counter() - start < 2, part
@@ -186,3 +236,27 @@ async def test_the_console_on_failed_tasks() -> None:
     app = App(Options(env=read_testing_env(), schedule=tasks))
     async with app:
         _is_clean_and_useful(await _printed(app, ScheduleRunCommand()))
+
+
+class _Import:
+    name = "import"
+    description = "Import orders."
+
+    async def handle(self, _ctx: Any) -> int:
+        _refuse()
+        return 0
+
+
+def test_an_error_that_ends_a_command(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options = Options(env=read_testing_env(), commands=(_Import(),))
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    assert karu.run(options, ["import"]) == 1
+    printed = capsys.readouterr().err
+    _is_clean_and_useful(printed)
+    assert "Traceback" in printed
+    # A hook of an error tracker still gets the error itself.
+    monkeypatch.setattr(sys, "excepthook", lambda *_: None)
+    with pytest.raises(ValidationError):
+        karu.run(options, ["import"])

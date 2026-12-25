@@ -1,0 +1,172 @@
+"""Routes for the Content Studio, public collections, feeds, and newsletter."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from functools import partial
+
+from karu.auth import Authenticate, via
+from karu.i18n import SetLocale
+from karu.middleware import (
+    CacheHeaders,
+    PreventStaleDatabaseReads,
+    SecurityHeaders,
+    ValidateSignature,
+)
+from karu.rate import Throttle
+from karu.routing import Router
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+
+from karu_content.collections import Collection
+from karu_content.handlers import (
+    entries,
+    entry_blocks,
+    entry_issues,
+    feeds,
+    issue_dispatches,
+    issues,
+    public,
+    public_newsletter,
+    publications,
+    sessions,
+    subscribers,
+    tags,
+)
+from karu_content.middleware import RequireContentAccess, signed_in_user
+from karu_content.urls import login_address
+
+_STUDIO_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "img-src 'self' https: http: data:; media-src 'self' https: http:; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+_PUBLIC_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "img-src 'self' https: http: data:; media-src 'self' https: http:; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'"
+)
+
+
+def routes_at(
+    editor_path: str,
+    collections: Sequence[Collection],
+    session: StartSession,
+    *,
+    enable_newsletter: bool,
+    newsletter_path: str,
+    subscribe_throttle: Throttle | None,
+) -> Callable[[Router], None]:
+    """Return a registrar callback mounting the Content Studio and public collection routes."""
+
+    def register(router: Router) -> None:
+        studio = router.prefix(editor_path).name("content.")
+        studio.middleware(
+            SecurityHeaders(frame_options="DENY", content_security_policy=_STUDIO_CSP),
+            CacheHeaders(cache_control="no-store"),
+            EncryptCookies(),
+            session,
+            via(signed_in_user).optional(),
+            SetLocale(),
+            ValidateCSRFToken(),
+            PreventStaleDatabaseReads(),
+        ).group(lambda r: _studio_routes(r, enable_newsletter=enable_newsletter))
+
+        for collection in collections:
+            col_group = router.prefix(collection.resolved_path).name(
+                f"content.public.{collection.slug}."
+            )
+            col_group.middleware(
+                SecurityHeaders(content_security_policy=_PUBLIC_CSP),
+                SetLocale(),
+            ).group(lambda r, col=collection: _collection_routes(r, col))
+
+        if enable_newsletter:
+            nl = router.prefix(newsletter_path).name("content.public.newsletter.")
+            nl.middleware(
+                SecurityHeaders(content_security_policy=_PUBLIC_CSP),
+                SetLocale(),
+            ).group(lambda r: _newsletter_routes(r, subscribe_throttle))
+
+    return register
+
+
+def _studio_routes(router: Router, *, enable_newsletter: bool) -> None:
+    router.get("/login", sessions.create).name("login")
+    router.post("/login", sessions.store).name("login.store")
+    router.post("/logout", sessions.destroy).name("logout")
+    router.middleware(
+        Authenticate(redirect_to=login_address),
+        RequireContentAccess(),
+    ).group(lambda r: _private_studio_routes(r, enable_newsletter=enable_newsletter))
+
+
+def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
+    router.get("/", entries.index).name("index")
+    router.get("/entries/new", entries.create).name("entries.create")
+    router.post("/entries", entries.store).name("entries.store")
+    router.get("/entries/{entry}/edit", entries.edit).name("entries.edit")
+    router.post("/entries/{entry}", entries.update).name("entries.update")
+    router.post("/entries/{entry}/delete", entries.destroy).name("entries.destroy")
+    router.get("/entries/{entry}/blocks", entry_blocks.edit).name("entries.blocks.edit")
+    router.put("/entries/{entry}/blocks", entry_blocks.update).name("entries.blocks.update")
+    router.post("/entries/{entry}/publish", publications.store).name("publications.store")
+    router.post("/entries/{entry}/unpublish", publications.destroy).name("publications.destroy")
+
+    router.get("/tags", tags.index).name("tags.index")
+    router.post("/tags", tags.store).name("tags.store")
+    router.post("/tags/{tag}/delete", tags.destroy).name("tags.destroy")
+
+    if enable_newsletter:
+        router.post("/entries/{entry}/issue", entry_issues.store).name("entries.issues.store")
+        router.get("/issues", issues.index).name("issues.index")
+        router.get("/issues/new", issues.create).name("issues.create")
+        router.post("/issues", issues.store).name("issues.store")
+        router.get("/issues/{issue}", issues.show).name("issues.show")
+        router.get("/issues/{issue}/edit", issues.edit).name("issues.edit")
+        router.post("/issues/{issue}", issues.update).name("issues.update")
+        router.post("/issues/{issue}/send", issue_dispatches.store).name("issues.send")
+        router.post("/issues/{issue}/delete", issues.destroy).name("issues.destroy")
+
+        router.get("/subscribers", subscribers.index).name("subscribers.index")
+        router.post("/subscribers", subscribers.store).name("subscribers.store")
+        router.post("/subscribers/{subscriber}/delete", subscribers.destroy).name(
+            "subscribers.destroy"
+        )
+
+
+def _collection_routes(router: Router, collection: Collection) -> None:
+    if collection.feeds:
+        router.shareable().get(
+            "/rss.xml",
+            partial(feeds.index, collection_slug=collection.slug),
+        ).name("rss")
+        router.shareable().get(
+            "/atom.xml",
+            partial(feeds.show, collection_slug=collection.slug),
+        ).name("atom")
+    router.shareable().get(
+        "/",
+        partial(public.index, collection_slug=collection.slug),
+    ).name("index")
+    router.shareable().get(
+        "/{slug}",
+        partial(public.show, collection_slug=collection.slug),
+    ).name("show")
+
+
+def _newsletter_routes(router: Router, subscribe_throttle: Throttle | None) -> None:
+    if subscribe_throttle is not None:
+        router.middleware(subscribe_throttle).post("/subscribe", public_newsletter.store).name(
+            "subscribe"
+        )
+    else:
+        router.post("/subscribe", public_newsletter.store).name("subscribe")
+
+    router.middleware(ValidateSignature()).group(_signed_newsletter_routes)
+
+
+def _signed_newsletter_routes(router: Router) -> None:
+    router.get("/confirm/{subscriber}", public_newsletter.show).name("confirm")
+    router.post("/confirm/{subscriber}", public_newsletter.update).name("confirm.store")
+    router.get("/unsubscribe/{subscriber}", public_newsletter.edit).name("unsubscribe")
+    router.post("/unsubscribe/{subscriber}", public_newsletter.destroy).name("unsubscribe.store")

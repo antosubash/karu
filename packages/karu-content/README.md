@@ -1,0 +1,86 @@
+# karu-content
+
+Multi-type content collections, visual Page Builder + Markdown authoring, RSS/Atom feeds, and a self-hosted newsletter for [Karu](https://github.com/antosubash/karu) apps.
+
+Built directly on [`karu-pages`](https://github.com/antosubash/karu/tree/main/packages/karu-pages), every entry can be authored either in **Markdown** (in the studio or synced from `.md` files with YAML/TOML frontmatter) or visually with **inline Page Builder blocks**. It needs no frontend build step, so it works in any Karu app out of the box.
+
+## Add it to an app
+
+```bash
+uv add karu-content
+```
+
+Register `ContentPackage` in `app/bootstrap.py` with your content collections (for example `articles`, `news`, `assets`, or any custom type):
+
+```python
+from pathlib import Path
+from karu import Options
+from karu.auth import ModelUsers
+from karu_content import Collection, ContentPackage, Field, anyone
+
+Options(
+    packages=(
+        ContentPackage(
+            can_edit=anyone,  # or lambda user: user.is_staff, or an Ability
+            collections=(
+                Collection(slug="articles", label="Articles", path="/articles"),
+                Collection(slug="news", label="News", path="/news"),
+                Collection(
+                    slug="assets",
+                    label="Assets",
+                    path="/assets",
+                    fields=(
+                        Field("download_url", "Download URL", kind="url"),
+                        Field("file_size", "File Size", kind="text"),
+                        Field(
+                            "license",
+                            "License",
+                            kind="select",
+                            options=(("mit", "MIT"), ("cc-by", "CC-BY")),
+                        ),
+                    ),
+                ),
+            ),
+            content_dir=Path("content"),
+        ),
+    ),
+    users=ModelUsers(User),
+)
+```
+
+Run migrations to create the tables:
+
+```bash
+python main.py migrate
+```
+
+Open `/content-studio` to manage entries, tags, newsletter issues, and subscribers. `ContentPackage` automatically bundles `PagesPackage` via `r.packages(...)` if your app hasn't registered it already, and registers two Page Builder components (`content-feed` and `newsletter-signup`) into the palette.
+
+## Authoring modes
+
+1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.
+2. **Visual Page Builder:** Click **Open Visual Page Builder** on any entry to edit its `blocks` inline using `karu-pages`'s drag-and-drop studio.
+3. **Markdown files (`.md`):** Place files under `content/<collection>/<slug>.md` with YAML (`---`) or TOML (`+++`) frontmatter and run:
+
+```bash
+python main.py content:sync
+python main.py content:sync --prune
+```
+
+## Newsletter
+
+- **Public signup** at `POST /newsletter/subscribe` with per-network throttling, honeypot field, same-origin check, and anti-enumeration.
+- **Double opt-in** (default `require_double_opt_in=True`): sends a 48-hour signed confirmation link with a scanner-safe `GET` confirmation page and `POST` submit.
+- **One-click unsubscribe:** Every newsletter issue includes signed `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058).
+- **Queued idempotent delivery:** Dispatching an issue creates unique `(issue_id, subscriber_id)` delivery rows and runs `content.send_newsletter_issue` on `karu.queue`.
+
+## CLI commands
+
+| Command | What it does |
+| --- | --- |
+| `content:sync [path] [--prune]` | Sync `.md` files with frontmatter into `content_entries` |
+| `content:entries` | List all content entries |
+| `content:publish <collection> <slug>` | Publish a draft entry |
+| `content:schedule-run` | Publish all due scheduled entries |
+| `content:subscribers` | List newsletter subscribers |
+| `content:send-issue <issue_id>` | Queue a draft newsletter issue for delivery |

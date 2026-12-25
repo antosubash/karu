@@ -1,0 +1,10 @@
+<!doctype html>
+<html>
+<body>
+  {% if preview_text %}<p>{{ preview_text }}</p>{% endif %}
+  <h1>{{ subject }}</h1>
+  <div>{{ body_html }}</div>
+  <hr>
+  <p>{{ site_name }} · <a href="{{ unsubscribe_url }}">{{ _("Unsubscribe") }}</a></p>
+</body>
+</html>

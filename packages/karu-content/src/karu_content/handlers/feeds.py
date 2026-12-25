@@ -1,0 +1,68 @@
+"""RSS 2.0 and Atom 1.0 feed handlers for ``karu-content`` collections."""
+
+from __future__ import annotations
+
+from karu import dates, db, services_of
+from karu.db import NotFoundError
+from karu.i18n import gettext as _
+from karu.web import Request, Response
+
+from karu_content.feeds import render_atom, render_rss
+from karu_content.models import ContentEntry
+from karu_content.settings import Settings
+from karu_content.urls import absolute_url, entry_absolute_url
+
+
+async def _recent_entries(collection_slug: str, limit: int) -> list[tuple[ContentEntry, str]]:
+    async with db.session(read_only=True) as session:
+        entries = list(
+            (
+                await session.scalars(
+                    ContentEntry.published(collection_slug=collection_slug)
+                    .order_by(ContentEntry.published_at.desc(), ContentEntry.id.desc())
+                    .limit(limit)
+                )
+            ).all()
+        )
+    return [(entry, entry_absolute_url(entry) or "") for entry in entries]
+
+
+async def index(request: Request, *, collection_slug: str) -> Response:
+    """Serve the RSS 2.0 XML feed for ``collection_slug``."""
+    settings = services_of(Settings)
+    collection = settings.collection(collection_slug)
+    if collection is None or not collection.feeds:
+        raise NotFoundError(_("Feed not found."))
+    site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
+    entries = await _recent_entries(collection.slug, settings.feed_limit)
+    xml = render_rss(
+        site_name=site_name,
+        collection=collection,
+        site_url=absolute_url(f"public.{collection.slug}.index"),
+        feed_url=absolute_url(f"public.{collection.slug}.rss"),
+        entries=entries,
+    )
+    return Response(body=xml.encode("utf-8"), status=200).with_header(
+        "content-type", "application/rss+xml; charset=utf-8"
+    )
+
+
+async def show(request: Request, *, collection_slug: str) -> Response:
+    """Serve the Atom 1.0 XML feed for ``collection_slug``."""
+    settings = services_of(Settings)
+    collection = settings.collection(collection_slug)
+    if collection is None or not collection.feeds:
+        raise NotFoundError(_("Feed not found."))
+    site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
+    entries = await _recent_entries(collection.slug, settings.feed_limit)
+    xml = render_atom(
+        site_name=site_name,
+        collection=collection,
+        site_url=absolute_url(f"public.{collection.slug}.index"),
+        feed_url=absolute_url(f"public.{collection.slug}.atom"),
+        entries=entries,
+        now=dates.now(),
+    )
+    return Response(body=xml.encode("utf-8"), status=200).with_header(
+        "content-type", "application/atom+xml; charset=utf-8"
+    )

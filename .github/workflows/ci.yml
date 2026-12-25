@@ -117,7 +117,7 @@ jobs:
       - run: uv sync --frozen --dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-pages tests starter
+      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages tests starter
       - name: Start RustFS (S3)
         run: |
           docker run -d --name karu-s3 -e RUSTFS_ACCESS_KEY=karuadmin -e RUSTFS_SECRET_KEY=karupassword -p 9000:9000 ghcr.io/rustfs/rustfs:latest /data

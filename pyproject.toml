@@ -9,6 +9,7 @@ dependencies = []
 members = [
     "packages/karu",
     "packages/karu-admin",
+    "packages/karu-content",
     "packages/karu-pages",
     "starter",
 ]
@@ -17,6 +18,7 @@ members = [
 dev = [
     "karu[postgres,sqlite,redis,bcrypt,schedule,storage,mail,otel,social,ai,i18n,testing,webhooks]",
     "karu-admin",
+    "karu-content",
     "karu-pages",
     "playwright>=1.49",
     "pytest>=8.3",
@@ -32,6 +34,7 @@ dev = [
 [tool.uv.sources]
 karu = { workspace = true }
 karu-admin = { workspace = true }
+karu-content = { workspace = true }
 karu-pages = { workspace = true }
 
 [tool.ruff]
@@ -61,11 +64,11 @@ select = [
 "starter/tests/**/*.py" = ["S101", "S105", "S106", "S107"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["karu", "karu_admin", "karu_pages", "app"]
+known-first-party = ["karu", "karu_admin", "karu_content", "karu_pages", "app"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/karu-admin/tests", "packages/karu-pages/tests"]
-pythonpath = ["starter", "tests", "packages/karu-pages/tests"]
+testpaths = ["tests", "packages/karu-admin/tests", "packages/karu-content/tests", "packages/karu-pages/tests"]
+pythonpath = ["starter", "tests", "packages/karu-content/tests", "packages/karu-pages/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
@@ -83,7 +86,7 @@ markers = [
 ]
 
 [tool.ty.environment]
-extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "packages/karu-pages/src", "packages/karu-pages/tests", "starter", "tests"]
+extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "packages/karu-content/src", "packages/karu-content/tests", "packages/karu-pages/src", "packages/karu-pages/tests", "starter", "tests"]
 
 [tool.ty.src]
 # The bundled app templates are projects of their own (their `app` package would resolve to

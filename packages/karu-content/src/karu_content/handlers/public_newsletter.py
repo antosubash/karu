@@ -1,0 +1,144 @@
+"""Public newsletter subscription, double opt-in confirmation, and unsubscribe handlers."""
+
+from __future__ import annotations
+
+from karu import services_of
+from karu.db import NotFoundError
+from karu.i18n import gettext as _
+from karu.mail import Address
+from karu.view import view
+from karu.web import Request, Response, abort
+
+from karu_content.newsletter import (
+    comes_from_this_site,
+    confirm_subscriber,
+    subscribe,
+    unsubscribe_subscriber,
+)
+from karu_content.settings import Settings
+from karu_content.urls import parse_positive_int64
+
+
+def _newsletter_context(request: Request, **extra: object) -> dict[str, object]:
+    settings = services_of(Settings)
+    return {
+        "brand": settings.brand or request.app.brand,
+        "collections": settings.collections,
+        **extra,
+    }
+
+
+async def store(request: Request) -> Response:
+    """Handle public newsletter signup with honeypot, origin check, and anti-enumeration."""
+    settings = services_of(Settings)
+    if not settings.enable_newsletter:
+        raise NotFoundError(_("Newsletter is disabled."))
+    if not comes_from_this_site(request):
+        abort(403, _("Cross-site newsletter submissions are not allowed."))
+
+    form = await request.form()
+    honeypot = str(form.get("website") or "").strip()
+    if honeypot:
+        return view(
+            "content::public/newsletter_status",
+            _newsletter_context(
+                request,
+                heading=_("Check your inbox"),
+                message=_(
+                    "If this address is not already subscribed, we sent a confirmation link."
+                ),
+            ),
+        )
+
+    raw_email = str(form.get("email") or "").strip()
+    name = str(form.get("name") or "").strip()
+    try:
+        Address(raw_email)
+    except ValueError:
+        return view(
+            "content::public/newsletter_status",
+            _newsletter_context(
+                request,
+                heading=_("Invalid email address"),
+                message=_("Please enter a valid email address and try again."),
+                is_error=True,
+            ),
+            status=422,
+        )
+
+    await subscribe(raw_email, name)
+    if settings.require_double_opt_in:
+        heading = _("Check your inbox")
+        message = _("If this address is not already subscribed, we sent a confirmation link.")
+    else:
+        heading = _("You're subscribed")
+        message = _("Thanks for subscribing. You'll receive future updates in your inbox.")
+
+    return view(
+        "content::public/newsletter_status",
+        _newsletter_context(request, heading=heading, message=message),
+    )
+
+
+async def show(request: Request) -> Response:
+    """Render the scanner-safe confirmation page (GET does not mutate state)."""
+    parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    return view(
+        "content::public/newsletter_action",
+        _newsletter_context(
+            request,
+            heading=_("Confirm your subscription"),
+            message=_("Click the button below to confirm your newsletter subscription."),
+            action_url=request.full_url,
+            button_label=_("Confirm subscription"),
+        ),
+    )
+
+
+async def update(request: Request) -> Response:
+    """Complete double opt-in confirmation via signed POST."""
+    sub_id = parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    token = request.query_params.get("token", "").strip()
+    confirmed = await confirm_subscriber(sub_id, token)
+    if confirmed is None:
+        abort(403, _("This confirmation link is invalid or has already been replaced."))
+    return view(
+        "content::public/newsletter_status",
+        _newsletter_context(
+            request,
+            heading=_("You're subscribed"),
+            message=_("Your email address has been confirmed."),
+        ),
+    )
+
+
+async def edit(request: Request) -> Response:
+    """Render the scanner-safe unsubscribe page (GET does not mutate state)."""
+    parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    return view(
+        "content::public/newsletter_action",
+        _newsletter_context(
+            request,
+            heading=_("Unsubscribe from newsletter"),
+            message=_("Click the button below to stop receiving newsletter emails."),
+            action_url=request.full_url,
+            button_label=_("Unsubscribe"),
+        ),
+    )
+
+
+async def destroy(request: Request) -> Response:
+    """Unsubscribe a subscriber via signed POST (including RFC 8058 one-click POST)."""
+    sub_id = parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    token = request.query_params.get("token", "").strip()
+    unsubscribed = await unsubscribe_subscriber(sub_id, token)
+    if unsubscribed is None:
+        abort(403, _("This unsubscribe link is invalid or has expired."))
+    return view(
+        "content::public/newsletter_status",
+        _newsletter_context(
+            request,
+            heading=_("You've been unsubscribed"),
+            message=_("You will no longer receive newsletter emails from us."),
+        ),
+    )

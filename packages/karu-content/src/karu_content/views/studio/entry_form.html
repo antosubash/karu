@@ -1,0 +1,123 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-toolbar">
+  <div>
+    <p><a href="{{ route('content.index') }}">&larr; {{ _("All entries") }}</a></p>
+    <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ collection.label }}</span></h1>
+  </div>
+  {% if entry %}
+  <div class="kc-actions">
+    <a class="kc-btn kc-btn-primary" href="{{ route('content.entries.blocks.edit', entry.id) }}">{{ _("Open Visual Page Builder") }}</a>
+    {% if entry.is_published %}
+      {% if public_url %}<a class="kc-btn" href="{{ public_url }}">{{ _("View live") }}</a>{% endif %}
+      <form method="post" action="{{ route('content.publications.destroy', entry.id) }}" class="kc-inline-form">
+        <input type="hidden" name="_token" value="{{ csrf_token() }}">
+        <button type="submit" class="kc-btn">{{ _("Unpublish") }}</button>
+      </form>
+    {% else %}
+      <form method="post" action="{{ route('content.publications.store', entry.id) }}" class="kc-inline-form">
+        <input type="hidden" name="_token" value="{{ csrf_token() }}">
+        <button type="submit" class="kc-btn kc-btn-primary">{{ _("Publish") }}</button>
+      </form>
+    {% endif %}
+    {% if enable_newsletter %}
+      <form method="post" action="{{ route('content.entries.issues.store', entry.id) }}" class="kc-inline-form">
+        <input type="hidden" name="_token" value="{{ csrf_token() }}">
+        <button type="submit" class="kc-btn">{{ _("Send as Newsletter") }}</button>
+      </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<form method="post" action="{{ form_action }}" class="kc-card">
+  <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
+
+  <div class="kc-form-group">
+    <label for="title">{{ _("Title") }}</label>
+    <input id="title" type="text" name="title" value="{{ entry.title if entry else '' }}" required class="kc-input">
+    {% if errors.get('title') %}<div class="kc-error">{{ errors['title'] }}</div>{% endif %}
+  </div>
+
+  <div class="kc-form-group">
+    <label for="slug">{{ _("Slug") }}</label>
+    <input id="slug" type="text" name="slug" value="{{ entry.slug if entry else '' }}" placeholder="{{ _('auto-generated-from-title') }}" class="kc-input">
+    {% if errors.get('slug') %}<div class="kc-error">{{ errors['slug'] }}</div>{% endif %}
+  </div>
+
+  <div class="kc-form-group">
+    <label for="summary">{{ _("Summary") }}</label>
+    <input id="summary" type="text" name="summary" value="{{ entry.summary if entry else '' }}" class="kc-input">
+  </div>
+
+  <div class="kc-form-group">
+    <label for="cover_image">{{ _("Cover image URL") }}</label>
+    <input id="cover_image" type="text" name="cover_image" value="{{ entry.cover_image if entry else '' }}" class="kc-input">
+  </div>
+
+  <div class="kc-form-group">
+    <label for="tags">{{ _("Tags (comma-separated)") }}</label>
+    <input id="tags" type="text" name="tags" value="{{ tags_csv if tags_csv is defined else '' }}" placeholder="{{ _('python, release, guide') }}" class="kc-input">
+  </div>
+
+  <div class="kc-form-group">
+    <label for="body_format">{{ _("Authoring format") }}</label>
+    <select id="body_format" name="body_format" class="kc-select">
+      {% set fmt = entry.body_format if entry else collection.default_format %}
+      <option value="markdown"{% if fmt == 'markdown' %} selected{% endif %}>{{ _("Markdown") }}</option>
+      <option value="blocks"{% if fmt == 'blocks' %} selected{% endif %}>{{ _("Visual Page Builder") }}</option>
+    </select>
+  </div>
+
+  {% if collection.fields %}
+    <h3>{{ _("Collection fields") }}</h3>
+    {% for f in collection.fields %}
+      <div class="kc-form-group">
+        <label for="field_{{ f.name }}">{{ f.label }}{% if f.required %} *{% endif %}</label>
+        {% set fval = field_values.get(f.name, f.default) %}
+        {% if f.kind == "textarea" %}
+          <textarea id="field_{{ f.name }}" name="field_{{ f.name }}" class="kc-textarea">{{ fval }}</textarea>
+        {% elif f.kind == "select" %}
+          <select id="field_{{ f.name }}" name="field_{{ f.name }}" class="kc-select">
+            <option value="">{{ _("Select...") }}</option>
+            {% for opt_val, opt_label in f.options %}
+              <option value="{{ opt_val }}"{% if fval == opt_val %} selected{% endif %}>{{ opt_label }}</option>
+            {% endfor %}
+          </select>
+        {% elif f.kind == "checkbox" %}
+          <input id="field_{{ f.name }}" type="checkbox" name="field_{{ f.name }}" value="1"{% if fval %} checked{% endif %}>
+        {% else %}
+          <input id="field_{{ f.name }}" type="{{ 'number' if f.kind == 'number' else ('url' if f.kind == 'url' else 'text') }}" name="field_{{ f.name }}" value="{{ fval }}" placeholder="{{ f.placeholder }}" class="kc-input">
+        {% endif %}
+        {% if errors.get('field_' ~ f.name) %}<div class="kc-error">{{ errors['field_' ~ f.name] }}</div>{% endif %}
+      </div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="kc-form-group">
+    <label for="body_markdown">{{ _("Markdown body") }}</label>
+    <textarea id="body_markdown" name="body_markdown" rows="12" class="kc-textarea">{{ entry.body_markdown if entry else '' }}</textarea>
+  </div>
+
+  <div class="kc-form-group">
+    <label for="publish_at">{{ _("Schedule publish (ISO-8601 UTC, optional)") }}</label>
+    <input id="publish_at" type="text" name="publish_at" value="{{ entry.publish_at.isoformat() if entry and entry.publish_at else '' }}" placeholder="2027-01-01T09:00:00Z" class="kc-input">
+  </div>
+
+  <div class="kc-actions">
+    <button type="submit" name="action" value="save" class="kc-btn kc-btn-primary">{{ _("Save") }}</button>
+    {% if not entry %}
+      <button type="submit" name="action" value="publish" class="kc-btn">{{ _("Save & Publish") }}</button>
+    {% endif %}
+  </div>
+</form>
+
+{% if entry %}
+<form method="post" action="{{ route('content.entries.destroy', entry.id) }}">
+  <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete entry") }}</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "content::public/layout" %}
+{% block title %}{{ heading }} — {{ brand.name }}{% endblock %}
+{% block content %}
+<div class="kc-narrow">
+  <div class="kc-card">
+    <h1>{{ heading }}</h1>
+    <p>{{ message }}</p>
+    {% if collections %}
+      <p><a class="kc-btn" href="{{ route('content.public.' ~ collections[0].slug ~ '.index') }}">{{ _("Back to site") }}</a></p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ issue.subject }} — {{ _("Preview") }}{% endblock %}
+{% block content %}
+<div class="kc-toolbar">
+  <div>
+    <p><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
+    <h1>{{ issue.subject }} <span class="kc-badge">{{ issue.status }}</span></h1>
+    {% if issue.status == 'draft' %}
+      <p class="kc-meta">{{ _("Ready to send to {n} confirmed subscriber(s).").format(n=confirmed_count) }}</p>
+    {% else %}
+      <p class="kc-meta">{{ _("Sent {sent} of {total} ({failed} failed).").format(sent=issue.sent_count, total=issue.recipient_count, failed=issue.failed_count) }}</p>
+    {% endif %}
+  </div>
+  {% if issue.status == 'draft' %}
+  <div class="kc-actions">
+    <a class="kc-btn" href="{{ route('content.issues.edit', issue.id) }}">{{ _("Edit") }}</a>
+    <form method="post" action="{{ route('content.issues.send', issue.id) }}" class="kc-inline-form">
+      <input type="hidden" name="_token" value="{{ csrf_token() }}">
+      <button type="submit" class="kc-btn kc-btn-primary">{{ _("Send now") }}</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="kc-card kc-prose">
+  {% if issue.preview_text %}<p class="kc-meta">{{ issue.preview_text }}</p><hr>{% endif %}
+  {{ body_html }}
+</div>
+{% endblock %}

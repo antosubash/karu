@@ -1,0 +1,48 @@
+"""Publish and unpublish sub-resource handlers for content entries."""
+
+from __future__ import annotations
+
+from karu import dates, db
+from karu.db import NotFoundError
+from karu.i18n import gettext as _
+from karu.web import Request, Response, json_response, redirect
+
+from karu_content.events import EntryPublished, EntryUnpublished, emit
+from karu_content.models import ContentEntry
+from karu_content.urls import address, parse_positive_int64
+
+
+async def store(request: Request) -> Response:
+    """Publish a draft content entry immediately."""
+    entry_id = parse_positive_int64(request, "entry", _("Entry not found."))
+    async with db.session() as session:
+        entry = await session.get(ContentEntry, entry_id)
+        if entry is None:
+            raise NotFoundError(_("Entry not found."))
+        entry.status = "published"
+        entry.published_at = entry.published_at or dates.now()
+        entry.publish_at = None
+        col_slug, slug, title = entry.collection_slug, entry.slug, entry.title
+        await session.flush()
+
+    await emit(EntryPublished(entry_id=entry_id, collection_slug=col_slug, slug=slug, title=title))
+    if request.expects_json():
+        return json_response({"status": "published"})
+    return redirect(address("entries.edit", entry_id), status=303)
+
+
+async def destroy(request: Request) -> Response:
+    """Return a published content entry to draft."""
+    entry_id = parse_positive_int64(request, "entry", _("Entry not found."))
+    async with db.session() as session:
+        entry = await session.get(ContentEntry, entry_id)
+        if entry is None:
+            raise NotFoundError(_("Entry not found."))
+        entry.status = "draft"
+        col_slug, slug = entry.collection_slug, entry.slug
+        await session.flush()
+
+    await emit(EntryUnpublished(entry_id=entry_id, collection_slug=col_slug, slug=slug))
+    if request.expects_json():
+        return json_response({"status": "draft"})
+    return redirect(address("entries.edit", entry_id), status=303)

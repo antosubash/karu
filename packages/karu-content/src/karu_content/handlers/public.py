@@ -1,0 +1,229 @@
+"""Public reader handlers for collection listings and entry detail pages."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import sqlalchemy as sa
+from karu import db, services_of
+from karu.db import NotFoundError
+from karu.i18n import gettext as _
+from karu.view import view
+from karu.web import Request, Response
+from karu_pages import render_blocks
+from karu_pages.settings import Settings as PagesSettings
+
+from karu_content.collections import Collection
+from karu_content.markdown import render_markdown
+from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
+from karu_content.settings import Settings
+from karu_content.urls import address, collection_index_url, entry_absolute_url, entry_public_url
+
+
+def _collection_from_route(request: Request, collection_slug: str) -> Collection:
+    settings = services_of(Settings)
+    col = settings.collection(collection_slug)
+    if col is None:
+        raise NotFoundError(_("Collection not found."))
+    return col
+
+
+def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
+    settings = services_of(Settings)
+    app = request.app
+    return {
+        "brand": settings.brand or app.brand,
+        "collections": settings.collections,
+        "collection": collection,
+        "enable_newsletter": settings.enable_newsletter,
+        "newsletter_action": (
+            address("public.newsletter.subscribe") if settings.enable_newsletter else None
+        ),
+        "rss_url": address(f"public.{collection.slug}.rss") if collection.feeds else None,
+        "atom_url": address(f"public.{collection.slug}.atom") if collection.feeds else None,
+        "collection_url": collection_index_url(collection),
+    }
+
+
+async def index(request: Request, *, collection_slug: str) -> Response:
+    """Render a paginated public collection index with optional tag and search filters."""
+    settings = services_of(Settings)
+    collection = _collection_from_route(request, collection_slug)
+    tag_slug = request.query_params.get("tag", "").strip()
+    q = request.query_params.get("q", "").strip()
+    try:
+        page = max(1, int(request.query_params.get("page", "1") or "1"))
+    except ValueError:
+        page = 1
+
+    per_page = collection.per_page or settings.per_page
+    stmt = ContentEntry.published(collection_slug=collection.slug)
+    active_tag: ContentTag | None = None
+
+    async with db.session(read_only=True) as session:
+        if tag_slug:
+            active_tag = (
+                await session.scalars(sa.select(ContentTag).where(ContentTag.slug == tag_slug))
+            ).first()
+            if active_tag is None:
+                raise NotFoundError(_("Tag not found."))
+            stmt = stmt.join(ContentEntryTag, ContentEntryTag.entry_id == ContentEntry.id).where(
+                ContentEntryTag.tag_id == active_tag.id
+            )
+        if q:
+            like = f"%{q}%"
+            stmt = stmt.where(
+                sa.or_(
+                    ContentEntry.title.ilike(like),
+                    ContentEntry.summary.ilike(like),
+                    ContentEntry.body_markdown.ilike(like),
+                )
+            )
+
+        total = int(
+            (await session.scalar(sa.select(sa.func.count()).select_from(stmt.subquery()))) or 0
+        )
+        total_pages = max(1, math.ceil(total / per_page))
+        page = min(page, total_pages)
+        entries = list(
+            (
+                await session.scalars(
+                    stmt.order_by(ContentEntry.published_at.desc(), ContentEntry.id.desc())
+                    .offset((page - 1) * per_page)
+                    .limit(per_page)
+                )
+            ).all()
+        )
+        tags = list(
+            (
+                await session.scalars(
+                    sa.select(ContentTag)
+                    .join(ContentEntryTag, ContentEntryTag.tag_id == ContentTag.id)
+                    .join(ContentEntry, ContentEntry.id == ContentEntryTag.entry_id)
+                    .where(
+                        ContentEntry.collection_slug == collection.slug,
+                        ContentEntry.status == "published",
+                    )
+                    .distinct()
+                    .order_by(ContentTag.name)
+                )
+            ).all()
+        )
+        entry_ids = [e.id for e in entries]
+        entry_tags_map: dict[int, list[ContentTag]] = {eid: [] for eid in entry_ids}
+        if entry_ids:
+            pairs = (
+                await session.execute(
+                    sa.select(ContentEntryTag.entry_id, ContentTag)
+                    .join(ContentTag, ContentTag.id == ContentEntryTag.tag_id)
+                    .where(ContentEntryTag.entry_id.in_(entry_ids))
+                    .order_by(ContentTag.name)
+                )
+            ).all()
+            for eid, tag_obj in pairs:
+                entry_tags_map[eid].append(tag_obj)
+
+    items = [
+        {
+            "entry": entry,
+            "url": entry_public_url(entry, collection),
+            "tags": entry_tags_map.get(entry.id, []),
+            "card_fields": _visible_fields(collection, entry.fields or {}, card_only=True),
+        }
+        for entry in entries
+    ]
+    return view(
+        "content::public/index",
+        {
+            **_public_chrome(request, collection),
+            "items": items,
+            "tags": tags,
+            "active_tag": active_tag,
+            "q": q,
+            "page": page,
+            "total_pages": total_pages,
+            "total": total,
+        },
+    )
+
+
+async def show(request: Request, *, collection_slug: str) -> Response:
+    """Render a published entry (Page Builder blocks or Markdown) with custom fields and tags."""
+    collection = _collection_from_route(request, collection_slug)
+    slug = request.path_value("slug").strip()
+
+    async with db.session(read_only=True) as session:
+        entry = (
+            await session.scalars(
+                ContentEntry.published(collection_slug=collection.slug).where(
+                    ContentEntry.slug == slug
+                )
+            )
+        ).first()
+        if entry is None:
+            raise NotFoundError(_("Entry not found."))
+        tags = list(
+            (
+                await session.scalars(
+                    sa.select(ContentTag)
+                    .join(ContentEntryTag, ContentEntryTag.tag_id == ContentTag.id)
+                    .where(ContentEntryTag.entry_id == entry.id)
+                    .order_by(ContentTag.name)
+                )
+            ).all()
+        )
+
+    if entry.is_visual:
+        pages_settings = services_of(PagesSettings)
+        body_html = await render_blocks(
+            entry.blocks or [],
+            editing=False,
+            registry=pages_settings.registry,
+            locale=entry.locale,
+        )
+    else:
+        body_html = render_markdown(entry.body_markdown)
+
+    return view(
+        "content::public/show",
+        {
+            **_public_chrome(request, collection),
+            "entry": entry,
+            "tags": tags,
+            "body_html": body_html,
+            "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
+            "canonical_url": entry_absolute_url(entry, collection),
+        },
+    )
+
+
+def _visible_fields(
+    collection: Collection,
+    values: dict[str, Any],
+    *,
+    card_only: bool,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for spec in collection.fields:
+        if card_only and not spec.show_in_card:
+            continue
+        val = values.get(spec.name)
+        if val in (None, "", False):
+            continue
+        display = val
+        if spec.kind == "select":
+            option_map = dict(spec.options)
+            display = option_map.get(str(val), val)
+        elif spec.kind == "checkbox":
+            display = _("Yes")
+        rows.append(
+            {
+                "name": spec.name,
+                "label": spec.label,
+                "kind": spec.kind,
+                "value": val,
+                "display": display,
+            }
+        )
+    return rows

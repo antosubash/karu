@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ brand.name }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
+  {% if rss_url %}<link rel="alternate" type="application/rss+xml" title="{{ collection.label }} RSS" href="{{ rss_url }}">{% endif %}
+  {% if atom_url %}<link rel="alternate" type="application/atom+xml" title="{{ collection.label }} Atom" href="{{ atom_url }}">{% endif %}
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="kc-header">
+    <div class="kc-container kc-header-inner">
+      <a class="kc-brand" href="/">{{ brand.name }}</a>
+      <nav class="kc-nav" aria-label="{{ _('Collections') }}">
+        {% for col in collections %}
+          <a href="{{ route('content.public.' ~ col.slug ~ '.index') }}"{% if collection is defined and collection and collection.slug == col.slug %} class="is-active"{% endif %}>{{ col.label }}</a>
+        {% endfor %}
+        {% if rss_url %}<a href="{{ rss_url }}">{{ _("RSS") }}</a>{% endif %}
+        {% if atom_url %}<a href="{{ atom_url }}">{{ _("Atom") }}</a>{% endif %}
+      </nav>
+    </div>
+  </header>
+  <main class="kc-main">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

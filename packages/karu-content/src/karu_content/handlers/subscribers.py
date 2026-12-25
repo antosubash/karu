@@ -1,0 +1,137 @@
+"""Subscriber management handlers in the Content Studio."""
+
+from __future__ import annotations
+
+import csv
+import io
+import secrets
+
+import sqlalchemy as sa
+from karu import dates, db
+from karu.db import NotFoundError
+from karu.i18n import gettext as _
+from karu.mail import Address
+from karu.view import view
+from karu.web import Request, Response, redirect
+
+from karu_content.handlers.entries import _studio_nav
+from karu_content.models import Subscriber
+from karu_content.newsletter import hash_token, normalize_email
+from karu_content.urls import address, parse_positive_int64
+
+
+async def index(request: Request) -> Response:
+    """List subscribers with status/search filtering and optional CSV export."""
+    status_filter = request.query_params.get("status", "").strip()
+    q = request.query_params.get("q", "").strip()
+    export_fmt = request.query_params.get("format", "").strip().lower()
+
+    stmt = sa.select(Subscriber)
+    if status_filter in ("confirmed", "pending", "unsubscribed"):
+        stmt = stmt.where(Subscriber.status == status_filter)
+    else:
+        status_filter = ""
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(sa.or_(Subscriber.email.ilike(like), Subscriber.name.ilike(like)))
+
+    async with db.session(read_only=True) as session:
+        subscribers = list(
+            (await session.scalars(stmt.order_by(Subscriber.created_at.desc()))).all()
+        )
+
+    if export_fmt == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["email", "name", "status", "confirmed_at", "created_at"])
+        for sub in subscribers:
+            writer.writerow(
+                [
+                    sub.email,
+                    sub.name,
+                    sub.status,
+                    sub.confirmed_at.isoformat() if sub.confirmed_at else "",
+                    sub.created_at.isoformat() if sub.created_at else "",
+                ]
+            )
+        return (
+            Response(body=buf.getvalue().encode("utf-8"), status=200)
+            .with_header("content-type", "text/csv; charset=utf-8")
+            .with_header("content-disposition", 'attachment; filename="subscribers.csv"')
+        )
+
+    return view(
+        "content::studio/subscribers_index",
+        {
+            **_studio_nav(request, "subscribers"),
+            "subscribers": subscribers,
+            "status_filter": status_filter,
+            "q": q,
+            "error": "",
+        },
+    )
+
+
+async def store(request: Request) -> Response:
+    """Manually add a confirmed subscriber from the studio."""
+    form = await request.form()
+    raw_email = str(form.get("email") or "").strip()
+    name = str(form.get("name") or "").strip()[:160]
+    try:
+        Address(raw_email)
+    except ValueError:
+        async with db.session(read_only=True) as session:
+            subscribers = list(
+                (
+                    await session.scalars(
+                        sa.select(Subscriber).order_by(Subscriber.created_at.desc())
+                    )
+                ).all()
+            )
+        return view(
+            "content::studio/subscribers_index",
+            {
+                **_studio_nav(request, "subscribers"),
+                "subscribers": subscribers,
+                "status_filter": "",
+                "q": "",
+                "error": _("Please enter a valid email address."),
+            },
+            status=422,
+        )
+
+    clean = normalize_email(raw_email)
+    now = dates.now()
+    async with db.session() as session:
+        existing = (
+            await session.scalars(sa.select(Subscriber).where(Subscriber.email == clean))
+        ).first()
+        if existing is None:
+            session.add(
+                Subscriber(
+                    email=clean,
+                    name=name,
+                    status="confirmed",
+                    token_hash=hash_token(secrets.token_urlsafe(32)),
+                    confirmed_at=now,
+                )
+            )
+        else:
+            existing.status = "confirmed"
+            existing.name = name or existing.name
+            existing.confirmed_at = existing.confirmed_at or now
+            existing.unsubscribed_at = None
+        await session.flush()
+    return redirect(address("subscribers.index"), status=303)
+
+
+async def destroy(request: Request) -> Response:
+    """Delete a subscriber record."""
+    sub_id = parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    async with db.session() as session:
+        sub = await session.get(Subscriber, sub_id)
+        if sub is None:
+            raise NotFoundError(_("Subscriber not found."))
+        await session.delete(sub)
+        await session.flush()
+    return redirect(address("subscribers.index"), status=303)

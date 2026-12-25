@@ -1,0 +1,472 @@
+msgid ""
+msgstr ""
+"Language: es\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "A valid URL slug is required."
+msgstr "Se requiere un slug de URL válido."
+
+msgid "Actions"
+msgstr "Acciones"
+
+msgid "Add subscriber"
+msgstr "Añadir suscriptor"
+
+msgid "Add tag"
+msgstr "Añadir etiqueta"
+
+msgid "Admin"
+msgstr "Administración"
+
+msgid "All"
+msgstr "Todos"
+
+msgid "All entries"
+msgstr "Todas las entradas"
+
+msgid "All issues"
+msgstr "Todas las ediciones"
+
+msgid "All statuses"
+msgstr "Todos los estados"
+
+msgid "An entry with this slug already exists in this collection."
+msgstr "Ya existe una entrada con este slug en esta colección."
+
+msgid "Atom"
+msgstr "Atom"
+
+msgid "Authoring format"
+msgstr "Formato de edición"
+
+msgid "Back to entry"
+msgstr "Volver a la entrada"
+
+msgid "Back to site"
+msgstr "Volver al sitio"
+
+msgid "Blocks"
+msgstr "Bloques"
+
+msgid "Body (Markdown)"
+msgstr "Cuerpo (Markdown)"
+
+msgid "Check your inbox"
+msgstr "Revisa tu bandeja de entrada"
+
+msgid "Click the button below to confirm your newsletter subscription."
+msgstr "Haz clic en el botón de abajo para confirmar tu suscripción al boletín."
+
+msgid "Click the button below to stop receiving newsletter emails."
+msgstr "Haz clic en el botón de abajo para dejar de recibir correos del boletín."
+
+msgid "Collection"
+msgstr "Colección"
+
+msgid "Collection fields"
+msgstr "Campos de la colección"
+
+msgid "Collection not found."
+msgstr "Colección no encontrada."
+
+msgid "Collections"
+msgstr "Colecciones"
+
+msgid "Confirm subscription"
+msgstr "Confirmar suscripción"
+
+msgid "Confirm your subscription"
+msgstr "Confirma tu suscripción"
+
+msgid "Confirm your subscription to {site}"
+msgstr "Confirma tu suscripción a {site}"
+
+msgid "Confirmed"
+msgstr "Confirmado"
+
+msgid "Content Studio"
+msgstr "Estudio de Contenido"
+
+msgid "Content studio sign-in requires Options(users=...) on the app."
+msgstr "Iniciar sesión en el estudio requiere Options(users=...) en la aplicación."
+
+msgid "Cover image URL"
+msgstr "URL de la imagen de portada"
+
+msgid "Cross-site newsletter submissions are not allowed."
+msgstr "No se permiten envíos de boletín entre sitios."
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Delete entry"
+msgstr "Eliminar entrada"
+
+msgid "Delete issue"
+msgstr "Eliminar edición"
+
+msgid "Delivered"
+msgstr "Entregados"
+
+msgid "Description"
+msgstr "Descripción"
+
+msgid "Description (optional)"
+msgstr "Descripción (opcional)"
+
+msgid "Draft"
+msgstr "Borrador"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Email"
+msgstr "Correo electrónico"
+
+msgid "Email address"
+msgstr "Dirección de correo"
+
+msgid "Entries"
+msgstr "Entradas"
+
+msgid "Entry not found."
+msgstr "Entrada no encontrada."
+
+msgid "Export CSV"
+msgstr "Exportar CSV"
+
+msgid "Feed not found."
+msgstr "Feed no encontrado."
+
+msgid "Filter"
+msgstr "Filtrar"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Get new updates delivered straight to your inbox."
+msgstr "Recibe las novedades directamente en tu correo."
+
+msgid "If this address is not already subscribed, we sent a confirmation link."
+msgstr "Si esta dirección aún no está suscrita, enviamos un enlace de confirmación."
+
+msgid "If you did not request this, you can safely ignore this email."
+msgstr "Si no solicitaste esto, puedes ignorar este correo."
+
+msgid "Invalid email address"
+msgstr "Dirección de correo no válida"
+
+msgid "Issue"
+msgstr "Edición"
+
+msgid "Markdown"
+msgstr "Markdown"
+
+msgid "Markdown body"
+msgstr "Cuerpo en Markdown"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "Name (optional)"
+msgstr "Nombre (opcional)"
+
+msgid "New Issue"
+msgstr "Nueva edición"
+
+msgid "New {name}"
+msgstr "Nuevo {name}"
+
+msgid "Newer"
+msgstr "Más recientes"
+
+msgid "Newsletter"
+msgstr "Boletín"
+
+msgid "Newsletter Issues"
+msgstr "Ediciones del boletín"
+
+msgid "Newsletter is disabled."
+msgstr "El boletín está desactivado."
+
+msgid "Newsletter issue not found."
+msgstr "Edición del boletín no encontrada."
+
+msgid "No entries yet."
+msgstr "Aún no hay entradas."
+
+msgid "No newsletter issues yet."
+msgstr "Aún no hay ediciones del boletín."
+
+msgid "No published entries found."
+msgstr "No se encontraron entradas publicadas."
+
+msgid "No published entries in {label} yet."
+msgstr "Aún no hay entradas publicadas en {label}."
+
+msgid "No subscribers yet."
+msgstr "Aún no hay suscriptores."
+
+msgid "No tags yet."
+msgstr "Aún no hay etiquetas."
+
+msgid "Older"
+msgstr "Anteriores"
+
+msgid "Open Visual Page Builder"
+msgstr "Abrir editor visual"
+
+msgid "Page Builder"
+msgstr "Constructor de páginas"
+
+msgid "Page {page} of {total}"
+msgstr "Página {page} de {total}"
+
+msgid "Pagination"
+msgstr "Paginación"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Pending"
+msgstr "Pendiente"
+
+msgid "Please enter a valid email address and try again."
+msgstr "Introduce una dirección de correo válida e inténtalo de nuevo."
+
+msgid "Please enter a valid email address."
+msgstr "Introduce una dirección de correo válida."
+
+msgid "Preview"
+msgstr "Vista previa"
+
+msgid "Preview & Send"
+msgstr "Vista previa y enviar"
+
+msgid "Preview text"
+msgstr "Texto de vista previa"
+
+msgid "Publish"
+msgstr "Publicar"
+
+msgid "Published"
+msgstr "Publicado"
+
+msgid "RSS"
+msgstr "RSS"
+
+msgid "Read online"
+msgstr "Leer en línea"
+
+msgid "Ready to send to {n} confirmed subscriber(s)."
+msgstr "Listo para enviar a {n} suscriptor(es) confirmado(s)."
+
+msgid "Remove"
+msgstr "Eliminar"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Save & Publish"
+msgstr "Guardar y publicar"
+
+msgid "Save draft"
+msgstr "Guardar borrador"
+
+msgid "Schedule publish (ISO-8601 UTC, optional)"
+msgstr "Programar publicación (ISO-8601 UTC, opcional)"
+
+msgid "Scheduled"
+msgstr "Programado"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "Search entries..."
+msgstr "Buscar entradas..."
+
+msgid "Search subscribers..."
+msgstr "Buscar suscriptores..."
+
+msgid "Search..."
+msgstr "Buscar..."
+
+msgid "Select..."
+msgstr "Seleccionar..."
+
+msgid "Send as Newsletter"
+msgstr "Enviar como boletín"
+
+msgid "Send now"
+msgstr "Enviar ahora"
+
+msgid "Sent {sent} of {total} ({failed} failed)."
+msgstr "Enviados {sent} de {total} ({failed} fallidos)."
+
+msgid "Sign in"
+msgstr "Iniciar sesión"
+
+msgid "Sign in to Content Studio"
+msgstr "Iniciar sesión en el Estudio de Contenido"
+
+msgid "Sign out"
+msgstr "Cerrar sesión"
+
+msgid "Slug"
+msgstr "Slug"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Stay signed in"
+msgstr "Mantener sesión iniciada"
+
+msgid "Studio navigation"
+msgstr "Navegación del estudio"
+
+msgid "Subject"
+msgstr "Asunto"
+
+msgid "Subject is required."
+msgstr "El asunto es obligatorio."
+
+msgid "Subscribe"
+msgstr "Suscribirse"
+
+msgid "Subscribe to the newsletter"
+msgstr "Suscríbete al boletín"
+
+msgid "Subscriber not found."
+msgstr "Suscriptor no encontrado."
+
+msgid "Subscribers"
+msgstr "Suscriptores"
+
+msgid "Summary"
+msgstr "Resumen"
+
+msgid "Tag name"
+msgstr "Nombre de etiqueta"
+
+msgid "Tag name is required."
+msgstr "El nombre de la etiqueta es obligatorio."
+
+msgid "Tag not found."
+msgstr "Etiqueta no encontrada."
+
+msgid "Tags"
+msgstr "Etiquetas"
+
+msgid "Tags (comma-separated)"
+msgstr "Etiquetas (separadas por comas)"
+
+msgid ""
+"Thanks for signing up to {site}.\n"
+"\n"
+"Confirm your subscription here:\n"
+"{link}\n"
+"\n"
+"If you did not request this, you can safely ignore this email."
+msgstr ""
+"Gracias por suscribirte a {site}.\n"
+"\n"
+"Confirma tu suscripción aquí:\n"
+"{link}\n"
+"\n"
+"Si no solicitaste esto, puedes ignorar este correo."
+
+msgid "Thanks for signing up. Click the link below to confirm your email address:"
+msgstr "Gracias por suscribirte. Haz clic en el enlace para confirmar tu correo:"
+
+msgid "Thanks for subscribing. You'll receive future updates in your inbox."
+msgstr "Gracias por suscribirte. Recibirás las novedades en tu correo."
+
+msgid "These credentials don't match an account."
+msgstr "Estas credenciales no coinciden con ninguna cuenta."
+
+msgid "This confirmation link is invalid or has already been replaced."
+msgstr "Este enlace de confirmación no es válido o ya fue reemplazado."
+
+msgid "This unsubscribe link is invalid or has expired."
+msgstr "Este enlace para cancelar la suscripción no es válido o ha caducado."
+
+msgid "Title"
+msgstr "Título"
+
+msgid "Title is required."
+msgstr "El título es obligatorio."
+
+msgid "Unpublish"
+msgstr "Despublicar"
+
+msgid "Unsubscribe"
+msgstr "Cancelar suscripción"
+
+msgid "Unsubscribe from newsletter"
+msgstr "Cancelar suscripción al boletín"
+
+msgid "Unsubscribed"
+msgstr "Dado de baja"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "View all"
+msgstr "Ver todo"
+
+msgid "View live"
+msgstr "Ver publicado"
+
+msgid "Visual"
+msgstr "Visual"
+
+msgid "Visual Page"
+msgstr "Página visual"
+
+msgid "Visual Page Builder"
+msgstr "Editor visual de páginas"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "You will no longer receive newsletter emails from us."
+msgstr "Ya no recibirás correos de nuestro boletín."
+
+msgid "You're subscribed"
+msgstr "Ya estás suscrito"
+
+msgid "You've been unsubscribed"
+msgstr "Te has dado de baja"
+
+msgid "Your email address has been confirmed."
+msgstr "Tu dirección de correo ha sido confirmada."
+
+msgid "auto-generated-from-title"
+msgstr "generado-automaticamente"
+
+msgid "python, release, guide"
+msgstr "python, lanzamiento, guía"
+
+msgid "synced"
+msgstr "sincronizado"
+
+msgid "you@example.com"
+msgstr "tu@ejemplo.com"
+
+msgid "{label} has an invalid choice."
+msgstr "{label} tiene una opción no válida."
+
+msgid "{label} is required."
+msgstr "{label} es obligatorio."
+
+msgid "{label} must be a number."
+msgstr "{label} debe ser un número."
+
+msgid "{label} must be a valid URL."
+msgstr "{label} debe ser una URL válida."
+
+msgid "{n} confirmed subscriber(s)"
+msgstr "{n} suscriptor(es) confirmado(s)"
+
+msgid "{n} min read"
+msgstr "{n} min de lectura"

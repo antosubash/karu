@@ -1,0 +1,62 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ _("Subscribers") }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-toolbar">
+  <h1>{{ _("Subscribers") }}</h1>
+  <a class="kc-btn" href="{{ route('content.subscribers.index') }}?format=csv{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">{{ _("Export CSV") }}</a>
+</div>
+
+<form method="post" action="{{ route('content.subscribers.store') }}" class="kc-card">
+  <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  <div class="kc-actions">
+    <input type="email" name="email" placeholder="{{ _('you@example.com') }}" required class="kc-input">
+    <input type="text" name="name" placeholder="{{ _('Name (optional)') }}" class="kc-input">
+    <button type="submit" class="kc-btn kc-btn-primary">{{ _("Add subscriber") }}</button>
+  </div>
+  {% if error %}<div class="kc-error">{{ error }}</div>{% endif %}
+</form>
+
+<div class="kc-toolbar">
+  <div class="kc-pills">
+    <a class="kc-pill{% if not status_filter %} is-active{% endif %}" href="{{ route('content.subscribers.index') }}">{{ _("All") }}</a>
+    <a class="kc-pill{% if status_filter == 'confirmed' %} is-active{% endif %}" href="{{ route('content.subscribers.index') }}?status=confirmed">{{ _("Confirmed") }}</a>
+    <a class="kc-pill{% if status_filter == 'pending' %} is-active{% endif %}" href="{{ route('content.subscribers.index') }}?status=pending">{{ _("Pending") }}</a>
+    <a class="kc-pill{% if status_filter == 'unsubscribed' %} is-active{% endif %}" href="{{ route('content.subscribers.index') }}?status=unsubscribed">{{ _("Unsubscribed") }}</a>
+  </div>
+  <form method="get" action="{{ route('content.subscribers.index') }}" class="kc-actions">
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search subscribers...') }}" class="kc-input">
+    <button type="submit" class="kc-btn">{{ _("Filter") }}</button>
+  </form>
+</div>
+
+{% if subscribers %}
+<table class="kc-table">
+  <thead>
+    <tr>
+      <th>{{ _("Email") }}</th>
+      <th>{{ _("Name") }}</th>
+      <th>{{ _("Status") }}</th>
+      <th>{{ _("Actions") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for sub in subscribers %}
+      <tr>
+        <td>{{ sub.email }}</td>
+        <td>{{ sub.name }}</td>
+        <td><span class="kc-badge">{{ sub.status }}</span></td>
+        <td>
+          <form method="post" action="{{ route('content.subscribers.destroy', sub.id) }}" class="kc-inline-form">
+            <input type="hidden" name="_token" value="{{ csrf_token() }}">
+            <button type="submit" class="kc-btn kc-btn-danger">{{ _("Remove") }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="kc-card"><p class="kc-meta">{{ _("No subscribers yet.") }}</p></div>
+{% endif %}
+{% endblock %}

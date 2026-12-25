@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Content & newsletter (`karu-content`):** new optional package providing typed multi-collection content (`Collection`, `Field`, `ContentEntry`, `ContentTag`) for articles, news, assets, and custom types; dual authoring with Markdown (in `/content-studio` or synced from `.md` files with YAML/TOML frontmatter via `content:sync`) or inline `karu-pages` visual Page Builder blocks; RSS 2.0 and Atom 1.0 feeds; scheduled publishing; `content-feed` and `newsletter-signup` Page Builder components; and a self-hosted newsletter with double opt-in, RFC 8058 one-click unsubscribe, and idempotent queued delivery (`content.send_newsletter_issue`).
+
 ## [0.0.5] - 2026-12-25
 
 ### Upgrading from 0.0.4

@@ -1,0 +1,13 @@
+{% extends "content::public/layout" %}
+{% block title %}{{ heading }} — {{ brand.name }}{% endblock %}
+{% block content %}
+<div class="kc-narrow">
+  <div class="kc-card">
+    <h1>{{ heading }}</h1>
+    <p>{{ message }}</p>
+    <form method="post" action="{{ action_url }}">
+      <button type="submit" class="kc-btn kc-btn-primary">{{ button_label }}</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

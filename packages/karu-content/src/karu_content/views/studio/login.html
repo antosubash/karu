@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ _("Sign in") }} — {{ _("Content Studio") }}</title>
+  <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
+</head>
+<body>
+  <main class="kc-main">
+    <div class="kc-narrow">
+      <div class="kc-card">
+        <h1>{{ _("Sign in to Content Studio") }}</h1>
+        <form method="post" action="{{ route('content.login.store') }}">
+          <input type="hidden" name="_token" value="{{ csrf_token() }}">
+          <div class="kc-form-group">
+            <label for="email">{{ _("Email") }}</label>
+            <input id="email" type="email" name="email" value="{{ old('email') }}" required class="kc-input">
+            {% if error('email') %}<div class="kc-error">{{ error('email') }}</div>{% endif %}
+          </div>
+          <div class="kc-form-group">
+            <label for="password">{{ _("Password") }}</label>
+            <input id="password" type="password" name="password" required class="kc-input">
+            {% if error('password') %}<div class="kc-error">{{ error('password') }}</div>{% endif %}
+          </div>
+          {% if can_stay %}
+          <div class="kc-form-group">
+            <label><input type="checkbox" name="remember" value="1"> {{ _("Stay signed in") }}</label>
+          </div>
+          {% endif %}
+          <button type="submit" class="kc-btn kc-btn-primary">{{ _("Sign in") }}</button>
+        </form>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

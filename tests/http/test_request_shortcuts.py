@@ -99,3 +99,28 @@ async def test_a_change_to_a_stack_reaches_routes_that_were_already_used() -> No
 )
 def test_valid_hosts(host: str, valid: bool) -> None:
     assert is_valid_host(host) is valid
+
+
+@pytest.mark.parametrize("method", ["WEBSOCKET", "websocket", "WEBSOCKET "])
+async def test_an_http_request_cannot_reach_a_websocket_handler(method: str) -> None:
+    ran: list[object] = []
+
+    async def chat(socket: Any) -> None:
+        ran.append(socket)
+
+    router = Router()
+    router.websocket("/chat", chat)
+    router.websocket("/rooms/{room}", chat)
+    kernel = Kernel(None, compile_router(router.routes), MiddlewareStacks())
+    for path in ("/chat", "/rooms/1"):
+        sent: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: dict[str, Any], sent: list[dict[str, Any]] = sent) -> None:
+            sent.append(message)
+
+        await kernel({"type": "http", "method": method, "path": path, "headers": []}, receive, send)
+        assert sent[0]["status"] == 404
+    assert ran == []

@@ -12,7 +12,7 @@ from karu._internal.errors import (
     NotFoundError,
     RequestTimeoutError,
 )
-from karu._internal.routepattern import normalize_path, normalize_uri
+from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_path, normalize_uri
 from karu._internal.scope import (
     enter_unit,
     get_log_attrs,
@@ -134,6 +134,10 @@ class Kernel:
         return resp
 
     async def _dispatch_route(self, request: Request) -> Response:
+        if request.method.strip() == WEBSOCKET_METHOD:
+            # The router's own name for WebSocket routes. An HTTP client that sends it as its method
+            # would reach their handlers without the checks of a WebSocket.
+            raise NotFoundError()
         match = self._router.match(request.method, request.path, request.hostname)
         if match.kind == "options":
             return no_content(headers={"Allow": ", ".join(match.allow)}).with_status(200)

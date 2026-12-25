@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 from karu import App, Options, db, services_of
+from karu.auth import ModelUsers
 from karu.config import read_testing_env
 from karu.migrate import Migrator
 from karu.testing import call_asgi
+from pages_app import User
 
 from karu_pages import Page, PagesPackage, anyone, render_blocks, validate_blocks
 from karu_pages.migrations import MIGRATIONS
@@ -44,7 +46,7 @@ async def test_benchmark_public_page_render_and_block_validation(tmp_path: Path)
             "LOG_LEVEL": "error",
         }
     )
-    app = App(Options(env=env, packages=(PagesPackage(can_edit=anyone),)))
+    app = App(Options(env=env, packages=(PagesPackage(can_edit=anyone),), users=ModelUsers(User)))
     async with app:
         async with app.scope():
             await Migrator(app.db, MIGRATIONS).run()

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import importlib.util
 import inspect
 import pkgutil
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 
 import pytest
 from karu import App, Options, SecretStr, StartupError
 from karu.config import read_testing_env
+from karu.schedule import Schedule
 from karu.testing import assert_translations_complete
 from karu.testing.contracts import contract_package
 from markupsafe import Markup
@@ -18,6 +21,7 @@ from pages_app import Browser, app_options, create_user, sign_in
 import karu_pages
 import karu_pages.handlers as handlers_pkg
 from karu_pages import BlockContext, Component, PagesPackage, Prop, anyone
+from karu_pages.package import _register_schedule
 from karu_pages.renderer import safe_json
 
 SOURCE = Path(karu_pages.__file__).parent
@@ -28,6 +32,21 @@ STANDARD_HANDLER_VERBS = frozenset(
 
 async def test_package_follows_karu_standard() -> None:
     await contract_package(PagesPackage())
+    await contract_package(PagesPackage(mount_homepage=True))
+
+
+async def test_an_app_without_users_does_not_start() -> None:
+    with pytest.raises(StartupError, match="PagesPackage needs to know the app's users"):
+        async with Browser(replace(app_options(), users=None)):
+            pass
+
+
+def test_schedule_registration_is_safe_without_croniter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apps without the optional karu[schedule] extra do not crash when accessing app.schedule."""
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
+    schedule = Schedule()
+    _register_schedule(schedule)
+    assert schedule.tasks == ()
 
 
 def test_every_text_is_translated() -> None:

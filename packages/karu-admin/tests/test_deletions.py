@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -28,6 +29,14 @@ class Note(orm.SoftDeletes, Base):
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     text: Mapped[str]
     author_id: Mapped[int | None] = mapped_column(sa.ForeignKey("users.id"), default=None)
+
+
+class Memo(Note):
+    """Is in two tables, and what says that it is deleted is in the first."""
+
+    __tablename__ = "memos"
+
+    id: Mapped[int] = mapped_column(sa.ForeignKey("notes.id"), primary_key=True, init=False)
 
 
 class Tag(Base):
@@ -97,6 +106,11 @@ def _define_tags(t: Blueprint) -> None:
     t.string("secret")
 
 
+def _define_memos(t: Blueprint) -> None:
+    t.id()
+    t.foreign("id", "notes", "id")
+
+
 def _define_labels(t: Blueprint) -> None:
     t.id()
     t.string("tag")
@@ -105,6 +119,7 @@ def _define_labels(t: Blueprint) -> None:
 
 async def _create_tables(schema: Schema) -> None:
     await schema.create("notes", _define_notes)
+    await schema.create("memos", _define_memos)
     await schema.create("tags", _define_tags)
     await schema.create("labels", _define_labels)
 
@@ -145,6 +160,26 @@ async def test_someone_removes_the_note_at_the_same_moment(database: str) -> Non
             async with db.session() as session:  # nothing was lost, and now it is a deleted one
                 await session.execute(sa.text("UPDATE notes SET deleted_at = '2026-01-01'"))
                 assert await session.scalar(sa.text("SELECT count(*) FROM notes")) == 1
+
+
+@pytest.mark.parametrize("model", [Note, Memo])
+async def test_only_one_of_two_people_deletes_and_restores_a_record(
+    database: str, model: type[Note]
+) -> None:
+    resource = Resource(model, name="notes", can_delete=anyone)
+    options = app_options(AdminPackage((resource,), can_enter=anyone), TABLES, DB_URL=database)
+    async with Browser(options) as client:
+        await client.app.migrator().run()  # each request needs a transaction of its own
+        async with client.app.scope():
+            async with db.session() as session:
+                session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
+                session.add(model(text="Milk"))
+            client.acting_as(ada)
+            with client.without_csrf():
+                for action in ("delete", "restore"):
+                    url = f"/admin/data/notes/{action}/1"
+                    done = await asyncio.gather(*(client.post(url) for _person in range(2)))
+                    assert sorted(response.status_code for response in done) == [303, 404]
 
 
 async def test_a_note_is_deleted_and_restored(database: str) -> None:

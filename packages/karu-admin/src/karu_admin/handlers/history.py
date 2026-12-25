@@ -74,9 +74,9 @@ def _action_text(action: str) -> str:
         case "task.run":
             return _("Ran a scheduled task")
         case "workflow.retry":
-            return _("Continued a workflow run")
+            return _("Asked to continue a workflow run")
         case "workflow.cancel":
-            return _("Cancelled a workflow run")
+            return _("Asked to cancel a workflow run")
         case "feature.on":
             return _("Turned a feature flag on")
         case "feature.off":

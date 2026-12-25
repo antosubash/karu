@@ -83,6 +83,8 @@ async def show(request: Request) -> Response:
 async def store(request: Request) -> Response:
     """Let a run go on: from the step that failed, or from where its worker or its job got lost."""
     run = await _find(request)
+    # Before the action, which can fail halfway: the entry says what was asked.
+    await remember("workflow.retry", f"{run.name} {run.id}")
     try:
         await _manager().retry(run.id)
     except WorkflowError as exc:
@@ -91,43 +93,29 @@ async def store(request: Request) -> Response:
     except Exception as exc:
         problem = _("The queue didn't answer. If the run is queued below, continue it again later.")
         await _report_queue(request, exc, problem)
-        await _remember_if_changed("workflow.retry", run)
     else:
-        await _remember("workflow.retry", run)
         request.session.flash("admin_status", _("The run is queued to continue."))
     return redirect(_run_address("show", run.id), status=303)
 
 
 async def destroy(request: Request) -> Response:
     """Cancel a run. Its record stays."""
-    before = await _find(request)
+    run = await _find(request)
+    await remember("workflow.cancel", f"{run.name} {run.id}")
     try:
-        run = await _manager().cancel(before.id)
+        run = await _manager().cancel(run.id)
     except Exception as exc:
         problem = _(
             "The queue didn't answer. If the run is cancelled below, only the run that waits for "
             "it, if any, has to be continued later."
         )
         await _report_queue(request, exc, problem)
-        await _remember_if_changed("workflow.cancel", before)
     else:
         if run.status == "cancelled":
-            if before.status != "cancelled":
-                await _remember("workflow.cancel", run)
             request.session.flash("admin_status", _("The run is cancelled."))
         else:
             request.session.flash("admin_problem", _("The run had ended already."))
-    return redirect(_run_address("show", before.id), status=303)
-
-
-async def _remember(action: str, run: WorkflowRun) -> None:
-    await remember(action, f"{run.name} {run.id}")
-
-
-async def _remember_if_changed(action: str, before: WorkflowRun) -> None:
-    """Remember an action that failed, if it did so only after it changed the run."""
-    if (await _manager().status(before.id)).status != before.status:
-        await _remember(action, before)
+    return redirect(_run_address("show", run.id), status=303)
 
 
 async def _report_queue(request: Request, exc: Exception, problem: str) -> None:

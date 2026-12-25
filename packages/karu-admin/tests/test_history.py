@@ -133,18 +133,17 @@ async def test_two_people_delete_a_record_at_once(database: str) -> None:
             assert await _changes() == [("record.delete", "2", None, "ada@example.com")]
 
 
-async def test_only_what_changed_a_workflow_run_is_remembered() -> None:
+async def test_what_someone_asks_of_a_workflow_run_is_remembered() -> None:
     async with _open() as client:
         run = await workflow.start(Order)
-        cancel, manager = f"/admin/workflows/{run}/cancel", client.app.workflows
-        with patch.object(manager.store, "transition_status", side_effect=ConnectionError):
-            await client.post(cancel)
-        assert await _changes() == []
-        await client.post(cancel)
-        await client.post(cancel)
-        with patch.object(client.app.queue, "dispatch", side_effect=ConnectionError):
-            await client.post(f"/admin/workflows/{run}/retry")
-        assert [change[0] for change in await _changes()] == ["workflow.cancel", "workflow.retry"]
+        with patch.object(client.app.workflows, "cancel", side_effect=ConnectionError):
+            await client.post(f"/admin/workflows/{run}/cancel")
+        await client.post(f"/admin/workflows/{run}/retry")
+        target, ada = f"order {run}", "ada@example.com"
+        assert await _changes() == [
+            ("workflow.cancel", target, None, ada),
+            ("workflow.retry", target, None, ada),
+        ]
 
 
 async def test_an_action_stays_when_it_cannot_be_remembered() -> None:

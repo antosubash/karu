@@ -51,6 +51,14 @@ msgstr "Aplicación"
 msgid "Arguments"
 msgstr "Argumentos"
 
+#: handlers/history.py
+msgid "Asked to cancel a workflow run"
+msgstr "Pidió cancelar una ejecución de un flujo de trabajo"
+
+#: handlers/history.py
+msgid "Asked to continue a workflow run"
+msgstr "Pidió continuar una ejecución de un flujo de trabajo"
+
 #: views/errors/4xx.html
 msgid "Back to the overview"
 msgstr "Volver al resumen"
@@ -70,10 +78,6 @@ msgstr "Cancelar esta ejecución"
 #: handlers/workflows.py
 msgid "Cancelled"
 msgstr "Cancelada"
-
-#: handlers/history.py
-msgid "Cancelled a workflow run"
-msgstr "Canceló una ejecución de un flujo de trabajo"
 
 #: views/features/index.html
 msgid "Change"
@@ -107,10 +111,6 @@ msgstr "Vació un almacén de la caché"
 #: views/workflows/show.html
 msgid "Continue"
 msgstr "Continuar"
-
-#: handlers/history.py
-msgid "Continued a workflow run"
-msgstr "Continuó una ejecución de un flujo de trabajo"
 
 #: attention.py
 #, python-brace-format

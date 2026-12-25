@@ -5,6 +5,7 @@
 <h1>{{ self.title() }}</h1>
 {% endblock %}
 {% block content %}
+{% if note %}<p class="notice">{{ note }}</p>{% endif %}
 {% for problem in problems %}<p class="problem" role="alert">{{ problem }}</p>{% endfor %}
 <form class="edit" method="post" action="{{ send_to }}">
   {{ csrf_field() }}

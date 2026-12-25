@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from karu import Registrar, require_app
+from karu.auth import ModelUsers
 from karu.brand import Brand, ThemeStylesheet
 from karu.schedule import (
     ScheduledTaskFailed,
@@ -18,6 +20,7 @@ from karu.schedule import (
 from karu.session import StartSession
 
 from karu_admin.access import is_member
+from karu_admin.accounts import id_field
 from karu_admin.commands import (
     CheckCommand,
     GrantCommand,
@@ -26,7 +29,7 @@ from karu_admin.commands import (
     RevokeCommand,
 )
 from karu_admin.migrations import MIGRATIONS
-from karu_admin.resources import Resource, sections_of
+from karu_admin.resources import Resource, Section, sections_of
 from karu_admin.routes import routes_at
 from karu_admin.rules import Rule, ability, no_one
 from karu_admin.settings import Settings
@@ -84,11 +87,16 @@ class AdminPackage:
         r.listen(ScheduledTaskFinished, on_finished)
         r.listen(ScheduledTaskFailed, on_failed)
         r.listen(ScheduledTaskSkipped, on_skipped)
-        r.on_startup(_check_users)
+        r.on_startup(partial(_check_users, tuple(settings.sections.values())))
 
 
-def _check_users() -> None:
-    if require_app("karu_admin").users is None:
+def _check_users(sections: tuple[Section, ...]) -> None:
+    users = require_app("karu_admin").users
+    if users is None:
         raise ValueError(
             "AdminPackage needs to know the app's users: set Options(users=ModelUsers(User))."
         )
+    if isinstance(users, ModelUsers):
+        for section in sections:
+            if section.create_form or section.edit_form or section.deletes:
+                id_field(section.model, users.model)  # which refuses what it couldn't guard

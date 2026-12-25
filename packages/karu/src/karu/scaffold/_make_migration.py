@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Sequence
 from dataclasses import replace
@@ -175,10 +176,8 @@ def add_table_migration(c: ConsoleContext, module: str, function: str, ready_mad
     Karu's ``ready_made`` migration.
     """
     app_dir = resolve_app_root(c.app) / "app"
-    mentioned = re.compile(rf"\b({function}|{ready_made})\b")
-    for path in app_dir.rglob("*.py"):
-        if mentioned.search(path.read_text(encoding="utf-8")):
-            return
+    if any(_uses(path, {function, ready_made}) for path in app_dir.rglob("*.py")):
+        return
     title = function.replace("_", " ").capitalize()
     imports = import_lines(
         [
@@ -190,6 +189,20 @@ def add_table_migration(c: ConsoleContext, module: str, function: str, ready_mad
     source = _stubs.MIGRATION_TABLES.format(title=title, imports=imports, function=function)
     directory = database_dir(app_dir, "migrations")
     generate_migration(c, directory, function, _now(c), source=source)
+
+
+def _uses(path: Path, names: set[str]) -> bool:
+    """Whether the code at ``path`` names one of ``names``. A comment or docstring doesn't count."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return False
+    return any(
+        (isinstance(node, ast.Name) and node.id in names)
+        or (isinstance(node, ast.Attribute) and node.attr in names)
+        or (isinstance(node, ast.alias) and node.name in names)
+        for node in ast.walk(tree)
+    )
 
 
 def _now(c: ConsoleContext) -> datetime:

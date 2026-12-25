@@ -164,6 +164,11 @@ class MakeNotificationCommand(SimpleMake):
             add_table_migration(
                 c, "karu.notification", "create_notifications_table", "notifications_migration"
             )
+        else:
+            c.info(
+                "For the database channel, add notifications_migration() from karu.notification "
+                "to MIGRATIONS, unless the app has it."
+            )
         return False
 
 
@@ -192,6 +197,11 @@ class MakeWorkflowCommand(SimpleMake):
             init.write_text(_stubs.WORKFLOWS_INIT, encoding="utf-8")
         if path.parent.resolve() == self.default_dir(root).resolve():
             add_table_migration(c, "karu.workflow", "create_workflow_tables", "workflows_migration")
+        else:
+            c.info(
+                "Workflows need their tables: add workflows_migration() from karu.workflow to "
+                "MIGRATIONS, unless the app has it."
+            )
         if not super().register(c, path, name):
             return False
         bootstrap = root / "app" / "bootstrap.py"
@@ -263,6 +273,6 @@ class MakePolicyCommand(SimpleMake):
             target=target,
             example="other.id == user.id" if about_user else f"{module}.user_id == user.id",
             resource=module.replace("_", " "),
-            # "a user": the u of these sounds like "you".
-            article="an" if module[0] in "aeio" else "a",
+            # "a user", "a unit": there the u sounds like "you".
+            article="an" if module[0] in "aeiou" and not module.startswith(("us", "uni")) else "a",
         )

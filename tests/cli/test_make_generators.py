@@ -558,6 +558,12 @@ def test_registry_entries_are_sorted_and_listed_once() -> None:
 
 def test_generators_write_the_tables_that_their_classes_need(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    # A mention in a docstring is not a migration.
+    (target / "app/actions/notes.py").write_text(
+        '''"""Add workflows_migration() one day."""\n''', encoding="utf-8"
+    )
+    elsewhere = cli(target, "make:workflow", "Elsewhere", "--dir=app/flows")
+    assert "workflows_migration()" in " ".join(elsewhere.stdout.split())
     for step in (
         ("make:notification", "PostIsOnline"),
         ("make:notification", "PostIsOffline"),

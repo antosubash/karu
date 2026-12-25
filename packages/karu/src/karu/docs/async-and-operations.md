@@ -449,8 +449,8 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 | `make:command <Name> [--command=<app:name>]` | `app/commands/<snake>.py` console command class, added to `COMMANDS` in `app/commands/__init__.py` |
 | `make:seeder <Name>` | `app/database/seeders/<snake>.py` `seeder(...)`, added to `SEEDERS` in `app/database/seeders/__init__.py` |
 | `make:job <Name>` | `app/jobs/<snake>.py` queue job, added to `JOBS` in `app/jobs/__init__.py` (see Queues above) |
-| `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass, and the migration of the `notifications` table if the app has none |
-| `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, it also adds the migration of the workflow tables; pass that tuple to `Options(workflows=WORKFLOWS)` |
+| `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass, and the migration of the `notifications` table if the app has none (not with `--dir`) |
+| `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, it also adds the migration of the workflow tables (not with `--dir`); pass that tuple to `Options(workflows=WORKFLOWS)` |
 | `make:agent <Name>` | `app/agents/<snake>.py`, a Pydantic AI `Agent`. Needs `karu[ai]` |
 | `make:mail <Name>` | `app/mails/<snake>.py` `Mailable` class |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with a `<Model>Policy` class whose abilities allow nobody until you write them. Needs that model and `User` |

@@ -147,8 +147,8 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
             headers={"X-Inertia": "true", "X-Inertia-Version": version},
         )
         csrf_page = after_csrf.assert_ok().assert_inertia("Notes")
-        csrf_page.flash("error", "CSRF token mismatch.")
-        assert csrf_page.props["errors"] == {"_csrf": ["CSRF token mismatch."]}
+        csrf_page.flash("error", "This page expired. Please try again.")
+        assert csrf_page.props["errors"] == {"_csrf": ["This page expired. Please try again."]}
         csrf_token = client.cookies["XSRF-TOKEN"]
 
         # Invalid empty title flashes validation error and redirects 303 back to /notes.

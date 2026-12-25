@@ -449,8 +449,10 @@ async def test_inertia_csrf_mismatch_redirects_back_with_error_and_flash(tmp_pat
             headers={"X-Inertia": "true", "X-Inertia-Version": "v1"},
         )
         page = reloaded.assert_ok().assert_inertia("Form")
-        page.flash("error", "CSRF token mismatch.")
-        assert page.props["errors"] == {"noteForm": {"_csrf": ["CSRF token mismatch."]}}
+        page.flash("error", "This page expired. Please try again.")
+        assert page.props["errors"] == {
+            "noteForm": {"_csrf": ["This page expired. Please try again."]}
+        }
 
         # Resubmitting with the refreshed XSRF-TOKEN cookie succeeds immediately.
         retried = await client.post(

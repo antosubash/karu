@@ -79,7 +79,7 @@ async def test_start_session_uses_custom_errors_renderer() -> None:
         # Fallback to default renderer when custom_render returns None (e.g. CSRF 419)
         csrf_fail = await client.post("/protected", headers=_HTML_ACCEPT)
         csrf_fail.assert_status(419).assert_header("X-CSRF-Error", "token-mismatch")
-        csrf_fail.assert_see("CSRF token mismatch.")
+        csrf_fail.assert_see("This page expired. Please try again.")
 
 
 # ---------------------------------------------------------------------------

@@ -245,6 +245,49 @@ async def test_client_follow_redirects_default_false_and_close() -> None:
     await follow_client.close()
 
 
+async def test_fluent_clones_reuse_one_client_and_isolate_cookies_and_transports() -> None:
+    seen: list[tuple[str, dict[str, str], object]] = []
+
+    def _handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append((request.url.path, dict(request.headers), request.extensions.get("timeout")))
+        if request.url.path == "/set-cookie":
+            return httpx2.Response(200, headers={"Set-Cookie": "sid=secret; Path=/"})
+        if request.url.path == "/redir":
+            return httpx2.Response(302, headers={"Location": "https://api.test/done"})
+        return httpx2.Response(200, text="ok")
+
+    transport = httpx2.MockTransport(_handler)
+    async with Client().with_transport(transport) as base:
+        await base.timeout(5.0).connect_timeout(1.5).get("https://api.test/set-cookie")
+        first_client = base._client
+        assert first_client is not None
+
+        for idx in range(5):
+            clone = base.timeout(10.0 + idx).with_header("X-Call", str(idx))
+            await clone.get("https://api.test/next")
+            assert clone._client is first_client
+
+        # Per-request follow_redirects works on the shared client
+        no_redir = await base.get("https://api.test/redir")
+        yes_redir = await base.with_follow_redirects(True).get("https://api.test/redir")
+        assert (no_redir.status, yes_redir.status) == (302, 200)
+        assert base._client is first_client
+
+        # Closing a clone with a different transport leaves the original open
+        other_transport = httpx2.MockTransport(lambda _req: httpx2.Response(200, text="other"))
+        async with base.with_transport(other_transport) as other:
+            assert (await other.get("https://other.test/")).text == "other"
+            assert other._client is not first_client
+        assert not first_client.is_closed
+
+    assert first_client.is_closed
+    # Set-Cookie from /set-cookie must not leak onto subsequent requests
+    assert all("cookie" not in headers for path, headers, _ in seen if path == "/next")
+    # Per-request timeouts reached httpx2
+    assert seen[0][2] == {"connect": 1.5, "read": 5.0, "write": 5.0, "pool": 5.0}
+    assert seen[1][2] == {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}
+
+
 async def test_client_streaming_response() -> None:
     def _stream_handler(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, stream=_ChunkStream([b"hello ", b"stream", b"!"]))

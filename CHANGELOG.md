@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Queue:** `queue:failed` and `FailedJob.error` now summarize `ExceptionGroup` / `TaskGroup` failures (with or without a traceback) and exceptions whose messages embed chained tracebacks by the outer raised error.
 - **Workflows:** `ctx.child()`, `ctx.uuid()`, `ctx.now()`, `ctx.claim_token()`, `ctx.resume_url()`, and `ctx.inbox().drain()` now require an explicit `key=` when called in a side-by-side task (such as `asyncio.gather()`), preventing replayed runs from swapping saved results; `workflow:retry` also keeps already-handled failures untouched when code changes add a new failing step before them, and undoes earlier unhandled failures beside a refused `ctx.parallel()` in a single retry.
 - **Inertia:** with `InertiaMiddleware(render_errors=True)`, an Inertia form submission whose CSRF token expired (`419`) now redirects `303` back to the form with a refreshed `XSRF-TOKEN` cookie, `errors._csrf` (keeping typed input), and `flash.error`, displayed by the default `FlashBanner` layout in `starter` and `karu new`.
+- **HTTP Client:** fluent clones of `httpclient.Client` that keep the same transport now reuse one shared `httpx2.AsyncClient` with per-request timeouts and redirect settings (and without cross-request cookie persistence), while `with_transport()` gets its own pool like `public_only()`.
 
 ## [0.0.1] - 2026-12-25
 

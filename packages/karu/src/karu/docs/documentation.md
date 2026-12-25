@@ -25,7 +25,7 @@
 - **Explicit wiring & fail-fast boot:** You declare routes, middleware, drivers, migrations, seeders, commands, schedule, listeners, jobs, ticks, packages, and services on `Options`. `App(options)` collects every configuration and registration problem into one `StartupError` instead of failing half-booted.
 - **Strict ecosystem boundaries:**
   - **HTTP / ASGI:** Pure ASGI 3.0 `Kernel` (with lifespan), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is limited strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`.
-  - **Database:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` — never SQLAlchemy ORM or global `alembic.op`.
+  - **Database:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` — never global `alembic.op`.
   - **Templates & Validation:** Jinja2 with sync rendering (`enable_async=False`), Pydantic v2 (`pydantic-core`), per-`App` `structlog.wrap_logger()`, `cryptography`, and bounded-pool `argon2-cffi`.
 - **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `faker`, `babel`, `pydantic-ai-slim`) are imported lazily when used.
 

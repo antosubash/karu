@@ -56,7 +56,8 @@ class Model(Output, _KeywordDataclass, kw_only=True, eq=False, repr=False):
     primary key or the attribute that ``__route_key__`` names.
     """
 
-    __route_key__: ClassVar[str | None] = None
+    #: ``Any``, so that a model may say ``ClassVar[str]``: a type checker refuses to narrow it.
+    __route_key__: ClassVar[Any] = None
 
     type_annotation_map: ClassVar[dict[Any, Any]] = {
         datetime: UtcDateTime,

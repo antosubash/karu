@@ -340,12 +340,13 @@ def _validate_props(
                 validated[prop.name] = validate_prop_value(prop, value, context)
         except BlockValidationError as exc:
             # An item inside this list already says where it is.
-            problem = (
-                exc
-                if exc.block_id
-                else BlockValidationError(str(exc), block_id=block_id, prop=where)
-            )
+            if exc.block_id:
+                problem = exc
+            else:
+                problem = BlockValidationError(str(exc), block_id=block_id, prop=where)
             if issues is None:
+                if problem is exc:
+                    raise
                 raise problem from exc
             issues.append(problem)
             validated[prop.name] = prop.default_value()

@@ -69,10 +69,9 @@
     }
 
     return {
+      // Not restarted by later edits, so that continuous typing is written too.
       schedule() {
-        if (!key) return;
-        cancel();
-        timer = setTimeout(write, DRAFT_DELAY_MS);
+        if (key && !timer) timer = setTimeout(write, DRAFT_DELAY_MS);
       },
       flush() {
         if (timer) write();

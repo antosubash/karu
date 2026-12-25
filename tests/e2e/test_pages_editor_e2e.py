@@ -72,6 +72,29 @@ async def test_editor_keeps_work_through_refused_values_sign_out_and_reload(tmp_
         await page.keyboard.press("Backspace")
         await expect(blocks).to_have_count(2)
 
+        # Delete removes the block that has the focus, not the one selected earlier.
+        await page.click("[data-palette-type=divider]")
+        await expect(blocks).to_have_count(3)
+        await blocks.nth(0).click()
+        await blocks.nth(2).focus()
+        await page.keyboard.press("Delete")
+        await expect(blocks).to_have_count(2)
+        await expect(page.locator(".kp-canvas-block[data-block-type=testimonial]")).to_have_count(1)
+
+        # Nothing can be edited while a snapshot is restored, so no edit is dropped.
+        held: list[Any] = []
+        await page.route("**/restore", lambda route: held.append(route))
+        await page.click("[data-tab=history]")
+        page.once("dialog", lambda dialog: dialog.accept())
+        await page.locator(".kp-history-btns button").first.click()
+        await expect(page.locator("#kp-editor")).to_have_js_property("inert", True)
+        await page.keyboard.press("Control+v")
+        while not held:
+            await page.wait_for_timeout(20)
+        await held[0].abort()
+        await page.unroute("**/restore")
+        await expect(page.locator("#kp-editor")).to_have_js_property("inert", False)
+
         # Signed out: sign in in another tab, then the same edits are saved.
         await page.click("[data-palette-type=divider]")
         await expect(blocks).to_have_count(3)

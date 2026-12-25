@@ -358,7 +358,8 @@
     showError("");
     const save = state.retrySave;
     state.retrySave = false;
-    if (save) await savePage();
+    // A refused save keeps its message on screen.
+    if (save && !(await savePage())) return;
     syncCanvasFromServer();
   }
 
@@ -526,8 +527,18 @@
     }, 120);
   }
 
-  async function savePage() {
-    if (state.saving) return false;
+  let pendingSave = null;
+
+  // A caller that arrives during a save waits for it, then saves what was edited since.
+  function savePage() {
+    if (pendingSave) return pendingSave.then((ok) => (ok && state.dirty ? savePage() : ok));
+    pendingSave = sendSave().finally(() => {
+      pendingSave = null;
+    });
+    return pendingSave;
+  }
+
+  async function sendSave() {
     state.saving = true;
     const savedEditSeq = state.editSeq;
     markDirty(state.dirty, { bumpSeq: false });
@@ -611,6 +622,8 @@
 
   async function unpublishPage() {
     if (!urls.unpublish) return;
+    // The answer carries the stored schedule, which would replace unsaved dates.
+    if (state.dirty && !(await savePage())) return;
     try {
       const payload = await apiJson(urls.unpublish, "POST", {});
       state.page.status = payload.status;
@@ -1906,13 +1919,22 @@
     }
 
     if (deletePageForm) {
-      deletePageForm.addEventListener("submit", (ev) => {
-        if (!window.confirm(labels.confirm_delete_page || "Delete this page permanently?")) {
-          ev.preventDefault();
+      deletePageForm.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        if (!window.confirm(labels.confirm_delete_page || "Delete this page permanently?")) return;
+        try {
+          // A form refused because the session ended would take the unsaved work with it.
+          if (!(await server.renew())) {
+            showSessionBanner(true);
+            return;
+          }
+        } catch (err) {
+          showError(err.message);
           return;
         }
         state.dirty = false;
         draft.clear();
+        deletePageForm.submit();
       });
     }
 
@@ -1938,8 +1960,11 @@
     }
 
     document.addEventListener("keydown", (ev) => {
-      // Nothing behind the question about unsaved changes may be edited.
-      if (draftModalEl && !draftModalEl.classList.contains("kp-hidden")) return;
+      // Locked while restoring, and behind the question about unsaved changes.
+      if (editorEl && editorEl.inert) {
+        ev.preventDefault();
+        return;
+      }
       const mod = ev.metaKey || ev.ctrlKey;
       if (mod && ev.key.toLowerCase() === "s") {
         ev.preventDefault();
@@ -1954,6 +1979,14 @@
         ev.target &&
         (["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName) || ev.target.isContentEditable);
       if (inField) return;
+
+      // Shortcuts act on the block that has the focus, not on one selected earlier.
+      const focused =
+        ev.target.classList && ev.target.classList.contains("kp-canvas-block")
+          ? ev.target.dataset.blockId
+          : null;
+      const moving = ["Tab", "Shift", "Control", "Meta", "Alt", "Escape"].includes(ev.key);
+      if (focused && focused !== state.selectedId && !moving) selectBlock(focused);
 
       if (ev.key === "Escape") {
         openDrawer("");
@@ -2124,8 +2157,18 @@
       labels.confirm_restore ||
       "Restore this snapshot? Your current page state will be snapshotted first.";
     if (!window.confirm(msg)) return;
-    // Save first, so that the snapshot of the current state holds the latest edits.
-    if (state.dirty && !(await savePage())) return;
+    // Restoring replaces everything on screen: nothing may be edited until it is done.
+    if (editorEl) editorEl.inert = true;
+    try {
+      // Save first, so that the snapshot of the current state holds the latest edits.
+      if (state.dirty && !(await savePage())) return;
+      await applySnapshot(snap, btn);
+    } finally {
+      if (editorEl) editorEl.inert = false;
+    }
+  }
+
+  async function applySnapshot(snap, btn) {
     btn.disabled = true;
     btn.textContent = labels.restoring || "Restoring…";
     try {

@@ -180,7 +180,8 @@ _FORMS = (
     "Cookie: a=1; b=S", "'Cookie: a=1; b=S'", "Authorization: Digest a='b', c=\"S\"",
     "cookie={'sid': 'S'}", "/x?token=S&a=1", "/x?user%5Bpassword%5D=S", "/x?a=%3Ftoken%3DS",
     "--password S", "['--password', 'S']", "[b'cookie', b'S']", "https://u:S@h/", "https://S@h/",
-    "redis://u:a@S@h", "Bearer S",
+    "redis://u:a@S@h", "Bearer S", "[type=int_type, input_value='S', input_type=str]",
+    "Input tag 'S' found using 'k'",
 )  # fmt: skip
 _BETWEEN = (" ", "\n", ";", ",", ", ", ".", "/", "-", ": ", "=", "&", "'", '"', "' ", '": ', "\\")
 

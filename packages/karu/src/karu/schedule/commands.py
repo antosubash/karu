@@ -18,6 +18,7 @@ from karu._internal.signals import stop_on_signals, wait_for_stop
 from karu.console._click import ValueOption
 from karu.console._reload import RELOAD_OPTION
 from karu.console.command import ConsoleContext
+from karu.log.scrubber import scrub_value
 from karu.schedule._helpers import require_croniter
 
 __all__ = [
@@ -38,9 +39,11 @@ def _print_report(c: ConsoleContext, report: Any) -> None:
                 f" {o.duration_ms:.0f}ms",
             )  # fmt: skip
         else:
+            keys = c.app.options.log_secret_keys
+            error = scrub_value(f"{type(o.error).__name__}: {o.error}", extra_secret_keys=keys)
             line = Text.assemble(
                 ("ERROR", "red"), f" Running [{o.name}] ... ", ("FAIL", "red"),
-                f" {o.duration_ms:.0f}ms ({type(o.error).__name__}: {o.error})",
+                f" {o.duration_ms:.0f}ms ({error})",
             )  # fmt: skip
         c.console.print(line, soft_wrap=True)
 

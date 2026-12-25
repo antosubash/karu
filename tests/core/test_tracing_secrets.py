@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 
 import karu.tracing
 from karu import App, Options, Routes
@@ -179,3 +179,14 @@ async def test_objects_in_attributes_are_written_as_in_a_log_line(
     assert sent["roles"] == ("admin",)
     assert sent["ids"] == "range(0, 1000000000)"
     assert sent["loop"] == (1, "...")
+
+
+async def test_the_input_that_a_validation_error_quotes_is_not_sent(
+    tracer: OTelTracer, exporter: InMemorySpanExporter
+) -> None:
+    sent = {"note": "t0ps3cret"}
+    with pytest.raises(ValidationError):
+        async with tracer.start_span("op"):
+            TypeAdapter(int).validate_python(sent)
+    assert "type=int_type" in _sent(exporter)
+    assert "t0ps3cret" not in _sent(exporter)

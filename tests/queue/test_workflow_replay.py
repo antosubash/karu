@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from sqlalchemy.exc import DBAPIError
 
 import karu
@@ -3508,3 +3508,15 @@ async def test_one_retry_undoes_an_earlier_unhandled_failure_beside_a_refused_gr
     await flow.work()
     run = await flow.status(run_id)
     assert (run.status, run.result) == ("completed", ["pay", ["side"]])
+
+
+async def test_inspect_leaves_out_the_input_that_a_validation_error_quotes(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        TypeAdapter(int).validate_python("t0ps3cret")
+
+    run_id = await flow.start(body, {"api_token": "t0ps3cret"})
+    await flow.work()
+    assert "t0ps3cret" in str((await flow.status(run_id)).error)
+    result = await flow.client.command().run("workflow:inspect", run_id)
+    assert "int_parsing" in result.output
+    assert "t0ps3cret" not in result.output

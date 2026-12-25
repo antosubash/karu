@@ -42,7 +42,6 @@ from karu.queue.contracts import (
     now_ts,
     runs_inline,
 )
-from karu.queue.failed import error_to_log
 from karu.queue.job import FunctionJob, job_middleware_of
 from karu.tracing.context import active_traceparent, continue_trace
 
@@ -262,7 +261,7 @@ class JobRun:
 
     async def _retry_or_fail(self, error: BaseException, *, permanent: bool = False) -> None:
         fields = {
-            "error": error_to_log(self.envelope.job_name, error),
+            "error": f"{type(error).__name__}: {error}",
             "duration_ms": self._elapsed_ms(),
         }
         tries_left = self.envelope.attempts < self.envelope.max_tries

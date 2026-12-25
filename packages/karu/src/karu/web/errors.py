@@ -181,7 +181,7 @@ def render_error(
     elif show_debug:
         resp = render_debug_html(request, exc, status, detail)
     else:
-        resp = render_prod_html(status, detail)
+        resp = render_prod_html(status, detail, request=request)
     for k, v in headers.items():
         resp = resp.with_header(k, v)
     return resp

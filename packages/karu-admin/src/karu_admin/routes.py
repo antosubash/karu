@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from karu.auth import Authenticate, via
+from karu.brand import ThemeStylesheet
 from karu.i18n import SetLocale
 from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.web import Request, Response
 
 from karu_admin.handlers import (
     caches,
@@ -23,7 +25,7 @@ from karu_admin.handlers import (
     sessions,
     workflows,
 )
-from karu_admin.middleware import RequireAccess, RequireOperator, signed_in_user
+from karu_admin.middleware import ApplyAdminBrand, RequireAccess, RequireOperator, signed_in_user
 from karu_admin.urls import login_address
 
 # The panel loads nothing from elsewhere and has no scripts or styles in its pages.
@@ -33,13 +35,26 @@ _CONTENT_POLICY = (
 )
 
 
-def routes_at(path: str, session: StartSession) -> Callable[[Router], None]:
+def routes_at(
+    path: str,
+    session: StartSession,
+    *,
+    stylesheet: ThemeStylesheet | None = None,
+) -> Callable[[Router], None]:
     """Return a function that registers the panel under ``path``.
 
     The routes have no stack of the app, so the panel works the same in every app.
     """
 
     def register(router: Router) -> None:
+        if stylesheet is not None:
+
+            async def _serve_admin_theme(request: Request) -> Response:
+                request.same_for_everyone()
+                return stylesheet.serve_response(version=request.query_params.get("v", ""))
+
+            router.get(stylesheet.path, _serve_admin_theme)
+
         pages = router.prefix(path).name("admin.").error_views("admin")
         pages.middleware(
             SecurityHeaders(frame_options="DENY", content_security_policy=_CONTENT_POLICY),
@@ -48,6 +63,7 @@ def routes_at(path: str, session: StartSession) -> Callable[[Router], None]:
             session,
             via(signed_in_user).optional(),
             SetLocale(),  # after the user, who can have a preferred language
+            ApplyAdminBrand(),
             ValidateCSRFToken(),
             PreventStaleDatabaseReads(),  # a record that was just saved may not be in a replica yet
         ).group(_pages)

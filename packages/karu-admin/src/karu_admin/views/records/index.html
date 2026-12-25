@@ -38,8 +38,8 @@
     <tbody>
       {% for record in records.items %}
       <tr>
-        <td><a href="{{ record.url }}" aria-label="{{ _('Open {key}', key=record.key) }}">{{ _("Open") }}</a></td>
-        {% for value in record.cells %}<td>{{ cell(value) }}</td>{% endfor %}
+        <td data-label="{{ _('Open') }}"><a href="{{ record.url }}" aria-label="{{ _('Open {key}', key=record.key) }}">{{ _("Open") }}</a></td>
+        {% for value in record.cells %}<td data-label="{{ _(section.listed[loop.index0].label) }}">{{ cell(value) }}</td>{% endfor %}
       </tr>
       {% endfor %}
     </tbody>

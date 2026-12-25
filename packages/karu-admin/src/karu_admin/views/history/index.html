@@ -16,10 +16,10 @@
     <tbody>
       {% for row in rows %}
       <tr>
-        <td>{{ row.when }}</td>
-        <td>{{ row.who }}</td>
-        <td class="text">{{ row.what }}{% if row.fields %}<div class="count">{{ row.fields }}</div>{% endif %}</td>
-        <td class="text">{% if row.url %}<a href="{{ row.url }}">{{ row.section }} {{ row.target }}</a>{% else %}{{ row.section }} {{ row.target }}{% endif %}</td>
+        <td data-label="{{ _('When') }}">{{ row.when }}</td>
+        <td data-label="{{ _('Who') }}">{{ row.who }}</td>
+        <td class="text" data-label="{{ _('What') }}">{{ row.what }}{% if row.fields %}<div class="count">{{ row.fields }}</div>{% endif %}</td>
+        <td class="text" data-label="{{ _('Name') }}">{% if row.url %}<a href="{{ row.url }}">{{ row.section }} {{ row.target }}</a>{% else %}{{ row.section }} {{ row.target }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

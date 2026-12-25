@@ -5,6 +5,7 @@ from __future__ import annotations
 from karu import services_of
 from karu.auth import Authenticatable, authorize, set_current_user
 from karu.middleware import Next
+from karu.view import share
 from karu.web import Request, Response
 
 from karu_admin.settings import Settings
@@ -19,6 +20,16 @@ async def signed_in_user(request: Request) -> Authenticatable | None:
     if current is None:
         set_current_user(None)
     return current
+
+
+class ApplyAdminBrand:
+    """Share the panel's resolved ``Brand`` and theme stylesheet URL with admin templates."""
+
+    async def handle(self, request: Request, next: Next) -> Response:
+        settings = services_of(Settings)
+        share("admin_brand", settings.effective_brand(request.app.brand))
+        share("admin_theme_stylesheet", settings.stylesheet_url(request.app.theme_stylesheet.url))
+        return await next(request)
 
 
 class RequireAccess:

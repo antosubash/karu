@@ -13,9 +13,9 @@
     <tbody>
       {% for row in rows %}
       <tr>
-        <td class="code">{{ row.name }}</td>
-        <td class="code">{{ row.kind }}</td>
-        <td class="text">
+        <td class="code" data-label="{{ _('Store') }}">{{ row.name }}</td>
+        <td class="code" data-label="{{ _('Kind') }}">{{ row.kind }}</td>
+        <td class="text" data-label="{{ _('Clear') }}">
           <form method="post" action="{{ row.clear_url }}">
             {{ csrf_field() }}
             <details>

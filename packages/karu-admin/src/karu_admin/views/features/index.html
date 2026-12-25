@@ -26,10 +26,10 @@
     <tbody>
       {% for row in rows %}
       <tr>
-        <td class="code">{{ row.name }}</td>
-        <td>{{ row.rule }}</td>
-        <td>{{ row.switched }}</td>
-        <td class="row-buttons">
+        <td class="code" data-label="{{ _('Name') }}">{{ row.name }}</td>
+        <td data-label="{{ _('The app\'s own rule') }}">{{ row.rule }}</td>
+        <td data-label="{{ _('Switched here') }}">{{ row.switched }}</td>
+        <td class="row-buttons" data-label="{{ _('Change') }}">
           {{ button(row.on_url, _("Turn on"), row.name) }}
           {{ button(row.off_url, _("Turn off"), row.name) }}
           {{ button(row.clear_url, _("Use the app's rule"), row.name) }}

@@ -1,15 +1,33 @@
 {# A page for someone who is signed in. #}
 {% extends "admin::page" %}
+{% set _brand = admin_brand | default(brand) %}
 {% block body %}
 <header class="top">
-  <a class="brand" href="{{ route_path('admin.dashboard') }}">{{ _("Admin") }}</a>
+  <div class="top-start">
+    <button class="quiet menu-toggle" type="button" popovertarget="admin-nav">{{ _("Menu") }}</button>
+    <a class="brand" href="{{ route_path('admin.dashboard') }}">
+      {% if _brand.logo and _brand.logo_dark %}
+      <img class="brand-logo brand-logo-light" src="{{ _brand.logo }}" alt="{{ _brand.name or _('Admin') }}">
+      <img class="brand-logo brand-logo-dark" src="{{ _brand.logo_dark }}" alt="{{ _brand.name or _('Admin') }}">
+      {% elif _brand.logo %}
+      <img class="brand-logo" src="{{ _brand.logo }}" alt="{{ _brand.name or _('Admin') }}">
+      {% else %}
+      <span class="brand-name">{{ _brand.name or _("Admin") }}</span>
+      {% endif %}
+      {% if _brand.name %}<span class="brand-badge">{{ _("Admin") }}</span>{% endif %}
+    </a>
+  </div>
   <form class="account" method="post" action="{{ route_path('admin.logout') }}">
     {{ csrf_field() }}
     <button class="quiet" type="submit">{{ _("Sign out") }}</button>
   </form>
 </header>
 <div class="frame">
-  <nav class="menu" aria-label="{{ _('Menu') }}">
+  <nav id="admin-nav" class="menu" popover aria-label="{{ _('Menu') }}">
+    <div class="menu-head">
+      <span class="brand-name">{{ _brand.name or _("Admin") }}</span>
+      <button class="quiet menu-close" type="button" popovertarget="admin-nav" popovertargetaction="hide">{{ _("Close") }}</button>
+    </div>
     <ul>
       <li><a href="{{ route_path('admin.dashboard') }}"{% if not section and not tool %} aria-current="page"{% endif %}>{{ _("Overview") }}</a></li>
       {% for item in menu %}

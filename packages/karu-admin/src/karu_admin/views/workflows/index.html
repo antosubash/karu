@@ -19,9 +19,9 @@
     <tbody>
       {% for row in rows %}
       <tr>
-        <td><a href="{{ row.url }}">{{ row.name }}</a></td>
-        <td class="text">{{ row.status }}{% if row.waits_for %} · {{ row.waits_for }}{% endif %}{% if row.error %}<div class="wrong">{{ row.error }}</div>{% endif %}</td>
-        <td>{{ row.updated_at }}</td>
+        <td data-label="{{ _('Workflow') }}"><a href="{{ row.url }}">{{ row.name }}</a></td>
+        <td class="text" data-label="{{ _('Status') }}">{{ row.status }}{% if row.waits_for %} · {{ row.waits_for }}{% endif %}{% if row.error %}<div class="wrong">{{ row.error }}</div>{% endif %}</td>
+        <td data-label="{{ _('Changed at') }}">{{ row.updated_at }}</td>
       </tr>
       {% endfor %}
     </tbody>

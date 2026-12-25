@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from karu import Registrar, require_app
+from karu.brand import Brand, ThemeStylesheet
 from karu.schedule import (
     ScheduledTaskFailed,
     ScheduledTaskFinished,
@@ -53,11 +54,22 @@ class AdminPackage:
     session: StartSession = field(default_factory=StartSession)
     """The same as in the app's own middleware, if that gives ``StartSession`` a store."""
 
+    brand: Brand | None = None
+    """Optional brand overriding ``Options(brand=...)`` for the panel alone."""
+
     def register(self, r: Registrar) -> None:
+        base = "/" + self.path.strip("/") if self.path.strip("/") else ""
+        stylesheet = (
+            ThemeStylesheet.from_tokens(self.brand.tokens, path=f"{base}/_theme.css")
+            if self.brand is not None
+            else None
+        )
         settings = Settings(
             can_enter=ability(self.can_enter),
             can_operate=ability(self.can_operate),
             sections=sections_of(self.resources),
+            brand=self.brand,
+            stylesheet=stylesheet,
         )
         r.services(settings)
         r.migrations(*MIGRATIONS)
@@ -67,7 +79,7 @@ class AdminPackage:
         r.views("admin", _HERE / "views")
         r.vendor_assets("admin", _HERE / "assets")
         r.translations(_HERE / "locales")
-        r.bare(routes_at(self.path, self.session))
+        r.bare(routes_at(self.path, self.session, stylesheet=stylesheet))
         r.listen(ScheduledTaskStarting, on_starting)
         r.listen(ScheduledTaskFinished, on_finished)
         r.listen(ScheduledTaskFailed, on_failed)

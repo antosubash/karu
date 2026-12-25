@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from pydantic_ai.conversation_store import ConversationStore
     from pydantic_ai.models import Model
 
+    from karu.brand.models import Brand
     from karu.feature.types import FeatureDefinition, FeatureStore
     from karu.metrics.config import MetricsConfig
     from karu.notification.types import NotificationChannel
@@ -110,6 +111,7 @@ class Options:
         default_factory=dict
     )
     password_rule: Any = None
+    brand: Brand | Callable[[Config], Brand] | None = None
     head: Any = None
     inertia_version: Any = None
     inertia_ssr: Any = None

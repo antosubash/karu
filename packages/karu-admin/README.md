@@ -169,6 +169,7 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `can_enter`:** who may use it.
 - **Option `can_operate`:** who may see and use the pages about the running app.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
+- **Option `brand`:** an optional `karu.Brand` that styles the panel on its own. By default the panel inherits the app's `Options(brand=...)` — name, logo, favicon, and `--karu-*` theme tokens — while keeping its strict content policy (`img-src 'self' data:`, so serve panel logos and icons from the same origin) and mobile-first zero-script layout.
 - **Routes:** everything under `path`. They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them.
 - **Three tables:** `admin_members`, `admin_task_runs` for the last run of each scheduled task, which the scheduler writes to, and `admin_changes` for the history. The last one has the addresses of those who changed something, and grows until you run `admin:prune-history`.
 - **Languages:** English and Spanish. The panel shows a language that the app has turned on, and the app can [change any text](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/localization.md#packages).

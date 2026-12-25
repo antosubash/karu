@@ -48,6 +48,15 @@ Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `
 - Security guards: `guard_head`, `guard_text`, `guard_url`.
 - Structured data (`karu.head.jsonld`): `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
 
+## Branding & Mobile-First Tokens (`karu.brand`)
+
+Configure identity and semantic tokens once in `app/bootstrap.py` via `Options(brand=Brand(..., tokens=ThemeTokens(...)))` (or a `Callable[[Config], Brand]`):
+
+- Karu serves `/_karu/theme.css?v=<hash>` with `--karu-*` CSS custom properties (`light-dark()`) — link it with `{{ theme_stylesheet() }}` (CSP-safe, immutable cache).
+- `resources/css/app.css` bridges `--karu-*` into Tailwind v4 via `@theme inline` (`bg-bg`, `bg-surface`, `bg-surface-subtle`, `border-border`, `text-ink`, `text-ink-muted`, `bg-accent`, `text-on-accent`, `text-danger`, `bg-danger-surface`). Prefer these semantic utilities over hardcoded palette colors so one `Brand` change themes the app, `karu-admin`, and error pages together.
+- Keep pages mobile-first: `viewport-fit=cover`, `min-h-dvh`, `text-base sm:text-sm` inputs (prevents iOS auto-zoom), `min-h-11` touch targets, and logical RTL classes (`ms-`, `me-`, `ps-`, `pe-`).
+- For explicit light/dark user switching without FOUC or inline scripts, register `ThemePreference()` and set `theme_cookie("light" | "dark" | "system")`.
+
 ## Inertia v3 (`karu.inertia`)
 
 Attach `InertiaMiddleware(render_errors=True)` on the `web` stack and return pages with `await render(component, props, request=request)`:

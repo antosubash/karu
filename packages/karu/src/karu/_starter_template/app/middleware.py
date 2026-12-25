@@ -25,4 +25,6 @@ class ShareInertiaProps:
         if auth_user() is None and request.app is not None and request.app.users is not None:
             await request.app.session_guard.authenticate_request(request)
         inertia.share_request("auth", _auth_props)
+        if request.app is not None:
+            inertia.share_request("brand", request.app.brand.public_dict())
         return await next(request)

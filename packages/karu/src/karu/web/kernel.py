@@ -143,6 +143,14 @@ class Kernel:
             return no_content(headers={"Allow": ", ".join(match.allow)}).with_status(200)
         if match.kind == "method_not_allowed":
             raise MethodNotAllowedError(match.allow)
+        if match.kind in ("not_found", "fallback"):
+            from karu.brand.css import THEME_CSS_PATH
+
+            if request.path == THEME_CSS_PATH and request.method in ("GET", "HEAD"):
+                sheet = getattr(self._app, "theme_stylesheet", None)
+                if sheet is not None:
+                    request.same_for_everyone()
+                    return sheet.serve_response(version=request.query_params.get("v", ""))
         if match.kind == "fallback":
             fallback = self._router.fallback
             if fallback is None:

@@ -1,14 +1,28 @@
 {% extends "admin::page" %}
+{% set _brand = admin_brand | default(brand) %}
 {% block title %}{{ _("Sign in") }}{% endblock %}
 {% block body %}
 <main id="content" class="card">
+  {% if _brand.logo or _brand.name %}
+  <div class="card-brand">
+    {% if _brand.logo and _brand.logo_dark %}
+    <img class="brand-logo brand-logo-light" src="{{ _brand.logo }}" alt="{{ _brand.name or _('Admin') }}">
+    <img class="brand-logo brand-logo-dark" src="{{ _brand.logo_dark }}" alt="{{ _brand.name or _('Admin') }}">
+    {% elif _brand.logo %}
+    <img class="brand-logo" src="{{ _brand.logo }}" alt="{{ _brand.name or _('Admin') }}">
+    {% else %}
+    <span class="brand-name">{{ _brand.name }}</span>
+    {% endif %}
+    <span class="brand-badge">{{ _("Admin") }}</span>
+  </div>
+  {% endif %}
   <h1>{{ _("Sign in") }}</h1>
   <form method="post" action="{{ route_path('admin.login.store') }}">
     {{ csrf_field() }}
     {% set problem = error("email") or error("password") %}
     {% if problem %}<p class="problem" id="problem" role="alert">{{ problem }}</p>{% endif %}
     <label for="email">{{ _("Email address") }}</label>
-    <input id="email" name="email" type="email" autocomplete="username" required autofocus
+    <input id="email" name="email" type="email" inputmode="email" autocomplete="username" required autofocus
       value="{{ old('email') }}"{% if problem %} aria-invalid="true" aria-describedby="problem"{% endif %}>
     <label for="password">{{ _("Password") }}</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required>

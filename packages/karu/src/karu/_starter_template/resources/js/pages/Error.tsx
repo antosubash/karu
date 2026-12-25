@@ -11,13 +11,24 @@ export default function ErrorPage({ status, message }: ErrorProps) {
   return (
     <>
       <Head title={_("{status} — Error", { status })} />
-      <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-6 text-center">
-        <p className="text-sm font-semibold tracking-widest">HTTP {status}</p>
-        <h1 className="mt-3 text-3xl font-semibold">{_("Something went wrong")}</h1>
-        <p className="mt-3 text-sm">{message || _("The requested page could not be rendered.")}</p>
-        <Link href="/" className="mt-8 underline">
-          {_("Back home")}
-        </Link>
+      <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
+        <div className="w-full rounded-3xl border border-border bg-surface p-8 shadow-sm sm:p-10">
+          <p className="text-sm font-semibold tracking-widest text-accent">HTTP {status}</p>
+          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+            {_("Something went wrong")}
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-ink-muted">
+            {message || _("The requested page could not be rendered.")}
+          </p>
+          <div className="mt-8">
+            <Link
+              href="/"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition hover:opacity-90"
+            >
+              {_("Back home")}
+            </Link>
+          </div>
+        </div>
       </main>
     </>
   );

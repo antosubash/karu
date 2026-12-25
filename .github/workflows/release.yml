@@ -152,7 +152,7 @@ jobs:
 
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src tests starter
+      - run: uv run ty check packages/karu/src packages/karu-admin tests starter
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:

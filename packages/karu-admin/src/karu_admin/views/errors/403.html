@@ -1,0 +1,16 @@
+{% extends "admin::page" %}
+{% block title %}{{ _("No access") }}{% endblock %}
+{% block body %}
+<main id="content" class="card">
+  <h1>{{ _("No access") }}</h1>
+  {% if auth_user() %}
+  <p>{{ _("Your account can't use this page. Ask an administrator, or sign in with another account.") }}</p>
+  <form method="post" action="{{ route_path('admin.logout') }}">
+    {{ csrf_field() }}
+    <button type="submit">{{ _("Sign out") }}</button>
+  </form>
+  {% else %}
+  <p><a href="{{ route_path('admin.login') }}">{{ _("Sign in") }}</a></p>
+  {% endif %}
+</main>
+{% endblock %}

@@ -8,12 +8,14 @@ dependencies = []
 [tool.uv.workspace]
 members = [
     "packages/karu",
+    "packages/karu-admin",
     "starter",
 ]
 
 [dependency-groups]
 dev = [
     "karu[postgres,sqlite,redis,bcrypt,schedule,storage,mail,otel,social,ai,i18n,testing,webhooks]",
+    "karu-admin",
     "playwright>=1.49",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
@@ -27,6 +29,7 @@ dev = [
 
 [tool.uv.sources]
 karu = { workspace = true }
+karu-admin = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -55,10 +58,10 @@ select = [
 "starter/tests/**/*.py" = ["S101", "S105", "S106", "S107"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["karu", "app"]
+known-first-party = ["karu", "karu_admin", "app"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "packages/karu-admin/tests"]
 pythonpath = ["starter", "tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -76,7 +79,7 @@ markers = [
 ]
 
 [tool.ty.environment]
-extra-paths = ["packages/karu/src", "starter", "tests"]
+extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "starter", "tests"]
 
 [tool.ty.src]
 # The bundled app template is its own project (its `app` package would resolve to starter/app

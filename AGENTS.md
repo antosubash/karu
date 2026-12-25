@@ -20,6 +20,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 ## Workspace Layout
 
 - `packages/karu/src/karu/` — Core `karu` framework package and CLI entrypoint.
+- `packages/karu-admin/` — The `karu-admin` package, an optional admin panel. It has its own version, `CHANGELOG.md` and tests, follows the `building-packages` skill, and uses only Karu's public API.
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
 - `docs/principles.md` — Principles carried over from the reference framework, app structure, and deliberate differences.
@@ -31,7 +32,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - CLI version check: `uv run karu --version`
 - Lint: `uv run ruff check .`
 - Format check / fix: `uv run ruff format --check .` / `uv run ruff format .`
-- Type check: `uv run ty check packages/karu/src tests starter`
+- Type check: `uv run ty check packages/karu/src packages/karu-admin tests starter`
 - Run all tests: `uv run pytest -n 4`
 - Run the documentation tests: `uv run pytest -m docs`
 

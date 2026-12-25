@@ -1,0 +1,19 @@
+{% extends "admin::page" %}
+{% block title %}{{ _("Sign in") }}{% endblock %}
+{% block body %}
+<main id="content" class="card">
+  <h1>{{ _("Sign in") }}</h1>
+  <form method="post" action="{{ route_path('admin.login.store') }}">
+    {{ csrf_field() }}
+    {% set problem = error("email") or error("password") %}
+    {% if problem %}<p class="problem" id="problem" role="alert">{{ problem }}</p>{% endif %}
+    <label for="email">{{ _("Email address") }}</label>
+    <input id="email" name="email" type="email" autocomplete="username" required autofocus
+      value="{{ old('email') }}"{% if problem %} aria-invalid="true" aria-describedby="problem"{% endif %}>
+    <label for="password">{{ _("Password") }}</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    {% if can_stay %}<label class="check"><input name="remember" type="checkbox" value="1"> {{ _("Stay signed in") }}</label>{% endif %}
+    <button type="submit">{{ _("Sign in") }}</button>
+  </form>
+</main>
+{% endblock %}

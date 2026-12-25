@@ -1,0 +1,15 @@
+{# A page for someone who is signed in. #}
+{% extends "admin::page" %}
+{% block body %}
+<header class="top">
+  <a class="brand" href="{{ route_path('admin.dashboard') }}">{{ _("Admin") }}</a>
+  <form class="account" method="post" action="{{ route_path('admin.logout') }}">
+    {{ csrf_field() }}
+    <button class="quiet" type="submit">{{ _("Sign out") }}</button>
+  </form>
+</header>
+<main id="content" class="content">
+  <h1>{{ self.title() }}</h1>
+  {% block content %}{% endblock %}
+</main>
+{% endblock %}

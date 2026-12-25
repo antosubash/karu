@@ -1,0 +1,56 @@
+"""Signing in to the panel and out of it."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from karu.auth import ModelUsers, redirect_intended, user
+from karu.i18n import gettext as _
+from karu.validation import ValidationError
+from karu.view import view
+from karu.web import Request, Response, redirect
+from pydantic import BaseModel, StringConstraints
+
+from karu_admin.urls import address
+
+
+class LoginForm(BaseModel):
+    """What the sign-in form sends."""
+
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+    remember: bool = False
+
+
+async def create(request: Request) -> Response:
+    """Show the sign-in form."""
+    if user() is not None:
+        return redirect(address("dashboard"))
+    return view("admin::login", {"can_stay": _can_stay(request)})
+
+
+async def store(request: Request) -> Response:
+    """Sign in with the app's own users. ``RequireAccess`` then decides on each page."""
+    form = await request.validate(LoginForm)
+    guard = request.app.session_guard
+    found = await guard.attempt_throttled(
+        request, form.email, form.password, remember=form.remember and _can_stay(request)
+    )
+    if found is None:
+        raise ValidationError(
+            {"email": [_("These credentials don't match an account.")]},
+            old_input={"email": form.email},
+        )
+    return redirect_intended(request, address("dashboard"))
+
+
+async def destroy(request: Request) -> Response:
+    """Sign out of this browser, from the app as well."""
+    await request.app.session_guard.logout_current_device(request)
+    return redirect(address("login"), status=303)
+
+
+def _can_stay(request: Request) -> bool:
+    """Return whether the app's users have a place for the token behind "Stay signed in"."""
+    users = request.app.users
+    return not isinstance(users, ModelUsers) or users.remember_token_field is not None

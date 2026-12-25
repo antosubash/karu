@@ -1,0 +1,9 @@
+{% extends "admin::page" %}
+{% block title %}{{ message }}{% endblock %}
+{% block body %}
+<main id="content" class="card">
+  <p class="status">{{ status }}</p>
+  <h1>{{ message }}</h1>
+  <p><a href="{{ route_path('admin.dashboard') }}">{{ _("Back to the overview") }}</a></p>
+</main>
+{% endblock %}

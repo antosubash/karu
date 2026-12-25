@@ -1,0 +1,13 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Overview") }}{% endblock %}
+{% block content %}
+{% if debug_in_production %}
+<p class="problem" role="alert">{{ _("Debug mode is on in production. It shows visitors details of errors: set APP_DEBUG=false.") }}</p>
+{% endif %}
+<dl class="facts">
+  <div><dt>{{ _("App") }}</dt><dd>{{ app_name }}</dd></div>
+  <div><dt>{{ _("Environment") }}</dt><dd>{{ environment }}</dd></div>
+  <div><dt>Karu</dt><dd>{{ karu_version }}</dd></div>
+  <div><dt>Python</dt><dd>{{ python_version }}</dd></div>
+</dl>
+{% endblock %}

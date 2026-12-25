@@ -78,12 +78,13 @@ def test_version_is_consistent() -> None:
         assert _read_pyproject_version(REPO_ROOT / rel) == karu.__version__, rel
 
 
-def test_package_license_and_pypi_metadata() -> None:
+@pytest.mark.parametrize("package", ["karu", "karu-admin"])
+def test_package_license_and_pypi_metadata(package: str) -> None:
     root_license = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
-    pkg_license = (REPO_ROOT / "packages" / "karu" / "LICENSE").read_text(encoding="utf-8")
+    pkg_license = (REPO_ROOT / "packages" / package / "LICENSE").read_text(encoding="utf-8")
     assert pkg_license == root_license
 
-    data = tomllib.loads((REPO_ROOT / "packages" / "karu" / "pyproject.toml").read_text("utf-8"))
+    data = tomllib.loads((REPO_ROOT / "packages" / package / "pyproject.toml").read_text("utf-8"))
     project = data["project"]
     assert project["license"] == "MIT"
     assert project["license-files"] == ["LICENSE"]

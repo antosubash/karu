@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="{{ locale() }}" dir="{{ text_direction() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}{% endblock %} · {{ _("Admin") }}</title>
+  <link rel="stylesheet" href="{{ vendor_asset('admin', 'admin.css') }}">
+</head>
+<body>
+  <a class="skip" href="#content">{{ _("Skip to the content") }}</a>
+  {% block body %}{% endblock %}
+</body>
+</html>

@@ -50,6 +50,8 @@ class Input:
     nullable: bool
     choices: Mapping[str, Any]
     default: Any = None
+    """What a new record gets if the field is left empty, where that is known."""
+
     blank: Any = None
     """What an empty field means. ``_LEAVE_OUT`` is for a field that then gets its default."""
 
@@ -179,22 +181,18 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     """
     inputs: list[Input] = []
     types: dict[str, Any] = {}
-    missing: set[str] = set()
     for field in fields:
         column = _column(model, field.name)
         if column is None or not _is_for_people(model, field.name, column, creating=creating):
             continue
-        has_default = _has_default(model, field.name, column)
         if (described := _describe(field)) is None:
-            if not column.nullable and not has_default:
-                missing.add(field.name)
             continue
         kind, annotation, choices = described
-        default, blank = _default(column), None
-        if not column.nullable and default == "":
-            blank = ""  # such a column is never NULL, but can be empty
-        elif creating and has_default and not (column.nullable and default not in (None, "")):
-            blank = _LEAVE_OUT  # and None if someone cleared the default that the page showed
+        default = _default(column)
+        # A NOT NULL column with this default can be empty, but is never NULL.
+        blank = "" if default == "" and not column.nullable else None
+        if creating and _has_default(model, field.name, column):
+            blank = _LEAVE_OUT
         item = Input(
             field=field,
             kind=kind,
@@ -211,10 +209,9 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     labels = {item.name: item.field.label for item in inputs}
     base = type("Labelled", (BaseModel,), {"labels": classmethod(lambda _cls: labels)})
     made = create_model(f"{model.__name__}Form", __base__=base, **types)
-    missing |= _needed(model) - labels.keys()
-    if creating and missing:
+    if creating and (missing := sorted(_needed(model) - labels.keys())):
         raise ValueError(
-            f"The panel can't create a {model.__name__}: it needs {min(missing)!r}, "
+            f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
             "which the form doesn't have."
         )
     return Form(made, tuple(inputs))
@@ -263,17 +260,7 @@ def _has_default(model: type[Any], name: str, column: sa.Column[Any]) -> bool:
 
 def _default(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - whatever a column holds
     default = column.default
-    value = default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
-    if value is None or isinstance(value, Enum):
-        return value
-    # The app may also have written what the database stores: the member's name or its value.
-    if isinstance(column.type, sa.Enum):
-        return column.type.enum_class[value] if column.type.enum_class else value
-    try:
-        python = column.type.python_type
-    except NotImplementedError:
-        return value
-    return python(value) if issubclass(python, Enum) else value
+    return default.arg if isinstance(default, sa.ColumnDefault) and default.is_scalar else None
 
 
 def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
@@ -283,7 +270,8 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
     """
     own = field.column.type
     kind = own if isinstance(own, Numeric) else plain_type(field.column)
-    if isinstance(own, sa.JSON | Json):  # what an app makes of JSON itself takes its own objects
+    if isinstance(own, Json) or (isinstance(own, sa.JSON) and own.none_as_null):
+        # The others store None as JSON's null, or take objects of the app.
         return "json", Any, {}
     if isinstance(own, sa.Enum) and not own.enum_class:
         names = {name or _EMPTY: name for name in own.enums}

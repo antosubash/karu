@@ -32,16 +32,9 @@ async def find_record(
     request: Request,
     *,
     deleted: bool = False,
-    lock: bool = False,
 ) -> Any:  # noqa: ANN401 - one of the app's models
-    """Return the whole model, to change it or to ask a rule about it.
-
-    ``lock`` is for changing it: nobody else can then change or delete it in the meantime.
-    """
+    """Return the whole model, to change it or to ask a rule about it."""
     query = sa.select(section.model).options(undefer("*"))  # a rule may read any column
-    if lock:
-        # The first table has a row of every record, also with a table for each subclass.
-        query = query.with_for_update(of=sa.inspect(section.model).base_mapper.local_table)
     query = among(query, section, deleted=deleted)
     return await orm.from_key(
         session, query, key_from(request.path_value("record")), by=section.key

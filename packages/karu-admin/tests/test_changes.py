@@ -127,6 +127,7 @@ async def _create_tables(schema: Schema) -> None:
     await schema.create("odds", _define_odds)
     await schema.create("people", _define_people)
     await schema.create("bosses", _define_bosses)
+    await schema.create("photos", _define_photos)
 
 
 TABLES = Migration(name="m5_create_events", up=_create_tables)
@@ -180,7 +181,6 @@ async def test_a_record_is_added(database: str) -> None:
         page.assert_dont_see("door_code").assert_dont_see("api_token")
         page.assert_dont_see('name="id"').assert_dont_see('name="created_at"')
         sent = _values(page)
-        assert sent["open"] == "true"
         assert sent["sure"] == ""
         sent |= {
             **MINIMAL,
@@ -465,14 +465,6 @@ class Odd(Base):
     alarm: Mapped[time | None] = mapped_column(sa.Time(timezone=True), default=None)
     story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
 
-    async def after_save(self) -> None:
-        assert self.nick != "", "a hook can read what was cleared"
-
-    @validates("nick", "data")
-    def _check_type(self, _name: str, value: Any) -> Any:
-        assert value is None or isinstance(value, str | list)
-        return value
-
     @validates("bio")
     def _check_bio(self, _name: str, value: str) -> str:
         if value == "bad":
@@ -514,24 +506,23 @@ async def _odd() -> Odd:
         return await session.get_one(Odd, 1)
 
 
-async def test_what_was_cleared_is_empty_and_what_was_not_shown_gets_its_default(
-    database: str,
-) -> None:
+async def test_what_is_left_empty_gets_the_default_that_the_page_names(database: str) -> None:
     async with _open(database, Resource(Odd, **OPEN)) as client:
-        page = (await client.get(ODDS)).assert_dont_see("prefs").assert_dont_see("alarm")
-        sent = _values(page)
-        assert (sent["nick"], sent["sure"]) == ("anon", "true")
-        assert (sent["size"], sent["rank"]) == ("big", "GOLD")
-        sent |= {"bio": "x", "tier": "NONE", "nick": "", "sure": "", "size": "(empty)"}
+        page = (await client.get(ODDS)).assert_see_text("Nick optional, otherwise anon")
+        page.assert_see_text("Sure optional, otherwise Yes").assert_see_text("Rank optional, other")
+        for name in ("prefs", "alarm", "data"):
+            page.assert_dont_see(f'name="{name}"')
+        sent = _values(page) | {"bio": "x", "tier": "NONE"}
         (await client.post(ODDS, data=sent)).assert_redirect("/admin/data/odds/show/1")
         odd = await _odd()
-        assert (odd.tier, odd.nick, odd.sure, odd.tags) == (Tier.NONE, None, None, [])
-        assert (odd.size, odd.rank) == ("", Tier.GOLD)
-        async with db.session() as session:
-            empty = sa.text("SELECT count(*) FROM odds WHERE data IS NULL")
-            assert await session.scalar(empty) == 1
-        (await _save(client, ODD, tier="GOLD")).assert_redirect()
-        assert (await _odd()).tier is Tier.GOLD
+        assert (odd.tier, odd.size, odd.rank) == (Tier.NONE, "big", Tier.GOLD)
+        assert (odd.nick, odd.sure, odd.tags) == ("anon", True, [])
+
+        cleared = {"nick": "", "sure": "", "rank": "", "tags": "", "size": "(empty)"}
+        (await _save(client, ODD, tier="GOLD", **cleared)).assert_redirect()
+        odd = await _odd()
+        assert (odd.tier, odd.size, odd.rank) == (Tier.GOLD, "", None)
+        assert (odd.nick, odd.sure, odd.tags) == (None, None, None)
 
 
 async def test_a_value_that_the_model_refuses_comes_back(database: str) -> None:
@@ -631,19 +622,28 @@ class Alarm(PlainBase):
     rings_at: Mapped[time] = mapped_column(Clock)
 
 
-class NeedsPrefs(PlainBase):
-    __tablename__ = "needs_prefs"
+class Photo(PlainBase):
+    __tablename__ = "photos"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    prefs: Mapped[Any] = mapped_column(PrefType, nullable=False)
+    image: Mapped[bytes]
+
+
+def _define_photos(t: Blueprint) -> None:
+    t.id()
+    t.binary("image")
+
+
+async def test_a_value_that_the_form_cannot_ask_for(database: str) -> None:
+    async with _open(database, Resource(Photo, **OPEN)) as client:
+        page = await _save(client, "/admin/data/photos/new")
+        page.assert_status(422).assert_see_text("needs a value that this form doesn't ask for")
 
 
 def test_types_of_the_app() -> None:
     form = sections_of([Resource(Alarm, **OPEN)])["alarms"].create_form
     assert form is not None
     assert [(item.name, item.kind) for item in form.inputs] == [("rings_at", "time")]
-    with pytest.raises(ValueError, match="it needs 'prefs'"):
-        sections_of([Resource(NeedsPrefs, can_create=anyone)])
 
 
 async def test_what_a_browser_cannot_show_stays(database: str) -> None:
@@ -688,5 +688,5 @@ def test_a_model_without_the_constructor_of_karu() -> None:
 
 
 def test_a_form_that_cannot_work_stops_the_start() -> None:
-    with pytest.raises(ValueError, match="it needs 'secret'"):
+    with pytest.raises(ValueError, match="its constructor needs 'secret'"):
         sections_of([Resource(Closed, can_create=anyone)])

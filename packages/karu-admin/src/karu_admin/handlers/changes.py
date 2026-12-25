@@ -16,9 +16,11 @@ from karu.db import (
     UniqueViolationError,
 )
 from karu.db.errors import is_unusable_value
+from karu.errors import NotFoundError
 from karu.i18n import gettext as _
 from karu.validation import Exists, FieldRule, ValidationError, field
 from karu.web import Request, Response, redirect
+from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_text, text_of
 from karu_admin.forms import Form, Input
@@ -37,7 +39,7 @@ async def create(request: Request) -> Response:
     section = await find_section(request)
     await authorize(section.can_create)
     form = _given(section.create_form)
-    return await _show_form(section, form, {i.name: i.text(i.default) for i in form.inputs})
+    return await _show_form(section, form, {})
 
 
 async def store(request: Request) -> Response:
@@ -53,9 +55,6 @@ async def store(request: Request) -> Response:
                 record = section.model(**values)
             session.add(record)
             await session.flush()
-            for name in [name for name, value in values.items() if value is None]:
-                with _refusals(name):
-                    setattr(record, name, None)  # SQLAlchemy puts a default for None when it adds
             key = key_text(getattr(record, section.key.key))
     except (ValidationError, DBError) as exc:
         return await _show_form(section, form, sent, problems=_problems(exc))
@@ -83,7 +82,7 @@ async def update(request: Request) -> Response:
     form, sent, key = section.edit_form, await _sent(request), None
     try:
         async with db.session() as session:
-            record = await find_record(session, section, request, lock=True)
+            record = await find_record(session, section, request)
             await authorize(section.can_edit, record)
             form, key = _given(form), getattr(record, section.key.key)
             rules = _references(section, form)
@@ -95,6 +94,8 @@ async def update(request: Request) -> Response:
         if form is None or key is None:
             raise
         return await _show_form(section, form, sent, key=key, problems=_problems(exc))
+    except StaleDataError as exc:  # someone else deleted it for good in the meantime
+        raise NotFoundError from exc
     said = _("The record is saved.") if values else _("Nothing was changed.")
     request.session.flash("admin_status", said)
     return redirect(address("records.show", section.name, key_text(key)), status=303)
@@ -175,6 +176,7 @@ def _described(item: Input, text: str, problems: list[str], *, creating: bool) -
         "label": item.field.label,
         "kind": item.kind,
         "required": item.required,
+        "otherwise": text_of(item.default) if creating else "",
         # The browser must not insist on a value that the record never had.
         "insists": item.required and (creating or text != ""),
         "choices": names,
@@ -204,11 +206,9 @@ def _problems(exc: ValidationError | DBError) -> dict[str, list[str]]:
         problem = _("Another record already has one of these values.")
     elif isinstance(exc, ForeignKeyViolationError):
         problem = _("One of these values refers to a record that doesn't exist.")
-    elif (
-        isinstance(exc, CheckViolationError | NotNullViolationError)
-        or refused_by_type
-        or is_unusable_value(exc)
-    ):
+    elif isinstance(exc, NotNullViolationError):
+        problem = _("The record needs a value that this form doesn't ask for.")
+    elif isinstance(exc, CheckViolationError) or refused_by_type or is_unusable_value(exc):
         problem = _("The database can't store one of these values.")
     else:
         raise exc

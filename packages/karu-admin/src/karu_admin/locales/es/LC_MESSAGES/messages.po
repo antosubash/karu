@@ -187,6 +187,10 @@ msgstr "El registro se ha restaurado."
 msgid "The record is saved."
 msgstr "El registro se ha guardado."
 
+#: handlers/changes.py
+msgid "The record needs a value that this form doesn't ask for."
+msgstr "El registro necesita un valor que este formulario no pide."
+
 #: handlers/sessions.py
 msgid "These credentials don't match an account."
 msgstr "Estos datos no corresponden a ninguna cuenta."
@@ -218,6 +222,11 @@ msgstr "Tu cuenta no puede usar esta página. Consulta a un administrador o inic
 #: views/records/form.html
 msgid "optional"
 msgstr "opcional"
+
+#: views/records/form.html
+#, python-brace-format
+msgid "optional, otherwise {value}"
+msgstr "opcional, si no {value}"
 
 #: display.py
 #, python-brace-format

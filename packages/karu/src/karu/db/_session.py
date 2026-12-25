@@ -78,31 +78,39 @@ def _on_end(session: _KaruSession, transaction: SessionTransaction) -> None:
 async def open_session(db: Any, *, read_only: bool) -> AsyncGenerator[AsyncSession]:
     """Yield a session in the open transaction, or in one of its own."""
     # An in-memory SQLite database has one connection, so its sessions always share it.
-    if (
+    fresh_read = (
         read_only
         and db.active_tx() is None
         and not is_sqlite_memory(unquote(str(db.primary_engine.url)))
-    ):
-        opened = _read_connection(db)
-        fresh_read = True
-    else:
-        opened = db.transaction()
-        fresh_read = False
+    )
+    pg_fresh_read = fresh_read and db.dialect.name == "postgresql"
+    opened = _read_connection(db, pg_readonly=pg_fresh_read) if fresh_read else db.transaction()
     with contextlib.suppress(_RolledBackError):
         async with (
             opened as tx,
-            _refuse_writes(tx, fresh_read=fresh_read) if read_only else contextlib.nullcontext(),
+            (
+                contextlib.nullcontext()
+                if not read_only or pg_fresh_read
+                else _refuse_writes(tx, fresh_read=fresh_read)
+            ),
             _bind(tx) as session,
         ):
             yield session
 
 
 @contextlib.asynccontextmanager
-async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
+async def _read_connection(
+    db: Any, *, pg_readonly: bool = False
+) -> AsyncGenerator[TransactionScope]:
     engine, is_replica = db._select_engine(is_write=False, force_writer=False)
     conn = await open_connection(engine, db.dialect.name)
     try:
-        yield TransactionScope(db, conn, is_replica=is_replica)
+        tx_conn = (
+            await conn.execution_options(postgresql_readonly=True)
+            if pg_readonly and hasattr(conn, "execution_options")
+            else conn
+        )
+        yield TransactionScope(db, tx_conn, is_replica=is_replica)
     except BaseException as exc:
         db._raise_mapped(exc)
     finally:

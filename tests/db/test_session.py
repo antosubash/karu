@@ -586,3 +586,34 @@ async def test_cancelled_session_keeps_the_outer_transaction_whole(
                 assert f"inner {turns}" not in labels
     finally:
         await handle.close()
+
+
+async def test_postgres_top_level_read_only_session_avoids_set_transaction(notes: DB) -> None:
+    if notes.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL-only check")
+
+    from sqlalchemy import event
+
+    seen: list[str] = []
+
+    def _record(
+        _conn: object, _cur: object, stmt: str, _params: object, _ctx: object, _many: bool
+    ) -> None:
+        seen.append(stmt.strip())
+
+    event.listen(notes.primary_engine.sync_engine, "before_cursor_execute", _record)
+    try:
+        async with notes.session(read_only=True) as s:
+            assert (await s.scalars(sa.select(Note.label))).all() == []
+        assert not any("SET TRANSACTION READ ONLY" in s.upper() for s in seen)
+
+        with pytest.raises(DBError, match=r"(?i)read-?only"):
+            async with notes.session(read_only=True) as s:
+                s.add(Note(label="blocked"))
+                await s.flush()
+
+        async with notes.session() as s:
+            s.add(Note(label="ok"))
+        assert await _labels(notes) == ["ok"]
+    finally:
+        event.remove(notes.primary_engine.sync_engine, "before_cursor_execute", _record)

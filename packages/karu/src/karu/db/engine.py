@@ -196,6 +196,19 @@ async def open_cursor_stream(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+async def _standalone_read_conn(
+    conn: AsyncConnection, dialect_name: str, *, retry: bool
+) -> AsyncConnection:
+    """Skip implicit ``BEGIN``/``ROLLBACK`` for retry-safe standalone reads."""
+    if not retry or not hasattr(conn, "execution_options"):
+        return conn
+    if dialect_name == "sqlite":
+        return await skip_sqlite_begin(conn)
+    if dialect_name == "postgresql":
+        return await conn.execution_options(isolation_level="AUTOCOMMIT")
+    return conn
+
+
 async def execute_standalone[T](
     db: Any,
     engine: AsyncEngine,
@@ -216,9 +229,7 @@ async def execute_standalone[T](
             if is_write:
                 async with (await begin_as_writer(conn)).begin():
                     return await fn(conn)
-            read_conn = (
-                await skip_sqlite_begin(conn) if retry and db.dialect.name == "sqlite" else conn
-            )
+            read_conn = await _standalone_read_conn(conn, db.dialect.name, retry=retry)
             return await fn(read_conn)
         except BaseException as exc:
             err = str(exc)

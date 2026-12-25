@@ -729,3 +729,62 @@ async def test_idle_pre_ping_skips_hot_and_replaces_stale_connection(
         assert pings == 3
     finally:
         await db.close()
+
+
+async def test_postgres_standalone_reads_use_autocommit() -> None:
+    import os
+
+    from karu.db.engine import _standalone_read_conn
+
+    calls: list[dict[str, Any]] = []
+
+    class _StubConn:
+        async def execution_options(self, **kw: Any) -> Any:
+            calls.append(kw)
+            return self
+
+    stub: Any = _StubConn()
+    await _standalone_read_conn(stub, "postgresql", retry=False)
+    assert calls == []
+    await _standalone_read_conn(stub, "postgresql", retry=True)
+    assert calls == [{"isolation_level": "AUTOCOMMIT"}]
+
+    pg_url = os.environ.get("KARU_TEST_POSTGRES_URL")
+    if not pg_url:
+        return
+
+    from karu.testing import postgres_schema
+
+    async with postgres_schema() as schema_url:
+        db = open_db(DatabaseConfig(url=SecretStr(schema_url)))
+        try:
+            await db.exec("CREATE TABLE ac_items (id SERIAL PRIMARY KEY, name TEXT)")
+            await db.table("ac_items").insert({"name": "alpha"})
+
+            autocommit_seen: list[bool] = []
+            from sqlalchemy import event
+
+            def _record(
+                conn: Any, _cur: Any, stmt: str, _params: Any, _ctx: Any, _many: bool
+            ) -> None:
+                if "ac_items" in stmt:
+                    autocommit_seen.append(bool(conn.connection.driver_connection.autocommit))
+
+            event.listen(db.primary_engine.sync_engine, "before_cursor_execute", _record)
+            try:
+                row = await db.table("ac_items").where("name", "alpha").first()
+                assert row is not None and row["name"] == "alpha"
+                assert autocommit_seen == [True]
+
+                # Subsequent transaction on the same pooled connection must NOT be autocommit.
+                autocommit_seen.clear()
+                with pytest.raises(RuntimeError, match="boom"):
+                    async with db.transaction():
+                        await db.table("ac_items").insert({"name": "rolled-back"})
+                        raise RuntimeError("boom")
+                assert autocommit_seen == [False]
+                assert await db.table("ac_items").count() == 1
+            finally:
+                event.remove(db.primary_engine.sync_engine, "before_cursor_execute", _record)
+        finally:
+            await db.close()

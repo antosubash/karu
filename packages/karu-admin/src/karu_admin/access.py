@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select
 
 from karu_admin.models import AdminMember
 
-__all__ = ["add_member", "is_member", "members", "remove_member"]
+__all__ = ["add_member", "has_membership", "is_member", "members", "remove_member"]
 
 
 async def is_member(current: Authenticatable) -> bool:
@@ -36,6 +36,13 @@ async def is_member(current: Authenticatable) -> bool:
         and type(owner) is type(current)
         and str(owner.auth_id()) == member.user_id
     )
+
+
+async def has_membership(user_id: object) -> bool:
+    """Return whether someone was let in with this id, whether or not it still counts."""
+    async with db.session() as session:  # not from a replica, as in is_member()
+        query = select(AdminMember.id).where(AdminMember.user_id == str(user_id))
+        return await session.scalar(query) is not None
 
 
 async def add_member(users: Users[Any], user: Authenticatable, email: str) -> None:

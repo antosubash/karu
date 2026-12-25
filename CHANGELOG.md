@@ -13,14 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Errors:** an expired form now says "This page expired. Please try again." instead of "CSRF token mismatch.", in JSON answers too. The `X-CSRF-Error` header and the status (419) are the same.
 - **Brand:** the default theme has a new look: a blue-green accent on cool grays, with slightly rounder corners. **Apps that don't set these tokens change color when they upgrade.** To keep the old look, pass `ThemeTokens(bg=ColorPair("#f8fafc", "#0f1419"), surface=ColorPair("#ffffff", "#171d24"), surface_subtle=ColorPair("#f1f5f9", "#1e2630"), border=ColorPair("#dce3ec", "#2b3544"), ink=ColorPair("#0f172a", "#eef2f7"), ink_muted=ColorPair("#4b586c", "#98a6b8"), accent=ColorPair("#1d4ed8", "#60a5fa"), on_accent=ColorPair("#ffffff", "#09111f"), danger=ColorPair("#be123c", "#fb7185"), danger_surface=ColorPair("#fff1f2", "#3b1320"), radius="0.5rem")` to your `Brand(tokens=...)`.
 - **`karu new --ssr`:** new apps have a page header with the brand's logo or name, and styles for forms, cards, messages and buttons. The defaults use `:where()`, so any class of your own overrides them.
+- **Admin:** by default only an operator (`can_operate`) may now change, delete or restore someone else's account if it can use the panel, and only an operator may give an account access to it. Before, anyone who could edit users could take over such an account.
 - **`karu new`:** new React apps style plain forms, buttons, links and messages that have no `class`, so pages from the "Build Login" guide are ready to use. `app.css` has utilities for the new brand colors, and the welcome page is simpler. The guide now shows each error at its field, also to screen readers.
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+- **`karu new`:** React and `--ssr` apps answer `/ready`, which checks the database, as `--api` apps do. Their `.env` names the SQLite database for it.
 
 ### Fixed
 
+- **Errors:** 403, 419 and 429 error pages, including `errors/` views and the Inertia `Error` page, get a message in plain words. Expired and throttled pages have a "Try again" link, also in the `Error` page of new apps; `errors/` views get it as `retry_url`.
+- **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.
 - **`karu new --ssr`:** pages have a side margin on phones, checkboxes and radio buttons have their normal size beside their label, and a form error is shown at its field, also to screen readers.
+- **`karu new`:** React apps say so when a form or link can't reach the server, instead of doing nothing, and `flash.error` and `flash.status` have types from the start, so following the "Build Login" guide no longer breaks `types:check`.
 - **Validation:** a blank form field with a default, such as `slug: str = ""` or `count: int = 1`, is no longer refused as required. It gets its default. This also fixes creating a page in the page builder with only a title. A password and its confirmation that are both left blank count as matching.
 
 ## [0.0.4] - 2026-12-25

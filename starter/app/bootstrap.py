@@ -81,7 +81,7 @@ def create_options(env: Env | None = None) -> Options:
         env=env,
         packages=(_admin_panel(),),
         base_path=STARTER_ROOT,
-        routes=Routes(web=web.register, api=api.register),
+        routes=Routes(web=web.register, api=api.register, ready="/ready"),
         register=register,
         middleware=_configure_middleware,
         migrations=MIGRATIONS,

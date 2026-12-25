@@ -234,7 +234,7 @@ class CSRFTokenMismatchError(HttpError):
 
     reason = "csrf-token-mismatch"
     status_code = 419
-    default_detail = "CSRF token mismatch."
+    default_detail = "This page expired. Please try again."
 
     def __init__(
         self,

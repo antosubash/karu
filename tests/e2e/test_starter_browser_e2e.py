@@ -260,6 +260,27 @@ async def test_starter_notes_csrf_validation_and_flash_round_trip(
 
 
 @pytest.mark.e2e
+async def test_a_form_says_when_the_server_cannot_be_reached(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, _page_errors = browser_page
+    await page.goto(f"{base_url}/notes", wait_until="networkidle")
+    alert = page.get_by_role("alert").get_by_text("The server could not be reached.")
+    await page.locator("#note-title").fill("Typed while offline")
+    await page.context.set_offline(True)
+    await page.get_by_role("button", name="Save note").click()
+    await alert.wait_for()
+    assert await page.locator("#note-title").input_value() == "Typed while offline"
+
+    await page.context.set_offline(False)
+    await page.get_by_role("button", name="Save note").click()
+    await page.get_by_role("heading", name="Typed while offline").wait_for()
+    assert await alert.count() == 0
+
+
+@pytest.mark.e2e
 @pytest.mark.parametrize("full_page_load", [False, True])
 async def test_back_button_shows_no_private_page_after_logout(
     starter_server: tuple[str, App],

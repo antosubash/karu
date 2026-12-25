@@ -144,6 +144,7 @@ class Area(Base):
     notes: Mapped[list[Note]] = relationship(lazy="selectin", init=False)
     shops: Mapped[list[Shop]] = relationship(lazy="selectin", init=False)
     totals: Mapped[list[Total]] = relationship(lazy="joined", init=False)
+    tallies: Mapped[list[Tally]] = relationship(lazy="selectin", init=False)
     companies: Mapped[list[Company]] = relationship(
         secondary=lambda: Shelf.__table__, viewonly=True, lazy="selectin", init=False
     )
@@ -209,6 +210,73 @@ class Total(Base):
     customers: Mapped[int] = column_property(
         sa.select(sa.func.count(Customer.id)).scalar_subquery()
     )
+
+
+class Tally(Base):
+    """Keeps its count for whoever asks for it, as the panel does."""
+
+    __tablename__ = "tallies"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    area_id: Mapped[int | None] = mapped_column(sa.ForeignKey("areas.id"))
+    customers: Mapped[int] = column_property(
+        sa.select(sa.func.count(Customer.id)).scalar_subquery(), deferred=True
+    )
+
+
+class Author(Base):
+    """A shared row that brings rows of tenants along."""
+
+    __tablename__ = "authors"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    memberships: Mapped[list[Membership]] = relationship(lazy="selectin", init=False)
+
+
+class Membership(CompanyOwned, Base):
+    __tablename__ = "memberships"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    author_id: Mapped[int | None] = mapped_column(sa.ForeignKey("authors.id"))
+
+
+class Post(Base):
+    """A shared row whose event needs its author."""
+
+    __tablename__ = "posts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    title: Mapped[str]
+    author_id: Mapped[int | None] = mapped_column(sa.ForeignKey("authors.id"))
+    author: Mapped[Author | None] = relationship(lazy="joined", init=False)
+
+    def before_update(self) -> None:
+        if self.author is not None:
+            self.title = f"{self.title} by {self.author.name}"
+
+
+class Club(Base):
+    """A tenant that others name by its address."""
+
+    __tablename__ = "clubs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    slug: Mapped[str] = mapped_column(unique=True)
+
+
+class Match(orm.TenantOwned, Base):
+    """Belongs to a club by its address."""
+
+    __tablename__ = "matches"
+    __tenant_column__ = "club"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    club: Mapped[str] = mapped_column(sa.ForeignKey("clubs.slug"))
+
+    @classmethod
+    def current_tenant(cls) -> str:
+        raise orm.TenantError("No club was chosen.")
 
 
 class Street(Base):
@@ -363,6 +431,7 @@ def test_the_kind_of_a_tenant() -> None:
     for one in (Item, OtherItem, Product):
         assert not is_same_kind(one, Desk)
         assert not is_same_kind(Office, one)
+        assert not is_same_kind(Match, one)
 
 
 async def test_a_key_with_the_company_in_it_keeps_the_others_in_the_company(database: str) -> None:
@@ -392,9 +461,11 @@ async def test_a_shared_record_comes_without_what_leads_to_tenants(database: str
 
     resource = open_to_all(Area, can_edit=rule, can_delete=rule)
     async with panel(database, resource) as client:
-        await _create_tables(Area, Boat, Note, Shop, Shelf, Total)
+        await _create_tables(Area, Boat, Note, Shop, Shelf, Total, Tally)
         await _add(Area(name="North"), Harbor(name="Docks"))  # ty: ignore[missing-argument]
         await _add(*(Note(area_id=key) for key in (1, 2)), *(Shop(area_id=key) for key in (1, 2)))
+        kinds: tuple[Any, ...] = (Total, Tally)
+        await _add(*(kind(area_id=key) for kind in kinds for key in (1, 2)))
         for key in (1, 2):
             for page in ("show", "edit", "delete"):
                 (await client.get(f"/admin/data/areas/{page}/{key}")).assert_ok()
@@ -402,11 +473,24 @@ async def test_a_shared_record_comes_without_what_leads_to_tenants(database: str
             sent.assert_status(303)
         columns = {"id", "kind", "name", "parent_id"}
         # An area can lead to its parent, which leads to the rest.
-        assert all(names == {*columns, "notes"} for names in loaded)
+        assert all(names == {*columns, "notes", "shops", "totals", "tallies"} for names in loaded)
         assert len(loaded) == 10
         for key in (1, 2):
             (await client.post(f"/admin/data/areas/delete/{key}")).assert_status(303)
         assert await rows_of(Area) == []
+
+
+async def test_an_event_keeps_what_only_leads_to_tenants(database: str) -> None:
+    async with panel(database, open_to_all(Post)) as client:
+        await _create_tables(Author, Membership, Post)
+        await _add(Author(name="Ann"))
+        await _add(Post(title="a", author_id=1))
+        with in_company(1):
+            async with db.session() as session:
+                session.add(Membership(author_id=1))
+        sent = await client.post("/admin/data/posts/edit/1", data={"title": "b"})
+        sent.assert_status(303)
+        assert [post.title for post in await rows_of(Post)] == ["b by Ann"]
 
 
 async def test_deleting_a_shared_record_can_load_rows_of_tenants(database: str) -> None:

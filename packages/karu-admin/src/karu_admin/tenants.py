@@ -8,7 +8,7 @@ that can change the rows of tenants, and outside of it for any other model.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from typing import Any
@@ -19,7 +19,7 @@ from karu.i18n import gettext as _
 from karu.validation import Custom, Exists, Rule, ValidationContext
 from sqlalchemy.exc import NoReferencedTableError, NoReferenceError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import ColumnProperty, Mapper, RelationshipProperty, defer, lazyload
+from sqlalchemy.orm import ColumnProperty, Load, Mapper, RelationshipProperty
 from sqlalchemy.sql import visitors
 
 __all__ = [
@@ -35,6 +35,8 @@ __all__ = [
     "tenant_of",
     "without_tenants",
 ]
+
+_UNIQUE_CONSTRAINTS = (sa.PrimaryKeyConstraint, sa.UniqueConstraint)
 
 _MOST_FLUSHES = 100
 """When SQLAlchemy gives up too, on hooks that never stop changing records."""
@@ -66,27 +68,72 @@ def reads_tenants(model: type[Any]) -> bool:
 def without_tenants(model: type[Any]) -> list[Any]:
     """Return the options that load a shared record without anything that belongs to tenants.
 
-    The app didn't say that its rules may see that. A relation is left out if loading it would
-    also load rows of tenants, no matter how many relations further on.
+    The app didn't say that its rules may see that. Only the part that reads rows of tenants is
+    left out, no matter how many relations further on. What leads to it is still loaded, because
+    the app's rules and events may need it.
     """
     root, owned = sa.inspect(model), _owned_tables()
     options: list[Any] = []
     for mapper in root.self_and_descendants:  # a query for a parent finds its children too
         for relation in mapper.relationships:
-            is_new = mapper is root or relation.parent is mapper
-            if is_new and _is_eager(relation) and _loads_tenants(relation, owned, set()):
-                options.append(lazyload(getattr(mapper.class_, relation.key)))
+            if mapper is root or relation.parent is mapper:
+                options += _cuts(relation, mapper, (), {root}, owned)
         if mapper is not root:  # the panel shows the columns of the root, if can_view allows it
-            options += [
-                defer(getattr(mapper.class_, attr.key))
-                for attr in mapper.column_attrs
-                if attr.parent is mapper and _is_query_for(owned, attr)
-            ]
+            options += _deferred(mapper, (), owned)
     return options
+
+
+def _cuts(
+    relation: RelationshipProperty[Any],
+    parent: Mapper[Any],
+    path: tuple[Any, ...],
+    above: set[Mapper[Any]],
+    owned: Mapping[Any, type[Any]],
+) -> Iterator[Any]:
+    """Yield the options for what a relation loads, where ``path`` leads to its parent."""
+    if not _is_eager(relation) or not _loads_tenants(relation, owned, set()):
+        return
+    path = (*path, getattr(parent.class_, relation.key))
+    target = relation.mapper
+    children = [mapper for mapper in target.self_and_descendants if mapper is not target]
+    if (
+        _joins_tenants(relation, owned)
+        or target in above  # it would go round in a circle
+        or relation.entity is not target  # options can't name what an alias leads to
+        or any(_leads_to_tenants(child, owned, set()) for child in children)
+    ):
+        yield _option(path[:-1], "lazyload", path[-1])
+        return
+    yield from _deferred(target, path, owned)
+    for further in target.relationships:
+        yield from _cuts(further, target, path, {*above, target}, owned)
+
+
+def _deferred(
+    mapper: Mapper[Any], path: tuple[Any, ...], owned: Mapping[Any, type[Any]]
+) -> Iterator[Any]:
+    """Yield the options that leave out each ``column_property()`` over rows of tenants."""
+    for attr in mapper.column_attrs:
+        if _is_query_for(owned, attr) and (path or attr.parent is mapper):
+            yield _option(path, "defer", getattr(mapper.class_, attr.key))
+
+
+def _option(path: tuple[Any, ...], name: str, attribute: Any) -> Any:  # noqa: ANN401 - of a model
+    """Return a loader option by its name for an attribute at the end of a path."""
+    option = Load(path[0].class_ if path else attribute.class_)
+    for step in path:
+        option = option.defaultload(step)
+    return getattr(option, name)(attribute)
 
 
 def _is_eager(relation: RelationshipProperty[Any]) -> bool:
     return relation.lazy in (False, "joined", "selectin", "subquery", "immediate")
+
+
+def _joins_tenants(relation: RelationshipProperty[Any], owned: Mapping[Any, type[Any]]) -> bool:
+    """Return whether the query for a relation itself reads rows of tenants."""
+    parts = (relation.primaryjoin, relation.secondaryjoin, relation.secondary)
+    return _names_any(owned, *parts, relation.entity.selectable, *(relation.order_by or ()))
 
 
 def _loads_tenants(
@@ -98,14 +145,21 @@ def _loads_tenants(
     if relation in seen:
         return False
     seen.add(relation)
-    parts = (relation.primaryjoin, relation.secondaryjoin, relation.secondary)
-    if _names_any(owned, *parts, relation.entity.selectable, *(relation.order_by or ())):
-        return True
-    return any(
+    return _joins_tenants(relation, owned) or any(
+        _leads_to_tenants(mapper, owned, seen) for mapper in relation.mapper.self_and_descendants
+    )
+
+
+def _leads_to_tenants(
+    mapper: Mapper[Any],
+    owned: Mapping[Any, type[Any]],
+    seen: set[RelationshipProperty[Any]],
+) -> bool:
+    # A deferred column counts too: the panel asks for all columns.
+    return (
         not owned.keys().isdisjoint(mapper.tables)
-        or any(not attr.deferred and _is_query_for(owned, attr) for attr in mapper.column_attrs)
+        or any(_is_query_for(owned, attr) for attr in mapper.column_attrs)
         or any(_is_eager(r) and _loads_tenants(r, owned, seen) for r in mapper.relationships)
-        for mapper in relation.mapper.self_and_descendants
     )
 
 
@@ -174,7 +228,7 @@ def _tenants_keys(model: type[Any]) -> set[str]:
     """Follow the foreign keys of the tenant's column to the key of the tenant itself.
 
     They can take a detour: ``(company_id, order_id)`` can refer to an order, and only the order's
-    ``company_id`` to the company. This is empty if they don't end at the key of a table.
+    ``company_id`` to the company. This is empty if they don't end at a column that names one row.
     """
     found, seen = set[str](), set[Any]()
     queue: list[Any] = [sa.inspect(model).columns[tenant_of(model)]]
@@ -183,12 +237,20 @@ def _tenants_keys(model: type[Any]) -> set[str]:
         if column in seen:
             continue
         seen.add(column)
-        if not column.foreign_keys and column.primary_key and len(column.table.primary_key) == 1:
+        if not column.foreign_keys and _names_one_row(column):
             found.add(f"{column.table.fullname}.{column.name}")
         for key in column.foreign_keys:
             with suppress(NoReferenceError):  # the app has no model for that table
                 queue.append(key.column)
     return found
+
+
+def _names_one_row(column: sa.Column[Any]) -> bool:
+    """Return whether no two rows of its table can have the same value in a column."""
+    table = column.table
+    unique = [c.columns for c in table.constraints if isinstance(c, _UNIQUE_CONSTRAINTS)]
+    unique += [index.columns for index in table.indexes if index.unique]
+    return any(list(columns) == [column] for columns in unique)
 
 
 async def save(session: AsyncSession, *, of_tenants: bool) -> None:

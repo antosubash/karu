@@ -61,6 +61,7 @@ class CompiledRoute:
     specificity: tuple[int, int, tuple[int, ...], int]
     precognitive: bool = False
     shareable: bool = False
+    error_views: str = ""
     openapi: OpenAPIMeta | None = None
     param_types: Mapping[str, str] = field(default_factory=dict)
 
@@ -128,6 +129,7 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         specificity=specificity_key(pattern),
         precognitive=route.is_precognitive,
         shareable=route.is_shareable,
+        error_views=route.error_views,
         openapi=route.route_openapi,
         param_types=param_types,
     )

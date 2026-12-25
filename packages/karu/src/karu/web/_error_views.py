@@ -1,4 +1,7 @@
-"""HTML error-view convention: ``errors/<status>`` then ``errors/<N>xx`` from the app's views."""
+"""HTML error-view convention: ``errors/<status>`` then ``errors/<N>xx``.
+
+A route group with ``error_views()`` looks in that view namespace first, then in the app's views.
+"""
 
 from __future__ import annotations
 
@@ -16,9 +19,10 @@ __all__ = ["error_view_names", "render_error_view"]
 _logger = logging.getLogger("karu.web")
 
 
-def error_view_names(status: int) -> tuple[str, str]:
+def error_view_names(status: int, namespace: str = "") -> tuple[str, ...]:
     """Template names tried, in order, for an HTML error response with ``status``."""
-    return (f"errors/{status}", f"errors/{status // 100}xx")
+    names = (f"errors/{status}", f"errors/{status // 100}xx")
+    return (*(f"{namespace}::{name}" for name in names), *names) if namespace else names
 
 
 def render_error_view(
@@ -40,7 +44,7 @@ def render_error_view(
     exists = getattr(views, "exists", None)
     if not callable(exists):
         return None
-    for name in error_view_names(status):
+    for name in error_view_names(status, request.error_views):
         if not exists(name):
             continue
         context = {

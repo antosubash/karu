@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 
 from karu._internal.clock import ensure_utc
 from karu._internal.errors import InvalidSignatureError
@@ -244,6 +244,19 @@ class Generator:
         """Build an absolute URL for a named route."""
         path, extra_query, domain = self._resolve_route_parts(name, params, named_params)
         return self._build_url(path, _encode_query(extra_query), domain=domain)
+
+    def route_path(self, name: str, *params: Any, **named_params: Any) -> str:
+        """Build the address of a named route without scheme and host, for links within the app.
+
+        The browser stays on the host it is on, also when that isn't ``APP_URL``. A route with a
+        domain of its own keeps its full address.
+        """
+        path, extra_query, domain = self._resolve_route_parts(name, params, named_params)
+        url = self._build_url(path, _encode_query(extra_query), domain=domain)
+        if self._fixed_domain(domain):
+            return url
+        # A path that starts with two slashes, as with an empty parameter, would name another host.
+        return "/" + urlunsplit(urlsplit(url)._replace(scheme="", netloc="")).lstrip("/")
 
     def signed_route(self, name: str, *params: Any, **named_params: Any) -> str:
         """Build a permanently signed URL for a named route."""

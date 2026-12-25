@@ -26,12 +26,13 @@ class RequestExtMixin:
     """Slotted helper methods mixed into Request to keep web/request.py modular and compact."""
 
     __slots__ = (
-        "_after_response", "_app", "_background_tasks", "_cookies", "_form_data", "_is_shareable",
-        "_precognitive", "_reason", "_request_id", "_session", "_vary",
+        "_after_response", "_app", "_background_tasks", "_cookies", "_error_views", "_form_data",
+        "_is_shareable", "_precognitive", "_reason", "_request_id", "_session", "_vary",
     )  # fmt: skip
 
     _app: Any
     _session: Any
+    _error_views: str
     _is_shareable: bool
     _precognitive: bool
     _reason: str | None
@@ -81,6 +82,11 @@ class RequestExtMixin:
         """Say that the visitor and their language don't matter, as for a script or an image."""
         language = ("cookie", "accept-language")
         self._vary = tuple(h for h in self._vary if h.lower() not in language)
+
+    @property
+    def error_views(self) -> str:
+        """The view namespace of the route's own error pages, or ``""``."""
+        return self._error_views
 
     @property
     def precognitive(self) -> bool:

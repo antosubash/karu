@@ -6,7 +6,9 @@ import io
 from pathlib import Path
 from typing import Any
 
-from karu import Options, Routes
+import pytest
+
+from karu import App, Options, Routes, StartupError
 from karu.config import LogConfig
 from karu.config.env import read_testing_env
 from karu.db import CheckViolationError, NotFoundError, UniqueViolationError, translate_db_error
@@ -238,3 +240,59 @@ async def test_a_grouped_api_fallback_runs_the_group_of_the_api_stack() -> None:
     options = Options(env=read_testing_env({}), routes=Routes(api=routes))
     async with TestClient(options) as client:
         (await client.get("/api/nope", headers=_JSON)).assert_status(403)
+
+
+async def test_a_package_shows_its_own_error_pages(tmp_path: Path) -> None:
+    async def missing(request: Request) -> Response:
+        raise NotFoundError()
+
+    async def refused(request: Request) -> Response:
+        raise ForbiddenError()
+
+    async def failed(request: Request) -> Response:
+        raise RuntimeError("secret detail")
+
+    def routes(router: Router) -> None:
+        router.error_views("billing").prefix("/billing").group(package_routes)
+        router.get("/missing", missing).name("billing.name-of-the-app")
+
+    def package_routes(router: Router) -> None:
+        router.get("/missing", missing)
+        router.get("/refused", refused)
+        router.prefix("/deep").group(lambda deep: deep.get("/failed", failed))
+
+    app_views, package_views = tmp_path / "views", tmp_path / "package"
+    for folder, owner in ((app_views, "app"), (package_views, "package")):
+        (folder / "errors").mkdir(parents=True)
+        (folder / "errors/404.html").write_text(f"{owner}: {{{{ message }}}}")
+    (app_views / "errors/403.html").write_text("app: no")
+    (package_views / "errors/5xx.html").write_text("package: {{ message }}")
+
+    env = {"APP_DEBUG": "false"}
+    options = _options(
+        routes,
+        env=env,
+        views_path=str(app_views),
+        register=lambda r: r.views("billing", package_views),
+    )
+    async with TestClient(options) as client:
+        shown = {
+            path: (await client.get(path, headers=_HTML)).text
+            for path in ("/billing/missing", "/billing/refused", "/billing/deep/failed", "/missing")
+        }
+    assert shown["/billing/missing"].startswith("package: ")
+    assert shown["/billing/refused"] == "app: no"
+    assert shown["/billing/deep/failed"] == "package: Internal Server Error"
+    assert shown["/missing"].startswith("app: ")
+
+
+def test_error_views_of_an_unknown_namespace_stop_the_app() -> None:
+    def routes(router: Router) -> None:
+        router.error_views("biling").get("/", _never)
+
+    with pytest.raises(StartupError, match="biling"):
+        App(Options(env=read_testing_env(), routes=Routes(web=routes)))
+
+
+async def _never(request: Request) -> Response:
+    raise NotImplementedError

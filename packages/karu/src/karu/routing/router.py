@@ -44,7 +44,7 @@ class Router:
         return self
 
     def _add(self, methods: Sequence[str], uri: str, handler: Handler) -> Route:
-        prefix = name_prefix = domain = ""
+        prefix = name_prefix = domain = error_views = ""
         stack = self._default_stack
         mw: tuple[Any, ...] = ()
         without: list[Any] = []
@@ -77,6 +77,7 @@ class Router:
                 precognitive = scope.precognitive
             if scope.shareable is not None:
                 shareable = scope.shareable
+            error_views = scope.error_views or error_views
 
         where = f"{'/'.join(methods)} {uri}"
         kind = "WebSocket handler" if WEBSOCKET_METHOD in methods else "route handler"
@@ -96,6 +97,7 @@ class Router:
             is_json_only=json_only,
             is_precognitive=precognitive,
             is_shareable=shareable,
+            error_views=error_views,
             _name_prefix=name_prefix,
         )
         self._routes.append(route)
@@ -180,7 +182,7 @@ class Router:
             unusable = (
                 scope.prefix, scope.domain, scope.constraints, scope.limits,
                 scope.timeout is not None, scope.json_only is not None,
-                scope.precognitive is not None,
+                scope.precognitive is not None, scope.error_views,
             )  # fmt: skip
             if any(unusable):
                 raise ValueError(
@@ -224,6 +226,9 @@ class Router:
 
     def json_only(self, flag: bool = True) -> RouteGroup:
         return RouteGroup(self).json_only(flag)
+
+    def error_views(self, namespace: str) -> RouteGroup:
+        return RouteGroup(self).error_views(namespace)
 
     def precognitive(self, flag: bool = True) -> RouteGroup:
         return RouteGroup(self).precognitive(flag)

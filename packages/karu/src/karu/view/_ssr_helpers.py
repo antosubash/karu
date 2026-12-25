@@ -92,15 +92,23 @@ def _error(key: str, bag: str = "default") -> str | None:
     return msgs[0] if msgs else None
 
 
-def _route(name: str, *params: Any, **named: Any) -> str:
+def _app_of(helper: str) -> Any:
     unit = current_unit()
     app = unit.app if unit is not None else None
     if app is None:
         raise ScopeError(
-            "route() template helper requires an active App/UnitScope; render views "
+            f"{helper}() template helper requires an active App/UnitScope; render views "
             "inside a request or `async with app.scope(): ...`."
         )
-    return str(app.url_for(name, *params, **named))
+    return app
+
+
+def _route(name: str, *params: Any, **named: Any) -> str:
+    return str(_app_of("route").url_for(name, *params, **named))
+
+
+def _route_path(name: str, *params: Any, **named: Any) -> str:
+    return str(_app_of("route_path").urls.route_path(name, *params, **named))
 
 
 def _auth_user(cls: type[Any] | None = None) -> Any | None:
@@ -143,6 +151,7 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("errors", _errors)
     engine.register_function("error", _error)
     engine.register_function("route", _route)
+    engine.register_function("route_path", _route_path)
     engine.register_function("auth_user", _auth_user)
     engine.register_function("_", gettext)
     engine.register_function("gettext", gettext)

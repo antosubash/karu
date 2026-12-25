@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
-from browser_helpers import import_playwright_async, launch_chromium
+from browser_helpers import COLORS_BEHIND_TEXT, import_playwright_async, launch_chromium
 from pages_app import PASSWORD, app_options, create_user
 
+from karu.brand import Brand, ColorPair, ThemeTokens, contrast_ratio
 from karu.testing import live_server
 from karu_pages import Component, PagesPackage, Prop, anyone
 
@@ -129,4 +131,67 @@ async def test_editor_keeps_work_through_refused_values_sign_out_and_reload(tmp_
         await page.click("[data-palette-type=heading]")
         await expect(page.locator("#kp-palette")).to_be_hidden()
         await expect(blocks).to_have_count(5)
+        await browser.close()
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("mode", "accent"), [("light", "rgb(153, 0, 0)"), ("dark", "rgb(255, 153, 153)")]
+)
+async def test_the_brand_reaches_the_editor(tmp_path: Any, mode: Any, accent: str) -> None:
+    playwright = import_playwright_async()
+    brand = Brand(
+        name="Bakery",
+        favicon="/static/bread.svg",
+        tokens=ThemeTokens(
+            accent=ColorPair("#990000", "#ff9999"), on_accent=ColorPair("#ffffff", "#220000")
+        ),
+    )
+    options = replace(
+        app_options(
+            PagesPackage(can_edit=anyone), DB_URL=f"sqlite+aiosqlite:///{tmp_path / 'p.sqlite'}"
+        ),
+        brand=brand,
+    )
+    async with live_server(options) as server, playwright.async_playwright() as pw:
+        async with server.app.scope():
+            await server.app.migrator().run()
+        await create_user(server)
+        browser = await launch_chromium(pw)
+        page = await browser.new_page(
+            color_scheme=mode, viewport={"width": 390, "height": 800}, has_touch=True
+        )
+
+        async def style(selector: str, name: str) -> str:
+            script = "(e, name) => getComputedStyle(e)[name]"
+            return await page.locator(selector).first.evaluate(script, name)
+
+        await page.goto(f"{server.url}/builder/login")
+        assert await style("button[type=submit]", "backgroundColor") == accent
+        assert await page.locator("link[rel=icon]").get_attribute("href") == "/static/bread.svg"
+        assert await style("#email", "fontSize") == "16px"  # smaller text makes iPhones zoom in
+        box = await page.locator("#email").bounding_box()
+        assert box is not None and box["height"] >= 44
+        await _sign_in(page)
+        await page.goto(f"{server.url}/builder/new")
+        await page.fill("#title", "Home")
+        await page.fill("#slug", "!!!")
+        await page.click("main form button[type=submit]")
+        await page.wait_for_selector("#slug-error")
+        assert await page.locator("#slug").get_attribute("aria-describedby") == "slug-error"
+        await page.fill("#slug", "home")
+        await page.click("main form button[type=submit]")
+
+        await page.wait_for_selector("#kp-publish-btn")
+        assert await style("#kp-publish-btn", "backgroundColor") == accent
+        for part in ("#kp-publish-btn", "#kp-status-pill", ".kp-tab-btn.is-active"):
+            text, back = await page.locator(part).evaluate(COLORS_BEHIND_TEXT)
+            assert contrast_ratio(text, back) >= 4.5, part
+        await page.evaluate(
+            "document.getElementById('kp-media-modal').classList.remove('kp-hidden')"
+        )
+        assert await style("#kp-media-modal .kp-modal-card", "backgroundColor") not in (
+            "rgba(0, 0, 0, 0)",
+            "transparent",
+        )
         await browser.close()

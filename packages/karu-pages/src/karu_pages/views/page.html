@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>{% block title %}{% endblock %} · {{ _("Page Builder") }}</title>
+  <title>{% block title %}{% endblock %} · {{ brand.name or _("Page Builder") }}</title>
+  {% if brand.favicon %}<link rel="icon" href="{{ brand.favicon }}"{% if brand.favicon_type %} type="{{ brand.favicon_type }}"{% endif %}>{% endif %}
+  {% if brand.apple_touch_icon %}<link rel="apple-touch-icon" sizes="180x180" href="{{ brand.apple_touch_icon }}">{% endif %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ vendor_asset('pages', 'editor.css') }}">
   {% block head_extra %}{% endblock %}

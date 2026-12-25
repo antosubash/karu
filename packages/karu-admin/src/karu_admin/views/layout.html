@@ -33,6 +33,9 @@
       {% for item in menu %}
       <li><a href="{{ route_path('admin.records.index', item.name) }}"{% if section and section.name == item.name %} aria-current="page"{% endif %}>{{ _(item.label) }}</a></li>
       {% endfor %}
+      {% if builder_path %}
+      <li><a href="{{ builder_path }}">{{ _("Page builder") }}</a></li>
+      {% endif %}
       {% if can_operate %}
       <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
       <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>

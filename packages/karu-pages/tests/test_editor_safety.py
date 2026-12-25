@@ -202,7 +202,7 @@ def _bootstrap(html: str) -> dict:
     return jsonlib.loads(html[start : html.index("</script>", start)])
 
 
-async def test_builder_links_to_the_admin_panel_and_shares_its_sign_in() -> None:
+async def test_builder_and_admin_panel_link_each_other_and_share_their_sign_in() -> None:
     alone = app_options(PagesPackage(can_edit=anyone))
     async with Browser(alone) as client, client.refresh_database():
         await create_user(client)
@@ -216,7 +216,20 @@ async def test_builder_links_to_the_admin_panel_and_shares_its_sign_in() -> None
         await create_user(client)
         await sign_in(client)
         (await client.get("/builder")).assert_ok().assert_see('href="/admin"')
-        (await client.get("/admin")).assert_ok()
+        (await client.get("/admin")).assert_ok().assert_see('href="/builder"')
+
+
+async def test_the_panel_links_no_builder_for_the_apps_own_pages() -> None:
+    def routes(router: Router) -> None:
+        router.get("/pages", _nothing).name("pages.index")
+
+    options = replace(app_options(), packages=(AdminPackage(can_enter=any_admin),))
+    async with (
+        Browser(replace(options, routes=Routes(web=routes))) as client,
+        client.refresh_database(),
+    ):
+        client.acting_as(await create_user(client))
+        (await client.get("/admin")).assert_ok().assert_dont_see('href="/pages"')
 
 
 async def test_builder_ignores_an_app_route_that_needs_parameters() -> None:

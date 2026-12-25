@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from admin_app import Browser, app_options, signed_in
 from karu import db, workflow
-from karu.queue import JobEnvelope, MemoryDriver
+from karu.queue import JobEnvelope, MemoryDriver, job
 from karu.schedule import Schedule
 from karu.workflow import Workflow, WorkflowContext, workflows_migration
 
@@ -29,6 +29,10 @@ class Order(Workflow):
 
     async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         raise workflow.FatalStepError("card refused")
+
+
+@job(name="send_mail")
+async def send_mail() -> None: ...
 
 
 def _broken() -> None:
@@ -54,6 +58,7 @@ async def _open(
         ),
         queue_connections={"memory": MemoryDriver()},
         schedule=_tasks,
+        jobs=(send_mail,),
         workflows=(Order,),
     )
     async with signed_in(options) as client:
@@ -98,6 +103,16 @@ async def test_late_tasks_and_runs_without_a_worker(database: str) -> None:
         page = await client.get("/admin")
         page.assert_see_text("1 scheduled task is late. Is schedule:work running?")
         page.assert_see_text("Some workflow runs lost their worker halfway.")
+
+
+async def test_a_queue_that_no_worker_reads() -> None:
+    async with _open() as client:
+        await client.app.queue.dispatch(send_mail(), queue="mail")
+        client.travel(timedelta(minutes=4))
+        (await client.get("/admin")).assert_see_text(FINE)
+        client.travel(timedelta(minutes=2))
+        page = await client.get("/admin")
+        page.assert_see_text("Jobs have waited for more than 5 minutes on 1 queue: mail.")
 
 
 async def test_old_and_many_runs_are_found(monkeypatch: pytest.MonkeyPatch) -> None:

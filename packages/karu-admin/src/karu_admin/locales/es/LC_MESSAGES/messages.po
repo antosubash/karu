@@ -153,6 +153,14 @@ msgstr "Historial"
 msgid "Job"
 msgstr "Trabajo"
 
+#: attention.py
+#, python-brace-format
+msgid "Jobs have waited for more than 5 minutes on {n} queue: {names}. Is queue:work running?"
+msgid_plural "Jobs have waited for more than 5 minutes on {n} queues: {names}. Is queue:work running?"
+msgstr[0] "Hay trabajos que esperan desde hace más de 5 minutos en {n} cola: {names}. ¿Está en marcha queue:work?"
+msgstr[1] "Hay trabajos que esperan desde hace más de 5 minutos en {n} de colas: {names}. ¿Está en marcha queue:work?"
+msgstr[2] "Hay trabajos que esperan desde hace más de 5 minutos en {n} colas: {names}. ¿Está en marcha queue:work?"
+
 #: views/records/index.html
 msgid "Kind of records"
 msgstr "Tipo de registros"
@@ -578,6 +586,10 @@ msgid "the newest {n} are shown"
 msgstr "se muestran los {n} más recientes"
 
 #: attention.py
+msgid "the queues"
+msgstr "las colas"
+
+#: attention.py
 msgid "the schedule"
 msgstr "la programación"
 
@@ -658,3 +670,4 @@ msgid_plural "{n} workflow runs failed in the last 7 days."
 msgstr[0] "{n} ejecución de flujos de trabajo falló en los últimos 7 días."
 msgstr[1] "{n} de ejecuciones de flujos de trabajo fallaron en los últimos 7 días."
 msgstr[2] "{n} ejecuciones de flujos de trabajo fallaron en los últimos 7 días."
+

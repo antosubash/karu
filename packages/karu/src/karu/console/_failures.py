@@ -11,7 +11,8 @@ __all__ = ["service_failure"]
 
 # Errors of these packages come from the database or Redis.
 _SERVICE_PACKAGES = frozenset({"sqlalchemy", "redis", "psycopg", "sqlite3", "aiosqlite"})
-_MISSING_TABLE = re.compile(r'no such table|relation "[^"]*" does not exist')
+# Not PostgreSQL's 'column "x" of relation "y" does not exist', which is about the column.
+_MISSING_TABLE = re.compile(r'no such table|(?<!of )relation "[^"]*" does not exist')
 # What a known failure says (lower case), and what to do about it. A failure that matches none
 # of these may well be a mistake in the code, so it keeps its traceback.
 _REMEDIES = (

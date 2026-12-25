@@ -88,6 +88,7 @@ async def test_migrate_status_lists_migrations_that_are_gone(tmp_path: Any) -> N
     [
         sqlite3.OperationalError('near "SELEC": syntax error'),
         sqlite3.ProgrammingError("Incorrect number of bindings supplied."),
+        sqlite3.ProgrammingError('column "x" of relation "users" does not exist'),
     ],
 )
 async def test_a_bad_query_keeps_its_traceback(error: Exception) -> None:

@@ -180,21 +180,23 @@ class _Scrubber:
     def _scrub_member(self, member: Enum, parents: tuple[int, ...]) -> Any:
         """Return ``member`` itself, unless its value holds a secret or its name says so."""
         value = member.value
+        # An empty flag has no name, and a number is more often an error code than a secret.
+        is_secret = bool(member.name) and self._names_secret(member.name)
+        if is_secret and not isinstance(value, int) and not self._is_field_name(value, member.name):
+            return REDACTED
         if isinstance(value, _PLAIN_TYPES):
             return member
-        # An empty flag has no name, and ``PASSWORD = "password"`` holds the name of a field.
-        if member.name and self._names_secret(member.name) and not self._is_field_name(value):
-            return REDACTED
         before = value if isinstance(value, str) else repr(value)
         cleaned = self.scrub(value, parents=parents)
         shown = cleaned if isinstance(cleaned, str) else repr(cleaned)
         return member if shown == before else cleaned
 
-    def _is_field_name(self, value: Any) -> bool:
-        if not isinstance(value, str):
+    def _is_field_name(self, value: Any, member_name: str) -> bool:
+        """Whether ``value`` is the name of a field, as in ``RESET = "password_reset_token"``."""
+        if not isinstance(value, str) or not self._names_secret(value):
             return False
-        is_word = value.isidentifier() and not any(letter.isdigit() for letter in value)
-        return normalize_key(value) in SECRET_KEYS or (is_word and self._names_secret(value))
+        name, field = normalize_key(member_name), normalize_key(value)
+        return field in SECRET_KEYS | self._extra_keys or field.endswith(name)
 
     def _names_secret(self, key: str) -> bool:
         return names_secret(key, self._extra_keys)

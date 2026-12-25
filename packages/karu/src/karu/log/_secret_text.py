@@ -62,7 +62,7 @@ _WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _SEPARATOR_RE = re.compile(r"(?:%[0-9a-f]{2}|[-_.:$\[\]])+")
 _PART_END_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}|[.:$\[\]])+")
 # In ``password[0]``, ``password[first]`` and ``token[]``.
-_INDEX_RE = re.compile(r"(?:\[[\w-]{0,64}\]|%5B[\w-]{0,64}%5D|\.\d{1,9}){1,4}\Z", re.IGNORECASE)
+_INDEX_RE = re.compile(r"(?:\[[\w-]{0,64}\]|%5B[\w-]{0,64}%5D|\.\d{1,9})\Z", re.IGNORECASE)
 # In ``API key`` and ``Client Secret``, but not in "Enter a valid token".
 _TWO_WORDS_RE = re.compile(
     r"(access|api|app|auth|client|csrf|database|db|private|refresh|secret|user)"
@@ -79,7 +79,9 @@ def normalize_key(key: str) -> str:
 
 
 def normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
-    return frozenset(name for key in extra_secret_keys if key and (name := normalize_key(key)))
+    return frozenset(
+        name for key in extra_secret_keys if key and (name := normalize_key(key.replace(" ", "_")))
+    )
 
 
 def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
@@ -90,12 +92,14 @@ def names_secret(key: str, extra_keys: frozenset[str]) -> bool:
 
 @lru_cache(maxsize=1024)
 def _is_secret_name(key: str, extra_keys: frozenset[str]) -> bool:
-    before_index = _INDEX_RE.sub("", key)
     suffixes = (*_SECRET_KEY_SUFFIXES, *(f"_{name}" for name in extra_keys))
     last_part = next(filter(None, reversed(_PART_END_RE.split(key))), "")  # of ``card[pin]``
+    names = [key, last_part]
+    for _ in range(4):  # ``user[password][first][0]``
+        names.append(_INDEX_RE.sub("", names[-1] if len(names) > 2 else key))
     return any(
         name in SECRET_KEYS or name in extra_keys or name.endswith(suffixes)
-        for text in (key, last_part, before_index)
+        for text in names
         for name in (normalize_key(text), normalize_key(_WORD_START_RE.sub("_", text)))
     )
 
@@ -168,16 +172,11 @@ _BARE = rf"(?:[^\s,)\]}}&'\"]|[,&'\")\]}}]{_INSIDE_VALUE})++"
 _QUOTED_VALUE_RE = re.compile(_QUOTED, re.DOTALL)
 _BARE_VALUE_RE = re.compile(_BARE)
 _OPENING_BRACKET_RE = re.compile(r"[\w.]*[(\[{]")
-# Brackets in a string don't count. A quote without a second one is an ordinary character.
-_TO_NEXT_BRACKET_RE = re.compile(
-    r"""(?:(?<!\\)(\\++)(['"])[^\n]{0,500}?(?<!\\)\1\2|'(?:[^'\\\n]|\\.){0,500}+'"""
-    r"""|"(?:[^"\\\n]|\\.){0,500}+"|[^()\[\]{}])*+([()\[\]{}])"""
-)
 _FLAT_RE = re.compile(r"[^()\[\]{}]*+[)\]}]")
-_MAX_SCANNED = 2_000
-_CLOSING = {"(": ")", "[": "]", "{": "}"}
-_MAX_NESTED = 16
-_LINE_RE = re.compile(r"[^\n]*")
+_OPENING_BRACKETS = ("(", "[", "{")
+_CLOSING_BRACKETS = (")", "]", "}")
+_MAX_NESTED_LINES = 20
+_MAX_NESTED_LENGTH = 2_000
 # What a value goes on with in source code: ``api_key: str | None = 'x'`` and ``f(x) or 'y'``.
 _CONTINUED_RE = re.compile(
     r"[ \t]*+(?:(?:\|[ \t]*+[\w.\[\]]++[ \t]*+)*+=(?!=)[ \t]*+"
@@ -189,7 +188,7 @@ _BLOCK_RE = re.compile(r"[|>][-+\d]{0,2}[ \t]*+(?:#[^\r\n]*+)?(?=\r?\n)")
 # but in ``f(cookie=make(a), b=1)`` the value ends before the comma.
 _HEADER_NAMES = ("authorization", "cookie")
 _HEADER_OBJECT_END_RE = re.compile(r"[ \t]*+(?:[,)\]}\r\n]|\Z)")
-_NONE_RE = re.compile(r"None\b")
+_NONE_RE = re.compile(r"None(?=[ \t]*+(?:[,)\]}\r\n]|\Z))")
 _OPENING_QUOTE_RE = re.compile(r"\\{0,64}['\"]\Z")
 
 # Every match of a pattern above has one of these characters, which
@@ -292,8 +291,9 @@ def _find_value_end(text: str, field: re.Match[str]) -> int:
     if block := _BLOCK_RE.match(text, start):
         return _find_block_end(text, field.start(), block.end())
     # A collection isn't part of a URL, as in ``x&credentials=['a', 'b']``.
-    in_query = text[max(0, field.start() - 1)] in "?&" and text[start : start + 1] not in _CLOSING
-    if in_query and (value := _QUERY_VALUE_RE.match(text, start)):
+    in_query = field.lastindex == 1 and text[max(0, field.start() - 1)] in "?&"
+    is_text = not text.startswith(_OPENING_BRACKETS, start)
+    if in_query and is_text and (value := _QUERY_VALUE_RE.match(text, start)):
         end = value.end()
     else:
         end = _find_one_end(text, start)
@@ -306,7 +306,7 @@ def _find_value_end(text: str, field: re.Match[str]) -> int:
 def _find_one_end(text: str, start: int) -> int:
     end = _find_object_end(text, start)
     # After a string nothing follows, but after a call it can, as in ``make(a).key``.
-    if end > start and text[end - 1] not in _CLOSING.values():
+    if end > start and text[end - 1] not in _CLOSING_BRACKETS:
         return end
     bare = _BARE_VALUE_RE.match(text, end)
     return bare.end() if bare else end
@@ -319,30 +319,38 @@ def _find_object_end(text: str, start: int) -> int:
     opening = _OPENING_BRACKET_RE.match(text, start)
     if opening is None:
         return start
-    line = _LINE_RE.match(text, opening.end())
-    end_of_line = line.end() if line else len(text)
     flat = _FLAT_RE.match(text, opening.end())
-    end = _find_closing_bracket(text, opening.end())
-    if flat is None and (end is None or opening.end() > start + 1):
-        # It isn't closed, or it is a nested call: source code, where more of it can follow.
-        return max(end or 0, end_of_line)
-    return max(end or 0, flat.end() if flat else 0)
+    if flat is None:
+        return _find_nested_end(text, opening.end())
+    if any(flat[0].count(quote) % 2 for quote in "'\""):  # the bracket is in a string: ['p]w']
+        return max(flat.end(), _find_nested_end(text, opening.end()))
+    return flat.end()
 
 
-def _find_closing_bracket(text: str, position: int) -> int | None:
-    """Where the collection ends whose opening bracket is right before ``position``."""
-    stop = position + _MAX_SCANNED  # what isn't closed must not be searched again and again
-    expected = [_CLOSING[text[position - 1]]]
-    while expected:
-        found = _TO_NEXT_BRACKET_RE.match(text, position, stop)
-        if found is None or len(expected) > _MAX_NESTED:
-            return None
-        bracket, position = found[3], found.end()
-        if bracket in _CLOSING:
-            expected.append(_CLOSING[bracket])
-        elif bracket != expected.pop():
-            return None
-    return position
+def _find_nested_end(text: str, start: int) -> int:
+    """The end of the line on which a collection ends that has others in it.
+
+    Never the closing bracket itself: a bracket in a string, a string that was cut off or a call
+    after the collection would make it the wrong one. A collection that isn't closed ends with
+    its first line.
+    """
+    depth = 1
+    first_end = None
+    position = start
+    for _ in range(_MAX_NESTED_LINES):
+        end = text.find("\n", position)
+        if end < 0:
+            end = len(text)
+        if first_end is None:
+            first_end = end
+        depth += sum(text.count(bracket, position, end) for bracket in _OPENING_BRACKETS)
+        depth -= sum(text.count(bracket, position, end) for bracket in _CLOSING_BRACKETS)
+        if depth <= 0:
+            return end
+        position = end + 1
+        if position - start > _MAX_NESTED_LENGTH or position > len(text):
+            break
+    return len(text) if first_end is None else first_end
 
 
 def _find_block_end(text: str, start: int, end: int) -> int:

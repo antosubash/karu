@@ -24,7 +24,6 @@ _HELPERS = {
     "_FLAT_RE",
     "_HEADER_OBJECT_END_RE",
     "_INDEX_RE",
-    "_LINE_RE",
     "_MAY_HOLD_SECRET_RE",
     "_NONE_RE",
     "_OPENING_BRACKET_RE",
@@ -33,7 +32,6 @@ _HELPERS = {
     "_QUERY_VALUE_RE",
     "_QUOTED_VALUE_RE",
     "_SEPARATOR_RE",
-    "_TO_NEXT_BRACKET_RE",
     "_TWO_WORDS_RE",
     "_WORD_START_RE",
 }

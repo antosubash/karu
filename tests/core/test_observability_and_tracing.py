@@ -348,9 +348,12 @@ async def test_recording_tracer_automatic_spans_and_secret_safety() -> None:
 
     dispatch_spans = tracer.find("queue.dispatch")
     assert len(dispatch_spans) == 1
+    job_id = dispatch_spans[0].attributes["messaging.message.id"]
+    assert job_id
     assert dispatch_spans[0].attributes == {
         "messaging.system": "karu",
         "messaging.destination.name": "mail",
+        "messaging.message.id": job_id,
         "karu.job.name": f"{_EmailJob.__module__}.{_EmailJob.__qualname__}",
     }
 
@@ -359,6 +362,7 @@ async def test_recording_tracer_automatic_spans_and_secret_safety() -> None:
     assert process_spans[0].attributes == {
         "messaging.system": "karu",
         "messaging.destination.name": "mail",
+        "messaging.message.id": job_id,
         "karu.job.name": f"{_EmailJob.__module__}.{_EmailJob.__qualname__}",
     }
 

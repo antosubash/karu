@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
-from karu._internal.routepattern import PARAM_TYPE_PATTERNS
+from karu._internal.routepattern import PARAM_TYPE_PATTERNS, PatternConstraint
 from karu.middleware.base import exclude_middleware
 from karu.web.body import Limits
 from karu.web.request import Request
@@ -25,11 +25,9 @@ __all__ = ["Constraint", "GroupScope", "Handler", "Route", "RouteGroup", "join_p
 
 def _to_constraint_fn(constraint: Constraint) -> Callable[[str], bool]:
     if isinstance(constraint, str):
-        compiled = re.compile(constraint)
-        return lambda val: compiled.fullmatch(val) is not None
+        return PatternConstraint(re.compile(constraint))
     if isinstance(constraint, re.Pattern):
-        compiled = constraint
-        return lambda val: compiled.fullmatch(val) is not None
+        return PatternConstraint(constraint)
     return constraint
 
 

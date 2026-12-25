@@ -59,9 +59,12 @@ def status_phrase(status: int) -> str:
 _EXTRA_PHRASES: dict[int, str] = {419: "Page Expired"}
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, kw_only=True)
 class Response:
-    """Pure Karu HTTP response supporting buffered bodies, streaming/SSE, and FileResponse."""
+    """Pure Karu HTTP response supporting buffered bodies, streaming/SSE, and FileResponse.
+
+    Its fields are passed by name: ``Response(body=data, media_type="application/xml")``.
+    """
 
     status: int = 200
     headers: MutableHeaders = field(default_factory=MutableHeaders)

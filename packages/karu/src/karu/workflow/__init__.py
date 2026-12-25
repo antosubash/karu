@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from karu._internal.scope import require_app
@@ -84,6 +85,7 @@ __all__ = [
     "WorkflowStore",
     "WorkflowTimeoutError",
     "cancel",
+    "count_runs",
     "create_workflow_tables",
     "fatal",
     "history",
@@ -155,6 +157,23 @@ async def list_runs(
         workflow_name=workflow_name, status=status, limit=limit, offset=offset
     )
     return runs_list
+
+
+async def count_runs(
+    *,
+    workflow_name: str | None = None,
+    status: WorkflowStatus | None = None,
+    updated_since: datetime | None = None,
+) -> int:
+    """Count the active App's workflow runs, optionally those changed since a time.
+
+    A time without a zone is in UTC.
+    """
+    app = require_app("karu.workflow.count_runs")
+    count: int = await app.workflows.count_runs(
+        workflow_name=workflow_name, status=status, updated_since=updated_since
+    )
+    return count
 
 
 async def runs(filter: RunFilter | None = None) -> list[RunSummary]:

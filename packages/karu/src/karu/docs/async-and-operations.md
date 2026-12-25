@@ -251,7 +251,7 @@ class OrderWorkflow(Workflow):
 - **Deploying a new workflow.** Update the workers before the code that starts it: a worker that doesn't know a workflow fails its run. `workflow:retry` then starts it again.
 - **When the queue is down,** `start()` and `signal()` still save the run or signal. They log the error, and `workflow:recover` queues the run later, so schedule it (see below).
 - **Queue driver.** Sleeps and timeouts are delayed jobs, so use `QUEUE_DRIVER=database` or `redis`. The default `sync` driver can't delay a job: a run that sleeps there logs a warning and stays `waiting` until `workflow:recover` runs. In a test with `sync`, the database store and `refresh_database()`, start children one after another: they share one transaction.
-- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `runs` (returns `RunSummary` items filtered by `RunFilter`), `history`, `verify_claim_token`, `resume_with_token`, `resume_with_link`, `resume_routes`, `fatal`.
+- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `count_runs` (by `workflow_name=`, `status=` and `updated_since=`, in UTC if it has no zone), `runs` (returns `RunSummary` items filtered by `RunFilter`), `history`, `verify_claim_token`, `resume_with_token`, `resume_with_link`, `resume_routes`, `fatal`.
 - CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`, `workflow:recover`, `workflow:prune [--hours=24]`.
 
 **Handling a failed step.**

@@ -95,14 +95,29 @@ class MemoryWorkflowStore:
     ) -> list[WorkflowRun]:
         cap = max(0, int(limit))
         skip = max(0, int(offset))
-        async with self._lock:
-            items = list(self._runs.values())
-        if workflow_name is not None:
-            items = [r for r in items if r.name == workflow_name]
-        if status is not None:
-            items = [r for r in items if r.status == status]
+        items = await self._matching(workflow_name, status)
         items.sort(key=lambda r: (r.created_at, r.id), reverse=True)
         return [_copy(r) for r in items[skip : skip + cap]]
+
+    async def count_runs(
+        self,
+        *,
+        workflow_name: str | None = None,
+        status: WorkflowStatus | None = None,
+        updated_since: datetime | None = None,
+    ) -> int:
+        items = await self._matching(workflow_name, status)
+        return sum(updated_since is None or run.updated_at >= updated_since for run in items)
+
+    async def _matching(
+        self, workflow_name: str | None, status: WorkflowStatus | None
+    ) -> list[WorkflowRun]:
+        async with self._lock:
+            return [
+                run
+                for run in self._runs.values()
+                if workflow_name in (None, run.name) and status in (None, run.status)
+            ]
 
     async def list_stranded(
         self, *, overdue_since: datetime, limit: int = 1000

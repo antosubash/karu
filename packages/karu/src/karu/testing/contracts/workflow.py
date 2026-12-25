@@ -179,6 +179,14 @@ async def contract_workflow_store(store: Any) -> None:
     pending_runs = await store.list_runs(status="pending", limit=20)
     check(any(r.id == child_id for r in pending_runs), "list_runs(status='pending') missing child")
 
+    count = await store.count_runs(status="pending", workflow_name="contract.child")
+    check(count == 1, f"count_runs() must filter by status and name, and returned {count}")
+    child = await store.get_run(child_id)
+    check(child is not None, "get_run() missing child")
+    for since, expected in ((child.updated_at, 1), (child.updated_at + timedelta(seconds=1), 0)):
+        count = await store.count_runs(workflow_name="contract.child", updated_since=since)
+        check(count == expected, f"count_runs(updated_since=...) returned {count}")
+
     # workflow_name filtering & offset pagination
     named_runs = await store.list_runs(workflow_name="contract.child", limit=20)
     check(

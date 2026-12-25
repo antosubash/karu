@@ -90,8 +90,8 @@ async def store(request: Request) -> Response:
         request.session.flash("admin_problem", problem)
     except Exception as exc:
         problem = _("The queue didn't answer. If the run is queued below, continue it again later.")
-        await _remember("workflow.retry", run)
         await _report_queue(request, exc, problem)
+        await _remember_if_changed("workflow.retry", run)
     else:
         await _remember("workflow.retry", run)
         request.session.flash("admin_status", _("The run is queued to continue."))
@@ -100,27 +100,34 @@ async def store(request: Request) -> Response:
 
 async def destroy(request: Request) -> Response:
     """Cancel a run. Its record stays."""
-    run = await _find(request)
+    before = await _find(request)
     try:
-        run = await _manager().cancel(run.id)
+        run = await _manager().cancel(before.id)
     except Exception as exc:
         problem = _(
             "The queue didn't answer. If the run is cancelled below, only the run that waits for "
             "it, if any, has to be continued later."
         )
-        await _remember("workflow.cancel", run)
         await _report_queue(request, exc, problem)
+        await _remember_if_changed("workflow.cancel", before)
     else:
         if run.status == "cancelled":
-            await _remember("workflow.cancel", run)
+            if before.status != "cancelled":
+                await _remember("workflow.cancel", run)
             request.session.flash("admin_status", _("The run is cancelled."))
         else:
             request.session.flash("admin_problem", _("The run had ended already."))
-    return redirect(_run_address("show", run.id), status=303)
+    return redirect(_run_address("show", before.id), status=303)
 
 
 async def _remember(action: str, run: WorkflowRun) -> None:
     await remember(action, f"{run.name} {run.id}")
+
+
+async def _remember_if_changed(action: str, before: WorkflowRun) -> None:
+    """Remember an action that failed, if it did so only after it changed the run."""
+    if (await _manager().status(before.id)).status != before.status:
+        await _remember(action, before)
 
 
 async def _report_queue(request: Request, exc: Exception, problem: str) -> None:

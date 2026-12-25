@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from admin_app import Browser, User, app_options, signed_in
-from karu import db
+from karu import Options, db, workflow
 from karu.cache import MemoryStore
+from karu.queue import MemoryDriver
+from karu.workflow import Workflow, WorkflowContext, workflows_migration
 from sqlalchemy import select
 
 from karu_admin import AdminPackage, Resource, anyone
@@ -22,8 +26,15 @@ from karu_admin.rules import no_one
 PAGE = "/admin/history"
 
 
-@asynccontextmanager
-async def _open(url: str = "sqlite+aiosqlite:///:memory:", **rules: Any) -> AsyncGenerator[Browser]:
+class Order(Workflow):
+    """Does nothing."""
+
+    name = "order"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any: ...
+
+
+def _options(url: str = "sqlite+aiosqlite:///:memory:", **rules: Any) -> Options:
     people = Resource(
         User,
         columns=(User.name, User.email),
@@ -33,12 +44,24 @@ async def _open(url: str = "sqlite+aiosqlite:///:memory:", **rules: Any) -> Asyn
         can_view=rules.get("can_view", anyone),
     )
     panel = AdminPackage((people,), can_enter=anyone, can_operate=rules.get("can_operate", anyone))
-    options = dataclasses.replace(
-        app_options(panel, DB_URL=url),
+    return dataclasses.replace(
+        app_options(
+            panel,
+            workflows_migration(),
+            DB_URL=url,
+            QUEUE_DRIVER="memory",
+            WORKFLOW_STORE="database",
+        ),
         features={"search": True},
         cache_stores={"default": MemoryStore()},
+        queue_connections={"memory": MemoryDriver()},
+        workflows=(Order,),
     )
-    async with signed_in(options) as client:
+
+
+@asynccontextmanager
+async def _open(*url: str, **rules: Any) -> AsyncGenerator[Browser]:
+    async with signed_in(_options(*url, **rules)) as client:
         async with db.session() as session:
             session.add(User(name="Bo", email="bo@example.com", password="x"))
         yield client
@@ -93,6 +116,42 @@ async def test_what_operators_and_commands_do_is_remembered() -> None:
         ]
         page = (await client.get(PAGE)).assert_see_text("Turned a feature flag off")
         page.assert_see_text("A command").assert_see_text("Let someone into the panel")
+
+
+async def test_two_people_delete_a_record_at_once(database: str) -> None:
+    async with Browser(_options(database)) as client:
+        await client.app.migrator().run()  # each request needs a transaction of its own
+        async with client.app.scope():
+            async with db.session() as session:
+                session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
+                session.add(User(name="Bo", email="bo@example.com", password="x"))
+            client.acting_as(ada)
+            with client.without_csrf():
+                delete = "/admin/data/users/delete/2"
+                done = await asyncio.gather(*(client.post(delete) for _person in range(2)))
+            assert sorted(response.status_code for response in done) == [303, 404]
+            assert await _changes() == [("record.delete", "2", None, "ada@example.com")]
+
+
+async def test_only_what_changed_a_workflow_run_is_remembered() -> None:
+    async with _open() as client:
+        run = await workflow.start(Order)
+        cancel, manager = f"/admin/workflows/{run}/cancel", client.app.workflows
+        with patch.object(manager.store, "transition_status", side_effect=ConnectionError):
+            await client.post(cancel)
+        assert await _changes() == []
+        await client.post(cancel)
+        await client.post(cancel)
+        with patch.object(client.app.queue, "dispatch", side_effect=ConnectionError):
+            await client.post(f"/admin/workflows/{run}/retry")
+        assert [change[0] for change in await _changes()] == ["workflow.cancel", "workflow.retry"]
+
+
+async def test_an_action_stays_when_it_cannot_be_remembered() -> None:
+    async with _open() as client:
+        with patch("karu_admin.history._by_user", side_effect=RuntimeError("no table")):
+            (await client.post("/admin/features/search/off")).assert_redirect("/admin/features")
+        (await client.get("/admin/features")).assert_see_text("search is off for everyone.")
 
 
 async def test_only_operators_see_it_and_links_follow_the_rules() -> None:

@@ -128,7 +128,7 @@ They also see on the first page what **needs attention**: migrations that haven'
 
 **Feature flags** is in the menu of an app that has some. It shows the rule of each flag in the app's code. Turning a flag on or off here is an [override](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/integrations-and-io.md#feature-flags-karufeature): every check gets that answer, also for visitors and in a `Rollout`, until someone gives the decision back to the rule. A flag with other values than true and false also becomes plain true or false for that time. Use a store that all processes share: `FEATURE_STORE=database`.
 
-**History** lists who changed what in the panel: records that were added, changed, deleted or restored, and what was done on the pages above. `admin:grant` and `admin:revoke` are in it too, as done by a command. A change of a record is saved together with its entry, or neither is. The entry has the names of the changed fields and not their values, which could be private and would outlive the record. Operators see the entries of every model, also of those that `can_view` hides from them. Changes that the app or other tools make aren't in it. It grows until you delete the oldest entries, for example with `s.command("admin:prune-history", "--days=365").daily()` in the schedule.
+**History** lists who changed what in the panel: records that were added, changed, deleted or restored, and what was done on the pages above. `admin:grant` and `admin:revoke` are in it too, as done by a command. A change of a record is saved together with its entry, or neither is. What isn't in the database can't be saved together with it: if the entry of such an action fails, the action stays, and the error goes to the app's error reporter. The entry has the names of the changed fields and not their values, which could be private and would outlive the record. Operators see the entries of every model, also of those that `can_view` hides from them. Changes that the app or other tools make aren't in it. It grows until you delete the oldest entries, for example with `s.command("admin:prune-history", "--days=365").daily()` in the schedule.
 
 ## Who may use it
 
@@ -137,6 +137,7 @@ They also see on the first page what **needs attention**: migrations that haven'
 | `admin:grant <email>` | Lets a user in, and creates the account if needed |
 | `admin:revoke <email>` | Shuts a user out from their next request on; the account stays |
 | `admin:members` | Lists who was let in, and whether it still counts |
+| `admin:prune-history --days=365` | Deletes the entries of the history that are older |
 
 Access belongs to one account with one address. Someone who changes their address must be let in again, and whoever takes the old address gets nothing.
 
@@ -158,6 +159,6 @@ The list of members then only counts if your function asks for it with `await is
 - **Option `can_operate`:** who may see and use the pages about the running app.
 - **Option `session`:** the `StartSession` of the panel. Pass your own if the app's middleware uses `StartSession` with a store or settings of its own, or the panel and the app sign each other's users out.
 - **Routes:** everything under `path`. They have their own middleware: the app's session, protection against forged forms, a strict content policy, and no caching. The app's own middleware doesn't run on them.
-- **Two tables:** `admin_members`, and `admin_task_runs` for the last run of each scheduled task. The scheduler writes to the second one.
+- **Three tables:** `admin_members`, `admin_task_runs` for the last run of each scheduled task, which the scheduler writes to, and `admin_changes` for the history. The last one has the addresses of those who changed something, and grows until you run `admin:prune-history`.
 - **Languages:** English and Spanish. The panel shows a language that the app has turned on, and the app can [change any text](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/localization.md#packages).
 - **Files:** a stylesheet, served as a vendor asset.

@@ -30,9 +30,15 @@ def of_record(action: str, section: Section, record: object, fields: Iterable[st
 
 
 async def remember(action: str, target: str) -> None:
-    """Store what someone just did to the running app, or a command to who may enter."""
-    async with db.session() as session:
-        session.add(_by_user(action, target=target[:_TARGET_LENGTH]))
+    """Store what someone just did to the running app, or a command to who may enter.
+
+    It is done already and can't be undone, so an error here is reported and not raised.
+    """
+    try:
+        async with db.session() as session:
+            session.add(_by_user(action, target=target[:_TARGET_LENGTH]))
+    except Exception as exc:
+        await require_app("karu_admin").error_reporter.report(exc, phase="admin.history")
 
 
 async def forget_before(moment: datetime) -> int:

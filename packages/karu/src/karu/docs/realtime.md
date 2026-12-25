@@ -121,6 +121,47 @@ Other ways to broadcast:
 
 **Error handling on publish:** What a broadcast announces has already happened, so a publish failure (for example Redis being unreachable) is reported to the error reporter without failing the HTTP request. With `broadcast_queued = True`, a queue worker retries it (using a `database` queue does not require Redis). Calling `await app.broadcaster.publish_message(...)` directly raises on failure.
 
+## JavaScript Client
+
+A React app from `karu new` has a small typed client in `resources/js/lib/karuChannels.ts`. It connects to `/ws`, authorizes `private-` and `presence-` channels at `/broadcasting/auth`, reconnects with a growing delay, and shares its socket with [live props](frontend-and-inertia.md#realtime-live-props-karuinertialive).
+
+```tsx
+import { useEffect, useState } from "react";
+import { karuChannels, type Member } from "../lib/karuChannels";
+
+const channels = karuChannels(); // or karuChannels({ url: "wss://ws.example.com/ws" })
+
+type Who = { name: string };
+
+export function useRoom(boardId: number) {
+  const [people, setPeople] = useState<Member<Who>[]>([]);
+  useEffect(() => {
+    const room = channels
+      .presence<Who>(`board.${boardId}`)
+      .onMembers(setPeople)
+      .listen<{ card_id: number }>("CardMoved", (data) => console.log(data.card_id));
+    return () => room.leave();
+  }, [boardId]);
+  return people;
+}
+```
+
+| Call | Channel |
+| --- | --- |
+| `channels.channel("board.1")` | `board.1` |
+| `channels.private("board.1")` | `private-board.1` |
+| `channels.presence("board.1")` | `presence-board.1`, with `onMembers()` |
+| `channels.notifications(user.id)` | `private-users.{id}`, where [broadcast notifications](integrations-and-io.md) go |
+
+- `listen(event, handler)` hears one event by its broadcast name, and `listenAll((event, data) => ...)` hears every event, which suits notifications, whose event name is the class name.
+- The types you pass to `listen` and `presence` are your own: nothing checks them against the Python code.
+- `onRefused(handler)` runs when the server refuses the channel, or takes it away with `broadcast.remove_from_channel()`. `onMembers` gets an empty list then, and while the connection is lost.
+- After a logout the server closes the socket. The client connects again, and each channel is authorized again for whoever is signed in now.
+- Events sent while the connection was down are not replayed. Load the current state again when it matters.
+- Send `channels.socketId()` as the `X-Socket-ID` header so that `broadcast.to_others()` leaves this tab out.
+
+Call these from an effect or an event handler, not while rendering, or [server-side rendering](frontend-and-inertia.md#server-side-rendering-for-react) fails.
+
 ## WebSocket Security and Origin Checks
 
 WebSocket routes (`router.websocket(uri, handler)`) receive a `KaruWebSocket` inside a `UnitScope` with `ws.app`, `ws.path_params`, `ws.path_value(name)`, `ws.ip`, `ws.is_secure`, and `ws.host`:

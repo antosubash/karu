@@ -272,6 +272,8 @@ createInertiaApp({
 
 It opens one socket while the page has live props, reconnects with a growing delay, and reloads the live props after a lost connection comes back. The app needs a Reverb WebSocket route at `/ws`, and `karu.broadcast.routes(router)` in the web group for `private-` and `presence-` channels; see [Realtime, WebSockets & Broadcasting](realtime.md).
 
+For your own events, presence and pushed notifications, use the [JavaScript client](realtime.md#javascript-client), which shares this socket. An app made with an older version needs `karuLive.ts`, `karuSocket.ts` and `karuChannels.ts` from a new app's `resources/js/lib/`.
+
 ## Server-side rendering for React
 
 A React app from `karu new` can render its pages on the server, so that visitors and search engines get the HTML at once. It is off until you ask for it, and needs Node.js on the server.

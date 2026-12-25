@@ -112,12 +112,14 @@ LINK = "[0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3\n"
 OLDER = f"## [0.0.3] - 2026-12-25\n\n- Old.\n\n{LINK}"
 
 
-def _name_release(root: Path, changelog: str, event: str) -> subprocess.CompletedProcess[str]:
+def _name_release(
+    root: Path, changelog: str, event: str, dry_run: str = "false"
+) -> subprocess.CompletedProcess[str]:
     (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
     return subprocess.run(  # noqa: S603 - the workflow's own program
         [sys.executable, "-c", _step_program("Name the release in CHANGELOG.md")],
         cwd=root,
-        env=os.environ | {"EVENT_NAME": event, "VERSION": "0.0.4"},
+        env=os.environ | {"EVENT_NAME": event, "VERSION": "0.0.4", "DRY_RUN": dry_run},
         capture_output=True,
         text=True,
         check=False,
@@ -162,3 +164,12 @@ def test_a_release_without_notes_stops(tmp_path: Path, changelog: str, event: st
 
     assert done.returncode != 0
     assert (tmp_path / "CHANGELOG.md").read_text("utf-8") == changelog
+
+
+def test_a_dry_run_right_after_a_release_goes_on(tmp_path: Path) -> None:
+    done = _name_release(
+        tmp_path, f"## [Unreleased]\n\n{OLDER}", "workflow_dispatch", dry_run="true"
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "::warning::" in done.stdout

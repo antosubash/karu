@@ -1,23 +1,155 @@
 @import "tailwindcss";
 
-/* Bridge Karu's --karu-* CSS tokens (/_karu/theme.css) into Tailwind v4 utilities. */
+/* Bridge the brand's --karu-* properties (/_karu/theme.css) into Tailwind utilities. */
 @theme inline {
-  --color-bg: var(--karu-bg, light-dark(#f8fafc, #0f1419));
-  --color-surface: var(--karu-surface, light-dark(#ffffff, #171d24));
-  --color-surface-subtle: var(--karu-surface-subtle, light-dark(#f1f5f9, #1e2630));
-  --color-border: var(--karu-border, light-dark(#dce3ec, #2b3544));
-  --color-ink: var(--karu-ink, light-dark(#0f172a, #eef2f7));
-  --color-ink-muted: var(--karu-ink-muted, light-dark(#4b586c, #98a6b8));
-  --color-accent: var(--karu-accent, light-dark(#1d4ed8, #60a5fa));
-  --color-on-accent: var(--karu-on-accent, light-dark(#ffffff, #09111f));
-  --color-danger: var(--karu-danger, light-dark(#be123c, #fb7185));
-  --color-danger-surface: var(--karu-danger-surface, light-dark(#fff1f2, #3b1320));
-  --radius-base: var(--karu-radius, 0.5rem);
-  --font-sans: var(--karu-font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  --font-mono: var(--karu-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  --color-bg: var(--karu-bg);
+  --color-surface: var(--karu-surface);
+  --color-surface-subtle: var(--karu-surface-subtle);
+  --color-border: var(--karu-border);
+  --color-field-border: var(--karu-field-border);
+  --color-ink: var(--karu-ink);
+  --color-ink-muted: var(--karu-ink-muted);
+  --color-accent: var(--karu-accent);
+  --color-accent-hover: var(--karu-accent-hover);
+  --color-accent-surface: var(--karu-accent-surface);
+  --color-on-accent: var(--karu-on-accent);
+  --color-danger: var(--karu-danger);
+  --color-danger-surface: var(--karu-danger-surface);
+  --color-on-danger: var(--karu-on-danger);
+  --color-success: var(--karu-success);
+  --color-success-surface: var(--karu-success-surface);
+  --color-warning: var(--karu-warning);
+  --color-warning-surface: var(--karu-warning-surface);
+  --color-focus: var(--karu-focus);
+  --radius-sm: calc(var(--karu-radius) * 0.6);
+  --radius-md: calc(var(--karu-radius) * 0.8);
+  --radius-lg: var(--karu-radius);
+  --radius-xl: calc(var(--karu-radius) * 1.5);
+  --radius-2xl: calc(var(--karu-radius) * 2);
+  --radius-3xl: calc(var(--karu-radius) * 2.5);
+  --font-sans: var(--karu-font-sans);
+  --font-mono: var(--karu-font-mono);
 }
 
-/* Light or dark, as the system or data-theme is set: also scrollbars and form controls. */
-:root {
-  color-scheme: var(--karu-color-scheme, light dark);
+/* An element without a class looks right as it is. Give it a class to style it from scratch.
+   Only the focus outline and the placeholder color apply to every element. */
+@layer base {
+  :focus-visible {
+    outline: 3px solid var(--karu-focus);
+    outline-offset: 2px;
+  }
+  main:not([class]) {
+    max-width: 28rem;
+    margin-inline: auto;
+    padding-block: 2.5rem;
+    padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+  }
+  ::placeholder {
+    color: var(--karu-ink-muted);
+    opacity: 1;
+  }
+  h1:not([class]) {
+    margin-block-end: 1rem;
+    font-size: 1.75rem;
+    line-height: 1.25;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  a:not([class]) {
+    color: var(--karu-accent);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  main:not([class]) > a:not([class]) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    margin-block-start: 0.5rem;
+    margin-inline-end: 1.25rem;
+  }
+  label:not([class]) {
+    display: block;
+    margin-block-start: 1rem;
+    font-weight: 500;
+  }
+  input:not(
+      [class],
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"],
+      [type="hidden"],
+      [type="image"],
+      [type="button"],
+      [type="reset"],
+      [type="submit"]
+    ),
+  textarea:not([class]),
+  select:not([class]) {
+    display: block;
+    width: 100%;
+    min-height: 2.75rem;
+    margin-block-start: 0.375rem;
+    padding: 0.6rem 0.8rem;
+    font-size: max(1rem, 16px); /* smaller text makes iOS zoom in */
+    font-weight: 400;
+    background: var(--karu-surface);
+    border: 1px solid var(--karu-field-border);
+    border-radius: var(--karu-radius);
+  }
+  input:is([type="checkbox"], [type="radio"]):not([class]) {
+    width: 1.2rem;
+    height: 1.2rem;
+    flex: none;
+    accent-color: var(--karu-accent);
+  }
+  label:not([class]):has(> [type="checkbox"], > [type="radio"]) {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 2.75rem;
+    font-weight: 400;
+  }
+  [aria-invalid="true"]:not([class]) {
+    border-color: var(--karu-danger);
+  }
+  button:not([class]),
+  input[type="submit"]:not([class]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    margin-block-start: 1.25rem;
+    padding: 0.55rem 1.15rem;
+    font-weight: 600;
+    color: var(--karu-on-accent);
+    background: var(--karu-accent);
+    border: 1px solid transparent;
+    border-radius: var(--karu-radius);
+    cursor: pointer;
+  }
+  button:not([class]):hover,
+  input[type="submit"]:not([class]):hover {
+    background: var(--karu-accent-hover);
+  }
+  button:not([class]):disabled,
+  input[type="submit"]:not([class]):disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  [role="alert"]:not([class]) {
+    margin-block-start: 0.375rem;
+    font-weight: 500;
+    color: var(--karu-danger);
+  }
+  [role="status"]:not([class]) {
+    margin-block: 1rem;
+    padding: 0.75rem 1rem;
+    font-weight: 500;
+    color: var(--karu-success);
+    background: var(--karu-success-surface);
+    border: 1px solid;
+    border-radius: var(--karu-radius);
+  }
 }

@@ -12,7 +12,7 @@ export default function ErrorPage({ status, message }: ErrorProps) {
     <>
       <Head title={_("{status} — Error", { status })} />
       <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
-        <div className="w-full rounded-3xl border border-border bg-surface p-8 shadow-sm sm:p-10">
+        <div className="w-full rounded-xl border border-border bg-surface p-8 shadow-sm sm:p-10">
           <p className="text-sm font-semibold tracking-widest text-accent">
             HTTP {status}
           </p>
@@ -25,7 +25,7 @@ export default function ErrorPage({ status, message }: ErrorProps) {
           <div className="mt-8">
             <Link
               href="/"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition hover:opacity-90"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition hover:bg-accent-hover"
             >
               {_("Back home")}
             </Link>

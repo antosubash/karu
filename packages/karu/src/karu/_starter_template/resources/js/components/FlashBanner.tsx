@@ -17,7 +17,7 @@ export function FlashBanner({ children }: FlashBannerProps) {
           role="alert"
           className="fixed inset-x-0 top-4 z-50 mx-auto max-w-xl px-4"
         >
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800 shadow-lg dark:bg-rose-950/90 dark:text-rose-200">
+          <div className="rounded-lg border bg-danger-surface px-4 py-3 text-sm font-medium text-danger shadow-lg">
             {message}
           </div>
         </div>

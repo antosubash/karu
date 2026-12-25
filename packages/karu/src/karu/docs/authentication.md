@@ -236,27 +236,48 @@ export default function Create() {
       >
         <label>
           {_("Name")}
-          <input value={form.data.name} onChange={(e) => form.setData("name", e.target.value)} />
+          <input
+            value={form.data.name}
+            onChange={(e) => form.setData("name", e.target.value)}
+            aria-invalid={Boolean(form.errors.name)}
+            aria-describedby="name-error"
+          />
         </label>
-        {form.errors.name?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.name && (
+          <p id="name-error" role="alert">
+            {form.errors.name.join(" ")}
+          </p>
+        )}
         <label>
           {_("Email")}
           <input
             type="email"
             value={form.data.email}
             onChange={(e) => form.setData("email", e.target.value)}
+            aria-invalid={Boolean(form.errors.email)}
+            aria-describedby="email-error"
           />
         </label>
-        {form.errors.email?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.email && (
+          <p id="email-error" role="alert">
+            {form.errors.email.join(" ")}
+          </p>
+        )}
         <label>
           {_("Password")}
           <input
             type="password"
             value={form.data.password}
             onChange={(e) => form.setData("password", e.target.value)}
+            aria-invalid={Boolean(form.errors.password)}
+            aria-describedby="password-error"
           />
         </label>
-        {form.errors.password?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.password && (
+          <p id="password-error" role="alert">
+            {form.errors.password.join(" ")}
+          </p>
+        )}
         <label>
           {_("Password again")}
           <input
@@ -357,7 +378,7 @@ export default function Create() {
   return (
     <main>
       <h1>{_("Log in")}</h1>
-      {flash.status && <p>{flash.status}</p>}
+      {flash.status && <p role="status">{flash.status}</p>}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -370,9 +391,15 @@ export default function Create() {
             type="email"
             value={form.data.email}
             onChange={(e) => form.setData("email", e.target.value)}
+            aria-invalid={Boolean(form.errors.email)}
+            aria-describedby="email-error"
           />
         </label>
-        {form.errors.email?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.email && (
+          <p id="email-error" role="alert">
+            {form.errors.email.join(" ")}
+          </p>
+        )}
         <label>
           {_("Password")}
           <input
@@ -456,7 +483,7 @@ export default function Create() {
     <main>
       <h1>{_("Check your mail")}</h1>
       <p>{_("Open the link we sent you to verify your address.")}</p>
-      {flash.status && <p>{flash.status}</p>}
+      {flash.status && <p role="status">{flash.status}</p>}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -641,7 +668,7 @@ export default function Create() {
   return (
     <main>
       <h1>{_("Forgot your password?")}</h1>
-      {flash.status && <p>{flash.status}</p>}
+      {flash.status && <p role="status">{flash.status}</p>}
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -654,9 +681,15 @@ export default function Create() {
             type="email"
             value={form.data.email}
             onChange={(e) => form.setData("email", e.target.value)}
+            aria-invalid={Boolean(form.errors.email)}
+            aria-describedby="email-error"
           />
         </label>
-        {form.errors.email?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.email && (
+          <p id="email-error" role="alert">
+            {form.errors.email.join(" ")}
+          </p>
+        )}
         <button disabled={form.processing}>{_("Send me a link")}</button>
       </form>
       <Link href="/login">{_("Log in")}</Link>
@@ -687,16 +720,26 @@ export default function Edit({ token, email }: Props) {
           form.post("/reset-password");
         }}
       >
-        {form.errors.email?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.email && (
+          <p id="email-error" role="alert">
+            {form.errors.email.join(" ")}
+          </p>
+        )}
         <label>
           {_("Password")}
           <input
             type="password"
             value={form.data.password}
             onChange={(e) => form.setData("password", e.target.value)}
+            aria-invalid={Boolean(form.errors.password)}
+            aria-describedby="password-error"
           />
         </label>
-        {form.errors.password?.map((error) => <p key={error}>{error}</p>)}
+        {form.errors.password && (
+          <p id="password-error" role="alert">
+            {form.errors.password.join(" ")}
+          </p>
+        )}
         <label>
           {_("Password again")}
           <input

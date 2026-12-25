@@ -544,6 +544,8 @@ async def test_auth_emails_use_the_users_language(options: Options) -> None:
         ("ar-u-nu-latn", "rtl"),
         ("pa_PK", "rtl"),
         ("ks", "rtl"),
+        ("ks_IN@devanagari", "ltr"),
+        ("ar_EG.UTF-8@latin", "ltr"),
     ],
 )
 def test_text_direction_follows_the_script_then_the_language(locale: str, direction: str) -> None:

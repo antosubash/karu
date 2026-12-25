@@ -40,7 +40,10 @@ def direction_of(locale: str) -> TextDirection:
 
     A script in the tag decides, as in ``pa_Arab`` or ``az-Latn``; otherwise the language.
     """
-    tag = locale.split(".")[0].split("@")[0].replace("-", "_").lower()
+    tag, _, modifier = locale.replace("-", "_").lower().partition("@")
+    if modifier in ("devanagari", "latin"):  # how POSIX names a script, as in "ks_IN@latin"
+        return "ltr"
+    tag = tag.split(".")[0]
     language, *rest = tag.split("_")
     # A one-letter subtag starts an extension, such as "u-nu-latn": no script or region there.
     rest = list(takewhile(lambda part: len(part) > 1, rest))

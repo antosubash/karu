@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.strings import simple_singularize
@@ -79,17 +79,27 @@ def _param_for_segment(
 
 
 def _select_actions(
+    label: str,
     all_actions: Sequence[str],
     only: Sequence[str] | None,
     except_: Sequence[str] | None,
 ) -> list[str]:
+    if only is not None and except_ is not None:
+        raise ValueError(f"{label} takes only= or except_=, not both.")
     if only is not None:
         allowed = set(only)
         return [a for a in all_actions if a in allowed]
-    if except_ is not None:
-        blocked = set(except_)
-        return [a for a in all_actions if a not in blocked]
-    return list(all_actions)
+    blocked = set(except_ or ())
+    return [a for a in all_actions if a not in blocked]
+
+
+def _refuse_unknown(label: str, source: str, given: Iterable[str], known: Sequence[str]) -> None:
+    """Raise for a name that would otherwise be passed over, such as a misspelled action."""
+    if unknown := [name for name in given if name not in known]:
+        raise ValueError(
+            f"{label}: {source} names {', '.join(unknown)}, but it can only name "
+            f"{', '.join(known)}."
+        )
 
 
 def _build_nested_base(
@@ -120,21 +130,33 @@ def _register_verbs(
     segments = [s.strip() for s in name.strip(".").split(".") if s.strip()]
     if not segments:
         raise ValueError(f"{kind} name must not be empty.")
+    label = f"{kind} {name!r}"
+    actions = [action for action, _, _ in verbs]
+    _refuse_unknown(label, "only=", only or (), actions)
+    _refuse_unknown(label, "except_=", except_ or (), actions)
+    if isinstance(target, Mapping):
+        _refuse_unknown(label, "the target", target, actions)
+    if isinstance(middleware, Mapping):
+        _refuse_unknown(label, "middleware=", middleware, ["*", *actions])
+    if isinstance(parameter, Mapping):
+        _refuse_unknown(label, "parameter=", parameter, segments)
     base_uri = _build_nested_base(segments, parameter)
     leaf_param = _param_for_segment(segments[-1], parameter, is_leaf=True)
-    selected = _select_actions([action for action, _, _ in verbs], only, except_)
+    selected = _select_actions(label, actions, only, except_)
+    found = {action: _resolve_handler(target, action) for action in selected}
+    if missing := [action for action, handler in found.items() if handler is None]:
+        raise ValueError(
+            f"{label} has no handler for {', '.join(missing)}. Add them, or list the actions "
+            "it has with only= (or the ones it leaves out with except_=)."
+        )
+    handlers = {action: handler for action, handler in found.items() if handler is not None}
     created: list[Route] = []
 
     for action, methods, suffix in verbs:
-        if action not in selected:
-            continue
-        handler = _resolve_handler(target, action)
-        if handler is None:
-            if only is not None:
-                raise ValueError(f"{kind} {name!r} is missing handler for action {action!r}.")
+        if action not in handlers:
             continue
         uri = base_uri + suffix.replace("{param}", "{" + leaf_param + "}")
-        route = router.match(methods, uri, handler).name(f"{'.'.join(segments)}.{action}")
+        route = router.match(methods, uri, handlers[action]).name(f"{'.'.join(segments)}.{action}")
         created.append(route.middleware(*_resolve_action_middleware(middleware, action)))
     return created
 

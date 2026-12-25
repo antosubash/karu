@@ -73,6 +73,7 @@ export default function Notes({ notes }: NotesProps) {
               <input
                 id="note-title"
                 name="title"
+                dir="auto"
                 type="text"
                 value={form.data.title}
                 onChange={(e) => form.setData("title", e.target.value)}
@@ -96,6 +97,7 @@ export default function Notes({ notes }: NotesProps) {
               <textarea
                 id="note-body"
                 name="body"
+                dir="auto"
                 rows={3}
                 value={form.data.body}
                 onChange={(e) => form.setData("body", e.target.value)}
@@ -133,7 +135,7 @@ export default function Notes({ notes }: NotesProps) {
                 className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5"
               >
                 <div className="flex items-start justify-between gap-4">
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                  <h3 dir="auto" className="text-base font-semibold text-slate-900 dark:text-white">
                     {note.title}
                   </h3>
                   <span className="shrink-0 text-xs text-slate-500">
@@ -141,7 +143,7 @@ export default function Notes({ notes }: NotesProps) {
                   </span>
                 </div>
                 {note.body ? (
-                  <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                  <p dir="auto" className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-300">
                     {note.body}
                   </p>
                 ) : null}

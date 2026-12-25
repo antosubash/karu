@@ -16,6 +16,8 @@ export type Values = Record<string, string | number>;
 export interface I18n {
   /** The language of this page, such as `es` or `pt-BR`; pass it to `Intl` for dates and numbers. */
   locale: string;
+  /** Which way that language is written. */
+  dir: "ltr" | "rtl";
   /** Every language the app has, the default first. */
   locales: string[];
   _: (message: string, values?: Values) => string;
@@ -49,7 +51,7 @@ function pluralForm(forms: string[], table: number[], n: number): string {
 }
 
 export function createI18n(props?: I18nProps): I18n {
-  const { locale = "en", locales = ["en"], catalogs = [] } = props ?? {};
+  const { locale = "en", dir = "ltr", locales = ["en"], catalogs = [] } = props ?? {};
 
   function translate(key: string, message: string, values: Values): string {
     for (const { messages, plural: table } of catalogs) {
@@ -80,6 +82,7 @@ export function createI18n(props?: I18nProps): I18n {
 
   return {
     locale,
+    dir,
     locales,
     _: (message, values = {}) => translate(message, message, values),
     ngettext: (singular, plural, n, values = {}) =>

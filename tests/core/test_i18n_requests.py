@@ -331,7 +331,7 @@ async def test_a_right_to_left_language_reaches_the_template_and_the_page(
     options: Options, tmp_path: Path
 ) -> None:
     (tmp_path / "views" / "app.html").write_text(
-        '<html lang="{{ locale() }}" dir="{{ direction() }}">{{ inertia_body }}</html>'
+        '<html lang="{{ locale() }}" dir="{{ text_direction() }}">{{ inertia_body }}</html>'
     )
     write_po(tmp_path / "locales", "ar", pair("Save", "\u062d\u0641\u0638"), "frontend")
     async with TestClient(options) as client:
@@ -540,6 +540,10 @@ async def test_auth_emails_use_the_users_language(options: Options) -> None:
         ("pa_IN", "ltr"),
         ("az-Latn", "ltr"),
         ("ku-Latn", "ltr"),
+        ("ar.UTF-8", "rtl"),
+        ("ar-u-nu-latn", "rtl"),
+        ("pa_PK", "rtl"),
+        ("ks", "rtl"),
     ],
 )
 def test_text_direction_follows_the_script_then_the_language(locale: str, direction: str) -> None:

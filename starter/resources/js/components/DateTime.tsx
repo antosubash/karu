@@ -16,8 +16,12 @@ export default function DateTime({ value, options }: DateTimeProps) {
   // hydration that has to match it. The browser's own time zone follows at once.
   const inBrowser = useSyncExternalStore(subscribe, () => true, () => false);
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
-  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(value);
-  const moment = new Date(dateOnly || hasZone ? value : `${value}Z`); // Karu keeps UTC
+  const hasZone = /(Z|T.*[+-]\d{2}(:?\d{2})?| .*[+-]\d{2}(:?\d{2})?)$/.test(value);
+  const iso = value.replace(" ", "T").replace(/([+-]\d{2})$/, dateOnly ? "$1" : "$1:00");
+  const moment = new Date(dateOnly || hasZone ? iso : `${iso}Z`); // Karu keeps UTC
+  if (Number.isNaN(moment.getTime())) {
+    return <>{value}</>; // not a date: show it as it came, rather than break the page
+  }
   const format = new Intl.DateTimeFormat(locale, {
     ...(options ?? { dateStyle: "medium", timeStyle: dateOnly ? undefined : "short" }),
     // A date without a time is the same day everywhere.

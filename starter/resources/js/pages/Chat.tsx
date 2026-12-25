@@ -112,6 +112,7 @@ function Conversation({
                 <article
                   key={message.id}
                   data-role={message.role}
+                  dir="auto" // the writer's own language, whatever the page's is
                   className={
                     message.role === "user"
                       ? "ms-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm leading-relaxed text-emerald-950 dark:text-emerald-50"
@@ -142,6 +143,7 @@ function Conversation({
           <input
             id="chat-message"
             value={draft}
+            dir="auto"
             onChange={(e) => setDraft(e.target.value)}
             autoComplete="off"
             placeholder={_("Which notes mention shipping?")}

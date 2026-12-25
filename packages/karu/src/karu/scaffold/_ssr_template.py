@@ -159,7 +159,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ),
     "resources/views/layouts/base.html": (
         "<!doctype html>\n"
-        '<html lang="{{ locale() }}" dir="{{ direction() }}">\n'
+        '<html lang="{{ locale() }}" dir="{{ text_direction() }}">\n'
         "<head>\n"
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'

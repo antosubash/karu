@@ -96,7 +96,7 @@ def field_errors(request: Request, exc: BaseException) -> dict[str, list[str]] |
     return None
 
 
-def _is_bad_address(request: Request, exc: ValidationError) -> bool:
+def _is_bad_address(request: Request, exc: BaseException) -> bool:
     """Return True for a typed or linked ``GET``, which has no form to go back to.
 
     A redirect would then lead to a page that doesn't show what was wrong.

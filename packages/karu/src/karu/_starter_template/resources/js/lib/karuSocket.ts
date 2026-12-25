@@ -40,6 +40,8 @@ interface ChannelState {
   subscribers: Set<Subscriber>;
   status: "pending" | "joined" | "refused";
   members: Map<string, unknown>;
+  /** Whether it has asked the server for this channel, so a confirmation can be believed. */
+  asked: boolean;
   retried: boolean;
   reconnected: boolean;
   reason?: unknown;
@@ -128,7 +130,9 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
 
   const subscribe = async (name: string, state: ChannelState, failedTries = 0): Promise<void> => {
     state.status = "pending";
+    state.asked = false;
     if (!/^(private|presence)-/.test(name)) {
+      state.asked = true;
       send("karu:subscribe", { channel: name });
       return;
     }
@@ -143,6 +147,7 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
         headers: { Accept: "application/json" },
       });
       if (isCurrent()) {
+        state.asked = true;
         send("karu:subscribe", { channel: name, ...JSON.parse(response.data) });
       }
     } catch (error) {
@@ -197,6 +202,9 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
     const isStale = (): boolean => state.status !== "joined";
     switch (frame.event) {
       case "karu_internal:subscription_succeeded": {
+        if (!state.asked) {
+          break; // confirms a subscription that was left
+        }
         const { retried, reconnected } = state;
         state.status = "joined";
         state.retried = false;
@@ -291,6 +299,7 @@ function createSocket(url: string, authEndpoint: string): KaruSocket {
           subscribers: new Set(),
           status: "pending",
           members: new Map(),
+          asked: false,
           retried: false,
           reconnected: false,
         };

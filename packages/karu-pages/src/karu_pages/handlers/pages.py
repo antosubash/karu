@@ -31,9 +31,9 @@ from karu_pages.caching import forget_page_cache
 from karu_pages.events import PageDeleted, PageSaved, emit
 from karu_pages.models import Page
 from karu_pages.redirects import clear_redirect_for_slug, record_slug_redirect
-from karu_pages.renderer import render_blocks, safe_json
 from karu_pages.settings import Settings
 from karu_pages.snapshots import detach_page_snapshots, record_snapshot
+from karu_pages.studio import editor_view
 from karu_pages.urls import address, page_public_url, parse_positive_int64
 
 
@@ -164,103 +164,46 @@ async def store(request: Request) -> Response:
 async def edit(request: Request) -> Response:
     """Render the visual drag-and-drop page builder studio for one page."""
     page = await _find_or_404(request)
-    settings = services_of(Settings)
-    canvas_html = await render_blocks(page.blocks or [], editing=True, registry=settings.registry)
     pub_url = page_public_url(page) if page.is_published else None
-    bootstrap = {
-        "page": {
-            "id": page.id,
-            "title": page.title,
-            "slug": page.slug,
-            "locale": page.locale,
-            "description": page.description,
-            "og_image": page.og_image,
-            "canonical_url": page.canonical_url,
-            "noindex": page.noindex,
-            "is_homepage": page.is_homepage,
-            "status": page.status,
-            "is_published": page.is_published,
-            "has_unpublished_changes": page.has_unpublished_changes,
-            "publish_at": _format_dt_local(page.publish_at),
-            "unpublish_at": _format_dt_local(page.unpublish_at),
-            "version": page.version,
-            "public_url": pub_url,
-            "blocks": page.blocks or [],
-        },
-        "components": settings.registry.schema_payload(),
-        "icons": settings.icons,
-        "urls": {
-            "index": address("index"),
+    record = {
+        "id": page.id,
+        "title": page.title,
+        "slug": page.slug,
+        "locale": page.locale,
+        "description": page.description,
+        "og_image": page.og_image,
+        "canonical_url": page.canonical_url,
+        "noindex": page.noindex,
+        "is_homepage": page.is_homepage,
+        "status": page.status,
+        "is_published": page.is_published,
+        "has_unpublished_changes": page.has_unpublished_changes,
+        "publish_at": _format_dt_local(page.publish_at),
+        "unpublish_at": _format_dt_local(page.unpublish_at),
+        "version": page.version,
+        "public_url": pub_url,
+    }
+    return await editor_view(
+        kind="page",
+        record=record,
+        blocks=page.blocks or [],
+        urls={
             "save": address("update", page.id),
             "publish": address("publications.store", page.id),
             "unpublish": address("publications.destroy", page.id),
             "preview": address("previews.show", page.id),
             "delete": address("destroy", page.id),
-            "render": address("previews.store"),
-            "render_block": address("block_previews.store"),
             "export": address("exports.show", page.id),
             "snapshots": f"{address('snapshots.index')}?page_id={page.id}",
             "snapshots_page": address("snapshots.index"),
             "create_snapshot": address("snapshots.store", page.id),
-            "media": address("media.index"),
-            "media_upload": address("media.store"),
-            "synced_blocks": address("synced_blocks.index"),
             "share_preview": address("share_links.store", page.id),
         },
-        "labels": {
-            "saved": _("Saved"),
-            "saving": _("Saving…"),
-            "unsaved": _("Unsaved changes"),
-            "save_failed": _("Could not save changes"),
-            "published": _("Published"),
-            "draft": _("Draft"),
-            "publish": _("Publish"),
-            "publish_changes": _("Publish changes"),
-            "unpublished_changes": _("Unpublished changes"),
-            "unpublish": _("Unpublish"),
-            "empty_canvas": _("Drag a component from the left or click one to start building."),
-            "select_block": _("Select a block on the canvas to edit its properties."),
-            "add_item": _("Add item"),
-            "remove": _("Remove"),
-            "move_up": _("Move up"),
-            "move_down": _("Move down"),
-            "duplicate": _("Duplicate"),
-            "delete": _("Delete"),
-            "drop_here": _("Drop blocks here"),
-            "confirm_delete_page": _("Delete this page permanently?"),
-            "view_live": _("View live"),
-            "item": _("Item"),
-            "no_matches": _("No matching components"),
-            "layers_empty": _("No blocks yet"),
-            "history_empty": _("No snapshots yet. Every save, publish, and import creates one."),
-            "restore": _("Restore"),
-            "preview": _("Preview"),
-            "restoring": _("Restoring…"),
-            "restored": _("Restored from snapshot"),
-            "snapshot_saved": _("Snapshot saved"),
-            "confirm_restore": _(
-                "Restore this snapshot? Your current page state will be snapshotted first."
-            ),
-            "blocks_label": _("blocks"),
-            "upload_image": _("Upload"),
-            "choose_media": _("Library"),
-            "uploading": _("Uploading…"),
-            "share_copied": _("Preview link copied to clipboard"),
-            "leave_warning": _("You have unsaved changes. Leave without saving?"),
-            "block_copied": _("Block copied"),
-        },
-    }
-    return view(
-        "pages::editor",
-        {
+        context={
             "page": page,
-            "canvas_html": canvas_html,
-            "bootstrap_json": safe_json(bootstrap),
             "public_url": pub_url,
             "publish_at_local": _format_dt_local(page.publish_at),
             "unpublish_at_local": _format_dt_local(page.unpublish_at),
-            "extra_stylesheets": settings.stylesheets,
-            "extra_scripts": settings.scripts,
         },
     )
 
@@ -516,7 +459,7 @@ def _parse_update_fields(
         try:
             result["blocks"] = validate_blocks(payload["blocks"], settings.registry)
         except BlockValidationError as exc:
-            return {}, {"error": str(exc), "field": exc.field}
+            return {}, {**exc.payload(), "field": exc.field}
 
     return result, None
 

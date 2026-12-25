@@ -51,18 +51,18 @@ _SLOT_TPL = Markup(
 _SLOT_EMPTY_TPL = Markup('<div class="kp-slot-empty">{hint}</div>')
 _CANVAS_BLOCK_TPL = Markup(
     '<div class="kp-canvas-block" data-block-id="{id}" data-block-type="{type}" '
-    'data-block-label="{label}" draggable="true">'
+    'data-block-label="{label}" draggable="true" tabindex="0" role="group" aria-label="{label}">'
     '<div class="kp-block-chrome" data-block-chrome="{id}">'
     '<span class="kp-block-handle" title="{drag_title}">⋮⋮ {label}</span>'
     '<span class="kp-block-actions">'
     '<button type="button" class="kp-mini-btn" data-action="move-up" '
-    'aria-label="{move_up}" title="{move_up}">↑</button>'
+    'aria-label="{move_up}: {label}" title="{move_up}">↑</button>'
     '<button type="button" class="kp-mini-btn" data-action="move-down" '
-    'aria-label="{move_down}" title="{move_down}">↓</button>'
+    'aria-label="{move_down}: {label}" title="{move_down}">↓</button>'
     '<button type="button" class="kp-mini-btn" data-action="duplicate" '
-    'aria-label="{duplicate}" title="{duplicate}">⧉</button>'
+    'aria-label="{duplicate}: {label}" title="{duplicate}">⧉</button>'
     '<button type="button" class="kp-mini-btn kp-mini-danger" data-action="delete" '
-    'aria-label="{delete}" title="{delete}">&times;</button>'
+    'aria-label="{delete}: {label}" title="{delete}">&times;</button>'
     "</span></div>"
     '<div class="kp-block-body">{body}</div>'
     "</div>"

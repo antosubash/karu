@@ -10,7 +10,7 @@ from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
-from karu.testing import TestClient
+from karu.testing import LiveServer, TestClient
 from karu.testing.web import TestResponse
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -90,7 +90,7 @@ def app_options(
 
 
 async def create_user(
-    client: TestClient,
+    client: TestClient | LiveServer,
     *,
     name: str = "Ada",
     email: str = "ada@example.com",

@@ -8,7 +8,7 @@ from karu.auth import ModelUsers, redirect_intended, user
 from karu.i18n import gettext as _
 from karu.validation import ValidationError
 from karu.view import view
-from karu.web import Request, Response, abort, redirect
+from karu.web import Request, Response, abort, json_response, redirect
 from pydantic import BaseModel, StringConstraints
 
 from karu_pages.urls import address
@@ -46,6 +46,11 @@ async def store(request: Request) -> Response:
             old_input={"email": form.email},
         )
     return redirect_intended(request, address("index"))
+
+
+async def show(request: Request) -> Response:
+    """Return the token the signed-in editor sends with changes, after a new sign-in."""
+    return json_response({"csrf_token": request.session.token()})
 
 
 async def destroy(request: Request) -> Response:

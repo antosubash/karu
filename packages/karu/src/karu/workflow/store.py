@@ -52,6 +52,16 @@ class WorkflowStore(Protocol):
         offset: int = 0,
     ) -> list[WorkflowRun]: ...
 
+    async def count_runs(
+        self,
+        *,
+        workflow_name: str | None = None,
+        status: WorkflowStatus | None = None,
+        updated_since: datetime | None = None,
+    ) -> int:
+        """Count the runs that match, those updated at ``updated_since`` included."""
+        ...
+
     async def list_stranded(
         self, *, overdue_since: datetime, limit: int = 1000
     ) -> list[WorkflowRun]:

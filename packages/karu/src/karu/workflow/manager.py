@@ -422,6 +422,18 @@ class WorkflowManager:
             workflow_name=workflow_name, status=status, limit=limit, offset=offset
         )
 
+    async def count_runs(
+        self,
+        *,
+        workflow_name: str | None = None,
+        status: WorkflowStatus | None = None,
+        updated_since: datetime | None = None,
+    ) -> int:
+        """Count workflow runs, optionally by name, status and the time of their last change."""
+        return await self._store.count_runs(
+            workflow_name=workflow_name, status=status, updated_since=updated_since
+        )
+
     async def runs(self, filter: RunFilter | None = None) -> list[RunSummary]:
         """Query workflow runs as lightweight ``RunSummary`` snapshots."""
         f = filter if filter is not None else RunFilter()

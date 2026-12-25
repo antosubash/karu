@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu import dates as karu_date
 from karu._internal.clock import ensure_utc
@@ -25,6 +25,9 @@ from karu.workflow.types import (
     WorkflowStatus,
     resolve_now,
 )
+
+if TYPE_CHECKING:
+    from karu.db import Query
 
 __all__ = ["DatabaseWorkflowStore"]
 
@@ -167,16 +170,32 @@ class DatabaseWorkflowStore:
         skip = max(0, int(offset))
         if cap == 0:
             return []
-        query = self._resolve_db().table(self._runs_table).use_writer()
-        if workflow_name is not None:
-            query = query.where("name", workflow_name)
-        if status is not None:
-            query = query.where("status", status)
+        query = self._matching(workflow_name, status)
         query = query.order_by("created_at", "desc").order_by("id", "desc").limit(cap)
         if skip > 0:
             query = query.offset(skip)
         rows: list[dict[str, Any]] = await query.get()
         return [_row_to_run(r) for r in rows]
+
+    async def count_runs(
+        self,
+        *,
+        workflow_name: str | None = None,
+        status: WorkflowStatus | None = None,
+        updated_since: datetime | None = None,
+    ) -> int:
+        query = self._matching(workflow_name, status)
+        if updated_since is not None:
+            query = query.where("updated_at", ">=", self._db_dt(updated_since))
+        return await query.count()
+
+    def _matching(self, workflow_name: str | None, status: WorkflowStatus | None) -> Query:
+        query = self._resolve_db().table(self._runs_table).use_writer()
+        if workflow_name is not None:
+            query = query.where("name", workflow_name)
+        if status is not None:
+            query = query.where("status", status)
+        return query
 
     async def list_stranded(
         self, *, overdue_since: datetime, limit: int = 1000

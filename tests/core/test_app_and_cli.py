@@ -386,7 +386,14 @@ async def test_console_commands_and_click_cli(
 
     # Production: confirm_to_proceed prompts unless --force
     prod_opts = Options(
-        env=Env({"APP_NAME": "Prod", "APP_ENV": "production", "LOG_CHANNEL": "discard"}),
+        env=Env(
+            {
+                "APP_NAME": "Prod",
+                "APP_ENV": "production",
+                "APP_KEY": generate_key(),
+                "LOG_CHANNEL": "discard",
+            }
+        ),
         commands=(_ProdConfirmCommand(),),
     )
     prod_app = App(prod_opts)

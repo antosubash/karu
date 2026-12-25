@@ -72,6 +72,7 @@ class ScheduleRunCommand:
     """Evaluate and execute all currently due scheduled tasks once."""
 
     name = "schedule:run"
+    production_worker = True  # see Console.execute
     description = "Run all due scheduled tasks once (exits 1 if any task failed)."
 
     async def handle(self, c: ConsoleContext) -> int:

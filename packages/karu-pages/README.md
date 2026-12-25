@@ -4,6 +4,12 @@ A drag-and-drop visual page builder for [Karu](https://github.com/antosubash/kar
 
 ## Add it to an app
 
+```bash
+uv add karu-pages
+```
+
+It has the same version as Karu. A release in which the page builder didn't change leaves it out. Then turn it on:
+
 ```python
 from karu import Options
 from karu.auth import ModelUsers
@@ -19,7 +25,7 @@ Options(
 )
 ```
 
-Run the migration to create the `pages` table:
+Run the migrations to create the page builder tables:
 
 ```bash
 python main.py migrate

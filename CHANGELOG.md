@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-25
+
 ### Framework
 
 - **Branding and theming (`karu.brand`):** added `Brand`, `ColorPair`, `ThemeTokens`, `Options(brand=...)`, `ThemePreference`, and a content-hashed, CSP-safe `/_karu/theme.css` stylesheet emitting semantic `--karu-*` CSS custom properties (`light-dark()`). `karu.view` exposes `brand`, `theme_stylesheet()`, and `theme_mode()`, `karu.head` inherits brand favicons and `theme-color` metadata, built-in fallback error pages pick up the app's brand, and `starter` / `karu new` scaffolds wire `--karu-*` into Tailwind v4 `@theme inline` and mobile-first `--ssr` CSS.
@@ -17,13 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Page builder
 
-- Added the `karu-pages` package: a zero-build drag-and-drop visual page builder and CMS at `/builder` with 18 built-in components (including interactive maps, rich text, video embeds, CSRF-protected forms, and synced sections), cross-package extensibility via `extend(r)`, on-demand client-side hydration, dev-to-prod JSON bundle export/import with automatic snapshots and batch rollback, staged drafts with optimistic locking, scheduled publishing, media library uploads, loop-safe redirects, multi-locale pages, XML sitemap, and public page caching with ETags. See its [README](https://github.com/antosubash/karu/blob/main/packages/karu-pages/README.md).
+- Added the `karu-pages` package: a zero-build drag-and-drop visual page builder and CMS at `/builder` with 18 built-in components (including interactive maps, rich text, video embeds, CSRF-protected forms, and synced sections), cross-package extensibility via `extend(r)`, on-demand client-side hydration, dev-to-prod JSON bundle export/import with automatic snapshots and batch rollback, staged drafts with optimistic locking, scheduled publishing, media library uploads, loop-safe redirects, multi-locale pages, XML sitemap, and public page caching with ETags. See its [README](https://github.com/antosubash/karu/blob/v0.0.3/packages/karu-pages/README.md).
+
+### Documentation
+
+- Expanded the bundled framework guides (getting started, CLI and reference, realtime, workflows, deployment and observability) and updated the starter agent skills for auth, monitoring, and package standards.
 
 ### Fixed
 
 - **Config:** startup checks for misspelled settings now require an exact match on short first words (such as `AI`, `DB`, `S3`, `APP`, `LOG`, `WEB`), so unrelated environment variables like `API_TIMEOUT_MS` no longer warn about `AI_TIMEOUT`.
 - **Errors:** when multiple packages or a package and the app register `Errors(report=...)` or `Errors(render=...)`, `merge_errors()` now calls every `report` hook (each isolated) and tries `render` hooks starting with the app's and then the packages' until one returns a `Response`.
 - **Queue:** `queue:failed` and `FailedJob.error` now summarize `ExceptionGroup` / `TaskGroup` failures (with or without a traceback) and exceptions whose messages embed chained tracebacks by the outer raised error.
+- **View & Database:** registering a template namespace now clears Jinja2's compiled template cache, template path caching tracks `env.auto_reload`, and idle DB connection pre-ping accepts an injectable clock.
 - **Workflows:** `ctx.child()`, `ctx.uuid()`, `ctx.now()`, `ctx.claim_token()`, `ctx.resume_url()`, and `ctx.inbox().drain()` now require an explicit `key=` when called in a side-by-side task (such as `asyncio.gather()`), preventing replayed runs from swapping saved results; `workflow:retry` also keeps already-handled failures untouched when code changes add a new failing step before them, and undoes earlier unhandled failures beside a refused `ctx.parallel()` in a single retry.
 - **Inertia:** with `InertiaMiddleware(render_errors=True)`, an Inertia form submission whose CSRF token expired (`419`) now redirects `303` back to the form with a refreshed `XSRF-TOKEN` cookie, `errors._csrf` (keeping typed input), and `flash.error`, displayed by the default `FlashBanner` layout in `starter` and `karu new`.
 - **HTTP Client:** fluent clones of `httpclient.Client` that keep the same transport now reuse one shared `httpx2.AsyncClient` with per-request timeouts and redirect settings (and without cross-request cookie persistence), while `with_transport()` gets its own pool like `public_only()`.
@@ -57,4 +64,5 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3
 [0.0.1]: https://github.com/antosubash/karu/releases/tag/v0.0.1

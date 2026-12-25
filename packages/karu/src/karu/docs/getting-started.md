@@ -62,10 +62,11 @@ uv add "karu[bcrypt]"       # bcrypt password hashing (Argon2id is built in)
 uv add "karu[testing]"      # Faker helpers for factories (usually in dev dependencies)
 ```
 
-For an optional built-in admin panel, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin):
+For optional companion packages, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin) (server-rendered admin panel) or [`karu-pages`](cli-and-reference.md#page-builder-karu-pages) (drag-and-drop visual page builder):
 
 ```bash
 uv add karu-admin
+uv add karu-pages
 ```
 
 ## How Karu Works

@@ -14,6 +14,7 @@ from karu.schedule import ScheduledTask
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import text_of
+from karu_admin.history import remember
 from karu_admin.models import AdminTaskRun
 from karu_admin.pages import page
 from karu_admin.privacy import without_secrets
@@ -59,6 +60,7 @@ async def store(request: Request) -> Response:
     key = request.path_value("task")
     task = _find(key)
     if await app.cache.add(f"karu_admin:run_task:{key}", 1, ttl=_SECOND_PRESS):
+        await remember("task.run", str(without_secrets(task.display_name())))
         background(lambda: app.schedule.run_task(app, task))
         message = _("The task has started. Load this page again to see how it went.")
         request.session.flash("admin_status", message)

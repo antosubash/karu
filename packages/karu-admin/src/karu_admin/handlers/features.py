@@ -11,6 +11,7 @@ from karu.i18n import gettext as _
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import key_from, key_text, text_of
+from karu_admin.history import remember
 from karu_admin.pages import page
 from karu_admin.privacy import without_secrets
 from karu_admin.urls import address
@@ -39,6 +40,7 @@ async def store(request: Request) -> Response:
     """Turn a flag on for everyone."""
     name = _find(request)
     await _manager().override(name, True)
+    await remember("feature.on", name)
     return _done(request, _("{flag} is on for everyone.", flag=name))
 
 
@@ -46,6 +48,7 @@ async def update(request: Request) -> Response:
     """Turn a flag off for everyone."""
     name = _find(request)
     await _manager().override(name, False)
+    await remember("feature.off", name)
     return _done(request, _("{flag} is off for everyone.", flag=name))
 
 
@@ -53,6 +56,7 @@ async def destroy(request: Request) -> Response:
     """Let the app's rule decide again."""
     name = _find(request)
     await _manager().clear_override(name)
+    await remember("feature.clear", name)
     return _done(request, _("The app's own rule decides about {flag} again.", flag=name))
 
 

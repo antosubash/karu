@@ -74,7 +74,13 @@ async def show(request: Request) -> Response:
     cells = [_cell(*pair, links) for pair in zip(section.fields, values, strict=True)]
     return await page(
         "records/show",
-        {"section": section, "key": text_of(key), "cells": cells, **actions},
+        {
+            "section": section,
+            "key": text_of(key),
+            "cells": cells,
+            "history_url": address("history.index", section=section.name, record=key_text(key)),
+            **actions,
+        },
     )
 
 

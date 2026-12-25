@@ -33,7 +33,24 @@ async def _create_task_runs(schema: Schema) -> None:
     await schema.create("admin_task_runs", _define_task_runs)
 
 
+def _define_changes(t: Blueprint) -> None:
+    t.id()
+    t.timestamp_tz("made_at").index()
+    t.string("action")
+    t.text("target")
+    t.string("section").nullable()
+    t.text("fields").nullable()
+    t.string("user_id").nullable()
+    t.string("user_name").nullable()
+    t.index(["section", "target"])
+
+
+async def _create_changes(schema: Schema) -> None:
+    await schema.create("admin_changes", _define_changes)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(name="admin_0001_create_members", up=_create_members),
     Migration(name="admin_0002_create_task_runs", up=_create_task_runs),
+    Migration(name="admin_0003_create_changes", up=_create_changes),
 )

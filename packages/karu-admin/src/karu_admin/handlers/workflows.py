@@ -19,6 +19,7 @@ from karu.workflow import (
 )
 
 from karu_admin.display import key_from, key_text, text_of
+from karu_admin.history import remember
 from karu_admin.pages import page
 from karu_admin.privacy import json_without_secrets, without_secrets
 from karu_admin.urls import address
@@ -82,6 +83,8 @@ async def show(request: Request) -> Response:
 async def store(request: Request) -> Response:
     """Let a run go on: from the step that failed, or from where its worker or its job got lost."""
     run = await _find(request)
+    # Before the action, which can fail halfway: the entry says what was asked.
+    await remember("workflow.retry", f"{run.name} {run.id}")
     try:
         await _manager().retry(run.id)
     except WorkflowError as exc:
@@ -98,6 +101,7 @@ async def store(request: Request) -> Response:
 async def destroy(request: Request) -> Response:
     """Cancel a run. Its record stays."""
     run = await _find(request)
+    await remember("workflow.cancel", f"{run.name} {run.id}")
     try:
         run = await _manager().cancel(run.id)
     except Exception as exc:

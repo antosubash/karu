@@ -1,0 +1,37 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("History") }}{% if only %}: {{ only }}{% endif %}{% endblock %}
+{% block content %}
+{% if only %}<p><a href="{{ route_path('admin.history.index') }}">{{ _("Show every change") }}</a></p>{% endif %}
+{% if rows %}
+<div class="scroll" role="region" aria-label="{{ _('History') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ _("When") }}</th>
+        <th scope="col">{{ _("Who") }}</th>
+        <th scope="col">{{ _("What") }}</th>
+        <th scope="col">{{ _("Name") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.when }}</td>
+        <td>{{ row.who }}</td>
+        <td class="text">{{ row.what }}{% if row.fields %}<div class="count">{{ row.fields }}</div>{% endif %}</td>
+        <td class="text">{% if row.url %}<a href="{{ row.url }}">{{ row.section }} {{ row.target }}</a>{% else %}{{ row.section }} {{ row.target }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">{{ _("Nothing was changed here yet.") }}</p>
+{% endif %}
+{% if previous or next %}
+<nav class="pages" aria-label="{{ _('Pages') }}">
+  {% if previous %}<a rel="prev" href="{{ previous }}">{{ _("Previous") }}</a>{% endif %}
+  {% if next %}<a rel="next" href="{{ next }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

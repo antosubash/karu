@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from datetime import timedelta
 from typing import Any
 
 import click
@@ -11,10 +12,12 @@ import sqlalchemy as sa
 from karu import services_of
 from karu.auth import Authenticatable, ModelUsers, MustVerifyEmail, Users, check_ability
 from karu.console import ConsoleContext
+from karu.dates import now
 from karu.db import UniqueViolationError
 from karu.hash import PasswordRule
 
 from karu_admin.access import add_member, is_member, members, remove_member
+from karu_admin.history import forget_before, remember
 from karu_admin.models import AdminMember
 from karu_admin.settings import Settings
 
@@ -41,6 +44,7 @@ class GrantCommand:
             if not c.confirm("Let its owner in anyway?", default=False):
                 raise click.ClickException("Nobody was let in.")
         await add_member(users, found, email)
+        await remember("member.grant", email)
         if not await _can_enter(found):
             c.error(f"{email} is a member now, but the app's own can_enter still refuses them.")
             return 1
@@ -59,6 +63,8 @@ class RevokeCommand:
         users, email = c.require_app().users, c.params["email"].strip()
         found = await users.find_by_email(email)
         removed = await remove_member(None if found is None else found.auth_id(), email)
+        if removed:
+            await remember("member.revoke", email)
         # Someone who changed their address since is found by id only.
         people = [found, *[await users.find_by_id(user_id) for user_id in removed]]
         if any([person is not None and await _can_enter(person) for person in people]):
@@ -84,6 +90,27 @@ class MembersCommand:
             return 0
         rows = [(m.email, m.user_id, m.created_at, await _is_current(c, m)) for m in found]
         c.table(("Email", "User", "Since", "Can enter"), rows)
+        return 0
+
+
+class PruneHistoryCommand:
+    """Delete old entries of the panel's history."""
+
+    name = "admin:prune-history"
+    description = "Delete what the admin panel's history has from more than a year ago."
+    params = (
+        click.Option(
+            ["--days"],
+            type=click.IntRange(0, 36_500),
+            default=365,
+            show_default=True,
+            help="Keep what is newer than this.",
+        ),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        count = await forget_before(now() - timedelta(days=c.params["days"]))
+        c.info(f"Deleted {count} old entries of the history.")
         return 0
 
 

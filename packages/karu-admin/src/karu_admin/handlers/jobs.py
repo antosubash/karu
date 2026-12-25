@@ -12,6 +12,7 @@ from karu.web import Request, Response, redirect
 
 from karu_admin.display import text_of
 from karu_admin.failed_jobs import keeping_connections, newest_failed
+from karu_admin.history import remember
 from karu_admin.pages import page
 from karu_admin.privacy import json_without_secrets, without_secrets
 from karu_admin.urls import address
@@ -67,6 +68,7 @@ async def store(request: Request) -> Response:
         problem = _("The job can't run again: {reason}", reason=str(exc))
         request.session.flash("admin_problem", problem)
     else:
+        await remember("job.retry", _name_of(job))
         request.session.flash("admin_status", _("The job is back on its queue."))
     return redirect(address("jobs.index"), status=303)
 
@@ -76,8 +78,13 @@ async def destroy(request: Request) -> Response:
     connection, job = await _find(request)
     if not await _queue().forget_failed(job.uuid, connection=connection):
         raise NotFoundError
+    await remember("job.delete", _name_of(job))
     request.session.flash("admin_status", _("The failed job is deleted."))
     return redirect(address("jobs.index"), status=303)
+
+
+def _name_of(job: FailedJob) -> str:
+    return f"{job.job_name} {job.uuid}"
 
 
 def _is_karus_own(job: FailedJob) -> bool:

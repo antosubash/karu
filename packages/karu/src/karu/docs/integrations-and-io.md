@@ -248,8 +248,8 @@ To deliver through a provider that has no SMTP endpoint, implement `Transport` (
 Queued mail & auth bridge:
 
 - `PendingMail.queue()` / `Mailer.queue()` dispatches `SendMailJob` onto the app's queue.
-- `make_password_reset_sender(mailer, subject=None, template=None)` plugs into `PasswordBroker.on_send_reset`.
-- `make_verification_sender(mailer, ...)` plugs into email verification flows.
+- `make_password_reset_sender(mailer, subject=None, template=None, queue=False)` plugs into `PasswordBroker.on_send_reset`. Pass `queue=True` to send the mail from a queue worker (`QUEUE_DRIVER=sync` still sends it during the request). A queued mail is stored with its link, so protect the queue's tables like passwords.
+- `make_verification_sender(mailer, ...)`, with the same options, plugs into `send_verification_email()`.
 - Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.
 
 ## Feature Flags (`karu.feature`)

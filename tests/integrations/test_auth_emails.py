@@ -106,6 +106,19 @@ async def test_verification_sender_text_and_html_template(tmp_path: Path) -> Non
     assert "https://app.test/verify/2" in html_msg.html
 
 
+async def test_auth_emails_can_be_sent_by_a_queue_worker() -> None:
+    mailer, transport = _make_mailer()
+    calls: list[tuple[str, str]] = []
+    mailer.set_interceptor(lambda how, call: calls.append((how, call["message"].subject)))
+    user = _AttrUser("alice@example.test")
+    for queue in (True, False):
+        await make_password_reset_sender(mailer, subject="Reset", queue=queue)(user, "t", "url")
+        await make_verification_sender(mailer, subject="Verify", queue=queue)(user, "url")
+
+    assert calls == [("queue", "Reset"), ("queue", "Verify"), ("send", "Reset"), ("send", "Verify")]
+    assert not transport.messages
+
+
 async def test_auth_email_senders_reject_users_without_email() -> None:
     mailer, _ = _make_mailer()
     reset_sender = make_password_reset_sender(mailer)

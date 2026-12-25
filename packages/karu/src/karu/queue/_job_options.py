@@ -10,6 +10,7 @@ from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, validate_unique_for
 
 __all__ = [
     "apply_class_options",
+    "is_permanent",
     "job_middleware_of",
     "job_options_of",
     "unset_options",
@@ -27,6 +28,15 @@ class _Unset:
 
 _UNSET: Any = _Unset()
 
+
+def _exception_classes(value: Any) -> tuple[type[BaseException], ...]:
+    classes = tuple(value) if isinstance(value, (tuple, list)) else (value,)
+    for cls in classes:
+        if not (inspect.isclass(cls) and issubclass(cls, BaseException)):
+            raise TypeError(f"dont_retry must have exception classes in it, got {cls!r}.")
+    return classes
+
+
 _DEFAULTS: dict[str, Any] = {
     "queue": None,  # QUEUE_DEFAULT
     "tries": 3,
@@ -35,6 +45,7 @@ _DEFAULTS: dict[str, Any] = {
     "unique": False,
     "unique_for": DEFAULT_UNIQUE_FOR_SECONDS,
     "after_commit": True,
+    "dont_retry": (),
 }
 
 _NORMALIZERS: dict[str, Any] = {
@@ -45,6 +56,7 @@ _NORMALIZERS: dict[str, Any] = {
     "unique": bool,
     "unique_for": validate_unique_for,
     "after_commit": bool,
+    "dont_retry": _exception_classes,
 }
 
 
@@ -126,6 +138,11 @@ def job_middleware_of(job_obj: Any) -> tuple[Any, ...]:
             f"Job {_label(job_obj)!r} middleware must be a list/tuple, got {type(raw).__name__}."
         )
     return declared + tuple(raw)
+
+
+def is_permanent(job_obj: Any, error: BaseException) -> bool:
+    """Whether the job says that another try can't help after ``error``."""
+    return isinstance(error, _exception_classes(getattr(job_obj, "dont_retry", ())))
 
 
 def job_options_of(job_obj: Any) -> dict[str, Any]:

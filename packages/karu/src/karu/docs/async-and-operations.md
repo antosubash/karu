@@ -110,6 +110,16 @@ class SendWelcomeEmail:
 
 **Option precedence.** An argument passed to `@job(...)` always wins over a class attribute, including one inherited from a base class; an omitted argument keeps the class attribute (`queue = "polls"`, `tries = 5`, ...), else the default. Fields of a `@dataclass(slots=True)` job are per-instance and are read at dispatch time.
 
+**Permanent errors.** Another try doesn't help when the other side refuses for good. Name such errors in `dont_retry`, an exception class or a tuple of them, and the job fails at once, without its remaining tries. Subclasses count too.
+
+```python
+from karu.httpclient import BlockedAddressError
+
+
+@job(tries=8, dont_retry=BlockedAddressError)
+async def deliver_webhook(url: str) -> None: ...
+```
+
 **Job middleware.** Declare middleware with `@job(middleware=(RateLimited(lambda job, envelope: "api", max_attempts=60),))` or a method that is called each time the job runs (so it can read settings or job state):
 
 ```python

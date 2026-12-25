@@ -25,6 +25,7 @@ from karu._internal.scope import (
 from karu._internal.signals import being_cancelled
 from karu.metrics.collectors import record_queue_job
 from karu.queue._debounce import claim_debounced
+from karu.queue._job_options import is_permanent
 from karu.queue._manager_helpers import push_unique, queue_span_attrs, queue_tracer
 from karu.queue._report import contained, log_job_event, report_queue_error
 from karu.queue.contracts import (
@@ -142,7 +143,7 @@ class JobRun:
         elif isinstance(error, JobReleasedError):
             await self._release(error)
         else:
-            await self._retry_or_fail(error)
+            await self._retry_or_fail(error, permanent=is_permanent(job_obj, error))
         await self._emit_processed(job_obj, error)
         return None if isinstance(error, JobReleasedError) else error
 
@@ -259,12 +260,13 @@ class JobRun:
             return self.driver.retry_after
         return 0.0
 
-    async def _retry_or_fail(self, error: BaseException) -> None:
+    async def _retry_or_fail(self, error: BaseException, *, permanent: bool = False) -> None:
         fields = {
             "error": error_to_log(self.envelope.job_name, error),
             "duration_ms": self._elapsed_ms(),
         }
-        if self._can_retry and self.envelope.attempts < self.envelope.max_tries:
+        tries_left = self.envelope.attempts < self.envelope.max_tries
+        if self._can_retry and tries_left and not permanent:
             delay = max(_backoff_delay(self.envelope), self._thread_grace())
             held = await self.driver.release(self.receipt_id, self.envelope, delay=delay)
             self.outcome = "released"

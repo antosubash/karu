@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from types import NoneType
 from typing import Any
 
-from pydantic import MISSING, BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
@@ -20,9 +20,9 @@ from karu._internal.json import decode_json
 from karu._internal.password_fields import spelling
 from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.middleware.input import EmptyToNone, TrimStrings
+from karu.validation._blank import Keys, replaced, with_defaults
 from karu.validation._format import (
     extract_pydantic_errors,
-    is_blank_error,
     model_rules,
     path_has_failed,
     run_phase_0,
@@ -36,7 +36,6 @@ from karu.validation._typed import (
     locate,
     locate_one,
     plain_fields,
-    strip_union_labels,
 )
 from karu.validation.errors import ValidationError, has_secret_values, model_dont_flash
 from karu.validation.precognition import (
@@ -214,6 +213,10 @@ class _Input:
     """The keys that came from a query string or form, where a key is repeated for each item."""
     blanks: Collection[str] = ()
     """The paths of the fields that the client left blank, which are ``None`` in the content."""
+    filled: Collection[str] = ()
+    """The blank paths that hold ``""`` again, because it is the default."""
+    dropped: Sequence[Keys] = ()
+    """Where blank fields were left out of the content, so that defaults apply."""
 
     @classmethod
     def of(cls, data: Any) -> _Input:
@@ -246,61 +249,33 @@ class _Input:
         }
         return replace(self, content={**self.content, **lone}) if lone else None
 
-    def with_defaults(self, cls: Any, exc: PydanticValidationError) -> _Input | None:
-        """Read a blank field that refuses ``None`` as the model's default for it.
-
-        A blank string is what a browser sends for a field that was not filled in. Where the
-        default is ``""`` the field gets the client's own ``""``, so it counts as sent.
-        Otherwise it is left out. A required or ``MISSING`` field stays refused.
-        """
-        content, used = self.content, set()
-        branches: dict[tuple[str, ...], Any] = {}
-        for err in exc.errors(include_url=False):
-            if err["input"] is not None or not is_blank_error(err["type"], None):
-                continue
-            keys = strip_union_labels(cls, err["loc"])
-            target = locate_one(cls, self.content, keys, branches)
-            info = target.info
-            if target.path not in self.blanks or target.path in used or target.value is not None:
-                continue
-            if info is None or info.is_required() or info.default is MISSING:
-                continue
-            used.add(target.path)
-            value = "" if info.default == "" else MISSING
-            content = _replaced(content, target.path.split("."), value)
-        if not used:
-            return None
-        return replace(self, content=content, blanks=set(self.blanks) - used)
-
-
-def _replaced(node: Any, keys: Sequence[str], value: Any) -> Any:
-    """Return a copy of ``node`` with another value at ``keys``; ``MISSING`` removes the key."""
-    key, *rest = keys
-    copy: Any = list(node) if isinstance(node, list) else dict(node)
-    at: Any = int(key) if isinstance(node, list) else key
-    if rest:
-        copy[at] = _replaced(copy[at], rest, value)
-    elif value is MISSING:
-        del copy[at]
-    else:
-        copy[at] = value
-    return copy
-
 
 def _run_phase_1(
     cls: Any, adapter: TypeAdapter[Any], data: _Input
-) -> tuple[Any, Any, PydanticValidationError | None]:
+) -> tuple[_Input, Any, PydanticValidationError | None]:
     """Return the input as Pydantic read it, and the validated model or the error."""
     try:
-        return data.content, data.validated_by(adapter), None
+        return data, data.validated_by(adapter), None
     except PydanticValidationError as exc:
         if (with_lists := data.with_lists(exc)) is not None:
             # A validator that expects text may fail in any way on a list.
             with contextlib.suppress(Exception):
                 return _run_phase_1(cls, adapter, with_lists)
-        if data.blanks and (with_defaults := data.with_defaults(cls, exc)) is not None:
-            return _run_phase_1(cls, adapter, with_defaults)
-        return data.content, UNRESOLVED, exc
+        if (
+            data.blanks
+            and (read := with_defaults(cls, data.content, data.blanks, data.filled, exc))
+            is not None
+        ):
+            content, filled, dropped = read
+            again = replace(
+                data,
+                content=content,
+                blanks=set(data.blanks) - filled,
+                filled=filled,
+                dropped=[*data.dropped, *dropped],
+            )
+            return _run_phase_1(cls, adapter, again)
+        return data, UNRESOLVED, exc
 
 
 def _rule_data(cls: Any, submitted: Any, validated: Any) -> dict[str, Any]:
@@ -393,7 +368,8 @@ async def validate[T](
 
     given = _Input.of(data)
     from_json = given.from_json or isinstance(given.content, bytes)
-    data, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
+    used, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
+    data = used.content
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
     rules = [*model_rules(cls), *inline_rules]
@@ -403,8 +379,8 @@ async def validate[T](
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
     old_input = submitted if isinstance(submitted, Mapping) else {}
-    if given.blanks and isinstance(given.content, Mapping):
-        old_input = given.content  # with the fields that a default replaced
+    if used.dropped:
+        old_input = replaced(old_input, dict.fromkeys(used.dropped))
     if isinstance(submitted, Source):  # which has its secrets in the clear
         old_input = {name: getattr(validated, name) for name in field_infos(type(validated))}
 

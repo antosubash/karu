@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+import time
+from typing import Any, Literal
 
 import pytest
-from pydantic import MISSING, BaseModel, Field, field_validator
+from pydantic import MISSING, AliasPath, BaseModel, Field, field_validator
 
 from karu import App, Options, Routes
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient
 from karu.validation import Confirmed, ValidationError, field, validate
+from karu.validation.validator import _Input
 from karu.web import Request, Response, json_response
 
 
@@ -64,6 +66,7 @@ def _options() -> Options:
         r.get("/search", _store)
         r.post("/update", _update)
         r.post("/password", _change)
+        r.post("/tags", _tags)
 
     env = read_testing_env({"APP_KEY": generate_key()})
     return Options(env=env, routes=Routes(api=routes))
@@ -137,3 +140,101 @@ async def test_validate_refuses_its_arguments_the_wrong_way_round() -> None:
     for data, model in (({"name": "x"}, _Row), (_Row(name="x"), _Row), ("{}", _Row)):
         with pytest.raises(TypeError, match=r"expects \(model_cls, data\)"):
             await validate(data, model)  # ty: ignore[invalid-argument-type]
+
+
+class _Cat(BaseModel):
+    kind: Literal["cat"]
+    note: str = "purrs"
+
+
+class _Dog(BaseModel):
+    kind: Literal["dog"]
+    note: str = "barks"
+
+
+class _Note(BaseModel):
+    note: str = ""
+
+
+class _Shapes(BaseModel):
+    pet: _Cat | _Dog
+    tagged: _Cat | _Dog = Field(discriminator="kind")
+    rows: dict[str, _Note] = Field(default_factory=dict)
+    count: int = Field(1, validation_alias=AliasPath("meta", "c"))
+    dotted: int = Field(2, alias="item.count")
+    code: str = Field("", min_length=2)
+
+
+async def test_blank_fields_in_unions_aliases_and_keys_with_dots() -> None:
+    env = read_testing_env({"APP_KEY": generate_key()})
+    async with App(Options(env=env)) as app, app.scope():
+        sent = {
+            "pet": {"kind": "cat", "note": None},
+            "tagged": {"kind": "dog", "note": None},
+            "rows": {"x.y": {"note": None}},
+            "meta": {"c": None},
+            "item.count": None,
+            "code": None,
+        }
+        blanks = {"pet.note", "tagged.note", "rows.x.y.note", "meta.c", "item.count", "code"}
+        read = await validate(_Shapes, _blank_input(sent, blanks))
+    assert read.model_dump() == {
+        "pet": {"kind": "cat", "note": "purrs"},
+        "tagged": {"kind": "dog", "note": "barks"},
+        "rows": {"x.y": {"note": ""}},
+        "count": 1,
+        "dotted": 2,
+        "code": "",
+    }
+
+
+async def test_a_blank_entry_of_a_dict_or_list_is_not_dropped() -> None:
+    env = read_testing_env({"APP_KEY": generate_key()})
+    async with App(Options(env=env)) as app, app.scope():
+        with pytest.raises(ValidationError) as caught:
+            await validate(_Counts, _blank_input({"by": {"a": None}}, {"by.a"}))
+    assert list(caught.value.errors) == ["by.a"]
+
+
+async def test_many_blank_rows_are_read_in_one_pass() -> None:
+    env = read_testing_env({"APP_KEY": generate_key()})
+    rows: list[dict[str, Any]] = [{"name": "x", "note": None} for _ in range(20_000)]
+    async with App(Options(env=env)) as app, app.scope():
+        started = time.perf_counter()
+        read = await validate(
+            _Rows,
+            _blank_input({"rows": rows}, {f"rows.{index}.note" for index in range(len(rows))}),
+        )
+    assert len(read.rows) == len(rows) and time.perf_counter() - started < 3
+
+
+async def test_old_input_keeps_a_lone_list_value_beside_a_blank_field() -> None:
+    async with TestClient(_options()) as client:
+        response = await client.post("/api/tags", data={"tags": "12", "count": "", "title": ""})
+        assert response.json() == {"tags": ["12"], "count": None}
+
+
+def _blank_input(content: dict[str, Any], blanks: set[str]) -> Any:
+    return _Input(content, blanks=blanks)
+
+
+class _Counts(BaseModel):
+    by: dict[str, int] = Field(default_factory=dict)
+
+
+class _Rows(BaseModel):
+    rows: list[_Row]
+
+
+class _Tags(BaseModel):
+    tags: list[str]
+    count: int = 1
+    title: str
+
+
+async def _tags(request: Request) -> Response:
+    try:
+        await request.validate(_Tags)
+    except ValidationError as exc:
+        return json_response({key: exc.old_input[key] for key in ("tags", "count")})
+    return json_response({})

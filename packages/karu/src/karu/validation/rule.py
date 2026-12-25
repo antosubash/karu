@@ -63,6 +63,11 @@ class ValidationContext:
 
         return model_labels(self.model)
 
+    def was_sent(self, path: str | tuple[str, ...]) -> bool:
+        """Whether the client sent the field, also when it left it blank."""
+        data = self.data if self.submitted is UNRESOLVED else self.submitted
+        return locate_one(self.model, data, path, self.branches).value is not UNRESOLVED
+
     def _own_target(self) -> FieldTarget:
         return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
 

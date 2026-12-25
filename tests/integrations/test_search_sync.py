@@ -197,7 +197,10 @@ async def test_a_failing_engine_does_not_fail_the_write(
 
     class _Reporter:
         async def report(self, exc: BaseException, **context: Any) -> None:
-            assert context == {"phase": "search.sync", "model": "_Note"}
+            if queue:  # the sync queue reports the job that failed after the commit
+                assert context["phase"] == "queue.job.failed"
+            else:
+                assert context == {"phase": "search.sync", "model": "_Note"}
             reported.append(exc)
 
     monkeypatch.setattr(app, "error_reporter", _Reporter())

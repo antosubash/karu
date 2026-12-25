@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from karu.db._decimal import DecimalSQLiteCompiler, fit_expressions
 from karu.db.types import to_sqlite_value
 
 __all__ = [
@@ -65,6 +66,14 @@ def _lower(value: Any) -> str | None:
 
 
 def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
+    engine.sync_engine.dialect.statement_compiler = DecimalSQLiteCompiler
+
+    @event.listens_for(engine.sync_engine, "before_execute", retval=True)
+    def _on_statement(
+        _conn: Any, statement: Any, many: Any, params: Any, _options: Any
+    ) -> tuple[Any, Any, Any]:
+        return fit_expressions(statement), many, params
+
     @event.listens_for(engine.sync_engine, "connect")
     def _on_connect(dbapi_conn: Any, _connection_record: Any) -> None:
         # Disable Python sqlite3 implicit transactions so SQLAlchemy controls BEGIN/COMMIT.

@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import ast
-import subprocess
-import sys
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from scaffolded_apps import cli
 
 from karu.scaffold import scaffold_app
 from karu.scaffold._make_base import database_dir
@@ -17,17 +16,6 @@ from karu.scaffold._registry import append_entry, append_listener, export_class
 
 # These tests start several programs one after another, which takes long on a slow machine.
 pytestmark = pytest.mark.timeout(600)
-
-
-def _cli(target: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603
-        [sys.executable, "main.py", *args],
-        cwd=target,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
 
 
 def _append(text: str, name: str, *, call: bool = False) -> str | None:
@@ -127,23 +115,23 @@ def test_clashing_names_are_refused_and_the_app_still_starts(tmp_path: Path) -> 
         ),
         (("make:seeder", "Post"), ("make:seeder", "PostSeeder"), "database/seeders/post.py"),
     ):
-        first = _cli(target, *args)
+        first = cli(target, *args)
         assert first.returncode == 0, first.stdout + first.stderr
-        refused = _cli(target, *clash)
+        refused = cli(target, *clash)
         assert refused.returncode == 1
         assert "already registered" in refused.stdout + refused.stderr
-        elsewhere = _cli(target, *clash, "--dir=lib")
+        elsewhere = cli(target, *clash, "--dir=lib")
         assert elsewhere.returncode == 0, elsewhere.stdout + elsewhere.stderr
         single = target / "app" / rel
         single.write_text(single.read_text("utf-8").replace('"', "'"), encoding="utf-8")
-        again = _cli(target, *args, "--force")
+        again = cli(target, *args, "--force")
         assert again.returncode == 0, again.stdout + again.stderr
-    keyword = _cli(target, "make:command", "Import")
+    keyword = cli(target, "make:command", "Import")
     assert keyword.returncode == 1
     assert "keyword" in keyword.stdout + keyword.stderr
     assert not (target / "app" / "commands" / "import.py").exists()
-    assert _cli(target, "make:test", "Import").returncode == 0
-    listed = _cli(target, "list")
+    assert cli(target, "make:test", "Import").returncode == 0
+    listed = cli(target, "list")
     assert listed.returncode == 0, listed.stdout + listed.stderr
     assert "app:send-mail" in listed.stdout
 

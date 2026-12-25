@@ -102,15 +102,26 @@ def init_queue_state(
     app._tick_runner = None
     app._workflows = None
     wire_queued_events(app)
+    if workflow_classes:
+        _warn_sync_workflows(app)
+
+
+def _warn_sync_workflows(app: Any) -> None:
+    config = app.config
+    if config.queue.driver == "sync" and config.app.env != "testing":
+        _logger.warning(
+            "Workflows can't sleep or wait for a step's retry on QUEUE_DRIVER=sync: they stay "
+            "waiting until workflow:recover runs. Set QUEUE_DRIVER to database or redis."
+        )
 
 
 def register_framework_jobs(registry: Any) -> None:
     """Register allowlisted JSON mail, notification, and search sync jobs once."""
     from karu.mail.manager import SendMailJob
     from karu.notification.manager import SendNotificationJob
-    from karu.search.sync import SearchSyncJob
+    from karu.search.sync import SearchResyncJob, SearchSyncJob
 
-    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob):
+    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob, SearchResyncJob):
         if not registry.is_registered(job_cls.__karu_job_name__):
             registry.register(job_cls)
 

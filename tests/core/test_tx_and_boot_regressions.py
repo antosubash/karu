@@ -299,4 +299,4 @@ def test_dataclass_positional_field_order_preserved() -> None:
         "ai_model",
         "ai_conversation_store",
     ]
-    assert [f.name for f in dataclasses.fields(FilesystemsConfig)][-1] == "s3_force_path_style"
+    assert [f.name for f in dataclasses.fields(FilesystemsConfig)][-4] == "s3_force_path_style"

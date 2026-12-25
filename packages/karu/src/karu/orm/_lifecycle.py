@@ -53,6 +53,10 @@ class Changes:
                 announced.setdefault(model, set()).add(kind)
                 _announce(model, kind)
 
+    def found(self) -> dict[Model, set[str]]:
+        """Return the models that the running flush saves, and what happens to each one."""
+        return self._found
+
     def before_delete(self, model: Model) -> None:
         """Announce a row that only the flush itself found to be deleted with its parent."""
         if "delete" not in self._found.get(model, ()):

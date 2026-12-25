@@ -28,8 +28,10 @@ class ServedDisk:
         base_url: str = "",
         encrypter: EncrypterProtocol | None = None,
         clock: Clock | None = None,
+        cache_control: str = "",
     ) -> None:
         self.public = public
+        self.cache_control = cache_control
         self._name = name
         self._url_prefix = url_prefix
         self._base_url = base_url

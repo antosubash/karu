@@ -30,7 +30,7 @@ from karu.search import (
     create_search_documents_table,
     to_json_document,
 )
-from karu.search.types import flatten_searchable_text
+from karu.search.types import extract_document, flatten_searchable_text
 
 _OWNER = UUID("0190a5a0-0000-7000-8000-000000000001")
 _NOON_UTC = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -40,6 +40,24 @@ _NOON_UTC = datetime(2026, 1, 1, 12, tzinfo=UTC)
 class _Money:
     currency: str
     amount: Decimal
+
+
+class _Post:
+    __search_filter_only__ = ("status",)
+
+    def __init__(self, key: str, status: str) -> None:
+        self.key, self.status = key, status
+
+    @classmethod
+    def searchable_as(cls) -> str:
+        return "items"
+
+    def search_key(self) -> str:
+        return self.key
+
+    def to_searchable_array(self) -> dict[str, Any]:
+        title = "Published works" if self.key == "1" else "Notes"
+        return {"title": title, "status": self.status}
 
 
 def _open(url: str) -> DB:
@@ -227,6 +245,13 @@ class _EngineCases:
         assert await _ids(engine, order_by=(("title", "asc"),)) == ["2", "1", "0"]
         assert await _ids(engine, query="ÉB") == ["1"]
 
+    async def test_filter_only_fields_are_not_matched_by_text(self, engine: SearchEngine) -> None:
+        await engine.upsert("items", [extract_document(_Post("1", "published"))])
+        await engine.upsert("items", [extract_document(_Post("2", "draft"))])
+        assert await _ids(engine, query="published") == ["1"]  # from the title of the first
+        assert await _ids(engine, query="draft") == []
+        assert await _ids(engine, filters={"status": "draft"}) == ["2"]
+
     async def test_very_long_search_texts(self, engine: SearchEngine) -> None:
         words = " ".join(f"w{n:x}" for n in range(3_000))
         await engine.upsert("items", [{"id": "1", "body": words}, {"id": "2", "body": "w1 w2"}])
@@ -301,6 +326,14 @@ async def test_database_engine_refuses_a_vector(tmp_path: Path) -> None:
     async with _database_engine(f"sqlite+aiosqlite:///{tmp_path / 'search.db'}") as engine:
         with pytest.raises(SearchError, match="PgVectorSearchEngine"):
             await _ids(engine, vector=(1.0, 0.0))
+
+
+def test_a_filter_only_field_that_is_not_in_the_document_is_refused() -> None:
+    class Misspelled(_Post):
+        __search_filter_only__ = ("stauts",)
+
+    with pytest.raises(ValueError, match="stauts"):
+        extract_document(Misspelled("1", "draft"))
 
 
 def test_documents_keep_secret_and_hidden_mappings_out() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import zlib
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import Any
 
 import sqlalchemy as sa
@@ -30,6 +30,7 @@ __all__ = [
     "alter_postgres_sync",
     "check_alter",
     "check_create",
+    "check_name",
     "column_uniques",
     "concurrent_index_name",
     "create_index_concurrently_sync",
@@ -46,6 +47,7 @@ __all__ = [
     "sa_column",
     "short_name",
     "stored_fk_names",
+    "type_checks",
     "verify_pg_index_row",
 ]
 
@@ -233,7 +235,7 @@ def create_table_sync(sync_conn: Any, bp: Blueprint, dialect_name: str) -> None:
                 onupdate=fk.on_update,
             )
         )
-    for chk in bp.checks:
+    for chk in (*bp.checks, *(type_checks(bp.columns) if dialect_name == "sqlite" else ())):
         items.append(sa.CheckConstraint(sql_text(chk.sql), name=check_name(bp.table, chk)))
     ops.create_table(bp.table, *items)
     create_indexes(ops, bp, dialect_name)
@@ -317,6 +319,10 @@ def dropped_unique_names(conn: Any, bp: Blueprint) -> tuple[list[str], list[str]
                 f"Its unique rules: {names}."
             )
     return constraints, dropped
+
+
+def type_checks(columns: Iterable[ColumnDef]) -> list[CheckDef]:
+    return [check for col in columns if (check := col.sqlite_check()) is not None]
 
 
 def check_name(table: str, chk: CheckDef) -> str:

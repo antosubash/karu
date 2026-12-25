@@ -1,6 +1,6 @@
 # {{app_name}}
 
-A full-stack Karu application with an Inertia, React, TypeScript and Tailwind frontend.
+{{agents_summary}}
 
 ## Project layout
 
@@ -12,21 +12,22 @@ A full-stack Karu application with an Inertia, React, TypeScript and Tailwind fr
 - `app/commands/`: console commands and the schedule.
 - `app/jobs/`, `app/events/`, `app/listeners/`: queued jobs, events and listeners.
 - `app/database/`: migrations, seeders and factories.
-- `resources/js/pages/`: Inertia React pages.
+{{agents_frontend_files}}
 - `tests/feature/`: feature tests using the `client` fixture from `tests/conftest.py`.
+- `tests/test_standards.py`: checks that every file has the standard shape and is used.
 
 ## Commands
 
 - Run tests: `uv run pytest`
 - Run app commands: `uv run python main.py <command>` (for example `list`, `route:list`, `migrate`)
 - Lint and format: `uv run ruff check .` and `uv run ruff format .`
-- Type check: `uv run ty check` and `pnpm run types:check`
-- Build frontend assets: `pnpm run build`
+- Type check: `uv run ty check`
+{{agents_frontend_commands}}
 
 ## Conventions
 
 - Read the installed framework docs before using an API. `uv run python -c "from karu.docs import docs_dir; print(docs_dir())"` prints where they are. Do not guess from other frameworks.
-- Check sibling files first and follow the patterns already in the app.
+- Every model, handler, job and page has one standard shape. Read `.agents/skills/building-modules/SKILL.md` before you add or change a feature, start new files with `uv run python main.py make:<kind> <Name>`, and keep `tests/test_standards.py` passing.
 - Keep handlers thin: validate, authorize, act, respond. Use `index`, `create`, `store`, `show`, `edit`, `update` and `destroy`. When an operation does not fit, add a sub-resource module instead of a new verb.
 - Put reusable multi-step operations in plain async functions under `app/actions/`.
 - List each new command, job, listener, seeder and migration in its package's tuple. The app never scans folders.
@@ -35,4 +36,4 @@ A full-stack Karu application with an Inertia, React, TypeScript and Tailwind fr
 
 ## Skills
 
-Load the matching guide in `.agents/skills/` before working on an area: `writing-karu-apps`, `database-and-models`, `validation-and-auth`, `queues-and-integrations`, `inertia-frontend` or `testing-karu-apps`.
+Start with `building-modules`, and load the other guides in `.agents/skills/` when you work on their area.

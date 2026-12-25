@@ -51,7 +51,7 @@ Things that behave differently:
 - An object from an earlier session is saved only after `session.add(post)`.
 - Events are sent when the session sends its changes: at the end of the block, before a query, or at `await session.flush()`. The names and hook methods are the same, now imported from `karu.orm`. A queued listener can't take a model event. Listen after the commit and dispatch a job with the `id`.
 - Factories and seeders work with the new classes. After `post = await factory.create()`, use `session.add(post)` to change it.
-- `to_searchable_array()` can use a relation only if it has `relationship(lazy="selectin")`.
+- `to_searchable_array()` can use a relation only if it has `relationship(lazy="selectin")` or is named in `__search_relations__`.
 - `url_for` still takes a model in place of its key, and `__route_key__` still works.
 - `factory.create()` saves SQLAlchemy models and `Factory.for_table()` rows. It no longer saves other classes.
 - `ModelUsers` takes the new classes. Coming from 0.1.0, everyone has to log in once more. After that, users stay logged in if the class keeps its name and module.

@@ -57,7 +57,11 @@ def _old(key: str, default: Any = "") -> Any:
     sess = current_session()
     if sess is None:
         return default
-    return sess.old(key, default)
+    missing = object()
+    value = sess.old(key, missing)
+    if value is missing:
+        return default
+    return "" if value is None else value  # an empty box is saved as None
 
 
 def _flash(key: str, default: Any = None) -> Any:

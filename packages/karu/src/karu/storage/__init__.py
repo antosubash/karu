@@ -31,6 +31,7 @@ from karu.storage.signing import (
     STORAGE_URL_DOMAIN,
     safe_content_disposition,
 )
+from karu.storage.uploads import store_upload
 
 __all__ = [
     "DEFAULT_MAX_UPLOAD_BYTES",
@@ -60,4 +61,5 @@ __all__ = [
     "normalize_prefix",
     "normalize_storage_path",
     "safe_content_disposition",
+    "store_upload",
 ]

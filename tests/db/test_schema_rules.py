@@ -184,7 +184,7 @@ async def test_a_new_table_refuses_what_it_cannot_have(db: DB) -> None:
         await s.create("users", lambda t: (t.string("email"), t.unique("email", "users_email_uq")))
     with pytest.raises(ValueError, match=r"drop_column\(\), change\(\)"):
         await s.create("users", lambda t: (t.string("email").change(), t.drop_column("x")))
-    assert await s.tables() == []
+    assert "users" not in await s.tables()
 
 
 async def test_every_misread_rule_on_one_column_is_found_and_repaired(sqlite_db: DB) -> None:

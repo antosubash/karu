@@ -22,6 +22,7 @@ from karu.queue.commands import (
     QueueFlushCommand,
     QueueForgetCommand,
     QueueRetryCommand,
+    QueueShowCommand,
     QueueWorkCommand,
 )
 from karu.queue.connections import RedisQueueConnection
@@ -116,6 +117,7 @@ __all__ = [
     "QueueInterceptorFn",
     "QueueManager",
     "QueueRetryCommand",
+    "QueueShowCommand",
     "QueueWorkCommand",
     "RateLimited",
     "RedisBatchStore",

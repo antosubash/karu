@@ -88,6 +88,12 @@ class Blueprint:
         return self._add(ColumnDef(name=name, kind="float"))
 
     def decimal(self, name: str, precision: int = 10, scale: int = 2) -> ColumnDef:
+        """Exact number with ``precision`` digits, of which ``scale`` after the point.
+
+        SQLite holds values of up to 15 digits and refuses longer ones.
+        """
+        if not 0 <= scale <= precision or precision < 1:
+            raise ValueError(f"decimal({precision}, {scale}): the scale is part of the precision.")
         return self._add(ColumnDef(name=name, kind="decimal", precision=precision, scale=scale))
 
     def date(self, name: str) -> ColumnDef:

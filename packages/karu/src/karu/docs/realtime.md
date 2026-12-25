@@ -230,7 +230,7 @@ Configure `BROADCAST_DRIVER`:
 
 | Driver | Behaviour |
 | --- | --- |
-| `local` *(default)* | In-process hub only. With `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1, fails boot with `StartupError` when you set it or register a channel, and otherwise raises when something is broadcast. Broadcasts from queue workers or CLI commands reach no web sockets (logs a warning once). |
+| `local` *(default)* | In-process hub only. With `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1, fails boot with `StartupError` when you set it or register a channel, and otherwise raises when something is broadcast or a socket connects. Broadcasts from queue workers or CLI commands reach no web sockets (logs a warning once). |
 | `redis` | Publishes via Redis pub/sub (`BROADCAST_PREFIX`, connection `BROADCAST_REDIS_CONNECTION`). Every web/Reverb node subscribes and delivers to its local hub, honouring `except_socket`. Enables cluster-wide presence and history. |
 | `log` | Logs `broadcast.published` with channels and event name. |
 | `null` | Discards all broadcasts. |

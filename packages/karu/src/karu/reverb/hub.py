@@ -79,6 +79,8 @@ class ChannelHub:
         self.ended = EndedAccess(clock)
         self._closing: set[asyncio.Task[Any]] = set()
         self.on_connect: Callable[[Connection], None] | None = None
+        #: Why this hub takes no sockets, or "" when it does.
+        self.refusal = ""
         self.presence: PresenceBackend | None = None
         self.history: HistoryBackend | None = None
 
@@ -127,6 +129,8 @@ class ChannelHub:
         existing = self.connection(ws)
         if existing is not None:
             return existing
+        if self.refusal:
+            raise RuntimeError(self.refusal)
         access = current_access()
         conn = Connection(
             ws,

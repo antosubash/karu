@@ -85,7 +85,7 @@ with broadcast.to_others():  # excludes sender via X-Socket-ID header
 ## Access Revocation, Scaling & Protocol
 
 - **Revoking access:** Call `await broadcast.remove_from_channel(channel, user)` or `await broadcast.disconnect_user(user)` *after* updating the database (closes sockets with `4001` `ACCESS_ENDED_CLOSE`). `SessionGuard` disconnects automatically on logout and password change/reset.
-- **Drivers (`BROADCAST_DRIVER`):** `local` (default, single process only — with `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1, boot fails if it is set or a channel is registered, else publishing raises), `redis` (requires `karu[redis]`, required for multi-worker web/queue processes and standalone `reverb:start`), `log`, `null`.
+- **Drivers (`BROADCAST_DRIVER`):** `local` (default, single process only — with `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1, boot fails if it is set or a channel is registered, else publishing and sockets raise), `redis` (requires `karu[redis]`, required for multi-worker web/queue processes and standalone `reverb:start`), `log`, `null`.
 - **Presence & history:** With `BROADCAST_DRIVER=redis`, presence (`await app.broadcaster.members(channel)`) is cluster-wide (`BROADCAST_PRESENCE_TTL=30s`, `BROADCAST_PRESENCE_HEARTBEAT=10s`). Set `BROADCAST_HISTORY=N` to assign gap-free `seq` numbers and support `since_seq` reconnect replay (`karu_internal:resume_failed` on gaps).
 - **Custom client messages:** Pass `reverb.serve(ws, on_message=fn)`, validate `message.get("data")` with `karu.validation.validate(...)`, and verify `channel in conn.channels`.
 - **Origin check:** Browser handshakes allow same-origin, `APP_URL`, `CORS_ALLOWED_ORIGINS`, and `BROADCAST_ALLOWED_ORIGINS` (disallowed origins close with `1008`).

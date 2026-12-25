@@ -249,6 +249,8 @@ async def test_several_workers_start_without_a_driver_and_refuse_to_publish() ->
     async with app, app.scope():
         with pytest.raises(RuntimeError, match="BROADCAST_DRIVER is not set"):
             await app.broadcaster.publish("news", "published", {})
+        with pytest.raises(RuntimeError, match="BROADCAST_DRIVER is not set"):
+            app.reverb.connect(object())
 
 
 async def test_registrar_channel_registers_hub_authorizers() -> None:

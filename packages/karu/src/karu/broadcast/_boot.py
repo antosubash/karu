@@ -8,7 +8,13 @@ from typing import Any
 from karu._internal.redis_config import configured_urls
 from karu.broadcast.broadcaster import Broadcaster
 from karu.broadcast.context import broadcast_on_app, excluded_socket
-from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver, UnsharedDriver
+from karu.broadcast.drivers import (
+    UNSHARED,
+    LocalDriver,
+    LogDriver,
+    NullDriver,
+    UnsharedDriver,
+)
 from karu.broadcast.redis_driver import RedisDriver
 from karu.config._models_broadcast import BROADCAST_DRIVERS
 from karu.package import Hook
@@ -105,6 +111,9 @@ def init_broadcast_state(app: Any, registrar: Any) -> None:
     start_soon = getattr(driver, "start_soon", None)
     if callable(start_soon):
         hub.on_connect = lambda _conn: start_soon()
+    if isinstance(driver, UnsharedDriver):
+        # Also no sockets: ending a user's access could not reach those of another worker.
+        hub.refusal = UNSHARED
     app._reverb = hub
     app._broadcaster = Broadcaster(
         app, driver, hub=hub, queue=bcfg.queue, queue_connection=bcfg.queue_connection

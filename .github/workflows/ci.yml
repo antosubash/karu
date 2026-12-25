@@ -263,7 +263,8 @@ jobs:
           - flags: "--jinja --auth"
             db: sqlite+aiosqlite:///storage/karu.db
           - flags: "--api --db postgres --redis"
-            db: postgresql+asyncpg://karu:karu@localhost:5432/karu_test
+            db: postgresql://karu:karu@localhost:5432/karu_test
+            redis: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -284,11 +285,12 @@ jobs:
         env:
           DB_URL: ${{ matrix.db }}
           FLAGS: ${{ matrix.flags }}
+          REDIS_URL: ${{ matrix.redis }}
         run: |
           APP_KEY="$(uv run karu key:generate --show)"
           docker run -d --name app --network host \
             -e APP_ENV=production -e APP_KEY="$APP_KEY" -e APP_URL=http://localhost:8000 \
-            -e DB_URL -e REDIS_URL=redis://localhost:6379/0 \
+            -e DB_URL ${REDIS_URL:+-e REDIS_URL} \
             image-check sh -c "python main.py migrate --force && exec python main.py serve --host 0.0.0.0"
           trap 'docker logs app; curl -sS -w " %{http_code}\n" http://localhost:8000/ready || true' EXIT
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8000/ready

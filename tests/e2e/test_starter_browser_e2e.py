@@ -217,8 +217,10 @@ async def ssr_renderer() -> AsyncGenerator[str]:
     try:
         assert process.stdout is not None
         async with asyncio.timeout(20):
-            while b"SSR server started" not in await process.stdout.readline():
-                assert process.returncode is None, "the SSR server stopped"
+            line = b""
+            while b"SSR server started" not in line:
+                line = await process.stdout.readline()
+                assert line, "the SSR server stopped before it started"
         yield "http://127.0.0.1:13714/render"
     finally:
         if process.returncode is None:

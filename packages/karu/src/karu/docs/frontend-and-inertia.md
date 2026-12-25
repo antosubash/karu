@@ -193,7 +193,7 @@ pnpm run build:ssr   # public/build for the browser, build/ssr/ssr.js for the se
 pnpm run ssr         # the renderer, on 127.0.0.1:13714
 ```
 
-Set `INERTIA_SSR_ENABLED=true` and start the app. In production, run `pnpm run ssr` as a second long-running process beside the web server, and restart it after each build. It renders whatever it is sent, so keep it on `127.0.0.1` or a private network.
+Set `INERTIA_SSR_ENABLED=true` and start the app. In production, run `pnpm run ssr` as a second long-running process beside the web server, and restart it after each build. It renders whatever it is sent, so keep it on `127.0.0.1` or a private network. To move it, set `SSR_HOST` / `SSR_PORT` in the renderer's environment and `INERTIA_SSR_URL` in the app's. The built file holds React's production build and everything else it imports.
 
 `resources/js/ssr.tsx` renders, `resources/js/app.tsx` hydrates, and `resources/js/inertia.ts` holds what both must agree on. A page must render the same HTML in both places: don't read `window`, `document`, `localStorage`, the current time or the browser's time zone while rendering. Do that in an effect.
 

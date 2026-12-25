@@ -7,12 +7,13 @@ are changed in place, so that they exist only once.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import NamedTuple
 
 from jinja2 import Environment, StrictUndefined
+
+from karu.scaffold._common import walk_files
 
 __all__ = ["AUTH_FILES_FROM_REACT", "add_auth", "readme_accounts"]
 
@@ -175,7 +176,7 @@ def add_auth(overlay: Traversable, target: Path, *, react: bool) -> None:
         trim_blocks=True, keep_trailing_newline=True, undefined=StrictUndefined
     )
     for part in ("shared", "react" if react else "ssr"):
-        for source, relative in _files(overlay.joinpath(part)):
+        for source, relative in walk_files(overlay.joinpath(part)):
             text = source.read_text(encoding="utf-8")
             if relative.endswith(".jinja"):
                 relative = relative.removesuffix(".jinja")
@@ -189,15 +190,6 @@ def add_auth(overlay: Traversable, target: Path, *, react: bool) -> None:
         if text.count(edit.old) != 1:
             raise RuntimeError(f"The template of {edit.path} changed: update {__name__}.")
         path.write_text(text.replace(edit.old, edit.new), encoding="utf-8")
-
-
-def _files(folder: Traversable, prefix: str = "") -> Iterator[tuple[Traversable, str]]:
-    for entry in folder.iterdir():
-        if entry.is_dir():
-            if entry.name != "__pycache__":
-                yield from _files(entry, f"{prefix}{entry.name}/")
-        else:
-            yield entry, prefix + entry.name
 
 
 def readme_accounts() -> str:

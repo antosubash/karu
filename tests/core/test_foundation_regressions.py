@@ -690,6 +690,7 @@ def test_standalone_cli_hides_app_only_commands() -> None:
         assert "route:list" not in result.output
 
     assert set(Console(app=None).commands) == {
+        "agents:update",
         "docs:search",
         "help",
         "info",

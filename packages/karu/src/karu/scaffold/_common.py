@@ -2,21 +2,53 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from importlib.resources.abc import Traversable
+from pathlib import Path
+
 __all__ = [
     "DB_CHOICES",
     "GITIGNORE",
     "MAIN_PY",
     "MIGRATIONS_INIT",
+    "SKIP_NAMES",
     "TESTS_CONFTEST",
     "agents_tokens",
+    "app_kind",
     "env_example_content",
     "env_file_content",
     "karu_extras",
     "readme_services",
     "render_pyproject",
+    "walk_files",
 ]
 
 DB_CHOICES = ("sqlite", "postgres")
+
+SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".ruff_cache", ".pytest_cache"})
+_SKIP_SUFFIXES = (".pyc", ".pyo")
+
+
+def walk_files(
+    folder: Traversable, prefix: str = "", *, skip: frozenset[str] = SKIP_NAMES
+) -> Iterator[tuple[Traversable, str]]:
+    """Every template file under ``folder``, with its path from there."""
+    for entry in folder.iterdir():
+        if entry.name in skip or entry.name.endswith(_SKIP_SUFFIXES):
+            continue
+        if entry.is_dir():
+            yield from walk_files(entry, f"{prefix}{entry.name}/", skip=skip)
+        else:
+            yield entry, prefix + entry.name
+
+
+def app_kind(root: Path) -> str:
+    """``react``, ``ssr`` or ``api``, told by the pages the app in ``root`` has."""
+    resources = root / "resources"
+    if (resources / "js" / "pages").is_dir():
+        return "react"
+    return "ssr" if (resources / "views" / "layouts" / "base.html").is_file() else "api"
+
 
 _DEV_DEPENDENCIES = (
     "karu[testing]",

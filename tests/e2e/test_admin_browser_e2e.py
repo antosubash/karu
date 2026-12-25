@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import HEX_COLORS
 
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note, User
@@ -20,15 +21,6 @@ from karu_admin.access import add_member
 pytestmark = pytest.mark.e2e
 
 PASSWORD = "correct horse battery"
-
-# The browser reports calculated colors in the color space they were mixed in.
-_HEX_COLORS = """(element, names) => names.map(name => {
-  const canvas = document.createElement("canvas").getContext("2d");
-  canvas.fillStyle = getComputedStyle(element)[name];
-  canvas.fillRect(0, 0, 1, 1);
-  const [red, green, blue] = canvas.getImageData(0, 0, 1, 1).data;
-  return "#" + [red, green, blue].map(part => part.toString(16).padStart(2, "0")).join("");
-})"""
 
 
 @pytest.fixture
@@ -107,5 +99,5 @@ async def test_the_edit_form_shows_its_fields(panel: tuple[str, Any]) -> None:
     assert await field.evaluate("e => getComputedStyle(e).borderTopStyle") == "solid"
     for mode in ("light", "dark"):
         await page.emulate_media(color_scheme=mode)
-        border, back = await field.evaluate(_HEX_COLORS, ["borderTopColor", "backgroundColor"])
+        border, back = await field.evaluate(HEX_COLORS, ["borderTopColor", "backgroundColor"])
         assert contrast_ratio(border, back) >= 3

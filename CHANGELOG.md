@@ -19,11 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Admin:** by default only an operator (`can_operate`) may now change, delete or restore someone else's account if it can use the panel, and only an operator may give an account access to it. Before, anyone who could edit users could take over such an account.
 - **`karu new`:** new React apps style plain forms, buttons, links and messages that have no `class`, so pages from the "Build Login" guide are ready to use. `app.css` has utilities for the new brand colors, and the welcome page is simpler. The guide now shows each error at its field, also to screen readers.
 - **Admin:** the panel uses the new brand colors for field borders, hover, the current menu item, messages and delete buttons.
+- **Pages:** published pages use the colors, corners, font and icons of your `Brand`, so sites made with `karu-pages` look different after an upgrade. The styles of the blocks are in a CSS layer, so a rule in your own stylesheet wins over them without `!important` or a stronger selector.
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 - **`karu new`:** React and `--ssr` apps answer `/ready`, which checks the database, as `--api` apps do. Their `.env` names the SQLite database for it.
 
 ### Fixed
 
+- **Pages:** the title of a card in a dark section is readable in light mode, forms have a margin on phones, and their fields and messages are easy to see.
 - **Admin:** list tables line up with their headings, and pages have a side margin on phones. Cards on phones are shorter, because they leave out empty fields.
 - **Errors:** 403, 419 and 429 error pages, including `errors/` views and the Inertia `Error` page, get a message in plain words. Expired and throttled pages have a "Try again" link, also in the `Error` page of new apps; `errors/` views get it as `retry_url`.
 - **Database:** a foreign key violation, such as deleting a row that others refer to, answers 409 instead of 500, and like a duplicate value is no longer reported.

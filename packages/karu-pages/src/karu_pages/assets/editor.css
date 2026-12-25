@@ -1,7 +1,7 @@
 /* Studio UI, dashboard, and drag-and-drop canvas styles for karu-pages. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: var(--karu-color-scheme, light dark);
   --ui-bg: light-dark(#f3f5f8, #111318);
   --ui-panel: light-dark(#ffffff, #191d24);
   --ui-panel-alt: light-dark(#f8f9fb, #1f242d);
@@ -18,7 +18,25 @@
   --ui-warn: light-dark(#92400e, #fbbf24);
 }
 
-* { box-sizing: border-box; }
+/* Rules for plain elements are in a layer below the one of pages.css, which the editor also
+   links, so that blocks on the canvas look as they do on the published page. */
+@layer karu-pages-studio {
+  * { box-sizing: border-box; }
+  a { color: var(--ui-primary); }
+  label { display: block; margin: 1rem 0 0.3rem; font-weight: 550; font-size: 0.88rem; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  textarea,
+  select {
+    width: 100%;
+    padding: 0.5rem 0.68rem;
+    font: inherit;
+    color: inherit;
+    background: var(--ui-bg);
+    border: 1px solid var(--ui-line);
+    border-radius: 0.45rem;
+  }
+  textarea { resize: vertical; }
+}
 
 body.kp-studio-shell,
 body.kp-editor-body {
@@ -33,7 +51,6 @@ body.kp-editor-body {
   overflow: hidden;
 }
 
-a { color: var(--ui-primary); }
 :focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
 
 .kp-hidden { display: none !important; }
@@ -221,20 +238,7 @@ a { color: var(--ui-primary); }
 .kp-auth-card h1,
 .kp-form-card h1 { margin: 0 0 0.35rem; font-size: 1.5rem; }
 
-label { display: block; margin: 1rem 0 0.3rem; font-weight: 550; font-size: 0.88rem; }
 label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 450; }
-input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
-textarea,
-select {
-  width: 100%;
-  padding: 0.5rem 0.68rem;
-  font: inherit;
-  color: inherit;
-  background: var(--ui-bg);
-  border: 1px solid var(--ui-line);
-  border-radius: 0.45rem;
-}
-textarea { resize: vertical; }
 .kp-field-error { margin: 0.3rem 0 0; font-size: 0.84rem; color: var(--ui-danger); }
 .kp-form-actions { display: flex; gap: 0.6rem; margin-top: 1.5rem; }
 

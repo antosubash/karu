@@ -1,0 +1,142 @@
+"""The look of pages made with ``karu-pages``, in a real browser."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from browser_helpers import COLORS_BEHIND_TEXT
+
+from app.models import User
+from karu import Options, db
+from karu.auth import ModelUsers
+from karu.brand import Brand, ColorPair, ThemeTokens, contrast_ratio
+from karu.config.env import read_testing_env
+from karu.crypt import generate_key
+from karu.dates import now
+from karu.testing import live_server
+from karu_pages import PagesPackage
+from karu_pages.models import Page
+
+pytestmark = pytest.mark.e2e
+
+_ADD_CSS = """css => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  document.adoptedStyleSheets.push(sheet);
+}"""
+
+RED = ThemeTokens(accent=ColorPair("#990000", "#ff9999"))
+
+
+def _block(kind: str, slots: dict[str, Any] | None = None, **props: Any) -> dict[str, Any]:
+    return {"id": f"a-{kind}", "type": kind, "props": props, "slots": slots or {}}
+
+
+CARD = {"title": "Boxes", "body": "Ready at eight.", "link_label": "Order", "link_url": "/o"}
+FIELDS = [{"name": "email", "label": "Email", "kind": "email", "required": True}]
+CTA = _block("cta", heading="Order", body="By eight.", button_label="Go", button_url="/go")
+BLOCKS = [
+    _block("hero", heading="Bread", primary_label="Menu", primary_url="/menu"),
+    _block(
+        "section", {"children": [_block("cards", columns="2", items=[CARD]), CTA]}, theme="dark"
+    ),
+    _block("form", heading="Write to us", submit_label="Send", fields=FIELDS),
+]
+
+
+@pytest.fixture
+async def page_url(tmp_path: Path) -> AsyncGenerator[str]:
+    """The address of a published page, in an app with a red accent."""
+    env = read_testing_env(
+        {"APP_KEY": generate_key(), "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'pages.db'}"}
+    )
+    options = Options(
+        env=env,
+        packages=(PagesPackage(),),
+        users=ModelUsers(User),
+        brand=Brand(name="Bakery", tokens=RED),
+    )
+    async with live_server(options) as server:
+        await server.app.migrator().run()
+        async with server.app.scope(), db.session() as session:
+            page = Page(title="Bread", slug="bread", status="published", blocks=BLOCKS)
+            page.published_title, page.published_blocks = page.title, BLOCKS
+            page.published_at = now()
+            session.add(page)
+        yield f"{server.url}/pages/bread"
+
+
+async def _style(page: Any, selector: str, name: str) -> str:
+    return await page.locator(selector).first.evaluate(
+        "(element, name) => getComputedStyle(element)[name]", name
+    )
+
+
+async def test_a_published_page_has_the_colors_of_the_brand(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, console_errors, _page_errors = browser_page
+    await page.goto(page_url)
+    assert await _style(page, ".kp-hero .kp-btn-primary", "backgroundColor") == "rgb(153, 0, 0)"
+    await page.emulate_media(color_scheme="dark")
+    assert await _style(page, ".kp-hero .kp-btn-primary", "backgroundColor") == "rgb(255, 153, 153)"
+    assert not [error for error in console_errors if "favicon" not in error and "404" not in error]
+
+
+async def test_a_dark_section_uses_the_dark_colors_for_what_is_in_it(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    await page.emulate_media(color_scheme="light")
+    await page.goto(page_url)
+    tokens = ThemeTokens()
+    assert await _style(page, ".kp-theme-dark .kp-card", "backgroundColor") == _dark(tokens.surface)
+    assert await _style(page, ".kp-theme-dark .kp-card-title", "color") == _dark(tokens.ink)
+
+
+async def test_a_form_on_a_phone_is_easy_to_use(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    await page.set_viewport_size({"width": 390, "height": 844})
+    await page.goto(page_url)
+    assert await page.evaluate("document.documentElement.scrollWidth") == 390
+    form = await page.locator(".kp-form-block").bounding_box()
+    assert form["x"] >= 16
+    assert form["x"] + form["width"] <= 390 - 16
+    for control in ("input[type=email]", "button[type=submit]"):
+        assert (await page.locator(f".kp-form-block {control}").bounding_box())["height"] >= 44
+    assert await _style(page, "input[type=email]", "fontSize") == "16px"
+
+
+async def test_the_css_of_the_app_wins_over_a_block(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    await page.goto(page_url)
+    # A plain element is the weakest selector there is, and Tailwind's reset is in its base layer.
+    title = ".kp-hero-title"
+    await page.evaluate(_ADD_CSS, "@layer base { h1 { font-size: 7px } }")  # as Tailwind's reset
+    assert await _style(page, title, "fontSize") != "7px"
+    await page.evaluate(_ADD_CSS, "h1 { font-size: 7px }")
+    assert await _style(page, title, "fontSize") == "7px"
+
+
+async def test_text_stays_readable_in_nested_themes(
+    page_url: str, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    await page.goto(page_url)
+    for mode in ("light", "dark"):
+        await page.emulate_media(color_scheme=mode)
+        for part in (".kp-cta-title", ".kp-cta-body", ".kp-btn-primary"):
+            text, back = await page.locator(f".kp-cta {part}").first.evaluate(COLORS_BEHIND_TEXT)
+            assert contrast_ratio(text, back) >= 4.5, (mode, part)
+
+
+def _dark(pair: Any) -> str:
+    digits = pair.dark.removeprefix("#")
+    return f"rgb({', '.join(str(int(digits[at : at + 2], 16)) for at in (0, 2, 4))})"

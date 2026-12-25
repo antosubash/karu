@@ -294,6 +294,7 @@ When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced
 | `inertia-location` | `inertia.location()` for Inertia visits (409) |
 | `unauthenticated` | `Authenticate` — 401 for JSON/`Accept` clients, redirect to login otherwise |
 | `email-unverified` | `RequireVerifiedEmail` redirect (JSON clients get `forbidden`) |
+| `insufficient-scope` | `RequireTokenScopes`, for an API token without the scope (403) |
 | `forbidden` | `ForbiddenError`, policy denials (403) |
 | `throttled` | `Throttle` / login throttling (429) |
 | `conflict` | a duplicate value for a unique column (`UniqueViolationError`) or a broken foreign key (`ForeignKeyViolationError`), both 409 |

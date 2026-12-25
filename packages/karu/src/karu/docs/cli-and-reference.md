@@ -56,6 +56,10 @@ Every command supports:
 | `migrate:check` | — | Detect legacy constraint or SQLite type issues that need a repair migration |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run every migration |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database DDL (`app/database/schema/schema.sql` by default) |
+| `token:create` | `<name> --scope=<scope>... [--user=<id>] [--days=<n>]` | Create an [API token](validation-and-security.md#api-tokens) and print it once |
+| `token:list` | — | List API tokens, without their secrets |
+| `token:revoke` | `<id>` | Revoke an API token |
+| `token:prune` | `--days=<n>` | Delete API tokens that expired at least `<n>` days ago |
 | `db:seed` | `[--seeder=<name> \| --class=<name>] [--mute-events] [--force]` | Run registered database seeders |
 
 ### Queue, Workflow & Scheduler Commands

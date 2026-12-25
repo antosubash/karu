@@ -22,6 +22,7 @@ from karu.factory import Factory
 from karu.notification import Notification
 from karu.queue.job import job_name_of
 from karu.routing.resource import RESOURCE_ACTIONS
+from karu.testing.contracts._unused import Code, unused_pages, unused_templates
 from karu.workflow import Workflow
 
 if TYPE_CHECKING:
@@ -66,6 +67,7 @@ def _problems(app: App) -> Iterator[_Problem]:
     files = sorted((root / "app").rglob("*.py"))
     if not files:
         raise AssertionError(f"Found no code in {root / 'app'}. Set Options(base_path=...).")
+    code = Code.read(root)
     for path in files:
         relative = path.relative_to(root)
         folder = "/".join(relative.parts[1:-1])
@@ -90,8 +92,33 @@ def _problems(app: App) -> Iterator[_Problem]:
             yield name, advice
         for wanted, advice in _rendered(app, root, path):
             yield name, f"{advice}: {wanted}"
+        unused = _expected_in_use(module, folder, path.stem)
+        besides = (name, "app/models/__init__.py")
+        if unused and not any(code.mentions(one, besides=besides) for one in unused):
+            yield name, f"nothing uses {unused[-1]}; use it, or delete the file"
         if folder == "handlers" and not _has_test(root, path.stem):
             yield f"tests/feature/test_{path.stem}.py", f"write it, to test {name}"
+    for page in unused_pages(root, code, framework="Error"):
+        yield page, "no code renders it and nothing imports it; delete it"
+    for template in unused_templates(root, code):
+        yield template, "no code or template names it; delete it"
+
+
+def _expected_in_use(module: ModuleType, folder: str, stem: str) -> list[str]:
+    """For a kind that nothing lists: the names of which other code has to mention one.
+
+    Those are what the file defines under its own name, a class after a function.
+    """
+    if folder != "blocks" and not (folder == "models" and stem.endswith("_policy")):
+        return []
+    named = {
+        name: value
+        for name, value in vars(module).items()
+        if name[0] != "_" and _plain(name) == _plain(stem) and _is_own(module, value)
+    }
+    if any(_is_subclass(value, orm.Model) for value in named.values()):
+        return []
+    return sorted(named, key=lambda name: name[:1].isupper())
 
 
 def _has_test(root: Path, stem: str) -> bool:
@@ -157,9 +184,15 @@ def _register_file(app: App, module: ModuleType, stem: str) -> Iterator[str]:
         yield "define one public function called register"
 
 
+def _function(module: ModuleType, stem: str) -> Any:
+    """The function called ``stem``, before a class of the same name, such as what it returns."""
+    value = vars(module).get(stem)
+    return value if inspect.isfunction(value) and _is_own(module, value) else _named(module, stem)
+
+
 def _action(app: App, module: ModuleType, stem: str) -> Iterator[str]:
     del app
-    if not inspect.iscoroutinefunction(_named(module, stem)):
+    if not inspect.iscoroutinefunction(_function(module, stem)):
         yield f"define `async def {stem}(...)`, the one thing this file does"
 
 
@@ -232,7 +265,7 @@ def _takes_one_arg(fn: Callable[..., Any]) -> bool:
 
 
 def _listener(app: App, module: ModuleType, stem: str) -> Iterator[str]:
-    found = _named(module, stem)
+    found = _function(module, stem)
     if (
         not inspect.isfunction(found)
         or inspect.isgeneratorfunction(found)
@@ -306,6 +339,7 @@ def _workflow(app: App, module: ModuleType, stem: str) -> Iterator[str]:
 _KINDS: dict[str, Callable[[App, ModuleType, str], Iterator[str]]] = {
     "actions": _action,
     "agents": _any,
+    "blocks": _any,
     "commands": _command,
     "database/factories": _factory,
     "database/migrations": _migration,

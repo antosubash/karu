@@ -23,6 +23,7 @@ Every command supports:
 | `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--admin] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
 | `docs:search` | `<query...> [--limit=10]` | Search bundled version-matched Markdown documentation |
 | `key:generate` | `[--show] [--env-file=<path>] [--force]` | Generate a 256-bit base64 `APP_KEY` |
+| `agents:update` | `[--force]` | Update an app's `AGENTS.md` and agent skills after an [upgrade](getting-started.md#upgrading) |
 | `info` | — | Display framework version and app settings (`.env` path, masked DB URL, drivers, route count) |
 | `list` | — | List all registered commands |
 | `help` | `[command]` | Show help for all commands or one command |

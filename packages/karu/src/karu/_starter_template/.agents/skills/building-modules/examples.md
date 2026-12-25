@@ -18,6 +18,8 @@ uv run python main.py make:test PublishedPosts
 uv run python main.py make:test ApiPosts
 ```
 
+Publishing has no page of its own, so `resources/js/pages/PublishedPosts`, which `make:handler` wrote, was deleted.
+
 The example is for an app with React pages and the `User` model that such an app starts with. An app made with `--api` or `--jinja` has no users until you add that model.
 
 - [Data](#data): migration, model, factory, seeder, policy

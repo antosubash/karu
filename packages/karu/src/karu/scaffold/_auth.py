@@ -7,12 +7,12 @@ are changed in place, so that they exist only once.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from jinja2 import Environment, StrictUndefined
 
+from karu.scaffold._common import walk_files
 from karu.scaffold._edits import Edit, apply_edits
 
 __all__ = ["AUTH_FILES_FROM_REACT", "add_auth", "readme_accounts"]
@@ -170,7 +170,7 @@ def add_auth(overlay: Traversable, target: Path, *, react: bool) -> None:
         trim_blocks=True, keep_trailing_newline=True, undefined=StrictUndefined
     )
     for part in ("shared", "react" if react else "ssr"):
-        for source, relative in _files(overlay.joinpath(part)):
+        for source, relative in walk_files(overlay.joinpath(part)):
             text = source.read_text(encoding="utf-8")
             if relative.endswith(".jinja"):
                 relative = relative.removesuffix(".jinja")
@@ -179,15 +179,6 @@ def add_auth(overlay: Traversable, target: Path, *, react: bool) -> None:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(text, encoding="utf-8")
     apply_edits(target, _SHARED_EDITS + (_REACT_EDITS if react else _SSR_EDITS))
-
-
-def _files(folder: Traversable, prefix: str = "") -> Iterator[tuple[Traversable, str]]:
-    for entry in folder.iterdir():
-        if entry.is_dir():
-            if entry.name != "__pycache__":
-                yield from _files(entry, f"{prefix}{entry.name}/")
-        else:
-            yield entry, prefix + entry.name
 
 
 def readme_accounts() -> str:

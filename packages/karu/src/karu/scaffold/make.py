@@ -13,6 +13,7 @@ from karu.console._click import ValueOption
 from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
+from karu.scaffold._common import app_kind
 from karu.scaffold._fields import (
     FIELD_HELP,
     MODEL_NAMES,
@@ -240,13 +241,14 @@ class MakeHandlerCommand(SimpleMake):
         resources = resolve_app_root(c.app) / "resources"
         if snake.startswith("api_"):
             return None
-        if (resources / "js" / "pages").is_dir():
+        kind = app_kind(resources.parent)
+        if kind == "react":
             page = resources / "js" / "pages" / _component(snake) / "Index.tsx"
             translated = (resources / "js" / "hooks" / "useI18n.ts").is_file()
             stub = _stubs.PAGE if translated else _stubs.PAGE_UNTRANSLATED
             return page, stub, _stubs.HANDLER_PAGE
-        views = resources / "views"
-        if (views / "layouts" / "base.html").is_file():
+        if kind == "ssr":
+            views = resources / "views"
             return views / "pages" / snake / "index.html", _stubs.VIEW, _stubs.HANDLER_VIEW
         return None
 

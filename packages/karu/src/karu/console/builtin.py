@@ -298,6 +298,7 @@ class DocsSearchCommand:
 def standalone_commands() -> tuple[Command, ...]:
     """Return built-in commands that execute without an App instance."""
     from karu.scaffold.commands import NewCommand
+    from karu.scaffold.guides import AgentsUpdateCommand
 
     return (
         HelpCommand(),
@@ -306,6 +307,7 @@ def standalone_commands() -> tuple[Command, ...]:
         KeyGenerateCommand(),
         DocsSearchCommand(),
         NewCommand(),
+        AgentsUpdateCommand(),
     )
 
 

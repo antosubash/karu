@@ -494,7 +494,6 @@ async def test_inertia_headers_alone_cannot_shape_a_cached_page(client: TestClie
         "X-Inertia-Partial-Component": "Home",
         "X-Inertia-Partial-Data": "nothing",
         "Precognition": "true",
-        "X-Requested-With": "XMLHttpRequest",
     }
     seen = (await client.get("/shared/headers", headers=sneaky)).assert_ok().json()
     assert set(seen) == set(plain)
@@ -550,7 +549,17 @@ async def test_cache_headers_for_cdns_go_but_page_assembly_stays() -> None:
         .with_header("Surrogate-Control", 'content="ESI/1.0"')
         .with_header("CDN-Cache-Control", "max-age=600")
     )
+    both = response.with_header("Surrogate-Control", 'content="ESI/1.0", max-age=600')
+    assert mark_private(both).headers["surrogate-control"] == 'content="ESI/1.0"'
     private = mark_private(response)
     assert private.headers["surrogate-control"] == 'content="ESI/1.0"'
     assert "x-accel-expires" not in private.headers
     assert "cdn-cache-control" not in private.headers
+
+
+async def test_an_xhr_is_never_stored_and_keeps_its_header(client: TestClient) -> None:
+    headers = {"X-Requested-With": "XMLHttpRequest"}
+    resp = (await client.get("/shared/headers", headers=headers)).assert_ok()
+    assert resp.json()["x-requested-with"] == "XMLHttpRequest"
+    assert resp.headers["cache-control"] == "no-store"
+    assert "accept" in (await client.get("/shared/whoami")).headers["vary"].lower()

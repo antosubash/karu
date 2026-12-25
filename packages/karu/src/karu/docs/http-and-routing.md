@@ -329,13 +329,14 @@ A `shareable()` route is answered as if nobody was signed in, whoever asks:
 - `StartSession` does nothing: `request.session` is `None`, no cookie is set, and the visitor's own session, login and flash messages stay as they are for the next page.
 - Cookies, `Referer` and headers that hold credentials (`Authorization`, `X-Api-Key` and other names of tokens and secrets) are taken off the request before the stack's and the route's middleware run. So `request.user()` is `None`, `SetLocale()` goes by `Accept-Language` alone, and `back()` leads to its fallback. `Authenticate()` refuses everyone.
 - The response is still `private` if it sets a cookie, if a user was bound to the request, or if a session was started in the global stack.
-- Only `GET` and `HEAD` routes can be shareable. Anything else stops the app at startup.
+- Requests with `X-Inertia` or `X-Requested-With` are answered `no-store`, and `X-Inertia-*` and `Precognition` headers without `X-Inertia` are taken off. Responses vary on `Accept`.
+- Only `GET` and `HEAD` routes can be shareable, and not `precognitive()` ones. Anything else stops the app at startup.
 
 What to do in your app:
 
 - **Keep forms on pages of their own.** The CSRF token belongs to a session, so `csrf_token()` and `csrf_field()` raise an error on a shareable page. That includes error views and layouts shown there: with a form in them, Karu falls back to its plain error page. An Inertia form can't be detected: its first submit would be a `419`, because no `XSRF-TOKEN` cookie was set. Visiting any other page first, also by an Inertia link, sets it.
 - **Don't tell visitors apart in some other way,** such as by `request.ip` or a header of your own, like one that a login proxy adds. Karu doesn't take those off. Global middleware runs before the route is known and still sees everything.
-- **Configure the CDN to follow `Vary`.** `SetLocale()` varies pages by `Accept-Language`, and Inertia by `X-Inertia`. Many CDNs ignore `Vary` by default: add both headers to the cache key, or put the language in the URL and don't cache requests with `X-Inertia`. Karu answers those with `no-store`.
+- **Configure the CDN to follow `Vary`.** `SetLocale()` varies pages by `Accept-Language`, and Inertia by `X-Inertia`. Many CDNs ignore `Vary` by default: add both headers to the cache key, or put the language in the URL and don't cache requests with `X-Inertia`. Karu answers those with `no-store`. The same goes for `Accept` if a page answers with JSON or HTML depending on it.
 
 Customize `global_`, `web`, `api`, `bare`, and `reverb` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. The hook is `hook(stacks)` or `hook(stacks, cfg)`; the two-argument form receives the loaded `Config`, e.g. `stacks.global_.replace(TrustHosts, TrustHosts(("api.example.com",), app_url=cfg.app.url, env=cfg.app.env))`. Standalone `reverb:start` uses `stacks.reverb` when populated and falls back to `stacks.web` otherwise.
 

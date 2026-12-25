@@ -43,7 +43,8 @@ class SetLocale:
             return await next(request)
         translations.refresh()
         # Both decide for every visitor: whoever has no saved language gets the browser's.
-        request.add_vary(UnreadOnShareable("Cookie"))
+        unread = request.session is None and request.user() is None
+        request.add_vary(UnreadOnShareable("Cookie") if unread else "Cookie")
         request.add_vary("Accept-Language")
         unit.locale = _saved_locale(request, translations) or translations.negotiate(
             request.headers.get("accept-language", "")

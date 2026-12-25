@@ -30,17 +30,17 @@ def hide_visitor(request: Request) -> None:
     unit = require_unit("shareable()")
 
     inertia = request.is_inertia
+    # Both ask for another answer at the same URL. The header stays, so that handlers, errors and
+    # the session go on treating the request as they do anywhere else.
+    unshared = inertia or "x-requested-with" in request.headers
 
     def decides_the_page(name: str) -> bool:
         # Without X-Inertia these still shape a full page, which a cache would then keep.
-        # X-Requested-With turns expects_json() on, and with it which answer a cache keeps.
-        return not inertia and (
-            name == "x-requested-with" or name.startswith(("x-inertia", "precognition"))
-        )
+        return not inertia and name.startswith(("x-inertia", "precognition"))
 
     def finish(response: Response) -> Response:
-        if inertia:
-            # Headers that name props change the answer, and caches don't tell those apart.
+        response = response.with_vary("Accept")  # wants_json() and prefers() read it
+        if unshared:
             return drop_cdn_headers(response).with_header("Cache-Control", "no-store")
         if request.session is not None or unit.get_extra(USER_WAS_BOUND_EXTRA):
             return mark_private(response)

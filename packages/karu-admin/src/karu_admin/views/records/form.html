@@ -30,7 +30,7 @@
   {% elif item.kind == "file" %}
   {% if item.value %}
   <p>{{ _("Current file: {path}", path=item.value) }}</p>
-  {% if not item.required %}<p><label><input type="checkbox" name="{{ item.remove }}" value="1"> {{ _("Remove the file") }}</label></p>{% endif %}
+  {% if not item.required %}<p><label><input type="checkbox" name="{{ item.remove }}" value="1"{% if item.removing %} checked{% endif %}> {{ _("Remove the file") }}</label></p>{% endif %}
   {% endif %}
   <input {{ common }} type="file">
   {% elif item.kind == "line" %}

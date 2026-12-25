@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from karu.auth import Ability
 from karu.log import is_secret_key
 from karu.orm import SoftDeletes, hidden_fields
+from karu.storage import StorageError, normalize_storage_path
 from karu.strings import snake
 from karu.validation import FieldRule
 from sqlalchemy.exc import NoReferencedTableError
@@ -265,6 +266,11 @@ def _uploads(
         shown = fields.get(key)
         if shown is None or not _is_text(shown.column) or shown.column.foreign_keys:
             raise ValueError(f"uploads= needs a text column that the panel shows, not {name}.")
+        if folder := upload.directory.strip("/"):
+            try:  # now, not at the first upload
+                normalize_storage_path(folder)
+            except StorageError as exc:
+                raise ValueError(f"uploads= has a bad folder for {name}: {exc}") from exc
         length = getattr(plain_type(shown.column), "length", None)
         needed = len(f"{upload.directory.strip('/')}/") + _FILE_NAME
         if length is not None and length < needed:

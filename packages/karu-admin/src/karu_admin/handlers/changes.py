@@ -18,7 +18,7 @@ from karu.db import (
 )
 from karu.db.errors import is_unusable_value
 from karu.i18n import gettext as _
-from karu.validation import Exists, FieldRule, ValidationError, field
+from karu.validation import Exists, FieldRule, UploadFile, ValidationError, field
 from karu.web import Request, Response, redirect
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -62,19 +62,21 @@ async def store(request: Request) -> Response:
     sent, operator = await _sent(request), await is_operator()
     try:
         values = await form.read_new(request, sent, *_rules(section, form))
-        async with StoredFiles() as files, db.session() as session:
+        async with StoredFiles() as files:
+            # Before the transaction: a slow upload must not keep other writers waiting.
             values = await files.store(form.uploads, values)
-            try:
-                record = section.model(**values)
-            except ValueError as exc:
-                raise ValidationError(_at_field(section.model, values, exc)) from exc
-            session.add(record)
-            await session.flush()
-            if await is_protected(record, operator=operator):
-                raise ValidationError({"": [refusal(record)]})
-            session.add(of_record("record.create", section, record, values))
-            key = key_text(getattr(record, section.key.key))
-            files.keep()
+            async with db.session() as session:
+                try:
+                    record = section.model(**values)
+                except ValueError as exc:
+                    raise ValidationError(_at_field(section.model, values, exc)) from exc
+                session.add(record)
+                await session.flush()
+                if await is_protected(record, operator=operator):
+                    raise ValidationError({"": [refusal(record)]})
+                session.add(of_record("record.create", section, record, values))
+                key = key_text(getattr(record, section.key.key))
+                files.keep()
     except (ValidationError, DBError) as exc:
         return await _show_form(section, form, sent, problems=_problems(exc))
     request.session.flash("admin_status", _("The record is saved."))
@@ -102,34 +104,36 @@ async def update(request: Request) -> Response:
     form, sent, key = section.edit_form, await _sent(request), None
     paths: dict[str, str] = {}  # of the files that the record has
     try:
-        async with StoredFiles() as files, db.session() as session:
-            lock = keeps_accounts(section.model)
-            record = await find_record(session, section, request, lock=lock)
-            await authorize(section.can_edit, record)
-            operator = await is_operator()
-            await forbid_protected(record, operator=operator)
-            form, key = _given(form), getattr(record, section.key.key)
-            paths = {
-                item.name: item.text(getattr(record, item.name))
-                for item in form.inputs
-                if item.upload
-            }
-            rules = _rules(section, form)
-            values = await form.read_changes(request, sent, _shown(sent), record, *rules)
-            values = await files.store(form.uploads, values)
-            for name, value in values.items():
-                try:
-                    setattr(record, name, value)
-                except ValueError as exc:
-                    raise ValidationError({name: [_refusal(exc)]}) from exc
-            if values:
-                session.add(of_record("record.update", section, record, values))
-                await session.flush()
-                if await is_protected(
-                    record, operator=operator
-                ):  # as the account is with the change
-                    raise ValidationError({"": [refusal(record)]})
-            files.keep()
+        async with StoredFiles() as files:
+            stored = await _store_chosen(request, section, form, sent, files)
+            async with db.session() as session:
+                lock = keeps_accounts(section.model)
+                record = await find_record(session, section, request, lock=lock)
+                await authorize(section.can_edit, record)
+                operator = await is_operator()
+                await forbid_protected(record, operator=operator)
+                form, key = _given(form), getattr(record, section.key.key)
+                paths = {
+                    item.name: item.text(getattr(record, item.name))
+                    for item in form.inputs
+                    if item.upload
+                }
+                rules = _rules(section, form)
+                values = await form.read_changes(request, sent, _shown(sent), record, *rules)
+                values |= stored
+                for name, value in values.items():
+                    try:
+                        setattr(record, name, value)
+                    except ValueError as exc:
+                        raise ValidationError({name: [_refusal(exc)]}) from exc
+                if values:
+                    session.add(of_record("record.update", section, record, values))
+                    await session.flush()
+                    if await is_protected(
+                        record, operator=operator
+                    ):  # as the account is with the change
+                        raise ValidationError({"": [refusal(record)]})
+                files.keep()
     except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:
             raise
@@ -138,6 +142,30 @@ async def update(request: Request) -> Response:
     said = _("The record is saved.") if values else _("Nothing was changed.")
     request.session.flash("admin_status", said)
     return redirect(address("records.show", section.name, key_text(key)), status=303)
+
+
+async def _store_chosen(
+    request: Request,
+    section: Section,
+    form: Form | None,
+    sent: Mapping[str, str],
+    files: StoredFiles,
+) -> dict[str, Any]:
+    """Store the files of a change before its transaction, and return their paths.
+
+    Who sends them must be allowed to change the record, and the values must be valid. Both
+    are checked again in the transaction, against the record as it is then.
+    """
+    if form is None or all([await request.file(name) is None for name in form.uploads]):
+        return {}
+    async with db.session(read_only=True) as session:
+        record = await find_record(session, section, request)
+        await authorize(section.can_edit, record)
+        await forbid_protected(record, operator=await is_operator())
+    rules = _rules(section, form)
+    values = await form.read_changes(request, sent, _shown(sent), record, *rules)
+    chosen = {name: value for name, value in values.items() if isinstance(value, UploadFile)}
+    return await files.store(form.uploads, chosen)
 
 
 def _refusal(exc: ValueError) -> str:
@@ -210,7 +238,13 @@ async def _show_form(
         by_name.get(path.split(".")[0], general).extend(messages)  # "tags.0" belongs to "tags"
     note = "" if key is None else await email_note(section.model, by_name, key)
     inputs = [
-        _described(item, texts.get(item.name, ""), by_name[item.name], creating=key is None)
+        _described(
+            item,
+            texts.get(item.name, ""),
+            by_name[item.name],
+            creating=key is None,
+            removing=remove_box(item.name) in texts,
+        )
         for item in form.inputs
     ]
     single = await single_lines(section, form.inputs)
@@ -238,7 +272,9 @@ async def _show_form(
     )
 
 
-def _described(item: Input, text: str, problems: list[str], *, creating: bool) -> dict[str, Any]:
+def _described(
+    item: Input, text: str, problems: list[str], *, creating: bool, removing: bool
+) -> dict[str, Any]:
     names = {name: text_of(value) for name, value in item.choices.items()}
     return {
         "name": item.name,
@@ -249,6 +285,7 @@ def _described(item: Input, text: str, problems: list[str], *, creating: bool) -
         # The browser must not insist on a value that the record never had.
         "insists": item.required and (creating or (text != "" and not item.upload)),
         "remove": remove_box(item.name),
+        "removing": removing,
         "choices": names,
         "long": len(text) > 80 or "\n" in text or item.kind == "json",
         "value": text,

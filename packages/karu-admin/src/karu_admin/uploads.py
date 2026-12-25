@@ -69,5 +69,9 @@ class StoredFiles:
     ) -> None:
         if kind is None or self._kept:
             return
+        app = require_app("karu_admin")
         for disk, path in self._stored:
-            await require_app("karu_admin").storage.disk(disk).delete(path)
+            try:
+                await app.storage.disk(disk).delete(path)
+            except Exception as exc:  # the others still have to go, and the first error matters
+                await app.error_reporter.report(exc, phase="admin.uploads")

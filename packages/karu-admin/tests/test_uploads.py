@@ -170,11 +170,57 @@ async def test_a_refused_change_keeps_the_old_file_and_no_new_one(database: str)
         assert await _files(client, "papers") == [before]
 
 
+async def test_a_file_that_cant_be_deleted_hides_nothing(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _panel(database) as client:
+        disk, tried = client.app.storage.disk(None), []
+
+        async def broken(path: str) -> None:
+            tried.append(path)
+            raise OSError("no")
+
+        monkeypatch.setattr(disk, "delete", broken)
+        files = {"document": _pdf(), "cover": ("c.pdf", _PDF, "application/pdf")}
+        page = await client.post("/admin/data/papers/new", data={"title": "refused"}, files=files)
+        page.assert_status(422).assert_see_text("not that title")
+        assert len(tried) == 2
+
+
+async def test_no_transaction_is_open_while_a_file_is_stored(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _panel(database) as client:
+        disk, session = client.app.storage.disk(None), db.session
+        put, writing, open_then = disk.put_stream, [], []
+
+        @asynccontextmanager
+        async def counted(*, read_only: bool = False) -> AsyncGenerator[object]:
+            async with session(read_only=read_only) as opened:
+                writing.append(not read_only)
+                try:
+                    yield opened
+                finally:
+                    writing.pop()
+
+        async def watched(path: str, chunks: object, **given: object) -> None:
+            open_then.append(any(writing))
+            await put(path, chunks, **given)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(db, "session", counted)
+        monkeypatch.setattr(disk, "put_stream", watched)
+        data = {"title": "a"}
+        await client.post("/admin/data/papers/new", data=data, files={"document": _pdf()})
+        await client.post("/admin/data/papers/edit/1", data=data, files={"document": _pdf()})
+        assert open_then == [False, False]
+
+
 @pytest.mark.parametrize(
     ("uploads", "message"),
     [
         ({Paper.id: Upload()}, "text column"),
         ({Paper.title: Upload()}, "too short"),
+        ({Paper.document: Upload("../up")}, "bad folder"),
     ],
 )
 def test_a_column_that_cant_hold_a_path_is_refused(uploads: object, message: str) -> None:

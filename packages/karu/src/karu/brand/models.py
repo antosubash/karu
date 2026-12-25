@@ -51,23 +51,31 @@ def _validate_color_value(value: ColorValue, field_name: str) -> ColorValue:
 class ThemeTokens:
     """Semantic design tokens exposed as ``--karu-*`` CSS custom properties.
 
-    Defaults use a neutral, WCAG-AA light/dark slate palette with an accessible blue accent.
+    The defaults pass WCAG level AA in light and dark. ``contrast_problems()`` checks your own.
+    ``field_border`` and ``accent_surface`` follow the other colors unless you set them.
     """
 
-    bg: ColorValue = field(default_factory=lambda: ColorPair("#f8fafc", "#0f1419"))
-    surface: ColorValue = field(default_factory=lambda: ColorPair("#ffffff", "#171d24"))
-    surface_subtle: ColorValue = field(default_factory=lambda: ColorPair("#f1f5f9", "#1e2630"))
-    border: ColorValue = field(default_factory=lambda: ColorPair("#dce3ec", "#2b3544"))
-    ink: ColorValue = field(default_factory=lambda: ColorPair("#0f172a", "#eef2f7"))
-    ink_muted: ColorValue = field(default_factory=lambda: ColorPair("#4b586c", "#98a6b8"))
-    accent: ColorValue = field(default_factory=lambda: ColorPair("#1d4ed8", "#60a5fa"))
-    on_accent: ColorValue = field(default_factory=lambda: ColorPair("#ffffff", "#09111f"))
-    danger: ColorValue = field(default_factory=lambda: ColorPair("#be123c", "#fb7185"))
-    danger_surface: ColorValue = field(default_factory=lambda: ColorPair("#fff1f2", "#3b1320"))
-    radius: str = "0.5rem"
+    bg: ColorValue = ColorPair("#f6f8f8", "#0e1517")
+    surface: ColorValue = ColorPair("#ffffff", "#162023")
+    surface_subtle: ColorValue = ColorPair("#ecf1f1", "#1e2a2e")
+    border: ColorValue = ColorPair("#d5dfe0", "#2d3c41")
+    ink: ColorValue = ColorPair("#10201f", "#e9f1f2")
+    ink_muted: ColorValue = ColorPair("#4c5f61", "#9fb1b5")
+    accent: ColorValue = ColorPair("#0b6072", "#6fc9dc")
+    on_accent: ColorValue = ColorPair("#ffffff", "#06191e")
+    danger: ColorValue = ColorPair("#b3202c", "#ff9490")
+    danger_surface: ColorValue = ColorPair("#fdeeee", "#3a171a")
+    radius: str = "0.625rem"
     font_sans: str = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
     font_mono: str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
     color_scheme: ColorScheme = "light dark"
+    on_danger: ColorValue = ColorPair("#ffffff", "#2b0a0c")
+    success: ColorValue = ColorPair("#1c6b3a", "#7fd49b")
+    success_surface: ColorValue = ColorPair("#e8f5ec", "#12301e")
+    warning: ColorValue = ColorPair("#7a4a00", "#f0c36a")
+    warning_surface: ColorValue = ColorPair("#fdf3dc", "#35280d")
+    field_border: ColorValue | None = None
+    accent_surface: ColorValue | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -81,8 +89,16 @@ class ThemeTokens:
             "on_accent",
             "danger",
             "danger_surface",
+            "on_danger",
+            "success",
+            "success_surface",
+            "warning",
+            "warning_surface",
         ):
             object.__setattr__(self, name, _validate_color_value(getattr(self, name), name))
+        for name in ("field_border", "accent_surface"):
+            if (value := getattr(self, name)) is not None:
+                object.__setattr__(self, name, _validate_color_value(value, name))
         object.__setattr__(self, "radius", validate_radius(self.radius, "radius"))
         object.__setattr__(self, "font_sans", validate_font_stack(self.font_sans, "font_sans"))
         object.__setattr__(self, "font_mono", validate_font_stack(self.font_mono, "font_mono"))

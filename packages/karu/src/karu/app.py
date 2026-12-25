@@ -288,6 +288,7 @@ class App(
             await self._startup()
             _boot_lifecycle.warn_wildcard_proxies(self)
             _boot_checks.warn_risky_settings(self)
+            _boot_frontend.warn_weak_colors(self)
             await _boot_state_checks.warn_about_state(self)
             self.start_ticks("serve")
             self.serving = True

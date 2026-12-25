@@ -82,7 +82,8 @@ function addEvent(parts: MessagePart[], event: StreamEvent): MessagePart[] {
  * Talk to a handler that returns `karu.ai.chat()`.
  *
  * The stream is the Vercel AI SDK's format, so an app that needs more, such as tool approvals or
- * attachments, can use `useChat` from `@ai-sdk/react` with the same handler.
+ * attachments, can use `useChat` from `@ai-sdk/react` with the same handler and the transport in
+ * Karu's AI guide.
  */
 export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
   const { _ } = useI18n();
@@ -151,7 +152,15 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
           .get("Content-Type")
           ?.startsWith("text/event-stream");
         if (!response.ok || !response.body || !streams) {
-          return fail(failureText(response.status, _));
+          // A refused message says why, such as being too long.
+          const reason =
+            response.status === 422
+              ? await response.json().then(
+                  (body) => body?.errors?.messages?.[0] as string | undefined,
+                  () => undefined,
+                )
+              : undefined;
+          return fail(reason ?? failureText(response.status, _));
         }
         let finished = false;
         for await (const event of readEvents(response.body)) {

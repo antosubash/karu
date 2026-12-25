@@ -21,6 +21,7 @@ from typing import Any
 from karu._internal.asyncfn import cancel_task
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import decode_redis_text
+from karu.broadcast._outage import OutageLog
 from karu.broadcast.contracts import BroadcastMessage
 from karu.reverb import MEMBER_ADDED, MEMBER_REMOVED, ChannelMember, member_from_auth
 
@@ -101,6 +102,7 @@ class RedisPresence:
         self._pending: set[asyncio.Task[Any]] = set()
         self._loop_task: asyncio.Task[None] | None = None
         self._abandoned = False
+        self._outage = OutageLog(_logger, "Presence")
 
     # -- keys --------------------------------------------------------------------------------
     def _keys(self, channel: str) -> list[str]:
@@ -130,8 +132,8 @@ class RedisPresence:
                     await asyncio.shield(previous)
             try:
                 await work()
-            except Exception:
-                _logger.warning("presence update failed for %s", key[0], exc_info=True)
+            except Exception as exc:
+                self._outage.failed(exc)
 
         task = loop.create_task(run(), name=f"karu-presence:{key[0]}")
         self._chains[key] = task
@@ -246,8 +248,10 @@ class RedisPresence:
                 await self.sweep()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                _logger.warning("presence heartbeat failed", exc_info=True)
+            except Exception as exc:
+                self._outage.failed(exc)
+            else:
+                self._outage.worked()
 
     async def stop(self) -> None:
         task, self._loop_task = self._loop_task, None

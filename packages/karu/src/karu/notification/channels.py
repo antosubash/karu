@@ -7,8 +7,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from karu import dates as karu_date
-from karu._internal.json import decode_json, encode_json_str
+from karu._internal.json import decode_json, encode_client_json, encode_json_str
 from karu._internal.strings import validate_sql_identifier
+from karu.broadcast.channels import channel_name
+from karu.broadcast.contracts import BroadcastMessage
 from karu.mail.message import Message
 from karu.notification.inbox import NotificationInbox
 from karu.notification.types import Notification, NotificationError, resolve_route
@@ -182,5 +184,8 @@ class BroadcastNotificationChannel:
     async def send_queued(self, payload: Mapping[str, Any]) -> Any:
         channels = list(payload.get("channels", ()))
         event = str(payload["event"])
-        data = payload.get("data")
-        return await self._app.broadcaster.publish(channels, event, data)
+        data = decode_json(encode_client_json(payload.get("data")))
+        # Unlike publish(), this raises if it can't be sent, so that the job is tried again.
+        await self._app.broadcaster.publish_message(
+            BroadcastMessage(tuple(dict.fromkeys(channel_name(c) for c in channels)), event, data)
+        )

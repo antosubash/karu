@@ -196,7 +196,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"`) |
 | `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE` |
 | `workflow` | `WORKFLOW_STORE` (`"database"`, needs `workflows_migration()`; `"memory"` in tests and for runs you can lose), `WORKFLOW_QUEUE` |
-| `ai` | `AI_MODEL` (`""`, e.g. `anthropic:claude-sonnet-5-6`), `AI_CONVERSATION_STORE` (`"database"`, needs `ai.conversations_migration()`; `"memory"` in tests), `AI_TRACE_CONTENT` (`False`) |
+| `ai` | `AI_MODEL` (`""`, e.g. `anthropic:claude-sonnet-5-6`), `AI_CONVERSATION_STORE` (`"database"`, needs `ai.conversations_migration()`; `"memory"` in tests), `AI_TRACE_CONTENT` (`False`), `AI_TIMEOUT` (`100.0` seconds for each request to a model; `0` for none) |
 | `metrics` | `METRICS_ENABLED` (`False`), `METRICS_PATH` (`"/metrics"`), `METRICS_AUTH_TOKEN` (`""`) |
 | `openapi` | `OPENAPI_ENABLED` (`False`), `OPENAPI_TITLE` (`""`), `OPENAPI_VERSION` (`"1.0.0"`), `OPENAPI_PATH` (`"/openapi.json"`), `OPENAPI_DOCS_PATH` (`"/docs"`), `OPENAPI_SCALAR_PATH` (`"/scalar"`) |
 

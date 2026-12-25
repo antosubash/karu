@@ -955,6 +955,7 @@ dependencies = [
     { name = "starlette" },
     { name = "structlog" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "watchfiles" },
 ]
 
 [package.optional-dependencies]
@@ -1047,6 +1048,7 @@ requires-dist = [
     { name = "starlette", specifier = ">=1.11.2" },
     { name = "structlog", specifier = ">=25.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
+    { name = "watchfiles", specifier = ">=0.21" },
 ]
 provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webhooks", "bcrypt", "social", "schedule", "i18n", "testing", "ai", "otel"]
 

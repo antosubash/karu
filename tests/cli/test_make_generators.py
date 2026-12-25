@@ -176,7 +176,7 @@ def test_a_module_made_by_generators_is_wired_and_passes_the_apps_checks(
     )
     text = text.replace(
         '.name("home")',
-        '.name("home")\n    router.resource("blog-posts", blog_posts)'
+        '.name("home")\n    router.resource("blog-posts", blog_posts, only=["index"])'
         '\n    router.get("/api/blog-posts", api_blog_posts.index)',
         1,
     )

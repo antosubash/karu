@@ -37,12 +37,14 @@ async def test_reverb_start_uses_defaults_and_graceful_server(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        def __init__(self, config: Any, *, on_exit: Any = None) -> None:
+        def __init__(self, config: Any, *, on_exit: Any, on_listening: Any) -> None:
             captured["config"] = config
             captured["on_exit"] = on_exit
+            self._listening = lambda: on_listening(config.port)
 
         async def serve(self) -> None:
             captured["served"] = True
+            self._listening()
 
     monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
 
@@ -64,12 +66,14 @@ async def test_reverb_start_custom_flags_and_invalid_port(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        def __init__(self, config: Any, *, on_exit: Any = None) -> None:
+        def __init__(self, config: Any, *, on_exit: Any, on_listening: Any) -> None:
             captured["config"] = config
             captured["on_exit"] = on_exit
+            self._listening = lambda: on_listening(config.port)
 
         async def serve(self) -> None:
             captured["served"] = True
+            self._listening()
 
     monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
 
@@ -195,7 +199,7 @@ async def test_reverb_start_console_arun_manages_lifespan_without_double_shutdow
     events: list[str] = []
 
     class _FakeServer:
-        def __init__(self, config: Any, *, on_exit: Any = None) -> None:
+        def __init__(self, config: Any, *, on_exit: Any = None, **_: Any) -> None:
             self.config = config
             self.on_exit = on_exit
 

@@ -6,29 +6,13 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from karu._internal.outage import service_errors
 from karu.cache.store import Envelope, advance_window, now_ts, pull_from
 from karu.cache.stores_local import MemoryStore
 
 __all__ = ["DiscardStore", "FailoverStore"]
 
 _logger = logging.getLogger("karu.cache")
-
-
-def _operational_errors() -> tuple[type[BaseException], ...]:
-    errors: list[type[BaseException]] = [OSError, TimeoutError]
-    try:
-        from karu.db.errors import DBError
-
-        errors.append(DBError)
-    except ImportError:
-        pass
-    try:
-        from redis.exceptions import RedisError
-
-        errors.append(RedisError)
-    except ImportError:
-        pass
-    return tuple(errors)
 
 
 class FailoverStore:
@@ -47,7 +31,7 @@ class FailoverStore:
         self._primary = primary
         self._fallback = fallback
         self._failover_locks = failover_locks
-        self._errors = _operational_errors()
+        self._errors = service_errors()
 
     async def _attempt(self, name: str, op: Callable[[Any], Awaitable[Any]]) -> Any:
         try:

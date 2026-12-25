@@ -115,6 +115,21 @@ async def client():
 >
 > Under `client.refresh_database()` (one shared test-wrapping transaction) concurrent requests (e.g. `asyncio.gather` of several `client.get(...)`) are **serialized** on that transaction: each statement or transaction waits for the previous one. Requests that wait for each other in another way, such as with a lock, fail after 30 seconds. Outside the test transaction, two tasks sharing one transaction connection is app misuse and still raises `TransactionConcurrencyError`.
 
+## Counting Queries
+
+A page that sends one query per row (N+1) is fast in a test and slow in production. `assert_query_count` fails unless the block sends exactly that many queries, and lists them:
+
+```python
+from karu.testing import assert_query_count
+
+
+async def test_the_list_sends_two_queries(client):
+    with assert_query_count(client, 2):
+        await client.get("/posts")
+```
+
+It takes a `TestClient`, an `App` or a `DB`. `record_queries(client)` gives the list of `QueryEvent` objects without checking it. Reading a relation that isn't loaded raises an error instead of sending a query, so look for loops around `session.get()`, `session.refresh()` and the query builder.
+
 ## Built-In Fakes
 
 | Fake | `TestClient` Helper | Key Assertion Methods |

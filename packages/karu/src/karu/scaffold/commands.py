@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import shlex
+import shutil
 from pathlib import Path
 
 import click
@@ -23,6 +25,26 @@ def _display_path(target: Path) -> str:
     except ValueError:
         return str(target)
     return str(rel) if str(rel) != "." else str(target)
+
+
+async def _git(git: str, target: Path, *args: str) -> int:
+    process = await asyncio.create_subprocess_exec(
+        git,
+        "-C",
+        str(target),
+        *args,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    return await process.wait()
+
+
+async def _init_repository(target: Path) -> bool:
+    """Run ``git init``, as ``uv init`` does, unless a repository already holds ``target``."""
+    git = shutil.which("git")
+    if git is None or await _git(git, target, "rev-parse", "--is-inside-work-tree") == 0:
+        return False
+    return await _git(git, target, "init", "--quiet") == 0
 
 
 class NewCommand:
@@ -54,6 +76,7 @@ class NewCommand:
             ["--redis"], is_flag=True, help="Add the karu[redis] extra and REDIS_URL to .env."
         ),
         ValueOption(["--karu-source"], default="auto", show_default=True, help=KARU_SOURCE_HELP),
+        click.Option(["--no-git"], is_flag=True, help="Don't start a git repository."),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -82,6 +105,8 @@ class NewCommand:
             c.info(f"karu is installed from {source['path']} (editable)")
         else:
             c.info(f"karu is installed from {source['git']}")
+        if not c.params["no_git"] and await _init_repository(target):
+            c.info("Started a git repository")
         c.echo("")
         c.echo("Next steps:")
         steps = [f"cd {shlex.quote(_display_path(target))}", "uv sync"]

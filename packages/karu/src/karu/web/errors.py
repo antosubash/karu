@@ -2,46 +2,46 @@
 
 from __future__ import annotations
 
-import html
 import inspect
-import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from karu._internal.errors import ClientDisconnectedError, HttpError, ValidationError
-from karu.i18n._translate import current_locale, tr, translate_detail
-from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
+from karu._internal.errors import (
+    ClientDisconnectedError,
+    HttpError,
+    KaruError,
+    TooManyAttemptsError,
+    ValidationError,
+)
+from karu.i18n._translate import tr, translate_detail
+from karu.web._debug_page import (
+    SECRET_HEADERS,
+    render_debug_html,
+    render_prod_html,
+    scrub_headers,
+    scrub_secret_text,
+)
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
 from karu.web.redirect import is_safe_redirect
 from karu.web.request import Request
 from karu.web.response import Response, json_response
-from karu.web.response import html as html_response
 
 type ErrorReportHook = Callable[[BaseException, Request], Awaitable[Any] | Any]
 type ErrorRenderHook = Callable[
     [Request, BaseException], Awaitable[Response | None] | Response | None
 ]
 
-SECRET_HEADERS: frozenset[str] = frozenset(
-    {
-        "authorization",
-        "cookie",
-        "set-cookie",
-        "proxy-authorization",
-        "x-api-key",
-        "x-auth-token",
-        "x-csrf-token",
-    }
-)
-
 __all__ = [
     "SECRET_HEADERS",
     "Errors",
+    "bad_render_result",
+    "field_errors",
     "handle_error",
     "is_server_error",
+    "public_error",
     "render_error",
     "report_error",
     "scrub_headers",
@@ -63,77 +63,40 @@ class Errors:
     render: ErrorRenderHook | None = None
 
 
+def public_error(exc: BaseException) -> BaseException:
+    """The ``HttpError`` that stands for ``exc`` in a response, or ``exc`` itself.
+
+    Karu's errors that have an HTTP answer, such as a missing row, say so with ``http_error()``.
+    Their own message can quote SQL and data, so it never reaches a response or an error view.
+    """
+    convert = getattr(type(exc), "http_error", None) if isinstance(exc, KaruError) else None
+    return convert(exc) if convert is not None else exc
+
+
 def is_server_error(exc: BaseException) -> bool:
     """True for unexpected exceptions and ``HttpError``s with a 5xx status."""
+    exc = public_error(exc)
     return not isinstance(exc, HttpError) or exc.status_code >= 500
 
 
-def scrub_headers(headers: Any) -> list[tuple[str, str]]:
-    """Return header (name, value) pairs with sensitive values replaced by [REDACTED]."""
-    scrubbed: list[tuple[str, str]] = []
-    for key, val in headers.items():
-        lowered = str(key).lower()
-        if lowered in SECRET_HEADERS or is_secret_key(lowered) or is_refused_secret(val):
-            scrubbed.append((str(key), REDACTED))
-        else:
-            scrubbed.append((str(key), str(val)))
-    return scrubbed
+def field_errors(request: Request, exc: BaseException) -> dict[str, list[str]] | None:
+    """The messages that a browser form shows for ``exc``, by field, or None for an error page.
+
+    A ``ValidationError`` always has them. A lockout has them when it names a ``field`` and the
+    request submitted something, since sending a ``GET`` back could loop.
+    """
+    if isinstance(exc, ValidationError):
+        return exc.errors
+    if (
+        isinstance(exc, TooManyAttemptsError)
+        and exc.field
+        and request.method not in ("GET", "HEAD", "OPTIONS")
+    ):
+        return {exc.field: [translate_detail(exc)]}
+    return None
 
 
-def _scrub_secret_text(text: str, headers: Any) -> str:
-    cleaned = str(scrub_value(text))
-    for key, val in headers.items():
-        lowered = str(key).lower()
-        if (lowered in SECRET_HEADERS or is_secret_key(lowered)) and val:
-            cleaned = cleaned.replace(str(val), REDACTED)
-    return cleaned
-
-
-def _render_prod_html(status: int, detail: str) -> Response:
-    safe_detail = html.escape(detail, quote=True)
-    body = (
-        "<!doctype html>"
-        f'<html lang="{current_locale()}"><head><meta charset="utf-8">'
-        f"<title>{status} — {safe_detail}</title></head>"
-        f"<body><h1>{status}</h1><p>{safe_detail}</p></body></html>"
-    )
-    return html_response(body, status=status)
-
-
-def _render_debug_html(
-    request: Request,
-    exc: BaseException,
-    status: int,
-    detail: str,
-) -> Response:
-    exc_name = html.escape(type(exc).__name__, quote=True)
-    raw_msg = _scrub_secret_text(str(exc), request.headers)
-    safe_msg = html.escape(raw_msg, quote=True)
-    safe_detail = html.escape(detail, quote=True)
-    safe_method = html.escape(request.method, quote=True)
-    safe_path = html.escape(request.path, quote=True)
-    raw_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    safe_tb = html.escape(_scrub_secret_text(raw_tb, request.headers), quote=True)
-
-    header_rows = "".join(
-        f"<tr><th>{html.escape(k, quote=True)}</th><td>{html.escape(v, quote=True)}</td></tr>"
-        for k, v in scrub_headers(request.headers)
-    )
-    body = (
-        "<!doctype html>"
-        '<html lang="en"><head><meta charset="utf-8">'
-        f"<title>{status} {exc_name}</title></head><body>"
-        f"<h1>{status} — {exc_name}</h1>"
-        f"<p>{safe_msg or safe_detail}</p>"
-        f"<p><strong>Request:</strong> {safe_method} {safe_path}</p>"
-        f"<pre>{safe_tb}</pre>"
-        f"<h2>Headers</h2><table>{header_rows}</table>"
-        "</body></html>"
-    )
-    return html_response(body, status=status)
-
-
-def _is_bad_address(request: Request, exc: ValidationError) -> bool:
+def _is_bad_address(request: Request, exc: BaseException) -> bool:
     """Return True for a typed or linked ``GET``, which has no form to go back to.
 
     A redirect would then lead to a page that doesn't show what was wrong.
@@ -160,6 +123,7 @@ def render_error(
     debug: bool = False,
 ) -> Response:
     """Render an exception into a JSON or HTML Response without leaking secrets."""
+    exc = public_error(exc)
     if isinstance(exc, HttpError):
         status = exc.status_code
         detail = translate_detail(exc)
@@ -174,17 +138,18 @@ def render_error(
     sess = request.session
     has_flash_session = sess is not None and callable(getattr(sess, "flash_errors", None))
     is_json_only = request._json_only
+    errors = field_errors(request, exc)
     if (
-        isinstance(exc, ValidationError)
+        errors is not None
         and has_flash_session
         and not is_precog
         and ((is_inertia and not is_json_only) or not request.expects_json())
         and not _is_bad_address(request, exc)
     ):
-        bag = exc.bag
+        bag = getattr(exc, "bag", "default")
         if bag == "default":
             bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
-        sess.flash_errors(exc.errors, bag=bag)
+        sess.flash_errors(errors, bag=bag)
         old_input = getattr(exc, "old_input", None)
         if old_input and callable(getattr(sess, "flash_input", None)):
             sess.flash_input(old_input)
@@ -203,17 +168,18 @@ def render_error(
         payload: dict[str, Any] = {"message": detail}
         if debug and not isinstance(exc, HttpError):
             payload["exception"] = type(exc).__name__
-            payload["message"] = _scrub_secret_text(str(exc), request.headers) or detail
+            payload["message"] = scrub_secret_text(str(exc), request.headers) or detail
         return json_response(payload, status=status, headers=headers)
 
+    # Expected 4xx answers need no traceback, also while developing.
     show_debug = debug and (not isinstance(exc, HttpError) or status >= 500)
     themed = None if show_debug else render_error_view(request, exc, status, detail)
     if themed is not None:
         resp = themed
-    elif debug:
-        resp = _render_debug_html(request, exc, status, detail)
+    elif show_debug:
+        resp = render_debug_html(request, exc, status, detail)
     else:
-        resp = _render_prod_html(status, detail)
+        resp = render_prod_html(status, detail)
     for k, v in headers.items():
         resp = resp.with_header(k, v)
     return resp
@@ -236,9 +202,17 @@ async def report_error(
         await request.report(report_exc, phase="errors.report")
 
 
+def bad_render_result(rendered: object) -> TypeError:
+    """The mistake of an ``Errors(render=...)`` hook that answers with no ``Response``."""
+    return TypeError(
+        f"Errors(render=...) returned {type(rendered).__name__} instead of a Response or None."
+    )
+
+
 async def _note_and_report(request: Request, exc: BaseException, errors_cfg: Errors | None) -> None:
-    if isinstance(exc, HttpError) and exc.reason:
-        request.set_reason(exc.reason)
+    public = public_error(exc)
+    if isinstance(public, HttpError) and public.reason:
+        request.set_reason(public.reason)
     await report_error(request, exc, errors_cfg)
 
 
@@ -271,5 +245,7 @@ async def handle_error(
         else:
             if isinstance(rendered, Response):
                 return rendered
+            if rendered is not None:
+                await request.report(bad_render_result(rendered), phase="errors.render")
 
     return render_error(request, exc, debug=debug)

@@ -381,6 +381,11 @@ class ChannelHub:
         """Return sorted names of channels with at least one active subscriber."""
         return sorted(self._channels)
 
+    @property
+    def has_connections(self) -> bool:
+        """Whether any socket is connected to this node."""
+        return bool(self._by_socket)
+
     def connection_count(self, channel: str | None = None) -> int:
         """Return active socket count for ``channel``, or total subscribed sockets if omitted."""
         if channel is None:

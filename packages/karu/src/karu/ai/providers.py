@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
     from karu.config.env import Env
 
-__all__ = ["build_model"]
+__all__ = ["build_model", "check_model_name"]
 
 #: Base URL variables not named after the provider or its key.
 _BASE_URL_NAMES = MappingProxyType(
@@ -36,6 +36,26 @@ def build_model(name: str, env: Env) -> Model:
         return infer_model(name, provider_factory=lambda provider: _build_provider(provider, env))
     except ValueError as exc:
         raise AIError(f"Unknown AI model {name!r}; use `provider:model`.") from exc
+
+
+def check_model_name(name: str) -> str | None:
+    """Say what is wrong with a ``provider:model`` name, as far as can be told without a key.
+
+    The provider has to be one Pydantic AI knows, with its package installed. Whether the provider
+    offers the model is only known by asking it, and a missing API key is not looked for here.
+    """
+    provider, _, model = name.partition(":")
+    if not provider or not model:
+        return f"must look like `provider:model`, got {name!r}."
+    from pydantic_ai.providers import infer_provider_class
+
+    try:
+        infer_provider_class(provider)
+    except ValueError:
+        return f"names an unknown provider: {name!r}."
+    except ImportError as exc:
+        return f"is {name!r}, whose provider is not installed: {exc}"
+    return None
 
 
 def _build_provider(name: str, env: Env) -> Any:

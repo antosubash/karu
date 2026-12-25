@@ -18,6 +18,7 @@ from typing import Any
 from karu._internal.asyncfn import cancel_task
 from karu._internal.clock import SystemClock
 from karu._internal.json import decode_json, encode_json
+from karu.broadcast._outage import OutageLog
 from karu.broadcast.contracts import BroadcastMessage
 from karu.broadcast.drivers import deliver_locally
 from karu.broadcast.history import RedisHistory, split_sequenced
@@ -28,6 +29,7 @@ __all__ = ["RedisDriver"]
 
 _logger = logging.getLogger("karu.broadcast")
 IDLE_SECONDS = 15.0
+MAX_RECONNECT_DELAY = 8.0
 
 
 class RedisDriver:
@@ -67,6 +69,8 @@ class RedisDriver:
         self.channel = channel
         self.node_id = node_id or secrets.token_hex(8)
         self._reconnect_delay = reconnect_delay
+        self._failures = 0
+        self._outage = OutageLog(_logger, "The broadcast listener")
         self._task: asyncio.Task[None] | None = None
         self._ready = asyncio.Event()
         self._tried = asyncio.Event()  # the first attempt to subscribe worked, or failed
@@ -140,11 +144,13 @@ class RedisDriver:
         while True:
             try:
                 await self._listen()
-            except Exception:
+            except Exception as exc:
                 self._missed_messages = True
                 self._tried.set()
-                _logger.warning("broadcast redis listener failed; reconnecting", exc_info=True)
-            await asyncio.sleep(self._reconnect_delay)
+                self._outage.failed(exc)
+            delay = self._reconnect_delay * 2 ** min(self._failures, 10)
+            self._failures += 1
+            await asyncio.sleep(min(delay, max(MAX_RECONNECT_DELAY, self._reconnect_delay)))
 
     async def _listen(self) -> None:
         pubsub = self._client().pubsub()
@@ -172,6 +178,8 @@ class RedisDriver:
                 await pubsub.aclose()
 
     def _subscribed(self) -> None:
+        self._failures = 0
+        self._outage.worked()
         if self._missed_messages:
             self.hub.missed_messages()
         else:

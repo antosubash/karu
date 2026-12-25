@@ -8,9 +8,11 @@ from types import MappingProxyType
 
 from sqlalchemy.exc import DataError, DBAPIError, MultipleResultsFound, NoResultFound
 
-from karu._internal.errors import KaruError
+from karu._internal.errors import ConflictError, HttpError, KaruError
+from karu._internal.errors import NotFoundError as HttpNotFoundError
 
 __all__ = [
+    "CheckViolationError",
     "ConnectionLostError",
     "DBError",
     "DialectCapabilityError",
@@ -49,9 +51,13 @@ class DBError(KaruError):
 
 
 class NotFoundError(DBError):
-    """Raised when a query expecting a single row finds zero rows."""
+    """Raised when a query expecting a single row finds zero rows. A request answers 404."""
 
     status_code: int = 404
+
+    def http_error(self) -> HttpError:
+        """What a request answers. ``str(self)`` keeps the database's message, for logs."""
+        return HttpNotFoundError()
 
 
 class MultipleRowsError(DBError):
@@ -59,9 +65,13 @@ class MultipleRowsError(DBError):
 
 
 class UniqueViolationError(DBError):
-    """Raised when a unique or primary key constraint is violated."""
+    """Raised when a unique or primary key constraint is violated. A request answers 409."""
 
     status_code: int = 409
+
+    def http_error(self) -> HttpError:
+        """What a request answers. ``str(self)`` keeps the database's message, for logs."""
+        return ConflictError()
 
 
 class ForeignKeyViolationError(DBError):
@@ -70,6 +80,10 @@ class ForeignKeyViolationError(DBError):
 
 class NotNullViolationError(DBError):
     """Raised when a NOT NULL constraint is violated."""
+
+
+class CheckViolationError(DBError):
+    """Raised when a CHECK constraint is violated."""
 
 
 class ConnectionLostError(DBError):
@@ -95,6 +109,7 @@ _SQLITE_VIOLATIONS: Mapping[str, type[DBError]] = MappingProxyType(
         "SQLITE_CONSTRAINT_ROWID": UniqueViolationError,
         "SQLITE_CONSTRAINT_FOREIGNKEY": ForeignKeyViolationError,
         "SQLITE_CONSTRAINT_NOTNULL": NotNullViolationError,
+        "SQLITE_CONSTRAINT_CHECK": CheckViolationError,
     }
 )
 
@@ -159,6 +174,8 @@ def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
             return ForeignKeyViolationError(str(exc))
         if sqlstate == "23502":
             return NotNullViolationError(str(exc))
+        if sqlstate == "23514":
+            return CheckViolationError(str(exc))
     name = getattr(_extract_orig(exc) or exc, "sqlite_errorname", None)
     if name == "SQLITE_CONSTRAINT_TRIGGER" and "foreign key constraint failed" in _message_of(exc):
         name = "SQLITE_CONSTRAINT_FOREIGNKEY"  # how SQLite reports ON DELETE RESTRICT

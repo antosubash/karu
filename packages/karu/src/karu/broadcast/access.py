@@ -20,7 +20,8 @@ async def disconnect_user(user: Any) -> None:
 
     Clients connect again and are checked again, so call it after the change that should lock the
     user out, such as blocking or deleting the account. ``SessionGuard`` calls it for logouts and
-    new passwords.
+    new passwords. Raises if the other servers can't be told, because Redis is down: call it again,
+    or call it from a queue job.
     """
     app = require_app("karu.broadcast.disconnect_user")
     await await_if_needed(after_commit(_ending(app, user_key(user), None)))

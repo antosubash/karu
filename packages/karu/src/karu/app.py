@@ -183,6 +183,7 @@ class App(
         self._errors: Errors | None = _boot.merge_errors(registrar.error_configs, opts.errors)
         self._exit_stack: AsyncExitStack | None = None
         self._started = False
+        self.serving = False  # True in a process that answers requests
         self._undo_log_forwarding: Callable[[], None] | None = None
         self._kernel = Kernel(
             self,
@@ -269,6 +270,7 @@ class App(
             await self._startup()
             _boot_lifecycle.warn_wildcard_proxies(self)
             self.start_ticks("serve")
+            self.serving = True
         except BaseException:  # also a cancelled startup, which never reaches _shutdown
             self._stop_log_forwarding()
             raise
@@ -291,6 +293,7 @@ class App(
             await _boot_runtime.shutdown_runtime(self)
             _boot_tracing.stop_tracer(self)
             self._started = False
+            self.serving = False
             self._stop_log_forwarding()
             self._close_logger_sink()
 
@@ -314,6 +317,7 @@ class App(
         receive: Callable[[], Awaitable[MutableMapping[str, Any]]],
         send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
     ) -> None:
+        self.serving = True
         await self._kernel(
             cast(dict[str, Any], scope), cast(ASGIReceive, receive), cast(ASGISend, send)
         )

@@ -28,6 +28,7 @@ __all__ = [
     "is_failure",
     "is_final_failure",
     "is_turn_end",
+    "keyed_group",
     "named_branches",
     "stored_key",
     "without_turn_end",
@@ -70,7 +71,7 @@ class Scope:
     closed: bool = False
     #: The last event that this turn had reached when an operation was last started here.
     last_used: int = 0
-    #: Where the attempt runs, while it does.
+    #: The task that runs the workflow or attempt itself.
     task: asyncio.Task[Any] | None = None
     used: set[tuple[str, str]] = field(default_factory=set)
     counts: Counter[str] = field(default_factory=Counter)
@@ -106,6 +107,11 @@ class Scope:
         while scope is not None:
             yield scope
             scope = scope.outer
+
+
+def keyed_group(key: str) -> str:
+    """The name of a ``ctx.parallel()`` with a key. A colon in it can't end the key early."""
+    return "parallel:" + clean_name(key, label="parallel key").replace(":", "::")
 
 
 def named_branches(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from karu._internal.errors import StartupError
 from karu._internal.hostpattern import match_host
@@ -208,6 +208,16 @@ def _match_route(route: CompiledRoute, path_parts: tuple[str, ...]) -> dict[str,
     return None
 
 
+class Fallback(NamedTuple):
+    """The handler for unmatched addresses, and what runs before it."""
+
+    handler: Handler
+    stack: str | None = None
+    """The middleware stack of the group it was registered in, or None outside a group."""
+    middleware: tuple[Any, ...] = ()
+    without: tuple[Any, ...] = ()
+
+
 class CompiledRouter:
     """Specificity-ordered route matcher and reverse URL resolver."""
 
@@ -215,7 +225,7 @@ class CompiledRouter:
         self,
         routes: Sequence[CompiledRoute],
         *,
-        fallback: Handler | None = None,
+        fallback: Fallback | Handler | None = None,
     ) -> None:
         ordered = sorted(
             routes,
@@ -228,7 +238,9 @@ class CompiledRouter:
         )
         self._routes: tuple[CompiledRoute, ...] = tuple(ordered)
         self._named: dict[str, CompiledRoute] = {r.name: r for r in ordered if r.name}
-        self._fallback = fallback
+        if fallback is not None and not isinstance(fallback, Fallback):
+            fallback = Fallback(fallback)
+        self._fallback: Fallback | None = fallback
         self._url_generator = Generator("", route_resolver=self.resolve)
 
     @property
@@ -237,6 +249,10 @@ class CompiledRouter:
 
     @property
     def fallback_handler(self) -> Handler | None:
+        return self._fallback.handler if self._fallback is not None else None
+
+    @property
+    def fallback(self) -> Fallback | None:
         return self._fallback
 
     def table(self, *, middleware: Any = None) -> list[RouteTableEntry]:
@@ -296,7 +312,7 @@ class CompiledRouter:
 def compile_router(
     routes: Sequence[Route],
     *,
-    fallback: Handler | None = None,
+    fallback: Fallback | Handler | None = None,
     health_path: str | None = "/up",
     ready_path: str | None = None,
 ) -> CompiledRouter:

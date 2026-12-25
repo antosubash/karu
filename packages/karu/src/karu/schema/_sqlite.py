@@ -10,9 +10,10 @@ from typing import Any, NamedTuple
 import sqlalchemy as sa
 from alembic.operations import BatchOperations, Operations
 from sqlalchemy.dialects import sqlite
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from karu.db.errors import DialectCapabilityError
+from karu.schema._sqlite_change import converted, invalid_values
 from karu.schema._sqlite_sql import (
     columns_in,
     generated_expression,
@@ -200,19 +201,6 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
     return replay
 
 
-def _cast(column: sa.Column[Any], transfer: dict[str, Any], new: sa.types.TypeEngine[Any]) -> None:
-    """Say how a rebuild copies a column whose type changes."""
-    if isinstance(new, sa.Numeric) and not isinstance(new, sa.Float):
-        value = transfer["expr"]
-        is_number = sa.func.typeof(value).in_(["integer", "real"])
-        # PostgreSQL rounds the numbers, too. The column's rule refuses anything else.
-        transfer["expr"] = sa.case(
-            (is_number, sa.func.decimal_round(value, new.scale)), else_=value
-        )
-    elif column.type._type_affinity is not new._type_affinity and not isinstance(new, sa.JSON):
-        transfer["expr"] = sa.cast(transfer["expr"], new)
-
-
 @contextlib.contextmanager
 def _rebuild(
     ops: Operations, conn: Any, bp: Blueprint, *, dropped: Sequence[str] = ()
@@ -222,11 +210,17 @@ def _rebuild(
     The new table has them without constraints, so that SQLite can drop them itself. It refuses
     to when a view, a trigger or a generated column uses one. Yields the table as it was, too.
     """
-    ops.impl.cast_for_batch_migrate = _cast  # ty: ignore[invalid-assignment]
     table, gone = bp.table, {name.lower() for name in dropped}
     replay = _take_indexes_and_triggers(conn, table, gone)
-    changed = {col.name for col in bp.columns if col.is_change}
+    changes = {col.name: col for col in bp.columns if col.is_change}
+    changed = {*changes}
     current = _reflect(conn, table, gone, {name.lower() for name in changed})
+
+    def cast(column: sa.Column[Any], transfer: dict[str, Any], _type: Any) -> None:
+        new = changes[column.name]
+        transfer["expr"] = converted(conn, table, column, new, transfer["expr"])
+
+    ops.impl.cast_for_batch_migrate = cast  # ty: ignore[invalid-assignment]
     # Views and other tables' triggers name this table while it is briefly missing.
     conn.exec_driver_sql("PRAGMA legacy_alter_table = ON")
     try:
@@ -240,6 +234,11 @@ def _rebuild(
                 batch.drop_column(name)
                 batch.add_column(sa.Column(name, sa.Integer()))
             yield batch, current
+    except IntegrityError as exc:
+        rule = re.search(r"karu_(\w+)_is_(\w+)", str(exc.orig))
+        if rule is None or rule[1] not in changed:
+            raise
+        raise invalid_values(table, rule[1], changes[rule[1]].kind) from exc
     finally:
         conn.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
     for sql in replay:
@@ -303,6 +302,8 @@ def _add_by_rebuild(ops: Operations, conn: Any, bp: Blueprint) -> None:
             batch.drop_constraint(name, type_="foreignkey")
         for col in bp.columns:
             computed = stored.c[col.name].computed if col.is_change else None
+            if col.using is not None and (computed is not None or col.generated_expr):
+                raise ValueError(f"change(using=...) can't fill {col.name!r}, which is generated.")
             if col.is_change and not col.generated_expr and computed is None:
                 batch.alter_column(col.name, **alter_kwargs(existing[col.name], col, "sqlite"))
             elif not _adds_natively(col):

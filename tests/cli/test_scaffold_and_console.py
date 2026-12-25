@@ -78,11 +78,15 @@ async def test_help_serve_shows_usage_and_serve_prints_banner(
     served: list[tuple[str, int]] = []
 
     class _FakeServer:
-        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None) -> None:
+        def __init__(
+            self, cfg: uvicorn.Config, *, on_exit: Any = None, on_listening: Any = None
+        ) -> None:
             self._cfg = cfg
+            self._on_listening = on_listening
 
         async def serve(self) -> None:
             served.append((self._cfg.host, self._cfg.port))
+            self._on_listening(self._cfg.port)
 
     monkeypatch.setattr("karu.console.builtin.GracefulServer", _FakeServer)
 
@@ -95,7 +99,7 @@ async def test_help_serve_shows_usage_and_serve_prints_banner(
             params=parse_params(ServeCommand(), ("--host=127.0.0.1", "--port=9123")),
         )
         assert await ServeCommand().handle(ctx) == 0
-        assert "Listening on http://127.0.0.1:9123" in cmd_buf.getvalue()
+        assert "Listening on http://localhost:9123" in cmd_buf.getvalue()
 
         v6_buf = io.StringIO()
         v6_ctx = ConsoleContext(
@@ -176,7 +180,7 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
     target = scaffold_app("my_demo", dest_dir=tmp_path)
 
     pyproject = (target / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'dependencies = ["karu[sqlite]"]' in pyproject
+    assert 'dependencies = ["karu[sqlite,schedule]"]' in pyproject
     assert 'asyncio_mode = "auto"' in pyproject
     assert 'pythonpath = ["."]' in pyproject
 

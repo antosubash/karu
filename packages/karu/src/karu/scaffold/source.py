@@ -13,7 +13,13 @@ import re
 import tomllib
 from pathlib import Path
 
-__all__ = ["KARU_SOURCE_HELP", "detect_karu_project", "resolve_karu_source", "source_toml"]
+__all__ = [
+    "KARU_SOURCE_HELP",
+    "KaruSource",
+    "detect_karu_project",
+    "resolve_karu_source",
+    "source_toml",
+]
 
 KARU_SOURCE_HELP = (
     "auto (default: this karu's source checkout, else PyPI), pypi, a path to a karu "

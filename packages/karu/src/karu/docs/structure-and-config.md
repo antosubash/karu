@@ -68,7 +68,7 @@ Every kind of file has one standard shape. The `building-modules` skill in `.age
 
 ## Modular Packages: `Package`, `Registrar`, and `builder`
 
-A package brings a feature to more than one app. The `building-packages` skill in `.agents/skills/` has its standard shape and one complete example, and [`contract_package`](testing.md#a-packages-own-structure) checks it. The class implements `Package` and receives a `Registrar` (`karu.package`), which can register all of this:
+A package brings a feature to more than one app. The `building-packages` skill in `.agents/skills/` has its standard shape and one complete example, `make:package <name>` starts a new one, and [`contract_package`](testing.md#a-packages-own-structure) checks it. The class implements `Package` and receives a `Registrar` (`karu.package`), which can register all of this:
 
 ```python
 from karu import Package, Registrar, builder

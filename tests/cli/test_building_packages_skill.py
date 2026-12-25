@@ -7,7 +7,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from scaffolded_apps import assert_checks_pass, run
+from scaffolded_apps import assert_checks_pass, cli, run
+
+import karu
+from karu.scaffold.generator import scaffold_app
 
 # These tests start several programs one after another, which takes long on a slow machine.
 pytestmark = [pytest.mark.docs, pytest.mark.timeout(600)]
@@ -30,6 +33,42 @@ def package(tmp_path: Path) -> Path:
 def test_the_example_package_works(package: Path) -> None:
     assert len([*package.rglob("*.py")]) == 9
     assert_checks_pass(package)
+
+
+def test_make_package_starts_one(tmp_path: Path) -> None:
+    app = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for name in ("announcements", "SubscriptionRenewalReminders"):
+        done = cli(app, "make:package", name)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert_checks_pass(tmp_path / "karu-subscription-renewal-reminders")
+    # The skill's example and the generator have the same project file.
+    written = (tmp_path / "karu-announcements/pyproject.toml").read_text(encoding="utf-8")
+    written = re.sub(r"\[tool\.uv\.sources\]\n.*\n\n", "", written)
+    example = dict(EXAMPLE.findall((SKILL / "example.md").read_text(encoding="utf-8")))
+    ours = f"karu[sqlite]>={karu.__version__}"
+    shown = re.sub(r"karu\[sqlite\]>=[\d.]+", ours, example["pyproject.toml"])
+    assert written.replace('"Announcements for', '"Short announcements for') == shown
+
+
+def test_make_package_installs_karu_from_where_the_app_does(tmp_path: Path) -> None:
+    git = "git+https://example.com/karu.git@main"
+    app = scaffold_app("demo", dest_dir=tmp_path, api=True, karu_source=git)
+    assert cli(app, "make:package", "announcements").returncode == 0
+    line = re.compile(r"^karu = \{.*$", re.MULTILINE)
+    written = (tmp_path / "karu-announcements/pyproject.toml").read_text(encoding="utf-8")
+    assert line.findall(written) == line.findall((app / "pyproject.toml").read_text())
+    assert "example.com" in written
+
+
+@pytest.mark.parametrize(
+    ("name", "problem"), [("2fa", "Invalid name"), ("a b", "Invalid name"), ("taken", "exists")]
+)
+def test_make_package_refuses(tmp_path: Path, name: str, problem: str) -> None:
+    app = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    (tmp_path / "karu-taken").mkdir()
+    done = cli(app, "make:package", name)
+    assert done.returncode == 1
+    assert problem in " ".join((done.stdout + done.stderr).split())
 
 
 BROKEN = """

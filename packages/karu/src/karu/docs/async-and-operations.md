@@ -433,6 +433,7 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 | `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, pass that tuple to `Options(workflows=WORKFLOWS)` |
 | `make:mail <Name>` | `app/mails/<snake>.py` `Mailable` class |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with a `<Model>Policy` class whose abilities allow nobody until you write them. Needs that model and `User` |
+| `make:package <name>` | A folder `karu-<name>` beside the app, or in `--dir`, with a [reusable package](structure-and-config.md#modular-packages-package-registrar-and-builder) that passes its own check and registers nothing yet. Never overwrites a folder |
 
 ### Fields of a model
 

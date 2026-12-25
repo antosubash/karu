@@ -311,7 +311,7 @@ async def test_unit_scope_memoization_invalidation_and_request_isolation() -> No
             assert res.status_code == 200
             assert res.json() == {"first": True, "second": True, "third": True}
             assert resolver_calls == 1
-            assert store.get_count == 1
+            assert store.get_count == 2  # before the resolver ran, and after
 
             # Concurrent requests for different scopes are isolated
             r_alice, r_bob = await asyncio.gather(

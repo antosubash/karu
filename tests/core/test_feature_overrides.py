@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -40,7 +41,7 @@ async def _value(app: App, name: str, scope: Any = None) -> Any:
         return await feature.value(name, scope=scope)
 
 
-@pytest.mark.parametrize("name", ["search", "redesign", "tier", "unknown"])
+@pytest.mark.parametrize("name", ["search", "redesign", "tier"])
 async def test_an_override_wins_until_it_is_cleared(app: App, name: str) -> None:
     before = [await _value(app, name, scope) for scope in EVERYONE]
     for value in (False, True, "plan"):
@@ -78,6 +79,33 @@ async def test_purging_everything_removes_overrides(app: App) -> None:
         await feature.override("search", False)
         await feature.purge()
         assert await feature.active("search")
+        await feature.override("search", False)
+        await feature.purge(["search"])
+        assert await feature.active("search")
+
+
+async def test_only_a_flag_of_the_app_can_be_overridden(app: App) -> None:
+    async with app.scope():
+        with pytest.raises(ValueError, match="no such feature flag"):
+            await feature.override("serach", False)
+
+
+async def test_an_override_wins_over_a_check_that_was_under_way(app: App) -> None:
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow(_scope: Any) -> bool:
+        asked.set()
+        await answer.wait()
+        return True
+
+    app.features.define("slow", slow)
+    async with app.scope():
+        check = asyncio.create_task(feature.active("slow", scope=1))
+        await asked.wait()
+        await feature.override("slow", False)
+        answer.set()
+        assert not await check
+        assert not await feature.active("slow", scope=1)
 
 
 async def test_the_name_of_the_overrides_is_taken(app: App) -> None:

@@ -129,7 +129,7 @@ class EveryoneFeatures:
 
     async def forget(self, name: str) -> int:
         """Delete every stored value of ``name`` so each scope is resolved again."""
-        return await self._manager.purge([name])
+        return await self._manager.purge_values([name])
 
 
 class FeatureManager:
@@ -262,11 +262,9 @@ class FeatureManager:
         return copy_value(val)
 
     async def _stored_or_resolved(self, key: str, scope_key: str, scope: Any) -> Any:
-        override, own = (OVERRIDES, key), (key, scope_key)
-        stored = await self._get_many([override, own])
-        for pair in (override, own):
-            if pair in stored:
-                return stored[pair]
+        found, stored = await self._stored(key, scope_key)
+        if found:
+            return stored
         if key not in self._definitions:
             return False
         defn = self._definitions[key]
@@ -275,12 +273,20 @@ class FeatureManager:
         )
         if isinstance(defn, Rollout) or (isinstance(defn, bool) and isinstance(scope, Visitor)):
             return resolved  # the same every time, so a row per visitor would add nothing
-        if not await self._store.add(key, scope_key, resolved):
-            # Another check or an activate() stored a value while the resolver ran: it wins.
-            found, winner = await self._store.get(key, scope_key)
-            return winner if found else resolved
-        self._watch_tx_rollback()
-        return resolved
+        if await self._store.add(key, scope_key, resolved):
+            self._watch_tx_rollback()
+        # An override, another check or an activate() may have come while the resolver ran: it wins.
+        found, winner = await self._stored(key, scope_key)
+        return winner if found else resolved
+
+    async def _stored(self, key: str, scope_key: str) -> tuple[bool, Any]:
+        """Return the override of a flag, or else the value stored for the scope."""
+        override, own = (OVERRIDES, key), (key, scope_key)
+        stored = await self._get_many([override, own])
+        for pair in (override, own):
+            if pair in stored:
+                return True, stored[pair]
+        return False, None
 
     async def _get_many(self, pairs: Sequence[tuple[str, str]]) -> dict[tuple[str, str], Any]:
         """Read several values at once, if the store can."""
@@ -298,6 +304,8 @@ class FeatureManager:
         stay as they are, and count again after ``clear_override()``.
         """
         key = validate_feature_name(name)
+        if key not in self._definitions:
+            raise ValueError(f"Can't override {key!r}: the app defines no such feature flag.")
         await self._store.set(OVERRIDES, key, json_value(value))
         self._watch_tx_rollback()
         self.drop_memos({key})
@@ -373,7 +381,7 @@ class FeatureManager:
         if isinstance(self._definitions.get(key), Rollout):
             _logger.warning(
                 "feature.rollout_not_stored: %r is a Rollout, so only scopes with a stored value "
-                "changed; change its percentage to change the others",
+                "changed; override it or change its percentage to change the others",
                 key,
             )
         updated = await self._store.update_all(key, json_value(value))
@@ -402,7 +410,15 @@ class FeatureManager:
         self.drop_memo(key, scope_key)
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
-        """Purge the stored values of ``names``, or everything with the overrides when ``None``."""
+        """Purge the stored values and overrides of ``names``, or of all features when ``None``."""
+        if names is not None:
+            names = normalize_feature_names(names, caller="purge")
+            for name in names:
+                await self._store.delete(OVERRIDES, name)
+        return await self.purge_values(names)
+
+    async def purge_values(self, names: Sequence[str] | None = None) -> int:
+        """Purge the stored values of ``names``, but not their overrides."""
         normalized: list[str] | None = (
             normalize_feature_names(names, caller="purge") if names is not None else None
         )

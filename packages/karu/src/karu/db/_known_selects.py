@@ -17,6 +17,8 @@ from karu.db.types import to_db_value
 __all__ = ["select_and_values"]
 
 _MAX_KNOWN = 500
+_VALUE, _PAGING = "karu_p", "param"  # the names of ``bind_value()`` and of SQLAlchemy's limits
+_PLACEHOLDERS = frozenset({_VALUE, _PAGING})
 
 
 def select_and_values(query: Any) -> tuple[Any, dict[str, Any] | None]:
@@ -55,6 +57,8 @@ def _shape(query: Any) -> tuple[Any, ...] | None:
             wheres.append((clause.boolean, clause.kind, column))
         else:
             return None
+    if any(name.rpartition(".")[2] in _PLACEHOLDERS for name in query.columns if type(name) is str):
+        return None  # SQLAlchemy numbers a second column of that name like the placeholders
     names = (*query.columns, *query._group_by, *(order.col for order in query.orders))
     if any(type(name) is not str for name in names):
         return None
@@ -77,9 +81,9 @@ def _shape(query: Any) -> tuple[Any, ...] | None:
 def _values(query: Any) -> dict[str, Any]:
     """Name the values as SQLAlchemy does, so that query listeners see the same SQL."""
     compared = (clause.args[2] for clause in query.wheres if clause.kind == "cmp")
-    values = {f"karu_p_{n}": to_db_value(value) for n, value in enumerate(compared, 1)}
+    values = {f"{_VALUE}_{n}": to_db_value(value) for n, value in enumerate(compared, 1)}
     paging = (n for n in (query._limit, query._offset) if n is not None)
-    return values | {f"param_{n}": value for n, value in enumerate(paging, 1)}
+    return values | {f"{_PAGING}_{n}": value for n, value in enumerate(paging, 1)}
 
 
 def _with_placeholders(query: Any) -> Any:
@@ -90,13 +94,13 @@ def _with_placeholders(query: Any) -> Any:
         return sa.bindparam(name, unique=True, type_=type_)
 
     wheres = tuple(
-        replace(clause, args=(*clause.args[:2], placeholder("karu_p", sa.types.NULLTYPE)))
+        replace(clause, args=(*clause.args[:2], placeholder(_VALUE, sa.types.NULLTYPE)))
         if clause.kind == "cmp"
         else clause
         for clause in query.wheres
     )
     limit, offset = (
-        None if n is None else placeholder("param", sa.Integer())
+        None if n is None else placeholder(_PAGING, sa.Integer())
         for n in (query._limit, query._offset)
     )
     return replace(query, wheres=wheres, _limit=limit, _offset=offset)

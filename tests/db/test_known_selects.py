@@ -30,13 +30,20 @@ async def shop(db_url: str) -> AsyncIterator[DB]:
                 t.id(),
                 t.string("label", 50).nullable(),
                 t.integer("stock"),
+                t.integer("param").default(1),
                 t.decimal("price", 8, 2),
                 t.boolean("active"),
                 t.timestamp_tz("made_at"),
             ),
         )
         await Schema(handle).create(
-            "known_tags", lambda t: (t.id(), t.integer("item_id"), t.string("tag", 50))
+            "known_tags",
+            lambda t: (
+                t.id(),
+                t.integer("item_id"),
+                t.string("tag", 50),
+                t.integer("param").default(2),
+            ),
         )
         for n in range(1, 6):
             await handle.table("known_items").insert(
@@ -78,6 +85,12 @@ REUSED: dict[str, Build] = {
 }
 BUILT: dict[str, Build] = {
     "offset": lambda q, n: q.order_by("id").offset(n),
+    "columns named like a placeholder": lambda q, n: (
+        q.join("known_tags", "known_items.id", "=", "known_tags.item_id")
+        .select("known_items.param", "known_tags.param")
+        .where("known_items.id", n)
+        .limit(1)
+    ),
     "is null": lambda q, n: q.where("label", None),
     "raw": lambda q, n: q.where(raw("stock = :n", {"n": n})),
     "raw column": lambda q, n: q.select("id", raw("stock * 2 as twice")).where("id", n),

@@ -102,6 +102,17 @@ def init_queue_state(
     app._tick_runner = None
     app._workflows = None
     wire_queued_events(app)
+    if workflow_classes:
+        _warn_sync_workflows(app)
+
+
+def _warn_sync_workflows(app: Any) -> None:
+    config = app.config
+    if config.queue.driver == "sync" and config.app.env != "testing":
+        _logger.warning(
+            "Workflows can't sleep or wait for a step's retry on QUEUE_DRIVER=sync: they stay "
+            "waiting until workflow:recover runs. Set QUEUE_DRIVER to database or redis."
+        )
 
 
 def register_framework_jobs(registry: Any) -> None:

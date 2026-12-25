@@ -15,6 +15,7 @@ from karu._internal.scope import (
     DB_STICKY_ALL_EXTRA,
     DB_STICKY_ALL_KEY,
     DB_STICKY_PREFIX,
+    after_commit_callbacks,
     bind_tx,
     current_tx,
     current_unit,
@@ -134,13 +135,14 @@ def writer(db: Any = None) -> Generator[None]:
 async def run_after_commit(callbacks: Sequence[Callable[[], Awaitable[Any] | Any]]) -> None:
     """Run every callback, then raise what failed: the data is committed either way."""
     errors: list[Exception] = []
-    for fn in callbacks:
-        try:
-            result = fn()
-            if inspect.isawaitable(result):
-                await result
-        except Exception as exc:
-            errors.append(exc)
+    with after_commit_callbacks():
+        for fn in callbacks:
+            try:
+                result = fn()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                errors.append(exc)
     if len(errors) == 1:
         raise errors[0]
     if errors:

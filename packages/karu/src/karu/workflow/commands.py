@@ -75,7 +75,8 @@ class WorkflowListCommand:
             )
             for r in runs
         ]
-        c.table(("ID", "Workflow", "Status", "Waiting", "Updated"), rows, title="Workflow Runs")
+        headers = ("ID", "Workflow", "Status", "Waiting", "Updated")
+        c.table(headers, rows, title="Workflow Runs", no_wrap_columns=("ID",))
         return 0
 
 

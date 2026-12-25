@@ -74,8 +74,10 @@ class ScheduleRunCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()
+        for problem in c.app.schedule.unknown_targets(c.app):
+            c.warning(problem)
         try:
-            report = await c.app.schedule.run_due_report(c.app)
+            report = await c.app.schedule.run_due_report(c.app, printed=True)
         except RuntimeError as exc:
             c.error(str(exc))
             return 1
@@ -122,11 +124,15 @@ class ScheduleWorkCommand:
         except RuntimeError as exc:
             c.error(str(exc))
             return 1
+        if problems := c.app.schedule.unknown_targets(c.app):
+            for problem in problems:
+                c.error(problem)
+            return 1
         stop_event: asyncio.Event = c.app.stop_event
         c.info("Running scheduled tasks. Press Ctrl+C (or send SIGTERM) to stop.")
 
         async def _run(now: datetime) -> None:
-            report = await c.app.schedule.run_due_report(c.app, now=now)
+            report = await c.app.schedule.run_due_report(c.app, now=now, printed=not quiet)
             if not quiet:
                 _print_report(c, report)
 
@@ -150,6 +156,10 @@ class ScheduleListCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()
+        if problems := c.app.schedule.unknown_targets(c.app):
+            for problem in problems:
+                c.error(problem)
+            return 1
         now = c.app.clock.now()
         tasks = c.app.schedule.events()
         try:

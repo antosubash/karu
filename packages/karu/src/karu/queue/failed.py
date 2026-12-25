@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from karu.queue._failed_fmt import error_message
-from karu.queue.contracts import JobEnvelope
+from karu.queue.contracts import UNREADABLE_JOB, JobEnvelope
 
 __all__ = ["FailedJob"]
 
@@ -39,7 +39,8 @@ class FailedJob:
         with suppress(ValueError, TypeError, KeyError, AttributeError):
             # The rest stays out: it has log attributes that are hidden for a reason.
             envelope = JobEnvelope.from_json(str(record["payload"]))
-            name, arguments = envelope.job_name, envelope.payload
+            if envelope.job_name != UNREADABLE_JOB:
+                name, arguments = envelope.job_name, envelope.payload
         with suppress(ValueError, TypeError, KeyError, OverflowError, OSError):
             failed_at = datetime.fromtimestamp(float(record["failed_at"]), tz=UTC)
         return cls(

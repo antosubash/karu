@@ -43,7 +43,7 @@ Everything else is a Nit at most, including naming, wording, style and optional 
 
 ## Rounds
 
-- Only Important findings block a merge. Fix them all, then review again.
+- Only Important findings block a merge. Fix them all, including every other case of the same type of bug, then review again.
 - Rounds two and three look only at what changed since the last round. Stop at the first round with no Important findings.
 - If Important findings remain after round three, stop. Rethink the approach or split the pull request.
 - Fix a Nit or a Pre-existing finding if it is cheap, or open an issue. Never describe an unfixed security hole in a public issue, comment or pull request; tell the maintainer privately.

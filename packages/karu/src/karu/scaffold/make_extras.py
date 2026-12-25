@@ -116,6 +116,12 @@ class MakeNotificationCommand(SimpleMake):
         return _NOTIFICATION_STUB.format(name=name, title=snake.replace("_", " ").capitalize())
 
 
+_WORKFLOW_NEEDS = (
+    "Workflows need their tables: add workflows_migration() from karu.workflow to "
+    "Options(migrations=...). To sleep, they need queue:work and a QUEUE_DRIVER other than sync."
+)
+
+
 class MakeWorkflowCommand(SimpleMake):
     """Generate a durable Workflow class under app/workflows."""
 
@@ -141,11 +147,13 @@ class MakeWorkflowCommand(SimpleMake):
                 "Pass the tuple once, in app/bootstrap.py: Options(workflows=WORKFLOWS) "
                 "(from app.workflows import WORKFLOWS)"
             )
+            c.info(_WORKFLOW_NEEDS)
         return True
 
     def hint(self, name: str, snake: str) -> str | None:
         return (
             f"Register it: Options(workflows=({name},)) (from app.workflows.{snake} import {name})"
+            f"\n{_WORKFLOW_NEEDS}"
         )
 
 

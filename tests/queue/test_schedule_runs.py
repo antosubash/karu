@@ -352,14 +352,17 @@ async def test_a_task_that_runs_now_leaves_the_signals_to_the_web_server() -> No
 
 async def test_the_events_of_a_run_name_its_start() -> None:
     def register(r: Any) -> None:
-        r.listen(ScheduledTaskStarting, lambda e: ran.append(e.started_at))
-        r.listen(ScheduledTaskFinished, lambda e: ran.append(e.started_at))
+        r.listen(ScheduledTaskStarting, lambda e: ran.append((e.started_at, e.by_hand)))
+        r.listen(ScheduledTaskFinished, lambda e: ran.append((e.started_at, e.by_hand)))
 
     app = _app(lambda s: s.call(int).every_minute(), register=register)
     async with app:
         await app.schedule.run_due(app, now=NOW)
-    assert len(ran) == 2
-    assert ran[0] == ran[1]
+        await app.schedule.run_task(app, app.schedule.tasks[0])
+    first, first_end, second, second_end = ran
+    assert first == first_end
+    assert second == second_end
+    assert [first[1], second[1]] == [False, True]
 
 
 async def test_a_date_that_never_comes() -> None:
@@ -370,3 +373,17 @@ async def test_a_date_that_never_comes() -> None:
         assert "never" in result.output
         result = await CommandTester(app).run("schedule:list", "--json")
         assert '"next_due":null' in result.output.replace(" ", "")
+
+
+async def test_a_worker_in_a_command_of_the_app_still_stops_on_a_signal() -> None:
+    stop = asyncio.Event()
+
+    async def work() -> None:
+        with stop_on_signals(stop):
+            os.kill(os.getpid(), signal.SIGTERM)
+            await asyncio.wait_for(stop.wait(), timeout=2)
+
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    app = _app(lambda s: s.call(work).monthly())
+    async with app:
+        assert (await app.schedule.run_task(app, app.schedule.tasks[0])).status == "done"

@@ -28,6 +28,8 @@ class ScheduledTaskStarting:
 
     task: ScheduledTask
     started_at: datetime
+    by_hand: bool = False
+    """Whether ``run_task()`` runs it, and not the schedule."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +41,8 @@ class ScheduledTaskFinished:
     started_at: datetime
     """The same as in the ``ScheduledTaskStarting`` of this run."""
 
+    by_hand: bool = False
+
 
 @dataclass(frozen=True, slots=True)
 class ScheduledTaskFailed:
@@ -48,6 +52,7 @@ class ScheduledTaskFailed:
     error: BaseException
     duration_ms: float
     started_at: datetime
+    by_hand: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +61,7 @@ class ScheduledTaskSkipped:
 
     task: ScheduledTask
     reason: str
+    by_hand: bool = False
 
 
 @dataclass(frozen=True, slots=True)

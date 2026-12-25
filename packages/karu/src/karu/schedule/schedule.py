@@ -326,7 +326,7 @@ class Schedule:
         from karu.schedule import _runner
 
         with keep_signal_handlers():
-            return await _runner.run_task(app, task, self.key_of(task))
+            return await _runner.run_by_hand(app, task, self.key_of(task))
 
     async def run_due_report(
         self, app: Any, *, now: datetime | None = None, printed: bool = False

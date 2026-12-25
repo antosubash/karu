@@ -65,9 +65,11 @@ def keep_signal_handlers() -> Generator[None]:
     """Let ``stop_on_signals`` inside leave the handlers of the process alone.
 
     For a command that runs within another program, such as a web server with its own handlers.
-    That one has to set the app's ``stop_event`` when it stops.
+    That one has to set the app's ``stop_event`` when it stops. Without such a program, or inside
+    another ``stop_on_signals``, this changes nothing.
     """
-    if _stop_events.get() is not None:  # Karu's own handlers are in place, and tell everyone
+    has_none = signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    if has_none or _stop_events.get() is not None:
         yield
         return
     token = _stop_events.set([])

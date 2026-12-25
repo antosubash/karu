@@ -41,8 +41,8 @@ def _admin_panel() -> AdminPackage:
     """The panel at /admin, for the people let in with admin:grant."""
     created_at, updated_at = gettext_noop("Created at"), gettext_noop("Updated at")
     return AdminPackage(
-        # The starter has no roles, so everyone let in with admin:grant may also run the app's
-        # failed jobs. Their arguments can hold private data: give a narrower rule if need be.
+        # The starter has no roles, so everyone let in with admin:grant may also look after the
+        # running app: jobs, tasks and the cache. Jobs can hold private data (see README.md).
         can_operate=anyone,
         resources=(
             Resource(

@@ -27,16 +27,19 @@ if TYPE_CHECKING:
     from karu.session.database import DatabaseSessionStore, create_sessions_table
 
 
-def __getattr__(name: str) -> Any:
-    if name == "RedisSessionStore":
-        from karu.redis.stores import RedisSessionStore
+# Hidden from type checkers, which would read any name as ``Any``.
+if not TYPE_CHECKING:
 
-        return RedisSessionStore
-    if name in ("DatabaseSessionStore", "create_sessions_table"):
-        from karu.session import database as _database
+    def __getattr__(name: str) -> Any:
+        if name == "RedisSessionStore":
+            from karu.redis.stores import RedisSessionStore
 
-        return getattr(_database, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+            return RedisSessionStore
+        if name in ("DatabaseSessionStore", "create_sessions_table"):
+            from karu.session import database as _database
+
+            return getattr(_database, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

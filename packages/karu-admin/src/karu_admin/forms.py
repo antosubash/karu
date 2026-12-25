@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import inspect
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from functools import partial
 from math import isfinite
@@ -101,6 +102,9 @@ class Input:
         plain = _with_plain_lines(text).strip()
         if self.kind in ("time", "datetime-local") and plain.count(":") == 2:
             plain = plain.removesuffix(":00")  # as browsers do
+        if self.kind == "decimal":
+            with suppress(InvalidOperation):
+                plain = str(Decimal(plain).normalize())  # 1.5 is 1.50
         return hashlib.sha256(plain.encode(errors="replace")).hexdigest()[:16]
 
     def _moment(self, value: datetime) -> datetime:
@@ -127,18 +131,26 @@ class Form:
         return await self._read(request, self.inputs, sent, rules)
 
     async def read_changes(
-        self, request: Request, sent: Mapping[str, str], shown: Mapping[str, str], *rules: FieldRule
+        self,
+        request: Request,
+        sent: Mapping[str, str],
+        shown: Mapping[str, str],
+        record: object,
+        *rules: FieldRule,
     ) -> dict[str, Any]:
         """Validate the fields that someone changed, and return their values.
 
         ``shown`` is what ``marks()`` returned for the page. A field that nobody touched is neither
         checked nor saved: its value can be older than the form's rules, or someone else can have
-        changed it since.
+        changed it since. The same goes for one that has the new value already, such as after a
+        second click on the button.
         """
+        current = self.marks(record)
         touched = [
             item
             for item in self.inputs
-            if item.name in sent and item.mark(sent[item.name]) != shown.get(item.name)
+            if item.name in sent
+            and item.mark(sent[item.name]) not in (shown.get(item.name), current[item.name])
         ]
         return await self._read(request, touched, sent, rules)
 
@@ -187,6 +199,8 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     """
     inputs: list[Input] = []
     types: dict[str, Any] = {}
+    fields = list(fields)
+    names = {field.name for field in fields}
     for field in fields:
         column = _column(model, field.name)
         if column is None or not _is_for_people(model, field.name, column, creating=creating):
@@ -202,7 +216,7 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         item = Input(
             field=field,
             kind=kind,
-            attribute=_attribute(field.name),
+            attribute=_attribute(field.name, names),
             required=not column.nullable and blank is None,
             nullable=bool(column.nullable),
             choices=choices,
@@ -227,10 +241,14 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
     return Form(made, tuple(inputs))
 
 
-def _attribute(name: str) -> str:
+def _attribute(name: str, names: set[str]) -> str:
     """Return the field's own name, for the app's rules, unless Pydantic or Karu uses it."""
-    taken = name.startswith("_") or name in _HOOKS or hasattr(BaseModel, name)
-    return f"value_{name}" if taken else name
+    if not (name.startswith("_") or name in _HOOKS or hasattr(BaseModel, name)):
+        return name
+    other = f"value_{name}"
+    while other in names:
+        other += "_"
+    return other
 
 
 def _column(model: type[Any], name: str) -> sa.Column[Any] | None:

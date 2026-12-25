@@ -96,7 +96,9 @@ Resource(
 )
 ```
 
-A rule runs when its field was filled in or changed. It sees only such fields, so it can't compare one with another. What must hold between fields, or on every change that your app makes, belongs in the model: raise a `ValueError` in a method with `@validates`, and the form shows its text.
+A rule runs when its field was filled in or changed. It sees only such fields, so it can't compare one with another. `Unique` and `Exists` need `column=` for a field with a name that Pydantic uses itself, such as `copy`.
+
+What must hold on every change that your app makes belongs in the model. If a method with `@validates` raises a `ValueError`, the form shows its text. For a rule between fields, use a CHECK constraint, because `@validates` sees one new value at a time.
 
 A field that is left empty on a new record gets the model's default. The form names it if it is a fixed value.
 

@@ -85,7 +85,7 @@ async def update(request: Request) -> Response:
             await authorize(section.can_edit, record)
             form, key = _given(form), getattr(record, section.key.key)
             rules = _rules(section, form)
-            values = await form.read_changes(request, sent, _shown(sent), *rules)
+            values = await form.read_changes(request, sent, _shown(sent), record, *rules)
             for name, value in values.items():
                 with _refusals(name):
                     setattr(record, name, value)

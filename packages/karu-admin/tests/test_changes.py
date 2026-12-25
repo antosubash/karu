@@ -415,6 +415,9 @@ async def test_json_null_is_not_a_value(database: str, wrong: dict[str, str], sa
 async def test_the_table_decides_how_many_digits_there_are(database: str) -> None:
     async with _with_a_box(database) as (client, read):
         (await _save(client, BOX, weight="1234567890.1234")).assert_redirect()
+        page = await _save(client, BOX, weight="1234567890.12340")
+        page = await client.get(page.assert_redirect().headers["location"])
+        page.assert_see_text("Nothing was changed.")
         assert (await read()).weight == Decimal("1234567890.1234")
 
 
@@ -467,6 +470,7 @@ class Odd(Base):
     story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
     rules: Mapped[str | None] = mapped_column(default=None)
     model_dump: Mapped[str | None] = mapped_column(default=None)
+    value_rules: Mapped[str | None] = mapped_column(default=None)
 
     @validates("bio")
     def _check_bio(self, _name: str, value: str) -> str:
@@ -489,6 +493,7 @@ def _define_odds(t: Blueprint) -> None:
     t.string("mood")
     t.string("rules").nullable()
     t.string("model_dump").nullable()
+    t.string("value_rules").nullable()
     t.time("alarm").nullable()
     t.text("story").nullable()
 
@@ -526,10 +531,11 @@ async def test_what_is_left_empty_gets_the_default_that_the_page_names(database:
             "rules": "a",
             "model_dump": "b",
         }
+        sent["value_rules"] = "c"
         (await client.post(ODDS, data=sent)).assert_redirect("/admin/data/odds/show/1")
         odd = await _odd()
         assert (odd.tier, odd.size, odd.rank) == (Tier.NONE, "big", Tier.GOLD)
-        assert (odd.rules, odd.model_dump) == ("a", "b")
+        assert (odd.rules, odd.model_dump, odd.value_rules) == ("a", "b", "c")
         assert (odd.nick, odd.sure, odd.tags, odd.mood) == ("anon", True, [], "new")
 
         cleared = {"nick": "", "sure": "", "rank": "", "tags": "", "size": "(empty)"}
@@ -725,6 +731,11 @@ async def test_an_app_chooses_the_fields_and_adds_rules(database: str) -> None:
 
         async with db.session() as session:
             await session.execute(sa.text("UPDATE events SET title = 'OLD'"))
+        sent = _values(await client.get(EDIT)) | {"title": "New", "seats": "9", "notes": "x"}
+        for _click in range(2):
+            (await client.post(EDIT, data=sent)).assert_redirect()
+        async with db.session() as session:
+            await session.execute(sa.text("UPDATE events SET title = 'OLD', seats = 1"))
         (await _save(client, EDIT, seats="9", notes="x")).assert_redirect()
         event = await _event()
         assert (event.title, event.seats, event.notes) == ("OLD", 9, "")

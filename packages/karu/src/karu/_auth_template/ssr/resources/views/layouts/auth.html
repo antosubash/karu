@@ -1,0 +1,11 @@
+{# The frame of the login pages: a message if there is one, and a card with block "card". #}
+{% extends "layouts/base.html" %}
+{% block head %}{{ head().title(self.heading()|striptags).render() }}{% endblock %}
+{% block content %}
+  <div class="auth">
+    <h1>{% block heading %}{% endblock %}</h1>
+    {% if flash("status") %}<p class="notice" role="status">{{ flash("status") }}</p>{% endif %}
+    <div class="card">{% block card %}{% endblock %}</div>
+    <p class="links">{% block links %}{% endblock %}</p>
+  </div>
+{% endblock %}

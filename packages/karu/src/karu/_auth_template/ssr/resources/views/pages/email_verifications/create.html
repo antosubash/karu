@@ -1,0 +1,9 @@
+{% extends "layouts/auth.html" %}
+{% block heading %}{{ _("Check your mail") }}{% endblock %}
+{% block card %}
+  <p>{{ _("Open the link we sent you to verify your address.") }}</p>
+  <form method="post" action="{{ route_path('verification.notice') }}">
+    {{ csrf_field() }}
+    <button>{{ _("Send it again") }}</button>
+  </form>
+{% endblock %}

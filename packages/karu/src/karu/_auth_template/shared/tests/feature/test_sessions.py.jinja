@@ -1,0 +1,37 @@
+"""Feature tests for logging in and out."""
+
+from __future__ import annotations
+
+from karu import require_app
+from karu.testing import TestClient
+
+from app.database.factories.user_factory import UserFactory
+
+
+async def test_logs_in_and_out(client: TestClient) -> None:
+    form = {"email": "ada@example.com", "password": "correct horse"}
+    async with client.refresh_database():
+        hashed = await require_app().hasher.make(form["password"])
+        await UserFactory().create(email=form["email"], password=hashed)
+        page = await client.as_browser().get("/login")
+{% if react %}
+        page.assert_inertia("Sessions/Create")
+{% else %}
+        page.assert_see("Remember me")
+{% endif %}
+        with client.without_csrf():
+            wrong = await client.post_json("/login", form | {"password": "wrong"})
+            wrong.assert_validation_errors(["email"])
+            (await client.post("/login", data=form)).assert_redirect("/dashboard")
+            (await client.delete("/logout")).assert_redirect("/")
+        (await client.get("/dashboard")).assert_redirect("/login")
+
+
+async def test_a_login_leads_back_to_the_page_that_asked_for_it(client: TestClient) -> None:
+    form = {"email": "ada@example.com", "password": "correct horse"}
+    async with client.refresh_database():
+        hashed = await require_app().hasher.make(form["password"])
+        await UserFactory().unverified().create(email=form["email"], password=hashed)
+        with client.as_browser(), client.without_csrf():
+            (await client.get("/verify-email")).assert_redirect("/login")
+            (await client.post("/login", data=form)).assert_redirect("/verify-email")

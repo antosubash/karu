@@ -1,0 +1,52 @@
+"""Logging in and out, routed in app/routes/auth.py."""
+
+from __future__ import annotations
+
+{% if react %}
+from karu import inertia
+{% endif %}
+from karu.auth import redirect_intended
+from karu.i18n import gettext as _
+from karu.validation import ValidationError, validate_request
+{% if not react %}
+from karu.view import view
+{% endif %}
+from karu.web import Request, Response, redirect
+from pydantic import BaseModel
+
+from app.handlers.registrations import EmailAddress
+
+
+class SessionForm(BaseModel):
+    """What a visitor sends to log in."""
+
+    email: EmailAddress
+    password: str
+    remember: bool = False
+
+
+async def create(request: Request) -> Response:
+    """Show the login form."""
+{% if react %}
+    return await inertia.render("Sessions/Create", {}, request=request)
+{% else %}
+    return view("pages/sessions/create")
+{% endif %}
+
+
+async def store(request: Request) -> Response:
+    """Log in, and go where the visitor was heading."""
+    form = await validate_request(request, SessionForm)
+    user = await request.app.session_guard.attempt_throttled(
+        request, form.email, form.password, remember=form.remember
+    )
+    if user is None:
+        message = _("These credentials do not match our records.")
+        raise ValidationError({"email": [message]}, old_input={"email": form.email})
+    return redirect_intended(request, "/dashboard")
+
+
+async def destroy(request: Request) -> Response:
+    """Log out."""
+    await request.app.session_guard.logout(request)
+    return redirect("/", status=303)

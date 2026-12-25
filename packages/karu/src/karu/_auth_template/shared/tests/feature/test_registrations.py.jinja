@@ -1,0 +1,49 @@
+"""Feature tests for signing up."""
+
+from __future__ import annotations
+
+from karu.testing import TestClient
+
+from app.database.factories.user_factory import UserFactory
+
+FORM = {
+    "name": "Ada",
+    "email": " Ada@Example.com",
+    "password": "correct horse",
+    "password_confirmation": "correct horse",
+}
+
+
+async def test_signing_up_logs_in_and_mails_a_link(client: TestClient) -> None:
+    async with client.refresh_database():
+        page = await client.as_browser().get("/register")
+{% if react %}
+        page.assert_inertia("Registrations/Create")
+{% else %}
+        page.assert_see("Password again")
+{% endif %}
+        with client.fake_mail() as mail, client.without_csrf():
+            (await client.post("/register", data=FORM)).assert_redirect("/verify-email")
+        mail.assert_queued_to("ada@example.com")
+        page = await client.get("/verify-email")
+{% if react %}
+        page.assert_inertia("EmailVerifications/Create")
+{% else %}
+        page.assert_see("Check your mail")
+{% endif %}
+
+
+async def test_refuses_a_taken_address_and_a_mistyped_password(client: TestClient) -> None:
+    async with client.refresh_database():
+        await UserFactory().create(email="ada@example.com")
+        form = FORM | {"password_confirmation": "something else"}
+        with client.without_csrf():
+            refused = await client.post_json("/register", form)
+        refused.assert_validation_errors(["email", "password"])
+
+
+async def test_refuses_something_that_is_no_address(client: TestClient) -> None:
+    async with client.refresh_database():
+        with client.without_csrf():
+            refused = await client.post_json("/register", FORM | {"email": "ada"})
+        refused.assert_validation_errors(["email"])

@@ -1,0 +1,20 @@
+"""The first page of a signed-in user, routed in app/routes/web.py."""
+
+from __future__ import annotations
+
+{% if react %}
+from karu import inertia
+{% endif %}
+{% if not react %}
+from karu.view import view
+{% endif %}
+from karu.web import Request, Response
+
+
+async def index(request: Request) -> Response:
+    """Show the dashboard. The shared `auth` prop names the user."""
+{% if react %}
+    return await inertia.render("Dashboard/Index", {}, request=request)
+{% else %}
+    return view("pages/dashboard/index")
+{% endif %}

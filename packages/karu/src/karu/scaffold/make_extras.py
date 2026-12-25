@@ -118,7 +118,8 @@ class MakeNotificationCommand(SimpleMake):
 
 _WORKFLOW_NEEDS = (
     "Workflows need their tables: add workflows_migration() from karu.workflow to "
-    "Options(migrations=...). To sleep, they need queue:work and a QUEUE_DRIVER other than sync."
+    "Options(migrations=...). To sleep, they need queue:work and QUEUE_DRIVER=redis, or "
+    "database with a migration that calls create_queue_tables(schema) from karu.queue."
 )
 
 

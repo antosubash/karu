@@ -398,7 +398,7 @@ def test_make_workflow_says_what_a_workflow_needs(tmp_path: Path) -> None:
         said = " ".join((done.stdout + done.stderr).split())
         assert done.returncode == 0, said
         assert "add workflows_migration() from karu.workflow" in said
-        assert "a QUEUE_DRIVER other than sync" in said
+        assert "QUEUE_DRIVER=redis, or database with a migration" in said
 
 
 def test_a_created_table_has_its_own_columns_once(tmp_path: Path) -> None:

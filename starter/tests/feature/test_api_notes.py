@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.database.factories import NoteFactory
+from karu import db
 from karu.testing import TestClient
 
 
@@ -21,3 +22,16 @@ async def test_creates_a_note_that_has_a_title(client: TestClient) -> None:
         created = await client.post_json("/api/notes", {"title": "Hello", "body": "World"})
         created.assert_status(201)
         assert created.json()["body"] == "World"
+
+
+async def test_lists_a_note_that_has_no_timestamps(client: TestClient) -> None:
+    async with client.refresh_database():
+        await db.table("notes").insert({"title": "Imported"})
+        listed = (await client.get("/api/notes")).assert_ok().json()
+        assert listed["items"][0]["created_at"] is None
+        (await client.get("/notes")).assert_ok()
+
+
+async def test_refuses_an_endless_body(client: TestClient) -> None:
+    form = {"title": "Hello", "body": "x" * 10_001}
+    (await client.post_json("/api/notes", form)).assert_validation_errors(["body"])

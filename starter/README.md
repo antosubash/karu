@@ -12,6 +12,7 @@ uv run python starter/main.py serve
 ## Tests
 
 ```bash
+uv sync --dev               # at the repository root: installs pytest
 cd starter && uv run pytest
 ```
 

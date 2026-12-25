@@ -20,8 +20,8 @@ class UserItem(BaseModel):
     name: str
     email: str
     email_verified_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
+    created_at: datetime | None
+    updated_at: datetime | None
 
 
 async def show(request: Request) -> Response:

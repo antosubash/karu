@@ -14,7 +14,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: app/handlers/auth.py
+#: app/handlers/api_sessions.py
 msgid "Invalid credentials."
 msgstr "El correo o la contraseña no son correctos."
 
@@ -22,14 +22,15 @@ msgstr "El correo o la contraseña no son correctos."
 msgid "Note saved."
 msgstr "Nota guardada."
 
-#: app/handlers/welcome.py
+#: app/handlers/not_found.py
 msgid "Page not found."
 msgstr "Página no encontrada."
 
-#: app/handlers/auth.py
+#: app/handlers/api_registrations.py
 msgid "The email has already been taken."
 msgstr "Este correo ya está registrado."
 
 #: app/handlers/notes.py
 msgid "Title is required."
 msgstr "El título es obligatorio."
+

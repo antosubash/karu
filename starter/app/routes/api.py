@@ -13,6 +13,7 @@ from app.handlers import (
 from karu.auth import Authenticate
 from karu.config import Config
 from karu.i18n import SetLocale
+from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
@@ -23,7 +24,9 @@ def register(router: Router, cfg: Config) -> None:
     router.get("/ping", ping.show).name("api.ping")
     router.get("/notes", api_notes.index).name("api.notes.index")
     router.get("/notes/{note}", api_notes.show).name("api.notes.show")
-    router.post("/notes", api_notes.store).name("api.notes.store")
+    router.post("/notes", api_notes.store).name("api.notes.store").middleware(
+        Throttle(30, prefix="notes")
+    )
 
     auth_mw = (EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())
     router.prefix("/auth").middleware(*auth_mw).group(_auth_routes)

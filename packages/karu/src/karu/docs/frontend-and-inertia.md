@@ -128,6 +128,30 @@ async def dashboard(request: Request) -> Response:
 
 `render(component, props, *, request=None)` takes `request` as a keyword argument (not the first positional argument).
 
+**Props are public.** The browser receives every prop in full, also what the page doesn't show. A database model as a prop sends all its columns except those marked `orm.HIDDEN`, and its loaded relations with theirs. Give the page a response model that names the fields it needs:
+
+```python
+from pydantic import BaseModel, ConfigDict
+
+
+class TicketItem(BaseModel):
+    """What the browser gets to see of a ticket."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+
+
+async def index(request: Request) -> Response:
+    async with db.session(read_only=True) as session:
+        tickets = (await session.scalars(select(Ticket))).all()
+    items = [TicketItem.model_validate(ticket) for ticket in tickets]
+    return await render("Tickets/Index", {"tickets": items}, request=request)
+```
+
+A paginator does it with `page.map(TicketItem.model_validate)`. The same goes for `json_response()` and `created()`.
+
 Key exports in `karu.inertia`:
 
 - Core: `InertiaManager`, `InertiaMiddleware`, `Page`, `render`, `render_page`, `resolve_page_dict`, `location`, `validate_inertia_location`.

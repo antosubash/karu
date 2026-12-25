@@ -145,6 +145,7 @@ class Kernel:
             limits=route.limits,
             json_only=route.json_only,
             precognitive=route.precognitive,
+            error_views=route.error_views,
         )
         if route.shareable:
             hide_visitor(request)

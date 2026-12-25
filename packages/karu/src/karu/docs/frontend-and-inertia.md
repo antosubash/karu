@@ -18,7 +18,7 @@ Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitSc
 
 - CSRF & method spoofing: `csrf_token()`, `csrf_field()` (hidden `_token` input), `method_field(verb)` (hidden `_method` input for `PUT`/`PATCH`/`DELETE`).
 - Flash & validation round-trips: `old(key, default="")`, `flash(key, default=None)`, `errors(bag="default")`, `error(key, bag="default")`.
-- Routing & auth: `route(name, *params, **named)` and `auth_user(cls=None)`.
+- Routing & auth: `route(name, *params, **named)`, `route_path(name, *params, **named)` (without the host, for links within the app) and `auth_user(cls=None)`.
 - Embedding data: the `|json` filter, `<script>window.STATE = {{ state|json }};</script>`, serializes with Karu's JSON encoder (datetimes, `Decimal`, models; `SecretStr` raises) and escapes `<`, `>`, `&`, `'`, U+2028/9 as `\u` sequences, returning `Markup` so autoescape leaves the quotes alone (do not add `|safe`). It is safe inside `<script>` and single-quoted attributes (`data-state='{{ state|json }}'`). Jinja's built-in `|tojson` uses stdlib `json` and rejects datetimes/`Decimal`.
 - Error pages: for HTML requests an error renders `errors/<status>.html` (then `errors/<N>xx.html`) from your views when it exists; see *Error rendering* in [HTTP and Routing](http-and-routing.md).
 

@@ -65,6 +65,7 @@ class Route:
     is_json_only: bool | None = None  # None: decided by the API prefix
     is_precognitive: bool = False
     is_shareable: bool = False
+    error_views: str = ""
     _name_prefix: str = ""
 
     def name(self, value: str) -> Self:
@@ -180,6 +181,7 @@ class GroupScope:
     json_only: bool | None = None
     precognitive: bool | None = None
     shareable: bool | None = None
+    error_views: str = ""
     implicit: bool = False
     """Karu's own wrapper around ``Routes(api=...)`` and ``Routes(bare=...)``, not the app's."""
 
@@ -228,6 +230,10 @@ class RouteGroup:
 
     def json_only(self, flag: bool = True) -> RouteGroup:
         return self._clone(json_only=flag)
+
+    def error_views(self, namespace: str) -> RouteGroup:
+        """Show errors with ``<namespace>::errors/<status>`` before the app's own error views."""
+        return self._clone(error_views=namespace)
 
     def precognitive(self, flag: bool = True) -> RouteGroup:
         return self._clone(precognitive=flag)

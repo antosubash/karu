@@ -88,6 +88,7 @@ class Request(RequestExtMixin):
         self._query_params: QueryParams | None = None
         self._path_params: dict[str, str] = {}
         self._route_name = self._route_pattern = self._route_domain = ""
+        self._error_views = ""
         self._json_only = json_only
         self._json_loaded = self._precognitive = self._is_shareable = False
         self._reason: str | None = None
@@ -211,6 +212,7 @@ class Request(RequestExtMixin):
         limits: Limits | None = None,
         json_only: bool | None = None,
         precognitive: bool = False,
+        error_views: str = "",
     ) -> None:
         """Record the matched route and enforce its body limits before the body is read.
 
@@ -218,6 +220,7 @@ class Request(RequestExtMixin):
         """
         self._route_name, self._route_pattern, self._path_params = name, pattern, path_params
         self._route_domain, self._precognitive = domain, precognitive
+        self._error_views = error_views
         if json_only is not None:
             self._json_only = json_only
         cap = None

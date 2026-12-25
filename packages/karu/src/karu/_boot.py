@@ -208,6 +208,14 @@ def register_and_validate_routes(
     )
     errors.extend(route_errors)
     compiled_router = CompiledRouter(compiled, fallback=router._fallback)
+    unknown_views = {route.error_views for route in compiled_router.routes} - {""}
+    for namespace in sorted(unknown_views - registrar.view_namespaces.keys()):
+        errors.append(
+            ValueError(
+                f"error_views({namespace!r}) names no view namespace: add its folder with "
+                f"r.views({namespace!r}, path)."
+            )
+        )
     for route in compiled_router.routes:
         _validate_cors_items(route.middleware, errors)
     if compiled_router.fallback is not None:

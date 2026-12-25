@@ -18,7 +18,12 @@ from karu.testing.queries import assert_query_count, record_queries
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
 from karu.testing.search import SearchFake, fake_search
-from karu.testing.services import require_postgres, require_redis, service_reachable
+from karu.testing.services import (
+    postgres_schema,
+    require_postgres,
+    require_redis,
+    service_reachable,
+)
 from karu.testing.storage import StorageFake
 from karu.testing.two_apps import AppPair, two_apps
 from karu.testing.web import TestResponse
@@ -65,6 +70,7 @@ __all__ = [
     "fake_search",
     "fake_workflows",
     "live_server",
+    "postgres_schema",
     "record_queries",
     "require_postgres",
     "require_redis",

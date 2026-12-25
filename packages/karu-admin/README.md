@@ -122,6 +122,7 @@ The panel protects the accounts that can use it. Only those whom `can_operate` a
 This works for every model stored in the table of `Options(users=...)`. It can't protect:
 
 - users that aren't SQLAlchemy models, or that `ModelUsers(db=...)` reads through another database connection,
+- a model that reaches the users' table through a database view, or names a PostgreSQL schema that is the default only because of `search_path`,
 - other models that decide who someone is or what they may do, such as roles, teams, linked sign-ins, API tokens or `admin_members`: don't let people change those who may not have that power,
 - accounts that the database itself removes or changes with `ON DELETE`, or that your model's events or your app change.
 

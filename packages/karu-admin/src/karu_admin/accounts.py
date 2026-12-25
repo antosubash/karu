@@ -20,6 +20,9 @@ from sqlalchemy.orm import Mapper
 from karu_admin.access import has_membership
 from karu_admin.settings import Settings
 
+_DEFAULT_SCHEMAS = frozenset({None, "main", "public"})
+"""What SQLite and PostgreSQL call the schema of a table that doesn't name one."""
+
 __all__ = [
     "email_note",
     "forbid_protected",
@@ -34,8 +37,8 @@ __all__ = [
 def id_field(model: type[Any], users: type[Any]) -> str | None:
     """Return the field of ``model`` that holds a user's id, or None if it holds no users.
 
-    Tables are compared by name, because another ``DeclarativeBase`` can map the same one. A schema
-    that only one of the two names doesn't tell them apart: it can be the default one.
+    Tables are compared by name, because another ``DeclarativeBase`` can map the same one. Naming
+    the database's default schema is the same as naming none.
     """
     mine, theirs = sa.inspect(model), sa.inspect(users)
     shared = [
@@ -45,7 +48,7 @@ def id_field(model: type[Any], users: type[Any]) -> str | None:
         if isinstance(m, sa.Table)
         and isinstance(t, sa.Table)
         and m.name == t.name
-        and (m.schema is None or t.schema is None or m.schema == t.schema)
+        and _schema(m) == _schema(t)
     ]
     if not shared:
         return None
@@ -67,6 +70,10 @@ def keeps_accounts(model: type[Any]) -> bool:
     """Return whether records of this model can be user accounts."""
     users = _users_model()
     return users is not None and id_field(model, users) is not None
+
+
+def _schema(table: sa.Table) -> str | None:
+    return None if table.schema in _DEFAULT_SCHEMAS else table.schema
 
 
 async def is_operator() -> bool:

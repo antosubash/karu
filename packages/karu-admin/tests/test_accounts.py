@@ -225,10 +225,10 @@ async def test_a_rule_that_reads_the_database_does_not_see_the_promotion(databas
         (await client.post("/admin/data/users/edit/1", data={"name": "x"})).assert_status(403)
 
 
-@pytest.mark.parametrize("schema", ["main", "public"])
-def test_a_schema_does_not_hide_the_users(schema: str) -> None:
+@pytest.mark.parametrize(("schema", "field"), [("main", "id"), ("public", "id"), ("crm", None)])
+def test_only_the_default_schema_holds_the_users(schema: str, field: str | None) -> None:
     class Schemas(orm.Model, DeclarativeBase):
-        """A base that names the schema of the users."""
+        """A base that names the schema of a table called users."""
 
     class Qualified(Schemas):
         __tablename__ = "users"
@@ -236,7 +236,7 @@ def test_a_schema_does_not_hide_the_users(schema: str) -> None:
 
         id: Mapped[int] = mapped_column(primary_key=True, init=False)
 
-    assert id_field(Qualified, User) == "id"
+    assert id_field(Qualified, User) == field
 
 
 async def test_a_model_of_the_users_needs_their_key() -> None:

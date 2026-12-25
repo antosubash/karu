@@ -178,7 +178,7 @@ from typing import Annotated
 from karu import auth, db, inertia, orm
 from karu.i18n import gettext as _
 from karu.validation import validate_request
-from karu.web import Request, Response, UnauthorizedError, redirect
+from karu.web import Request, Response, redirect
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models import Post, User
@@ -220,9 +220,7 @@ async def index(request: Request) -> Response:
 
 async def store(request: Request) -> Response:
     """Save a draft of the signed-in user."""
-    user = auth.user(User)
-    if user is None:
-        raise UnauthorizedError
+    user = auth.require_user(User)
     form = await validate_request(request, PostForm)
     async with db.session() as session:
         session.add(Post(author_id=user.id, title=form.title, body=form.body))

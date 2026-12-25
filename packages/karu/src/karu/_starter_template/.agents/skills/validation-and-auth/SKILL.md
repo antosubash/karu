@@ -53,7 +53,7 @@ Wire `StartSession()` on your `web` stack middleware. When `store=None` (the def
 )
 ```
 
-- Session helpers: `Session` (`session.get(key)`, `session.token()`), `current_session`, `generate_session_id`, `is_valid_session_id`.
+- Session helpers: `Session` (`session[key] = value`, `session.get(key)`, `session.token()`), `current_session`, `generate_session_id`, `is_valid_session_id`.
 - Stores: `CookieSessionStore(encrypter)` (default convention), `DatabaseSessionStore` (`create_sessions_table`), `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore`.
 - CSRF mismatches fail closed with HTTP `419` and `X-CSRF-Error: token-mismatch` (`CSRFTokenMismatchError`); `X-Karu-Reason: csrf-session-missing` means no session cookie came back (check `SESSION_SECURE_COOKIE` over http).
 - In debug/testing mode every guard response also carries `X-Karu-Reason: <code>` (e.g. `csrf-token-mismatch`, `inertia-version-mismatch`, `unauthenticated`, `forbidden`, `throttled`); see `http-and-routing.md`. Send `Accept: application/json` to get status codes instead of redirects.
@@ -83,7 +83,7 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 - Store email addresses in lower case.
 - **`Authenticatable.remember_token()` collision:** Because `remember_token` is a method on `Authenticatable`, declare `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)` and expose `def remember_token(self) -> str | None: return self.remember_token_hash`.
 - **`Authenticate` JSON vs HTML:** `TestClient` sends `Accept: */*` by default (returning `401` JSON); pass `headers={"Accept": "text/html"}` when asserting redirects to `/login`.
-- Current actor helpers: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`.
+- Current actor helpers: `require_user(User)` (the signed-in user, or a 401), `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, and the async checks `await check_ability()`, `await authorize(ability, *args)`, `await allows()`, `await denies()`. Always `await` them: an un-awaited `authorize()` fails the request closed with a `500` (`authorization-not-awaited`), and an un-awaited `allows()` used as a bool raises `TypeError`. `Ability(fn)` calls `fn(user, *args)` returning `Decision | bool`. `auth.id()` reads `auth_id()` or `id` from any bound principal (e.g. a `via()` token owner).
 - Password reset & verification (queue the reset mail): `PasswordBroker`, `create_password_reset_tokens_table`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
 - Social OAuth2 (`karu.auth.social`, needs `karu[social]`): Register `GitHubProvider`, `GoogleProvider`, or `MicrosoftProvider` on `Options(social_providers={...})` and access via `app.social` (`SocialManager`, `OAuthConfig`, `OAuthError`, `SocialUser`, `validate_oauth_url`). A custom `OAuthProvider` whose provider returns an `id_token` must set `jwks_url` and `issuers`.

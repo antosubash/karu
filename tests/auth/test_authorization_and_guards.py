@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from karu import Options, Routes
-from karu.auth import Ability, allows, authorize, denies, set_current_user
+from karu.auth import Ability, allows, authorize, denies, require_user, set_current_user
 from karu.auth import id as auth_id
 from karu.config.env import read_testing_env
 from karu.testing import TestClient
@@ -348,3 +348,33 @@ async def test_starter_template_share_inertia_props_resolves_session_user_on_pub
             "name": "Ada",
             "email": "ada@example.com",
         }
+
+
+# --- auth.require_user() -----------------------------------------------------------------------
+
+
+async def test_require_user_returns_the_signed_in_user_or_answers_401() -> None:
+    class _Teacher(_Student):
+        pass
+
+    async def anyone(request: Request) -> Any:
+        return json_response({"name": require_user().name})
+
+    async def student(request: Request) -> Any:
+        return json_response({"name": require_user(_Student).name})
+
+    async def teacher(request: Request) -> Any:
+        return json_response({"name": require_user(_Teacher).name})
+
+    async def guest(request: Request) -> Any:
+        set_current_user(None)
+        return await student(request)
+
+    handlers = {"/anyone": anyone, "/student": student, "/teacher": teacher, "/guest": guest}
+    env = {"APP_ENV": "production", "APP_DEBUG": "false"}
+    async with TestClient(_app(handlers, env=env)) as client:
+        assert (await client.post("/api/anyone", headers=JSON)).json() == {"name": "stu"}
+        assert (await client.post("/api/student", headers=JSON)).json() == {"name": "stu"}
+        assert (await client.post("/api/guest", headers=JSON)).status_code == 401
+        # Another kind of user is a mistake in the routes, as with user(cls).
+        assert (await client.post("/api/teacher", headers=JSON)).status_code == 500

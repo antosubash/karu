@@ -156,9 +156,8 @@ class Form:
             raise ValidationError(errors)
         checked = await validate(self.model, given, *rules, request=request)
         values = {i.name: getattr(checked, i.attribute) for i in self.inputs if i.name in given}
-        if empty := [
-            i.name for i in self.inputs if values.get(i.name, i) is None and not i.nullable
-        ]:
+        needed = {item.name for item in self.inputs if not item.nullable}
+        if empty := [name for name, value in values.items() if value is None and name in needed]:
             raise ValidationError({name: [_("This field can't be empty.")] for name in empty})
         return values
 

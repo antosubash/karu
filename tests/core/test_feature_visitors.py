@@ -134,3 +134,29 @@ async def test_late_calls_and_a_wrong_order_are_refused() -> None:
         assert "before returning" in (await c.get("/late")).text
     async with TestClient(Options(env=env, routes=Routes(web=_routes), middleware=backwards)) as c:
         assert (await c.get("/plain")).status_code == 500
+
+
+async def test_outer_middleware_may_use_the_visitor_and_replace_the_response() -> None:
+    async def analytics(request: Request, next: Next) -> Response:
+        response = await next(request)
+        seen = visitor(request).id
+        if request.path == "/variant":
+            raise HttpError("replaced", status_code=503)
+        return response.with_header("X-Seen", seen)
+
+    def stacks(s: MiddlewareStacks) -> None:
+        s.web.append(EncryptCookies(), analytics, IdentifyVisitor())
+
+    options = Options(
+        env=read_testing_env({"SESSION_SECURE_COOKIE": "false"}),
+        routes=Routes(web=_routes),
+        middleware=stacks,
+    )
+    async with TestClient(options) as client:
+        replaced = await client.get("/variant")
+        assert replaced.status_code == 503
+        assert replaced.headers["set-cookie"].count("karu_visitor=") == 1
+        assert replaced.headers["cache-control"].startswith("private")
+
+        client_id = (await client.get("/plain")).headers["x-seen"]
+        assert client_id == (await client.get("/plain")).headers["x-seen"]

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 from karu import db, jsonlib, services_of
@@ -48,7 +49,9 @@ async def store(request: Request) -> Response:
     try:
         values = await form.read_new(request, sent, *_references(section, form))
         async with db.session() as session:
-            session.add(record := section.model(**values))
+            with _refusals():
+                record = section.model(**values)
+            session.add(record)
             await session.flush()
             key = key_text(getattr(record, section.key.key))
     except (ValidationError, DBError) as exc:
@@ -62,8 +65,7 @@ async def edit(request: Request) -> Response:
     section = await find_section(request)
     form = section.edit_form
     async with db.session(read_only=True) as session:
-        fields = [item.field for item in form.inputs] if form else []
-        record = await find_record(session, section, request, *fields)
+        record = await find_record(session, section, request)
         await authorize(section.can_edit, record)
         form = _given(form)
         texts = {item.name: item.text(getattr(record, item.name)) for item in form.inputs}
@@ -78,14 +80,14 @@ async def update(request: Request) -> Response:
     form, sent, key = section.edit_form, await _sent(request), None
     try:
         async with db.session() as session:
-            fields = [item.field for item in form.inputs] if form else []
-            record = await find_record(session, section, request, *fields)
+            record = await find_record(session, section, request, lock=True)
             await authorize(section.can_edit, record)
             form, key = _given(form), getattr(record, section.key.key)
             rules = _references(section, form)
             values = await form.read_changes(request, sent, _shown(sent), *rules)
             for name, value in values.items():
-                setattr(record, name, value)
+                with _refusals(name):
+                    setattr(record, name, value)
     except (ValidationError, DBError) as exc:
         if form is None or key is None:
             raise
@@ -93,6 +95,16 @@ async def update(request: Request) -> Response:
     said = _("The record is saved.") if values else _("Nothing was changed.")
     request.session.flash("admin_status", said)
     return redirect(address("records.show", section.name, key_text(key)), status=303)
+
+
+@contextmanager
+def _refusals(name: str = "") -> Generator[None]:
+    """Show what the model itself says about a value, such as in a method with ``@validates``."""
+    try:
+        yield
+    except ValueError as exc:
+        problem = _("The app refused this: {reason}", reason=str(exc))
+        raise ValidationError({name: [problem]}) from exc
 
 
 def _given(form: Form | None) -> Form:
@@ -135,7 +147,8 @@ async def _show_form(
     for path, messages in (problems or {}).items():
         by_name.get(path.split(".")[0], general).extend(messages)  # "tags.0" belongs to "tags"
     inputs = [
-        _described(item, texts.get(item.name, ""), by_name[item.name]) for item in form.inputs
+        _described(item, texts.get(item.name, ""), by_name[item.name], creating=key is None)
+        for item in form.inputs
     ]
     return await page(
         "records/form",
@@ -152,13 +165,15 @@ async def _show_form(
     )
 
 
-def _described(item: Input, text: str, problems: list[str]) -> dict[str, Any]:
+def _described(item: Input, text: str, problems: list[str], *, creating: bool) -> dict[str, Any]:
     names = {name: text_of(value) for name, value in item.choices.items()}
     return {
         "name": item.name,
         "label": item.field.label,
         "kind": item.kind,
         "required": item.required,
+        # The browser must not insist on a value that the record never had.
+        "insists": item.required and (creating or text != ""),
         "choices": names,
         "long": len(text) > 80 or "\n" in text or item.kind == "json",
         "value": text,

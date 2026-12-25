@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, StrEnum
 from html import unescape
 from typing import Any
 from uuid import UUID
@@ -18,13 +19,13 @@ from admin_app import Base, Browser, User, app_options
 from karu import db, orm
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, undefer
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, undefer, validates
 
 from karu_admin import AdminPackage, Resource, anyone
 from karu_admin.resources import sections_of
 
 NEW, EDIT = "/admin/data/events/new", "/admin/data/events/edit/1"
-MINIMAL = {"title": "Picnic", "seats": "5", "level": "1", "room": "small"}
+MINIMAL = {"title": "Picnic", "seats": "5", "level": "LOW", "room": "small"}
 CODE = "0190d1c5-7b7a-7000-8000-000000000001"
 
 
@@ -123,6 +124,7 @@ async def _create_tables(schema: Schema) -> None:
     await schema.create("events", _define_events)
     await schema.create("words", _define_words)
     await schema.create("boxes", _define_boxes)
+    await schema.create("odds", _define_odds)
 
 
 TABLES = Migration(name="m5_create_events", up=_create_tables)
@@ -185,7 +187,7 @@ async def test_a_record_is_added(database: str) -> None:
             "ratio": "0.25",
             "open": "false",
             "sure": "true",
-            "level": "2",
+            "level": "HIGH",
             "day": "2026-01-02",
             "at": "10:30",
             "starts_at": "2026-07-01T10:30",
@@ -429,6 +431,141 @@ async def test_an_old_value_that_is_wrong_now_can_stay(database: str) -> None:
         (await _save(client, EDIT, seats="3")).assert_redirect("/admin/data/events/show/1")
         event = await _event()
         assert (event.title, event.seats) == ("", 3)
+
+
+class Tier(StrEnum):
+    NONE = ""
+    GOLD = "gold"
+
+
+class PrefType(sa.TypeDecorator[Any]):
+    """JSON that only takes the app's own objects."""
+
+    impl = sa.JSON
+    cache_ok = True
+
+
+class Odd(Base):
+    """Has the columns where SQLAlchemy or a browser has a mind of its own."""
+
+    __tablename__ = "odds"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    bio: Mapped[str]
+    tier: Mapped[Tier]
+    nick: Mapped[str | None] = mapped_column(default="anon")
+    sure: Mapped[bool | None] = mapped_column(default=True)
+    tags: Mapped[Any] = mapped_column(orm.Json, nullable=True, default_factory=list)
+    data: Mapped[Any] = mapped_column(sa.JSON, nullable=True, default=None)
+    prefs: Mapped[Any] = mapped_column(PrefType, nullable=True, default=None)
+    alarm: Mapped[time | None] = mapped_column(sa.Time(timezone=True), default=None)
+    story: Mapped[str | None] = mapped_column(sa.Text, deferred=True, default=None)
+
+    @validates("bio")
+    def _check_bio(self, _name: str, value: str) -> str:
+        if value == "bad":
+            raise ValueError("Be polite.")
+        return value
+
+
+def _define_odds(t: Blueprint) -> None:
+    t.id()
+    t.string("bio")
+    t.string("tier")
+    t.string("nick").nullable()
+    t.boolean("sure").nullable()
+    t.json("tags").nullable()
+    t.json("data").nullable()
+    t.json("prefs").nullable()
+    t.time("alarm").nullable()
+    t.text("story").nullable()
+
+
+ODDS, ODD = "/admin/data/odds/new", "/admin/data/odds/edit/1"
+
+
+async def _odd() -> Odd:
+    async with db.session() as session:
+        return await session.get_one(Odd, 1)
+
+
+async def test_what_was_cleared_is_empty_and_what_was_not_shown_gets_its_default(
+    database: str,
+) -> None:
+    async with _open(database, Resource(Odd, **OPEN)) as client:
+        page = (await client.get(ODDS)).assert_dont_see("prefs").assert_dont_see("alarm")
+        sent = _values(page)
+        assert (sent["nick"], sent["sure"]) == ("anon", "true")
+        sent |= {"bio": "x", "tier": "NONE", "nick": "", "sure": ""}
+        (await client.post(ODDS, data=sent)).assert_redirect("/admin/data/odds/show/1")
+        odd = await _odd()
+        assert (odd.tier, odd.nick, odd.sure, odd.tags) == (Tier.NONE, None, None, [])
+        for data in ("[1]", ""):
+            (await _save(client, ODD, data=data)).assert_redirect()
+        async with db.session() as session:
+            empty = sa.text("SELECT count(*) FROM odds WHERE data IS NULL")
+            assert await session.scalar(empty) == 1
+        (await _save(client, ODD, tier="GOLD")).assert_redirect()
+        assert (await _odd()).tier is Tier.GOLD
+
+
+async def test_a_value_that_the_model_refuses_comes_back(database: str) -> None:
+    async with _open(database, Resource(Odd, **OPEN)) as client:
+        for url in (ODDS, ODD):
+            page = await _save(client, url, bio="bad", tier="GOLD", nick="Kept")
+            page.assert_status(422).assert_see_text("Be polite.").assert_see("Kept")
+            (await _save(client, ODDS, bio="x", tier="GOLD")).assert_redirect()
+
+
+async def test_a_browser_does_not_insist_on_what_was_always_empty(database: str) -> None:
+    async with _open(database, Resource(Odd, **OPEN)) as client:
+        (await client.get(ODDS)).assert_see('name="bio" required')
+        (await _save(client, ODDS, bio="x", tier="GOLD")).assert_redirect()
+        (await client.get(ODD)).assert_see('name="bio" required')
+        async with db.session() as session:
+            await session.execute(sa.text("UPDATE odds SET bio = ''"))
+        (await client.get(ODD)).assert_dont_see('name="bio" required')
+
+
+async def test_a_record_that_someone_deletes_at_the_same_time_is_gone(database: str) -> None:
+    if not database.startswith("postgresql"):
+        pytest.skip("SQLite lets nobody else write in the meantime.")
+    async with _with_a_box(database) as (client, _read):
+        sent = _values(await client.get(BOX)) | {"label": "Two"}
+        async with db.session() as session:
+            await session.execute(sa.delete(Box))
+            saving = asyncio.create_task(client.post(BOX, data=sent))
+            done, _waiting = await asyncio.wait([saving], timeout=0.5)
+            assert not done, "it waits for the other change"
+        (await saving).assert_not_found()
+
+
+async def test_a_rule_may_read_a_column_that_loads_later(database: str) -> None:
+    def may_edit(_user: User, odd: Odd) -> bool:
+        return odd.story != "locked"
+
+    async with _open(database, Resource(Odd, can_create=anyone, can_edit=may_edit)) as client:
+        (await _save(client, ODDS, bio="x", tier="GOLD")).assert_redirect()
+        (await client.get("/admin/data/odds/show/1")).assert_ok().assert_see(ODD)
+
+
+class Person(PlainBase):
+    __tablename__ = "people"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+
+class Boss(Person):
+    __tablename__ = "bosses"
+
+    id: Mapped[int] = mapped_column(sa.ForeignKey("people.id"), primary_key=True)
+    level: Mapped[int]
+
+
+def test_a_key_that_the_table_above_fills_is_not_asked() -> None:
+    form = sections_of([Resource(Boss, **OPEN)])["bosses"].create_form
+    assert form is not None
+    assert [item.name for item in form.inputs] == ["level"]
 
 
 async def test_what_a_browser_cannot_show_stays(database: str) -> None:

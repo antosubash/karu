@@ -18,7 +18,7 @@ async def store(request: Request) -> Response:
     section = await find_section(request)
     try:
         async with db.session() as session:
-            record = await find_record(session, section, request)
+            record = await find_record(session, section, request, lock=True)
             await authorize(section.can_delete, record)
             key = key_text(getattr(record, section.key.key))
             await session.delete(record)
@@ -34,7 +34,7 @@ async def destroy(request: Request) -> Response:
     section = await find_section(request)
     try:
         async with db.session() as session:
-            record = await find_record(session, section, request, deleted=True)
+            record = await find_record(session, section, request, deleted=True, lock=True)
             await authorize(section.can_delete, record)
             key = key_text(getattr(record, section.key.key))
             record.deleted_at = None

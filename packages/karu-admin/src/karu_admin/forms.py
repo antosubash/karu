@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from karu import jsonlib
 from karu.dates import app_timezone, local
 from karu.i18n import gettext as _
-from karu.orm import Numeric
+from karu.orm import Json, Numeric
 from karu.validation import FieldRule, ValidationError, validate
 from karu.web import Request
 from pydantic import AfterValidator, BaseModel, create_model
@@ -31,6 +31,8 @@ __all__ = ["Form", "Input", "form_of"]
 
 
 _LEAVE_OUT = object()
+_EMPTY = "(empty)"
+"""Stands for a choice that is an empty text, which would mean that nothing was chosen."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +53,9 @@ class Input:
     blank: Any = None
     """What an empty field means. ``_LEAVE_OUT`` is for a field that then gets its default."""
 
+    null: Any = None
+    """What to store for None, where SQLAlchemy would make something else of it."""
+
     @property
     def name(self) -> str:
         """Return the name of the column, which the form and its errors use."""
@@ -62,11 +67,9 @@ class Input:
             return ""
         if self.kind == "json":
             return jsonlib.dumps(value)
+        if self.kind == "choice":  # an old value that is no choice any more can't be shown
+            return next((key for key, choice in self.choices.items() if choice == value), "")
         match value:
-            case bool():
-                return "true" if value else "false"
-            case Enum():
-                return str(value.value)
             case datetime():
                 return local(value).replace(tzinfo=None).isoformat(timespec="seconds")
             case time():
@@ -159,7 +162,8 @@ class Form:
         needed = {item.name for item in self.inputs if not item.nullable}
         if empty := [name for name, value in values.items() if value is None and name in needed]:
             raise ValidationError({name: [_("This field can't be empty.")] for name in empty})
-        return values
+        nulls = {item.name: item.null for item in self.inputs}
+        return {name: nulls[name] if value is None else value for name, value in values.items()}
 
     def marks(self, record: object) -> dict[str, str]:
         """Return a short mark of each value that the page shows, to tell later what was touched."""
@@ -186,11 +190,15 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
         if (described := _describe(field)) is None:
             continue
         kind, annotation, choices = described
-        default, blank = _default(column), None
+        default, blank, null = _default(column), None, None
         if not column.nullable and default == "":
             blank = ""  # such a column is never NULL, but can be empty
-        elif not column.nullable and creating and _has_default(model, field.name, column):
+        elif creating and column.nullable and default not in (None, ""):
+            null = sa.null()  # someone cleared the default, which SQLAlchemy would put back
+        elif creating and _has_default(model, field.name, column):
             blank = _LEAVE_OUT
+        if isinstance(field.column.type, sa.JSON) and not field.column.type.none_as_null:
+            null = sa.null()  # and not the null of JSON
         item = Input(
             field=field,
             kind=kind,
@@ -200,6 +208,7 @@ def form_of(model: type[Any], fields: Iterable[Field], *, creating: bool) -> For
             choices=choices,
             default=default,
             blank=blank,
+            null=null,
         )
         inputs.append(item)
         accepted = annotation | None if column.nullable else annotation
@@ -223,17 +232,19 @@ def _column(model: type[Any], name: str) -> sa.Column[Any] | None:
 
 def _is_for_people(model: type[Any], name: str, column: sa.Column[Any], *, creating: bool) -> bool:
     """Return whether a person fills in the column, and not the app or the database."""
-    if column is sa.inspect(model).polymorphic_on or (column.primary_key and not creating):
+    mapper = sa.inspect(model)
+    if column is mapper.polymorphic_on or (column.primary_key and not creating):
         return False
     if (parameters := _parameters(model)) is not None:
         return name in parameters and (not column.primary_key or name in _needed(model))
     # A constructor that takes everything doesn't tell.
+    if column.primary_key:
+        # With a table for each subclass, the key is a column of each, and the first table fills it.
+        first = mapper.column_attrs[name].columns[-1]
+        filled = first.default is not None or first.server_default is not None
+        return not filled and first is not first.table.autoincrement_column
     filled = column.default is not None or column.server_default is not None
-    return not (
-        column.onupdate is not None
-        or (column.primary_key and (filled or column is column.table.autoincrement_column))
-        or (filled and isinstance(column.type, sa.DateTime))
-    )
+    return not (column.onupdate is not None or (filled and isinstance(column.type, sa.DateTime)))
 
 
 def _parameters(model: type[Any]) -> Mapping[str, inspect.Parameter] | None:
@@ -264,18 +275,20 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
 
     None is for a type that the form has no field for, such as a file in the database.
     """
-    kind = field.column.type if isinstance(field.column.type, Numeric) else plain_type(field.column)
-    if isinstance(kind, sa.JSON):
+    own = field.column.type
+    kind = own if isinstance(own, Numeric) else plain_type(field.column)
+    if isinstance(own, sa.JSON | Json):  # what an app makes of JSON itself takes its own objects
         return "json", Any, {}
-    if isinstance(kind, sa.Enum) and not kind.enum_class:
-        names = {name: name for name in kind.enums}
-        return "choice", Annotated[str, AfterValidator(partial(_one_of, tuple(names)))], names
+    if isinstance(own, sa.Enum) and not own.enum_class:
+        names = {name or _EMPTY: name for name in own.enums}
+        allowed = AfterValidator(partial(_one_of, tuple(own.enums)))
+        return "choice", Annotated[str, allowed], names
     try:
-        python = field.column.type.python_type
+        python = own.python_type
     except NotImplementedError:
         return None
     if issubclass(python, Enum):
-        return "choice", python, {str(member.value): member for member in python}
+        return "choice", python, {member.name: member for member in python}
     if python is bool:
         return "choice", bool, {"true": True, "false": False}
     if python is str:
@@ -288,6 +301,8 @@ def _describe(field: Field) -> tuple[str, Any, Mapping[str, Any]] | None:
         # A plain ``Mapped[Decimal]`` doesn't say how many digits the table has.
         digits = Limits(max_digits=kind.precision, decimal_places=kind.scale)
         return "decimal", Annotated[Decimal, digits], {}
+    if python is time and kind.timezone:
+        return None  # browsers have no field for a time of day with a zone
     simple: dict[type[Any], tuple[str, Any]] = {
         float: ("decimal", Annotated[float, Limits(allow_inf_nan=False)]),
         datetime: ("datetime-local", datetime),

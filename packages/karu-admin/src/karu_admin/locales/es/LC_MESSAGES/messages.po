@@ -167,6 +167,11 @@ msgid "Stay signed in"
 msgstr "Mantener la sesión iniciada"
 
 #: handlers/changes.py
+#, python-brace-format
+msgid "The app refused this: {reason}"
+msgstr "La aplicación no lo aceptó: {reason}"
+
+#: handlers/changes.py
 msgid "The database can't store one of these values."
 msgstr "La base de datos no puede guardar uno de estos valores."
 

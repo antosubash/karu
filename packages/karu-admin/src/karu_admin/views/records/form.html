@@ -11,7 +11,7 @@
   {% if marks.value %}<input type="hidden" name="{{ marks.name }}" value="{{ marks.value }}">{% endif %}
   {% for item in inputs %}
   {% set id = "field-" ~ item.name %}
-  {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.required %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
+  {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.insists %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
   <label for="{{ id }}">{{ item.label }}{% if not item.required %} <span class="optional">{{ _("optional") }}</span>{% endif %}</label>
   {% if item.kind == "choice" %}
   <select {{ common }}>

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import Awaitable, Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NoReturn
@@ -12,7 +12,7 @@ from typing import Any, NoReturn
 from karu._internal.errors import KaruError
 from karu._internal.json import encode_json_str
 from karu._internal.scope import current_tx
-from karu.workflow.replay import Scope, active_scope, stored_key
+from karu.workflow.replay import Scope, active_scope, keyed_group, stored_key
 from karu.workflow.types import (
     StepFailedError,
     WorkflowCancelledError,
@@ -77,6 +77,7 @@ class Journal:
         }
         self._root = Scope(self)
         self._ended: _TurnEndedError | None = None
+        self._mix_up: str | None = None  # fails the run, even if the workflow didn't hear of it
         # Not taken from Task.cancelling(): a TaskGroup in Python 3.12 can leave that raised.
         self._is_interrupted = False
         self._stopping = asyncio.Event()  # set together with _ended
@@ -141,6 +142,31 @@ class Journal:
         if saved is not None:
             self._reached = max(self._reached, saved.seq)
         return name, key, saved
+
+    def _enter_group(self, key: str | None) -> str:
+        """Return the name of a ``ctx.parallel()``, unless it could belong to another one."""
+        scope = self._scope()
+        if key is not None:
+            group = keyed_group(key)
+        else:
+            group, is_ordered = scope.next_group()
+            if not is_ordered and self._ended is None:  # otherwise its branches won't start
+                self._mix_up = (
+                    f"Workflow {self._run.name!r} calls ctx.parallel() without a key= in flows "
+                    "that run side by side. When the run is replayed, their order can change, and "
+                    "they would get each other's saved results. Give each call its own key=. To "
+                    "keep what this run has saved, use the number of its group in the history as "
+                    'the key, such as key="1" for "parallel:1".'
+                )
+                raise WorkflowError(self._mix_up)
+        if ("parallel", group) in scope.used:
+            raise WorkflowError(
+                f"Workflow parallel {group!r} is used twice in {self._run.name!r}: give each "
+                "ctx.parallel() its own key= (in a loop, include the index). Calls without one "
+                "are numbered from 1."
+            )
+        scope.used.add(("parallel", group))
+        return group
 
     def _opened_transaction(self) -> bool:
         tx: Any = current_tx()
@@ -214,6 +240,31 @@ class Journal:
             if (kind, key) not in self._undone:
                 return key, self._history.get((kind, key))
             attempt += 1
+
+    def _branches_error(self, names: Iterable[str]) -> WorkflowError | None:
+        """The error of the first branch that failed. Undoing it runs all unfinished ones again."""
+        scope = self._scope()
+        failures: list[WorkflowEvent] = []
+        undoes: list[tuple[str, str]] = []
+        for name in names:
+            if ("step", stored_key(scope.key(name))) in self._history:
+                continue
+            key, failed = self._current_failure("step_failed", name)
+            undoes.append(("step_failed", key))
+            if failed is not None:
+                failures.append(failed)
+                continue
+            # Cut off, perhaps right after a failure that it could not react to any more.
+            inside = scope.for_attempt(name, is_branch=True).path
+            events = [event for event in self._history.values() if event.key.startswith(inside)]
+            last = max(events, key=lambda event: event.seq, default=None)
+            if last is not None and last.kind == "step_failed":
+                undoes.append((last.kind, last.key))
+        if not failures:
+            return None
+        error = self._saved_error(min(failures, key=lambda event: event.seq))
+        error._undoes += tuple(undoes)
+        return error
 
     def _saved_error(self, event: WorkflowEvent) -> WorkflowError:
         """The exception for a failure in the history: the same in every turn."""

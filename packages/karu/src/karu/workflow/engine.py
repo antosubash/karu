@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import inspect
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, NoReturn
 
@@ -258,17 +258,18 @@ class WorkflowContext(Journal):
     async def parallel(
         self,
         *branches: Callable[[], Any] | tuple[str, Callable[[], Any]],
+        key: str | None = None,
     ) -> list[Any]:
         """Run leaf branch callables concurrently, caching each branch for deterministic replay.
 
         Raises the ``StepFailedError`` of the first branch to fail and cancels the others.
+        Groups are saved in the order of the calls. Flows that run side by side could change that
+        order in a replay, so there each call needs its own ``key``, and is refused without one.
         """
         if not branches:
             return []
         scope = self._scope()
-        scope.counts["parallel"] += 1
-        group = f"parallel:{scope.counts['parallel']}"
-        resolved = named_branches(group, branches)
+        resolved = named_branches(self._enter_group(key), branches)
         scope.last_used = self._reached
         if (error := self._branches_error(resolved)) is not None:
             raise error
@@ -287,31 +288,6 @@ class WorkflowContext(Journal):
             if isinstance(exc, WorkflowError) and (error := self._branches_error(resolved)):
                 raise error from exc.__cause__
             raise
-
-    def _branches_error(self, names: Iterable[str]) -> WorkflowError | None:
-        """The error of the first branch that failed. Undoing it runs all unfinished ones again."""
-        scope = self._scope()
-        failures: list[WorkflowEvent] = []
-        undoes: list[tuple[str, str]] = []
-        for name in names:
-            if ("step", stored_key(scope.key(name))) in self._history:
-                continue
-            key, failed = self._current_failure("step_failed", name)
-            undoes.append(("step_failed", key))
-            if failed is not None:
-                failures.append(failed)
-                continue
-            # Cut off, perhaps right after a failure that it could not react to any more.
-            inside = scope.for_attempt(name, is_branch=True).path
-            events = [event for event in self._history.values() if event.key.startswith(inside)]
-            last = max(events, key=lambda event: event.seq, default=None)
-            if last is not None and last.kind == "step_failed":
-                undoes.append((last.kind, last.key))
-        if not failures:
-            return None
-        error = self._saved_error(min(failures, key=lambda event: event.seq))
-        error._undoes += tuple(undoes)
-        return error
 
     # --- Signals ---
 

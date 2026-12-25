@@ -248,7 +248,7 @@ To deliver through a provider that has no SMTP endpoint, implement `Transport` (
 Queued mail & auth bridge:
 
 - `PendingMail.queue()` / `Mailer.queue()` dispatches `SendMailJob` onto the app's queue.
-- `make_password_reset_sender(mailer, subject=None, template=None, queue=False)` plugs into `PasswordBroker.on_send_reset`. Pass `queue=True` to send the mail from a queue worker (`QUEUE_DRIVER=sync` still sends it during the request). A queued mail is stored with its link, so protect the queue's tables like passwords.
+- `make_password_reset_sender(mailer, subject=None, template=None, queue=False)` plugs into `PasswordBroker.on_send_reset`. Pass `queue=True` to send the mail from a queue worker (`QUEUE_DRIVER=sync` still sends it during the request). The mail has a plain text and an HTML version with the name and light colors of your `Brand`; `template=` names a view of your own for the HTML. Many mail apps only know colors written as `#rgb` or `#rrggbb`. If `accent` or `on_accent` is written in another way, the button gets Karu's own colors. The same goes for `bg`, `surface`, `border`, `ink` and `ink_muted` together. A queued mail is stored with its link, so protect the queue's tables like passwords.
 - `make_verification_sender(mailer, ...)`, with the same options, plugs into `send_verification_email()`.
 - Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.
 

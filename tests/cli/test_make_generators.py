@@ -181,11 +181,8 @@ def test_a_module_made_by_generators_is_wired_and_passes_the_apps_checks(
         1,
     )
     web.write_text(text, encoding="utf-8")
-    user = {"inertia": 'name="Ada", email="ada@example.com", password=""', "ssr": 'name="Ada"'}[
-        kind
-    ]
     (target / "tests" / "feature" / "test_blog_posts.py").write_text(
-        f"""from karu.auth import check_ability
+        """from karu.auth import check_ability
 from karu.testing import TestClient
 
 from app.database.factories.blog_post_factory import BlogPostFactory
@@ -199,7 +196,7 @@ async def test_the_page_is_served(client: TestClient) -> None:
 
 async def test_a_new_policy_allows_nobody(client: TestClient) -> None:
     post = BlogPostFactory().make()
-    user = User({user})
+    user = User(name="Ada", email="ada@example.com", password="")
     assert not (await check_ability(BlogPostPolicy.update, post, user=user)).allowed
 """,
         encoding="utf-8",

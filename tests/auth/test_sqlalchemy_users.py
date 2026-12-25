@@ -297,13 +297,13 @@ def test_model_users_rejects_non_authenticatable_at_construction() -> None:
         def set_remember_token(self, token: str | None) -> None:
             self.remember_token = token
 
-    with pytest.raises(TypeError, match=r"User _PlainModel must implement Authenticatable") as exc1:
+    with pytest.raises(TypeError, match=r"_PlainModel must implement Authenticatable") as exc1:
         ModelUsers(cast(Any, _PlainModel))
     for method in ("auth_id", "auth_password", "remember_token", "set_remember_token"):
         assert method in str(exc1.value)
 
     with pytest.raises(
-        TypeError, match=r"User _RememberColumnCollision must implement Authenticatable"
+        TypeError, match=r"_RememberColumnCollision must implement Authenticatable"
     ) as exc2:
         ModelUsers(cast(Any, _RememberColumnCollision))
     assert "remember_token" in str(exc2.value)

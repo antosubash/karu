@@ -27,7 +27,7 @@ def authenticatable_type_error(obj: object) -> TypeError:
     target_name = obj.__name__ if isinstance(obj, type) else type(obj).__name__
     missing = [name for name in _AUTHENTICATABLE_METHODS if not callable(getattr(obj, name, None))]
     detail = f" (missing: {', '.join(missing)})" if missing else ""
-    return TypeError(f"User {target_name} must implement Authenticatable{detail}.")
+    return TypeError(f"{target_name} must implement Authenticatable{detail}.")
 
 
 def ensure_authenticatable_class(model_cls: type[object]) -> None:

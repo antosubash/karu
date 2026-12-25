@@ -193,8 +193,12 @@ class _Scrubber:
 
     def scrub(self, value: Any, *, key: str | None = None, parents: tuple[int, ...] = ()) -> Any:
         """Return a redacted copy; ``parents`` are the ids of the objects ``value`` is inside."""
-        if (key is not None and _names_secret(key, self._extra_keys)) or is_refused_secret(value):
+        if key is not None and _names_secret(key, self._extra_keys):
             return REDACTED
+        if type(value) is not str and is_refused_secret(value):
+            return REDACTED
+        if type(value) is str and len(parents) < _MAX_DEPTH:
+            return self._scrub_text(value)
         if value is None or isinstance(value, _PLAIN_TYPES):
             return value
         if len(parents) >= _MAX_DEPTH:

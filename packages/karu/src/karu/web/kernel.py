@@ -20,7 +20,7 @@ from karu._internal.scope import (
     set_log_attrs,
 )
 from karu.metrics.collectors import record_http_finish, record_http_start
-from karu.middleware.base import Middleware, MiddlewareStacks, as_middleware, chain
+from karu.middleware.base import Middleware, MiddlewareStacks, Next, as_middleware, chain
 from karu.routing.matcher import CompiledRoute, CompiledRouter, Fallback
 from karu.tracing.context import parse_traceparent, set_trace_context
 from karu.web._exchange import HttpExchange, KernelSettings
@@ -75,6 +75,7 @@ class Kernel:
         else:
             self._proxies = Proxies()
         self._errors = errors
+        self._handlers: dict[int, tuple[tuple[Middleware, ...], Next]] = {}
         self._health_path = normalize_uri(health_path) if health_path else None
         self._ready_path = normalize_uri(ready_path) if ready_path else None
         self._api_prefix = api_prefix
@@ -98,6 +99,16 @@ class Kernel:
     def _stack_for(self, route: CompiledRoute) -> tuple[Middleware, ...]:
         base = self._middleware.for_name(route.stack).without(route.without_middleware)
         return (*base, *map(as_middleware, route.middleware)) if route.middleware else base
+
+    def _handler_for(self, route: CompiledRoute) -> Next:
+        """Return the route's handler inside its middleware, which is put together only once."""
+        stack = self._middleware.for_name(route.stack).items()
+        known = self._handlers.get(id(route))  # the router keeps its routes, so ids stay unique
+        if known is not None and known[0] == stack:
+            return known[1]
+        handler = chain(self._stack_for(route), guard_handler(route.handler))
+        self._handlers[id(route)] = (stack, handler)
+        return handler
 
     def _is_page(self, request: Request) -> bool:
         if is_api_path(request.path, self._api_prefix):
@@ -149,7 +160,7 @@ class Kernel:
         )
         if route.shareable:
             hide_visitor(request)
-        handler = chain(self._stack_for(route), guard_handler(route.handler))
+        handler = self._handler_for(route)
         if route.timeout is not None and route.timeout > 0:
             deadline = asyncio.timeout(route.timeout)
             try:

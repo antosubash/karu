@@ -109,6 +109,7 @@ class Response:
         return self._clone(headers=updated)
 
     def with_vary(self, value: str) -> Response:
+        """Add names to ``Vary``, separated by commas. Those it already has are left out."""
         updated = self.headers.mutablecopy()
         seen: set[str] = set()
         tokens: list[str] = []

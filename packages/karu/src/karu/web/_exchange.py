@@ -10,7 +10,7 @@ from karu._internal.errors import ClientDisconnectedError
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
-from karu.middleware.base import Middleware, Next, chain
+from karu.middleware.base import Middleware, Next
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
     ensure_security_headers,
@@ -40,13 +40,20 @@ class KernelSettings(NamedTuple):
 
 
 def _catch_errors(
-    next_fn: Next, to_response: Callable[[Request, Exception], Awaitable[Response]]
+    next_fn: Next,
+    to_response: Callable[[Request, Exception], Awaitable[Response]],
+    middleware: Middleware | None = None,
 ) -> Next:
-    """Wrap one pipeline step so that its errors reach the middleware around it as responses."""
+    """Make one pipeline step, whose errors reach the middleware around it as responses.
+
+    The step calls ``next_fn``, through ``middleware`` if there is one.
+    """
 
     async def _step(request: Request) -> Response:
         try:
-            return await next_fn(request)
+            if middleware is None:
+                return await next_fn(request)
+            return await middleware.handle(request, next_fn)
         except ClientDisconnectedError:
             raise
         except Exception as exc:
@@ -93,7 +100,7 @@ class HttpExchange:
         """Answer the request and return the status to log (499 when the client went away)."""
         pipeline = _catch_errors(dispatch, self._to_response)
         for mw in reversed(middleware):
-            pipeline = _catch_errors(chain((mw,), pipeline), self._to_outer_response)
+            pipeline = _catch_errors(pipeline, self._to_outer_response, mw)
         try:
             resp = await pipeline(self._request)
             self._answered = True
@@ -155,8 +162,8 @@ class HttpExchange:
         if self._needs_security_headers:
             resp = ensure_security_headers(resp)
         resp = apply_reason(resp, request, debug=settings.debug, env=settings.env)
-        for header in request.vary:
-            resp = resp.with_vary(header)
+        if request.vary:
+            resp = resp.with_vary(", ".join(request.vary))
         resp = keep_private_page_unstored(request, apply_response_hooks(self._unit, resp))
         resp = keep_cookies_private(resp)
         if "x-request-id" not in resp.headers:

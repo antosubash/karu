@@ -236,6 +236,28 @@ class Fallback(NamedTuple):
     without: tuple[Any, ...] = ()
 
 
+def _http_methods(route: CompiledRoute) -> tuple[str, ...]:
+    return tuple(m for m in route.methods if m != WEBSOCKET_METHOD)
+
+
+def _index_static(ordered: Sequence[CompiledRoute]) -> dict[tuple[str, str], CompiledRoute]:
+    """Return the routes that match a path without parameters, by method and path.
+
+    Such a route comes before all others that match the path, except those of a domain, so an app
+    with a domain route gets no index.
+    """
+    if any(route.domain for route in ordered):
+        return {}
+    index: dict[tuple[str, str], CompiledRoute] = {}
+    for route in ordered:
+        for variant in route.variants:
+            if all(segment.kind == "static" for segment in variant):
+                path = "/" + "/".join(segment.value for segment in variant)
+                for method in route.methods:
+                    index.setdefault((method, path), route)
+    return index
+
+
 class CompiledRouter:
     """Specificity-ordered route matcher and reverse URL resolver."""
 
@@ -255,6 +277,12 @@ class CompiledRouter:
             reverse=True,
         )
         self._routes: tuple[CompiledRoute, ...] = tuple(ordered)
+        # What each request needs of a route. Methods are compared for every route it passes.
+        self._http = [(r, _http_methods(r)) for r in ordered if _http_methods(r)]
+        self._websocket = [
+            (r, (WEBSOCKET_METHOD,)) for r in ordered if WEBSOCKET_METHOD in r.methods
+        ]
+        self._static = _index_static(ordered)
         self._named: dict[str, CompiledRoute] = {r.name: r for r in ordered if r.name}
         if fallback is not None and not isinstance(fallback, Fallback):
             fallback = Fallback(fallback)
@@ -293,26 +321,21 @@ class CompiledRouter:
         """Match an incoming HTTP request by domain, path specificity, and method."""
         req_method = method.strip().upper()
         norm_path = normalize_path(path)
+        found = self._static.get((req_method, norm_path))
+        if found is not None:
+            return MatchResult(kind="match", route=found)
         path_parts = () if norm_path == "/" else tuple(norm_path[1:].split("/"))
         hostname = extract_hostname(host.strip()) if host else ""
         is_ws = req_method == WEBSOCKET_METHOD
         allowed: set[str] = set()
 
-        for route in self._routes:
-            if is_ws:
-                if WEBSOCKET_METHOD not in route.methods:
-                    continue
-                route_allowed: tuple[str, ...] = (WEBSOCKET_METHOD,)
-            else:
-                route_allowed = tuple(m for m in route.methods if m != WEBSOCKET_METHOD)
-                if not route_allowed:
-                    continue
+        for route, route_allowed in self._websocket if is_ws else self._http:
             if not _domain_matches(route.domain, hostname):
                 continue
             params = _match_route(route, path_parts)
             if params is None:
                 continue
-            if req_method in route.methods:
+            if req_method in route_allowed:
                 return MatchResult(kind="match", route=route, params=params)
             allowed.update(route_allowed)
 

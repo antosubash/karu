@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **CLI:** `karu new --admin` creates an app with the `karu-admin` panel at `/admin`.
 - **`karu agents:update`:** updates an app's `AGENTS.md` and agent skills after an upgrade. See "Upgrading" in the getting started guide.
 - **Testing:** `app/blocks/` is a standard folder of an app.
 - **Brand:** new `ThemeTokens` colors `on_danger`, `success`, `success_surface`, `warning`, `warning_surface`, `field_border` and `accent_surface`, and the calculated CSS properties `--karu-accent-hover` and `--karu-focus`. In debug mode, `serve` warns (`brand.low_contrast`) about hex brand colors that are too hard to read, and `karu.brand.contrast_problems()` and `contrast_ratio()` check them in your tests.

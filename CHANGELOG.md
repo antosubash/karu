@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database:** standalone SQLite query-builder reads skip the unnecessary explicit `BEGIN` round-trip, and top-level read-only SQLite sessions skip checking `PRAGMA query_only` before enabling it.
 - **Database:** PostgreSQL pooled connections skip the `SELECT 1` pre-ping round-trip when checked out again within 10 seconds of their last return, while still pinging and replacing idle connections.
 - **Database:** retry-safe standalone PostgreSQL query-builder reads run in `AUTOCOMMIT` mode, eliminating implicit `BEGIN` and `ROLLBACK` round-trips per query.
+- **Database:** top-level read-only PostgreSQL sessions (`db.session(read_only=True)`) start directly in `READ ONLY` mode instead of sending a separate `SET TRANSACTION READ ONLY` statement.
 
 ### Fixed
 

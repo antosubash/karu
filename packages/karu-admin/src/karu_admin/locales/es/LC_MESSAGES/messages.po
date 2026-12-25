@@ -847,3 +847,6 @@ msgstr "Quitar el archivo"
 
 msgid "Choose a file."
 msgstr "Elige un archivo."
+
+msgid "Page builder"
+msgstr "Constructor de páginas"

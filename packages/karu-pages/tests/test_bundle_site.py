@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import struct
@@ -27,6 +28,7 @@ from karu_pages import (
     import_bundle,
     parse_bundle,
 )
+from karu_pages.bundle_sections import sync_sections
 from karu_pages.components import ComponentRegistry
 from karu_pages.media import media_disk, media_url, save_media_bytes
 
@@ -361,6 +363,56 @@ async def test_published_only_exports_what_visitors_see() -> None:
         await _add(page)
         bundle = await export_bundle(published_only=True)
         assert bundle["pages"][0]["blocks"][0]["props"]["text"] == "Live"
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_a_failure_after_the_commit_keeps_the_images(
+    monkeypatch: pytest.MonkeyPatch, cancelled: bool
+) -> None:
+    raw = await _exported_site()
+    error: type[BaseException] = asyncio.CancelledError if cancelled else RuntimeError
+
+    writing: list[bool] = []
+    real_session = db.session
+
+    async def mark(*args: Any, **kwargs: Any) -> Any:
+        writing.append(True)
+        return await sync_sections(*args, **kwargs)
+
+    @asynccontextmanager
+    async def fail_after_commit(*, read_only: bool = False) -> AsyncGenerator[Any]:
+        async with real_session(read_only=read_only) as session:
+            yield session
+        if writing:
+            writing.clear()
+            raise error
+
+    async with _site():
+        monkeypatch.setattr("karu_pages.sync.sync_sections", mark)
+        monkeypatch.setattr(db, "session", fail_after_commit)
+        with pytest.raises(error):
+            await import_bundle(raw)
+        assert await _page("home")
+        assert len(await _media()) == 2
+
+
+@pytest.mark.parametrize("existing", [False, True])
+async def test_a_bundle_naming_two_homepages_leaves_one(existing: bool) -> None:
+    def entry(slug: str, status: str = "published") -> dict[str, Any]:
+        return {"slug": slug, "title": "New", "status": status, "is_homepage": True, "blocks": []}
+
+    bundle = {
+        "format": "karu-pages",
+        "version": 2,
+        "pages": [entry("a"), entry("home"), entry("b"), entry("c", "draft")],
+    }
+    async with _site():
+        if existing:
+            await _add(_home([]))
+        report = await import_bundle(bundle)
+        marked = [slug for slug in ("a", "home", "b", "c") if (await _page(slug)).is_homepage]
+        assert marked == ["b"]
+        assert report.homepages == (("b",) if existing else ())
 
 
 def test_a_bundle_without_images_can_be_checked_outside_an_app() -> None:

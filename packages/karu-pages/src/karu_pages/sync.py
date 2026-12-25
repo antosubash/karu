@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -68,27 +68,20 @@ def serialize_page(page: Page, *, live: bool = False) -> dict[str, Any]:
 
     With ``live``, a published page is written as visitors see it, without later edits.
     """
-    saved = {
+    live = live and page.is_published
+    return {
         "slug": page.slug,
         "locale": page.locale,
-        "title": page.title,
-        "description": page.description,
-        "og_image": page.og_image,
+        "title": page.live_title if live else page.title,
+        "description": page.live_description if live else page.description,
+        "og_image": page.live_og_image if live else page.og_image,
         "canonical_url": page.canonical_url,
         "noindex": page.noindex,
         "is_homepage": page.is_homepage,
         "status": page.status,
         "published_at": page.published_at.isoformat() if page.published_at else None,
-        "blocks": page.blocks or [],
+        "blocks": page.live_blocks if live else page.blocks or [],
     }
-    if live and page.published_blocks is not None:
-        saved |= {
-            "title": page.published_title,
-            "description": page.published_description,
-            "og_image": page.published_og_image,
-            "blocks": page.published_blocks,
-        }
-    return saved
 
 
 async def export_bundle(
@@ -169,6 +162,7 @@ async def import_bundle(
     else:
         new_addresses, added = await add_media(new_media, author_id=actor_id)
         addresses.update(new_addresses)
+    written: list[bool] = []
     try:
         report = await _write_site(
             _with_addresses(site, addresses),
@@ -177,10 +171,13 @@ async def import_bundle(
             dry_run=dry_run,
             note=note.strip() or "Auto-snapshot before import",
             actor_id=actor_id,
+            on_written=lambda: written.append(True),
         )
     except BaseException:
-        # Nothing was written, so nothing uses the new images.
-        await remove_media(added)
+        # Once the writes are in, this can't tell whether they were committed: a hook that
+        # runs after the commit may be what failed. A spare image is harmless, a lost one not.
+        if not written:
+            await remove_media(added)
         raise
     if not dry_run:
         await _announce(report, actor_id=actor_id)
@@ -228,6 +225,7 @@ async def _write_site(
     dry_run: bool,
     note: str,
     actor_id: str | None,
+    on_written: Callable[[], None],
 ) -> ImportReport:
     """Plan the import of ``site`` and, unless ``dry_run``, apply it in one transaction."""
     settings = services_of(Settings)
@@ -257,7 +255,7 @@ async def _write_site(
                 batch=batch,
                 actor_id=actor_id,
             )
-            return _with_takeovers(report, takeovers)
+            return _with_takeovers(report, entries, takeovers)
 
     now = dates.now()
     try:
@@ -338,11 +336,12 @@ async def _write_site(
                 await prune_snapshots_for_pages(
                     session, snapshotted_page_ids, keep=settings.max_snapshots_per_page
                 )
+            on_written()
     except UniqueViolationError as exc:
         raise BundleError("Import conflicted with a concurrent page change; please retry.") from exc
 
     planned = replace(planned, batch_id=batch_id, snapshots_created=snapshots_created)
-    return _with_takeovers(planned, takeovers)
+    return _with_takeovers(planned, entries, takeovers)
 
 
 def _apply(
@@ -387,10 +386,16 @@ async def _homepage_claims(
     holders: dict[str, set[str]] = {}
     for locale, slug in (await session.execute(stmt)).all():
         holders.setdefault(locale, set()).add(slug)
+    # One per language, the last one that goes live if a bundle names several.
+    chosen: dict[str, tuple[bool, str]] = {}
+    for entry in entries:
+        live = _effective_status(entry["status"], status_policy) == "published"
+        if entry["is_homepage"] and (live or not chosen.get(entry["locale"], (False, ""))[0]):
+            chosen[entry["locale"]] = (live, entry["slug"])
     settled: list[dict[str, Any]] = []
     takeovers: set[tuple[str, str]] = set()
     for entry in entries:
-        claims = bool(entry["is_homepage"])
+        claims = chosen.get(entry["locale"], (False, None))[1] == entry["slug"]
         if claims and holders.get(entry["locale"], set()) - {entry["slug"]}:
             live = _effective_status(entry["status"], status_policy) == "published"
             claims = live and mode != "create_only"
@@ -400,13 +405,18 @@ async def _homepage_claims(
     return settled, takeovers
 
 
-def _with_takeovers(report: ImportReport, takeovers: set[tuple[str, str]]) -> ImportReport:
+def _with_takeovers(
+    report: ImportReport,
+    entries: Sequence[Mapping[str, Any]],
+    takeovers: set[tuple[str, str]],
+) -> ImportReport:
     """Add to ``report`` the homepages that this import moves."""
-    written = (*report.created, *report.updated)
-    return replace(
-        report,
-        homepages=tuple(sorted({slug for _, slug in takeovers if slug in written})),
-    )
+    moved = {
+        entry["slug"]
+        for entry, diff in zip(entries, report.diffs, strict=True)
+        if diff.action in ("create", "update") and (entry["locale"], entry["slug"]) in takeovers
+    }
+    return replace(report, homepages=tuple(sorted(moved)))
 
 
 async def _load_existing_by_key(

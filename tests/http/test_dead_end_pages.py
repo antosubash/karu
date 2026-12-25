@@ -143,3 +143,21 @@ async def test_the_inertia_error_component_gets_the_retry_url(tmp_path: Path) ->
     error = page.assert_status(429).assert_inertia("Error")
     error.where("retry_url", "http://localhost/busy")
     error.where("message", "Too many attempts. Please wait a moment and try again.")
+
+
+async def test_an_error_page_links_to_the_first_page_if_there_is_one() -> None:
+    async def fail(request: Request) -> Response:
+        abort(404)
+
+    def routes(r: Any) -> None:
+        r.get("/", fail)
+
+    env = read_testing_env({"APP_DEBUG": "false"})
+    async with TestClient(Options(env=env, routes=Routes(web=routes))) as client:
+        missing = await client.get("/nope", headers=_HTML)
+        first = await client.get("/", headers=_HTML)
+        assert client.app.theme_stylesheet.url in missing.text
+    assert '<a href="/" rel="noreferrer">Back home</a>' in missing.text
+    assert "<a " not in first.assert_status(404).text
+    async with TestClient(Options(env=env)) as client:
+        assert "<a " not in (await client.get("/nope", headers=_HTML)).text

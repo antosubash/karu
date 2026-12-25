@@ -12,12 +12,12 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from karu.i18n._translate import current_locale, tr
+from karu.i18n._translate import tr
 from karu.log._secret_text import normalize_extra_keys, redact_text
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
+from karu.web._page import built_in_page
 from karu.web.request import Request
 from karu.web.response import Response
-from karu.web.response import html as html_response
 
 __all__ = [
     "SECRET_HEADERS",
@@ -40,15 +40,23 @@ SECRET_HEADERS: frozenset[str] = frozenset(
 )
 
 _MIN_SECRET_LENGTH = 6
-_RIGHT_TO_LEFT = frozenset({"ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"})
-_STYLE = (
-    "<style>:root{color-scheme:var(--karu-color-scheme,light dark)}"
-    "body{font-family:var(--karu-font-sans,system-ui,sans-serif);background:var(--karu-bg,Canvas);"
-    "color:var(--karu-ink,CanvasText);margin:0;min-height:100dvh;display:grid;place-content:center;"
-    "padding:2rem 1.25rem;text-align:center}"
-    "h1{font-size:clamp(2.5rem,8vw,3.5rem);margin:0;line-height:1.1}"
-    "p{font-size:1.0625rem;color:var(--karu-ink-muted,inherit);margin:.75rem 0 0}</style>"
-)
+# Long lines scroll inside their own box, and headers wrap, so that it fits a phone.
+_DEBUG_STYLE = """
+main{max-width:80rem;margin:auto;
+padding:1.5rem max(1.25rem,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px))}
+h1 span{color:var(--karu-danger,inherit)}
+h2{margin:1.75rem 0 .5rem;font-size:1.125rem}
+.message{font-size:1.125rem;overflow-wrap:anywhere;white-space:pre-wrap}
+pre,table{width:100%;border:1px solid var(--karu-border,GrayText);
+border-radius:var(--karu-radius,.625rem);background:var(--karu-surface,Canvas)}
+pre{margin:0;padding:1rem;overflow-x:auto;tab-size:4}
+code{overflow-wrap:anywhere}
+pre,td,code{font:.875rem/1.6 var(--karu-font-mono,ui-monospace,monospace)}
+summary{color:var(--karu-ink-muted,inherit);cursor:pointer}
+table{border-spacing:0;table-layout:fixed}
+th,td{padding:.4rem 1rem;text-align:start;vertical-align:top;overflow-wrap:anywhere}
+th{width:38%;font-size:.875rem;color:var(--karu-ink-muted,inherit)}
+"""
 # A traceback's frame line, also inside the margin that an exception group draws.
 _FRAME_RE = re.compile(r'^[ |+]*File "(?P<file>.*)", line \d+')
 # The source and caret lines under a frame.
@@ -138,72 +146,56 @@ def _collapse_library_frames(text: str) -> str:
     return "".join(parts)
 
 
+def _has_home(request: Request) -> bool:
+    """Return whether there is a first page to go to, other than the one that failed."""
+    router = getattr(request._app, "_router", None)
+    return (
+        router is not None
+        and request.path != "/"
+        and router.match("GET", "/", request.hostname).kind == "match"
+    )
+
+
 def render_prod_html(
     status: int, detail: str, *, request: Request | None = None, retry: str | None = None
 ) -> Response:
     """The page a visitor gets when the app has no ``errors/`` view for ``status``."""
-    from karu.brand.middleware import theme_mode
-
-    safe_detail = html.escape(detail, quote=True)
-    locale = current_locale()
-    direction = "rtl" if locale.split("-")[0].split("_")[0].lower() in _RIGHT_TO_LEFT else "ltr"
-    mode = theme_mode()
-    theme_attr = f' data-theme="{html.escape(mode, quote=True)}"' if mode else ""
-
-    app = request._app if request is not None else None
-    sheet = getattr(app, "theme_stylesheet", None)
-    brand_obj = getattr(app, "brand", None)
-    brand_name = getattr(brand_obj, "name", "") if brand_obj is not None else ""
-    title = (
-        f"{status} — {safe_detail} · {html.escape(brand_name, quote=True)}"
-        if brand_name
-        else f"{status} — {safe_detail}"
+    links = ""
+    if retry is not None:
+        links += f'<a href="{html.escape(retry)}">{html.escape(tr("Try again"))}</a>'
+    if request is not None and _has_home(request):
+        # The address that failed can hold a token, which the Referer header would pass on.
+        links += f'<a href="/" rel="noreferrer">{html.escape(tr("Back home"))}</a>'
+    nav = f"<nav>{links}</nav>" if links else ""
+    return built_in_page(
+        f"{status} — {detail}",
+        f'<p class="code">{status}</p><h1>{html.escape(detail)}</h1>{nav}',
+        app=request._app if request is not None else None,
+        status=status,
     )
-    link_tag = (
-        f'<link rel="stylesheet" href="{html.escape(sheet.url, quote=True)}">'
-        if sheet is not None
-        else ""
-    )
-    retry_link = (
-        f'<p><a href="{html.escape(retry, quote=True)}">{html.escape(tr("Try again"))}</a></p>'
-        if retry is not None
-        else ""
-    )
-    body = (
-        "<!doctype html>"
-        f'<html lang="{html.escape(locale, quote=True)}" dir="{direction}"{theme_attr}><head>'
-        '<meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
-        f"<title>{title}</title>{link_tag}{_STYLE}</head>"
-        f"<body><main><h1>{status}</h1><p>{safe_detail}</p>{retry_link}</main></body></html>"
-    )
-    return html_response(body, status=status)
 
 
 def render_debug_html(request: Request, exc: BaseException, status: int, detail: str) -> Response:
     """The page with the traceback that a developer gets for a server error."""
-    exc_name = html.escape(type(exc).__name__, quote=True)
-    raw_msg = scrub_secret_text(str(exc), request)
-    safe_msg = html.escape(raw_msg, quote=True)
-    safe_detail = html.escape(detail, quote=True)
-    safe_method = html.escape(request.method, quote=True)
-    safe_path = html.escape(request.path, quote=True)
+    exc_name = type(exc).__name__
+    message = scrub_secret_text(str(exc), request) or detail
     raw_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     safe_tb = _collapse_library_frames(scrub_secret_text(raw_tb, request))
-
     header_rows = "".join(
-        f"<tr><th>{html.escape(k, quote=True)}</th><td>{html.escape(v, quote=True)}</td></tr>"
+        f"<tr><th>{html.escape(k)}</th><td>{html.escape(v)}</td></tr>"
         for k, v in scrub_headers(request.headers, extra_secret_keys=_app_secret_keys(request))
     )
-    body = (
-        "<!doctype html>"
-        '<html lang="en"><head><meta charset="utf-8">'
-        f"<title>{status} {exc_name}</title></head><body>"
-        f"<h1>{status} — {exc_name}</h1>"
-        f"<p>{safe_msg or safe_detail}</p>"
-        f"<p><strong>Request:</strong> {safe_method} {safe_path}</p>"
-        f"<pre>{safe_tb}</pre>"
-        f"<h2>Headers</h2><table>{header_rows}</table>"
-        "</body></html>"
+    return built_in_page(
+        f"{status} {exc_name}",
+        f"<h1>{status} — <span>{html.escape(exc_name)}</span></h1>"
+        f'<p class="message">{html.escape(message)}</p>'
+        f"<p><strong>Request:</strong> <code>{html.escape(request.method)} "
+        f"{html.escape(request.path)}</code></p>"
+        f'<h2>Traceback</h2><pre tabindex="0" role="region" aria-label="Traceback">{safe_tb}</pre>'
+        f"<h2>Headers</h2><table>{header_rows}</table>",
+        app=request._app,
+        status=status,
+        body_class="debug",
+        style=_DEBUG_STYLE,
+        english=True,
     )
-    return html_response(body, status=status)

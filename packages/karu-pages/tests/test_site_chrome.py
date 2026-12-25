@@ -146,12 +146,18 @@ async def test_an_import_as_drafts_puts_no_header_on_live_pages() -> None:
         "pages": [],
         "synced_blocks": [
             {"slug": slug, "name": slug, "blocks": []}
-            for slug in ("site-header", "site-footer-es", "site-header-promo-banner", "offer")
+            for slug in (
+                "site-header",
+                "site-footer-es",
+                "site-header-zh-hant-tw",
+                "site-header-promo-banner",
+                "offer",
+            )
         ],
     }
     async with _site() as client, client.app.scope():
         report = await import_bundle(bundle, status_policy="draft")
-        assert report.synced_skipped == ("site-header", "site-footer-es")
+        assert report.synced_skipped == ("site-header", "site-footer-es", "site-header-zh-hant-tw")
         assert report.synced_created == ("site-header-promo-banner", "offer")
 
 

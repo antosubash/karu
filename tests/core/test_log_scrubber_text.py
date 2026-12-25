@@ -365,12 +365,16 @@ def test_the_log_line_holds_no_secret_in_a_key_or_an_enum() -> None:
     ],
 )  # fmt: skip
 def test_long_text_takes_linear_time(piece: str) -> None:
-    text = piece * (60_000 // len(piece))
-    started = time.perf_counter()
-    scrub_value(
-        [text, f"%{text}", f"password=;{text}", f"password={text}", SimpleNamespace(cookie=text)]
-    )
-    assert time.perf_counter() - started < 1.5
+    def cost(length: int) -> float:
+        text = piece * (length // len(piece))
+        shapes = [text, f"%{text}", f"password=;{text}", f"password={text}"]
+        started = time.process_time()  # not the clock, which other work on a busy machine moves
+        scrub_value([*shapes, SimpleNamespace(cookie=text)])
+        return time.process_time() - started
+
+    whole = cost(60_000)
+    # Four times the text takes four times as long, or sixteen times when the time is quadratic.
+    assert whole < 0.5 or whole < 9 * min(cost(15_000) for _ in range(3))
 
 
 def test_redacting_twice_changes_nothing() -> None:

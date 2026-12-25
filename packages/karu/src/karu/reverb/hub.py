@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
@@ -36,6 +37,10 @@ from karu.reverb.connection import (
 __all__ = ["DEFAULT_MAX_CHANNELS_PER_CONNECTION", "ChannelHub", "MaxChannelsExceededError"]
 
 DEFAULT_MAX_CHANNELS_PER_CONNECTION = 100
+# Above this many subscribers on this node, frames carry ``spread``: the milliseconds over which
+# clients should spread a request they make because of the frame. Whole seconds hide the exact
+# number.
+_CROWD = 20
 
 
 class MaxChannelsExceededError(ValueError):
@@ -308,6 +313,8 @@ class ChannelHub:
         payload: dict[str, Any] = {"channel": channel, "event": event, "data": data}
         if seq is not None:
             payload["seq"] = seq
+        if len(subs) > _CROWD:
+            payload["spread"] = 1000 * min(5, math.ceil(len(subs) / 100))
         queued = 0
         for socket_id, conn in list(subs.items()):
             if socket_id not in excluded and conn.offer(payload, channel=channel):

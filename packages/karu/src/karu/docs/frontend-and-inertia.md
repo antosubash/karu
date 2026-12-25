@@ -170,6 +170,7 @@ async def notify_orders_updated() -> None:
 
 - `live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=None)` renders like any other prop and tells the client which channels to listen on. `channel` is a name, a `Channel`, or a sequence of them, checked against Reverb's rules (1–200 ASCII characters, no `:`, whitespace or control characters). The client reloads the prop at most once per `throttle_ms`, by default once a second; `0` reloads on every event.
 - `broadcast_live(channel, *, event=LIVE_EVENT_NAME, except_socket_id=None)` tells every page with a live prop on the channel to reload it. It goes through `karu.broadcast.broadcast()`, so `BroadcastFake`, the Reverb drivers, `to_others()` and database `after_commit` work as usual. The event carries no data: each client loads the prop itself, with its own permissions.
+- Each event makes every viewer load the prop, which suits lists and counters that change now and then. When more than 20 people watch a channel on one server process, `karuLive` spreads their reloads over one to five seconds, and events that arrive meanwhile share a reload. Keep the prop's handler cheap and free of side effects.
 - To reload on your own broadcast events, pass the event's name: `live("private-orders", load_orders, event="order.shipped")`.
 
 On the client, live props are part of Inertia. `resources/js/lib/karuLive.ts` in the starter template connects them to Reverb, and `resources/js/app.tsx` turns it on:

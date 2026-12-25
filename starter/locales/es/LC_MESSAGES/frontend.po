@@ -15,10 +15,6 @@ msgstr ""
 "Generated-By: Babel 2.19.0\n"
 
 #: resources/js/pages/Welcome.tsx
-msgid "API Ping"
-msgstr "Ping de la API"
-
-#: resources/js/pages/Welcome.tsx
 msgid "An async-first, batteries-included Python web framework powered by Inertia v3, React, TypeScript, Tailwind CSS, and Vite."
 msgstr "Un framework web de Python asíncrono y con todo incluido, basado en Inertia v3, React, TypeScript, Tailwind CSS y Vite."
 
@@ -33,10 +29,6 @@ msgstr "Volver al inicio"
 #: resources/js/pages/Chat.tsx resources/js/pages/Notes.tsx
 msgid "Back to Welcome"
 msgstr "Volver a la bienvenida"
-
-#: resources/js/pages/Welcome.tsx
-msgid "Bare readiness probe served directly by the kernel at"
-msgstr "Comprobación mínima de disponibilidad, servida directamente por el kernel en"
 
 #: resources/js/pages/Notes.tsx
 msgid "Body"
@@ -53,14 +45,6 @@ msgstr "Crear una nota"
 #: resources/js/pages/Welcome.tsx
 msgid "Create and browse notes via Inertia forms, CSRF protection, and flash messages."
 msgstr "Crea y consulta notas con formularios de Inertia, protección CSRF y mensajes flash."
-
-#: resources/js/pages/Welcome.tsx
-msgid "Health Check"
-msgstr "Estado del servicio"
-
-#: resources/js/pages/Welcome.tsx
-msgid "Inspect the JSON health endpoint at"
-msgstr "Consulta el estado en formato JSON en"
 
 #: resources/js/components/LanguageSwitcher.tsx
 msgid "Language"

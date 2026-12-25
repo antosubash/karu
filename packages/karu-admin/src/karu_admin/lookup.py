@@ -7,9 +7,12 @@ from typing import Any
 import sqlalchemy as sa
 from karu import orm, services_of
 from karu.auth import authorize
+from karu.db import DBError
 from karu.errors import NotFoundError
 from karu.web import Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
+from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_from
 from karu_admin.resources import Section
@@ -26,10 +29,15 @@ async def find_section(request: Request) -> Section:
 
 
 async def find_record(
-    session: AsyncSession, section: Section, request: Request, *, deleted: bool = False
+    session: AsyncSession,
+    section: Section,
+    request: Request,
+    *,
+    deleted: bool = False,
 ) -> Any:  # noqa: ANN401 - one of the app's models
     """Return the whole model, to change it or to ask a rule about it."""
-    query = among(sa.select(section.model), section, deleted=deleted)
+    query = sa.select(section.model).options(undefer("*"))  # a rule may read any column
+    query = among(query, section, deleted=deleted)
     return await orm.from_key(
         session, query, key_from(request.path_value("record")), by=section.key
     )
@@ -48,3 +56,8 @@ def among[T: tuple[Any, ...]](
         return query.where(sa.false())
     query = query.execution_options(with_trashed=True)
     return query.where(section.model.deleted_at.is_not(None)) if deleted else query
+
+
+def is_outdated(exc: DBError | StaleDataError) -> bool:
+    """Return True if someone else changed or removed the record after it was read."""
+    return isinstance(exc, StaleDataError) or isinstance(exc.__cause__, StaleDataError)

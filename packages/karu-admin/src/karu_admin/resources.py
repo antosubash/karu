@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import KW_ONLY, dataclass
+from functools import partial
 from itertools import combinations
 from typing import Any
 
@@ -15,9 +16,11 @@ from karu.strings import snake
 from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
+from karu_admin.fields import Field, plain_type
+from karu_admin.forms import Form, form_of
 from karu_admin.rules import Rule, ability, anyone, no_one
 
-__all__ = ["Field", "Resource", "Section", "sections_of"]
+__all__ = ["Resource", "Section", "sections_of"]
 
 _LIST_LENGTH = 6
 # Besides the names that Karu's log leaves out: they stand for a secret in another form.
@@ -51,24 +54,18 @@ class Resource[M]:
     can_view: Rule = anyone
     """Who may see the model, out of those who may use the panel."""
 
+    can_create: Rule = no_one
+    """Who may add a record."""
+
+    can_edit: Rule = no_one
+    """Who may change a record, given the user and the record as it was."""
+
     can_delete: Rule = no_one
     """Who may delete a record, given the user and the record, and restore it if that's possible.
 
     Deleted records can then be seen by everyone whom ``can_view`` lets in. The record comes
     without its relations: a rule that needs one can be ``async`` and query it.
     """
-
-
-@dataclass(frozen=True, slots=True)
-class Field:
-    """A column of a model that may be shown."""
-
-    name: str
-    label: str
-    column: InstrumentedAttribute[Any]
-    sortable: bool
-    points_to: str | None = None
-    """The name of the section whose records this column refers to."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +80,12 @@ class Section:
     listed: tuple[Field, ...]
     search: tuple[InstrumentedAttribute[Any], ...]
     can_view: Ability[Any]
+    can_create: Ability[Any]
+    can_edit: Ability[Any]
     can_delete: Ability[Any]
+    create_form: Form | None
+    """The form for a new record, or None if the app lets nobody add one here."""
+    edit_form: Form | None
     deletes: bool
     """Whether the app lets anyone delete records here."""
     restores: bool
@@ -148,6 +150,7 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     deletes = resource.can_delete is not no_one
     if deletes:
         _check_deletion(mapper)
+    make_form = partial(form_of, model, fields.values())
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),
@@ -157,7 +160,11 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
         search=tuple(search),
         can_view=ability(resource.can_view),
+        can_create=ability(resource.can_create),
+        can_edit=ability(resource.can_edit),
         can_delete=ability(resource.can_delete),
+        create_form=make_form(creating=True) if resource.can_create is not no_one else None,
+        edit_form=make_form(creating=False) if resource.can_edit is not no_one else None,
         deletes=deletes,
         restores=deletes and issubclass(model, SoftDeletes),
     )
@@ -203,7 +210,7 @@ def _field(name: str, column: InstrumentedAttribute[Any], by_table: dict[sa.Tabl
         name=name,
         label=_label(name),
         column=column,
-        sortable=not isinstance(_plain_type(column), sa.JSON | sa.LargeBinary),
+        sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
         points_to=_points_to(column, by_table),
     )
 
@@ -239,11 +246,6 @@ def _runs(words: list[str]) -> Iterator[str]:
     """Return every part of a name: ``a_b_c`` has ``a``, ``a_b``, ``a_b_c``, ``b`` and so on."""
     for start, end in combinations(range(len(words) + 1), 2):
         yield "_".join(words[start:end])
-
-
-def _plain_type(column: InstrumentedAttribute[Any]) -> Any:  # noqa: ANN401 - SQLAlchemy's types
-    kind = column.type
-    return kind.impl_instance if isinstance(kind, sa.TypeDecorator) else kind
 
 
 def _is_text(column: InstrumentedAttribute[Any]) -> bool:

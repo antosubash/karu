@@ -15,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Bundle
 
 from karu_admin.display import key_from, key_text, shortened, text_of
+from karu_admin.fields import Field
 from karu_admin.lookup import among, find_record, find_section
 from karu_admin.pages import page
-from karu_admin.resources import Field, Section
+from karu_admin.resources import Section
 from karu_admin.settings import Settings
 from karu_admin.urls import address
 
@@ -49,6 +50,7 @@ async def index(request: Request) -> Response:
         {
             "section": section,
             "records": found.map(lambda record: _row(section, record, links)),
+            "can_create": await allows(section.can_create),
             "term": term,
             "link": partial(_list_address, section, q=term, deleted=int(deleted)),
             "deleted": deleted,
@@ -67,12 +69,12 @@ async def show(request: Request) -> Response:
     query = among(_select(section, section.fields, state), section, deleted=None)
     async with db.session(read_only=True) as session:
         key, *values, deleted = await orm.from_key(session, query, text, by=section.key)
-        action = await _deletion(session, section, request, deleted=deleted)
+        actions = await _actions(session, section, request, deleted=deleted)
     links = await _targets(section.fields)
     cells = [_cell(*pair, links) for pair in zip(section.fields, values, strict=True)]
     return await page(
         "records/show",
-        {"section": section, "key": text_of(key), "cells": cells, "deletion": action},
+        {"section": section, "key": text_of(key), "cells": cells, **actions},
     )
 
 
@@ -89,18 +91,20 @@ async def _find_key(section: Section, text: str, *, deleted: bool) -> Any:  # no
         return None
 
 
-async def _deletion(
+async def _actions(
     session: AsyncSession, section: Section, request: Request, *, deleted: bool
-) -> dict[str, Any] | None:
-    """Return where to delete or restore the record, if the user may."""
-    if not section.deletes:
-        return None  # without reading the whole record, which a rule could need
+) -> dict[str, Any]:
+    """Return where to edit, delete or restore the record, if the user may."""
+    if not section.deletes and section.edit_form is None:
+        return {}  # without reading the whole record, which a rule could need
     record = await find_record(session, section, request, deleted=deleted)
-    if not await allows(section.can_delete, record):
-        return None
-    route = "deletions.destroy" if deleted else "deletions.store"
-    key = key_text(getattr(record, section.key.key))
-    return {"url": address(route, section.name, key), "deleted": deleted}
+    key, actions = key_text(getattr(record, section.key.key)), dict[str, Any]()
+    if not deleted and await allows(section.can_edit, record):
+        actions["edit_url"] = address("changes.edit", section.name, key)
+    if await allows(section.can_delete, record):
+        route = "deletions.destroy" if deleted else "deletions.store"
+        actions["deletion"] = {"url": address(route, section.name, key), "deleted": deleted}
+    return actions
 
 
 def _select(

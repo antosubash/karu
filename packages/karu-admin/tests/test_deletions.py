@@ -132,6 +132,21 @@ async def _count(model: type[Any]) -> int:
         return await session.scalar(sa.select(sa.func.count()).select_from(model)) or 0
 
 
+async def test_someone_removes_the_note_at_the_same_moment(database: str) -> None:
+    async def may_delete(_user: User, _note: Note) -> bool:
+        async with db.session() as session:  # stands for someone else
+            await session.execute(sa.text("DELETE FROM notes"))
+        return True
+
+    async with _open(database, Resource(Note, can_delete=may_delete)) as client:
+        for action in ("delete", "restore"):
+            done = await client.post(f"/admin/data/notes/{action}/1")
+            done.assert_redirect("/admin/data/notes/show/1")
+            async with db.session() as session:  # nothing was lost, and now it is a deleted one
+                await session.execute(sa.text("UPDATE notes SET deleted_at = '2026-01-01'"))
+                assert await session.scalar(sa.text("SELECT count(*) FROM notes")) == 1
+
+
 async def test_a_note_is_deleted_and_restored(database: str) -> None:
     async with _open(database, Resource(Note, can_delete=anyone)) as client:
         page = (await client.get("/admin/data/notes/show/1")).assert_ok()

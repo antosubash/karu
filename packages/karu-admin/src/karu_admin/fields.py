@@ -1,0 +1,29 @@
+"""One column of a model, as the panel lists, shows and edits it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.orm import InstrumentedAttribute
+
+__all__ = ["Field", "plain_type"]
+
+
+@dataclass(frozen=True, slots=True)
+class Field:
+    """A column of a model that may be shown."""
+
+    name: str
+    label: str
+    column: InstrumentedAttribute[Any]
+    sortable: bool
+    points_to: str | None = None
+    """The name of the section whose records this column refers to."""
+
+
+def plain_type(column: InstrumentedAttribute[Any]) -> Any:  # noqa: ANN401 - SQLAlchemy's types
+    """Return SQLAlchemy's own type of a column, below the one that an app or Karu made of it."""
+    kind = column.type
+    return kind.impl_instance if isinstance(kind, sa.TypeDecorator) else kind

@@ -131,21 +131,22 @@ async def test_late_calls_and_a_wrong_order_are_refused() -> None:
 
     env = read_testing_env({"SESSION_SECURE_COOKIE": "false"})
     async with TestClient(Options(env=env, routes=Routes(web=_routes), middleware=_stacks)) as c:
-        assert "before returning" in (await c.get("/late")).text
+        assert "before the response goes out" in (await c.get("/late")).text
     async with TestClient(Options(env=env, routes=Routes(web=_routes), middleware=backwards)) as c:
         assert (await c.get("/plain")).status_code == 500
 
 
-async def test_outer_middleware_may_use_the_visitor_and_replace_the_response() -> None:
-    async def analytics(request: Request, next: Next) -> Response:
+async def test_a_replaced_response_keeps_the_id_and_outer_middleware_is_refused() -> None:
+    async def outer(request: Request, next: Next) -> Response:
         response = await next(request)
-        seen = visitor(request).id
         if request.path == "/variant":
             raise HttpError("replaced", status_code=503)
-        return response.with_header("X-Seen", seen)
+        with pytest.raises(KaruError, match="after"):
+            visitor(request)
+        return response
 
     def stacks(s: MiddlewareStacks) -> None:
-        s.web.append(EncryptCookies(), analytics, IdentifyVisitor())
+        s.web.append(EncryptCookies(), outer, IdentifyVisitor())
 
     options = Options(
         env=read_testing_env({"SESSION_SECURE_COOKIE": "false"}),
@@ -157,6 +158,4 @@ async def test_outer_middleware_may_use_the_visitor_and_replace_the_response() -
         assert replaced.status_code == 503
         assert replaced.headers["set-cookie"].count("karu_visitor=") == 1
         assert replaced.headers["cache-control"].startswith("private")
-
-        client_id = (await client.get("/plain")).headers["x-seen"]
-        assert client_id == (await client.get("/plain")).headers["x-seen"]
+        assert (await client.get("/plain")).status_code == 200

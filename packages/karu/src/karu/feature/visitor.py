@@ -44,8 +44,8 @@ class _State:
     visitor: Visitor
     is_new: bool
     used: bool = False
-    sent: bool = False
-    """Whether the response headers are decided, so that they can no longer change."""
+    returned: bool = False
+    """Whether the handler's response is on its way out, so that it can no longer change."""
 
 
 def visitor(request: Request) -> Visitor:
@@ -62,17 +62,17 @@ def visitor(request: Request) -> Visitor:
             "add it after EncryptCookies."
         )
     if not state.used:
-        if state.sent:  # such as inside a stream, after the headers are decided
-            raise KaruError("Call karu.feature.visitor() before returning the response.")
+        # Later than this, a stream has sent its headers, or middleware further out has
+        # already seen a response that looks shareable.
+        if state.returned:
+            raise KaruError(
+                "Call karu.feature.visitor() in the handler, or in middleware placed after "
+                "IdentifyVisitor(), before the response goes out."
+            )
         state.used = True
         request.add_vary("Cookie")
         add_response_hook(unit, functools.partial(_finish, request, unit, state))
     return state.visitor
-
-
-def _close(state: _State, response: Response) -> Response:
-    state.sent = True
-    return response
 
 
 def _cookie(request: Request, state: _State) -> Cookie:
@@ -115,11 +115,11 @@ class IdentifyVisitor:
         is_new = not _ID_RE.fullmatch(known)
         state = _State(Visitor(secrets.token_hex(16) if is_new else known), is_new)
         unit.set_extra(_STATE_KEY, state)
-        add_response_hook(unit, functools.partial(_close, state))
         sealed_outside = unit.get_extra(COOKIE_SEALER_KEY) is not None
         response = await next(request)
         if not sealed_outside and unit.get_extra(COOKIE_SEALER_KEY) is not None:
             raise KaruError("Put IdentifyVisitor() after EncryptCookies() in the middleware stack.")
+        state.returned = True
         if not state.used:
             return response
         # Mark it here too, so that middleware around this one sees a private response.

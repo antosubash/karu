@@ -96,7 +96,7 @@ async def test_dev_to_prod_export_dry_run_import_idempotency_and_batch_rollback(
             dev_bundle = await export_bundle(published_only=True)
 
         assert dev_bundle["format"] == "karu-pages"
-        assert dev_bundle["version"] == 1
+        assert dev_bundle["version"] == 2
         assert [p["slug"] for p in dev_bundle["pages"]] == ["home", "pricing"]
         assert "id" not in dev_bundle["pages"][0]
         assert "author_id" not in dev_bundle["pages"][0]

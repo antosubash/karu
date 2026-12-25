@@ -111,6 +111,16 @@ async def store(request: Request) -> Response:
         unchanged=len(report.unchanged),
         skipped=len(report.skipped),
     )
+    summary += " " + _(
+        "Synced sections: %(written)d written. Images: %(added)d added.",
+        written=len(report.synced_created) + len(report.synced_updated),
+        added=report.media_added,
+    )
+    if report.synced_skipped:
+        summary += " " + _(
+            "Synced sections left as they were: %(slugs)s.",
+            slugs=", ".join(report.synced_skipped),
+        )
     if report.batch_id:
         summary += " " + _(
             "%(count)d automatic backup snapshot(s) saved under batch %(batch)s.",
@@ -181,7 +191,10 @@ async def _read_bundle_from_form(request: Request, form: Any) -> tuple[str, str 
     if upload is not None:
         raw_bytes = await upload.read(MAX_IMPORT_BYTES + 1)
         if len(raw_bytes) > MAX_IMPORT_BYTES:
-            return "", _("Uploaded bundle exceeds the 10 MB limit.")
+            return "", _(
+                "Uploaded bundle exceeds the %(limit)d MB limit.",
+                limit=MAX_IMPORT_BYTES // (1024 * 1024),
+            )
         try:
             return raw_bytes.decode("utf-8"), None
         except UnicodeDecodeError:

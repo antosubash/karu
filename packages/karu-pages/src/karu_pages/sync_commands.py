@@ -71,7 +71,12 @@ class ExportPagesCommand:
 
         bundle = await export_bundle(slugs=slugs, published_only=published_only)
         rendered = dumps_bundle(bundle)
-        count = len(bundle["pages"])
+        contents = (
+            f"{len(bundle['pages'])} page(s), {len(bundle['synced_blocks'])} synced section(s), "
+            f"{len(bundle['media'])} image(s)"
+        )
+        for url in bundle.get("missing_media", ()):
+            c.warning(f"Left out, because its file is gone: {url}")
 
         if output == "-":
             c.echo_raw(rendered.rstrip("\n"))
@@ -79,7 +84,7 @@ class ExportPagesCommand:
 
         target = Path(output)
         await asyncio.to_thread(_write_text_file, target, rendered)
-        c.info(f"Exported {count} page(s) to {target}.")
+        c.info(f"Exported {contents} to {target}.")
         return 0
 
 
@@ -157,6 +162,15 @@ class ImportPagesCommand:
             f"{prefix}created={len(report.created)} updated={len(report.updated)} "
             f"unchanged={len(report.unchanged)} skipped={len(report.skipped)}."
         )
+        c.info(
+            f"{prefix}synced sections: created={len(report.synced_created)} "
+            f"updated={len(report.synced_updated)} skipped={len(report.synced_skipped)}; "
+            f"images: added={report.media_added} reused={report.media_reused}."
+        )
+        for slug in report.synced_skipped:
+            c.info(f"Left synced section '{slug}' as it was.")
+        for slug in report.synced_backups:
+            c.info(f"Kept the replaced synced section as '{slug}'.")
         if report.batch_id:
             c.info(
                 f"Saved {report.snapshots_created} automatic backup snapshot(s) "

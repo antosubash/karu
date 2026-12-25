@@ -56,3 +56,14 @@ class AdminChange(Base):
     fields: Mapped[str | None] = mapped_column(default=None)
     user_id: Mapped[str | None] = mapped_column(default=None)
     user_name: Mapped[str | None] = mapped_column(default=None)
+
+
+class AdminSetup(Base):
+    """Records that initial panel setup completed, keeping the wizard closed for good."""
+
+    __tablename__ = "admin_setup"
+
+    slot: Mapped[str] = mapped_column(primary_key=True)
+    user_id: Mapped[str]
+    email: Mapped[str]
+    completed_at: Mapped[datetime] = mapped_column(UtcDateTime)

@@ -13,14 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Set `APP_KEY` in production, and `DB_URL` if the app uses a database.** An app that runs with `APP_ENV=production` (also the default) no longer starts without what it needs; see "Production startup" below. On a developer's machine set `APP_ENV=local`.
 - **Check how your app looks.** The default theme and the pages of `karu-pages` changed. "Brand" below has the values that keep the old default theme. `karu-pages` pages had colors of their own before (accent `#2257bf` and `#6ea0ff`, background `#ffffff` and `#0f1115`, radius `0.75rem`), which those values don't restore.
 - **If you built your login from the older "Build Login" guide,** move the password reset token from the path to the query string: change your route to `/reset-password` and read the token with `request.query_params.get("token", "")`.
+- **If you use `karu-admin`,** run `karu migrate`: it has a new table for the setup wizard.
+- **Your standards test may fail on unused files.** Delete them or list them in `exempt`; see "Testing" below.
 - **Update tests that assert message texts.** Validation messages and the message for an expired form changed.
 - **If you use `karu-pages`,** published pages have no session any more, and contact forms need `TRUSTED_PROXIES` behind a proxy. A synced section named `site-header` or `site-footer`, also with a language such as `site-header-de`, now shows on published pages. See "Page builder" below.
 
 ### Added
 
+- **Generators:** `make:agent`, and `make:handler --actions` for JSON handlers.
 - **CLI:** `karu new --admin` creates an app with the `karu-admin` panel at `/admin`.
 - **`karu agents:update`:** updates an app's `AGENTS.md` and agent skills after an upgrade. See "Upgrading" in the getting started guide.
 - **Testing:** `app/blocks/` is a standard folder of an app.
+- **Admin:** first-run setup wizard at `/admin/setup` and `admin:setup` CLI command. While no admin exists (with the default `is_member` access rule), `/admin` leads to `/admin/setup` to check readiness (`karu migrate`) and guide setup. `admin:setup` prints a 30-minute one-time signed link that creates the first admin account (or signs in with an existing account), records setup completion in `admin_setup` (`admin_0004_create_setup`), signs the admin in, and permanently closes `/admin/setup` (`404`). `admin:grant` also closes setup.
 - **Brand:** new `ThemeTokens` colors `on_danger`, `success`, `success_surface`, `warning`, `warning_surface`, `field_border` and `accent_surface`, and the calculated CSS properties `--karu-accent-hover` and `--karu-focus`. In debug mode, `serve` warns (`brand.low_contrast`) about hex brand colors that are too hard to read, and `karu.brand.contrast_problems()` and `contrast_ratio()` check them in your tests.
 - **Metrics:** `queue:work --metrics-port=9100` serves the worker's own metrics, so that Prometheus sees the `processed` and `failed` counts of `karu_queue_jobs_total`. The new gauge `karu_queue_failed_jobs` reports the stored failed jobs of each queue connection that several processes share, also in the web server's `/metrics`. A gauge is left out while its store doesn't answer, instead of repeating the last number.
 - **Scaffold:** `karu new --auth` starts a React or `--jinja` app with sign-up, login, email verification and password reset, with their pages and tests. The "Build Login" guide explains them, and how to add them to an existing app; it no longer has you copy the code by hand.
@@ -47,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Generators:** `make:notification` and `make:workflow` add the migration for their tables if the app's code has none.
 - **Queue drivers:** `contract_queue_driver` now requires `pop()` to return the new `JobEnvelope.traceparent` and `request_id`, and checks `failed_count()` against `failed_jobs()` where a driver has it. A driver of your own that stores the fields one by one needs the two new ones.
 - **Testing:** `contract_app_structure` reports pages, `pages/` templates, policies and builder blocks that nothing uses. An app that has some will see its standards test fail until it deletes them or lists them in `exempt`.
 - **Page builder:** synced sections are edited in the visual editor instead of as JSON. The builder's `POST /synced-blocks/{id}/update` form route is now `PUT /synced-blocks/{id}` with a JSON body.
@@ -86,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Generators:** `make:policy` uses "an" where the model's name needs it.
 - **Testing:** the structure check accepts a function that has a class of the same name beside it.
 - **Page builder:** editing a synced section no longer opens with its name, slug and description blank.
 - **Page builder:** when the session ends, the editor asks you to sign in again and retry, and unsaved changes are kept in the browser and offered back after a reload.

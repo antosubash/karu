@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 from rich.console import Console as RichConsole
+from scaffolded_apps import assert_checks_pass
 
 import karu
 from karu import App, Brand, Options
@@ -386,3 +387,74 @@ async def test_the_jinja_app_answers_to_its_old_name_too(flag: str, tmp_path: Pa
     assert code == 0, out
     assert (tmp_path / "demo" / "resources" / "views").is_dir()
     assert not (tmp_path / "demo" / "package.json").exists()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"auth": True},
+        {"jinja": True},
+        {"jinja": True, "auth": True},
+        {"api": True},
+    ],
+    ids=["react", "react-auth", "jinja", "jinja-auth", "api"],
+)
+def test_every_kind_of_app_passes_its_checks_with_the_admin_panel(
+    tmp_path: Path, options: dict[str, bool]
+) -> None:
+    target = scaffold_app(
+        "demo",
+        dest_dir=tmp_path,
+        admin=True,
+        api=options.get("api", False),
+        jinja=options.get("jinja", False),
+        auth=options.get("auth", False),
+    )
+    assert "karu-admin" in _pyproject(target)["project"]["dependencies"]
+    assert "## Admin panel" in (target / "README.md").read_text(encoding="utf-8")
+    assert_checks_pass(target)
+
+
+def test_an_app_without_the_admin_panel_has_no_trace_of_it(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    for path in ("pyproject.toml", "app/bootstrap.py", "app/commands/schedule.py", "README.md"):
+        assert "admin" not in (target / path).read_text(encoding="utf-8").lower(), path
+    assert not (target / "tests/feature/test_admin.py").exists()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("pypi", None),
+        (
+            "git+https://example.com/karu@main",
+            {
+                "git": "https://example.com/karu",
+                "rev": "main",
+                "subdirectory": "packages/karu-admin",
+            },
+        ),
+    ],
+)
+def test_the_admin_panel_comes_from_where_karu_does(
+    tmp_path: Path, source: str, expected: dict[str, str] | None
+) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, admin=True, karu_source=source)
+    sources = _pyproject(target).get("tool", {}).get("uv", {}).get("sources", {})
+    assert sources.get("karu-admin") == expected
+
+
+def test_a_checkout_without_the_admin_panel_writes_nothing(tmp_path: Path) -> None:
+    checkout = tmp_path / "karu"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text('[project]\nname = "karu"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="no karu-admin beside it"):
+        scaffold_app("demo", dest_dir=tmp_path, admin=True, karu_source=str(checkout))
+    assert not (tmp_path / "demo").exists()
+
+
+async def test_new_says_how_to_let_the_first_admin_in(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--admin", "--no-git"])
+    assert code == 0, out
+    assert "admin:grant you@example.com" in out

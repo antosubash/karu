@@ -20,7 +20,7 @@ Every command supports:
 
 | Command | Arguments / Flags | Description |
 | --- | --- | --- |
-| `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
+| `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--admin] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
 | `docs:search` | `<query...> [--limit=10]` | Search bundled version-matched Markdown documentation |
 | `key:generate` | `[--show] [--env-file=<path>] [--force]` | Generate a 256-bit base64 `APP_KEY` |
 | `agents:update` | `[--force]` | Update an app's `AGENTS.md` and agent skills after an [upgrade](getting-started.md#upgrading) |
@@ -94,7 +94,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | --- | --- |
 | `make:model <Name> [field:type ...] [-m] [-f] [--table=<t>]` | `app/models/<snake>.py` (exported in `app/models/__init__.py`); `-m` adds migration, `-f` adds factory |
 | `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py` (appended to `MIGRATIONS`); infers `create_<table>` / `add_<col>_to_<table>` |
-| `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`) |
+| `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`, with `--actions=index,show,...`) |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with fail-closed `auth.Ability` stubs |
 | `make:seeder <Name>` | `app/database/seeders/<snake>.py` (appended to `SEEDERS`) |
 | `make:test <Name>` | `tests/feature/test_<snake>.py` |
@@ -105,6 +105,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:notification <Name>` | `app/notifications/<snake>.py` |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` (appended to `WORKFLOWS`) |
 | `make:mail <Name>` | `app/mails/<snake>.py` |
+| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`) |
 | `make:package <name>` | New sibling distribution `karu-<name>/` (never overwrites) |
 
 ### Field Syntax for `make:model` and `make:migration`
@@ -240,18 +241,20 @@ options = Options(
 )
 ```
 
-Create its tables (`admin_members`, `admin_task_runs`, `admin_changes`) and grant access to your first admin:
+Create its tables (`admin_members`, `admin_task_runs`, `admin_changes`, `admin_setup`) and set up your first admin via the browser wizard (`admin:setup`) or CLI (`admin:grant`):
 
 ```bash
 uv run python main.py migrate
-uv run python main.py admin:grant ada@example.com
+uv run python main.py admin:setup
 ```
 
 ### Key Features and Commands
 
+- **First-run setup wizard:** While no admin exists (with the default `is_member` rule), `/admin` leads to `/admin/setup`. Run `admin:setup` to print a 30-minute signed link that creates or claims the first admin account, signs you in, and permanently closes `/admin/setup` (`404` thereafter).
 - **Model CRUD:** Search, sort, paginate, create, edit, soft-delete, and restore listed `Resource` models. Columns marked `info=orm.HIDDEN` and `orm.EncryptedText` are never queried, shown, or edited.
 - **Operational pages (`can_operate`):** "Needs attention" overview, failed queue jobs (inspect/retry/delete), scheduled tasks (next run, late detection, run now), durable workflows (inspect/retry/cancel), cache stores (clear), feature flags (override/reset), and audit history.
 - **Admin CLI commands:**
+  - `admin:setup` — print a 30-minute one-time signed link to create or claim the first admin in the browser
   - `admin:grant <email>` — grant panel access (offers to create the user if missing, for `orm.Model` apps)
   - `admin:revoke <email>` — revoke access immediately
   - `admin:members` — list granted admins

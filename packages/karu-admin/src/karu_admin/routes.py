@@ -8,6 +8,7 @@ from karu.auth import Authenticate, via
 from karu.brand import ThemeStylesheet
 from karu.i18n import SetLocale
 from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
+from karu.rate import Throttle
 from karu.routing import CompiledRouter, Handler, Router, compile_router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.web import MethodNotAllowedError, NotFoundError, Request, Response, render_error
@@ -23,9 +24,16 @@ from karu_admin.handlers import (
     records,
     schedule,
     sessions,
+    setups,
     workflows,
 )
-from karu_admin.middleware import ApplyAdminBrand, RequireAccess, RequireOperator, signed_in_user
+from karu_admin.middleware import (
+    ApplyAdminBrand,
+    CheckSetupReadiness,
+    RequireAccess,
+    RequireOperator,
+    signed_in_user,
+)
 from karu_admin.urls import login_address
 
 # The panel loads nothing from elsewhere and has no scripts or styles in its pages.
@@ -62,6 +70,8 @@ def routes_at(
             SecurityHeaders(frame_options="DENY", content_security_policy=_CONTENT_POLICY),
             CacheHeaders(cache_control="no-store"),
             ApplyAdminBrand(),
+            SetLocale(),
+            CheckSetupReadiness(path),
             EncryptCookies(),
             session,
             via(signed_in_user).optional(),
@@ -85,6 +95,10 @@ def _pages(router: Router) -> None:
     router.get("/login", sessions.create).name("login")
     router.post("/login", sessions.store).name("login.store")
     router.post("/logout", sessions.destroy).name("logout")
+    router.get("/setup", setups.create).name("setup")
+    router.post("/setup", setups.store).middleware(Throttle(20, 60, prefix="admin_setup")).name(
+        "setup.store"
+    )
     router.middleware(Authenticate(redirect_to=login_address), RequireAccess()).group(
         _private_pages
     )

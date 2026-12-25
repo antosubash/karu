@@ -2,33 +2,66 @@
 
 from __future__ import annotations
 
-import inspect
-import re
 from datetime import timedelta
 from typing import Any
 
 import click
-import sqlalchemy as sa
 from karu import services_of
 from karu.auth import Authenticatable, ModelUsers, MustVerifyEmail, Users, check_ability
 from karu.console import ConsoleContext
 from karu.dates import now
 from karu.db import UniqueViolationError
-from karu.hash import PasswordRule
 from karu.mail import Address
 
-from karu_admin.access import add_member, is_member, members, remove_member
+from karu_admin.access import is_member, members, remove_member
 from karu_admin.attention import find_problems
 from karu_admin.display import text_of
 from karu_admin.history import forget_before, remember
 from karu_admin.models import AdminMember
 from karu_admin.notices import mail_new
 from karu_admin.settings import Settings
+from karu_admin.setup import (
+    PASSWORD_RULE,
+    SETUP_LINK_LIFETIME,
+    AccountCreationError,
+    UnsupportedUserModelError,
+    create_user_account,
+    field_label,
+    grant_member_and_close_setup,
+    is_valid_email,
+    required_user_fields,
+    setup_state,
+    setup_url,
+)
 
-# What browsers accept in the email field of the sign-in page, as the HTML standard defines it.
-_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
-_EMAIL = re.compile(rf"[a-zA-Z0-9.!#$%&'*+/=?^_`{{|}}~-]+@{_LABEL}(?:\.{_LABEL})*")
-_PASSWORD_RULE = PasswordRule().min(8).max(255)
+
+class SetupCommand:
+    """Print a short-lived signed link to create the panel's first admin in the browser."""
+
+    name = "admin:setup"
+    description = "Print a one-time link to set up the first admin in the browser."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        app = c.require_app()
+        if not services_of(Settings).uses_default_access:
+            c.error("This app decides admin access with its own can_enter rule, so setup is off.")
+            return 1
+        state, ready = await setup_state(app)
+        if state == "closed":
+            c.error("Setup is already complete. Let more people in with: admin:grant <email>")
+            return 1
+        if not ready.has_key:
+            c.error("Set APP_KEY before running admin:setup.")
+            return 1
+        if not ready.has_tables:
+            c.error("The database tables are not ready yet. Run migrate first.")
+            return 1
+        minutes = int(SETUP_LINK_LIFETIME.total_seconds() // 60)
+        url = setup_url(app)
+        c.info(f"Open this link within {minutes} minutes to create the first admin and sign in:")
+        c.info(f"  {url}")
+        c.info("The link works once: setup closes as soon as the panel has an admin.")
+        return 0
 
 
 class GrantCommand:
@@ -47,7 +80,7 @@ class GrantCommand:
             c.warning(f"The account {email} never proved that this address is theirs.")
             if not c.confirm("Let its owner in anyway?", default=False):
                 raise click.ClickException("Nobody was let in.")
-        await add_member(users, found, email)
+        await grant_member_and_close_setup(users, found, email)
         await remember("member.grant", email)
         if not await _can_enter(found):
             c.error(f"{email} is a member now, but the app's own can_enter still refuses them.")
@@ -162,66 +195,31 @@ async def _can_enter(user: Authenticatable) -> bool:
 async def _create_user(c: ConsoleContext, users: Users[Any], email: str) -> Authenticatable:
     if not isinstance(users, ModelUsers):
         raise click.ClickException(f"No user has the address {email}. Create the account first.")
-    if not _EMAIL.fullmatch(email):
+    if not is_valid_email(email):
         raise click.ClickException(f"{email!r} is not an email address.")
-    texts, flags = _fields_to_ask(users)
+    try:
+        fields = required_user_fields(users)
+    except UnsupportedUserModelError as exc:
+        raise click.ClickException(str(exc)) from exc
     if not c.confirm(f"No user has the address {email}. Create the account?", default=False):
         raise click.ClickException("Nobody was let in.")
-    values: dict[str, Any] = {name: _answer(c, _label(name)) for name in texts}
-    values |= {name: c.confirm(f"{_label(name)}?", default=False) for name in flags}
+    values: dict[str, Any] = {name: _answer(c, field_label(name)) for name in fields.texts}
+    values |= {name: c.confirm(f"{field_label(name)}?", default=False) for name in fields.flags}
     password = c.secret("Password")
-    if problems := _PASSWORD_RULE.validate(password):
+    if problems := PASSWORD_RULE.validate(password):
         raise click.ClickException(" ".join(problems))
     if c.secret("Password again") != password:
         raise click.ClickException("The passwords are not the same.")
-    values[users.email_field] = email
-    values[users.password_field] = await c.require_app().hasher.make(password)
     try:
-        created = await users.create(**values)
+        password_hash = await c.require_app().hasher.make(password)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    try:
+        return await create_user_account(users, email, password_hash, values)
     except UniqueViolationError as exc:
         raise click.ClickException("Another account already has one of these values.") from exc
-    if isinstance(created, MustVerifyEmail):  # whoever runs this command vouches for the address
-        await users.mark_email_as_verified(created)
-    # As the database has it: some round the time of creation.
-    found = await users.find_by_email(email)
-    if found is None:
-        raise click.ClickException("The account was saved, but the app doesn't find it.")
-    return found
-
-
-def _fields_to_ask(users: ModelUsers[Any]) -> tuple[list[str], list[str]]:
-    """Return the text and the yes-or-no fields that a new user must have, besides the address
-    and password.
-
-    Only a model that names its fields in the constructor, such as an ``orm.Model``, can tell.
-    """
-    name, columns = users.model.__name__, sa.inspect(users.model).columns
-    parameters = inspect.signature(users.model).parameters.values()
-    if any(p.kind is p.VAR_KEYWORD for p in parameters):
-        raise click.ClickException(f"Create the {name} in the app first: this command can't.")
-    required = [p.name for p in parameters if p.default is p.empty]
-    given = {users.email_field, users.password_field}
-    required = [name for name in required if name not in given]
-    texts = [n for n in required if n in columns and _type_of(columns[n]) is str]
-    flags = [n for n in required if n in columns and _type_of(columns[n]) is bool]
-    other = [n for n in required if n not in texts and n not in flags]
-    if other:
-        raise click.ClickException(
-            f"A new {name} also needs {', '.join(other)}, which this command can't "
-            "ask for. Create the account in the app first."
-        )
-    return texts, flags
-
-
-def _type_of(column: sa.Column[Any]) -> type[Any] | None:
-    try:
-        return column.type.python_type
-    except NotImplementedError:
-        return None
-
-
-def _label(name: str) -> str:
-    return name.replace("_", " ").capitalize()
+    except AccountCreationError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def _answer(c: ConsoleContext, question: str) -> str:

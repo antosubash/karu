@@ -1,0 +1,59 @@
+{% extends "admin::page" %}
+{% block title %}{% if mode == "existing" %}{{ _("Use an existing account") }}{% else %}{{ _("Create the first admin") }}{% endif %}{% endblock %}
+{% block body %}
+<main id="content" class="card">
+  {% include "admin::setup/_brand" %}
+  {% if mode == "existing" %}
+  <h1>{{ _("Use an existing account") }}</h1>
+  {% if cannot_create_reason %}<p class="status">{{ cannot_create_reason }}</p>{% endif %}
+  {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+  <form method="post" action="{{ route_path('admin.setup.store') }}">
+    {{ csrf_field() }}
+    <input type="hidden" name="mode" value="existing">
+    {% set problem = problems.get("") or problems.get("email") %}
+    {% if problem %}<p class="problem" id="problem" role="alert">{{ problem }}</p>{% endif %}
+    <label for="email">{{ _("Email address") }}</label>
+    <input id="email" name="email" type="email" inputmode="email" autocomplete="username" required autofocus
+      value="{{ values.get('email', '') }}"{% if problem %} aria-invalid="true" aria-describedby="problem"{% endif %}>
+    <label for="password">{{ _("Password") }}</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    {% if can_stay %}<label class="check"><input name="remember" type="checkbox" value="1"{% if values.get("remember") %} checked{% endif %}> {{ _("Stay signed in") }}</label>{% endif %}
+    <button type="submit">{{ _("Sign in and become admin") }}</button>
+  </form>
+  {% if can_create %}
+  <p class="status center"><a href="{{ route_path('admin.setup') }}">{{ _("Create a new account instead") }}</a></p>
+  {% endif %}
+  {% else %}
+  <h1>{{ _("Create the first admin") }}</h1>
+  <p class="status">{{ _("This creates an account in the app and lets it use the admin panel.") }}</p>
+  <form method="post" action="{{ route_path('admin.setup.store') }}">
+    {{ csrf_field() }}
+    <input type="hidden" name="mode" value="create">
+    {% if problems.get("") %}<p class="problem" id="problem" role="alert">{{ problems[""] }}</p>{% endif %}
+    {% for field in text_fields %}
+    <label for="field-{{ field.name }}">{{ field.label }}</label>
+    <input id="field-{{ field.name }}" name="{{ field.input_name }}" type="text" required
+      value="{{ values.get(field.input_name, '') }}"{% if problems.get(field.input_name) %} aria-invalid="true" aria-describedby="problem-{{ field.input_name }}"{% endif %}>
+    {% if problems.get(field.input_name) %}<p class="wrong" id="problem-{{ field.input_name }}">{{ problems[field.input_name] }}</p>{% endif %}
+    {% endfor %}
+    <label for="email">{{ _("Email address") }}</label>
+    <input id="email" name="email" type="email" inputmode="email" autocomplete="username" required
+      value="{{ values.get('email', '') }}"{% if problems.get("email") %} aria-invalid="true" aria-describedby="problem-email"{% endif %}>
+    {% if problems.get("email") %}<p class="wrong" id="problem-email">{{ problems["email"] }}</p>{% endif %}
+    <label for="password">{{ _("Password") }}</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" required{% if problems.get("password") %} aria-invalid="true" aria-describedby="problem-password"{% endif %}>
+    <p class="hint">{{ _("At least 8 characters.") }}</p>
+    {% if problems.get("password") %}<p class="wrong" id="problem-password">{{ problems["password"] }}</p>{% endif %}
+    <label for="password-confirmation">{{ _("Password again") }}</label>
+    <input id="password-confirmation" name="password_confirmation" type="password" autocomplete="new-password" required{% if problems.get("password_confirmation") %} aria-invalid="true" aria-describedby="problem-password-confirmation"{% endif %}>
+    {% if problems.get("password_confirmation") %}<p class="wrong" id="problem-password-confirmation">{{ problems["password_confirmation"] }}</p>{% endif %}
+    {% for field in flag_fields %}
+    <label class="check"><input name="{{ field.input_name }}" type="checkbox" value="1"{% if values.get(field.input_name) %} checked{% endif %}> {{ field.label }}</label>
+    {% endfor %}
+    {% if can_stay %}<label class="check"><input name="remember" type="checkbox" value="1"{% if values.get("remember") %} checked{% endif %}> {{ _("Stay signed in") }}</label>{% endif %}
+    <button type="submit">{{ _("Create account and sign in") }}</button>
+  </form>
+  <p class="status center"><a href="{{ route_path('admin.setup', mode='existing') }}">{{ _("Already have an account? Sign in instead") }}</a></p>
+  {% endif %}
+</main>
+{% endblock %}

@@ -124,6 +124,8 @@ def _action_text(action: str) -> str:
             return _("Gave a feature flag back to the app's rule")
         case "cache.clear":
             return _("Cleared a cache store")
+        case "member.setup":
+            return _("Completed initial setup")
         case "member.grant":
             return _("Let someone into the panel")
         case "member.revoke":

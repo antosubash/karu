@@ -90,14 +90,33 @@ def _relative_if_shared_tree(path: Path, target: Path) -> str:
     return path.as_posix()
 
 
-def source_toml(source: KaruSource | None, target: Path) -> str:
-    """Render the ``[tool.uv.sources]`` table for ``source`` (empty for PyPI)."""
+def _beside(source: KaruSource, package: str) -> KaruSource:
+    """Where ``package`` is in the same checkout or repository as karu."""
+    if "git" in source:
+        return source | {"subdirectory": f"packages/{package}"}
+    path = Path(str(source["path"])).parent / package
+    if not (path / "pyproject.toml").is_file():
+        raise ValueError(f"The karu checkout has no {package} beside it, at {path}.")
+    return source | {"path": str(path)}
+
+
+def source_toml(source: KaruSource | None, target: Path, *, packages: tuple[str, ...] = ()) -> str:
+    """Render the ``[tool.uv.sources]`` table for ``source`` (empty for PyPI).
+
+    ``packages`` names the packages of karu's repository that the app uses too.
+    """
     if source is None:
         return ""
+    sources = {"karu": source} | {name: _beside(source, name) for name in packages}
+    lines = [_source_line(name, table, target) for name, table in sources.items()]
+    return "[tool.uv.sources]\n" + "".join(lines) + "\n"
+
+
+def _source_line(name: str, source: KaruSource, target: Path) -> str:
     fields: list[str] = []
     for key, value in source.items():
         if key == "path":
             value = _relative_if_shared_tree(Path(str(value)), target)
         rendered = "true" if value is True else "false" if value is False else json.dumps(value)
         fields.append(f"{key} = {rendered}")
-    return "[tool.uv.sources]\nkaru = { " + ", ".join(fields) + " }\n\n"
+    return f"{name} = {{ " + ", ".join(fields) + " }\n"

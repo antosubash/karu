@@ -101,3 +101,43 @@ async def test_the_edit_form_shows_its_fields(panel: tuple[str, Any]) -> None:
         await page.emulate_media(color_scheme=mode)
         border, back = await field.evaluate(HEX_COLORS, ["borderTopColor", "backgroundColor"])
         assert contrast_ratio(border, back) >= 3
+
+
+async def test_setup_wizard_creates_first_admin_and_signs_in(
+    tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    from karu_admin.setup import setup_url
+
+    page, _console_errors, _page_errors = browser_page
+    env = read_testing_env(
+        {
+            "APP_KEY": generate_key(),
+            "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'setup.db'}",
+            "SESSION_SECURE_COOKIE": "false",
+        },
+        root=STARTER_ROOT,
+    )
+    async with live_server(create_options(env)) as server:
+        await server.app.migrator().run()
+        await page.set_viewport_size({"width": 390, "height": 844})
+        await page.goto(f"{server.url}/admin")
+        await page.wait_for_url(f"{server.url}/admin/setup")
+        assert await page.evaluate("document.documentElement.scrollWidth") == 390
+        assert "karu admin:setup" in await page.inner_text("main")
+
+        async with server.app.scope():
+            signed = setup_url(server.app)
+        query = signed.split("?", 1)[1]
+        await page.goto(f"{server.url}/admin/setup?{query}")
+        await page.wait_for_url(f"{server.url}/admin/setup")
+        assert page.url == f"{server.url}/admin/setup"
+        await page.fill("#field-name", "Ada Lovelace")
+        await page.fill("#email", "ada@example.com")
+        await page.fill("#password", PASSWORD)
+        await page.fill("#password-confirmation", PASSWORD)
+        await page.click("button[type=submit]")
+        await page.wait_for_url(f"{server.url}/admin")
+        assert "Setup is complete" in await page.inner_text("main")
+
+        response = await page.goto(f"{server.url}/admin/setup")
+        assert response is not None and response.status == 404

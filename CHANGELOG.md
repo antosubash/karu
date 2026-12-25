@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database:** each statement of a session costs a little less time in Python.
 - **Views:** resolved template paths are cached when `auto_reload` is off, avoiding repeated filesystem lookups on every render.
 - **Validation:** JSON requests with spaces after `:` or `,` (such as standard `json.dumps()` output) now stay on Pydantic's raw-bytes JSON fast path when no string needs trimming or empty-string conversion.
+- **Database:** standalone SQLite query-builder reads skip the unnecessary explicit `BEGIN` round-trip, and top-level read-only SQLite sessions skip checking `PRAGMA query_only` before enabling it.
 
 ### Fixed
 

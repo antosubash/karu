@@ -21,6 +21,7 @@ from karu.db._sqlite import (
     begin_as_writer,
     configure_sqlite_events,
     is_sqlite_memory,
+    skip_sqlite_begin,
 )
 from karu.db.dialect import VectorType, ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import is_connection_lost, translate_db_error
@@ -183,7 +184,10 @@ async def execute_standalone[T](
             if is_write:
                 async with (await begin_as_writer(conn)).begin():
                     return await fn(conn)
-            return await fn(conn)
+            read_conn = (
+                await skip_sqlite_begin(conn) if retry and db.dialect.name == "sqlite" else conn
+            )
+            return await fn(read_conn)
         except BaseException as exc:
             err = str(exc)
             lost = is_connection_lost(exc)

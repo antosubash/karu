@@ -633,3 +633,36 @@ def test_postgres_dialect_and_error_translation() -> None:
     assert is_connection_lost(RuntimeError("consuming input failed: EOF")) is True
     assert isinstance(translate_db_error(RuntimeError("generic"), "sqlite"), DBError)
     assert time.monotonic() > 0
+
+
+async def test_sqlite_standalone_reads_skip_begin(tmp_path: Path) -> None:
+    from sqlalchemy import event
+
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'reads.db'}")))
+    try:
+        await db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
+        await db.table("items").insert({"name": "alpha"})
+
+        seen: list[str] = []
+
+        def _record(_conn: Any, _cur: Any, stmt: str, _params: Any, _ctx: Any, _many: bool) -> None:
+            seen.append(stmt.strip())
+
+        event.listen(db.primary_engine.sync_engine, "before_cursor_execute", _record)
+        try:
+            row = await db.table("items").where("id", 1).first()
+            assert row is not None and row["name"] == "alpha"
+            assert not any(s.upper().startswith("BEGIN") for s in seen)
+
+            seen.clear()
+            await db.table("items").insert({"name": "beta"})
+            assert any(s.upper() == "BEGIN IMMEDIATE" for s in seen)
+
+            seen.clear()
+            async with db.transaction():
+                assert await db.table("items").count() == 2
+            assert any(s.upper() == "BEGIN IMMEDIATE" for s in seen)
+        finally:
+            event.remove(db.primary_engine.sync_engine, "before_cursor_execute", _record)
+    finally:
+        await db.close()

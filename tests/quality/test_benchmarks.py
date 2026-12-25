@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import runpy
 import statistics
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -292,3 +294,15 @@ async def test_benchmark_queue_dispatch_and_pop() -> None:
         assert p50_us < 10000.0
     finally:
         await db.close()
+
+
+async def test_the_request_benchmark_runs(tmp_path: Path) -> None:
+    script = Path(__file__).parents[2] / "benchmarks" / "request_cpu.py"
+    benchmark = runpy.run_path(str(script))
+    results = await benchmark["measure"](
+        f"sqlite:///{tmp_path / 'x.db'}", rounds=1, round_seconds=0.001
+    )
+    assert results.keys() == benchmark["CASES"].keys()
+    assert all(value > 0 for value in results.values())
+    table = benchmark["report"](results, results)
+    assert table.count("+0.0%") == len(results)

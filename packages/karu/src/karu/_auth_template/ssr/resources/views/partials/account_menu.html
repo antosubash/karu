@@ -1,0 +1,13 @@
+<nav class="account" aria-label="{{ _('Account') }}">
+  {% if auth_user() %}
+  <a href="{{ route_path('dashboard') }}">{{ _("Dashboard") }}</a>
+  <form method="post" action="{{ route_path('logout') }}">
+    {{ csrf_field() }}
+    {{ method_field("DELETE") }}
+    <button class="quiet">{{ _("Log out") }}</button>
+  </form>
+  {% else %}
+  <a href="{{ route_path('login') }}">{{ _("Log in") }}</a>
+  <a href="{{ route_path('register') }}">{{ _("Sign up") }}</a>
+  {% endif %}
+</nav>

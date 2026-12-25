@@ -35,7 +35,7 @@ Optional extras:
 
 ## Quickstart
 
-Scaffold a new Karu app (full-stack Inertia v3 + React + Vite + Tailwind, or add `--api` / `--ssr` for pure Python):
+Scaffold a new Karu app (full-stack Inertia v3 + React + Vite + Tailwind, or add `--api` / `--ssr` for pure Python, and `--auth` for sign-up and login pages):
 
 ```bash
 uvx karu new my-app

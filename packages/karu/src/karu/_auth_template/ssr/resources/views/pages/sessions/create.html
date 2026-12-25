@@ -1,0 +1,16 @@
+{% extends "layouts/auth.html" %}
+{% from "partials/field.html" import field %}
+{% block heading %}{{ _("Log in") }}{% endblock %}
+{% block card %}
+  <form method="post" action="{{ route_path('login') }}">
+    {{ csrf_field() }}
+    {{ field("email", _("Email"), type="email", autocomplete="username") }}
+    {{ field("password", _("Password"), type="password", autocomplete="current-password") }}
+    <label><input type="checkbox" name="remember" value="true"> {{ _("Remember me") }}</label>
+    <button>{{ _("Log in") }}</button>
+  </form>
+{% endblock %}
+{% block links %}
+  <a href="{{ route_path('password.request') }}">{{ _("Forgot your password?") }}</a>
+  <a href="{{ route_path('register') }}">{{ _("Sign up") }}</a>
+{% endblock %}

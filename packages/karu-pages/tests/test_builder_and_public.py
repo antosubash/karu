@@ -93,7 +93,9 @@ async def test_full_builder_lifecycle_save_render_preview_publish_and_delete(
         # 3. Draft is NOT publicly visible yet, but IS visible in authenticated preview.
         (await client.get("/pages/spring-launch")).assert_not_found()
         preview = await client.get(f"/builder/{page_id}/preview")
-        preview.assert_ok().assert_see("Preview mode").assert_see("Launch your next idea faster")
+        preview.assert_ok().assert_see("Preview mode").assert_see(
+            "A headline that says what you offer"
+        )
 
         # 4. Live-render a dragged block tree via POST /builder/render (requires CSRF!).
         no_csrf = await client.post("/builder/render", json={"blocks": []})
@@ -288,7 +290,7 @@ async def test_render_page_helper_works_on_custom_app_routes() -> None:
             await client.command().run("pages:create", "welcome", "--preset", "about", "--publish")
         ).assert_success()
         (await client.get("/pages/welcome")).assert_not_found()
-        (await client.get("/site/welcome")).assert_ok().assert_see("Crafted for speed and clarity")
+        (await client.get("/site/welcome")).assert_ok().assert_see("Who we are")
 
 
 async def test_cli_commands_create_list_publish_and_unpublish() -> None:

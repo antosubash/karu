@@ -1,0 +1,2 @@
+# The rules of a new app, which these files become part of.
+extend = "../_starter_template/pyproject.toml"

@@ -95,6 +95,7 @@ class TokenListCommand:
                 for token in found
             ],
             title="API tokens",
+            no_wrap_columns=("ID",),
         )
         return 0
 

@@ -1,0 +1,11 @@
+{# An input with its label and error: {% from "partials/field.html" import field %} #}
+{% macro field(name, label, type="text", autocomplete="", value="", readonly=False) %}
+  {% set problem = error(name) %}
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}"
+    {%- if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
+    {%- if type != "password" %} value="{{ value or old(name) }}"{% endif %}
+    {%- if readonly %} readonly{% endif %}
+    {%- if problem %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
+  {% if problem %}<p class="field-error" id="{{ name }}-error" role="alert">{{ problem }}</p>{% endif %}
+{% endmacro %}

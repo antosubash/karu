@@ -15,7 +15,7 @@
 | Query SQLite/PostgreSQL, manage transactions, prevent race conditions, or write migrations | [Database and Migrations](database-and-migrations.md) |
 | Define SQLAlchemy ORM models, relations, pagination, factories, or seeders | [Models and Factories](models-and-factories.md) |
 | Validate requests, handle uploads, configure sessions/CSRF/cache/rate limits, or write auth policies | [Validation and Security](validation-and-security.md) |
-| Add sign-up, login, email verification, and password reset end to end | [Build Login](authentication.md) |
+| Start with sign-up, login, email verification, and password reset (`karu new --auth`), or add them | [Build Login](authentication.md) |
 | Build Inertia v3 + React + Vite pages, live props, React SSR, or Jinja2 templates | [Frontend and Inertia](frontend-and-inertia.md) |
 | Translate an app with gettext `.po` files, `SetLocale`, and React `useI18n` | [Localization](localization.md) |
 | Run events, tasks/ticks, background queues, scheduled jobs, or console commands | [Async and Operations](async-and-operations.md) |
@@ -42,7 +42,7 @@
 
 ### Security & Authentication
 7. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `MISSING`, rules, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
-8. [Build Login](authentication.md) — sign-up, login, logout, email verification, and password reset, step by step.
+8. [Build Login](authentication.md) — `karu new --auth`: sign-up, login, logout, email verification, and password reset, and how to add them to an existing app.
 
 ### Frontend & Localization
 9. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3 (+ live props & React SSR), and `karu new`.

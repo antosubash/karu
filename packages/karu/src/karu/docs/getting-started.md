@@ -31,8 +31,9 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | *(default)* | Full-stack Inertia v3 + React + Vite + Tailwind app with `User` model, sessions, CSRF, and localization |
 | `--ssr` | Server-rendered Jinja2 HTML app with sessions, CSRF, `karu.head`, and `public_asset_handler` (no Node required) |
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
+| `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--ssr` app (see [Build Login](authentication.md)) |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
-| `--redis` | Installs `karu[redis]` and seeds `REDIS_URL` in `.env` |
+| `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |
 | `--no-git` | Skips `git init` |
 | `--karu-source=<src>` | Installs Karu from `pypi`, a local checkout path, or `git+<url>[@<rev>]` (default `auto`) |
@@ -303,5 +304,5 @@ Scaffolded apps also ship with `AGENTS.md` and `.agents/skills/` containing focu
 - [Structure and Configuration](structure-and-config.md) — `Options`, `Services`, modular `Package`s, `Env`, encryption, and utilities.
 - [HTTP and Routing](http-and-routing.md) — handlers, responses, middleware, OpenAPI 3.1, signed URLs, and error rendering.
 - [Database and Migrations](database-and-migrations.md) and [Models and Factories](models-and-factories.md) — queries, sessions, concurrency safety, and migrations.
-- [Build Login](authentication.md) — step-by-step sign-up, login, email verification, and password reset.
+- [Build Login](authentication.md) — `karu new --auth`: sign-up, login, email verification, and password reset.
 - [Testing](testing.md) — `TestClient`, `RefreshDatabase`, all 12 subsystem fakes, and contract tests.

@@ -32,7 +32,7 @@ async def store(request: Request) -> Response:
     if request.expects_json():
         settings = services_of(Settings)
         canvas_html = await render_blocks(
-            page.blocks or [], editing=True, registry=settings.registry
+            page.blocks or [], editing=True, registry=settings.registry, locale=page.locale
         )
         return json_response(
             {

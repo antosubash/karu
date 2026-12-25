@@ -1,0 +1,14 @@
+{% extends "layouts/auth.html" %}
+{% from "partials/field.html" import field %}
+{% block heading %}{{ _("Choose a new password") }}{% endblock %}
+{% block card %}
+  <form method="post" action="{{ route_path('password.update') }}">
+    {{ csrf_field() }}
+    <input type="hidden" name="token" value="{{ token }}">
+    {{ field("email", _("Email"), type="email", autocomplete="username", value=email, readonly=True) }}
+    {{ field("password", _("Password"), type="password", autocomplete="new-password") }}
+    {{ field("password_confirmation", _("Password again"), type="password", autocomplete="new-password") }}
+    <button>{{ _("Change password") }}</button>
+  </form>
+{% endblock %}
+{% block links %}<a href="{{ route_path('password.request') }}">{{ _("Send me a new link") }}</a>{% endblock %}

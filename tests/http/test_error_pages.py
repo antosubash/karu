@@ -191,6 +191,7 @@ async def test_expected_errors_get_a_short_page_and_server_errors_a_folded_one()
         missing.assert_status(404)
         assert "Traceback" not in missing.text
         crashed = await client.get("/boom", headers=_HTML)
+        assert client.app.theme_stylesheet.url in crashed.text
     crashed.assert_status(500)
     assert "Traceback" in crashed.text
     assert "library frame" in crashed.text

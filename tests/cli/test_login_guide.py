@@ -1,75 +1,56 @@
-"""The "Build Login" guide: followed in a new app, it passes the app's own checks."""
+"""The "Build Login" guide: what it says about `karu new --auth` is so in the apps it makes."""
 
 from __future__ import annotations
 
 import re
-import shlex
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
-from scaffolded_apps import assert_checks_pass, cli
+from scaffolded_apps import run
 
 import karu
 from karu.scaffold import scaffold_app
 
-# These tests start several programs one after another, which takes long on a slow machine.
-pytestmark = [pytest.mark.docs, pytest.mark.timeout(600)]
+pytestmark = pytest.mark.docs
 
-GUIDE = Path(karu.__file__).parent / "docs" / "authentication.md"
-FILE = re.compile(r"^`([^`\n]+)`\n\n```(?:python|tsx)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+GUIDE = (Path(karu.__file__).parent / "docs" / "authentication.md").read_text(encoding="utf-8")
 
 
-def _snippet(text: str, intro: str) -> str:
-    return text.split(intro, 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+def _files(app: Path) -> dict[str, str]:
+    return {
+        path.relative_to(app).as_posix(): path.read_text(encoding="utf-8")
+        for path in app.rglob("*")
+        if path.is_file() and path.name != ".env"  # it has a new APP_KEY each time
+    }
 
 
-def _replace(path: Path, old: str, new: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    assert old in text, f"{path.name} no longer has {old!r}"
-    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+@pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
+def test_the_guide_names_files_and_code_that_the_app_has(tmp_path: Path, ssr: bool) -> None:
+    app = scaffold_app("demo", dest_dir=tmp_path, auth=True, ssr=ssr)
+    table = GUIDE.split("## What is where", 1)[1].split("\n\n`tests/feature/`", 1)[0]
+    named = re.findall(r"`(app/[\w/]+\.py)`", table)
+    assert len(named) == 10
+    assert [name for name in named if not (app / name).is_file()] == []
+
+    member_routes = GUIDE.split("```python\n", 1)[1].split('    router.resource("notes"', 1)[0]
+    assert member_routes in (app / "app/routes/web.py").read_text(encoding="utf-8")
 
 
-def test_the_guide_works_in_a_new_app(tmp_path: Path) -> None:
-    text = GUIDE.read_text(encoding="utf-8")
-    target = scaffold_app("demo", dest_dir=tmp_path)
-    commands = re.findall(r"^uv run python main\.py (make:.*)$", text, re.MULTILINE)
-    assert len(commands) == 11
-    for command in commands:
-        done = cli(target, *shlex.split(command))
-        assert done.returncode == 0, done.stdout + done.stderr
+@pytest.mark.skipif(not (shutil.which("diff") and shutil.which("patch")), reason="needs patch")
+@pytest.mark.parametrize("kind", ["", " --ssr"], ids=["react", "ssr"])
+def test_the_commands_add_the_login_to_an_existing_app(tmp_path: Path, kind: str) -> None:
+    app = scaffold_app("my-app", dest_dir=tmp_path, ssr=bool(kind))
+    (app / "app/handlers/notes.py").write_text('"""Mine."""\n', encoding="utf-8")
+    commands = GUIDE.split("## Add it to an existing app", 1)[1].split("```bash\n", 1)[1]
+    script = commands.split("```", 1)[0]
+    karu_command = f"'{sys.executable}' -c 'from karu.cli import main; main()'"
+    script = script.replace("uv run karu", karu_command).replace("--no-git", f"--no-git{kind}")
 
-    files = FILE.findall(text)
-    assert len(files) == 20
-    for name, code in files:
-        if "<time>" in name:
-            (path,) = target.glob(name.replace("<time>", "*"))
-            code = code.replace(name.rpartition("/")[2].removesuffix(".py"), path.stem)
-        else:
-            path = target / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(code, encoding="utf-8")
+    done = run(["sh", "-c", f"set -x\n{script}"], app)
 
-    user = target / "app/models/user.py"
-    _replace(user, "from karu import orm\n", "from karu import orm\nfrom karu.dates import now\n")
-    example = _snippet(text, "the three methods of `MustVerifyEmail`")
-    methods = "    def " + example.split("    def ", 1)[1]
-    _replace(user, "    def auth_id(self)", f"{methods}\n    def auth_id(self)")
-
-    web = target / "app/routes/web.py"
-    before = web.read_text(encoding="utf-8").split("def _web_routes", 1)[0]
-    web.write_text(before + _snippet(text, "replace `_web_routes`"), encoding="utf-8")
-    _replace(
-        web,
-        "from karu.config import Config\n",
-        "from karu.auth import Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail\n"
-        "from karu.config import Config\n",
-    )
-    _replace(web, "from karu.routing", "from karu.rate import Throttle\nfrom karu.routing")
-    _replace(
-        web,
-        "import greetings, not_found, welcome",
-        "import (\n    dashboard,\n    email_verifications,\n    greetings,\n    not_found,\n"
-        "    password_resets,\n    registrations,\n    sessions,\n    welcome,\n)",
-    )
-
-    assert_checks_pass(target)
+    assert done.returncode == 0, done.stdout + done.stderr
+    expected = _files(tmp_path / "login/with/my-app")
+    assert "app/routes/auth.py" in expected
+    assert _files(app) == expected | {"app/handlers/notes.py": '"""Mine."""\n'}

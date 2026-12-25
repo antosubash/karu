@@ -1,0 +1,46 @@
+"""Verifying an email address, routed in app/routes/auth.py."""
+
+from __future__ import annotations
+
+{% if react %}
+from karu import inertia
+{% endif %}
+from karu.auth import require_user, verify_email_request
+from karu.i18n import gettext as _
+{% if not react %}
+from karu.view import view
+{% endif %}
+from karu.web import Request, Response, redirect
+
+from app.actions.send_verification_link import send_verification_link
+from app.models import User
+
+
+async def create(request: Request) -> Response:
+    """Ask the user to open the link in their mail."""
+    if require_user(User).has_verified_email():
+        return redirect("/dashboard", status=303)
+{% if react %}
+    return await inertia.render("EmailVerifications/Create", {}, request=request)
+{% else %}
+    return view("pages/email_verifications/create")
+{% endif %}
+
+
+async def store(request: Request) -> Response:
+    """Mail the link again."""
+    user = require_user(User)
+    if not user.has_verified_email():
+        await send_verification_link(user)
+{% if react %}
+        inertia.flash("status", _("We sent you a new link."), request=request)
+{% else %}
+        request.session.flash("status", _("We sent you a new link."))
+{% endif %}
+    return redirect("/verify-email", status=303)
+
+
+async def show(request: Request) -> Response:
+    """Take the signed link from the mail. A wrong or expired one is a 403."""
+    await verify_email_request(request, require_user(User))
+    return redirect("/dashboard", status=303)

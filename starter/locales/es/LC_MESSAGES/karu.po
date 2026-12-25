@@ -701,11 +701,8 @@ msgid "The {field} must not be greater than {max}."
 msgstr "{field} no debe ser mayor que {max}."
 
 #, python-brace-format
-msgid "The {field} must not exceed {n} byte."
-msgid_plural "The {field} must not exceed {n} bytes."
-msgstr[0] "{field} no debe superar {n} byte."
-msgstr[1] "{field} no debe superar los {n} bytes."
-msgstr[2] "{field} no debe superar los {n} bytes."
+msgid "The {field} must not exceed {size}."
+msgstr "{field} no debe superar {size}."
 
 #, python-brace-format
 msgid "The {field} must not have more than {max} items."
@@ -746,6 +743,9 @@ msgstr "Demasiados intentos. Espera un momento y vuelve a intentarlo."
 
 msgid "Too Many Requests"
 msgstr "Demasiadas solicitudes"
+
+msgid "Back home"
+msgstr "Volver al inicio"
 
 msgid "Try again"
 msgstr "Volver a intentarlo"

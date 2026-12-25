@@ -11,6 +11,7 @@ from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
 from karu.scaffold._api_template import API_TEMPLATE_FILES
+from karu.scaffold._auth import AUTH_FILES_FROM_REACT, add_auth, readme_accounts
 from karu.scaffold._common import (
     agents_tokens,
     env_example_content,
@@ -109,8 +110,10 @@ def _copy_tree(
             _copy_file(entry, target_path, replacements)
 
 
-def _copy_shared(template_root: Traversable, target: Path, tokens: dict[str, str]) -> None:
-    for rel_path in _SHARED_PATHS:
+def _copy_paths(
+    template_root: Traversable, target: Path, tokens: dict[str, str], paths: tuple[str, ...]
+) -> None:
+    for rel_path in paths:
         source = template_root.joinpath(*rel_path.split("/"))
         if source.is_dir():
             _copy_tree(source, target / rel_path, tokens, skip=_SKIP_NAMES | {_REACT_SKILL})
@@ -134,6 +137,7 @@ def scaffold_app(
     force: bool = False,
     api: bool = False,
     ssr: bool = False,
+    auth: bool = False,
     karu_source: str | None = "auto",
     db: str = "sqlite",
     redis: bool = False,
@@ -141,11 +145,14 @@ def scaffold_app(
     """Scaffold a new Karu application from the wheel-bundled starter template.
 
     ``karu_source`` picks where the app installs karu from (see
-    :func:`karu.scaffold.source.resolve_karu_source`); ``db`` (``sqlite``/``postgres``) and
+    :func:`karu.scaffold.source.resolve_karu_source`); ``auth`` adds sign-up, login, email
+    verification and password reset; ``db`` (``sqlite``/``postgres``) and
     ``redis`` choose the ``karu[...]`` extras and seed ``.env``.
     """
     if api and ssr:
         raise ValueError("Cannot combine --api and --ssr.")
+    if api and auth:
+        raise ValueError("Cannot combine --api and --auth: an API app has no login pages.")
     valid_name = _validate_name(name)
     extras = karu_extras(db, redis=redis)
     source = resolve_karu_source(karu_source)
@@ -174,16 +181,20 @@ def scaffold_app(
     if not template_root.is_dir():
         raise FileNotFoundError("Bundled Karu starter template not found in package data.")
     if api or ssr:
-        _copy_shared(template_root, target, replacements)
+        _copy_paths(template_root, target, replacements, _SHARED_PATHS)
     if api:
         _write_template_files(target, API_TEMPLATE_FILES, replacements)
         description = "{{app_name}} JSON API built with Karu"
     elif ssr:
         _write_template_files(target, SSR_TEMPLATE_FILES, replacements)
+        if auth:
+            _copy_paths(template_root, target, replacements, AUTH_FILES_FROM_REACT)
         description = "{{app_name}} Jinja2 SSR app built with Karu"
     else:
         _copy_tree(template_root, target, replacements)
         description = "{{app_name}} built with Karu"
+    if auth:
+        add_auth(files("karu").joinpath("_auth_template"), target, react=not ssr)
     _write_template_files(target, container_files(frontend=not (api or ssr)), replacements)
     pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
@@ -200,6 +211,8 @@ def scaffold_app(
         encoding="utf-8",
     )
     with (target / "README.md").open("a", encoding="utf-8") as readme:
+        if auth:
+            readme.write(readme_accounts())
         readme.write(readme_services(valid_name, db=db, redis=redis))
     env = env_file_content(valid_name, generate_key(), db=db, redis=redis, extra=extra)
     _write_env_file(target / ".env", env, force=force)

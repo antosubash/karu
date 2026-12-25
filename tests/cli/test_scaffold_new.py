@@ -27,13 +27,17 @@ from karu.scaffold.source import detect_karu_project, resolve_karu_source
 
 KARU_PROJECT = Path(karu.__file__).resolve().parent.parent.parent
 KINDS = ("api", "inertia", "ssr")
+AUTH_KINDS = ("inertia-auth", "ssr-auth")
 
 # These tests start several programs one after another, which takes long on a slow machine.
 pytestmark = pytest.mark.timeout(600)
 
 
 def _scaffold(kind: str, dest: Path) -> Path:
-    return scaffold_app("demo", dest_dir=dest, api=kind == "api", ssr=kind == "ssr")
+    base, _, auth = kind.partition("-")
+    return scaffold_app(
+        "demo", dest_dir=dest, api=base == "api", ssr=base == "ssr", auth=bool(auth)
+    )
 
 
 def _pyproject(target: Path) -> dict:
@@ -110,8 +114,18 @@ def test_db_and_redis_flags_choose_extras_and_env(tmp_path: Path) -> None:
     env = (target / ".env").read_text(encoding="utf-8")
     assert "DB_URL=postgresql+psycopg://" in env
     assert "REDIS_URL=redis://" in env
+    assert "QUEUE_DRIVER=redis\n" in env
+    # The worker is a process of its own, so what it shares with the server has to be in Redis too.
+    assert "CACHE_DRIVER=redis\n" in env
+    assert "BROADCAST_DRIVER=redis\n" in env
     with pytest.raises(ValueError, match="--db"):
         scaffold_app("other", dest_dir=tmp_path, api=True, db="oracle")
+
+
+def test_without_redis_jobs_run_at_once(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    assert "\nQUEUE_DRIVER=" not in (target / ".env").read_text(encoding="utf-8")
+    assert "Jobs run at once" in (target / "README.md").read_text(encoding="utf-8")
 
 
 async def test_new_prints_working_next_steps(tmp_path: Path) -> None:
@@ -119,6 +133,7 @@ async def test_new_prints_working_next_steps(tmp_path: Path) -> None:
     assert code == 0, out
     assert "uv sync" in out
     assert "main.py migrate" in out
+    assert "queue:work" not in out
     assert "uv run pytest" in out
     assert str(KARU_PROJECT) in out  # tells the user where karu is installed from
 
@@ -136,6 +151,19 @@ async def test_new_rejects_unknown_options(tmp_path: Path) -> None:
     assert "--api" in out
 
 
+async def test_new_adds_the_login_with_auth(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--ssr", "--auth"])
+    assert code == 0, out
+    assert (tmp_path / "demo/app/handlers/sessions.py").is_file()
+
+
+async def test_new_refuses_a_login_for_an_api(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--api", "--auth"])
+    assert code == 1
+    assert "no login pages" in out
+    assert not (tmp_path / "demo").exists()
+
+
 def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
     res = CliRunner().invoke(
         cli_main,
@@ -143,6 +171,7 @@ def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
          "--karu-source", "pypi"],
     )  # fmt: skip
     assert res.exit_code == 0, res.output
+    assert "main.py queue:work" in res.output
     project = _pyproject(tmp_path / "clicked")["project"]
     assert project["dependencies"] == ["karu[postgres,schedule,redis]"]
 
@@ -156,12 +185,15 @@ def test_env_example_and_readme_name_the_chosen_services(tmp_path: Path, kind: s
     example = (target / ".env.example").read_text(encoding="utf-8").splitlines()
     assert "DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/my_shop" in example
     assert "REDIS_URL=redis://127.0.0.1:6379/0" in example
+    assert "QUEUE_DRIVER=redis" in example
     assert ("OPENAPI_ENABLED=true" in example) == (kind == "api")
     if kind == "api":
         assert any("anyone who can reach them" in line for line in example)
     readme = (target / "README.md").read_text(encoding="utf-8")
     assert "queue:work" in readme
     assert "PostgreSQL database named `my_shop`" in readme
+    assert "Jobs wait in Redis until `queue:work` runs them" in readme
+    assert "Jobs run at once" not in readme
     assert "docs_dir" in readme
     # Tests run on SQLite, which the postgres extra alone does not install.
     assert "karu[sqlite,testing]" in _pyproject(target)["dependency-groups"]["dev"]
@@ -315,7 +347,7 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", KINDS + AUTH_KINDS)
 def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) -> None:
     target = _scaffold(kind, tmp_path)
     # Started from another folder: an app must find its own files wherever it is run from.

@@ -52,6 +52,7 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
 - **Unsaved work stays.** Changes are also kept in the browser's local storage until the server has them, apart for each signed-in person, and offered back after a reload. If the session ends, the editor asks you to sign in in a new tab and then retries.
 - **Refused values** are shown on their block and field. A custom `Component` needs nothing for this: `min_value`, `max_value`, `required` and the other `Prop` rules are enough.
 - **Synced sections** open in the same editor. They have no drafts: saving one changes every page that uses it.
+- **Admin panel:** when the app also adds `AdminPackage`, the builder's header links to it. Both use the app's session, so one sign-in covers both.
 - **Small screens and keyboards:** on phones and tablets the components and settings open as sheets. Tab moves between blocks, Enter selects one, and Delete removes it.
 
 ## Add custom components
@@ -97,7 +98,13 @@ PagesPackage(
 )
 ```
 
-To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query `karu.db.session(read_only=True)` directly. Passing a custom component with the same `type` as a built-in replaces it.
+To use a Jinja2 template instead of a Python callable, pass `template="blocks.callout"`. Templates receive `block_id`, `block_type`, `props`, `slots`, `editing`, `page_locale`, and `paragraphs`. Python `render` callables may also be `async def` so dynamic components (such as a recent-posts feed or live pricing table) can query `karu.db.session(read_only=True)` directly. Passing a custom component with the same `type` as a built-in replaces it.
+
+`ctx.locale` (`page_locale` in a template) is the language of the page, so that a list of posts can show the ones in that language. Published pages are kept in the cache for `cache_ttl` seconds. A block whose content changes without the page being saved says `cache=False`, and pages with it are rendered for every request:
+
+```python
+LatestPosts = Component(type="latest-posts", label="Latest posts", render=render_posts, cache=False)
+```
 
 ## Extend from other packages
 
@@ -205,11 +212,11 @@ async def show_landing(request: Request) -> Response:
     return await render_page(request.path_value("slug"))
 ```
 
-You can also embed blocks inside your own templates with `await render_blocks(page.blocks)`.
+You can also embed blocks inside your own templates with `await render_blocks(page.blocks, locale=page.locale)`.
 
 ## Change the look
 
-Published pages use the colors, corners, font and icons of the app's `Brand`, in light and dark mode. A section with the `dark` theme is always dark, and the cards, forms and buttons in it use the brand's dark colors.
+Published pages and the editor use the colors, corners, font and icons of the app's `Brand`, in light and dark mode. A section with the `dark` theme is always dark, and the cards, forms and buttons in it use the brand's dark colors.
 
 To go further, add a stylesheet with `pages.stylesheet(...)`. The styles of the built-in blocks are in the CSS layer `karu-pages`, so a rule of your own that is not in a layer wins without a stronger selector:
 

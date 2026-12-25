@@ -1,0 +1,35 @@
+"""Feature tests for verifying an email address."""
+
+from __future__ import annotations
+
+from karu import require_app
+from karu.auth import signed_verification_url
+from karu.testing import TestClient
+
+from app.database.factories.user_factory import UserFactory
+
+
+async def test_the_dashboard_opens_after_the_link(client: TestClient) -> None:
+    async with client.refresh_database():
+        user = await UserFactory().unverified().create()
+        with client.as_browser(), client.acting_as(user):
+            link = signed_verification_url(require_app(), user, "verification.verify")
+            (await client.get(link)).assert_redirect("/dashboard")
+            (await client.get("/dashboard")).assert_ok()
+            (await client.get("/verify-email")).assert_redirect("/dashboard")
+
+
+async def test_a_changed_link_is_refused(client: TestClient) -> None:
+    async with client.refresh_database():
+        user = await UserFactory().unverified().create()
+        link = signed_verification_url(require_app(), user, "verification.verify")
+        with client.acting_as(user):
+            (await client.get(link + "0")).assert_forbidden()
+
+
+async def test_the_link_can_be_sent_again(client: TestClient) -> None:
+    async with client.refresh_database():
+        user = await UserFactory().unverified().create()
+        with client.fake_mail() as mail, client.acting_as(user), client.without_csrf():
+            (await client.post("/verify-email")).assert_redirect("/verify-email")
+        mail.assert_queued_to(user.email)

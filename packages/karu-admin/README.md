@@ -45,12 +45,14 @@ AdminPackage(
 )
 ```
 
-Each gets a list that can be searched, sorted and paged through, and a page for every record. A reference to another listed model is a link.
+Each gets a list that can be searched, sorted and paged through, and a page for every record. A reference to another listed model is a link. If that model has a title, the panel writes the title instead of the key, lets a form choose it by name (for up to 200 records), and a search finds the records that refer to a matching title. All of this only for users whom its `can_view` lets in.
 
 | Option | What it sets |
 | --- | --- |
+| `title` | The text column that names a record, such as `Post.title`. By default `name`, `title` or `label`, if the panel shows one |
+| `singular` | What one record is called, as in "New: Post". By default the class name |
 | `columns` | The columns of the list. By default the first six |
-| `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key |
+| `search` | The text columns that a search looks in. By default all of them, `()` for none. A search also finds a record by its key, and by the title of what it refers to, unless this is `()` |
 | `label` | The heading. Write `gettext_noop("Notes")` to translate it with your app |
 | `labels` | What to call the fields: `{"body": gettext_noop("Text")}`. By default made from their names |
 | `name` | The name in the address. By default the table's |
@@ -197,7 +199,7 @@ The list of members then only counts if your function asks for it with `await is
 
 - **Logs and metrics:** The log goes to the error output of the process, or to daily files with `LOG_CHANNEL=daily`, and `/metrics` is made for a monitoring tool. Read them there.
 - **Files:** it doesn't list what is in the app's file storage.
-- **Choosing a related record from a list:** the form asks for its key.
+- **Choosing among very many related records:** above 200, or without a title, the form asks for the key.
 - **Several records at once, and exports:** use a command of your app.
 - **Removing records with `orm.SoftDeletes` for good:** it only deletes and restores them.
 - **Old and new values in the history:** it only names the fields.

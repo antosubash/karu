@@ -65,6 +65,11 @@ class NewCommand:
         click.Option(
             ["--ssr"], is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite)."
         ),
+        click.Option(
+            ["--auth"],
+            is_flag=True,
+            help="Add sign-up, login, email verification and password reset pages.",
+        ),
         ValueOption(
             ["--db"],
             type=click.Choice(DB_CHOICES),
@@ -73,7 +78,7 @@ class NewCommand:
             help="Database driver: picks the karu[...] extra and seeds DB_URL in .env.",
         ),
         click.Option(
-            ["--redis"], is_flag=True, help="Add the karu[redis] extra and REDIS_URL to .env."
+            ["--redis"], is_flag=True, help="Add the karu[redis] extra, and queue jobs in Redis."
         ),
         ValueOption(["--karu-source"], default="auto", show_default=True, help=KARU_SOURCE_HELP),
         click.Option(["--no-git"], is_flag=True, help="Don't start a git repository."),
@@ -89,6 +94,7 @@ class NewCommand:
                 force=c.force,
                 api=api,
                 ssr=ssr,
+                auth=c.params["auth"],
                 karu_source=c.params["karu_source"],
                 db=c.params["db"],
                 redis=c.params["redis"],
@@ -115,6 +121,7 @@ class NewCommand:
         steps += [
             "uv run python main.py migrate",
             "uv run python main.py serve",
+            *(["uv run python main.py queue:work"] if c.params["redis"] else []),
             "uv run pytest",
         ]
         for step in steps:

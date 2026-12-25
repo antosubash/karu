@@ -261,7 +261,7 @@ async def test_a_record_shows_its_fields(client: Browser) -> None:
     page = (await client.get("/admin/data/blog-posts/show/1")).assert_ok()
     page.assert_see("&lt;b&gt;Apple&lt;/b&gt;").assert_see("One\nTwo").assert_see_text("9.50")
     page.assert_see_text("Yes").assert_see_text("loud").assert_see_text("Title length")
-    page.assert_see('<a href="/admin/data/users/show/1">1</a>')
+    page.assert_see('<a href="/admin/data/users/show/1">Ada</a>')
     page.assert_see(str(datetime.now(UTC).year))
     (await client.get("/admin/data/users/show/1")).assert_ok().assert_see_text("ada@example.com")
 

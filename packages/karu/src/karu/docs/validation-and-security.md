@@ -31,7 +31,7 @@ Key exports in `karu.validation`:
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`, `FieldError`.
 - Built-in rules: `Email`, `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`, `UploadFile` (Starlette's class, re-exported), `UploadedFile` (Pydantic field type for uploads).
-- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them.
+- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them. A handler that raises `ValidationError` itself passes the values to show again: `ValidationError({"email": [message]}, old_input={"email": form.email})`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
 > **Omitted vs explicit `null`:** Declare the field as `nickname: str | MISSING | None = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
@@ -76,9 +76,9 @@ class CreateBooking(BaseModel):
         return {"starts_at": "start time"}
 ```
 
-`messages()` keys are tried in order `"<field path>.<pydantic error type>"`, `"<field path>"`, then `"<pydantic error type>"` (e.g. `missing`, `int_parsing`, `string_too_short`); `:attribute` is replaced by the `labels()` entry (or the path). They apply to Phase 1 (Pydantic) errors; Phase 2 rules supply their own messages (most built-ins accept `message=`).
+`messages()` keys are tried in order `"<field path>.<pydantic error type>"`, `"<field path>"`, then `"<pydantic error type>"` (e.g. `missing`, `int_parsing`, `string_too_short`); `:attribute` is replaced by the `labels()` entry, or else the path with spaces for underscores (`first name`). They apply to Phase 1 (Pydantic) errors; Phase 2 rules supply their own messages (most built-ins accept `message=`).
 
-A field that is missing, or empty where a value is needed, says `The {field} field is required.`, with the `labels()` entry or the path. Translate that sentence to translate the message. A `messages()` entry for the field or the error type still wins.
+A field that is missing, or empty where a value is needed, says `The {field} field is required.`. Pydantic's standard messages about a value say `The {field} field: {message}`, such as `The unit price field: Input should be greater than 0`. `{field}` is the `labels()` entry, or else the path with spaces for underscores. Translate those sentences to translate the messages. The text of your own `ValueError`, and of types that word their own errors such as Pydantic's email and IP address types, is shown as written unless the field has a label. A `messages()` entry for the field or the error type still wins.
 
 **Blank fields.** A browser sends every field of a form, so one that was not filled in arrives as `""`, which `ConvertEmptyStrings` turns into `None`. A field that accepts `None`, such as `str | None = None`, gets `None`. In `request.validate()`, a field that refuses `None` and has a default gets the default: `slug: str = ""` receives `""`, and counts as sent, while `count: int = 1` is read as left out and becomes `1`. A field without a default, or one that defaults to `MISSING`, is required. So is a blank field of a model that is one of several in a union, such as `Cat | Dog`; declare it `str | None = None` there. A `null` that a JSON client sends is not a blank field.
 
@@ -264,7 +264,7 @@ Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", 
 
 ## Authentication & Authorization (`karu.auth`)
 
-To add sign-up, login, email verification and password reset to a new app, follow [Build Login](authentication.md).
+`karu new --auth` makes an app with sign-up, login, email verification and password reset. [Build Login](authentication.md) explains them, and how to add them to an existing app.
 
 Guards and helpers:
 
@@ -373,6 +373,17 @@ MIGRATION = Migration(name="m<time>_create_api_tokens", up=up)
 ```
 
 With `users_table`, a token can belong to a user, and deleting the user deletes their tokens. Pass `user_key="uuid"` or `"ulid"` if that is what the table's `id` is. Leave `users_table` out in an app without users.
+
+An app made with `karu new --api` has this table already, without users, and routes that need a token. When you add a `users` table later, let tokens belong to users with another migration (`t.uuid("user_id")` or `t.ulid("user_id")` if that is what the `id` of your users is):
+
+```python
+def _owner(t: Blueprint) -> None:
+    t.foreign_id("user_id").nullable().index().constrained("users", on_delete="cascade")
+
+
+async def up(schema: Schema) -> None:
+    await schema.alter("api_tokens", _owner)
+```
 
 Sign requests in with `via(api_token)`, and name what a route needs with `RequireTokenScopes`:
 

@@ -1,0 +1,80 @@
+"""Signing up, routed in app/routes/auth.py."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+{% if react %}
+from karu import db, inertia
+{% else %}
+from karu import db
+{% endif %}
+from karu.db import UniqueViolationError
+from karu.hash import PasswordRule
+from karu.i18n import gettext as _
+from karu.validation import (
+    Confirmed,
+    Email,
+    Password,
+    Unique,
+    ValidationError,
+    field,
+    validate_request,
+)
+{% if not react %}
+from karu.view import view
+{% endif %}
+from karu.web import Request, Response, redirect
+from pydantic import BaseModel, StringConstraints
+
+from app.actions.send_verification_link import send_verification_link
+from app.models import User
+
+# Trimmed and in lower case, as the User model stores it.
+type EmailAddress = Annotated[
+    str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=255)
+]
+
+
+class RegistrationForm(BaseModel):
+    """What a visitor sends to sign up."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    email: EmailAddress
+    password: str
+    password_confirmation: str
+
+    @classmethod
+    def labels(cls) -> dict[str, str]:
+        """Name the field in messages as the page does."""
+        return {"password_confirmation": _("password again")}
+
+
+async def create(request: Request) -> Response:
+    """Show the sign-up form."""
+{% if react %}
+    return await inertia.render("Registrations/Create", {}, request=request)
+{% else %}
+    return view("pages/registrations/create")
+{% endif %}
+
+
+async def store(request: Request) -> Response:
+    """Create the account, sign it in and mail the verification link."""
+    form = await validate_request(
+        request,
+        RegistrationForm,
+        field("email", Email(), Unique(User)),
+        field("password", Password(PasswordRule().min(8).max(255)), Confirmed()),
+    )
+    hashed = await request.app.hasher.make(form.password)
+    user = User(name=form.name, email=form.email, password=hashed)
+    try:
+        async with db.session() as session:
+            session.add(user)
+    except UniqueViolationError as exc:  # taken since the check above
+        message = _("The email has already been taken.")
+        raise ValidationError({"email": [message]}, old_input=form.model_dump()) from exc
+    await request.app.session_guard.login(request, user)
+    await send_verification_link(user)
+    return redirect("/verify-email", status=303)

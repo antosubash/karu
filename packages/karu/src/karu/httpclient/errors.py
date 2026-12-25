@@ -6,7 +6,12 @@ from typing import Any
 
 from karu._internal.errors import KaruError
 
-__all__ = ["HttpClientError", "HttpConnectionError", "HttpRetryWarning"]
+__all__ = [
+    "BlockedAddressError",
+    "HttpClientError",
+    "HttpConnectionError",
+    "HttpRetryWarning",
+]
 
 
 class HttpClientError(KaruError):
@@ -22,6 +27,17 @@ class HttpClientError(KaruError):
 
 class HttpConnectionError(KaruError):
     """Raised when an outbound HTTP request fails due to a transport or network error."""
+
+
+class BlockedAddressError(HttpConnectionError):
+    """A ``public_only()`` client refused an address. Sending again won't help."""
+
+    def __init__(self, host: str, address: str | None) -> None:
+        self.host = host
+        self.address = address
+        """The refused address, for logs; ``None`` for a unix socket."""
+        # The message leaves the address out: it could tell a caller about the network.
+        super().__init__(f"{host} is not a public address.")
 
 
 class HttpRetryWarning(UserWarning):

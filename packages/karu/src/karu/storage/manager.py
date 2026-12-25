@@ -55,6 +55,13 @@ class StorageManager:
             raise StorageError(f"Storage disk {target!r} is not configured.")
         return found
 
+    def restore(self, name: str, disk: Disk | None) -> None:
+        """Put back the disk that ``fake()`` replaced, or remove ``name`` if there was none."""
+        if disk is None:
+            self._disks.pop(name, None)
+        else:
+            self._disks[name] = disk
+
     def fake(self, name: str | None = None) -> StorageFake:
         """Swap the named (or default) disk for an isolated ``StorageFake``."""
         from karu.testing.storage import StorageFake

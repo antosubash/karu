@@ -26,6 +26,8 @@ __all__ = [
 
 # The errors that a parent usually gets once its own fields have passed.
 _RAISED_AFTER_FIELDS = frozenset({"value_error", "assertion_error", "too_short"})
+# Besides the types ending in "_type", what Pydantic answers to a ``None``.
+_REFUSE_NONE = frozenset({"enum", "literal_error"})
 
 
 def format_loc(cls: Any, loc: Sequence[int | str]) -> str:
@@ -62,16 +64,27 @@ def model_labels(cls: Any) -> Mapping[str, str]:
     return labels if isinstance(labels, Mapping) else {}
 
 
+def _is_blank(err_type: str, value: Any) -> bool:
+    """Return True if the error only says that a value is missing or empty."""
+    if err_type == "missing":
+        return True
+    return value is None and (err_type.endswith("_type") or err_type in _REFUSE_NONE)
+
+
 def _apply_overrides(
     field_path: str,
     err_type: str,
     default_msg: str,
     messages: Mapping[str, str],
     labels: Mapping[str, str],
+    *,
+    blank: bool,
 ) -> str:
     for key in (f"{field_path}.{err_type}", field_path, err_type):
         if key in messages:
             return messages[key].replace(":attribute", labels.get(field_path, field_path))
+    if blank:
+        return tr("The {field} field is required.", field=labels.get(field_path, field_path))
     if (label := labels.get(field_path)) is not None:
         return tr("The {field} field: {message}", field=label, message=default_msg)
     return default_msg
@@ -108,6 +121,7 @@ def extract_pydantic_errors(
             raw_msg,
             messages,
             labels,
+            blank=bool(raw_loc) and _is_blank(err["type"], err.get("input")),
         )
         messages_at_path = errors.setdefault(path, [])
         if msg not in messages_at_path:

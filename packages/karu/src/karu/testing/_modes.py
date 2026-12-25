@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, MutableMapping
 from datetime import datetime, timedelta
-from typing import Any, Self
+from typing import Any, NoReturn, Self
 
 from karu._internal.clock import FrozenClock
 from karu.auth.contracts import user_type_name
+from karu.auth.via import ACT_AS_USER_SCOPE_KEY
 from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
@@ -18,10 +19,33 @@ __all__ = ["ClientModes", "Restore", "coerce_travel"]
 
 
 class Restore:
-    """Applied-immediately client setting; also a context manager that restores on exit."""
+    """Applied-immediately client setting; also a context manager that restores on exit.
 
-    def __init__(self, restore: Callable[[], None]) -> None:
+    Everything else is the client's, so ``await client.without_csrf().post(...)`` works. The
+    setting stays on for later requests until it is restored.
+    """
+
+    def __init__(self, client: Any, restore: Callable[[], None]) -> None:
+        self._client = client
         self._restore = restore
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_") and name != "_require_fakes_entered":  # seed_once(handle)
+            raise AttributeError(name)
+        return getattr(self._client, name)
+
+    def acting_as(self, user: Any | None) -> NoReturn:
+        self._refuse_chain()
+
+    def without_csrf(self) -> NoReturn:
+        self._refuse_chain()
+
+    def _refuse_chain(self) -> NoReturn:
+        # Which of the two settings ``with`` would undo is anyone's guess.
+        raise TypeError(
+            "Set request modes on the client, not on the handle of another mode: "
+            "`with client.without_csrf(), client.acting_as(user):`."
+        )
 
     def __enter__(self) -> Self:
         return self
@@ -61,6 +85,7 @@ class ClientModes:
 
     _acting_as_id: int | str | None = None
     _acting_as_type: str | None = None
+    _acting_as_user: Any = None
     _csrf_disabled: bool = False
     _clock: FrozenClock
 
@@ -78,17 +103,24 @@ class ClientModes:
         guard (``Authenticate(guard)``, ``SessionGuard.authenticate_request``) resolves the user
         with no login round trip. Applies immediately (until ``acting_as(None)``) and works as a
         context manager restoring the previous identity. Accepts an ``Authenticatable``, a raw
-        user id, or ``None`` to clear. A raw id passes any guard; a user object only passes guards
-        for its own type. Needs ``StartSession`` in the route's middleware stack.
+        user id, or ``None`` to clear. A raw id passes any session guard; a user object only passes
+        session guards for its own type. A session guard needs ``StartSession`` in the route's
+        middleware stack.
+
+        A ``via()`` guard, such as a token guard, takes the user object itself when no resolver
+        finds one. It can't tell the type, so pass what the resolver returns; a raw id can't log
+        in to it.
         """
-        previous = self._acting_as_id, self._acting_as_type
+        previous = self._acting_as_id, self._acting_as_type, self._acting_as_user
         self._acting_as_id = None if user is None else _auth_id(user)
-        self._acting_as_type = None if isinstance(user, int | str | None) else user_type_name(user)
+        is_object = not isinstance(user, int | str | None)
+        self._acting_as_type = user_type_name(user) if is_object else None
+        self._acting_as_user = user if is_object else None
 
         def _restore() -> None:
-            self._acting_as_id, self._acting_as_type = previous
+            self._acting_as_id, self._acting_as_type, self._acting_as_user = previous
 
-        return Restore(_restore)
+        return Restore(self, _restore)
 
     def without_csrf(self) -> Restore:
         """Skip ``ValidateCSRFToken`` for following requests (context manager restores).
@@ -101,11 +133,20 @@ class ClientModes:
         def _restore() -> None:
             self._csrf_disabled = previous
 
-        return Restore(_restore)
+        return Restore(self, _restore)
+
+    def _acting_as_hint(self, status: int) -> str | None:
+        if status == 401 and self._acting_as_id is not None and self._acting_as_user is None:
+            return (
+                "if a via() guard protects this route, pass acting_as() the user object, not its id"
+            )
+        return None
 
     def _apply_request_modes(self, scope: MutableMapping[str, Any]) -> None:
         if self._acting_as_id is not None:
             scope[SESSION_ACT_AS_SCOPE_KEY] = self._acting_as_id
             scope[SESSION_ACT_AS_TYPE_SCOPE_KEY] = self._acting_as_type
+            if self._acting_as_user is not None:
+                scope[ACT_AS_USER_SCOPE_KEY] = self._acting_as_user
         if self._csrf_disabled:
             scope[CSRF_SKIP_SCOPE_KEY] = True

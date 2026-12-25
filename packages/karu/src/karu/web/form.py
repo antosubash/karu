@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import quote
@@ -18,6 +19,7 @@ from karu.web.body import BoundedReceive, Limits
 from karu.web.input import InputTransform, apply_transforms, is_json_media_type
 
 _RAW_PATH_SAFE = "/:@!$&'()*+,;=-._~"
+_INT_RE = re.compile(r"-?[0-9]{1,19}")
 
 __all__ = [
     "coerce_raw_bytes",
@@ -33,6 +35,7 @@ __all__ = [
     "multidict_to_dict",
     "parse_form_data",
     "parse_path_int",
+    "parse_query_int",
     "report_request_error",
     "route_body_limit",
 ]
@@ -84,9 +87,23 @@ def parse_path_int(params: Mapping[str, str], name: str) -> int:
     if raw is None:
         raise KeyError(f"Missing route parameter {name!r}.")
     try:
-        return int(raw)
+        value = int(raw)
+        if not -(2**63) <= value < 2**63:  # no database column holds it
+            raise ValueError(f"{name} is out of range.")
     except ValueError as exc:
         raise NotFoundError("Invalid route parameter '{name}'.", values={"name": name}) from exc
+    return value
+
+
+def parse_query_int(params: QueryParams, name: str, default: int | None) -> int | None:
+    """Read a query parameter as a 64-bit integer, or ``default`` when it is absent or empty."""
+    raw = params.get(name, "").strip()
+    if not raw:
+        return default
+    value = int(raw) if _INT_RE.fullmatch(raw) else None
+    if value is None or not -(2**63) <= value < 2**63:
+        raise BadRequestError("The {name} parameter must be a whole number.", values={"name": name})
+    return value
 
 
 def extract_hostname(host: str) -> str:

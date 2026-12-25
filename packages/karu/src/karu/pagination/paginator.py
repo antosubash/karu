@@ -7,9 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.errors import BadRequestError
 from karu.pagination.cursor import ScrollMetadata, check_per_page
 
 __all__ = [
+    "InvalidPageError",
     "Paginator",
     "SimplePaginator",
     "paginate_query",
@@ -21,17 +23,23 @@ MAX_OFFSET = 2**63 - 1  # the largest OFFSET that SQLite and PostgreSQL accept
 
 
 async def _fetch_page(query: Any, page: int, per_page: int, limit: int) -> list[dict[str, Any]]:
-    """Return up to ``limit`` rows from the start of a page; none past the largest offset."""
-    offset = (page - 1) * per_page
-    if offset > MAX_OFFSET:
-        return []
-    return list(await query.limit(limit).offset(offset).get())
+    """Return up to ``limit`` rows from the start of a page."""
+    return list(await query.limit(limit).offset((page - 1) * per_page).get())
+
+
+class InvalidPageError(BadRequestError, ValueError):
+    """The page number can't name a page, as ``?page=0`` can't (400)."""
 
 
 def check_page_args(page: int, per_page: int) -> None:
-    if isinstance(page, bool) or page < 1:
+    if isinstance(page, bool):
         raise ValueError(f"page must be an integer >= 1, got {page!r}.")
     check_per_page(per_page)
+    if page < 1 or (page - 1) * per_page > MAX_OFFSET:
+        raise InvalidPageError(
+            "page must be an integer >= 1 that the database can reach, got {page}.",
+            values={"page": page},
+        )
 
 
 class _OffsetPage:

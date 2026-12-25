@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Never
+
+from karu.testing._helpers import refuse_positional_body
 
 if TYPE_CHECKING:
     from karu.testing.client import TestClient
@@ -59,14 +61,18 @@ class InertiaClient:
     async def get(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("GET", url, **kwargs)
 
-    async def post(self, url: str, **kwargs: Any) -> TestResponse:
+    async def post(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("post", body)
         return await self.request("POST", url, **kwargs)
 
-    async def put(self, url: str, **kwargs: Any) -> TestResponse:
+    async def put(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("put", body)
         return await self.request("PUT", url, **kwargs)
 
-    async def patch(self, url: str, **kwargs: Any) -> TestResponse:
+    async def patch(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("patch", body)
         return await self.request("PATCH", url, **kwargs)
 
-    async def delete(self, url: str, **kwargs: Any) -> TestResponse:
+    async def delete(self, url: str, *body: Never, **kwargs: Any) -> TestResponse:
+        refuse_positional_body("delete", body)
         return await self.request("DELETE", url, **kwargs)

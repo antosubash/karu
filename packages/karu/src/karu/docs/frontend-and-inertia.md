@@ -4,7 +4,8 @@
 
 Karu renders templates synchronously with Jinja2 (`enable_async=False`) via `ViewEngine` (accessible on `app.views`):
 
-- Methods: `register_namespace(ns, path)`, `register_function(name, fn)`, `share(key, value)`, `share_request(fn)`, `exists(name)`, `render(name, context)`, `view(name, context)`.
+- Methods: `register_namespace(ns, path)`, `register_function(name, fn)`, `register_filter(name, fn)`, `share(key, value)`, `share_request(key, value)`, `exists(name)`, `render(name, data=None)`, `view(name, data=None, *, status=200)`.
+- Missing variables render as nothing. With `APP_ENV=local` or `testing`, or `APP_DEBUG=true`, showing or looping over one also logs a `view.undefined` warning that names it; `{% if x %}`, `is defined` and `|default` stay silent. To raise instead, set `engine.env.undefined = jinja2.StrictUndefined` in `Options(configure_views=...)`.
 - Top-level helpers: `view`, `share`, `vendor_asset`, `VendorAssets`, `ViewNotFoundError`.
 - Package publishing: `vendor:publish [--namespace=<ns>] [--force]` (`VendorPublishCommand`) copies package views to `<VIEWS_PATH>/vendor/<ns>/` and package assets to `<PUBLIC_PATH>/vendor/<ns>/`. The app uses these copies instead of the package's files.
 - Package assets: `vendor_asset(ns, path)` returns a URL with the file's content hash (`?v=...`). Browsers may keep that URL for good; any other URL for the file is revalidated on each use.

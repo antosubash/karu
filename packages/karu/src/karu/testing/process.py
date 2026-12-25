@@ -5,9 +5,10 @@ from __future__ import annotations
 import fnmatch
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar, Token
-from typing import Any, Self
+from typing import Self
 
 from karu.process.result import Result
+from karu.testing._fakes import Fake
 from karu.testing._predicates import call_predicate
 from karu.testing._sequence import in_order
 
@@ -27,8 +28,10 @@ def current_process_fake() -> ProcessFake | None:
     return _active_process_fake.get()
 
 
-class ProcessFake:
+class ProcessFake(Fake):
     """Intercept ``karu.process`` invocations via a ContextVar-scoped fake."""
+
+    reads = ("recorded",)
 
     def __init__(self) -> None:
         self._rules: list[tuple[str, ProcessResponder]] = []
@@ -36,11 +39,10 @@ class ProcessFake:
         self._recorded: list[tuple[str, Result]] = []
         self._tokens: list[Token[ProcessFake | None]] = []
 
-    def __enter__(self) -> Self:
+    def _install(self) -> None:
         self._tokens.append(_active_process_fake.set(self))
-        return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def _uninstall(self) -> None:
         if self._tokens:
             _active_process_fake.reset(self._tokens.pop())
 

@@ -11,6 +11,7 @@ from typing import Any, Self
 import httpx2
 
 from karu.httpclient.response import HttpResponse
+from karu.testing._fakes import Fake
 from karu.testing._predicates import call_predicate
 from karu.testing._sequence import in_order
 
@@ -37,8 +38,10 @@ def _clone_response(resp: httpx2.Response) -> httpx2.Response:
     return resp
 
 
-class HttpFake:
+class HttpFake(Fake):
     """Intercept ``karu.httpclient`` requests via a ContextVar-scoped mock transport."""
+
+    reads = ("recorded",)
 
     def __init__(self) -> None:
         self._rules: list[tuple[str, HttpResponder]] = []
@@ -46,11 +49,10 @@ class HttpFake:
         self._recorded: list[tuple[httpx2.Request, HttpResponse | None]] = []
         self._tokens: list[Token[HttpFake | None]] = []
 
-    def __enter__(self) -> Self:
+    def _install(self) -> None:
         self._tokens.append(_active_http_fake.set(self))
-        return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def _uninstall(self) -> None:
         if self._tokens:
             _active_http_fake.reset(self._tokens.pop())
 

@@ -10,6 +10,7 @@ from typing import Any, Self
 import httpx2
 
 from karu.testing._json_assert import JsonAssertions
+from karu.testing._sse import SSEParser, split_lines
 
 __all__ = ["TestResponse"]
 
@@ -33,8 +34,10 @@ class TestResponse(JsonAssertions):
         response: httpx2.Response,
         *,
         session_data: Mapping[str, Any] | None = None,
+        hint: str | None = None,
     ) -> None:
         self._response = response
+        self._hint = hint
         self._session_data: dict[str, Any] | None = (
             dict(session_data) if session_data is not None else None
         )
@@ -76,6 +79,8 @@ class TestResponse(JsonAssertions):
             body = ""
         if body:
             parts.append(f"Body: {body!r}")
+        if self._hint is not None:
+            parts.append(f"Hint: {self._hint}")
         return f" [{'; '.join(parts)}]" if parts else ""
 
     def assert_status(self, code: int) -> Self:
@@ -151,6 +156,34 @@ class TestResponse(JsonAssertions):
         if value is not None and found != value:
             raise AssertionError(f"Expected cookie {name!r} to equal {value!r}, got {found!r}.")
         return self
+
+    def chat_text(self) -> str:
+        """The answer of an ``ai.chat()`` stream, with its pieces joined.
+
+        ``assert_see()`` reads the raw stream, where the answer is split into many events. After
+        ``client.stream()``, call ``await res.aread()`` first.
+        """
+        parser = SSEParser()
+        pieces: list[str] = []
+        chunks = 0
+        for line in split_lines(self._response.text)[:-1]:
+            event = parser.feed(line)
+            if event is None or event.data == "[DONE]":
+                continue
+            try:
+                chunk = event.json()
+            except ValueError:
+                continue
+            if not isinstance(chunk, dict) or "type" not in chunk:
+                continue
+            chunks += 1
+            if chunk["type"] == "error":
+                raise AssertionError(f"The chat stream failed: {chunk.get('errorText')}")
+            if chunk["type"] == "text-delta":
+                pieces.append(chunk["delta"])
+        if not chunks:
+            raise AssertionError(f"Expected an ai.chat() stream.{self.diagnostics()}")
+        return "".join(pieces)
 
     def assert_see(self, needle: str) -> Self:
         if needle not in self._response.text:

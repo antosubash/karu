@@ -157,7 +157,25 @@ def expand_optional_segments(pattern: CompiledPattern) -> tuple[tuple[Segment, .
     return tuple(variants)
 
 
-def _variants_conflict(a: tuple[Segment, ...], b: tuple[Segment, ...]) -> bool:
+type Constraints = Mapping[str, Callable[[str], bool]]
+
+
+def _cannot_meet(a: Segment, b: Segment, a_limits: Constraints, b_limits: Constraints) -> bool:
+    """Return True if no path part can match both segments."""
+    if a.kind == "static" and b.kind == "static":
+        return a.value != b.value
+    if b.kind == "static":
+        a, b, b_limits = b, a, a_limits
+    accepts = b_limits.get(b.value) if a.kind == "static" else None
+    return accepts is not None and not accepts(a.value)
+
+
+def _variants_conflict(
+    a: tuple[Segment, ...],
+    b: tuple[Segment, ...],
+    a_limits: Constraints,
+    b_limits: Constraints,
+) -> bool:
     """Return True if two concrete patterns match overlapping paths ambiguously."""
     a_wild = bool(a and a[-1].kind == "wildcard")
     b_wild = bool(b and b[-1].kind == "wildcard")
@@ -168,19 +186,18 @@ def _variants_conflict(a: tuple[Segment, ...], b: tuple[Segment, ...]) -> bool:
         a_more = False
         b_more = False
         for sa, sb in zip(a, b, strict=True):
-            if sa.kind == "static" and sb.kind == "static":
-                if sa.value != sb.value:
-                    return False
-            elif sa.kind == "static":
+            if _cannot_meet(sa, sb, a_limits, b_limits):
+                return False
+            if sa.kind == "static" and sb.kind != "static":
                 a_more = True
-            elif sb.kind == "static":
+            elif sb.kind == "static" and sa.kind != "static":
                 b_more = True
         # Identical specificity (both False or both True -> ambiguous overlap)
         return a_more == b_more
 
     prefix_len = min(len(a) - (1 if a_wild else 0), len(b) - (1 if b_wild else 0))
     for i in range(prefix_len):
-        if a[i].kind == "static" and b[i].kind == "static" and a[i].value != b[i].value:
+        if _cannot_meet(a[i], b[i], a_limits, b_limits):
             return False
     if a_wild and b_wild:
         # Both wildcards conflict only when their non-wildcard prefixes are equally specific.
@@ -192,11 +209,16 @@ def _variants_conflict(a: tuple[Segment, ...], b: tuple[Segment, ...]) -> bool:
     return False
 
 
-def patterns_conflict(a: CompiledPattern, b: CompiledPattern) -> bool:
-    """Boot-time conflict check between two route patterns."""
+def patterns_conflict(
+    a: CompiledPattern,
+    b: CompiledPattern,
+    a_limits: Constraints | None = None,
+    b_limits: Constraints | None = None,
+) -> bool:
+    """Boot-time conflict check between two route patterns and their parameter constraints."""
     for va in expand_optional_segments(a):
         for vb in expand_optional_segments(b):
-            if _variants_conflict(va, vb):
+            if _variants_conflict(va, vb, a_limits or {}, b_limits or {}):
                 return True
     return False
 

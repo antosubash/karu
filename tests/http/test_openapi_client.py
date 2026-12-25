@@ -268,7 +268,7 @@ async def test_a_response_that_is_changed_keeps_its_status() -> None:
         return response  # noqa: RET504
 
     async def destroy(request: Request) -> Response:
-        return Response(204)
+        return Response(status=204)
 
     assert "200" not in _operation(store, "post")["responses"]
     assert list(_operation(destroy, "delete")["responses"]) == ["204"]

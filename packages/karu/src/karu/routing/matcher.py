@@ -164,7 +164,9 @@ def validate_routes(
         if reserved and any(m in ("GET", "HEAD") for m in item.methods):
             for label, norm, parts in reserved:
                 for variant in item.variants:
-                    if match_segments(variant, parts, item.constraints) is not None:
+                    # A route with parameters may cover the path: the probe is static, so it wins.
+                    is_static = all(segment.kind == "static" for segment in variant)
+                    if is_static and match_segments(variant, parts) is not None:
                         errors.append(
                             ValueError(
                                 f"Route {item.pattern.raw!r} collides with {label} path {norm!r}."
@@ -177,7 +179,9 @@ def validate_routes(
             if first.domain != second.domain:
                 continue
             shared_methods = sorted(set(first.methods) & set(second.methods))
-            if shared_methods and patterns_conflict(first.pattern, second.pattern):
+            if shared_methods and patterns_conflict(
+                first.pattern, second.pattern, first.constraints, second.constraints
+            ):
                 errors.append(
                     ValueError(
                         f"Conflicting routes for [{', '.join(shared_methods)}]: "

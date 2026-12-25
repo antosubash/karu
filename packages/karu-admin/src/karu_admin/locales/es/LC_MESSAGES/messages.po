@@ -15,6 +15,10 @@ msgstr ""
 msgid "Admin"
 msgstr "Administración"
 
+#: handlers/changes.py
+msgid "Another record already has one of these values."
+msgstr "Otro registro ya tiene uno de estos valores."
+
 #: handlers/deletions.py
 msgid "Another record has one of its values now."
 msgstr "Otro registro tiene ahora uno de sus valores."
@@ -26,6 +30,10 @@ msgstr "Aplicación"
 #: views/errors/4xx.html
 msgid "Back to the overview"
 msgstr "Volver al resumen"
+
+#: views/records/form.html
+msgid "Cancel"
+msgstr "Cancelar"
 
 #: views/records/index.html
 msgid "Current"
@@ -47,6 +55,15 @@ msgstr "Eliminar este registro"
 msgid "Deleted"
 msgstr "Eliminados"
 
+#: views/records/show.html
+msgid "Edit"
+msgstr "Editar"
+
+#: views/records/form.html
+#, python-brace-format
+msgid "Edit {key}"
+msgstr "Editar {key}"
+
 #: views/login.html
 msgid "Email address"
 msgstr "Correo electrónico"
@@ -63,17 +80,25 @@ msgstr "Tipo de registros"
 msgid "Menu"
 msgstr "Menú"
 
+#: views/records/form.html views/records/index.html
+msgid "New record"
+msgstr "Nuevo registro"
+
 #: views/records/index.html
 msgid "Next"
 msgstr "Siguiente"
 
-#: display.py
+#: display.py views/records/form.html
 msgid "No"
 msgstr "No"
 
 #: views/errors/403.html
 msgid "No access"
 msgstr "Sin acceso"
+
+#: handlers/changes.py
+msgid "One of these values refers to a record that doesn't exist."
+msgstr "Uno de estos valores se refiere a un registro que no existe."
 
 #: views/records/index.html
 msgid "Open"
@@ -113,6 +138,10 @@ msgstr "Anterior"
 msgid "Restore"
 msgstr "Restaurar"
 
+#: views/records/form.html
+msgid "Save"
+msgstr "Guardar"
+
 #: views/records/index.html
 msgid "Search"
 msgstr "Buscar"
@@ -133,6 +162,10 @@ msgstr "Saltar al contenido"
 msgid "Stay signed in"
 msgstr "Mantener la sesión iniciada"
 
+#: handlers/changes.py
+msgid "The database can't store one of these values."
+msgstr "La base de datos no puede guardar uno de estos valores."
+
 #: handlers/deletions.py
 msgid "The record is deleted."
 msgstr "El registro se ha eliminado."
@@ -140,6 +173,10 @@ msgstr "El registro se ha eliminado."
 #: handlers/deletions.py
 msgid "The record is restored."
 msgstr "El registro se ha restaurado."
+
+#: handlers/changes.py
+msgid "The record is saved."
+msgstr "El registro se ha guardado."
 
 #: handlers/sessions.py
 msgid "These credentials don't match an account."
@@ -149,7 +186,7 @@ msgstr "Estos datos no corresponden a ninguna cuenta."
 msgid "This can't be undone."
 msgstr "Esto no se puede deshacer."
 
-#: display.py
+#: display.py views/records/form.html
 msgid "Yes"
 msgstr "Sí"
 
@@ -160,6 +197,10 @@ msgstr "Podrás restaurarlo más tarde."
 #: views/errors/403.html
 msgid "Your account can't use this page. Ask an administrator, or sign in with another account."
 msgstr "Tu cuenta no puede usar esta página. Consulta a un administrador o inicia sesión con otra cuenta."
+
+#: views/records/form.html
+msgid "optional"
+msgstr "opcional"
 
 #: display.py
 #, python-brace-format

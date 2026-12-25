@@ -10,7 +10,7 @@ from karu.middleware import CacheHeaders, SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
-from karu_admin.handlers import dashboard, deletions, records, sessions
+from karu_admin.handlers import changes, dashboard, deletions, records, sessions
 from karu_admin.middleware import RequireAccess, signed_in_user
 from karu_admin.urls import login_address
 
@@ -56,5 +56,9 @@ def _private_pages(router: Router) -> None:
     router.get("/", dashboard.index).name("dashboard")
     router.get("/data/{section}", records.index).name("records.index")
     router.get("/data/{section}/show/{record}", records.show).name("records.show")
+    router.get("/data/{section}/new", changes.create).name("changes.create")
+    router.post("/data/{section}/new", changes.store).name("changes.store")
+    router.get("/data/{section}/edit/{record}", changes.edit).name("changes.edit")
+    router.post("/data/{section}/edit/{record}", changes.update).name("changes.update")
     router.post("/data/{section}/delete/{record}", deletions.store).name("deletions.store")
     router.post("/data/{section}/restore/{record}", deletions.destroy).name("deletions.destroy")

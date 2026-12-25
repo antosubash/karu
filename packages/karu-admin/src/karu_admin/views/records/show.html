@@ -14,6 +14,7 @@
   </div>
   {% endfor %}
 </dl>
+{% if edit_url %}<p><a class="button" href="{{ edit_url }}">{{ _("Edit") }}</a></p>{% endif %}
 {% if deletion %}
 <form class="actions" method="post" action="{{ deletion.url }}">
   {{ csrf_field() }}

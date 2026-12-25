@@ -38,6 +38,10 @@ class SecretStr(pydantic.SecretStr):
         return schema
 
 
+#: Types that JSON has as they are. Subclasses, such as an ``IntEnum``, are not among them.
+_PLAIN_TYPES = frozenset({type(None), bool, int, float, str})
+
+
 def _refuse_secret(value: object) -> NoReturn:
     raise TypeError(f"Refusing to serialize secret value of type {type(value).__name__} to JSON.")
 
@@ -99,9 +103,7 @@ def dropped_fields() -> Generator[list[type[Any]]]:
 
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if obj is MISSING or (
-        convert is None and (obj is None or type(obj) in (bool, int, float, str))
-    ):
+    if obj is MISSING or (convert is None and type(obj) in _PLAIN_TYPES):
         return obj
     prepare = partial(prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
@@ -121,6 +123,9 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
+            if convert is None and type(k) is str and type(v) in _PLAIN_TYPES:
+                out[k] = v  # most of what an API returns, so it skips the calls below
+                continue
             if _is_secret_refusal(k):
                 raise TypeError(
                     f"Refusing to serialize secret dict key of type {type(k).__name__} to JSON."

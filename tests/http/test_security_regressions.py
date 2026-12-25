@@ -709,7 +709,7 @@ def test_starter_auth_has_no_module_level_instances() -> None:
     starter_dir = str(Path(__file__).resolve().parents[2] / "starter")
     if starter_dir not in sys.path:
         sys.path.insert(0, starter_dir)
-    from app.handlers import auth as starter_auth
+    from app.handlers import api_sessions as starter_auth
     from app.models.user import User as StarterUser
 
     for forbidden in ("USER_PROVIDER", "SESSION_STORE", "GUARD"):

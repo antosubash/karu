@@ -79,12 +79,15 @@ def test_every_kind_of_new_app_has_the_standards_and_follows_them(
     assert_checks_pass(target)
 
 
-def test_the_starter_follows_the_standards() -> None:
-    # Its tests are in this repository, and its login answers a single-page client in one file.
-    exempt = ["app/handlers/auth.py", "tests/feature"]
-    contract_app_structure(App(create_options()), exempt=exempt)
+def test_an_exemption_that_hides_nothing_is_reported() -> None:
     with pytest.raises(AssertionError, match=r"app/services\.py: remove it from exempt"):
-        contract_app_structure(App(create_options()), exempt=[*exempt, "app/services.py"])
+        contract_app_structure(App(create_options()), exempt=["app/services.py"])
+
+
+def test_the_starter_passes_its_own_tests() -> None:
+    """Its standards check is one of them."""
+    done = run([sys.executable, "-m", "pytest"], SKILL.parents[2])
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 BROKEN = {

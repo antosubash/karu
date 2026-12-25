@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from app.handlers import api_notes, auth, ping
+from app.handlers import (
+    api_csrf_tokens,
+    api_current_users,
+    api_notes,
+    api_registrations,
+    api_sessions,
+    ping,
+)
 from karu.auth import Authenticate
 from karu.config import Config
 from karu.i18n import SetLocale
@@ -23,12 +30,12 @@ def register(router: Router, cfg: Config) -> None:
 
 
 def _auth_routes(router: Router) -> None:
-    router.get("/csrf", auth.csrf).name("api.auth.csrf")
-    router.post("/register", auth.register).name("api.auth.register")
-    router.post("/login", auth.login).name("api.auth.login")
+    router.get("/csrf", api_csrf_tokens.show).name("api.auth.csrf")
+    router.post("/register", api_registrations.store).name("api.auth.register")
+    router.post("/login", api_sessions.store).name("api.auth.login")
     router.middleware(Authenticate()).group(_protected_auth_routes)
 
 
 def _protected_auth_routes(router: Router) -> None:
-    router.get("/me", auth.me).name("api.auth.me")
-    router.post("/logout", auth.logout).name("api.auth.logout")
+    router.get("/me", api_current_users.show).name("api.auth.me")
+    router.post("/logout", api_sessions.destroy).name("api.auth.logout")

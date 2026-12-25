@@ -12,6 +12,20 @@ uv run python main.py migrate
 uv run python main.py serve --reload
 ```
 
+## Server-side rendering
+
+Pages render in the browser unless you turn this on. With it, visitors and search engines get
+the page's HTML at once, and React then hydrates it.
+
+```bash
+pnpm run build:ssr                 # the browser assets and build/ssr/ssr.js
+pnpm run ssr                       # the renderer, on 127.0.0.1:13714; keep it running
+```
+
+Set `INERTIA_SSR_ENABLED=true` in `.env` and restart the app. Run `build:ssr` again, and restart
+the renderer, after changing a page. If the renderer is down, pages render in the browser.
+Code that pages run while rendering must not use `window`, `document` or `localStorage`.
+
 ## Common Commands
 
 ```bash

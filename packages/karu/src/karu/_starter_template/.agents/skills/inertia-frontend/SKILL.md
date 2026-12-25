@@ -42,7 +42,7 @@ export default defineConfig({
 
 ## Head Tags & JSON-LD (`karu.head`)
 
-Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`, `tags`). Pass it as `render(..., head=Head(...))`; with `serverHead: true` in `resources/js/app.tsx`, later visits update the document's head too. The prop name `head` is reserved for this.
+Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`, `tags`). Pass it as `render(..., head=Head(...))`; with `serverHead: true` in `resources/js/inertia.ts`, later visits update the document's head too. The prop name `head` is reserved for this.
 
 - Security guards: `guard_head`, `guard_text`, `guard_url`.
 - Structured data (`karu.head.jsonld`): `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
@@ -67,6 +67,7 @@ async def dashboard(request: Request) -> Response:
 - Shared data & errors/flash: `share`, `share_request`, `flash` (`INERTIA_FLASH_KEY`), `location` (`validate_inertia_location`). Ordinary validation errors redirect `303` and flash the `errors` prop when a session is attached and the request does not expect JSON (otherwise JSON/Precognition requests return `422`).
 - SSR & DevTools: Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED`, `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT`, `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY`. `SSRClient` renders server-side HTML when enabled.
 - Realtime live props: wrap props with `karu.inertia.live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=None)` and make open pages reload them with `await karu.inertia.broadcast_live(channel, *, event=LIVE_EVENT_NAME, except_socket_id=None)`. The client needs no code in the page: `createInertiaApp({ live: karuLive() })` in `resources/js/app.tsx` (from `resources/js/lib/karuLive.ts`) listens on Reverb at `/ws`.
+- Server-side rendering: `resources/js/ssr.tsx` renders pages on the server and `resources/js/app.tsx` hydrates them. Options that both need go in `resources/js/inertia.ts`. Don't use `window`, `document` or `localStorage` while a page renders, only in effects and event handlers, and render the same thing on both sides. The commands are in `README.md`.
 
 ## Localization (`karu.i18n`)
 

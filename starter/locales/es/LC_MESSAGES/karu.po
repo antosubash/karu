@@ -47,6 +47,9 @@ msgstr "No se pudo conectar con el proveedor de OAuth '{name}'."
 msgid "Current password is incorrect."
 msgstr "La contraseña actual es incorrecta."
 
+msgid "Cursor must be a non-empty string."
+msgstr "El cursor no puede estar vacío."
+
 #, python-brace-format
 msgid "Data should be valid {encoding}: {encoding_error}"
 msgstr "Los datos deben ser {encoding} válido: {encoding_error}"
@@ -331,6 +334,9 @@ msgstr "JSON no válido: {error}"
 msgid "Invalid OAuth state parameter."
 msgstr "El parámetro state de OAuth no es válido."
 
+msgid "Invalid cursor encoding."
+msgstr "El cursor está mal codificado."
+
 #, python-brace-format
 msgid "Invalid datetime object, got {error}"
 msgstr "Fecha y hora no válidas: {error}"
@@ -363,6 +369,12 @@ msgstr "El JSON debe ser un texto o bytes"
 
 msgid "Keys should be strings"
 msgstr "Las claves deben ser textos"
+
+msgid "Malformed cursor payload."
+msgstr "El contenido del cursor no es válido."
+
+msgid "Malformed cursor value."
+msgstr "El valor del cursor no es válido."
 
 msgid "Malformed expires parameter."
 msgstr "El parámetro expires no tiene el formato correcto."
@@ -511,6 +523,9 @@ msgstr "La respuesta tardó demasiado."
 msgid "Reset Password"
 msgstr "Restablecer contraseña"
 
+msgid "SQLite has no columns for a time interval."
+msgstr "SQLite no tiene columnas para un intervalo de tiempo."
+
 msgid "Set items should be hashable"
 msgstr "Los elementos del conjunto no son válidos"
 
@@ -556,6 +571,15 @@ msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
 
 msgid "The conversation id is invalid."
 msgstr "El identificador de la conversación no es válido."
+
+msgid "The cursor doesn't fit this list's sort column and tie-breaker."
+msgstr "El cursor no corresponde al orden de esta lista."
+
+msgid "The cursor doesn't fit this list's sort column."
+msgstr "El cursor no corresponde a la columna de orden de esta lista."
+
+msgid "The cursor doesn't name a row."
+msgstr "El cursor no señala ninguna fila."
 
 #, python-brace-format
 msgid "The message is longer than {max} characters."
@@ -608,6 +632,9 @@ msgstr[2] "La contraseña no debe superar los {n} caracteres."
 msgid "The password was changed by another request."
 msgstr "Otra petición ha cambiado la contraseña."
 
+msgid "The request body must be JSON or a form."
+msgstr "El cuerpo de la petición debe ser JSON o un formulario."
+
 #, python-brace-format
 msgid "The selected {field} is invalid."
 msgstr "El valor elegido en {field} no es válido."
@@ -633,6 +660,10 @@ msgstr "El campo {field} es obligatorio si falta {other}."
 #, python-brace-format
 msgid "The {field} field is required when {other} is {value}."
 msgstr "El campo {field} es obligatorio si {other} es {value}."
+
+#, python-brace-format
+msgid "The {field} field is required."
+msgstr "El campo {field} es obligatorio."
 
 #, python-brace-format
 msgid "The {field} field: {message}"
@@ -667,15 +698,19 @@ msgid "The {field} must not be greater than {max}."
 msgstr "{field} no debe ser mayor que {max}."
 
 #, python-brace-format
-msgid "The {field} must not have more than {max} items."
-msgstr "{field} no debe tener más de {max} elementos."
-
-#, python-brace-format
 msgid "The {field} must not exceed {n} byte."
 msgid_plural "The {field} must not exceed {n} bytes."
 msgstr[0] "{field} no debe superar {n} byte."
 msgstr[1] "{field} no debe superar los {n} bytes."
 msgstr[2] "{field} no debe superar los {n} bytes."
+
+#, python-brace-format
+msgid "The {field} must not have more than {max} items."
+msgstr "{field} no debe tener más de {max} elementos."
+
+#, python-brace-format
+msgid "The {name} parameter must be a whole number."
+msgstr "El parámetro {name} debe ser un número entero."
 
 msgid "This action is unauthorized."
 msgstr "No tienes permiso para realizar esta acción."
@@ -777,6 +812,10 @@ msgstr "Tu respuesta se ha enviado. Si ya había una decisión, cuenta la primer
 
 msgid "more"
 msgstr "más"
+
+#, python-brace-format
+msgid "page must be an integer >= 1 that the database can reach, got {page}."
+msgstr "page debe ser un entero >= 1 que la base de datos pueda alcanzar, se recibió {page}."
 
 msgid "socket_id and channel_name are required and must be well-formed."
 msgstr "socket_id y channel_name son obligatorios y deben tener el formato correcto."

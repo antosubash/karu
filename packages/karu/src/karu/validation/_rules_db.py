@@ -60,7 +60,16 @@ def _resolve_target(
 ) -> tuple[Any, str]:
     leaf = ctx.field_names[-1]
     if is_mapped(target):
-        return target, column or leaf
+        import sqlalchemy as sa
+
+        name = column or leaf
+        if not hasattr(target, name) or name in sa.inspect(target).relationships:
+            model = getattr(target, "__name__", target)
+            raise TypeError(
+                f"{model} has no column {name!r}: pass column= to the rule, "
+                f'such as Exists({model}, column="id").'
+            )
+        return target, name
     if isinstance(target, str):
         return _validate_identifier(target), _validate_identifier(column or leaf)
     raise TypeError(f"Expected a table name or a SQLAlchemy model, got {target!r}.")

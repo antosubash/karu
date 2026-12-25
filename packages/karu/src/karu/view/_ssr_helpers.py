@@ -2,14 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from jinja2 import Undefined, pass_context
+from jinja2.runtime import Context
 from markupsafe import Markup
 
 from karu._internal.errors import ScopeError
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
-from karu.i18n import current_locale, gettext, ngettext, npgettext, pgettext
+from karu.i18n import (
+    current_locale,
+    format_currency,
+    format_date,
+    format_datetime,
+    format_decimal,
+    format_percent,
+    format_time,
+    gettext,
+    ngettext,
+    npgettext,
+    pgettext,
+)
 from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS
 from karu.session.session import current_session
 
@@ -42,7 +57,11 @@ def _old(key: str, default: Any = "") -> Any:
     sess = current_session()
     if sess is None:
         return default
-    return sess.old(key, default)
+    missing = object()
+    value = sess.old(key, missing)
+    if value is missing:
+        return default
+    return "" if value is None else value  # an empty box is saved as None
 
 
 def _flash(key: str, default: Any = None) -> Any:
@@ -88,6 +107,18 @@ def _json_filter(value: Any) -> Markup:
     return Markup(html_safe_json_dumps(value).replace("'", "\\u0027"))  # noqa: S704
 
 
+def _formatter(fn: Callable[..., str]) -> Callable[..., str]:
+    # With the context Jinja can't run the filter once, at compile time, on a literal such as
+    # {{ 9.99|currencyformat("EUR") }}, which would fix the first visitor's language in place.
+    @pass_context
+    def apply(_context: Context, value: Any, *args: Any, **kwargs: Any) -> str:
+        if isinstance(value, Undefined):
+            return str(value)  # a missing variable, not a value of the wrong type
+        return fn(value, *args, **kwargs)
+
+    return apply
+
+
 def register_ssr_helpers(engine: ViewEngine) -> None:
     """Register request-scoped classic SSR globals backed by active UnitScope ContextVars.
 
@@ -111,3 +142,9 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("npgettext", npgettext)
     engine.register_function("locale", current_locale)
     engine.register_filter("json", _json_filter)
+    engine.register_filter("dateformat", _formatter(format_date))
+    engine.register_filter("datetimeformat", _formatter(format_datetime))
+    engine.register_filter("timeformat", _formatter(format_time))
+    engine.register_filter("decimalformat", _formatter(format_decimal))
+    engine.register_filter("currencyformat", _formatter(format_currency))
+    engine.register_filter("percentformat", _formatter(format_percent))

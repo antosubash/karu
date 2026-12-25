@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 __all__ = [
     "build_s3_store",
     "extract_s3_content_type",
+    "is_missing_bucket",
     "is_range_out_of_bounds",
     "s3_errors",
     "s3_not_found",
@@ -29,16 +30,25 @@ def is_range_out_of_bounds(exc: BaseException) -> bool:
     return _RANGE_416_RE.search(str(exc)) is not None
 
 
+def is_missing_bucket(exc: BaseException) -> bool:
+    """Return True when S3 answered that the bucket, not the object, doesn't exist."""
+    return "NoSuchBucket" in str(exc)
+
+
 @contextlib.contextmanager
 def s3_errors(obstore: Any, operation: str, path: str) -> Generator[None]:
     """Wrap ``obstore.exceptions.BaseError`` (except ``FileNotFoundError``) as ``StorageError``."""
     try:
         yield
-    except FileNotFoundError:
-        raise
     except Exception as exc:
         base_err = getattr(getattr(obstore, "exceptions", None), "BaseError", None)
-        if isinstance(base_err, type) and isinstance(exc, base_err):
+        wrapped = isinstance(base_err, type) and isinstance(exc, base_err)
+        if is_missing_bucket(exc) and (wrapped or isinstance(exc, FileNotFoundError)):
+            raise StorageError(
+                f"S3 {operation} failed for {path!r}: the bucket doesn't exist. Check S3_BUCKET "
+                "and the endpoint."
+            ) from exc
+        if wrapped and not isinstance(exc, FileNotFoundError):
             raise StorageError(f"S3 {operation} failed for {path!r}: {exc}") from exc
         raise
 
@@ -50,6 +60,8 @@ def s3_not_found(obstore: Any, operation: str, path: str) -> Generator[None]:
         try:
             yield
         except FileNotFoundError as exc:
+            if is_missing_bucket(exc):
+                raise
             raise FileNotFoundOnDiskError(f"File not found: {path!r}.") from exc
 
 

@@ -266,7 +266,7 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
         for n in names
         if n.startswith("karu/_starter_template/.agents/skills/") and n.endswith("/SKILL.md")
     }
-    assert len(bundled_skills) == 6, f"Expected 6 bundled skills, got {sorted(bundled_skills)}"
+    assert len(bundled_skills) == 8, f"Expected 8 bundled skills, got {sorted(bundled_skills)}"
 
     venv_dir = tmp_path / "venv"
     subprocess.run(  # noqa: S603
@@ -311,7 +311,7 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
 
     demo_dir = tmp_path / "demo-app"
     copied_skills = list((demo_dir / ".agents" / "skills").glob("*/SKILL.md"))
-    assert len(copied_skills) == 6, f"Expected 6 copied skills, got {copied_skills}"
+    assert len(copied_skills) == 8, f"Expected 8 copied skills, got {copied_skills}"
     env_path = demo_dir / ".env"
     assert env_path.is_file()
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600

@@ -7,7 +7,7 @@ from typing import Any
 
 from karu.broadcast.channels import Channel
 from karu.broadcast.contracts import BroadcastMessage
-from karu.testing._fakes import InstalledFake
+from karu.testing._fakes import InstalledFake, track
 
 __all__ = ["BroadcastFake", "fake_broadcast"]
 
@@ -31,15 +31,27 @@ def _label(event: EventSpec | None) -> str:
 class BroadcastFake(InstalledFake):
     """Swap ``app.broadcaster``'s publishing for recording; restore on exit (sync or async)."""
 
+    reads = ("broadcasts", "messages", "queued")
+
     def __init__(self, broadcaster: Any) -> None:
         super().__init__(broadcaster.swap_recorder, self)
-        self.messages: list[BroadcastMessage] = []
-        self.queued: list[BroadcastMessage] = []
+        self._messages: list[BroadcastMessage] = []
+        self._queued: list[BroadcastMessage] = []
+
+    @property
+    def messages(self) -> list[BroadcastMessage]:
+        """Every recorded broadcast."""
+        return self._messages
+
+    @property
+    def queued(self) -> list[BroadcastMessage]:
+        """The recorded broadcasts that would have gone through the queue."""
+        return self._queued
 
     def record(self, message: BroadcastMessage, *, queued: bool) -> None:
-        self.messages.append(message)
+        self._messages.append(message)
         if queued:
-            self.queued.append(message)
+            self._queued.append(message)
 
     def broadcasts(
         self, event: EventSpec | None = None, *, on: str | Channel | None = None
@@ -106,4 +118,4 @@ class BroadcastFake(InstalledFake):
 def fake_broadcast(app_or_client: Any) -> BroadcastFake:
     """Return a BroadcastFake for an App or TestClient (use as ``with``/``async with``)."""
     app = getattr(app_or_client, "app", app_or_client)
-    return BroadcastFake(app.broadcaster)
+    return track(app_or_client, BroadcastFake(app.broadcaster), "fake_broadcast")

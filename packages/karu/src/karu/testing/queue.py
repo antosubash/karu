@@ -26,6 +26,8 @@ def _matches_job(job_obj: Any, job_cls: type[Any]) -> bool:
 class QueueFake(InstalledFake):
     """Record jobs, chains, and batches dispatched on a QueueManager without executing them."""
 
+    reads = ("pushed", "queued_listeners", "batched_jobs", "chained", "batches")
+
     def __init__(self, manager: QueueManager) -> None:
         super().__init__(partial(swap_interceptor, manager), self._intercept)
         self._pushed: list[tuple[Any, JobEnvelope, str]] = []

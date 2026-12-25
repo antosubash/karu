@@ -53,6 +53,8 @@ EXPECTED_DOCS = (
 )
 
 EXPECTED_SKILLS = (
+    "building-modules",
+    "building-packages",
     "database-and-models",
     "inertia-frontend",
     "queues-and-integrations",

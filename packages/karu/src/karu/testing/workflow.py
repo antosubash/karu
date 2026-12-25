@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from karu.testing._fakes import InstalledFake
+from karu.testing._fakes import InstalledFake, track
 from karu.workflow.manager import WorkflowManager
 from karu.workflow.store import MemoryWorkflowStore
 from karu.workflow.types import (
@@ -80,17 +80,34 @@ class _RecordingWorkflowManager(WorkflowManager):
 class WorkflowFake(InstalledFake):
     """Swap an App's WorkflowManager with a recording fake (sync or async context manager)."""
 
+    reads = ("started", "signaled", "cancelled")
+
     def __init__(self, app_or_client: Any) -> None:
         self._app = getattr(app_or_client, "app", app_or_client)
-        self.started: list[tuple[str, str, dict[str, Any]]] = []
-        self.signaled: list[tuple[str, str, Any]] = []
-        self.cancelled: list[str] = []
+        self._started: list[tuple[str, str, dict[str, Any]]] = []
+        self._signaled: list[tuple[str, str, Any]] = []
+        self._cancelled: list[str] = []
         self._manager = _RecordingWorkflowManager(
             self,
             workflows=self._app.workflows.registered_workflows(),
             clock=self._app.clock,
         )
         super().__init__(self._app.swap_workflows, self._manager)
+
+    @property
+    def started(self) -> list[tuple[str, str, dict[str, Any]]]:
+        """``(run id, workflow name, payload)`` for every start."""
+        return self._started
+
+    @property
+    def signaled(self) -> list[tuple[str, str, Any]]:
+        """``(run id, signal name, payload)`` for every signal."""
+        return self._signaled
+
+    @property
+    def cancelled(self) -> list[str]:
+        """The ids of the cancelled runs."""
+        return self._cancelled
 
     @property
     def manager(self) -> WorkflowManager:
@@ -167,4 +184,4 @@ class WorkflowFake(InstalledFake):
 
 def fake_workflows(app_or_client: Any) -> WorkflowFake:
     """Return a ``WorkflowFake`` context manager bound to ``app_or_client``."""
-    return WorkflowFake(app_or_client)
+    return track(app_or_client, WorkflowFake(app_or_client), "fake_workflows")

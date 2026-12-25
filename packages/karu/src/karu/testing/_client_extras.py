@@ -31,6 +31,10 @@ class ClientExtrasMixin:
     ) -> None:
         raise NotImplementedError
 
+    if TYPE_CHECKING:
+
+        def _require_fakes_entered(self) -> None: ...
+
     def _record_cookie_expiries(self, response: httpx2.Response) -> None:  # pragma: no cover
         raise NotImplementedError
 
@@ -80,6 +84,7 @@ class ClientExtrasMixin:
         Leaving the block disconnects the client, as a browser closing the tab would.
         """
         client = self._require_http()
+        self._require_fakes_entered()
         request = client.build_request(method, url, **kwargs)
         async with open_stream(self._asgi_entry, request, close_timeout=close_timeout) as raw:
             client.cookies.extract_cookies(raw)

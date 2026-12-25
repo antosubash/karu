@@ -16,6 +16,7 @@ from karu._internal.scope import (
     override_locale,
     require_unit,
 )
+from karu.i18n.catalog import normalize_locale
 
 if TYPE_CHECKING:
     from karu._internal.errors import HttpError
@@ -100,9 +101,20 @@ def set_locale(locale: str) -> None:
     translations = get_translations()
     matched = translations.match(locale) if translations is not None else None
     if matched is None:
-        known = ", ".join(translations.locales) if translations is not None else "none"
-        raise ValueError(f"Unsupported locale {locale!r} (available: {known}).")
+        raise ValueError(_unsupported(locale, translations))
     change_locale(unit, matched)
+
+
+def _unsupported(locale: str, translations: Translations | None) -> str:
+    known = ", ".join(translations.locales) if translations is not None else "none"
+    text = f"Unsupported locale {locale!r} (available: {known})."
+    if translations is None or not translations.enabled:
+        return f"{text} This app has no locales folder configured."
+    try:
+        tag = normalize_locale(locale)  # also keeps a visitor's input out of the command
+    except ValueError:
+        return text
+    return f"{text} To add it, run `i18n:extract {tag}` and restart the app."
 
 
 @contextlib.contextmanager

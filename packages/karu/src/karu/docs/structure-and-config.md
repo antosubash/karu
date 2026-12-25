@@ -59,13 +59,16 @@ Key `Options` fields (`karu.options.Options`):
 | `app/commands/` | Console commands, listed in `COMMANDS`, and the schedule in `schedule.py` |
 | `app/jobs/`, `app/events/`, `app/listeners/` | Queued jobs (`JOBS`), events, and listeners (`LISTENERS`) |
 | `app/database/` | `migrations/` (`MIGRATIONS`), `seeders/` (`SEEDERS`), `factories/`, and schema dumps in `schema/` |
-| `tests/` | The shared `client` fixture in `conftest.py`, and tests in `feature/` |
+| `app/actions/` | Steps that several callers need, one async function per file |
+| `tests/` | The shared `client` fixture in `conftest.py`, tests in `feature/`, and `test_standards.py` |
 
-Nothing is discovered by scanning folders: a command, job, listener, seeder or migration runs only when its tuple lists it. `make:command`, `make:job`, `make:listener`, `make:seeder`, `make:workflow` and `make:migration` add it for you. Add packages such as `app/actions/`, `app/mails/`, `app/notifications/` or `app/workflows/` when you need them.
+Nothing is discovered by scanning folders: a command, job, listener, seeder or migration runs only when its tuple lists it. `make:command`, `make:job`, `make:listener`, `make:seeder`, `make:workflow` and `make:migration` add it for you. Add packages such as `app/mails/`, `app/notifications/` or `app/workflows/` when you need them.
+
+Every kind of file has one standard shape. The `building-modules` skill in `.agents/skills/` describes it, with one complete example, and the test in `tests/test_standards.py` checks it with [`contract_app_structure`](testing.md#an-apps-own-structure).
 
 ## Modular Packages: `Package`, `Registrar`, and `builder`
 
-Reusable plugins implement `Package` and receive a `Registrar` (`karu.package`):
+A package brings a feature to more than one app. The `building-packages` skill in `.agents/skills/` has its standard shape and one complete example, and [`contract_package`](testing.md#a-packages-own-structure) checks it. The class implements `Package` and receives a `Registrar` (`karu.package`), which can register all of this:
 
 ```python
 from karu import Package, Registrar, builder
@@ -75,7 +78,7 @@ class BillingPackage:
     def register(self, r: Registrar) -> None:
         r.api(lambda router: router.get("/billing", billing_index))
         r.commands(SyncInvoicesCommand())
-        r.migrations(m20260101_create_invoices)
+        r.migrations(billing_0001_create_invoices)
         r.seeders(BillingSeeder)
         r.listen(InvoicePaid, send_receipt, after_commit=True)
         r.jobs(ChargeCardJob)
@@ -88,14 +91,14 @@ class BillingPackage:
         r.views("billing", "path/to/views")
         r.vendor_assets("billing", "path/to/assets")
         r.translations("path/to/locales")
-        r.disk("invoices", invoices_disk)
-        r.mailer("transactional", smtp_transport)
-        r.notification_channel("pagerduty", pagerduty_channel)
+        r.disk("billing.invoices", invoices_disk)
+        r.mailer("billing", smtp_transport)
+        r.notification_channel("billing.pager", pager_channel)
         r.searchable(Invoice)
         r.workflow(OnboardingWorkflow)
         r.rate_limiter("billing-api", lambda req: Limit.per_minute(60, key=req.ip))
         r.feature("billing-v2", lambda user: bool(getattr(user, "is_beta", False)))
-        r.channel("private-invoices.{id}", can_view_invoice)
+        r.channel("private-billing.invoices.{id}", can_view_invoice)
         r.on_startup(warm_billing_caches)
         r.on_shutdown(close_billing_resources)
         r.services(builder(r, BillingService))
@@ -188,7 +191,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `hashing` | `HASH_DRIVER` (`"argon2id"`; `"argon2id"`, `"bcrypt"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |
 | `views` | `VIEWS_PATH` (`"resources/views"`), `PUBLIC_PATH` (`"public"`) |
 | `inertia` | `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, `INERTIA_ENCRYPT_HISTORY` (`False`) |
-| `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_LOCAL_ROOT` (`"storage/app"`), `STORAGE_PUBLIC_ROOT` (`"storage/app/public"`), `STORAGE_LOCAL_URL` and `STORAGE_PUBLIC_URL` (`"/storage"`; a path or a full URL), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_SESSION_TOKEN`, `S3_ALLOW_HTTP` (`False`), `S3_FORCE_PATH_STYLE` (optional bool), `S3_CONNECT_TIMEOUT` (`10s`), `S3_TIMEOUT` (`30s`) |
+| `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_LOCAL_ROOT` (`"storage/app"`), `STORAGE_PUBLIC_ROOT` (`"storage/app/public"`), `STORAGE_LOCAL_URL` and `STORAGE_PUBLIC_URL` (`"/storage"`; a path or a full URL), `STORAGE_PUBLIC_DRIVER` (`"local"`; `local`, `s3`), `S3_PUBLIC_PREFIX` (`"public"`), `STORAGE_PUBLIC_CACHE_CONTROL` (`"public, max-age=3600"`), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_SESSION_TOKEN`, `S3_ALLOW_HTTP` (`False`), `S3_FORCE_PATH_STYLE` (optional bool), `S3_CONNECT_TIMEOUT` (`10s`), `S3_TIMEOUT` (`30s`) |
 | `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`), `MAIL_FROM_ADDRESS` (`"noreply@example.com"`), `MAIL_FROM_NAME` (`"Karu"`) |
 | `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"`) |
 | `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE` |

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import warnings
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -22,6 +22,7 @@ from karu.httpclient._helpers import (
     stream_with_retry,
 )
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
+from karu.httpclient._public_only import IPNetwork, PublicOnlyTransport, allowed_networks
 from karu.httpclient.errors import HttpRetryWarning
 from karu.httpclient.response import HttpResponse
 from karu.tracing.context import active_traceparent, active_tracer, extract_url_span_attrs
@@ -58,8 +59,13 @@ class Client:
     _retry_non_idempotent: bool | None = None
     _follow_redirects: bool = False
     _transport: httpx2.AsyncBaseTransport | None = None
+    _public_only: tuple[IPNetwork, ...] | None = None
     _client: httpx2.AsyncClient | None = field(default=None, repr=False, compare=False)
     _pool: ClientPool = field(default_factory=ClientPool, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._public_only is not None and self._transport is not None:
+            raise ValueError("public_only() can't check the connections of a with_transport().")
 
     def _clone(self, **changes: Any) -> Self:
         return replace(self, _client=None, **changes)
@@ -151,11 +157,24 @@ class Client:
     def with_follow_redirects(self, flag: bool = True) -> Self:
         return self._clone(_follow_redirects=flag)
 
+    def public_only(self, *, allow: Iterable[str | IPNetwork] = ()) -> Self:
+        """Refuse to connect to anything but public addresses, for URLs that users supply.
+
+        A request to a loopback, private, link-local or other special address raises
+        :class:`BlockedAddressError`, redirects included, and environment proxies are not used.
+        ``allow`` lists networks to accept too, such as ``"127.0.0.0/8"`` in development.
+        """
+        # A pool of its own, so that close() leaves the connections of this client alone.
+        return self._clone(_public_only=allowed_networks(allow), _pool=ClientPool())
+
     def with_transport(self, transport: httpx2.AsyncBaseTransport | None) -> Self:
         return self._clone(_transport=transport)
 
     def _build_client(self, transport: httpx2.AsyncBaseTransport | None) -> httpx2.AsyncClient:
         timeout_cfg = httpx2.Timeout(self._timeout, connect=self._connect_timeout)
+        # The test fake passes its own transport here, and it connects to nothing.
+        if transport is None and self._public_only is not None:
+            transport = PublicOnlyTransport(self._public_only)
         return httpx2.AsyncClient(
             timeout=timeout_cfg,
             follow_redirects=self._follow_redirects,

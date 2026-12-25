@@ -101,6 +101,8 @@ def _describe(
 class MailFake(InstalledFake):
     """Record mail sent or queued on a single Mailer without invoking transports."""
 
+    reads = ("sent", "queued", "sent_messages", "queued_messages")
+
     def __init__(self, mailer: Mailer) -> None:
         super().__init__(partial(swap_interceptor, mailer), self._intercept)
         self._sent: list[_Recorded] = []

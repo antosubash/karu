@@ -1,0 +1,85 @@
+"""Dates and numbers per language, and warnings for missing template variables."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from karu import App, Options
+from karu.config.env import read_testing_env
+from karu.i18n import format_currency, format_date, format_datetime, format_time, set_locale
+from karu.view import ViewEngine
+
+_MOMENT = dt.datetime(2026, 3, 1, 23, 30)
+
+
+def _app(tmp_path: Path, **env: str) -> App:
+    (tmp_path / "locales" / "de" / "LC_MESSAGES").mkdir(parents=True)
+    return App(Options(env=read_testing_env(env), locales_path=str(tmp_path / "locales")))
+
+
+async def test_formats_follow_the_language_and_the_app_timezone(tmp_path: Path) -> None:
+    app = _app(tmp_path, APP_TIMEZONE="Europe/Berlin")
+    async with app.scope():
+        assert format_date(_MOMENT) == "Mar 2, 2026"
+        assert format_date(_MOMENT.date()) == "Mar 1, 2026"
+        set_locale("de")
+        assert format_date(_MOMENT, "long") == "2. März 2026"
+        assert "00:30" in format_datetime(_MOMENT)
+        assert format_currency(Decimal("1234.5"), "eur") == "1.234,50\xa0€"
+        with pytest.raises(TypeError, match="missing value"):
+            format_date(None)  # ty: ignore[invalid-argument-type]
+
+
+async def test_an_unsupported_language_says_how_to_add_it(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    async with app.scope():
+        with pytest.raises(ValueError, match="i18n:extract fr"):
+            set_locale("fr")
+        with pytest.raises(ValueError, match=r"\)\.$"):
+            set_locale("$(rm -rf)")
+
+
+def _render(tmp_path: Path, template: str, **env: object) -> str:
+    (tmp_path / "page.html").write_text(template, encoding="utf-8")
+    return ViewEngine(tmp_path, **env).render("page")  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("template", ["{{ typo }}", "{% for x in typo %}{% endfor %}"])
+def test_missing_variables_are_warned_about_in_development(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, template: str
+) -> None:
+    with caplog.at_level(logging.WARNING, "karu.view"):
+        assert _render(tmp_path, template, app_env="local") == ""
+    assert "'typo' is undefined" in caplog.text
+
+
+def test_testing_for_a_variable_and_production_stay_silent(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    checks = "{% if typo %}x{% endif %}{{ typo is defined }}{{ typo|default('d') }}"
+    with caplog.at_level(logging.WARNING, "karu.view"):
+        assert _render(tmp_path, checks, app_env="local") == "Falsed"
+        assert _render(tmp_path, "{{ typo }}{{ typo|dateformat }}", app_env="production") == ""
+    assert not caplog.records
+
+
+async def test_filters_on_literals_follow_each_language_and_plain_times_have_no_zone(
+    tmp_path: Path,
+) -> None:
+    app = _app(tmp_path)
+    (tmp_path / "page.html").write_text("{{ 1234.5|decimalformat }}", encoding="utf-8")
+    engine = ViewEngine(tmp_path)
+    async with app.scope():
+        assert engine.render("page") == "1,234.5"
+        set_locale("de")
+        assert engine.render("page") == "1.234,5"
+        assert format_time(dt.time(9, 0), "short") == "09:00"
+        with pytest.raises(ValueError, match="no time zone"):
+            format_time(dt.time(9, 0), "full")
+        with pytest.raises(ValueError, match="no time zone"):
+            format_time(dt.time(9, 0), "HH:mm zzzz")

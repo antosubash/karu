@@ -6,8 +6,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from karu._boot_lifecycle import log_app_warning
 from karu._internal.callables import resolve_option_or_factory
 from karu._internal.clock import AppClockProxy
+from karu._internal.errors import StartupError
 from karu._internal.fs import resolve_app_dir
 from karu._internal.redis_config import check_connection
 
@@ -48,7 +50,7 @@ def _resolve_backend_name(raw: str, custom: set[str], builtins: frozenset[str]) 
     return name if name in custom or name.lower() not in builtins else name.lower()
 
 
-def _s3_config(cfg: FilesystemsConfig) -> S3Config:
+def _s3_config(cfg: FilesystemsConfig, **changes: Any) -> S3Config:
     from karu.storage.s3 import S3Config
 
     return S3Config(
@@ -62,6 +64,19 @@ def _s3_config(cfg: FilesystemsConfig) -> S3Config:
         force_path_style=cfg.s3_force_path_style,
         connect_timeout=cfg.s3_connect_timeout,
         timeout=cfg.s3_timeout,
+        **changes,
+    )
+
+
+def _public_s3_config(cfg: FilesystemsConfig) -> S3Config:
+    """The public disk in the bucket: its URL setting is a CDN address if it has a host."""
+    url = cfg.public_url if "://" in cfg.public_url else ""
+    return _s3_config(
+        cfg,
+        prefix=cfg.s3_public_prefix.strip().strip("/"),
+        public=True,
+        public_url=url,
+        cache_control=cfg.public_cache_control,
     )
 
 
@@ -128,6 +143,9 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
         errors.append(ValueError(f"Unsupported FILESYSTEM_DISK: {disk!r}."))
     elif disk == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip():
         errors.append(ValueError("FILESYSTEM_DISK is 's3' but S3_BUCKET is not configured."))
+    wants_bucket = cfg.filesystems.public_driver == "s3" and "public" not in custom_disks
+    if wants_bucket and not cfg.filesystems.s3_bucket.strip():
+        errors.append(ValueError("STORAGE_PUBLIC_DRIVER is 's3' but S3_BUCKET is not set."))
     if cfg.filesystems.s3_bucket.strip() and "s3" not in custom_disks:
         try:
             _s3_config(cfg.filesystems)
@@ -178,6 +196,19 @@ def init_services_state(app: Any, registrar: Any) -> None:
         wire_searchable_models(app)
 
 
+def check_storage_mounts(app: Any, router: Any) -> None:
+    """Refuse a mounted private disk whose URLs the route can't accept, and warn about public."""
+    if not any(hasattr(route.handler, "__karu_storage_mount__") for route in router.routes):
+        return
+    from karu.storage.routes import check_storage_mounts as check
+
+    errors, warnings = check(app, router.routes)
+    if errors:
+        raise StartupError(errors)
+    for warning in warnings:
+        log_app_warning(app.logger, "storage.url_mismatch", warning)
+
+
 def build_storage(app: Any) -> Any:
     """Create the per-App StorageManager lazily from FilesystemsConfig and overrides."""
     from karu.storage.local import LocalDisk
@@ -201,7 +232,9 @@ def build_storage(app: Any) -> Any:
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
-    if "public" not in app._disks:
+    if "public" not in app._disks and cfg.public_driver == "s3":
+        disks["public"] = S3Disk(_public_s3_config(cfg), clock=clock_proxy)
+    elif "public" not in app._disks:
         base_url, url_prefix = split_storage_url(cfg.public_url)
         disks["public"] = LocalDisk(
             resolve_app_dir(app, cfg.public_root),
@@ -211,6 +244,7 @@ def build_storage(app: Any) -> Any:
             base_url=base_url,
             encrypter=app.encrypter,
             clock=clock_proxy,
+            cache_control=cfg.public_cache_control,
         )
     if "memory" not in app._disks:
         disks["memory"] = MemoryDisk(

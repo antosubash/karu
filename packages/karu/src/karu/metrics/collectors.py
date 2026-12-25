@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hmac
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +35,8 @@ __all__ = [
 ]
 
 
+# Seconds. Prometheus gives a whole scrape 10 by default.
+_STORE_TIMEOUT = 2.0
 _STANDARD_HTTP_METHODS = frozenset(
     {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"}
 )
@@ -103,12 +107,19 @@ def _collect_db_pool_stats(app: Any, builtin: BuiltinMetrics) -> None:
         _sample_engine_pool(replica, f"replica_{idx}", builtin)
 
 
+async def _report_count(gauge: Gauge, count: Awaitable[int], **labels: str) -> None:
+    """Report a count from the queue's store, or nothing while the store doesn't answer."""
+    try:
+        async with asyncio.timeout(_STORE_TIMEOUT):
+            gauge.set(float(await count), **labels)
+    except Exception:
+        gauge.remove(**labels)  # the last number may be wrong by now
+
+
 async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
     if builtin.queue_depth is None:
         return
-    manager = getattr(app, "_queue", None)
-    if manager is None:
-        return
+    manager = app.queue
     builtin.known_queues.add(manager.default_queue)
     with contextlib.suppress(Exception):
         drv = manager.use()
@@ -123,9 +134,7 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
         if depth_fn is None:
             return
         for qname in tuple(sorted(builtin.known_queues)):
-            with contextlib.suppress(Exception):
-                depth = await depth_fn(qname)
-                builtin.queue_depth.set(float(depth), queue=qname)
+            await _report_count(builtin.queue_depth, depth_fn(qname), queue=qname)
 
 
 async def _collect_failed_jobs(app: Any, builtin: BuiltinMetrics) -> None:
@@ -144,8 +153,7 @@ async def _collect_failed_jobs(app: Any, builtin: BuiltinMetrics) -> None:
             continue
         # Without ``failed_count()``, every scrape would read all the failed jobs.
         if callable(count := getattr(driver, "failed_count", None)):
-            with contextlib.suppress(Exception):
-                builtin.queue_failed_jobs.set(float(await count()), connection=name)
+            await _report_count(builtin.queue_failed_jobs, count(), connection=name)
 
 
 def setup_app_metrics(app: Any, config: MetricsConfig) -> tuple[MetricsRegistry, BuiltinMetrics]:

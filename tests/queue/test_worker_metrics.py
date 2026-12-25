@@ -135,6 +135,47 @@ async def test_failed_jobs_of_a_shared_connection_are_reported_too() -> None:
     assert 'karu_queue_failed_jobs{connection="memory"}' not in body
 
 
+async def test_an_unreachable_store_reports_nothing_instead_of_the_last_numbers() -> None:
+    class _Shared:
+        is_shared = True
+        broken: str = ""
+
+        async def push(self, envelope: Any) -> None: ...
+
+        async def _count(self) -> int:
+            if self.broken == "hangs":
+                await asyncio.sleep(60)
+            if self.broken:
+                raise ConnectionError("down")
+            return 3
+
+        async def failed_count(self) -> int:
+            return await self._count()
+
+        async def pending_count(self, queue: str) -> int:
+            return await self._count()
+
+    driver = _Shared()
+    app = App(
+        Options(
+            env=read_testing_env({"QUEUE_DRIVER": "audit"}),
+            metrics=MetricsConfig(),
+            queue_connections={"audit": driver},
+        )
+    )
+    async with app:
+        assert app.metrics is not None
+        body = await app.metrics.render_async()
+        assert 'karu_queue_failed_jobs{connection="audit"} 3' in body
+        assert 'karu_queue_depth{queue="default"} 3' in body
+        for driver.broken in ("raises", "hangs"):
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr("karu.metrics.collectors._STORE_TIMEOUT", 0.01)
+                body = await app.metrics.render_async()
+            assert "karu_queue_failed_jobs{" not in body
+            assert "karu_queue_depth{" not in body
+
+
 def test_an_idle_pool_has_no_overflow() -> None:
     _, builtin = setup_app_metrics(SimpleNamespace(), MetricsConfig())
     assert isinstance(builtin, BuiltinMetrics)

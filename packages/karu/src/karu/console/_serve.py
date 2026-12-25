@@ -132,8 +132,12 @@ async def serve_in_background(
 
     An address that can't be used raises ``OSError``.
     """
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.create_server((host, port), family=family) as sock:
+    ipv6 = ":" in host
+    with socket.create_server(
+        (host, port),
+        family=socket.AF_INET6 if ipv6 else socket.AF_INET,
+        dualstack_ipv6=ipv6 and socket.has_dualstack_ipv6(),
+    ) as sock:
         config = uvicorn.Config(
             app,
             lifespan=lifespan,

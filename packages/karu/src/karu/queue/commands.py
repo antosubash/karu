@@ -125,7 +125,8 @@ class QueueWorkCommand:
                         serve_metrics(c.app, host=host, port=metrics_port)
                     )
                 except OSError as exc:
-                    c.error(f"Can't serve metrics on {url_host(host)}:{metrics_port}: {exc}")
+                    reason = str(exc) or "the server didn't start in time"
+                    c.error(f"Can't serve metrics on {url_host(host)}:{metrics_port}: {reason}")
                     return 1
                 c.info(f"Serving metrics at {url}")
             processed = await worker.run()

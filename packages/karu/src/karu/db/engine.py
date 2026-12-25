@@ -10,7 +10,8 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import event
+from sqlalchemy.exc import InvalidatePoolError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
@@ -65,6 +66,37 @@ def _build_psycopg_async_creator(
     return _async_creator
 
 
+IDLE_PRE_PING_SECONDS = 10.0
+
+
+def _configure_idle_pre_ping(
+    engine: AsyncEngine,
+    *,
+    idle_seconds: float = IDLE_PRE_PING_SECONDS,
+) -> None:
+    """Ping pooled connections on checkout only after they have sat idle for ``idle_seconds``."""
+    sync_engine = engine.sync_engine
+    dialect: Any = sync_engine.dialect
+
+    @event.listens_for(sync_engine, "checkin")
+    def _on_checkin(_dbapi_conn: Any, connection_record: Any) -> None:
+        connection_record.info["karu_checkin_at"] = time.monotonic()
+
+    @event.listens_for(sync_engine, "checkout")
+    def _on_checkout(dbapi_conn: Any, connection_record: Any, _connection_proxy: Any) -> None:
+        last_checkin = connection_record.info.get("karu_checkin_at")
+        if last_checkin is None or (time.monotonic() - last_checkin) < idle_seconds:
+            return
+        try:
+            alive = dialect.do_ping(dbapi_conn)
+        except Exception as exc:
+            if dialect.is_disconnect(exc, dbapi_conn, None):
+                raise InvalidatePoolError() from exc
+            raise
+        if not alive:
+            raise InvalidatePoolError()
+
+
 def create_async_db_engine(
     url: str,
     *,
@@ -108,13 +140,13 @@ def create_async_db_engine(
     else:
         kwargs: dict[str, Any] = {
             "hide_parameters": True,
-            "pool_pre_ping": True,
             "pool_size": pool_size,
             "max_overflow": max_overflow,
         }
         if password_provider is not None:
             kwargs["async_creator"] = _build_psycopg_async_creator(sa_url, password_provider)
         engine = create_async_engine(sa_url, **kwargs)
+        _configure_idle_pre_ping(engine)
         dialect: Any = engine.dialect
         dialect.ischema_names = {**dialect.ischema_names, "vector": VectorType}
 

@@ -666,3 +666,66 @@ async def test_sqlite_standalone_reads_skip_begin(tmp_path: Path) -> None:
             event.remove(db.primary_engine.sync_engine, "before_cursor_execute", _record)
     finally:
         await db.close()
+
+
+async def test_idle_pre_ping_skips_hot_and_replaces_stale_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from karu.db import engine as engine_mod
+
+    now = [100.0]
+    monkeypatch.setattr(engine_mod.time, "monotonic", lambda: now[0])
+
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'ping.db'}")))
+    try:
+        engine_mod._configure_idle_pre_ping(db.primary_engine, idle_seconds=10.0)
+        dialect = db.primary_engine.sync_engine.dialect
+        ping_results = [True, False]
+        pings = 0
+
+        def fake_do_ping(_conn: Any) -> bool:
+            nonlocal pings
+            pings += 1
+            return ping_results.pop(0) if ping_results else True
+
+        monkeypatch.setattr(dialect, "do_ping", fake_do_ping)
+
+        # 1. Fresh connection checkout skips pre-ping.
+        async with db.primary_engine.connect() as conn:
+            assert (await conn.execute(sa.text("SELECT 1"))).scalar_one() == 1
+        assert pings == 0
+
+        # 2. Hot reuse (< idle_seconds) skips pre-ping.
+        now[0] += 5.0
+        async with db.primary_engine.connect() as conn:
+            assert (await conn.execute(sa.text("SELECT 1"))).scalar_one() == 1
+        assert pings == 0
+
+        # 3. Idle connection (>= idle_seconds) runs do_ping and stays healthy when True.
+        now[0] += 15.0
+        async with db.primary_engine.connect() as conn:
+            assert (await conn.execute(sa.text("SELECT 1"))).scalar_one() == 1
+        assert pings == 1
+
+        # 4. Dead idle connection (do_ping -> False) invalidates and seamlessly reconnects.
+        now[0] += 15.0
+        async with db.primary_engine.connect() as conn:
+            assert (await conn.execute(sa.text("SELECT 1"))).scalar_one() == 1
+        assert pings == 2
+
+        # 5. Disconnect exception raised by do_ping invalidates and reconnects too.
+        def failing_do_ping(_conn: Any) -> bool:
+            nonlocal pings
+            pings += 1
+            raise ConnectionResetError("server closed connection")
+
+        monkeypatch.setattr(dialect, "do_ping", failing_do_ping)
+        monkeypatch.setattr(
+            dialect, "is_disconnect", lambda exc, _conn, _cur: isinstance(exc, ConnectionResetError)
+        )
+        now[0] += 15.0
+        async with db.primary_engine.connect() as conn:
+            assert (await conn.execute(sa.text("SELECT 1"))).scalar_one() == 1
+        assert pings == 3
+    finally:
+        await db.close()

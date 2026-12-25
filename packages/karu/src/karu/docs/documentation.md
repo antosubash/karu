@@ -86,7 +86,7 @@ uv run python main.py serve
 uv run pytest
 ```
 
-`serve --reload` restarts the server when Python code, `.env` or translations change. `queue:work`, `schedule:work` and `reverb:start` take `--reload` too. It is for development. Templates and front-end files need no restart.
+`serve --reload` restarts the server when Python code, `.env` or translations change. `queue:work`, `schedule:work` and `reverb:start` take `--reload` too. It is for development. Templates and front-end files need no restart. On Windows a restart ends the process at once, so a running job is cut off and retried later.
 
 Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:event`, `make:listener`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (see [Async and Operations](async-and-operations.md#generators-make)).
 

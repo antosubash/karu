@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import signal
 import subprocess
@@ -12,8 +13,12 @@ from pathlib import Path
 from queue import Empty, Queue
 
 import pytest
+from rich.console import Console as RichConsole
 from watchfiles import Change
 
+from karu import App, Options
+from karu.config.env import read_testing_env
+from karu.console import Console
 from karu.console._reload import _SourceFilter
 from karu.console._serve import shown_host
 
@@ -97,11 +102,21 @@ def test_reload_restarts_after_a_change_and_stops_on_sigterm(
         ("locales/fr/LC_MESSAGES/messages.po", True),
         ("resources/views/app.html", False),
         ("storage/generated.py", False),
+        ("app/storage/disks.py", True),
         (".venv/lib/thing.py", False),
     ],
 )
 def test_reload_watches_what_a_restart_picks_up(path: str, watched: bool) -> None:
-    assert _SourceFilter()(Change.modified, f"/srv/app/{path}") is watched
+    root = Path("/srv/storage/app")
+    assert _SourceFilter(root)(Change.modified, str(root / path)) is watched
+
+
+async def test_reload_is_refused_for_arguments_given_in_code(tmp_path: Path) -> None:
+    out = io.StringIO()
+    app = App(Options(base_path=tmp_path, env=read_testing_env()))
+    console = Console(app=app, console=RichConsole(file=out, force_terminal=False))
+    assert await console.arun(("serve", "--reload")) == 1
+    assert "from the command line" in out.getvalue()
 
 
 @pytest.mark.parametrize(

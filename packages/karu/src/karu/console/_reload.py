@@ -20,7 +20,9 @@ __all__ = ["RELOAD_OPTION", "reload_wanted", "run_reloading"]
 # Set in the child, so it runs the command instead of watching again.
 _CHILD_ENV = "KARU_RELOAD_CHILD"
 # A server holding an open stream would otherwise delay every restart.
-_SERVER_GRACE = 3.0
+_SERVER_DRAIN = 3.0
+# What the child gets on top, to run its shutdown hooks before it is killed.
+_HOOK_GRACE = 5.0
 
 RELOAD_OPTION = click.Option(
     ["--reload"],
@@ -32,12 +34,19 @@ RELOAD_OPTION = click.Option(
 class _SourceFilter(DefaultFilter):
     """Changes a restart picks up. Templates and front-end files are reloaded without one."""
 
-    ignore_dirs = (*DefaultFilter.ignore_dirs, "storage")
+    def __init__(self, root: Path) -> None:
+        super().__init__()
+        self._root = root
 
     def __call__(self, change: Change, path: str) -> bool:
         name = Path(path).name
-        watched = name == ".env" or name.endswith((".py", ".po"))
-        return watched and super().__call__(change, path)
+        if name != ".env" and not name.endswith((".py", ".po")):
+            return False
+        # Only folders inside the app count: the app itself may sit under an ignored name.
+        inside = os.path.relpath(path, self._root)
+        if Path(inside).parts[0] == "storage":  # what the app writes while it runs
+            return False
+        return super().__call__(change, inside)
 
 
 def reload_wanted(command: Command, c: ConsoleContext) -> bool:
@@ -47,18 +56,20 @@ def reload_wanted(command: Command, c: ConsoleContext) -> bool:
     return declared and not in_child and bool(c.params.get("reload"))
 
 
-def _grace(command: Command, c: ConsoleContext) -> float:
+def _child_settings(command: Command, c: ConsoleContext) -> tuple[dict[str, str], float]:
+    """The child's extra environment, and how long it has to stop before it is killed."""
+    configured = c.app.config.server.shutdown_timeout
     if getattr(command, "manages_lifespan", False):
-        return _SERVER_GRACE
+        drain = min(configured, _SERVER_DRAIN)
+        return {"SERVER_SHUTDOWN_TIMEOUT": str(drain)}, drain + _HOOK_GRACE
     # A worker gets the time it would get on any other stop, to finish its jobs.
     timeout = c.params.get("shutdown_timeout")
-    return (c.app.config.server.shutdown_timeout if timeout is None else timeout) + 5.0
+    return {}, (configured if timeout is None else timeout) + _HOOK_GRACE
 
 
-async def _start() -> asyncio.subprocess.Process:
-    return await asyncio.create_subprocess_exec(
-        sys.executable, *sys.orig_argv[1:], env={**os.environ, _CHILD_ENV: "1"}
-    )
+async def _start(extra: dict[str, str]) -> asyncio.subprocess.Process:
+    env = {**os.environ, **extra, _CHILD_ENV: "1"}
+    return await asyncio.create_subprocess_exec(sys.executable, *sys.orig_argv[1:], env=env)
 
 
 async def _stop(process: asyncio.subprocess.Process, grace: float) -> None:
@@ -83,20 +94,30 @@ async def _report_exit(process: asyncio.subprocess.Process, c: ConsoleContext) -
 
 async def run_reloading(command: Command, c: ConsoleContext) -> int:
     """Run ``command`` again in a child process after every change, until a stop signal."""
+    if "--reload" not in sys.orig_argv:
+        # The child is this process's command line again, which would not be this command.
+        c.error("--reload works from the command line, not from arguments given in code.")
+        return 1
     root = resolve_app_root(c.app)
-    grace = _grace(command, c)
+    extra, grace = _child_settings(command, c)
     stop = asyncio.Event()
     with stop_on_signals(stop):
         c.info(f"Watching {root} for changes.")
-        process = await _start()
+        process = await _start(extra)
         report = asyncio.create_task(_report_exit(process, c))
         try:
-            async for changes in awatch(root, watch_filter=_SourceFilter(), stop_event=stop):
+            watcher = awatch(
+                root,
+                watch_filter=_SourceFilter(root),
+                stop_event=stop,
+                ignore_permission_denied=True,
+            )
+            async for changes in watcher:
                 names = sorted({os.path.relpath(path, root) for _, path in changes})
                 report.cancel()
                 c.info(f"Reloading: {', '.join(names[:3])} changed.")
                 await _stop(process, grace)
-                process = await _start()
+                process = await _start(extra)
                 report = asyncio.create_task(_report_exit(process, c))
         finally:
             report.cancel()

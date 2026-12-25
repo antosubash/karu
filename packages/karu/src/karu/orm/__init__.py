@@ -1,6 +1,6 @@
 """Building blocks for models written with SQLAlchemy's ORM."""
 
-from karu.orm._output import HIDDEN
+from karu.orm._output import HIDDEN, hidden_fields
 from karu.orm.events import (
     Created,
     Creating,
@@ -16,7 +16,7 @@ from karu.orm.events import (
     muted,
 )
 from karu.orm.model import Model, SoftDeletes, Timestamps, UlidKey, Uuid7Key
-from karu.orm.pagination import cursor_paginate, from_route, paginate, simple_paginate
+from karu.orm.pagination import cursor_paginate, from_key, from_route, paginate, simple_paginate
 from karu.orm.session import force_delete
 from karu.orm.types import EncryptedText, Json, Numeric, TimeOfDay, UtcDateTime, Uuid
 
@@ -45,7 +45,9 @@ __all__ = [
     "Uuid7Key",
     "cursor_paginate",
     "force_delete",
+    "from_key",
     "from_route",
+    "hidden_fields",
     "is_muted",
     "muted",
     "paginate",

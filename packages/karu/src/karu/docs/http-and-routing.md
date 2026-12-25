@@ -127,7 +127,7 @@ app = App(
 
 - the models given to `request.validate()`, `request.validate_query()` and `validate_request()`. On `GET` and `DELETE`, the fields of a `validate()` model are query parameters. When a model can't be told from the source, building the document warns; declare it with `query=` or `request_body=`.
 - the status of the returned response: `201` for `created()`, `204` for `no_content()`, or the `status=` you give as a number. Declare any other with `response_status=`.
-- the errors it raises: `abort()`, `raise` of an `HttpError`, `authorize()` (`403`), `cursor_paginate()` (`400`), and `from_route()`, `find_or_fail()`, `first_or_fail()` and `get_one()` (`404`).
+- the errors it raises: `abort()`, `raise` of an `HttpError`, `authorize()` (`403`), `cursor_paginate()` (`400`), and `from_route()`, `from_key()`, `find_or_fail()`, `first_or_fail()` and `get_one()` (`404`).
 
 Karu also lists `404` for a path with parameters, `422` for validated input, `401` and `403` for authentication middleware, and `429` for `Throttle`. Errors have the schema `KaruError` (`{"message": ...}`) or, for `422`, `KaruValidationError` (`message` and `errors`). With your own `Errors(render=...)` they are listed without a schema. Declare others with `responses={409: None}`.
 

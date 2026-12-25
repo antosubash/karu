@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from decimal import Decimal
+from enum import Enum
 from typing import Any, cast
 
 import sqlalchemy as sa
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 from sqlalchemy.exc import InvalidRequestError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, Mapper
+from sqlalchemy.types import TypeEngine
 
 from karu._internal.errors import model_not_found
 from karu.db.errors import DBError, is_unusable_value
@@ -29,7 +32,7 @@ from karu.pagination.cursor import (
 from karu.pagination.paginator import Paginator, SimplePaginator, check_page_args
 from karu.strings import snake
 
-__all__ = ["cursor_paginate", "from_route", "paginate", "simple_paginate"]
+__all__ = ["cursor_paginate", "from_key", "from_route", "paginate", "simple_paginate"]
 
 
 async def paginate[T](
@@ -105,30 +108,49 @@ async def cursor_paginate[T](
 
 
 async def from_route[M](
-    session: AsyncSession,
-    model: type[M] | sa.Select[M],
-    request: Any,
-    param: str | None = None,
+    session: AsyncSession, model: type[M] | sa.Select[M], request: Any, param: str | None = None
 ) -> M:
     """Return the model whose key is in a route parameter, or answer with a 404.
 
     The parameter is ``param``, or the model's name, such as ``{blog_post}`` for ``BlogPost``.
+    The rest is as in ``from_key()``.
+    """
+    query = model if isinstance(model, sa.Select) else sa.select(model)
+    name = param or snake(_entity(query)[1].class_.__name__)
+    return await from_key(session, query, request.path_value(name))
 
-    The key is the primary key, or the attribute that ``__route_key__`` names. Pass a ``select()``
-    to load relations or to narrow down what can be found.
+
+async def from_key[M](
+    session: AsyncSession,
+    model: type[M] | sa.Select[M],
+    key: str | None,
+    *,
+    by: InstrumentedAttribute[Any] | None = None,
+) -> M:
+    """Return the model with a key that a visitor sent as text, or answer with a 404.
+
+    A key that is None, because the visitor sent none, is a 404 too.
+
+    The key is ``by``, or else the attribute that ``__route_key__`` names, or the primary key.
+    Pass a ``select()`` to load relations or to narrow down what can be found.
     """
     query = model if isinstance(model, sa.Select) else sa.select(model)
     entity, mapper = _entity(query)
     kind = mapper.class_
-    route_key = getattr(kind, "__route_key__", None)
-    column = getattr(entity, route_key) if route_key else _primary_key(query)[0]
-    value = request.path_value(param or snake(kind.__name__))
+    if key is None:
+        raise model_not_found(kind)
+    if by is None:
+        by = _route_key(query, entity, kind)
     try:
-        key = TypeAdapter(column.type.python_type).validate_python(value)
-        # unique() because a list that is loaded with a join repeats its row.
-        found = (await session.scalars(query.where(column == key))).unique().first()
-    except ValidationError as exc:
+        value = _key_value(by.type, key, session.get_bind().dialect)
+    except (ValueError, LookupError, OverflowError) as exc:
         raise model_not_found(kind) from exc
+    narrowed = query.where(by == value)
+    if len(narrowed.get_final_froms()) > len(query.get_final_froms()):
+        raise ValueError(f"The query doesn't select from the model or alias that {by} belongs to.")
+    try:
+        # unique() because a list that is loaded with a join repeats its row.
+        found = (await session.scalars(narrowed)).unique().first()
     except (DBError, SQLAlchemyError, OverflowError) as exc:
         if is_unusable_value(exc):
             raise model_not_found(kind) from exc
@@ -136,6 +158,62 @@ async def from_route[M](
     if found is None:
         raise model_not_found(kind)
     return found
+
+
+def _route_key(query: sa.Select[Any], entity: Any, kind: type[Any]) -> InstrumentedAttribute[Any]:
+    if name := getattr(kind, "__route_key__", None):
+        return getattr(entity, name)
+    first, *others = _primary_key(query)
+    if others:
+        raise ValueError(
+            f"{kind.__name__} has a primary key of several columns. "
+            "Name one that is unique, with by= or __route_key__."
+        )
+    return first
+
+
+def _key_value(kind: TypeEngine[Any], key: str, dialect: sa.Dialect) -> Any:
+    """Return the value that ``key`` writes, or raise an error if the column can't have it.
+
+    This is found out before the query, because PostgreSQL ends the transaction of a query with a
+    value that it refuses, and because an error then could also come from the caller's own query.
+    """
+    if isinstance(kind, sa.Enum) and not kind.enum_class:
+        value = kind.enums[kind.enums.index(key)]
+    elif issubclass(kind.python_type, Enum):
+        value = next((member for member in kind.python_type if str(member.value) == key), None)
+        if value is None:
+            value = _converted(kind.python_type, key)  # an enum can accept more than its values
+    else:
+        key.encode()  # refuses text that isn't Unicode
+        value = TypeAdapter(kind.python_type).validate_python(key)
+    fitting = kind.dialect_impl(dialect)
+    to_send = fitting.bind_processor(dialect)
+    sent = _converted(to_send, value) if to_send else value
+    if dialect.name == "postgresql":
+        _check_range(fitting, sent)
+    return value
+
+
+def _converted(convert: Callable[[Any], Any], value: Any) -> Any:
+    try:
+        return convert(value)
+    except TypeError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _check_range(kind: TypeEngine[Any], value: Any) -> None:
+    if isinstance(kind, sa.TypeDecorator):
+        kind = kind.impl_instance
+    if isinstance(value, str) and "\0" in value:
+        raise ValueError("PostgreSQL has no text with a NUL character.")
+    if isinstance(value, Decimal) and abs(value.adjusted()) > 16_000:  # the digits it can store
+        raise OverflowError(value)
+    if isinstance(kind, sa.Integer):
+        small, big = isinstance(kind, sa.SmallInteger), isinstance(kind, sa.BigInteger)
+        limit = 2 ** (15 if small else 63 if big else 31)
+        if not -limit <= value < limit:
+            raise OverflowError(value)
 
 
 async def _offset_page[T](
@@ -209,4 +287,4 @@ def _checked(column: Any, value: Any) -> Any:
 
 def _refused_by_type(exc: Exception) -> bool:
     """Return True if a column's type refused a value before it was sent to the database."""
-    return isinstance(exc.__cause__, (ValueError, TypeError))
+    return isinstance(exc.__cause__, (ValueError, TypeError, LookupError))

@@ -400,3 +400,7 @@ def test_a_broadcast_of_a_model_shows_only_what_a_response_would() -> None:
     sent = to_payload(Member(id=1, password="p", token="t"), computed=True)
 
     assert sent == {"id": 1, "team_id": None}
+
+
+def test_the_hidden_fields_of_a_model_can_be_listed() -> None:
+    assert orm.hidden_fields(Team) == {"api_key", "owners"}

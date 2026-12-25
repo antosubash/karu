@@ -1,4 +1,4 @@
-"""Starting a real browser for the end-to-end tests."""
+"""Starts the browser of the end-to-end tests, or skips them where there is none."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import os
 from typing import Any
 
 import pytest
+
+__all__ = ["import_playwright_async", "is_ci", "launch_chromium"]
 
 
 def is_ci() -> bool:

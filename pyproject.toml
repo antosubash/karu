@@ -65,7 +65,7 @@ known-first-party = ["karu", "karu_admin", "karu_pages", "app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages/karu-admin/tests", "packages/karu-pages/tests"]
-pythonpath = ["starter", "tests", "tests/e2e", "packages/karu-pages/tests"]
+pythonpath = ["starter", "tests", "packages/karu-pages/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"

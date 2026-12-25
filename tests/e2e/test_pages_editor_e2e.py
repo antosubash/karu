@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from browser import import_playwright_async, launch_chromium
+from browser_helpers import import_playwright_async, launch_chromium
 from pages_app import PASSWORD, app_options, create_user
 
 from karu.testing import live_server

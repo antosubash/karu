@@ -1,8 +1,9 @@
-"""The version that the release workflow gives to a release."""
+"""The version and changelog section that the release workflow gives to a release."""
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -105,3 +106,70 @@ def test_karu_is_published_after_its_add_ons_and_a_dry_run_publishes_nothing() -
     assert add_ons < set(jobs["publish-pypi"]["needs"])
     for name in (*add_ons, "publish-pypi"):
         assert "!inputs.dry_run" in jobs[name]["if"], name
+
+
+LINK = "[0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3\n"
+OLDER = f"## [0.0.3] - 2026-12-25\n\n- Old.\n\n{LINK}"
+
+
+def _name_release(
+    root: Path, changelog: str, event: str, dry_run: str = "false"
+) -> subprocess.CompletedProcess[str]:
+    (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    return subprocess.run(  # noqa: S603 - the workflow's own program
+        [sys.executable, "-c", _step_program("Name the release in CHANGELOG.md")],
+        cwd=root,
+        env=os.environ | {"EVENT_NAME": event, "VERSION": "0.0.4", "DRY_RUN": dry_run},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_release_moves_unreleased_changes_under_its_number(tmp_path: Path) -> None:
+    done = _name_release(tmp_path, f"## [Unreleased]\n\n- New.\n\n{OLDER}", "workflow_dispatch")
+
+    assert done.returncode == 0, done.stderr
+    changelog = (tmp_path / "CHANGELOG.md").read_text("utf-8")
+    assert re.match(
+        r"## \[Unreleased\]\n\n## \[0\.0\.4\] - \d{4}-\d{2}-\d{2}\n\n- New\.\n\n## \[0\.0\.3\]",
+        changelog,
+    ), changelog
+    assert (
+        f"[0.0.4]: https://github.com/antosubash/karu/compare/v0.0.3...v0.0.4\n{LINK}" in changelog
+    )
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "push"])
+def test_a_section_written_by_hand_is_left_alone(tmp_path: Path, event: str) -> None:
+    changelog = f"## [Unreleased]\n\n## [0.0.4] - 2026-12-26\n\n- New.\n\n{OLDER}"
+
+    done = _name_release(tmp_path, changelog, event)
+
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "CHANGELOG.md").read_text("utf-8") == changelog
+
+
+@pytest.mark.parametrize(
+    ("changelog", "event"),
+    [
+        (f"## [Unreleased]\n\n{OLDER}", "workflow_dispatch"),
+        (f"## [Unreleased]\n\n{LINK}", "workflow_dispatch"),
+        (f"## [Unreleased]\n\n## [0.0.4] - 2026-12-26\n\n{OLDER}", "workflow_dispatch"),
+        (f"## [Unreleased]\n\n- New.\n\n{OLDER}", "push"),
+    ],
+)
+def test_a_release_without_notes_stops(tmp_path: Path, changelog: str, event: str) -> None:
+    done = _name_release(tmp_path, changelog, event)
+
+    assert done.returncode != 0
+    assert (tmp_path / "CHANGELOG.md").read_text("utf-8") == changelog
+
+
+def test_a_dry_run_right_after_a_release_goes_on(tmp_path: Path) -> None:
+    done = _name_release(
+        tmp_path, f"## [Unreleased]\n\n{OLDER}", "workflow_dispatch", dry_run="true"
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "::warning::" in done.stdout

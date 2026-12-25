@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from browser import import_playwright_async, is_ci, launch_chromium
+from browser_helpers import is_ci, launch_chromium
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import FunctionModel
 
@@ -124,28 +124,6 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
         assert signal.getsignal(signal.SIGINT) == sigint_before
         await server.app.migrator().run()
         yield server.url, server.app
-
-
-@pytest.fixture
-async def browser_page() -> AsyncGenerator[tuple[Any, list[str], list[str]]]:
-    """Yield a real headless Chromium page along with collected console/page errors."""
-    playwright_async = import_playwright_async()
-    async with playwright_async.async_playwright() as pw:
-        browser = await launch_chromium(pw)
-        context = await browser.new_context()
-        page = await context.new_page()
-        console_errors: list[str] = []
-        page_errors: list[str] = []
-        page.on(
-            "console",
-            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-        )
-        page.on("pageerror", lambda err: page_errors.append(str(err)))
-        try:
-            yield page, console_errors, page_errors
-        finally:
-            await context.close()
-            await browser.close()
 
 
 @pytest.mark.e2e

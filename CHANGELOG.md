@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Errors:** when multiple packages or a package and the app register `Errors(report=...)` or `Errors(render=...)`, `merge_errors()` now calls every `report` hook (each isolated) and tries `render` hooks starting with the app's and then the packages' until one returns a `Response`.
 - **Queue:** `queue:failed` and `FailedJob.error` now summarize `ExceptionGroup` / `TaskGroup` failures (with or without a traceback) and exceptions whose messages embed chained tracebacks by the outer raised error.
 - **Workflows:** `ctx.child()`, `ctx.uuid()`, `ctx.now()`, `ctx.claim_token()`, `ctx.resume_url()`, and `ctx.inbox().drain()` now require an explicit `key=` when called in a side-by-side task (such as `asyncio.gather()`), preventing replayed runs from swapping saved results; `workflow:retry` also keeps already-handled failures untouched when code changes add a new failing step before them, and undoes earlier unhandled failures beside a refused `ctx.parallel()` in a single retry.
+- **Inertia:** with `InertiaMiddleware(render_errors=True)`, an Inertia form submission whose CSRF token expired (`419`) now redirects `303` back to the form with a refreshed `XSRF-TOKEN` cookie, `errors._csrf` (keeping typed input), and `flash.error`, displayed by the default `FlashBanner` layout in `starter` and `karu new`.
 
 ## [0.0.1] - 2026-12-25
 

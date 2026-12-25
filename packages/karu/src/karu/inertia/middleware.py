@@ -6,7 +6,11 @@ import inspect
 from dataclasses import replace
 from typing import Any
 
-from karu._internal.errors import ClientDisconnectedError, HttpError
+from karu._internal.errors import (
+    ClientDisconnectedError,
+    CSRFTokenMismatchError,
+    HttpError,
+)
 from karu._internal.scope import get_attr_without_masking
 from karu.i18n._translate import translate_detail
 from karu.inertia.page import relative_url
@@ -19,12 +23,31 @@ from karu.web.errors import (
     handle_error,
     public_error,
 )
+from karu.web.redirect import back as redirect_back
+from karu.web.redirect import is_safe_redirect
 from karu.web.request import Request
 from karu.web.response import Response
 
 __all__ = ["InertiaMiddleware"]
 
 _REDIRECT_303_METHODS: frozenset[str] = frozenset({"PUT", "PATCH", "DELETE"})
+_SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _has_return_target(request: Request) -> bool:
+    """Whether ``back(request)`` has a safe same-origin form page to return to."""
+    scheme = "https" if request.is_secure else "http"
+    referer = request.headers.get("referer", "")
+    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+        return True
+    sess = request.session
+    prev_fn = getattr(sess, "previous_url", None) if sess is not None else None
+    if callable(prev_fn):
+        prev_url = prev_fn()
+        return isinstance(prev_url, str) and is_safe_redirect(
+            prev_url, allowed_host=request.host, allowed_scheme=scheme
+        )
+    return False
 
 
 class InertiaMiddleware:
@@ -122,10 +145,28 @@ class InertiaMiddleware:
                     await request.report(bad_render_result(custom), phase="errors.render")
             public = public_error(exc)
             answer = public if isinstance(public, HttpError) else HttpError()
+            message = translate_detail(answer)
+            sess = request.session
+            if (
+                isinstance(answer, CSRFTokenMismatchError)
+                and request.is_inertia
+                and not request._json_only
+                and request.method not in _SAFE_METHODS
+                and sess is not None
+                and callable(getattr(sess, "flash_errors", None))
+                and _has_return_target(request)
+            ):
+                bag = request.headers.get("x-inertia-error-bag", "").strip() or "default"
+                sess.flash_errors({"_csrf": [message]}, bag=bag)
+                mgr.flash("error", message, request=request)
+                resp = redirect_back(request).with_status(303)
+                for key, val in answer.headers.items():
+                    resp = resp.with_header(key, val)
+                return resp
             resp = await mgr.render(
                 request,
                 mgr.error_component,
-                {"status": answer.status_code, "message": translate_detail(answer)},
+                {"status": answer.status_code, "message": message},
                 status=answer.status_code,
             )
             for key, val in answer.headers.items():

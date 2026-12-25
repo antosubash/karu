@@ -398,3 +398,110 @@ async def test_error_hooks_can_redirect_or_answer_with_another_error(
         resp.assert_status(403).assert_inertia("Error")
     else:
         resp.assert_status(404).assert_inertia("Error").where("message", "Nothing here.")
+
+
+async def test_inertia_csrf_mismatch_redirects_back_with_error_and_flash(tmp_path: Path) -> None:
+    from karu.session import ValidateCSRFToken
+
+    async def form_page(request: Request) -> Response:
+        return await inertia.render("Form", {}, request=request)
+
+    async def save(request: Request) -> Response:
+        return redirect("/form", status=303)
+
+    def routes(r: Router) -> None:
+        r.middleware(ValidateCSRFToken()).group(
+            lambda g: (g.get("/form", form_page), g.post("/form", save))
+        )
+
+    app = _app(tmp_path, routes)
+    async with TestClient(app) as client:
+        # Without any prior page or Referer, Inertia 419 still falls back to the Error page.
+        no_origin = await client.post(
+            "/form",
+            headers={"X-Inertia": "true", "X-Inertia-Version": "v1"},
+            json={"title": "Draft"},
+        )
+        no_origin.assert_status(419).assert_header("X-CSRF-Error", "token-mismatch")
+        no_origin.assert_inertia("Error").where("status", 419)
+
+        # After loading the form, an expired/wrong CSRF token redirects 303 back to the form.
+        await client.get("/form", headers={"X-Inertia": "true", "X-Inertia-Version": "v1"})
+        expired = await client.post(
+            "/form",
+            headers={
+                "X-Inertia": "true",
+                "X-Inertia-Version": "v1",
+                "X-XSRF-TOKEN": "stale-token",
+                "X-Inertia-Error-Bag": "noteForm",
+                "Referer": "http://localhost/form",
+            },
+            json={"title": "Keep me"},
+            follow_redirects=False,
+        )
+        expired.assert_status(303).assert_header("X-CSRF-Error", "token-mismatch")
+        assert expired.headers["location"] == "http://localhost/form"
+        fresh_token = client.cookies["XSRF-TOKEN"]
+        assert fresh_token and fresh_token != "stale-token"
+
+        reloaded = await client.get(
+            "/form",
+            headers={"X-Inertia": "true", "X-Inertia-Version": "v1"},
+        )
+        page = reloaded.assert_ok().assert_inertia("Form")
+        page.flash("error", "CSRF token mismatch.")
+        assert page.props["errors"] == {"noteForm": {"_csrf": ["CSRF token mismatch."]}}
+
+        # Resubmitting with the refreshed XSRF-TOKEN cookie succeeds immediately.
+        retried = await client.post(
+            "/form",
+            headers={
+                "X-Inertia": "true",
+                "X-Inertia-Version": "v1",
+                "X-XSRF-TOKEN": fresh_token,
+                "Referer": "http://localhost/form",
+            },
+            json={"title": "Keep me"},
+            follow_redirects=False,
+        )
+        retried.assert_status(303)
+        assert "x-csrf-error" not in retried.headers
+
+        # Non-Inertia HTML requests still receive the 419 Error page.
+        plain_html = await client.post(
+            "/form",
+            headers={"Accept": "text/html", "Referer": "http://localhost/form"},
+        )
+        plain_html.assert_status(419).assert_inertia("Error").where("status", 419)
+
+
+async def test_custom_error_renderer_still_wins_on_inertia_csrf_mismatch(tmp_path: Path) -> None:
+    from karu.session import ValidateCSRFToken
+
+    async def form_page(request: Request) -> Response:
+        return await inertia.render("Form", {}, request=request)
+
+    async def save(request: Request) -> Response:
+        return redirect("/form", status=303)
+
+    def render(_request: Request, _exc: BaseException) -> Response:
+        return Response(status=419, body=b"custom-419")
+
+    def routes(r: Router) -> None:
+        r.middleware(ValidateCSRFToken()).group(
+            lambda g: (g.get("/form", form_page), g.post("/form", save))
+        )
+
+    app = _app(tmp_path, routes, errors=Errors(render=render))
+    async with TestClient(app) as client:
+        await client.get("/form", headers={"X-Inertia": "true", "X-Inertia-Version": "v1"})
+        resp = await client.post(
+            "/form",
+            headers={
+                "X-Inertia": "true",
+                "X-Inertia-Version": "v1",
+                "Referer": "http://localhost/form",
+            },
+        )
+        assert resp.status_code == 419
+        assert resp.text == "custom-419"

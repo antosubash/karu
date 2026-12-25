@@ -647,3 +647,34 @@ async def test_starter_chat_streams_stops_and_survives_a_reload(
     await page.get_by_text("Ask something about your notes.").wait_for()
     assert console_errors == []
     assert page_errors == []
+
+
+@pytest.mark.e2e
+async def test_expired_csrf_keeps_form_input_and_shows_alert(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, console_errors, page_errors = browser_page
+
+    await page.goto(f"{base_url}/notes", wait_until="networkidle")
+    await page.get_by_label("Title").fill("Typed before expiry")
+    await page.get_by_label("Body").fill("Keep every word of this.")
+
+    # Simulate an expired session by clearing cookies in the browser context before submitting.
+    await page.context.clear_cookies()
+    await page.get_by_role("button", name="Save note").click()
+
+    alert = page.get_by_role("alert")
+    await alert.wait_for()
+    assert "CSRF token mismatch" in await alert.inner_text()
+    assert await page.get_by_label("Title").input_value() == "Typed before expiry"
+    assert await page.get_by_label("Body").input_value() == "Keep every word of this."
+
+    # The 303 redirect refreshed XSRF-TOKEN, so clicking Save note again succeeds immediately.
+    await page.get_by_role("button", name="Save note").click()
+    await page.get_by_role("heading", name="Typed before expiry").wait_for()
+    assert await page.get_by_label("Title").input_value() == ""
+    assert await page.get_by_role("alert").count() == 0
+    assert console_errors == []
+    assert page_errors == []

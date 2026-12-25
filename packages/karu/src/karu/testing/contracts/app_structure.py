@@ -233,7 +233,12 @@ def _takes_one_arg(fn: Callable[..., Any]) -> bool:
 
 def _listener(app: App, module: ModuleType, stem: str) -> Iterator[str]:
     found = _named(module, stem)
-    if not inspect.isfunction(found) or not _takes_one_arg(found):
+    if (
+        not inspect.isfunction(found)
+        or inspect.isgeneratorfunction(found)
+        or inspect.isasyncgenfunction(found)
+        or not _takes_one_arg(found)
+    ):
         yield (
             f"define `def {stem}(event: <Event>) -> None` or "
             f"`async def {stem}(event: <Event>) -> None`"

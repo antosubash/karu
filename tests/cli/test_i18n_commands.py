@@ -199,7 +199,10 @@ async def test_english_needs_no_translation(root: Path) -> None:
     folder = root / "locales" / "en" / "LC_MESSAGES"
     folder.mkdir(parents=True)
     assert (await _run(root, "i18n:check"))[0] == 0
-    await _run(root, "i18n:extract", "en")
+    extract_code, extract_out = await _run(root, "i18n:extract", "en")
+    assert extract_code == 0, extract_out
+    assert "source language; no translation needed" in extract_out
+    assert "to translate" not in extract_out
     code, output = await _run(root, "i18n:check")
     assert code == 0, output
 

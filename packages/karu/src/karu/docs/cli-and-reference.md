@@ -45,7 +45,7 @@ Every command supports:
 | `search:import` | `[index] [--chunk=<n>]` | Bulk-index registered searchable models |
 | `search:flush` | `[index]` | Remove all documents from one or all search indexes |
 | `search:status` | — | Display configured search engine and registered models |
-| `ai:prune` | `--days=<n>` | Delete saved AI conversations older than `<n>` days |
+| `ai:prune` | `--days=<n>` | Delete saved AI conversations older than `<n>` days *(registered when `karu[ai]` is installed)* |
 
 ### Database Commands (requires `karu[sqlite]` or `karu[postgres]`)
 

@@ -19,10 +19,13 @@ if TYPE_CHECKING:
     from karu.ai.capability import Karu
     from karu.ai.store import DatabaseConversationStore
     from karu.ai.streaming import chat, messages, user_scope
+    from karu.orm._ai_models import AIConversation, AIMessage
 
 __all__ = [
+    "AIConversation",
     "AIError",
     "AIManager",
+    "AIMessage",
     "AIPruneCommand",
     "DatabaseConversationStore",
     "Karu",
@@ -44,11 +47,22 @@ _LAZY_EXPORTS = MappingProxyType(
     }
 )
 
+# These only need SQLAlchemy (karu[db]), not pydantic-ai-slim.
+_ORM_LAZY_EXPORTS = MappingProxyType(
+    {
+        "AIConversation": "karu.orm._ai_models",
+        "AIMessage": "karu.orm._ai_models",
+    }
+)
+
 
 # Hidden from type checkers, which would read any name as ``Any``.
 if not TYPE_CHECKING:
 
     def __getattr__(name: str) -> Any:
+        orm_module = _ORM_LAZY_EXPORTS.get(name)
+        if orm_module is not None:
+            return getattr(importlib.import_module(orm_module), name)
         module_name = _LAZY_EXPORTS.get(name)
         if module_name is None:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

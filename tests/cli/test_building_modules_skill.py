@@ -192,3 +192,26 @@ def test_contract_app_structure_accepts_synchronous_listener(tmp_path: Path) -> 
     )
     done = run([sys.executable, "-m", "pytest", "-q", "tests/test_standards.py"], target)
     assert done.returncode == 0, done.stdout + done.stderr
+
+    # A generator function in app/listeners/ is rejected because Dispatcher never iterates it.
+    (target / "app/listeners/count_example_event.py").write_text(
+        "from collections.abc import Iterator\n"
+        "from app.events.example_event import ExampleEvent\n\n"
+        "def count_example_event(event: ExampleEvent) -> Iterator[None]:\n"
+        "    yield None\n",
+        encoding="utf-8",
+    )
+    bad = run([sys.executable, "-m", "pytest", "-q", "tests/test_standards.py"], target)
+    assert bad.returncode != 0
+    assert "count_example_event.py" in bad.stdout + bad.stderr
+
+    (target / "app/listeners/count_example_event.py").write_text(
+        "from collections.abc import AsyncIterator\n"
+        "from app.events.example_event import ExampleEvent\n\n"
+        "async def count_example_event(event: ExampleEvent) -> AsyncIterator[None]:\n"
+        "    yield None\n",
+        encoding="utf-8",
+    )
+    bad_async = run([sys.executable, "-m", "pytest", "-q", "tests/test_standards.py"], target)
+    assert bad_async.returncode != 0
+    assert "count_example_event.py" in bad_async.stdout + bad_async.stderr

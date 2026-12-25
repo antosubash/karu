@@ -20,8 +20,13 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from sqlalchemy import select as _sa_select
+from sqlalchemy.orm import DeclarativeBase as _DeclarativeBase
+from sqlalchemy.orm import Mapped as _Mapped
+from sqlalchemy.orm import mapped_column as _mapped_column
 
 from karu import App, Options, ai
+from karu import orm as _karu_orm
 from karu.config.env import read_testing_env
 from karu.db.errors import DBError
 from karu.testing import TestClient
@@ -196,3 +201,89 @@ async def test_prune_asks_the_store_which_conversations_are_old() -> None:
     async with app.scope():
         assert await app.ai.prune(older_than=timedelta(days=1)) == 1
     await app.close()
+
+
+class _AIAdminBase(_karu_orm.Model, _DeclarativeBase):
+    pass
+
+
+class _AIAdminUser(_AIAdminBase):
+    __tablename__ = "ai_admin_users"
+    id: _Mapped[int] = _mapped_column(primary_key=True, init=False)
+    email: _Mapped[str]
+    password: _Mapped[str] = _mapped_column(info=_karu_orm.HIDDEN)
+
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_password(self) -> str:
+        return self.password
+
+    def remember_token(self) -> str | None:
+        return None
+
+    def set_remember_token(self, token: str | None) -> None:
+        del token
+
+
+async def test_ai_orm_models_read_saved_conversations_and_work_in_karu_admin(
+    db_url: str,
+) -> None:
+    from karu.ai import AIConversation, AIMessage, conversations_migration
+    from karu.auth import ModelUsers
+    from karu.migrate import Migration
+    from karu.schema import Blueprint, Schema
+    from karu.testing import TestClient
+    from karu_admin import AdminPackage, Resource, anyone
+
+    async def _create_users(s: Schema) -> None:
+        def _define(t: Blueprint) -> None:
+            t.id()
+            t.string("email", 255).unique()
+            t.string("password", 255)
+
+        await s.create("ai_admin_users", _define)
+
+    options = Options(
+        env=read_testing_env({"AI_CONVERSATION_STORE": "database", "DB_URL": db_url}),
+        packages=(
+            AdminPackage(
+                can_enter=anyone,
+                resources=(
+                    Resource(AIConversation),
+                    Resource(AIMessage),
+                ),
+            ),
+        ),
+        migrations=(Migration("0001_ai_admin_users", _create_users), conversations_migration()),
+        users=ModelUsers(_AIAdminUser),
+    )
+    async with TestClient(options) as client, client.refresh_database():
+        async with client.app.db.session() as session:
+            admin = _AIAdminUser(email="ada@example.com", password="x")
+            session.add(admin)
+            await session.flush()
+
+        store = client.app.ai.conversations
+        await store.save(
+            Conversation(messages=_turn("hello"), conversation_id="chat-1"), scope="u:1"
+        )
+        await store.update("chat-1", title="Support Thread", scope="u:1")
+
+        async with client.app.db.session(read_only=True) as session:
+            convo = await session.scalar(
+                _sa_select(AIConversation).where(AIConversation.id == "chat-1")
+            )
+            msgs = list((await session.scalars(_sa_select(AIMessage))).all())
+            assert convo is not None
+            assert convo.scope == "u:1"
+            assert convo.title == "Support Thread"
+            assert len(msgs) >= 1
+
+        client.acting_as(admin)
+        convo_page = await client.get(
+            "/admin/data/ai-conversations/show/chat-1", headers={"Accept": "text/html"}
+        )
+        convo_page.assert_ok().assert_see("Support Thread")
+        msg_list = await client.get("/admin/data/ai-messages", headers={"Accept": "text/html"})
+        msg_list.assert_ok()

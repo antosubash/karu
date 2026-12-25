@@ -306,10 +306,9 @@ def standalone_commands() -> tuple[Command, ...]:
 
 
 def default_commands() -> tuple[Command, ...]:
-    """Return all built-in Karu console commands (skipping DB commands if sqlalchemy is absent)."""
+    """Return built-in Karu commands (skipping DB/AI commands when extras are absent)."""
     import importlib.util
 
-    from karu.ai.commands import AIPruneCommand
     from karu.cache.commands import CacheClearCommand, CachePruneCommand
     from karu.event.commands import EventListCommand
     from karu.feature.commands import FeaturePurgeCommand
@@ -380,9 +379,12 @@ def default_commands() -> tuple[Command, ...]:
         WorkflowRetryCommand(),
         WorkflowRecoverCommand(),
         WorkflowPruneCommand(),
-        AIPruneCommand(),
         *make_commands(),
     ]
+    if importlib.util.find_spec("pydantic_ai") is not None:
+        from karu.ai.commands import AIPruneCommand
+
+        cmds.append(AIPruneCommand())
     if importlib.util.find_spec("sqlalchemy") is not None:
         from karu.migrate.commands import (
             MigrateCheckCommand,

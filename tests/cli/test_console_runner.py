@@ -204,6 +204,21 @@ def test_serve_usage_does_not_claim_a_hard_coded_default_port() -> None:
     assert "SERVER_PORT" in serve.description
 
 
+def test_default_commands_gates_ai_prune_on_pydantic_ai(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+
+    real_find_spec = importlib.util.find_spec
+
+    def _without_ai(name: str, package: str | None = None) -> Any:
+        if name == "pydantic_ai":
+            return None
+        return real_find_spec(name, package)
+
+    assert any(c.name == "ai:prune" for c in default_commands())
+    monkeypatch.setattr(importlib.util, "find_spec", _without_ai)
+    assert not any(c.name == "ai:prune" for c in default_commands())
+
+
 # --- feedwatch#8: table() / info() markup consistency ----------------------------------------
 
 

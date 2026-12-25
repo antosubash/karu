@@ -237,6 +237,7 @@ async def test_grant_and_revoke(client: Browser) -> None:
     (await client.get("/admin")).assert_ok()
     listed = await client.command().run("admin:members")
     assert listed.output.lower().count("ada@example.com") == 1
+    assert "+00:00" not in listed.output
 
     (await client.command().run("admin:revoke", "ada@example.com")).assert_success()
     (await client.get("/admin")).assert_forbidden()

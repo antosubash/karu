@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **AI:** added SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (lazily exported from `karu.ai`) mapped to `ai_conversations` and `ai_messages` for ORM queries and `karu-admin` resources.
+- **Validation:** added the built-in `Email` validation rule (`karu.validation.Email`, backed by `karu.mail.Address`, with `allow_local=False` by default and no extra dependencies).
+
 ### Fixed
 
+- **Admin:** `admin:members` now formats membership timestamps with `display.text_of()` instead of raw microsecond ISO strings.
+- **CLI:** `default_commands()` now registers `ai:prune` only when `pydantic_ai` (`karu[ai]`) is installed, matching the optional-extra gating of `sqlalchemy` commands.
+- **Localization:** `i18n:extract` no longer reports untranslated counts as needing translation for English source locales, matching `i18n:check`.
+- **Testing:** `MailFake.assert_sent_times()` and `assert_queued_times()` now reject `bool` and non-`int` counts in the 2-argument `(cls, count)` form, and `contract_app_structure()` rejects generator functions in `app/listeners/`.
+- **Tracing:** re-exported `TelemetrySpan` alongside `TelemetryTracer` from `karu.tracing`.
 - **Admin:** excluded all `karu-admin` routes from OpenAPI schemas, kept unmatched paths under the panel's prefix inside its own middleware and `admin::errors/4xx` views instead of falling through to the host app's fallback, scoped `url.intended` on `/admin/login` to paths inside the panel, and hardened `admin:grant` and the record form builder against custom `sa.TypeDecorator` columns without `python_type`, `length`, `precision`, `scale`, or `timezone`.
 - **Auth:** `ModelUsers[U: Authenticatable]` now bounds its generic type to `Authenticatable` and validates that the model class implements all `Authenticatable` methods immediately at construction time rather than failing on the first login request.
 - **Database / Testing:** `karu.background()`, `request.background()`, and `karu.task` helpers (`task.both()`, `task.map()`, `task.run()`, `task.first()`, `task.timeout()`) now preserve an active `RefreshDatabase` test transaction (serializing safely via `TransactionScope.turn()`) while still clearing any caller application transaction, preventing SQLite `:memory:` pool deadlocks and invisible uncommitted rows on PostgreSQL.

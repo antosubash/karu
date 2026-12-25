@@ -94,6 +94,61 @@ class TestViewEngine:
         assert ViewEngine(tmp_path, app_env="production", debug=False).env.auto_reload is False
         assert ViewEngine(tmp_path, app_env="staging", debug=False).env.auto_reload is False
 
+    def test_resolved_path_cache_behavior(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from karu.view import engine as view_engine_mod
+
+        views_dir = tmp_path / "views"
+        pkg_a = tmp_path / "pkg_a"
+        pkg_b = tmp_path / "pkg_b"
+        _write(views_dir / "page.html", "<p>{{ name }}</p>")
+        _write(views_dir / "note.txt", "raw {{ name }}")
+        _write(pkg_a / "card.html", "<div>a</div>")
+        _write(pkg_b / "card.html", "<div>b</div>")
+
+        calls = 0
+        real_resolve = view_engine_mod.resolve_static_file
+
+        def counting_resolve(root: Path, rel: str, *, block_dotfiles: bool = True) -> Path | None:
+            nonlocal calls
+            calls += 1
+            return real_resolve(root, rel, block_dotfiles=block_dotfiles)
+
+        monkeypatch.setattr(view_engine_mod, "resolve_static_file", counting_resolve)
+
+        prod = ViewEngine(views_dir, app_env="production")
+        assert prod.view("page", {"name": "<b>1</b>"}).body == b"<p>&lt;b&gt;1&lt;/b&gt;</p>"
+        first_calls = calls
+        assert first_calls > 0
+        for _ in range(5):
+            assert prod.view("page", {"name": "2"}).body == b"<p>2</p>"
+        # Subsequent renders hit the resolved-path cache instead of scanning disk.
+        assert calls == first_calls
+
+        # Plain-text rejection and text autoescape=False still work on cached paths.
+        assert prod.render("note", {"name": "<b>ok</b>"}) == "raw <b>ok</b>"
+        with pytest.raises(ViewNotFoundError):
+            prod.view("note", {"name": "x"})
+
+        # Missing templates are not cached, so newly created files are found.
+        assert not prod.exists("late")
+        _write(views_dir / "late.html", "<p>late</p>")
+        assert prod.exists("late")
+
+        # Re-registering a namespace clears the cached path.
+        prod.register_namespace("ui", pkg_a)
+        assert prod._loader.resolve("ui::card") == (pkg_a / "card.html").resolve()
+        prod.register_namespace("ui", pkg_b)
+        assert prod._loader.resolve("ui::card") == (pkg_b / "card.html").resolve()
+
+        # When auto_reload=True, resolved paths are never cached so overrides take effect.
+        local = ViewEngine(views_dir, app_env="local")
+        local.register_namespace("ui", pkg_a)
+        assert local.render("ui::card") == "<div>a</div>"
+        _write(views_dir / "vendor" / "ui" / "card.html", "<div>override</div>")
+        assert local.render("ui::card") == "<div>override</div>"
+
     def test_namespace_and_app_override_precedence(self, tmp_path: Path) -> None:
         views_dir = tmp_path / "views"
         pkg_dir = tmp_path / "pkg_views"

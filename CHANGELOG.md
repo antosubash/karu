@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database:** `db.session()` costs less. A block that loads one row takes about 5% less time in Python.
 - **Database:** `db.table()` reads cost about 25% less time in Python when the app has run the same query before with other values.
 - **Database:** each statement of a session costs a little less time in Python.
+- **Views:** resolved template paths are cached when `auto_reload` is off, avoiding repeated filesystem lookups on every render.
 
 ### Fixed
 

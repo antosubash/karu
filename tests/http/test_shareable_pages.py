@@ -430,7 +430,9 @@ async def test_the_first_inertia_form_after_a_shared_page_is_accepted(client: Te
     await client.get("/contact-page", headers=XHR)
     headers = XHR | {"X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"]}
     (await client.post("/send", json={}, headers=headers)).assert_ok()
-    assert (await client.post("/send", json={}, headers=XHR)).status_code == 419
+    rejected = await client.post("/send", json={}, headers=XHR, follow_redirects=False)
+    assert rejected.status_code == 303
+    assert rejected.headers.get("X-CSRF-Error") == "token-mismatch"
 
 
 async def test_json_clients_get_a_token_from_a_usual_page_only(client: TestClient) -> None:

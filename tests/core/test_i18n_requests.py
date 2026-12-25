@@ -631,6 +631,17 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419
         assert expired.inertia_page()["props"]["message"] == "El token CSRF no coincide."
+        back_redirect = await client.post(
+            "/notes",
+            headers={**ES, **client.inertia_headers(), "Referer": "http://localhost/notes"},
+            follow_redirects=False,
+        )
+        assert back_redirect.status_code == 303
+        assert back_redirect.headers.get("x-csrf-error") == "token-mismatch"
+        await client.app.migrator().run()
+        back = await client.get("/notes", headers={**ES, **client.inertia_headers()})
+        assert back.inertia_page()["flash"]["error"] == "El token CSRF no coincide."
+        assert back.inertia_page()["props"]["errors"] == {"_csrf": ["El token CSRF no coincide."]}
 
 
 class _Address(BaseModel):

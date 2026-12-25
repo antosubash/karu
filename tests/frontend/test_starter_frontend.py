@@ -121,15 +121,25 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
         assert "csrf_token" not in notes_page["props"]
         csrf_token = client.cookies["XSRF-TOKEN"]
 
-        # POST /notes without CSRF token is rejected with 419 and Inertia Error component.
+        # POST /notes without CSRF token redirects 303 back to /notes with a flashed error so the
+        # form keeps its typed input and refreshes the CSRF cookie.
         bad_csrf = await client.post(
             "/notes",
             headers={"X-Inertia": "true", "X-Inertia-Version": version},
             json={"title": "Blocked", "body": "No token"},
+            follow_redirects=False,
         )
-        bad_csrf.assert_status(419)
+        bad_csrf.assert_status(303)
         assert bad_csrf.headers.get("x-csrf-error") == "token-mismatch"
-        bad_csrf.assert_inertia("Error").where("status", 419)
+        assert bad_csrf.headers["location"].endswith("/notes")
+        after_csrf = await client.get(
+            "/notes",
+            headers={"X-Inertia": "true", "X-Inertia-Version": version},
+        )
+        csrf_page = after_csrf.assert_ok().assert_inertia("Notes")
+        csrf_page.flash("error", "CSRF token mismatch.")
+        assert csrf_page.props["errors"] == {"_csrf": ["CSRF token mismatch."]}
+        csrf_token = client.cookies["XSRF-TOKEN"]
 
         # Invalid empty title flashes validation error and redirects 303 back to /notes.
         invalid_post = await client.post(

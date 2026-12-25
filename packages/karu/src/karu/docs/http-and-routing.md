@@ -151,6 +151,8 @@ router.post("/entries", store).openapi(response=Entry)  # documented as 201 with
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)
 
+> For a full walkthrough of WebSockets, channel authorizers, custom `on_message` handlers, presence, message history/resume, access revocation, and testing, see the dedicated [Realtime, WebSockets & Broadcasting](realtime.md) guide.
+
 Every `App` owns one in-process hub at `app.reverb` (`ChannelHub`) and one `app.broadcaster`. The hub delivers to sockets in *this* process; `BROADCAST_DRIVER` decides how a broadcast reaches every process.
 
 **Hub (`karu.reverb`).** `ChannelHub(outbox_size=1024)` (`BROADCAST_OUTBOX_SIZE`): `authorize(pattern, fn)`, `can_subscribe(channel, requester)`, `connect(ws) -> Connection`, `socket_id(ws)`, `connection(ws | socket_id)`, `subscribe(channel, ws, member=None)`, `await join(channel, ws, member) -> roster`, `unsubscribe`, `disconnect`, `broadcast(channel, event, data, *, exclude=None, except_socket=None, seq=None) -> int`, `send(ws, event, data)`, `await flush()` (also settles pending presence updates), `members(channel)` (sockets on *this node* only), `await roster(channel)` (cluster-wide when the driver attaches a presence backend), `channels`, `connection_count`. The broadcast driver may attach `hub.presence` (`PresenceBackend`) and `hub.history` (`HistoryBackend`); see *Presence across nodes* and *History and resume* below. Each socket gets a `Connection` with a crypto-random Pusher-style `socket_id` (`"1234.5678"`, `generate_socket_id()` / `is_valid_socket_id()`) and a bounded outbox drained by its own writer task: `broadcast` only `put_nowait`s (returns how many sockets the frame was *queued* for, never awaits socket I/O), so one stalled client cannot delay others. A socket whose outbox is full is dropped and closed with **4008** (`SLOW_CONSUMER_CLOSE`; the server queues the close frame behind the stalled TCP buffer, so the client only observes it once it reads again, and permessage-deflate can keep highly compressible test payloads from ever overflowing the outbox); a socket whose send fails is pruned. Frames are `{"channel", "event", "data"}`, plus `"seq"` when history is enabled, and `"spread"` on a channel with more than 20 subscribers on this server process: the milliseconds over which clients should spread requests they make in response. In tests call `await hub.flush()` before asserting on fake sockets. Authorizers: `fn(requester, **params)` for patterns like `"private-orders.{id}"` (sync or async; a parameter goes to the argument of the same name, the others by position; return `bool` or, for presence, a mapping with `id`/`user_id` and `info`); `private-`/`presence-` channels fail closed without one. A pattern without these prefixes works too: a public channel that matches an authorizer asks it, and one that matches none is open to everyone. Use `karu.auth.user()` inside an authorizer — the requester is the WebSocket on the socket path and the `Request` on `POST /broadcasting/auth`. Register them per App with `r.channel(pattern, fn)` in a `Registrar` (or `app.reverb.authorize`).
@@ -245,7 +247,28 @@ Access the per-app `Generator` via `app.urls` (or `request.app.url_for(...)` / `
 
 Low-level helpers exported by `karu.urls`: `EXPIRES_PARAM`, `SIGNATURE_PARAM`, `SIGNED_URL_DOMAIN`, `RouteResolver`, `canonical_message`, `sign_bytes`, `verify`.
 
-Protect signed routes with `karu.middleware.ValidateSignature`. A signed link covers:
+Protect signed routes with `karu.middleware.ValidateSignature`:
+
+```python
+from datetime import timedelta
+
+from karu.middleware import ValidateSignature
+from karu.routing import Router
+from karu.web import Request, Response, json_response
+
+
+def web_routes(r: Router) -> None:
+    r.get("/invites/{invite}", accept_invite).name("invites.accept").middleware(ValidateSignature())
+
+
+async def create_invite_link(request: Request, invite_id: int) -> Response:
+    url = request.app.urls.temporary_signed_route(
+        "invites.accept", timedelta(hours=24), invite=invite_id
+    )
+    return json_response({"url": url})
+```
+
+A signed link covers:
 
 - the path and the query. Parameters named in `ignore=` can be added or changed later, such as tracking parameters. `expires` always counts.
 - the domain, when the route has a fixed one of its own (`router.domain("admin.example.com")`), so the link doesn't work on another domain. Links to routes without a domain, with a wildcard one, or with the domain of `APP_URL` itself are not tied to a domain.

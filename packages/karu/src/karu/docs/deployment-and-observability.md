@@ -1,0 +1,175 @@
+# Deployment and Observability
+
+This guide covers running Karu in production across multiple processes, securing reverse-proxy headers, health probes, structured logging, Prometheus metrics, and OpenTelemetry tracing.
+
+## Production Process Architecture
+
+A full Karu deployment typically runs these processes from the same codebase and `.env`:
+
+| Process | Command | Role |
+| --- | --- | --- |
+| **Web server (single worker)** | `exec .venv/bin/python main.py serve` | HTTP + WebSockets for small apps |
+| **Web server (multi-worker)** | `WEB_CONCURRENCY=4 exec .venv/bin/uvicorn app.bootstrap:create_app --factory ...` | Multi-process HTTP workers |
+| **Queue worker** | `exec .venv/bin/python main.py queue:work --queue=high,default` | Runs queued jobs, queued listeners, mail, notifications, workflows |
+| **Scheduler** | `exec .venv/bin/python main.py schedule:work` | Dispatches due scheduled tasks every minute |
+| **Reverb WebSockets** *(optional)* | `exec .venv/bin/python main.py reverb:start --host=0.0.0.0 --port=8080` | Dedicated WebSocket hub (with `BROADCAST_DRIVER=redis`) |
+| **React SSR** *(optional)* | `pnpm run ssr` | Node server-side renderer on `127.0.0.1:13714` (`INERTIA_SSR_ENABLED=true`) |
+
+### Running Multiple Web Workers
+
+`python main.py serve` always runs a single process. For multiple workers, launch Uvicorn against `create_app()` in `app/bootstrap.py` and set `WEB_CONCURRENCY` so Uvicorn and Karu's startup checks agree:
+
+```bash
+WEB_CONCURRENCY=4 exec .venv/bin/uvicorn app.bootstrap:create_app --factory \
+    --no-proxy-headers --no-access-log \
+    --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30
+```
+
+Why each flag matters:
+
+- `--no-proxy-headers` — prevents Uvicorn from trusting arbitrary `X-Forwarded-*` headers; Karu enforces `TRUSTED_PROXIES` fail-closed.
+- `--no-access-log` — keeps query-string tokens out of Uvicorn's raw log; Karu writes structured access logs (`LOG_ACCESS_LEVEL`).
+- `--timeout-graceful-shutdown 30` — Uvicorn does not read `SERVER_SHUTDOWN_TIMEOUT`; without this flag an open SSE stream can stall shutdown.
+- `exec` — replaces the wrapper shell so `SIGTERM`/`SIGINT` reaches Python directly (never wrap long-running workers in `uv run` under a supervisor without `exec`, because `uv` intercepts the signal).
+
+### Required Shared Drivers for Multi-Worker Deployments
+
+When running more than one web worker or separate queue/scheduler processes:
+
+| Setting | Requirement | Why |
+| --- | --- | --- |
+| `CACHE_DRIVER` | `redis` or `database` (or `failover`) | Rate limits, login throttling, unique/debounced jobs, and `on_one_server()` locks must be shared across processes |
+| `SESSION_DRIVER` | `database`, `redis`, or `cookie` | Never use `memory` or local `file` across multiple servers; use `database`/`redis` when logout must revoke copied cookies |
+| `QUEUE_DRIVER` | `redis` or `database` | Workers cannot see `sync`/`memory` jobs |
+| `BROADCAST_DRIVER` | `redis` (or `null` if unused) | Boot refuses `BROADCAST_DRIVER=local` when `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1 |
+| `FEATURE_STORE` | `database` | Required if feature flags or admin overrides must agree across processes |
+| `WORKFLOW_STORE` | `database` | Default outside tests; requires `workflows_migration()` |
+
+### Process Signals and Exit Codes
+
+`serve`, `queue:work`, `schedule:work`, and `reverb:start` all handle `SIGTERM` and `SIGINT` gracefully: in-flight requests/jobs/tasks drain, ticks stop, `on_shutdown` hooks run in LIFO order, and the process exits `0`.
+
+| Exit Code | Meaning |
+| --- | --- |
+| `0` | Success or graceful shutdown on `SIGTERM`/`SIGINT` |
+| `1` | Command failure or `StartupError` |
+| `2` | Invalid CLI argument or option |
+| `130` | `SIGINT` before startup completed |
+
+## Production Security Checklist
+
+1. **Environment and key:**
+   - `APP_ENV=production` and `APP_DEBUG=false`
+   - `APP_URL=https://example.com` (used by `TrustHosts`, signed URLs, and email links)
+   - Generate `APP_KEY` via `karu key:generate --show`. To rotate keys without invalidating existing sessions or encrypted columns, move the old key into comma-separated `APP_PREVIOUS_KEYS`.
+2. **Reverse proxy headers:**
+   - `TRUSTED_PROXIES` defaults to empty `()` (fail-closed). Set it to the exact IP addresses or CIDRs of your reverse proxies (e.g. `TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8`). Avoid `*` in production (logs `security.trusted_proxies_wildcard`).
+3. **Cookies and headers:**
+   - Keep `SESSION_SECURE_COOKIE=true` (the default) over HTTPS.
+   - Enable HSTS and tighten CSP on `SecurityHeaders` once the whole site is on HTTPS (see [Middleware](http-and-routing.md#middleware-karumiddleware)).
+4. **Migrations before traffic:**
+   - Run `python main.py migrate` before routing traffic to new containers. Karu holds a concurrency lock during migrations so simultaneous deploy hooks do not race.
+5. **Startup warnings:**
+   - Karu refuses to boot on missing extras or invalid settings, and logs warnings for typos in env var names, empty `APP_KEY`, `SESSION_SECURE_COOKIE=false` outside local/testing, `MAIL_MAILER=log`/`discard` in production, public `/docs` or `/metrics`, and unreachable DB/Redis or pending migrations.
+
+## Health and Readiness Probes
+
+Configure both probes on `Routes`:
+
+```python
+from karu import Options, Routes
+
+options = Options(
+    routes=Routes(web=web_routes, api=api_routes, health="/up", ready="/ready"),
+)
+```
+
+- **Liveness (`/up`, enabled by default):** Returns `200 "ok"` before middleware. Set `health=None` to disable.
+- **Readiness (`/ready`, opt-in):** Checks DB reachability (`SELECT 1`), Redis (`PING` when configured), and that no migrations are pending. Returns `200 {"status": "ok", "checks": {...}}` when ready, or `503 {"status": "degraded" | "shutting_down", "checks": {...}}` during failures or graceful shutdown (`app.stop_event`), without leaking raw internal error messages.
+
+## Structured Logging (`karu.log`)
+
+Each `App` owns an isolated `structlog.wrap_logger()` instance — Karu never calls global `structlog.configure()`.
+
+```python
+from karu import log
+
+log.with_(tenant_id=42)
+log.info("invoice.sent", invoice_id=99, amount_cents=4900)
+```
+
+### Configuration
+
+| Env Var | Default | Values / Notes |
+| --- | --- | --- |
+| `LOG_CHANNEL` | `"stderr"` | `"stderr"`, `"daily"`, `"discard"`, `"null"` |
+| `LOG_LEVEL` | `"INFO"` | `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"` |
+| `LOG_PATH` | `"storage/logs/karu.log"` | Used by `"daily"`, which writes `karu-YYYY-MM-DD.log` (UTC date) |
+| `LOG_DAYS` | `14` | Daily log files to retain (`0` keeps all) |
+| `LOG_FORMAT` | `""` | `"json"` (default in production) or `"console"` (default locally) |
+| `LOG_ACCESS_LEVEL` | `""` | Per-request access log level: `"info"` (default), `"debug"`, or `"off"` |
+
+### Automatic Secret Scrubbing
+
+Karu automatically redacts values whose key matches or ends with any name in `karu.log.SECRET_KEYS` (such as `password`, `token`, `secret`, `api_key`, `authorization`, `cookie`, `db_password`), inside dicts, dataclasses, Pydantic models, and formatted text (`api_key=x`, `password: x`, JSON strings, query strings, `--password x`).
+
+- Add application-specific sensitive keys with `Options(log_secret_keys=("pin_code", "ssn"))` — these also redact longer suffixes (`user_pin_code`) and debug error pages.
+- Pass passphrases with spaces as structured fields (`log.info("auth", passphrase=val)`), never interpolated into a message string.
+- Use `log.with_hidden(key=val)` for scope-bound attributes that should not appear on normal log lines.
+
+### Standard Library `logging` Bridge
+
+When running via `karu.run()` or an ASGI server, Python's `logging` module forwards records into the app logger with a `logger` field unless you configured the root logger beforehand or supplied `Options(logger=...)`. `karu` and `app` follow `LOG_LEVEL`; third-party loggers stay at `WARNING` by default so libraries do not log full URLs at `INFO`.
+
+## Prometheus Metrics (`karu.metrics`)
+
+Opt in via `.env` (`METRICS_ENABLED=true`, optional `METRICS_PATH="/metrics"`, `METRICS_AUTH_TOKEN=...`) or `Options(metrics=MetricsConfig(...))`:
+
+```python
+from karu import App, MetricsConfig, Options, require_app
+
+options = Options(
+    metrics=MetricsConfig(path="/metrics", auth_token="scrape-secret"),
+)
+app = App(options)
+
+
+def record_checkout() -> None:
+    metrics = require_app().metrics
+    if metrics is not None:
+        metrics.counter("app_checkouts_total", "Completed checkouts").inc()
+```
+
+- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, and queue dispatch/process/failure/depth counters.
+- When `auth_token` is set, `/metrics` requires `Authorization: Bearer <token>`.
+- `/metrics` is excluded from OpenAPI schemas.
+- **Multi-worker note:** Each worker maintains its own in-process `MetricsRegistry`, so Karu warns when metrics are enabled with `WEB_CONCURRENCY > 1`.
+
+## OpenTelemetry Tracing (`karu.tracing`)
+
+Install `karu[otel]` and enable via `.env` (`TRACING_ENABLED=true`, `TRACING_SERVICE_NAME="my-app"`, `TRACING_ENDPOINT="http://127.0.0.1:4318/v1/traces"`) or `Options(tracer=OTelConfig(...))`:
+
+```python
+from karu import OTelConfig, Options, tracing
+
+options = Options(
+    tracer=OTelConfig(
+        service_name="billing",
+        otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+        sample_ratio=0.25,
+    ),
+)
+
+
+async def sync_ledger(account_id: int) -> None:
+    async with tracing.start("ledger.sync", account_id=account_id):
+        ...
+```
+
+Key behaviours:
+
+- **Zero global provider:** `OTelTracer` creates a per-`App` `TracerProvider` and never calls `trace.set_tracer_provider()`.
+- **Automatic instrumentation:** HTTP requests (`http.request`), database queries (`db.query`), outbound `karu.httpclient` requests (`http.client`), queue dispatch/processing, workflows, and `karu.ai` agent runs all emit spans automatically.
+- **W3C `traceparent` propagation:** `Kernel` extracts incoming `traceparent` headers onto `UnitScope`, and `karu.httpclient` forwards `traceparent` on outbound requests. Set `TRACING_IGNORE_INCOMING_HEADERS=true` on public-facing services so external callers cannot force 100% sampling or forge trace IDs.
+- **Secret redaction:** `OTelTracer` redacts span names, attributes, exception messages, and tracebacks using the same rules and `log_secret_keys` as `karu.log`.
+- **Testing:** Pass `Options(tracer=RecordingTracer())` (from `karu.testing` or `karu.tracing`) and assert on `tracer.spans` or `tracer.find("http.request")`.

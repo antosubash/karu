@@ -78,17 +78,23 @@ Options for `karu new`:
 
 The guides ship inside the package, so they match the version you have installed. Search them with `uv run karu docs:search workflow`, or read them from Python with `karu.docs`.
 
-- [Overview and optional extras](packages/karu/src/karu/docs/documentation.md)
+- [Overview, task finder and optional extras](packages/karu/src/karu/docs/documentation.md)
+- [Getting started and core concepts](packages/karu/src/karu/docs/getting-started.md)
 - [Structure and configuration](packages/karu/src/karu/docs/structure-and-config.md)
 - [HTTP and routing](packages/karu/src/karu/docs/http-and-routing.md)
+- [Realtime, WebSockets and broadcasting](packages/karu/src/karu/docs/realtime.md)
 - [Database and migrations](packages/karu/src/karu/docs/database-and-migrations.md)
 - [Models and factories](packages/karu/src/karu/docs/models-and-factories.md)
 - [Validation and security](packages/karu/src/karu/docs/validation-and-security.md)
+- [Build login](packages/karu/src/karu/docs/authentication.md)
 - [Frontend and Inertia](packages/karu/src/karu/docs/frontend-and-inertia.md)
-- [Queues, workflows and scheduling](packages/karu/src/karu/docs/async-and-operations.md)
-- [Storage, mail, notifications, feature flags and search](packages/karu/src/karu/docs/integrations-and-io.md)
 - [Localization](packages/karu/src/karu/docs/localization.md)
+- [Queues, events, scheduling and console](packages/karu/src/karu/docs/async-and-operations.md)
+- [Durable workflows](packages/karu/src/karu/docs/workflows.md)
+- [Storage, HTTP, webhooks, mail, notifications, feature flags and search](packages/karu/src/karu/docs/integrations-and-io.md)
 - [AI agents](packages/karu/src/karu/docs/ai.md)
+- [Deployment and observability](packages/karu/src/karu/docs/deployment-and-observability.md)
+- [CLI, generators, environment and admin reference](packages/karu/src/karu/docs/cli-and-reference.md)
 - [Testing](packages/karu/src/karu/docs/testing.md)
 - [Admin panel](packages/karu-admin/README.md), a separate package
 

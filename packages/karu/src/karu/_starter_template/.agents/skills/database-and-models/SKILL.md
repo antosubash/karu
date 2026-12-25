@@ -8,10 +8,11 @@ description: Use karu.db, karu.schema, forward-only karu.migrate, SQLAlchemy mod
 Locate the bundled guides for full details:
 
 ```bash
+uv run python main.py docs:search "query builder"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir()`. Requires `karu[sqlite]` or `karu[postgres]`.
+Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir()` (`karu.docs`). Requires `karu[sqlite]` or `karu[postgres]`.
 
 ## `karu.db` (query builder and raw SQL)
 
@@ -70,7 +71,7 @@ class Post(orm.Timestamps, orm.SoftDeletes, Base):
 - Two requests can change one row at once: never read, decide and write without a condition in the write or `with_for_update=True`. See "Two Requests at Once" in `database-and-migrations.md`.
 - Models take keywords only. Put `init=False` on keys the database makes and on relations.
 - Relations are never loaded by themselves: add `options=[selectinload(Post.comments)]` to the query. Reading an unloaded one raises.
-- Hidden from output: `mapped_column(info=orm.HIDDEN)`. Encrypted: `orm.EncryptedText`. JSON: `orm.PydanticJSON(Type)`. Dates: `orm.UtcDateTime`.
+- Hidden from output: `mapped_column(info=orm.HIDDEN)`. Encrypted: `orm.EncryptedText`. JSON: `orm.Json`. Dates: `orm.UtcDateTime`. Time of day: `orm.TimeOfDay`. Decimals: `orm.Numeric(10, 2)`.
 - Soft-deleted rows are left out; add `.execution_options(with_trashed=True)` to see them. `session.delete()` soft deletes, and `await orm.force_delete(session, post)` removes the row.
 - Events: listen for `Creating`, `Created`, `Updating`, ... in `karu.orm`, or define `before_create`, `after_save`, ... on the model. `orm.muted()` turns them off.
 - Lists: `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate`, `orm.cursor_paginate`. Route binding: `await orm.from_route(session, Post, request)`.

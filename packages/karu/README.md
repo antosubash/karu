@@ -24,6 +24,7 @@ Optional extras:
 | `karu[redis]` | `karu.redis`, cache/session stores, Redis queue & broadcast (`redis`) |
 | `karu[storage]` | S3-compatible object storage (`obstore`) |
 | `karu[mail]` | SMTP mail transport (`aiosmtplib`) |
+| `karu[webhooks]` | Standard Webhooks signing & verification (`standardwebhooks`) |
 | `karu[schedule]` | Cron schedule expressions (`croniter`) |
 | `karu[bcrypt]` | bcrypt password hashing driver (`bcrypt`) |
 | `karu[social]` | Social login with Google, GitHub and Microsoft (`authlib`, `joserfc`) |

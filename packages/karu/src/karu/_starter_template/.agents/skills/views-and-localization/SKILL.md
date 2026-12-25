@@ -1,0 +1,85 @@
+---
+name: views-and-localization
+description: Render sync Jinja2 views, SSR forms, static public assets, SEO head tags and JSON-LD, and gettext localization (karu.i18n) across Python, Jinja, and React.
+---
+
+# Views, Head Tags & Localization (`karu.view`, `karu.head`, `karu.i18n`)
+
+Locate the bundled guides for complete details:
+
+```bash
+uv run python main.py docs:search "SetLocale"
+uv run python -c "from karu.docs import read_doc; print(read_doc('localization.md'))"
+```
+
+Read `frontend-and-inertia.md` and `localization.md` in `karu.docs`.
+
+## Sync Jinja2 Views (`karu.view`)
+
+Karu renders Jinja2 synchronously (`enable_async=False`) via `app.views` (`ViewEngine`) and `karu.view.view(name, data=None, *, status=200)`:
+
+- Built-in request-scoped template globals: `csrf_token()`, `csrf_field()`, `method_field(verb)`, `old(key, default="")`, `flash(key, default=None)`, `errors(bag="default")`, `error(key, bag="default")`, `route(name, *params, **named)`, `route_path(name, *params, **named)`, `auth_user(cls=None)`, `vendor_asset(ns, path)`, `head`, `locale()`, `text_direction()`, `_` / `gettext`, `ngettext`, `pgettext`, `npgettext`.
+- Embed JSON safely in `<script>` or single-quoted attributes with `{{ state|json }}` (never add `|safe`; refuses `SecretStr` and escapes `<`, `>`, `&`, `'`).
+- Custom HTML error templates: place `errors/<status>.html` or `errors/<N>xx.html` in `VIEWS_PATH` (default `resources/views`). Unmatched 404s and global errors run outside `stacks.web`, so omit CSRF forms inside error views.
+- Customize Jinja filters/globals via `Options(configure_views=fn)`.
+- Serve plain static files safely from `public/` via `karu.web.public_asset_handler(PUBLIC_ROOT)` (defaults to `allow_prefixes=("css/", "js/", "images/", "fonts/")`, blocks dotfiles, adds `nosniff` and sandbox CSP).
+- Publish package templates and vendor assets with `uv run python main.py vendor:publish [--namespace=<ns>] [--force]`.
+
+## SEO Head Tags & JSON-LD (`karu.head`)
+
+Build escaped `<head>` metadata with `Head` (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`):
+
+```python
+from karu.head import Head, jsonld
+
+page_head = (
+    Head()
+    .title("Pricing")
+    .description("Simple plans for growing teams.")
+    .canonical("https://example.com/pricing")
+    .json_ld(jsonld.organization(name="Acme", url="https://example.com"))
+)
+```
+
+- Pass `head=page_head` to `inertia.render(...)` (printed by `{{ inertia_head }}` with `serverHead: true`) or pass `{"head": page_head}` to `view(...)` (printed by `{{ head.render() }}`).
+- `karu.head.jsonld` helpers: `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
+- `karu.head.rss()` / `atom()` emit `<link rel="alternate">` discovery tags only, not XML feeds.
+
+## Localization (`karu.i18n`)
+
+Requires `karu[i18n]` (`babel`). Point `Options(locales_path="locales")` at your catalogs and put `SetLocale()` on your web stack *after* `StartSession()` and auth middleware (and optionally on `stacks.global_` so 405s/API errors also honor `Accept-Language`).
+
+### Marking Text
+
+```python
+from karu.i18n import gettext as _
+from karu.i18n import gettext_noop, ngettext, pgettext
+
+STATUSES = {"open": gettext_noop("Open"), "closed": gettext_noop("Closed")}
+
+msg = _("Hello {name}", name=user.name)
+items = ngettext("{n} item", "{n} items", count)
+label = pgettext("door", "Open")
+```
+
+- Always pass a string literal to `_()` / `ngettext()` / `pgettext()` — never an f-string or template string with interpolated values.
+- Use `gettext_noop("...")` for module-level constants, then `_()` when rendering.
+- In React, use `useI18n()` from `resources/js/hooks/useI18n.ts`: `const { _, ngettext, locale, dir } = useI18n();`.
+- Change visitor locale with `remember_locale(request, "es")`; temporarily switch locale for mail/background work with `with use_locale(preferred_locale(user)):`.
+- Locale precedence in `SetLocale`: `user.preferred_locale` -> session (`remember_locale`) -> `Accept-Language` -> `APP_LOCALE` (`"en"`).
+- RTL support: set `<html lang="{{ locale() }}" dir="{{ text_direction() }}">` and use logical CSS (`ms-4`, `text-start`).
+
+### Formatting Dates & Numbers
+
+- Jinja filters: `|dateformat`, `|datetimeformat`, `|timeformat`, `|currencyformat("EUR")`, `|decimalformat`, `|percentformat`.
+- Python helpers in `karu.i18n`: `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal`, `format_percent`.
+
+### Extraction, Verification & Tests
+
+```bash
+uv run python main.py i18n:extract es   # create or update locales/es/LC_MESSAGES/*.po
+uv run python main.py i18n:extract      # update all existing locales
+uv run python main.py i18n:check        # fail on missing translations or bad placeholders
+```
+
+In tests, assert full catalog coverage with `assert_translations_complete(client.app)` from `karu.testing`.

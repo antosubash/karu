@@ -8,10 +8,11 @@ description: Use Karu events, tasks/ticks, queues, scheduler, local/S3 storage, 
 Locate the bundled guides for complete export lists and env vars:
 
 ```bash
+uv run python main.py docs:search "workflow"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `async-and-operations.md` and `integrations-and-io.md` inside `docs_dir()`.
+Read `async-and-operations.md`, `workflows.md`, and `integrations-and-io.md` inside `docs_dir()` (`karu.docs`). For AI agents see `ai-agents`; for WebSockets/broadcasting see `realtime-and-broadcasting`; for `karu-admin` setup see `cli-and-reference.md`.
 
 ## Events (`karu.event`) & Tasks/Ticks (`karu.task`)
 
@@ -63,7 +64,7 @@ Access disks through `app.storage` (`StorageManager`):
 
 ## HTTP Client (`karu.httpclient`), Process (`karu.process`) & Mail (`karu.mail`)
 
-- **HTTP client (`app.http` / `karu.httpclient`):** Fluent `httpx2` wrapper (`base_url`, `with_token`, `with_headers`, `timeout`, `retry`, `with_follow_redirects()` (redirects are off by default), `as_json`, `as_form`, `as_multipart`, `attach`, `get`/`get_json`, `post`/`post_json`, `put`, `patch`, `delete`, `stream`). Use `.public_only()` for any URL that a user supplies, such as a webhook address: it refuses private and loopback addresses with `BlockedAddressError`. A `POST` or `PATCH` is not retried unless `retry(..., allow_non_idempotent=True)`.
+- **HTTP client (`app.http` / `karu.httpclient`):** Fluent `httpx2` wrapper (`base_url`, `with_token`, `with_headers`, `timeout`, `retry`, `with_follow_redirects()` (redirects are off by default), `as_json`, `as_form`, `as_multipart`, `attach`, `get`/`get_json`, `post`/`post_json`, `put`, `patch`, `delete`, `stream`). Use `.public_only()` for any URL that a user supplies, such as a webhook address: it refuses private and loopback addresses with `BlockedAddressError`. A `POST` or `PATCH` is not retried unless `retry(..., allow_non_idempotent=True)`. For signed webhooks, install `karu[webhooks]` (`standardwebhooks`) and sign raw `karu.jsonlib.dumps_bytes(payload)` bytes passed via `content=` (see `integrations-and-io.md#signed-webhooks`).
 - **Process (`karu.process`):** Fluent async subprocess runner with timeouts and process-group cleanup (`path`, `timeout`, `idle_timeout`, `env`, `input`, `quietly`, `run`, `shell`, `start`, `start_shell`).
 - **Mail (`app.mail` / `karu.mail`):** Build messages with `Email()` or `Mailable`. Transports: `LogTransport` (default), `DiscardTransport`, `MemoryTransport`, `SmtpTransport` (`karu[mail]` / `aiosmtplib`). Queue via `Mailer.queue()` / `PendingMail.queue()`. Plug into auth with `make_password_reset_sender` and `make_verification_sender`.
 - **Notifications (`app.notifications` / `karu.notification`):** Multi-channel `Notification` + `Notifiable` + `ShouldQueue` (`karu.notification.send(...)`, `send_now(...)`). Built-in channels: `mail`, `database` (`notifications_migration()`), `broadcast`, plus custom channels via `Options(notification_channels=...)` or `Registrar.notification_channel(...)`.

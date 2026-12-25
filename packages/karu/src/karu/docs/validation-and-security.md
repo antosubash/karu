@@ -204,7 +204,17 @@ On a `Session` instance, read data/flash keys with `session.get(key)` and the CS
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
 
-Access the per-app `CacheManager` via `app.cache`. Repositories support:
+Access the per-app `CacheManager` via `app.cache`:
+
+```python
+# Cache for 5 minutes (falls back to computing on a miss)
+stats = await app.cache.remember("dashboard:stats", 300, lambda: compute_stats())
+
+# Stale-while-revalidate: fresh for 60s, serve stale while refreshing up to 300s
+rates = await app.cache.flexible("fx:rates", fresh_ttl=60, stale_ttl=300, factory=fetch_rates)
+```
+
+Repositories support:
 
 - Basic ops: `get`, `many`, `pull`, `has`, `put`, `put_many`, `add`, `compare_and_swap`, `touch`, `increment`, `decrement`, `forget`, `flush`, `prune`.
 - Compute helpers: `remember(key, ttl, factory)`, `remember_forever(key, factory)`, and stale-while-revalidate `flexible(key, fresh_ttl, stale_ttl, factory)`.

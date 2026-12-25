@@ -2,22 +2,62 @@
 
 **Karu** is a full-stack, async-first Python web framework (`requires-python >= 3.12`). It pairs a zero-global-state ASGI 3.0 application spine with bounded, battle-tested Python ecosystem engines.
 
-> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. You can inspect and search them programmatically with `karu.docs.list_docs()`, `karu.docs.read_doc("documentation.md")`, and `karu.docs.search_docs("workflow")`, or via `karu docs:search <query>`.
+> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. Search them from the terminal with `karu docs:search <query>`, or inspect them from Python with `karu.docs.list_docs()`, `karu.docs.read_doc("documentation.md")`, and `karu.docs.search_docs("workflow")`.
+
+## Find What You Need
+
+| If you want to… | Start here |
+| --- | --- |
+| Scaffold a new app, learn the mental model, or build your first resource | [Getting Started](getting-started.md) |
+| Wire `Options`, `Services`, modular `Package`s, `Env`, encryption, or utilities | [Structure and Configuration](structure-and-config.md) |
+| Define routes, handlers, SSE, middleware, signed URLs, or OpenAPI 3.1 | [HTTP and Routing](http-and-routing.md) |
+| Build WebSockets, Reverb channels, presence, or realtime broadcasts | [Realtime, WebSockets & Broadcasting](realtime.md) |
+| Query SQLite/PostgreSQL, manage transactions, prevent race conditions, or write migrations | [Database and Migrations](database-and-migrations.md) |
+| Define SQLAlchemy ORM models, relations, pagination, factories, or seeders | [Models and Factories](models-and-factories.md) |
+| Validate requests, handle uploads, configure sessions/CSRF/cache/rate limits, or write auth policies | [Validation and Security](validation-and-security.md) |
+| Add sign-up, login, email verification, and password reset end to end | [Build Login](authentication.md) |
+| Build Inertia v3 + React + Vite pages, live props, React SSR, or Jinja2 templates | [Frontend and Inertia](frontend-and-inertia.md) |
+| Translate an app with gettext `.po` files, `SetLocale`, and React `useI18n` | [Localization](localization.md) |
+| Run events, tasks/ticks, background queues, scheduled jobs, or console commands | [Async and Operations](async-and-operations.md) |
+| Build multi-step durable replayable workflows with retries, signals, and resume links | [Durable Workflows](workflows.md) |
+| Store files (Local/S3), call HTTP APIs, sign webhooks, run subprocesses, send mail/notifications, or add feature flags and search | [Integrations and I/O](integrations-and-io.md) |
+| Add Pydantic AI agents, streamed chat (`useChat`), and saved conversations | [AI Agents](ai.md) |
+| Deploy multi-worker Uvicorn, configure probes, logging, Prometheus metrics, or OpenTelemetry tracing | [Deployment and Observability](deployment-and-observability.md) |
+| Look up every CLI command, `make:*` generator, `.env` variable, or `karu-admin` | [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) |
+| Test HTTP/Inertia/WebSockets, isolate DB tests, use all 12 fakes, or run driver contract suites | [Testing](testing.md) |
 
 ## Table of Contents
 
-1. [Structure and Configuration](structure-and-config.md) — `App`, `Options`, `Routes` (`/up`, `/ready`), `Package`/`Registrar`/`builder`, `config`, `log`, `metrics`, `tracing`, `crypt`, `date`, `str`, `number`, `numeric`, `once`, `background`, `on_finish`.
-2. [HTTP and Routing](http-and-routing.md) — `web`, `routing.Router`, `openapi`, groups, named routes, `urls` & signed URLs, `cookie`, `middleware`, and realtime (`reverb`, `reverb:start`, `broadcast`).
-3. [Database and Migrations](database-and-migrations.md) — `db` (`open_db`, query builder, transactions, sticky replicas, raw SQL), `schema` (`Schema`, `Blueprint`), and forward-only `migrate`.
-4. [Models and Factories](models-and-factories.md) — `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events, relations), `pagination`, `factory`, `seed`, `RefreshDatabase`.
-5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `MISSING`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
-6. [Build Login](authentication.md) — sign-up, login, logout, email verification and password reset, step by step.
-7. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
-8. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
-9. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`, `search:*` CLI).
+### Foundations
+1. [Getting Started](getting-started.md) — installation, `karu new`, mental model (`Options`, `App`, `UnitScope`), standard layout, and first feature walkthrough.
+2. [Structure and Configuration](structure-and-config.md) — `App`, `Options`, `Routes` (`/up`, `/ready`), `Package`/`Registrar`/`builder`, `config`, `log`, `metrics`, `tracing`, `crypt`, `dates`, `strings`, `number`, `numeric`, `once`, `background`, `on_finish`.
+
+### Web & Realtime
+3. [HTTP and Routing](http-and-routing.md) — `web`, `routing.Router`, `openapi`, groups, named routes, `urls` & signed URLs, `cookie`, `middleware`, `X-Karu-Reason`, and shareable cacheable pages.
+4. [Realtime, WebSockets & Broadcasting](realtime.md) — `reverb` (`ChannelHub`, `serve`, `reverb:start`), `broadcast` (`Channel`/`PrivateChannel`/`PresenceChannel`, `local`/`redis`/`log`/`null`), presence across nodes, message history/resume, and access revocation.
+
+### Data
+5. [Database and Migrations](database-and-migrations.md) — `db` (`open_db`, query builder, transactions, `db.session()`, sticky replicas, concurrency safety, raw SQL), `schema` (`Schema`, `Blueprint`), and forward-only `migrate`.
+6. [Models and Factories](models-and-factories.md) — `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events, relations), `pagination`, `factory`, `seed`, `RefreshDatabase`.
+
+### Security & Authentication
+7. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `MISSING`, rules, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
+8. [Build Login](authentication.md) — sign-up, login, logout, email verification, and password reset, step by step.
+
+### Frontend & Localization
+9. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3 (+ live props & React SSR), and `karu new`.
 10. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
-11. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
-12. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
+
+### Background Work, Integrations & AI
+11. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `schedule`, and `console`.
+12. [Durable Workflows](workflows.md) — `workflow` (`Workflow`, `WorkflowContext`, steps, retries, `parallel`, typed `Inbox`, `claim_token`, `resume_url`, child workflows, `workflow:*` CLI).
+13. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient` (`public_only()`, signed webhooks), `process`, `mail`, `notification`, `feature` (scoped feature flags, rollouts, overrides), and `search` (`Memory`/`Database`/`PgVector`).
+14. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
+
+### Operations, Reference & Testing
+15. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
+16. [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) — every standalone/app CLI command, all 14 `make:*` generators, full `.env` variable tables, and `karu-admin` setup.
+17. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 
@@ -27,27 +67,30 @@
   - **HTTP / ASGI:** Pure ASGI 3.0 `Kernel` (with lifespan), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is limited strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`.
   - **Database:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` — never global `alembic.op`.
   - **Templates & Validation:** Jinja2 with sync rendering (`enable_async=False`), Pydantic v2 (`pydantic-core`), per-`App` `structlog.wrap_logger()`, `cryptography`, and bounded-pool `argon2-cffi`.
-- **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `faker`, `babel`, `pydantic-ai-slim`) are imported lazily when used.
+- **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `authlib`, `faker`, `babel`, `pydantic-ai-slim`, `opentelemetry`, `standardwebhooks`) are imported lazily when used.
 
 ## Installation Extras
 
-Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `pydantic`, `jinja2`, `httpx2`, `cryptography`, `argon2-cffi`, `python-dotenv`, `python-multipart`, `structlog`, `click`, and `rich`.
+Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `watchfiles`, `pydantic`, `jinja2`, `markupsafe`, `httpx2`, `httpcore2`, `cryptography`, `argon2-cffi`, `python-dotenv`, `python-multipart`, `structlog`, `click`, and `rich`.
 
 | Extra | Packages | Enables |
 | --- | --- | --- |
 | `karu[sqlite]` | `sqlalchemy[asyncio]`, `alembic`, `aiosqlite` | SQLite async DB, schema, migrations, models |
 | `karu[postgres]` | `sqlalchemy[asyncio]`, `alembic`, `psycopg[binary]` | PostgreSQL async DB, replicas, partial indexes |
-| `karu[redis]` | `redis>=5.2` | `karu.redis` connections, cache/session stores, Redis queue |
+| `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |
+| `karu[redis]` | `redis>=5.3` | `karu.redis` connections, cache/session stores, Redis queue, Redis broadcast |
 | `karu[storage]` | `obstore>=0.5` | `S3Disk` (AWS S3, MinIO, R2, RustFS) |
 | `karu[mail]` | `aiosmtplib>=3.0` | `SmtpTransport` |
+| `karu[webhooks]` | `standardwebhooks>=1.4.2,<2` | Signing and verifying Standard Webhooks |
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |
-| `karu[social]` | `authlib>=1.10`, `joserfc>=1.6.8` | `karu.auth.social` providers |
-| `karu[i18n]` | `babel>=2.16` | Reading and writing the `.po` files of `karu.i18n` |
+| `karu[social]` | `authlib>=1.10,<2`, `joserfc>=1.6.8,<2` | `karu.auth.social` OAuth2/OIDC providers |
+| `karu[i18n]` | `babel>=2.16` | Reading/writing `.po` catalogs and locale formatting in `karu.i18n` |
 | `karu[testing]` | `faker>=33.0` | Faker helpers in `karu.factory` |
-| `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |
-| `karu[ai]` | `pydantic-ai-slim>=2.84` | `karu.ai` agents and chat (add your provider, e.g. `pydantic-ai-slim[anthropic]`) |
+| `karu[ai]` | `pydantic-ai-slim>=2.84,<3` | `karu.ai` agents and chat (add your provider, e.g. `pydantic-ai-slim[anthropic]`) |
 | `karu[otel]` | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` | Per-`App` OpenTelemetry `OTelTracer` and OTLP HTTP exporter |
+
+Companion package: `karu-admin` adds a server-rendered `/admin` panel for models, failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
 
 ## Quickstart
 
@@ -88,7 +131,7 @@ uv run pytest
 
 `serve --reload` restarts the server when Python code, `.env` or translations change. `queue:work`, `schedule:work` and `reverb:start` take `--reload` too. It is for development. Templates and front-end files need no restart. On Windows a restart ends the process at once, so a running job is cut off and retried later.
 
-Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:event`, `make:listener`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy`, `make:package` (see [Async and Operations](async-and-operations.md#generators-make)).
+Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:event`, `make:listener`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy`, `make:package` (see [CLI and Reference](cli-and-reference.md#code-generators-make)).
 
 For quick CLI checks without an app instance:
 
@@ -102,12 +145,12 @@ karu docs:search workflow
 
 ## Scope
 
-| Area | Included in Core | Deferred to Future Packages |
+| Area | Included in Core | Companion / Optional |
 | --- | --- | --- |
-| Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `openapi`, `Routes` (`/up`, `/ready`), `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `metrics`, `tracing`, `crypt`, utilities | — |
-| Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events), `pagination`, `factory`, `seed` | — |
-| Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | — |
-| Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), ASGI WebSockets, `karu.reverb` hub (`reverb:start`, bounded outboxes, socket ids, channel protocol) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | — |
-| Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | — |
-| Integrations | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, `feature:purge`), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | — |
-| Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 12 fakes (including `AIFake`, `FeatureFake`, `NotificationFake`, `SearchFake`, `WorkflowFake`), `RecordingTracer`, `karu.testing.contracts` | — |
+| Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `openapi`, `Routes` (`/up`, `/ready`), `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `metrics`, `tracing`, `crypt`, utilities | `karu[otel]`, `karu-admin` |
+| Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events), `pagination`, `factory`, `seed` | `karu[sqlite]`, `karu[postgres]`, `karu[db]` |
+| Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | `karu[redis]`, `karu[bcrypt]`, `karu[social]` |
+| Frontend & i18n | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), `i18n`, ASGI WebSockets, `karu.reverb` hub (`reverb:start`) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | `karu[i18n]` |
+| Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | `karu[schedule]`, `karu[redis]` |
+| Integrations & AI | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, rollouts, overrides), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | `karu[storage]`, `karu[mail]`, `karu[webhooks]`, `karu[ai]` |
+| Testing | `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, `TestResponse.assert_inertia()`, 12 fakes (`AIFake`, `BroadcastFake`, `EventFake`, `FeatureFake`, `HttpFake`, `MailFake`, `NotificationFake`, `ProcessFake`, `QueueFake`, `SearchFake`, `StorageFake`, `WorkflowFake`), `RecordingTracer`, `karu.testing.contracts` | `karu[testing]` |

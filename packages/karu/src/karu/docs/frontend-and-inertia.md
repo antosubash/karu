@@ -99,7 +99,24 @@ export default defineConfig({
 
 ## Head Tags and JSON-LD (`karu.head`)
 
-`Head` builds escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`). `render()` returns the whole head as markup, and `tags()` returns one item per element.
+`Head` builds escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`). `render()` returns the whole head as markup, and `tags()` returns one item per element:
+
+```python
+from karu.head import Head, jsonld
+from karu.inertia import render
+from karu.web import Request, Response
+
+
+async def show_article(request: Request) -> Response:
+    page_head = (
+        Head()
+        .title("Async Web Apps in Python")
+        .description("How Karu pairs an ASGI spine with Pydantic and SQLAlchemy.")
+        .canonical("https://example.com/articles/async-python")
+        .json_ld(jsonld.article(headline="Async Web Apps in Python"))
+    )
+    return await render("Articles/Show", {"slug": "async-python"}, request=request, head=page_head)
+```
 
 `karu.head` also exports:
 
@@ -208,7 +225,7 @@ createInertiaApp({
 });
 ```
 
-It opens one socket while the page has live props, reconnects with a growing delay, and reloads the live props after a lost connection comes back. The app needs a Reverb WebSocket route at `/ws`, and `karu.broadcast.routes(router)` in the web group for `private-` and `presence-` channels; see [HTTP and Routing](http-and-routing.md).
+It opens one socket while the page has live props, reconnects with a growing delay, and reloads the live props after a lost connection comes back. The app needs a Reverb WebSocket route at `/ws`, and `karu.broadcast.routes(router)` in the web group for `private-` and `presence-` channels; see [Realtime, WebSockets & Broadcasting](realtime.md).
 
 ## Server-side rendering for React
 

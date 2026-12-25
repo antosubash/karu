@@ -118,8 +118,47 @@ async def _add_cms_features(schema: Schema) -> None:
     await schema.create("pages_form_submissions", _define_pages_form_submissions)
 
 
+def _alter_pages_chrome_refs(t: Blueprint) -> None:
+    t.string("header_slug", 160).nullable()
+    t.string("footer_slug", 160).nullable()
+
+
+def _define_pages_menus(t: Blueprint) -> None:
+    t.id()
+    t.string("name", 160)
+    t.string("slug", 160)
+    t.string("locale", 16).default("en").index()
+    t.string("description", 500).default("")
+    t.json("items")
+    t.string("author_id", 128).nullable().index()
+    t.timestamps_tz()
+    t.unique("locale", "slug", name="uq_pages_menus_locale_slug")
+
+
+def _define_pages_chrome(t: Blueprint) -> None:
+    t.id()
+    t.string("kind", 16).index()
+    t.string("name", 160)
+    t.string("slug", 160)
+    t.string("locale", 16).default("en").index()
+    t.string("description", 500).default("")
+    t.boolean("is_default").default(False).index()
+    t.json("blocks")
+    t.string("author_id", 128).nullable().index()
+    t.timestamps_tz()
+    t.unique("locale", "kind", "slug", name="uq_pages_chrome_locale_kind_slug")
+
+
+async def _add_menus_and_chrome(schema: Schema) -> None:
+    await schema.alter("pages", _alter_pages_chrome_refs)
+    await schema.alter("pages_snapshots", _alter_pages_chrome_refs)
+    await schema.create("pages_menus", _define_pages_menus)
+    await schema.create("pages_chrome", _define_pages_chrome)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(name="pages_0001_create_pages", up=_create_pages),
     Migration(name="pages_0002_create_pages_snapshots", up=_create_pages_snapshots),
     Migration(name="pages_0003_cms_features", up=_add_cms_features),
+    Migration(name="pages_0004_menus_and_chrome", up=_add_menus_and_chrome),
 )

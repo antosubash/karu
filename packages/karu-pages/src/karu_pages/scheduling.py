@@ -135,6 +135,10 @@ async def run_scheduled_publications() -> ScheduleReport:
 
     for slug, loc in cache_targets:
         await forget_page_cache(slug, loc)
+    if cache_targets:
+        from karu_pages.chrome_cache import bump_chrome_cache_generation
+
+        await bump_chrome_cache_generation()
     for ev in published_events:
         await emit(ev)
     for ev in unpublished_events:

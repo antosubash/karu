@@ -16,6 +16,7 @@ from karu.session import StartSession
 from karu_pages.blocks import is_valid_locale, normalize_locale
 from karu_pages.builder import PageBuilder, extend
 from karu_pages.builtins import builtin_components
+from karu_pages.chrome_cache import ChromeCache
 from karu_pages.commands import (
     CreatePageCommand,
     ListPagesCommand,
@@ -80,6 +81,9 @@ class PagesPackage:
     cache_ttl: int = 300
     """Public page cache TTL in seconds via ``karu.cache`` (``0`` disables server-side caching)."""
 
+    chrome_cache_ttl: int | None = None
+    """TTL in seconds for cached menus, headers, and footers (``None`` defaults to >= 3600s)."""
+
     default_locale: str = "en"
     """Default locale tag assigned to new pages and used as public fallback."""
 
@@ -130,6 +134,8 @@ class PagesPackage:
             problems.append(ValueError("PagesPackage max_upload_bytes must be > 0."))
         if self.cache_ttl < 0:
             problems.append(ValueError("PagesPackage cache_ttl must be >= 0."))
+        if self.chrome_cache_ttl is not None and self.chrome_cache_ttl < 0:
+            problems.append(ValueError("PagesPackage chrome_cache_ttl must be >= 0."))
         if self.per_page < 1 or self.per_page > 200:
             problems.append(ValueError("PagesPackage per_page must be between 1 and 200."))
         if self.form_notify is not None:
@@ -174,6 +180,7 @@ class PagesPackage:
             media_disk=self.media_disk,
             max_upload_bytes=self.max_upload_bytes,
             cache_ttl=self.cache_ttl,
+            chrome_cache_ttl=self.chrome_cache_ttl,
             default_locale=clean_locale,
             mount_homepage=self.mount_homepage,
             enable_sitemap=self.enable_sitemap,
@@ -182,7 +189,7 @@ class PagesPackage:
             form_throttle=self.form_throttle,
             form_notify=self.form_notify,
         )
-        r.services(settings)
+        r.services(settings, ChromeCache())
         r.migrations(*MIGRATIONS)
         r.commands(
             ListPagesCommand(),

@@ -1434,3 +1434,336 @@ msgstr "Crear cabecera del sitio"
 
 msgid "Create site footer"
 msgstr "Crear pie del sitio"
+
+msgid "CSRF-protected contact or lead capture form with stored submissions."
+msgstr "Formulario de contacto o captación protegido con CSRF y envíos guardados."
+
+msgid "Schedule publish (UTC)"
+msgstr "Programar publicación (UTC)"
+
+msgid "Schedule unpublish (UTC)"
+msgstr "Programar despublicación (UTC)"
+
+msgid "+ Sublink"
+msgstr "+ Subenlace"
+
+msgid "A dropdown can hold at most {limit} links."
+msgstr "Un menú desplegable puede tener como máximo {limit} enlaces."
+
+msgid "A menu can hold at most {limit} top-level items."
+msgstr "Un menú puede tener como máximo {limit} elementos principales."
+
+msgid "Add footer menu columns in the Inspector."
+msgstr "Añade columnas de menú del pie en el inspector."
+
+msgid "Add link"
+msgstr "Añadir enlace"
+
+msgid "Another header or footer already uses this slug in this locale."
+msgstr "Otro encabezado o pie ya usa este slug en este idioma."
+
+msgid "Another menu already uses this slug in this locale."
+msgstr "Otro menú ya usa este slug en este idioma."
+
+msgid "App brand"
+msgstr "Marca de la aplicación"
+
+msgid "Bottom legal menu slug"
+msgstr "Slug del menú legal inferior"
+
+msgid "Brand"
+msgstr "Marca"
+
+msgid "Brand link"
+msgstr "Enlace de la marca"
+
+msgid "Brand name override"
+msgstr "Nombre de marca alternativo"
+
+msgid "Build reusable site headers and footers visually. Each page can inherit the default, pick a variant, or hide them."
+msgstr "Diseña encabezados y pies reutilizables de forma visual. Cada página puede heredar el predeterminado, elegir una variante u ocultarlos."
+
+msgid "Centered"
+msgstr "Centrado"
+
+msgid "Choose a page…"
+msgstr "Elige una página…"
+
+msgid "Choose a valid header or footer option."
+msgstr "Elige una opción válida de encabezado o pie."
+
+msgid "Choose either header or footer."
+msgstr "Elige encabezado o pie."
+
+msgid "Copyright"
+msgstr "Derechos de autor"
+
+msgid "Create & add links"
+msgstr "Crear y añadir enlaces"
+
+msgid "Create a default header or footer and design it in the visual Studio."
+msgstr "Crea un encabezado o pie predeterminado y diséñalo en el editor visual."
+
+msgid "Create a main navbar menu or footer link columns to attach to your headers and footers."
+msgstr "Crea un menú principal o columnas de enlaces para tus encabezados y pies."
+
+msgid "Create footer"
+msgstr "Crear pie de página"
+
+msgid "Create header"
+msgstr "Crear encabezado"
+
+msgid "Create menu"
+msgstr "Crear menú"
+
+msgid "Custom"
+msgstr "Personalizado"
+
+msgid "Custom URL"
+msgstr "URL personalizada"
+
+msgid "Dark logo image"
+msgstr "Imagen de logotipo oscuro"
+
+msgid "Delete this header or footer permanently?"
+msgstr "¿Eliminar este encabezado o pie permanentemente?"
+
+msgid "Delete this menu permanently?"
+msgstr "¿Eliminar este menú permanentemente?"
+
+msgid "Each menu item must be an object."
+msgstr "Cada elemento del menú debe ser un objeto."
+
+msgid "Enter a URL or add dropdown items to this menu entry."
+msgstr "Introduce una URL o añade subenlaces a este elemento."
+
+msgid "Enter a valid http(s), mailto, anchor, or relative URL."
+msgstr "Introduce una URL http(s), mailto, de ancla o relativa válida."
+
+msgid "Enter a valid link URL."
+msgstr "Introduce una URL de enlace válida."
+
+msgid "Filter by region"
+msgstr "Filtrar por región"
+
+msgid "Footer"
+msgstr "Pie de página"
+
+msgid "Footer deleted."
+msgstr "Pie de página eliminado."
+
+msgid "Footer menus"
+msgstr "Menús del pie"
+
+msgid "Footers"
+msgstr "Pies de página"
+
+msgid "Header"
+msgstr "Encabezado"
+
+msgid "Header deleted."
+msgstr "Encabezado eliminado."
+
+msgid "Headers"
+msgstr "Encabezados"
+
+msgid "Headers & Footers"
+msgstr "Encabezados y pies"
+
+msgid "Heading override"
+msgstr "Título alternativo"
+
+msgid "Hidden"
+msgstr "Oculto"
+
+msgid "Leave blank to use app brand"
+msgstr "Déjalo vacío para usar la marca de la app"
+
+msgid "Leave blank to use app brand tagline"
+msgstr "Déjalo vacío para usar el lema de la marca"
+
+msgid "Legal navigation"
+msgstr "Navegación legal"
+
+msgid "Link target"
+msgstr "Destino del enlace"
+
+msgid "Links"
+msgstr "Enlaces"
+
+msgid "Logo image"
+msgstr "Imagen de logotipo"
+
+msgid "Main Header"
+msgstr "Encabezado principal"
+
+msgid "Main Navigation"
+msgstr "Navegación principal"
+
+msgid "Main navigation"
+msgstr "Navegación principal"
+
+msgid "Menu deleted."
+msgstr "Menú eliminado."
+
+msgid "Menu item children must be a list."
+msgstr "Los subelementos del menú deben ser una lista."
+
+msgid "Menu item label must be between 1 and 120 characters."
+msgstr "La etiqueta del elemento debe tener entre 1 y 120 caracteres."
+
+msgid "Menu item target must be empty or '_blank'."
+msgstr "El destino del enlace debe estar vacío o ser '_blank'."
+
+msgid "Menu item type must be 'url' or 'page'."
+msgstr "El tipo de elemento debe ser 'url' o 'page'."
+
+msgid "Menu items must be a JSON list."
+msgstr "Los elementos del menú deben ser una lista JSON."
+
+msgid "Menu not found or empty:"
+msgstr "Menú no encontrado o vacío:"
+
+msgid "Menu settings"
+msgstr "Ajustes del menú"
+
+msgid "Menu slug"
+msgstr "Slug del menú"
+
+msgid "Menus"
+msgstr "Menús"
+
+msgid "Menus support at most two levels of navigation."
+msgstr "Los menús admiten como máximo dos niveles de navegación."
+
+msgid "Minimal"
+msgstr "Mínimo"
+
+msgid "Multi-column footer with brand summary, menu navbars, social links, and copyright."
+msgstr "Pie de varias columnas con marca, menús de navegación, redes sociales y copyright."
+
+msgid "Name it, then arrange its navbar, footer columns, or custom blocks in the visual Studio."
+msgstr "Ponle nombre y organiza su barra de navegación, columnas del pie o bloques en el editor."
+
+msgid "Name your menu, then add links to pages or custom URLs."
+msgstr "Ponle nombre a tu menú y añade enlaces a páginas o URLs personalizadas."
+
+msgid "Navigation"
+msgstr "Navegación"
+
+msgid "Navigation Menus"
+msgstr "Menús de navegación"
+
+msgid "Navigation bar"
+msgstr "Barra de navegación"
+
+msgid "New footer"
+msgstr "Nuevo pie"
+
+msgid "New header"
+msgstr "Nuevo encabezado"
+
+msgid "New header or footer"
+msgstr "Nuevo encabezado o pie"
+
+msgid "New menu"
+msgstr "Nuevo menú"
+
+msgid "No headers or footers yet"
+msgstr "Todavía no hay encabezados ni pies"
+
+msgid "No links yet. Add a top-level link to start building this menu."
+msgstr "Aún no hay enlaces. Añade un enlace principal para empezar a crear el menú."
+
+msgid "No menus yet"
+msgstr "Todavía no hay menús"
+
+msgid "None (hide footer)"
+msgstr "Ninguno (ocultar pie)"
+
+msgid "None (hide header)"
+msgstr "Ninguno (ocultar encabezado)"
+
+msgid "Open in new tab"
+msgstr "Abrir en pestaña nueva"
+
+msgid "Pick a menu slug in the Inspector to show links."
+msgstr "Elige un slug de menú en el inspector para mostrar enlaces."
+
+msgid "Pick a valid page slug for this menu item."
+msgstr "Elige un slug de página válido para este elemento."
+
+msgid "Primary button URL"
+msgstr "URL del botón principal"
+
+msgid "Published page"
+msgstr "Página publicada"
+
+msgid "Region"
+msgstr "Región"
+
+msgid "Responsive header bar with brand logo, menu links, dropdowns, and action buttons."
+msgstr "Barra de encabezado adaptable con logotipo, enlaces, desplegables y botones de acción."
+
+msgid "Reusable link trees for headers, footer navbars, and server-rendered routes."
+msgstr "Árboles de enlaces reutilizables para encabezados, pies y rutas renderizadas en servidor."
+
+msgid "Save footer"
+msgstr "Guardar pie"
+
+msgid "Save header"
+msgstr "Guardar encabezado"
+
+msgid "Save menu"
+msgstr "Guardar menú"
+
+msgid "Saving updates every navbar and footer that references this menu."
+msgstr "Al guardar se actualizan todos los encabezados y pies que usan este menú."
+
+msgid "Saving updates every page that uses this footer."
+msgstr "Al guardar se actualizan todas las páginas que usan este pie."
+
+msgid "Saving updates every page that uses this header."
+msgstr "Al guardar se actualizan todas las páginas que usan este encabezado."
+
+msgid "Secondary button URL"
+msgstr "URL del botón secundario"
+
+msgid "Set as default for this locale"
+msgstr "Establecer como predeterminado para este idioma"
+
+msgid "Site default"
+msgstr "Predeterminado del sitio"
+
+msgid "Skip to content"
+msgstr "Saltar al contenido"
+
+msgid "Social links"
+msgstr "Enlaces sociales"
+
+msgid "Split"
+msgstr "Dividido"
+
+msgid "Start with a built-in navbar or footer block"
+msgstr "Empezar con un bloque integrado de barra de navegación o pie"
+
+msgid "Stick to top on scroll"
+msgstr "Fijar en la parte superior al desplazarse"
+
+msgid "Tagline"
+msgstr "Lema"
+
+msgid "Toggle navigation menu"
+msgstr "Abrir o cerrar el menú de navegación"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Use lowercase letters, numbers, and hyphens for the menu slug."
+msgstr "Usa minúsculas, números y guiones para el slug del menú."
+
+msgid "Uses menu name by default"
+msgstr "Usa el nombre del menú por defecto"
+
+msgid "This header or footer was updated in another session. Reload before saving to avoid overwriting changes."
+msgstr "Este encabezado o pie se actualizó en otra sesión. Recarga antes de guardar para no sobrescribir cambios."

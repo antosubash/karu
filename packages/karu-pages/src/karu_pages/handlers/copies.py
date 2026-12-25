@@ -64,6 +64,8 @@ async def store(request: Request) -> Response:
                     description=source.description,
                     og_image=source.og_image,
                     noindex=source.noindex,
+                    header_slug=source.header_slug,
+                    footer_slug=source.footer_slug,
                     status="draft",
                     blocks=cloned_blocks,
                     author_id=author_id,

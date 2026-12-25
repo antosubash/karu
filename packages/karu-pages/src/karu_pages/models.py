@@ -28,6 +28,8 @@ class Page(orm.Timestamps, Base):
     canonical_url: Mapped[str] = mapped_column(default="")
     noindex: Mapped[bool] = mapped_column(default=False)
     is_homepage: Mapped[bool] = mapped_column(default=False)
+    header_slug: Mapped[str | None] = mapped_column(default=None)
+    footer_slug: Mapped[str | None] = mapped_column(default=None)
     status: Mapped[str] = mapped_column(default="draft")
     blocks: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
     published_title: Mapped[str | None] = mapped_column(default=None)
@@ -116,6 +118,8 @@ class PageSnapshot(orm.Timestamps, Base):
     description: Mapped[str] = mapped_column(default="")
     og_image: Mapped[str] = mapped_column(default="")
     noindex: Mapped[bool] = mapped_column(default=False)
+    header_slug: Mapped[str | None] = mapped_column(default=None)
+    footer_slug: Mapped[str | None] = mapped_column(default=None)
     status: Mapped[str] = mapped_column(default="draft")
     blocks: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
     published_at: Mapped[datetime | None] = mapped_column(orm.UtcDateTime, default=None)
@@ -143,6 +147,36 @@ class SyncedBlock(orm.Timestamps, Base):
     name: Mapped[str]
     slug: Mapped[str]
     description: Mapped[str] = mapped_column(default="")
+    blocks: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
+    author_id: Mapped[str | None] = mapped_column(default=None)
+
+
+class PageMenu(orm.Timestamps, Base):
+    """A reusable, localized navigation menu referenced by navbars, footers, or SSR routes."""
+
+    __tablename__ = "pages_menus"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    slug: Mapped[str]
+    locale: Mapped[str] = mapped_column(default="en")
+    description: Mapped[str] = mapped_column(default="")
+    items: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
+    author_id: Mapped[str | None] = mapped_column(default=None)
+
+
+class SiteChrome(orm.Timestamps, Base):
+    """A named header or footer region built from blocks and attached to public pages."""
+
+    __tablename__ = "pages_chrome"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    kind: Mapped[str]
+    name: Mapped[str]
+    slug: Mapped[str]
+    locale: Mapped[str] = mapped_column(default="en")
+    description: Mapped[str] = mapped_column(default="")
+    is_default: Mapped[bool] = mapped_column(default=False)
     blocks: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
     author_id: Mapped[str | None] = mapped_column(default=None)
 

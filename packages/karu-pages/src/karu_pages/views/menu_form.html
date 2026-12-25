@@ -1,0 +1,36 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("New menu") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.menus.index') }}">← {{ _("Menus") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-form-card">
+  <h1>{{ _("New menu") }}</h1>
+  <p class="kp-muted">{{ _("Name your menu, then add links to pages or custom URLs.") }}</p>
+  {% if error %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <form method="post" action="{{ route_path('pages.menus.store') }}">
+    {{ csrf_field() }}
+    <label for="menu-name">{{ _("Name") }}</label>
+    <input id="menu-name" name="name" type="text" required maxlength="160" placeholder="{{ _('Main Navigation') }}" value="{{ values.name or '' }}" autofocus>
+    <label for="menu-slug">{{ _("Slug") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <input id="menu-slug" name="slug" type="text" maxlength="160" placeholder="main" value="{{ values.slug or '' }}">
+    <label for="menu-locale">{{ _("Locale") }}</label>
+    <input id="menu-locale" name="locale" type="text" maxlength="16" value="{{ values.locale or default_locale }}">
+    <label for="menu-desc">{{ _("Description") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <input id="menu-desc" name="description" type="text" maxlength="500" value="{{ values.description or '' }}">
+    <div class="kp-form-actions">
+      <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Create & add links") }}</button>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.menus.index') }}">{{ _("Cancel") }}</a>
+    </div>
+  </form>
+</main>
+{% endblock %}

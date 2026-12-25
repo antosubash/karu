@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from karu.i18n import gettext_noop
 
+from karu_pages.chrome_components import chrome_components
 from karu_pages.components import Component, Prop, Slot
 from karu_pages.extra_components import extra_components
 from karu_pages.map_component import map_component
 
 
 def builtin_components() -> tuple[Component, ...]:
-    """Return the 18 built-in components across Layout, Content, Media, and Marketing."""
+    """Return the 21 built-in components (Layout, Content, Media, Marketing, Navigation)."""
     return (
         # --- Layout ---
         Component(
@@ -544,4 +545,5 @@ def builtin_components() -> tuple[Component, ...]:
             ),
         ),
         *extra_components(),
+        *chrome_components(),
     )

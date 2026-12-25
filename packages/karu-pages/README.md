@@ -38,8 +38,9 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
 ## Features
 
 - **Drag-and-drop visual studio:** Drag components from the categorized palette onto the canvas, reorder blocks, and nest blocks inside `Section` and `Columns` slots.
-- **18 built-in responsive components:**
-  - **Layout:** `section`, `columns` (2 or 3 columns), `divider`, `synced-block`
+- **21 built-in responsive components:**
+  - **Layout:** `section`, `columns` (2 or 3 columns), `divider`, `synced-block`, `site-menu`
+  - **Navigation:** `navbar` (brand-aware responsive bar with 2-level `<details>` dropdowns & zero-JS mobile drawer), `footer` (multi-column navbars, bottom legal links, social links & `{year}`/`{brand}` copyright)
   - **Content:** `heading`, `text`, `richtext` (Markdown subset), `quote`, `faq` (zero-JS `<details>` accordion)
   - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
   - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (rate-limited submissions + honeypot, see [Contact form](#contact-form))
@@ -174,11 +175,27 @@ window.KaruPages.register("sparkline", (element, props, { blockId, editing }) =>
 
 You can also replace the built-in `map` component with another library (such as Leaflet or MapLibre GL JS) by registering your own `Component(type="map", ...)` with `extend(r).component(..., replace=True)` and your own vendor JS/CSS assets.
 
-## Site header, menu and footer
+## Site header, menus & footers
 
-A synced section with the slug `site-header` or `site-footer` shows around every published page. **Synced Sections** has a button to create each one; a new `site-header` starts with a **Menu** block, which lists your links, marks the current page and can show the brand's logo or name (a link to the homepage when `mount_homepage` is on). For one language, add its code to the slug, such as `site-header-es`; other languages keep the plain one. An import as drafts creates no header or footer, since it would show at once.
+Manage reusable 2-level navigation menus under `/builder/menus` and build named site headers and footers visually in the Studio under `/builder/chrome`:
 
-A custom `public_template` gets the two as `site_header` and `site_footer`.
+- **Menus (`PageMenu`):** Localized link trees (keyed by `(locale, slug)`) supporting published page references (automatically resolving homepage `/` and omitting unpublished drafts on public pages), custom URLs, and 2-level dropdown sublinks.
+- **Headers & footers (`SiteChrome`):** Named header and footer regions built from blocks (`navbar`, `footer`, `site-menu`, announcement sections, synced blocks, or custom package components) with one optional **Default** per `(locale, kind)`.
+- **Synced-section fallback:** A synced section named `site-header` / `site-footer` (or `site-header-<locale>` / `site-footer-<locale>`) continues to work as the default header or footer whenever no default `SiteChrome` record exists for that locale.
+- **Per-page flexibility:** In the Studio **Page** tab, each page can inherit the **Site default**, pick a specific named header or footer variant, or choose **None** to hide either region (for example on landing pages).
+- **Multi-layer caching & SSR access:** Menus, headers, and footers are cached across three layers — a bounded per-`App` L1 in-process cache (clock-aware TTL and single-flight locking), shared L2 `karu.cache` (structured dicts + pre-rendered HTML under a dedicated `chrome_gen` generation separate from normal page edits), and full-page HTTP caching (`ETag` / `304`). Reuse the same cached chrome on your own Jinja or Inertia SSR routes (e.g. with `inertia.once(...)`):
+
+```python
+from karu_pages import get_menu, get_site_chrome, render_footer, render_header, render_menu
+
+chrome = await get_site_chrome(current_path=request.path)
+header_html = await render_header(current_path=request.path)
+footer_html = await render_footer(current_path=request.path)
+main_menu = await get_menu("main")
+nav_html = await render_menu("main", current_path=request.path)
+```
+
+A custom `public_template` receives `site_header`, `site_footer`, and structured `site_chrome`.
 
 ## Sync between environments (dev → staging → prod) & automatic snapshots
 
@@ -198,11 +215,11 @@ python main.py pages:import pages-bundle.json --note "Spring launch sync"
 python main.py pages:rollback imp_20261225093500_a1b2c3d4
 ```
 
-A bundle holds the pages (with their status, canonical URL and homepage mark), the synced sections and the images. An import gives the images new addresses in the app it goes into, and reuses an image that is already there. An export of selected pages carries only the sections and images those pages show. Bundles from older versions still import; they change neither the canonical URL nor the homepage.
+A bundle holds the pages (with their status, canonical URL, homepage mark, and header/footer selections), menus, headers & footers, synced sections, and images. An import gives the images new addresses in the app it goes into, and reuses an image that is already there. An export of selected pages carries only the chrome, menus, sections, and images those pages show. Bundles from older versions still import; they change neither the canonical URL, homepage, nor header/footer overrides when omitted.
 
 An import only fills in a canonical URL where a page has none. A bundle marks at most one homepage per language. An import gives the mark but never just removes it, and moves it only for a page that goes live (never with `create_only`). With `--published-only`, pages are exported as visitors see them.
 
-Redirects, form messages, snapshots and schedules are not in a bundle. A synced section has no drafts, so before an import replaces one it keeps the old one as a copy, and an import as drafts leaves existing sections alone. A rollback brings back page content, not the sections or which page is the homepage. The web import is held to the app's upload limit (`max_upload_bytes` in the server settings), so import a site with many images with `pages:import`.
+Redirects, form messages, snapshots and schedules are not in a bundle. A synced section has no drafts, so before an import replaces one it keeps the old one as a copy, and an import as drafts leaves existing sections, menus, and default live headers/footers alone. A rollback brings back page content, not the sections or which page is the homepage. The web import is held to the app's upload limit (`max_upload_bytes` in the server settings), so import a site with many images with `pages:import`.
 
 You can also run the full workflow from the web UI under `/builder/import` (**Sync & Import** with file upload, dry-run diff table, and one-click confirm) and `/builder/snapshots` (**Snapshots & Rollback**), or open the **History** tab inside the visual Studio.
 
@@ -246,12 +263,13 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `editor_path` | `"/builder"` | URL prefix for the page builder studio |
 | `public_path` | `"/pages"` | URL prefix for published pages (`None` disables built-in public routes) |
 | `components` | `()` | Custom `Component` definitions added to the palette |
-| `include_defaults` | `True` | Include the 18 built-in components |
+| `include_defaults` | `True` | Include the 21 built-in components |
 | `public_template` | `"pages::public/page"` | Jinja2 template wrapping rendered blocks on public and preview pages |
 | `max_snapshots_per_page` | `50` | Retention cap per page (`0` keeps all snapshots indefinitely) |
 | `media_disk` | `None` | Karu storage disk name for uploaded images (`None` uses the app's default disk) |
 | `max_upload_bytes` | `5242880` | Maximum uploaded image size in bytes (5 MB) |
 | `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching) |
+| `chrome_cache_ttl` | `None` | TTL in seconds for cached menus, headers, and footers (defaults to `max(cache_ttl, 3600)`, or `0` when `cache_ttl == 0`) |
 | `default_locale` | `"en"` | Default locale tag for new pages and public fallback |
 | `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/`. Remove the app's own `/` route first: two routes for one address stop startup |
 | `enable_sitemap` | `True` | Serves `{public_path}/sitemap.xml` for published indexable pages |
@@ -287,11 +305,11 @@ A published page with a `form` block is the same for every visitor, like any oth
 
 ## Lifecycle events
 
-Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `PagePublished`, `PageUnpublished`, `PageDeleted`, `PagesImported`, `SnapshotRestored`, `SyncedBlockSaved`, and `FormSubmitted`.
+Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `PagePublished`, `PageUnpublished`, `PageDeleted`, `PagesImported`, `SnapshotRestored`, `SyncedBlockSaved`, `MenuSaved`, `ChromeSaved`, and `FormSubmitted`.
 
 ## What it brings
 
-- **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
-- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0003`).
-- **Assets:** `pages.css`, `editor.css`, `editor.js`, `editor_safety.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
+- **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Menus, Headers & Footers, Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
+- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0004`).
+- **Assets:** `pages.css`, `editor.css`, `editor.js`, `editor_safety.js`, `menu_editor.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
 - **Languages:** English and Spanish (`locales/`).

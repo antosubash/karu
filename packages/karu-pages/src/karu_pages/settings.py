@@ -37,6 +37,7 @@ class Settings:
     media_disk: str | None = None
     max_upload_bytes: int = 5 * 1024 * 1024
     cache_ttl: int = 300
+    chrome_cache_ttl: int | None = None
     default_locale: str = "en"
     mount_homepage: bool = False
     enable_sitemap: bool = True
@@ -44,6 +45,13 @@ class Settings:
     per_page: int = 25
     form_throttle: Throttle | None = None
     form_notify: str | None = None
+
+    @property
+    def effective_chrome_cache_ttl(self) -> int:
+        """Return TTL in seconds for cached menus, headers, and footers (``0`` disables)."""
+        if self.chrome_cache_ttl is not None:
+            return self.chrome_cache_ttl
+        return max(self.cache_ttl, 3600) if self.cache_ttl > 0 else 0
 
     @property
     def registry(self) -> ComponentRegistry:

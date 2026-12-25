@@ -1,0 +1,49 @@
+{% extends "pages::page" %}
+{% block title %}{{ _("New header or footer") }}{% endblock %}
+{% block body %}
+<header class="kp-topbar">
+  <div class="kp-topbar-left">
+    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
+  </div>
+  <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.index') }}">← {{ _("Headers & Footers") }}</a>
+  </div>
+</header>
+
+<main id="content" class="kp-form-card">
+  <h1>{{ _("New header or footer") }}</h1>
+  <p class="kp-muted">{{ _("Name it, then arrange its navbar, footer columns, or custom blocks in the visual Studio.") }}</p>
+  {% if error %}
+  <p class="kp-alert kp-alert-error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <form method="post" action="{{ route_path('pages.chrome.store') }}">
+    {{ csrf_field() }}
+    <label for="chrome-kind">{{ _("Region") }}</label>
+    <select id="chrome-kind" name="kind">
+      <option value="header"{% if values.kind == 'header' %} selected{% endif %}>{{ _("Header") }}</option>
+      <option value="footer"{% if values.kind == 'footer' %} selected{% endif %}>{{ _("Footer") }}</option>
+    </select>
+    <label for="chrome-name">{{ _("Name") }}</label>
+    <input id="chrome-name" name="name" type="text" required maxlength="160" placeholder="{{ _('Main Header') }}" value="{{ values.name or '' }}" autofocus>
+    <label for="chrome-slug">{{ _("Slug") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <input id="chrome-slug" name="slug" type="text" maxlength="160" placeholder="main" value="{{ values.slug or '' }}">
+    <label for="chrome-locale">{{ _("Locale") }}</label>
+    <input id="chrome-locale" name="locale" type="text" maxlength="16" value="{{ values.locale or default_locale }}">
+    <label for="chrome-desc">{{ _("Description") }} <span class="kp-optional">({{ _("optional") }})</span></label>
+    <input id="chrome-desc" name="description" type="text" maxlength="500" value="{{ values.description or '' }}">
+    <label class="kp-check">
+      <input type="checkbox" name="is_default" value="1"{% if values.is_default %} checked{% endif %}>
+      <span>{{ _("Set as default for this locale") }}</span>
+    </label>
+    <label class="kp-check">
+      <input type="checkbox" name="starter" value="1"{% if values.starter %} checked{% endif %}>
+      <span>{{ _("Start with a built-in navbar or footer block") }}</span>
+    </label>
+    <div class="kp-form-actions">
+      <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Create & open editor") }}</button>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.index') }}">{{ _("Cancel") }}</a>
+    </div>
+  </form>
+</main>
+{% endblock %}

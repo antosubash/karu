@@ -1,5 +1,5 @@
 {% extends "pages::page" %}
-{% block title %}{{ item.name if kind == "synced" else page.title }}{% endblock %}
+{% block title %}{{ item.name if kind in ("synced", "header", "footer") else page.title }}{% endblock %}
 {% block body_class %}kp-editor-body{% endblock %}
 {% block head_extra %}
   <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -23,6 +23,12 @@
       <div class="kp-page-meta">
         <span id="kp-toolbar-title" class="kp-toolbar-title">{{ item.name }}</span>
         <span class="kp-toolbar-slug">{{ _("Saving changes every page that uses this section.") }}</span>
+      </div>
+      {% elif kind in ("header", "footer") %}
+      <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.chrome.index') }}">← {{ _("Headers & Footers") }}</a>
+      <div class="kp-page-meta">
+        <span id="kp-toolbar-title" class="kp-toolbar-title">{{ item.name }}</span>
+        <span class="kp-toolbar-slug">{{ _("Saving updates every page that uses this header.") if kind == "header" else _("Saving updates every page that uses this footer.") }}</span>
       </div>
       {% else %}
       <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.index') }}">← {{ _("Pages") }}</a>
@@ -53,6 +59,8 @@
       <button type="button" id="kp-redo-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" disabled title="{{ _('Redo (Ctrl+Shift+Z)') }}" aria-label="{{ _('Redo (Ctrl+Shift+Z)') }}">↷</button>
       {% if kind == "synced" %}
       <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">{{ _("Save synced section") }}</button>
+      {% elif kind in ("header", "footer") %}
+      <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">{{ _("Save header") if kind == "header" else _("Save footer") }}</button>
       {% else %}
       <a id="kp-preview-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.previews.show', page.id) }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
       <a id="kp-live-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm{% if not public_url %} kp-hidden{% endif %}" href="{{ public_url or '#' }}" target="_blank" rel="noopener">{{ _("View live") }}</a>
@@ -98,6 +106,10 @@
         <button type="button" class="kp-tab-btn" data-tab="layers" role="tab" aria-selected="false">{{ _("Layers") }}</button>
         {% if kind == "synced" %}
         <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Section") }}</button>
+        {% elif kind == "header" %}
+        <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Header") }}</button>
+        {% elif kind == "footer" %}
+        <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Footer") }}</button>
         {% else %}
         <button type="button" class="kp-tab-btn" data-tab="history" role="tab" aria-selected="false">{{ _("History") }}</button>
         <button type="button" class="kp-tab-btn" data-tab="page" role="tab" aria-selected="false">{{ _("Page") }}</button>
@@ -119,6 +131,31 @@
         <div class="kp-prop-group">
           <label for="kp-page-description">{{ _("Description") }}</label>
           <textarea id="kp-page-description" rows="3" maxlength="500">{{ item.description }}</textarea>
+        </div>
+      </div>
+      {% elif kind in ("header", "footer") %}
+      <div id="kp-tab-page" class="kp-inspector-body kp-hidden" role="tabpanel">
+        <div class="kp-prop-group">
+          <label for="kp-page-title">{{ _("Name") }}</label>
+          <input id="kp-page-title" type="text" value="{{ item.name }}" maxlength="160">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-slug">{{ _("Slug") }}</label>
+          <input id="kp-page-slug" type="text" value="{{ item.slug }}" maxlength="160">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-locale">{{ _("Locale") }}</label>
+          <input id="kp-page-locale" type="text" value="{{ item.locale }}" maxlength="16">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-description">{{ _("Description") }}</label>
+          <textarea id="kp-page-description" rows="3" maxlength="500">{{ item.description }}</textarea>
+        </div>
+        <div class="kp-prop-group">
+          <label class="kp-check">
+            <input id="kp-chrome-default" type="checkbox"{% if item.is_default %} checked{% endif %}>
+            <span>{{ _("Set as default for this locale") }}</span>
+          </label>
         </div>
       </div>
       {% else %}
@@ -143,6 +180,34 @@
         <div class="kp-prop-group">
           <label for="kp-page-locale">{{ _("Locale") }}</label>
           <input id="kp-page-locale" type="text" value="{{ page.locale }}" maxlength="16">
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-header-slug">{{ _("Header") }}</label>
+          {% set header_slugs = chrome_options.header | map(attribute='slug') | list %}
+          <select id="kp-page-header-slug">
+            <option value="__default__"{% if header_ref == '__default__' %} selected{% endif %}>{{ _("Site default") }}</option>
+            <option value="__none__"{% if header_ref == '__none__' %} selected{% endif %}>{{ _("None (hide header)") }}</option>
+            {% for opt in chrome_options.header %}
+            <option value="{{ opt.slug }}"{% if header_ref == opt.slug %} selected{% endif %}>{{ opt.name }}{% if opt.is_default %} ({{ _("Default") }}){% endif %}</option>
+            {% endfor %}
+            {% if header_ref not in ('__default__', '__none__') and header_ref not in header_slugs %}
+            <option value="{{ header_ref }}" selected>{{ header_ref }}</option>
+            {% endif %}
+          </select>
+        </div>
+        <div class="kp-prop-group">
+          <label for="kp-page-footer-slug">{{ _("Footer") }}</label>
+          {% set footer_slugs = chrome_options.footer | map(attribute='slug') | list %}
+          <select id="kp-page-footer-slug">
+            <option value="__default__"{% if footer_ref == '__default__' %} selected{% endif %}>{{ _("Site default") }}</option>
+            <option value="__none__"{% if footer_ref == '__none__' %} selected{% endif %}>{{ _("None (hide footer)") }}</option>
+            {% for opt in chrome_options.footer %}
+            <option value="{{ opt.slug }}"{% if footer_ref == opt.slug %} selected{% endif %}>{{ opt.name }}{% if opt.is_default %} ({{ _("Default") }}){% endif %}</option>
+            {% endfor %}
+            {% if footer_ref not in ('__default__', '__none__') and footer_ref not in footer_slugs %}
+            <option value="{{ footer_ref }}" selected>{{ footer_ref }}</option>
+            {% endif %}
+          </select>
         </div>
         <div class="kp-prop-group">
           <label for="kp-page-description">{{ _("Meta description") }}</label>
@@ -215,5 +280,6 @@
   </div>
 </div>
 <datalist id="kp-synced-slugs-list"></datalist>
+<datalist id="kp-menu-slugs-list"></datalist>
 <script type="application/json" id="kp-bootstrap">{{ bootstrap_json }}</script>
 {% endblock %}

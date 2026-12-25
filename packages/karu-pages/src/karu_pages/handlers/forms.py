@@ -22,7 +22,7 @@ from karu.web import (
 )
 
 from karu_pages.blocks import is_valid_locale, normalize_locale, normalize_slug
-from karu_pages.chrome import load_regions
+from karu_pages.chrome import resolve_page_chrome_blocks
 from karu_pages.events import FormSubmitted, emit
 from karu_pages.forms import FormState, comes_from_this_site, notify, showing
 from karu_pages.models import FormSubmission, Page, SyncedBlock
@@ -53,9 +53,9 @@ async def store(request: Request) -> Response:
     if page is None:
         raise NotFoundError("Page was not found.")
 
-    regions = await load_regions(page.locale)
+    chrome_regions = await resolve_page_chrome_blocks(page)
     block = await _find_form_block(
-        [*page.live_blocks, *(item for blocks in regions.values() for item in blocks)], form_id
+        [*page.live_blocks, *(item for blocks in chrome_regions for item in blocks)], form_id
     )
     if block is None:
         raise NotFoundError("Form block was not found.")

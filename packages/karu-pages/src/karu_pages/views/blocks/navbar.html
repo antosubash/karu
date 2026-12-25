@@ -1,0 +1,114 @@
+<div class="kp-navbar kp-navbar-{{ props.layout or 'split' }} kp-theme-{{ props.theme or 'default' }}{% if props.sticky %} kp-navbar-sticky{% endif %}">
+  <div class="kp-container kp-navbar-inner">
+    {% if brand %}
+    <a class="kp-navbar-brand" href="{{ brand.href }}">
+      {% if brand.logo %}
+      <picture>
+        {% if brand.logo_dark %}
+        <source srcset="{{ brand.logo_dark | replace(' ', '%20') }}" media="(prefers-color-scheme: dark)">
+        {% endif %}
+        <img class="kp-navbar-logo" src="{{ brand.logo }}" alt="{{ brand.name }}">
+      </picture>
+      {% else %}
+      <span class="kp-brand-mark" aria-hidden="true">{{ brand.initial }}</span>
+      {% endif %}
+      {% if brand.name %}<span class="kp-navbar-brand-name">{{ brand.name }}</span>{% endif %}
+    </a>
+    {% endif %}
+
+    {% if items %}
+    <nav class="kp-navbar-nav" aria-label="{{ nav_label }}">
+      <ul class="kp-nav-list">
+        {% for item in items %}
+        <li class="kp-nav-item{% if item.children %} kp-nav-has-children{% endif %}">
+          {% if item.children %}
+          <details class="kp-nav-dropdown">
+            <summary class="kp-nav-trigger">
+              <span>{{ item.label }}</span>
+              <span class="kp-nav-caret" aria-hidden="true">▾</span>
+            </summary>
+            <ul class="kp-nav-submenu">
+              {% if item.href %}
+              <li>
+                <a class="kp-nav-sublink" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}</a>
+              </li>
+              {% endif %}
+              {% for child in item.children %}
+              <li>
+                <a class="kp-nav-sublink" href="{{ child.href }}"{% if child.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ child.label }}{% if editing and child.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+              </li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% elif item.href %}
+          <a class="kp-nav-link" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}{% if editing and item.is_draft %} <span class="kp-nav-draft">({{ _("Draft") }})</span>{% endif %}</a>
+          {% else %}
+          <span class="kp-nav-label">{{ item.label }}</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+    {% elif editing %}
+    <div class="kp-navbar-hint">
+      {% if menu_slug %}{{ _("Menu not found or empty:") }} <code>{{ menu_slug }}</code>{% else %}{{ _("Pick a menu slug in the Inspector to show links.") }}{% endif %}
+    </div>
+    {% endif %}
+
+    {% if props.secondary_label or props.cta_label %}
+    <div class="kp-navbar-actions">
+      {% if props.secondary_label %}
+      <a class="kp-btn kp-btn-ghost kp-btn-sm" href="{{ props.secondary_url or '#' }}">{{ props.secondary_label }}</a>
+      {% endif %}
+      {% if props.cta_label %}
+      <a class="kp-btn kp-btn-primary kp-btn-sm" href="{{ props.cta_url or '#' }}">{{ props.cta_label }}</a>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if items or props.secondary_label or props.cta_label %}
+    <details class="kp-nav-mobile">
+      <summary class="kp-nav-mobile-toggle" aria-label="{{ _('Toggle navigation menu') }}">
+        <span class="kp-nav-hamburger" aria-hidden="true">☰</span>
+        <span class="kp-nav-mobile-label">{{ _("Menu") }}</span>
+      </summary>
+      <div class="kp-nav-mobile-panel">
+        {% if items %}
+        <nav aria-label="{{ nav_label }}">
+          <ul class="kp-nav-mobile-list">
+            {% for item in items %}
+            <li>
+              {% if item.href %}
+              <a class="kp-nav-link" href="{{ item.href }}"{% if item.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.label }}</a>
+              {% else %}
+              <span class="kp-nav-mobile-group">{{ item.label }}</span>
+              {% endif %}
+              {% if item.children %}
+              <ul class="kp-nav-mobile-sublist">
+                {% for child in item.children %}
+                <li>
+                  <a class="kp-nav-sublink" href="{{ child.href }}"{% if child.target == '_blank' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ child.label }}</a>
+                </li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        </nav>
+        {% endif %}
+        {% if props.secondary_label or props.cta_label %}
+        <div class="kp-nav-mobile-actions">
+          {% if props.secondary_label %}
+          <a class="kp-btn kp-btn-ghost kp-btn-sm" href="{{ props.secondary_url or '#' }}">{{ props.secondary_label }}</a>
+          {% endif %}
+          {% if props.cta_label %}
+          <a class="kp-btn kp-btn-primary kp-btn-sm" href="{{ props.cta_url or '#' }}">{{ props.cta_label }}</a>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</div>

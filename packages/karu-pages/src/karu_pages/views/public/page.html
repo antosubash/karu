@@ -37,13 +37,14 @@
   </div>
   {% endif %}
   {% if site_header %}
-  <header class="kp-page kp-site-header">{{ site_header }}</header>
+  <a class="kp-skip-link" href="#kp-main">{{ _("Skip to content") }}</a>
+  {{ site_header }}
   {% endif %}
-  <main class="kp-page">
+  <main id="kp-main" class="kp-page">
     {{ content }}
   </main>
   {% if site_footer %}
-  <footer class="kp-page kp-site-footer">{{ site_footer }}</footer>
+  {{ site_footer }}
   {% endif %}
 </body>
 </html>

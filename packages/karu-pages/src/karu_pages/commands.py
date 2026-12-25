@@ -19,6 +19,7 @@ from karu_pages.blocks import (
     validate_blocks,
 )
 from karu_pages.caching import forget_page_cache
+from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import PagePublished, PageSaved, PageUnpublished, emit
 from karu_pages.models import Page
 from karu_pages.redirects import clear_redirect_for_slug
@@ -132,6 +133,7 @@ class CreatePageCommand:
                 f"A page with slug {slug!r} ({loc}) already exists."
             ) from exc
         await forget_page_cache(page.slug, page.locale)
+        await bump_chrome_cache_generation()
         await emit(
             PageSaved(
                 page_id=page.id,
@@ -188,6 +190,7 @@ class PublishPageCommand:
             page.publish_at = None
             page.version = (page.version or 1) + 1
         await forget_page_cache(page.slug, page.locale)
+        await bump_chrome_cache_generation()
         await emit(PagePublished(page.id, page.slug, page.locale))
         c.info(f"Published '{page.title}' ({page.slug}, {page.locale}).")
         return 0
@@ -233,6 +236,7 @@ class UnpublishPageCommand:
             page.unpublish_at = None
             page.version = (page.version or 1) + 1
         await forget_page_cache(page.slug, page.locale)
+        await bump_chrome_cache_generation()
         await emit(PageUnpublished(page.id, page.slug, page.locale))
         c.info(f"Unpublished '{page.title}' ({page.slug}, {page.locale}).")
         return 0

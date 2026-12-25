@@ -35,6 +35,11 @@ from karu_pages.bundle_media import (
 from karu_pages.bundle_report import ImportReport, PageDiff
 from karu_pages.bundle_sections import sections_used, sync_sections
 from karu_pages.caching import bump_cache_generation
+from karu_pages.chrome_sync import (
+    apply_bundle_chrome,
+    export_chrome_for_pages,
+    export_menus_for_blocks,
+)
 from karu_pages.components import ComponentRegistry
 from karu_pages.events import PagesImported, emit
 from karu_pages.models import Page, SyncedBlock
@@ -78,6 +83,8 @@ def serialize_page(page: Page, *, live: bool = False) -> dict[str, Any]:
         "canonical_url": page.canonical_url,
         "noindex": page.noindex,
         "is_homepage": page.is_homepage,
+        "header_slug": page.header_slug,
+        "footer_slug": page.footer_slug,
         "status": page.status,
         "published_at": page.published_at.isoformat() if page.published_at else None,
         "blocks": page.live_blocks if live else page.blocks or [],
@@ -92,9 +99,9 @@ async def export_bundle(
 ) -> dict[str, Any]:
     """Export selected (or all) pages into a deterministic bundle, with what they show.
 
-    Their images and synced sections are included. Without a selection, every synced section
-    is. Redirects, form messages, snapshots and schedules stay behind. ``missing_media`` lists
-    addresses whose image is gone.
+    Their images, menus, headers/footers, and synced sections are included. Without a selection,
+    everything is exported. Redirects, form messages, snapshots and schedules stay behind.
+    ``missing_media`` lists addresses whose image is gone.
     """
     stmt = sa.select(Page).order_by(Page.locale.asc(), Page.slug.asc(), Page.id.asc())
     if page_id is not None:
@@ -107,24 +114,47 @@ async def export_bundle(
     if published_only:
         stmt = stmt.where(Page.status == "published")
 
+    everything = page_id is None and not slugs and not published_only
+    default_locale = services_of(Settings).default_locale
     async with db.session(read_only=True) as session:
         rows = (await session.scalars(stmt)).all()
         pages = [serialize_page(page, live=published_only) for page in rows]
-        sections = (await session.scalars(sa.select(SyncedBlock).order_by(SyncedBlock.slug))).all()
-    everything = page_id is None and not slugs and not published_only
-    if not everything:
-        sections = sections_used(pages, sections)
-    synced = [
-        {
-            "slug": item.slug,
-            "name": item.name,
-            "description": item.description,
-            "blocks": item.blocks or [],
-        }
-        for item in sections
-    ]
-    media, missing = await export_media([pages, synced])
-    bundle = wrap_bundle(pages, synced, media)
+        all_sections = (
+            await session.scalars(sa.select(SyncedBlock).order_by(SyncedBlock.slug))
+        ).all()
+        chrome = await export_chrome_for_pages(
+            session,
+            pages=None if everything else pages,
+            default_locale=default_locale,
+        )
+        sections = all_sections if everything else sections_used([*pages, *chrome], all_sections)
+        synced = [
+            {
+                "slug": item.slug,
+                "name": item.name,
+                "description": item.description,
+                "blocks": item.blocks or [],
+            }
+            for item in sections
+        ]
+        all_blocks = (
+            None
+            if everything
+            else [
+                *(b for p in pages for b in (p.get("blocks") or [])),
+                *(b for c in chrome for b in (c.get("blocks") or [])),
+                *(b for s in synced for b in (s.get("blocks") or [])),
+            ]
+        )
+        page_locales = {str(p["locale"]) for p in pages} or {default_locale}
+        menus = await export_menus_for_blocks(
+            session,
+            blocks=all_blocks,
+            locales=page_locales,
+            default_locale=default_locale,
+        )
+    media, missing = await export_media([pages, synced, chrome])
+    bundle = wrap_bundle(pages, synced, media, menus=menus, chrome=chrome)
     if missing:
         bundle["missing_media"] = missing
     return bundle
@@ -163,6 +193,7 @@ async def import_bundle(
         new_addresses, added = await add_media(new_media, author_id=actor_id)
         addresses.update(new_addresses)
     written: list[bool] = []
+    chrome_changed: list[bool] = []
     try:
         report = await _write_site(
             _with_addresses(site, addresses),
@@ -172,6 +203,7 @@ async def import_bundle(
             note=note.strip() or "Auto-snapshot before import",
             actor_id=actor_id,
             on_written=lambda: written.append(True),
+            on_chrome_changed=lambda: chrome_changed.append(True),
         )
     except BaseException:
         # Once the writes are in, this can't tell whether they were committed: a hook that
@@ -180,13 +212,21 @@ async def import_bundle(
             await remove_media(added)
         raise
     if not dry_run:
-        await _announce(report, actor_id=actor_id)
+        await _announce(report, actor_id=actor_id, chrome_changed=bool(chrome_changed))
     return replace(report, media_added=len(new_media), media_reused=reused)
 
 
-async def _announce(report: ImportReport, *, actor_id: str | None) -> None:
+async def _announce(
+    report: ImportReport, *, actor_id: str | None, chrome_changed: bool = False
+) -> None:
     """Drop cached pages and tell listeners, once an import is saved."""
-    if report.created or report.updated or report.synced_created or report.synced_updated:
+    if (
+        report.created
+        or report.updated
+        or report.synced_created
+        or report.synced_updated
+        or chrome_changed
+    ):
         await bump_cache_generation()
         await emit(
             PagesImported(
@@ -214,6 +254,8 @@ def _with_addresses(site: SiteBundle, addresses: Mapping[str, str]) -> SiteBundl
         ],
         synced_blocks=[{**item, "blocks": rewrite(item["blocks"])} for item in site.synced_blocks],
         media=site.media,
+        menus=site.menus,
+        chrome=[{**item, "blocks": rewrite(item["blocks"])} for item in site.chrome],
     )
 
 
@@ -226,6 +268,7 @@ async def _write_site(
     note: str,
     actor_id: str | None,
     on_written: Callable[[], None],
+    on_chrome_changed: Callable[[], None],
 ) -> ImportReport:
     """Plan the import of ``site`` and, unless ``dry_run``, apply it in one transaction."""
     settings = services_of(Settings)
@@ -331,6 +374,15 @@ async def _write_site(
                 batch=batch,
                 actor_id=actor_id,
             )
+            if await apply_bundle_chrome(
+                session,
+                site.menus,
+                site.chrome,
+                mode=mode,
+                status_policy=status_policy,
+                actor_id=actor_id,
+            ):
+                on_chrome_changed()
             await session.flush()
             if snapshotted_page_ids and settings.max_snapshots_per_page > 0:
                 await prune_snapshots_for_pages(
@@ -361,6 +413,10 @@ def _apply(
         page.canonical_url = entry["canonical_url"]
     if entry["is_homepage"]:
         page.is_homepage = True
+    if entry.get("header_slug_set"):
+        page.header_slug = entry["header_slug"]
+    if entry.get("footer_slug_set"):
+        page.footer_slug = entry["footer_slug"]
     page.status = status
     page.blocks = entry["blocks"]
     page.published_at = published_at
@@ -449,6 +505,8 @@ def _page_changed(page: Page, entry: Mapping[str, Any], target_status: str) -> b
         or page.noindex != entry["noindex"]
         or bool(entry["canonical_url"] and not page.canonical_url)
         or bool(entry["is_homepage"] and not page.is_homepage)
+        or bool(entry.get("header_slug_set") and page.header_slug != entry["header_slug"])
+        or bool(entry.get("footer_slug_set") and page.footer_slug != entry["footer_slug"])
         or page.status != target_status
         or (page.blocks or []) != entry["blocks"]
     )

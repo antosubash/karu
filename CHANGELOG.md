@@ -12,9 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI:** added SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (lazily exported from `karu.ai`) mapped to `ai_conversations` and `ai_messages` for ORM queries and `karu-admin` resources.
 - **Validation:** added the built-in `Email` validation rule (`karu.validation.Email`, backed by `karu.mail.Address`, with `allow_local=False` by default and no extra dependencies).
 
+- **Brand:** new `ThemeTokens` colors `on_danger`, `success`, `success_surface`, `warning`, `warning_surface`, `field_border` and `accent_surface`, and the calculated CSS properties `--karu-accent-hover` and `--karu-focus`. In debug mode, `serve` warns (`brand.low_contrast`) about hex brand colors that are too hard to read, and `karu.brand.contrast_problems()` and `contrast_ratio()` check them in your tests.
+
 ### Changed
 
 - **Page builder:** synced sections are edited in the visual editor instead of as JSON. The builder's `POST /synced-blocks/{id}/update` form route is now `PUT /synced-blocks/{id}` with a JSON body.
+- **Brand:** the default theme has a new look: a blue-green accent on cool grays, with slightly rounder corners. **Apps that don't set these tokens change color when they upgrade.** To keep the old look, pass `ThemeTokens(bg=ColorPair("#f8fafc", "#0f1419"), surface=ColorPair("#ffffff", "#171d24"), surface_subtle=ColorPair("#f1f5f9", "#1e2630"), border=ColorPair("#dce3ec", "#2b3544"), ink=ColorPair("#0f172a", "#eef2f7"), ink_muted=ColorPair("#4b586c", "#98a6b8"), accent=ColorPair("#1d4ed8", "#60a5fa"), on_accent=ColorPair("#ffffff", "#09111f"), danger=ColorPair("#be123c", "#fb7185"), danger_surface=ColorPair("#fff1f2", "#3b1320"), radius="0.5rem")` to your `Brand(tokens=...)`.
 - **Packages:** every release now publishes `karu`, `karu-admin` and `karu-pages` under one version, and `karu-admin` and `karu-pages` require exactly that version of `karu`. Upgrade them together, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Fixed

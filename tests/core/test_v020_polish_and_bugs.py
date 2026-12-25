@@ -47,26 +47,17 @@ from karu.workflow import DatabaseWorkflowStore, Workflow, WorkflowContext, work
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-# --- 1. karuLive.ts default /ws & byte-identity ---
+# --- 1. the live clients: default /ws & byte-identity ---
 
 
 def test_live_transport_default_ws_and_template_parity() -> None:
-    starter_hook = REPO_ROOT / "starter" / "resources" / "js" / "lib" / "karuLive.ts"
-    template_hook = (
-        REPO_ROOT
-        / "packages"
-        / "karu"
-        / "src"
-        / "karu"
-        / "_starter_template"
-        / "resources"
-        / "js"
-        / "lib"
-        / "karuLive.ts"
-    )
-    starter_bytes = starter_hook.read_bytes()
-    assert starter_bytes == template_hook.read_bytes()
-    text = starter_bytes.decode("utf-8")
+    starter_lib = REPO_ROOT / "starter" / "resources" / "js" / "lib"
+    template_lib = (
+        REPO_ROOT / "packages" / "karu" / "src" / "karu" / "_starter_template"
+    ) / "resources/js/lib"
+    for name in ("karuLive.ts", "karuSocket.ts", "karuChannels.ts"):
+        assert (starter_lib / name).read_bytes() == (template_lib / name).read_bytes(), name
+    text = (starter_lib / "karuSocket.ts").read_text(encoding="utf-8")
     assert 'url = "/ws"' in text
     assert 'url = "/app"' not in text
 

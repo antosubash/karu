@@ -128,36 +128,35 @@ class TransactionScope:
         """Return True if this task holds the guard."""
         return self._in_use and self._in_use_by is _current_task()
 
-    @contextlib.asynccontextmanager
-    async def operation_guard(self) -> AsyncGenerator[None]:
-        """Guard one statement; serialize concurrent units when sharing the test transaction.
-
-        Under ``RefreshDatabase`` every request in a test shares one wrapping transaction, so
-        interleaved units wait their turn on a lock. Outside it, concurrent use is app misuse
-        and still raises ``TransactionConcurrencyError``.
-        """
-        async with self.turn():
-            if self.undone_savepoints:
-                raise DBError(
-                    "A failed statement undid this `session.begin_nested()` block. "
-                    "Leave the block before you use the database again."
-                )
-            with self.acquire_guard():
-                yield
+    @contextlib.contextmanager
+    def operation_guard(self) -> Generator[None]:
+        """Guard one statement. Enter it inside ``turn()``."""
+        if self.undone_savepoints:
+            raise DBError(
+                "A failed statement undid this `session.begin_nested()` block. "
+                "Leave the block before you use the database again."
+            )
+        with self.acquire_guard():
+            yield
 
     def _has_turn(self) -> bool:
         return self._turn is not None and any(turn is self._turn for turn in _turns.get())
 
-    @contextlib.asynccontextmanager
-    async def turn(self) -> AsyncGenerator[None]:
+    def turn(self) -> contextlib.AbstractAsyncContextManager[None]:
         """Under ``RefreshDatabase``, wait until no other request uses the test's transaction.
+
+        Every request in a test shares that transaction. Outside such a test, concurrent use is a
+        mistake in the app and raises ``TransactionConcurrencyError``.
 
         A task that was started by the one whose turn it is doesn't wait, because that one may be
         waiting for it. It gets the same error as outside a test.
         """
         if not self.as_committed or self._has_turn():
-            yield
-            return
+            return contextlib.nullcontext()
+        return self._wait_for_turn()
+
+    @contextlib.asynccontextmanager
+    async def _wait_for_turn(self) -> AsyncGenerator[None]:
         if self._lock is None:
             self._lock = asyncio.Lock()
         try:

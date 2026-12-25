@@ -166,11 +166,12 @@ async def run_in_tx[T](
     if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
         undo_on_error = True
     try:
-        async with (
-            tx.operation_guard(),
-            tx.conn.begin_nested() if undo_on_error else contextlib.nullcontext(),
-        ):
-            return await fn(tx.conn)
+        async with tx.turn():
+            with tx.operation_guard():
+                if not undo_on_error:
+                    return await fn(tx.conn)
+                async with tx.conn.begin_nested():
+                    return await fn(tx.conn)
     except BaseException as exc:
         err = str(exc)
         tx.db._raise_mapped(exc)

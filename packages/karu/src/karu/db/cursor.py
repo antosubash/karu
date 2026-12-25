@@ -31,8 +31,9 @@ async def open_db_cursor(
     start, err = time.perf_counter(), None
     if tx is not None:
         try:
-            async with tx.operation_guard():
-                result = await tx.conn.stream(stmt, bound)
+            async with tx.turn():
+                with tx.operation_guard():
+                    result = await tx.conn.stream(stmt, bound)
         except BaseException as exc:
             err = str(exc)
             db._raise_mapped(exc)

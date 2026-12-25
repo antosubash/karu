@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from karu._internal.protocols import Clock
-from karu._internal.scope import chosen_locale, get_hidden_log_attrs
+from karu._internal.scope import chosen_locale, get_hidden_log_attrs, get_log_attrs
 from karu.cache.stores_local import MemoryStore
 from karu.queue._debounce import debounce_key_for
 from karu.queue.chains import MemoryBatchStore
@@ -100,6 +100,7 @@ def build_envelope(
     debounced = opts["debounce_for"] is not None and chain_id is None and batch_id is None
     if debounced:
         delay_sec = max(delay_sec, opts["debounce_for"])
+    request_id = dict(get_log_attrs()).get("request_id")
     env = JobEnvelope(
         id=uuid.uuid4().hex,
         job_name=job_name,
@@ -120,6 +121,7 @@ def build_envelope(
         debounce_key=debounce_key_for(job_obj, job_name) if debounced else None,
         locale=chosen_locale(),
         traceparent=active_traceparent(),
+        request_id=None if request_id is None else str(request_id),
     )
     return env, opts["after_commit"]
 

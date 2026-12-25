@@ -1,4 +1,5 @@
 /* Interactive Map block styles for karu-pages (loaded on demand when a page has a map). */
+@layer karu-pages {
 
 .kp-map-heading {
   margin-bottom: 1rem;
@@ -6,8 +7,8 @@
 
 .kp-map-shell {
   overflow: hidden;
-  border: 1px solid var(--kp-border, #e1e6ee);
-  background: var(--kp-surface, #f5f7fa);
+  border: 1px solid var(--kp-border);
+  background: var(--kp-surface);
 }
 
 .kp-map-viewport {
@@ -18,10 +19,10 @@
   user-select: none;
   touch-action: none;
   cursor: grab;
-  background-color: light-dark(#e9eef5, #161d29);
+  background-color: var(--kp-surface);
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--kp-border, #cbd5e1) 55%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--kp-border, #cbd5e1) 55%, transparent) 1px, transparent 1px);
+    linear-gradient(to right, color-mix(in srgb, var(--kp-border) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--kp-border) 55%, transparent) 1px, transparent 1px);
   background-size: 48px 48px;
 }
 
@@ -84,14 +85,14 @@
 }
 
 .kp-map-pin-shape {
-  fill: var(--kp-accent, #2257bf);
+  fill: var(--kp-accent);
   stroke: #ffffff;
   stroke-width: 2;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
 }
 
 .kp-map-pin.is-active .kp-map-pin-shape {
-  fill: #e11d48;
+  fill: var(--kp-danger);
 }
 
 .kp-map-pin-dot {
@@ -118,9 +119,9 @@
   width: 240px;
   padding: 0.75rem 0.85rem;
   border-radius: 0.6rem;
-  background: var(--kp-card, #ffffff);
-  color: var(--kp-text, #151922);
-  border: 1px solid var(--kp-border, #e1e6ee);
+  background: var(--kp-card);
+  color: var(--kp-text);
+  border: 1px solid var(--kp-border);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   pointer-events: auto;
   z-index: 30;
@@ -134,7 +135,7 @@
   inset-inline-end: 0.4rem;
   border: 0;
   background: transparent;
-  color: var(--kp-muted, #566071);
+  color: var(--kp-muted);
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
@@ -143,7 +144,7 @@
 }
 
 .kp-map-popup-close:hover {
-  background: var(--kp-surface, #f5f7fa);
+  background: var(--kp-surface);
 }
 
 .kp-map-popup-title {
@@ -156,14 +157,14 @@
 .kp-map-popup-desc {
   margin: 0 0 0.4rem;
   font-size: 0.82rem;
-  color: var(--kp-muted, #566071);
+  color: var(--kp-muted);
   line-height: 1.4;
 }
 
 .kp-map-popup-coord {
-  font-family: ui-monospace, monospace;
+  font-family: var(--kp-mono);
   font-size: 0.72rem;
-  color: var(--kp-muted, #566071);
+  color: var(--kp-muted);
 }
 
 .kp-map-controls {
@@ -179,10 +180,10 @@
 .kp-map-ctrl-btn {
   width: 2rem;
   height: 2rem;
-  border: 1px solid var(--kp-border, #dce1ea);
+  border: 1px solid var(--kp-border);
   border-radius: 0.45rem;
-  background: var(--kp-card, #ffffff);
-  color: var(--kp-text, #151922);
+  background: var(--kp-card);
+  color: var(--kp-text);
   font-size: 1rem;
   font-weight: 700;
   line-height: 1;
@@ -191,7 +192,7 @@
 }
 
 .kp-map-ctrl-btn:hover:not(:disabled) {
-  background: var(--kp-surface, #f5f7fa);
+  background: var(--kp-surface);
 }
 
 .kp-map-ctrl-btn:disabled {
@@ -223,18 +224,20 @@
 }
 
 .kp-map-coords {
-  font-family: ui-monospace, monospace;
+  font-family: var(--kp-mono);
 }
 
 .kp-map-fallback {
   padding: 2rem;
   text-align: center;
-  color: var(--kp-muted, #566071);
+  color: var(--kp-muted);
 }
 
 .kp-map-caption {
   margin-top: 0.65rem;
   font-size: 0.9rem;
-  color: var(--kp-muted, #566071);
+  color: var(--kp-soft);
   text-align: center;
+}
+
 }

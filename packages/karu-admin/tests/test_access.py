@@ -497,11 +497,11 @@ async def test_panel_preserves_method_not_allowed_and_options() -> None:
         }
 
         # Guest on a private POST-only route still redirects to /admin/login (no route oracle).
-        (await client.get("/admin/data/users/delete/1")).assert_redirect("/admin/login")
+        (await client.get("/admin/data/users/restore/1")).assert_redirect("/admin/login")
 
         # Signed-in admin on a private POST-only route gets 405 with Allow and admin headers.
         client.acting_as(await _user(client, admin=True))
-        delete_get = await client.get("/admin/data/users/delete/1")
+        delete_get = await client.get("/admin/data/users/restore/1")
         delete_get.assert_status(405).assert_see_text("Back to the overview")
         assert "POST" in delete_get.headers["allow"]
         delete_get.assert_header("cache-control", "no-store").assert_header(

@@ -8,12 +8,21 @@ type FlashBannerProps = {
   children: ReactNode;
 };
 
-/** Whether the last visit got no answer, as when the server or the connection is down. */
+/** Whether a visit got no answer, as when the server or the connection is down. */
 function useUnreachable(): boolean {
   const [unreachable, setUnreachable] = useState(false);
   useEffect(() => {
+    const answered = () => setUnreachable(false);
     const stops = [
-      router.on("start", () => setUnreachable(false)),
+      router.on("start", (event) => {
+        if (!event.detail.visit.async) {
+          answered(); // the visitor tries again; a poll or a prefetch says nothing yet
+        }
+      }),
+      router.on("success", answered),
+      router.on("error", answered), // the server answered, with validation errors
+      router.on("httpException", answered), // with a page that is not Inertia's
+      router.on("navigate", answered),
       router.on("networkError", (event) => {
         // A page that fails to load arrives here too, and that is a bug, not the network.
         if (event.detail.error instanceof HttpNetworkError) {

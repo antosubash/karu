@@ -120,7 +120,7 @@ class App(
         _boot_queue.validate_queue_config(opts, self.config, queue_conns, errors, jobs)
         _boot_queue.validate_queued_listeners(listeners, queue_conns, errors)
         _boot_services.validate_services_config(opts, self.config, registrar, errors)
-        _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
+        _boot_broadcast.validate_broadcast_config(opts, self.config, self.env, registrar, errors)
 
         self._tracer_source = _boot_tracing.resolve_tracer_config(opts, self.config, errors)
 

@@ -111,7 +111,7 @@ async def _actions(
     if not deleted and await allows(section.can_edit, record):
         actions["edit_url"] = address("changes.edit", section.name, key)
     if await allows(section.can_delete, record):
-        route = "deletions.destroy" if deleted else "deletions.store"
+        route = "deletions.destroy" if deleted else "deletions.create"
         actions["deletion"] = {"url": address(route, section.name, key), "deleted": deleted}
     return actions
 

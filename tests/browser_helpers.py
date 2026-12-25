@@ -8,7 +8,36 @@ from typing import Any
 
 import pytest
 
-__all__ = ["import_playwright_async", "is_ci", "launch_chromium"]
+__all__ = [
+    "COLORS_BEHIND_TEXT",
+    "HEX_COLORS",
+    "import_playwright_async",
+    "is_ci",
+    "launch_chromium",
+]
+
+# The browser reports calculated colors in the color space they were mixed in.
+_TO_HEX = """const hex = color => {
+    const canvas = document.createElement("canvas").getContext("2d");
+    canvas.fillStyle = color;
+    canvas.fillRect(0, 0, 1, 1);
+    const [red, green, blue] = canvas.getImageData(0, 0, 1, 1).data;
+    return "#" + [red, green, blue].map(part => part.toString(16).padStart(2, "0")).join("");
+  };"""
+
+HEX_COLORS = f"""(element, names) => {{
+  {_TO_HEX}
+  return names.map(name => hex(getComputedStyle(element)[name]));
+}}"""
+"""Evaluate on a locator with names of CSS properties, for their colors as ``#rrggbb``."""
+
+COLORS_BEHIND_TEXT = f"""element => {{
+  {_TO_HEX}
+  let box = element;
+  while (getComputedStyle(box).backgroundColor === "rgba(0, 0, 0, 0)") box = box.parentElement;
+  return [hex(getComputedStyle(element).color), hex(getComputedStyle(box).backgroundColor)];
+}}"""
+"""Evaluate on a locator, for the color of its text and the one behind it."""
 
 
 def is_ci() -> bool:

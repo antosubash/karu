@@ -279,6 +279,16 @@ async def test_a_form_says_when_the_server_cannot_be_reached(
     await page.get_by_role("heading", name="Typed while offline").wait_for()
     assert await alert.count() == 0
 
+    await page.context.set_offline(True)
+    await page.get_by_role("button", name="Save note").click()
+    await alert.wait_for()
+    await page.context.set_offline(False)
+    # Like a poll, a visit in the background that gets an answer shows that the server is back.
+    await page.evaluate(
+        "document.dispatchEvent(new CustomEvent('inertia:success', { detail: {} }))"
+    )
+    await alert.wait_for(state="detached")
+
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("full_page_load", [False, True])

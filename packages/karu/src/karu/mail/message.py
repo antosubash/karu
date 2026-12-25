@@ -12,7 +12,7 @@ from email.utils import make_msgid, parseaddr, quote
 from functools import cache
 from typing import Annotated, Any
 
-from pydantic import Base64Encoder, EncodedBytes, TypeAdapter
+from pydantic import Base64Encoder, EncodedBytes, TypeAdapter, ValidationError
 
 from karu import dates as karu_date
 from karu._internal.errors import KaruError
@@ -218,7 +218,15 @@ class Message:
     @classmethod
     def from_json_dict(cls, data: Mapping[str, Any]) -> Message:
         """Reconstruct a validated Message from a JSON dict produced by to_json_dict()."""
-        return _message_adapter().validate_python(dict(data))
+        try:
+            return _message_adapter().validate_python(dict(data))
+        except ValidationError as exc:
+            # Pydantic's own error quotes the text, which can have private links in it.
+            problems = "; ".join(
+                f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+                for error in exc.errors(include_input=False, include_url=False)
+            )
+            raise ValueError(f"This isn't a stored mail message: {problems}") from None
 
 
 @cache

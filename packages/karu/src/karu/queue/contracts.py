@@ -168,6 +168,8 @@ class JobEnvelope:
     locale: str | None = None
     traceparent: str | None = None
     """The trace that the job continues, as a W3C ``traceparent``."""
+    request_id: str | None = None
+    """The request that the job was dispatched for, also through other jobs."""
 
     def to_dict(self) -> dict[str, Any]:
         """Convert envelope into a strictly JSON-serializable dictionary."""
@@ -193,6 +195,7 @@ class JobEnvelope:
             "debounce_key": self.debounce_key,
             "locale": self.locale,
             "traceparent": self.traceparent,
+            "request_id": self.request_id,
         }
 
     def to_json(self) -> str:
@@ -243,6 +246,7 @@ class JobEnvelope:
             debounce_key=None if data.get("debounce_key") is None else str(data["debounce_key"]),
             locale=None if data.get("locale") is None else str(data["locale"]),
             traceparent=None if data.get("traceparent") is None else str(data["traceparent"]),
+            request_id=None if data.get("request_id") is None else str(data["request_id"]),
         )
 
     @classmethod

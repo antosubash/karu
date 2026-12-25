@@ -15,11 +15,11 @@ from karu.feature import (
     Rollout,
     visitor,
 )
-from karu.middleware import CacheHeaders, MiddlewareStacks
+from karu.middleware import CacheHeaders, MiddlewareStacks, Next
 from karu.routing import Router
 from karu.session import EncryptCookies
 from karu.testing import TestClient
-from karu.web import Request, Response, abort, json_response
+from karu.web import HttpError, Request, Response, abort, json_response
 
 
 async def test_a_rollout_is_stable_grows_and_stores_nothing() -> None:
@@ -80,8 +80,15 @@ def _routes(r: Router) -> None:
     r.get("/missing", _missing)
 
 
+async def _note_errors(request: Request, next: Next) -> Response:
+    try:
+        return await next(request)
+    except HttpError:
+        return json_response({"caught": True}, status=404)
+
+
 def _stacks(stacks: MiddlewareStacks) -> None:
-    stacks.web.append(EncryptCookies(), IdentifyVisitor())
+    stacks.web.append(EncryptCookies(), _note_errors, IdentifyVisitor())
 
 
 async def test_a_visitor_keeps_an_id_and_gets_private_pages() -> None:
@@ -100,6 +107,7 @@ async def test_a_visitor_keeps_an_id_and_gets_private_pages() -> None:
 
         missing = await client.get("/missing")
         assert missing.status_code == 404
+        assert missing.json() == {"caught": True}  # outer middleware still sees the error
         assert "karu_visitor=" in missing.headers["set-cookie"]
         assert missing.headers["cache-control"].startswith("private")
 

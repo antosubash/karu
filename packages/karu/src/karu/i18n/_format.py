@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,8 @@ from karu.i18n.catalog import parents
 
 if TYPE_CHECKING:
     from babel import Locale
+
+_QUOTED = re.compile(r"'[^']*'")
 
 __all__ = [
     "format_currency",
@@ -43,6 +46,13 @@ def _required(value: Any, name: str, expected: type | tuple[type, ...]) -> None:
     # Babel would format today's date for None, which looks like real data.
     if not isinstance(value, expected) or isinstance(value, bool):
         raise TypeError(f"{name}() can't format {value!r}; check for a missing value first.")
+
+
+def _names_zone(format: str) -> bool:
+    """Whether a time ``format`` shows the time zone, by name or as a pattern letter."""
+    if format in ("short", "medium"):
+        return False
+    return format in ("long", "full") or bool(set("zZOvVXx") & set(_QUOTED.sub("", format)))
 
 
 def format_date(value: date, format: str = "medium") -> str:
@@ -77,7 +87,7 @@ def format_time(value: time | datetime, format: str = "medium") -> str:
     A plain ``time`` has no time zone, so it can't be formatted as ``long`` or ``full``.
     """
     _required(value, "format_time", (time, datetime))
-    if not isinstance(value, datetime) and value.tzinfo is None and format in ("long", "full"):
+    if not isinstance(value, datetime) and value.tzinfo is None and _names_zone(format):
         # Babel would call it UTC.
         raise ValueError(f"A time without a date has no time zone to show as {format!r}.")
     locale = _babel_locale()

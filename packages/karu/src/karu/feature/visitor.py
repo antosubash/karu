@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import re
 import secrets
 from typing import TYPE_CHECKING
 
-from karu._internal.errors import HttpError, KaruError
+from karu._internal.errors import KaruError
+from karu._internal.response_hooks import add_response_hook
 from karu._internal.scope import current_unit
-from karu.cookie import forever
-from karu.web.errors import handle_error
+from karu.cookie import encrypt, forever
+from karu.session._encrypt import _DECRYPTED_COOKIES_KEY
+from karu.web.asgi import mark_private
 
 if TYPE_CHECKING:
     from karu.middleware.base import Next
@@ -38,6 +41,7 @@ class Visitor:
 class _State:
     visitor: Visitor
     is_new: bool
+    encrypted: bool
     used: bool = False
 
 
@@ -45,17 +49,33 @@ def visitor(request: Request) -> Visitor:
     """Return this browser's feature scope. Needs the ``IdentifyVisitor`` middleware.
 
     A response that asked for it is private, so that no shared cache hands one visitor's
-    variant to another.
+    variant to another, error pages included.
     """
     unit = current_unit()
     state: _State | None = unit.get_extra(_STATE_KEY) if unit is not None else None
-    if state is None:
+    if unit is None or state is None:
         raise KaruError(
             "karu.feature.visitor() needs the IdentifyVisitor() middleware on this route; "
             "add it after EncryptCookies."
         )
-    state.used = True
+    if not state.used:
+        state.used = True
+        request.add_vary("Cookie")
+        add_response_hook(unit, functools.partial(_keep_visitor, request, state))
     return state.visitor
+
+
+def _keep_visitor(request: Request, state: _State, response: Response) -> Response:
+    """Mark the response private and give a new browser its cookie."""
+    response = mark_private(response)
+    if not state.is_new:
+        return response
+    config = getattr(getattr(request.app, "config", None), "session", None)
+    cookie = forever(VISITOR_COOKIE, state.visitor.id, secure=bool(getattr(config, "secure", True)))
+    # EncryptCookies has already run, or never saw this error response, so seal it here.
+    if state.encrypted and (encrypter := request.app.encrypter) is not None:
+        cookie = encrypt(cookie, encrypter)
+    return response.with_cookie(cookie)
 
 
 class IdentifyVisitor:
@@ -67,37 +87,13 @@ class IdentifyVisitor:
 
     async def handle(self, request: Request, next: Next) -> Response:
         unit = current_unit()
-        if unit is None:
-            return await next(request)
-        known = request.cookies.get(VISITOR_COOKIE, "")
-        is_new = not _ID_RE.fullmatch(known)
-        state = _State(Visitor(secrets.token_hex(16) if is_new else known), is_new)
-        unit.set_extra(_STATE_KEY, state)
-        try:
-            resp = await next(request)
-        except HttpError as exc:
-            if not state.used:
-                raise
-            # Answer here, so that a new visitor keeps the id and the error page stays private.
-            app = request.app
-            debug = bool(
-                getattr(getattr(getattr(app, "config", None), "app", None), "debug", False)
+        if unit is not None:
+            known = request.cookies.get(VISITOR_COOKIE, "")
+            is_new = not _ID_RE.fullmatch(known)
+            state = _State(
+                Visitor(secrets.token_hex(16) if is_new else known),
+                is_new,
+                encrypted=unit.get_extra(_DECRYPTED_COOKIES_KEY) is not None,
             )
-            errors = getattr(app, "_errors", None)
-            resp = await handle_error(request, exc, debug=debug, errors_cfg=errors)
-        if not state.used:
-            return resp
-        from karu.web.asgi import mark_private
-
-        request.add_vary("Cookie")
-        resp = mark_private(resp)
-        if state.is_new:
-            config = getattr(getattr(request.app, "config", None), "session", None)
-            resp = resp.with_cookie(
-                forever(
-                    VISITOR_COOKIE,
-                    state.visitor.id,
-                    secure=bool(getattr(config, "secure", True)),
-                )
-            )
-        return resp
+            unit.set_extra(_STATE_KEY, state)
+        return await next(request)

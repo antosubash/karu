@@ -81,3 +81,5 @@ async def test_filters_on_literals_follow_each_language_and_plain_times_have_no_
         assert format_time(dt.time(9, 0), "short") == "09:00"
         with pytest.raises(ValueError, match="no time zone"):
             format_time(dt.time(9, 0), "full")
+        with pytest.raises(ValueError, match="no time zone"):
+            format_time(dt.time(9, 0), "HH:mm zzzz")

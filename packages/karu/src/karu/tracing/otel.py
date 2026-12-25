@@ -7,12 +7,13 @@ import copy
 import importlib
 import math
 import traceback
-from collections.abc import AsyncGenerator, Collection, Mapping
+from collections.abc import AsyncGenerator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any, Self
 
 from karu._internal.protocols import TelemetrySpan
-from karu.log.scrubber import scrub_value
+from karu.log.scrubber import is_refused_secret, object_fields, scrub_value
 from karu.tracing.context import TraceContext, current_trace_context
 
 __all__ = ["OTelConfig", "OTelTracer"]
@@ -46,11 +47,28 @@ def _scrub_text(text: str, secret_keys: Collection[str]) -> str:
     return str(scrub_value(text, extra_secret_keys=secret_keys))
 
 
+def _as_attribute(value: Any) -> Any:
+    """Write an object as its ``str()``, as OpenTelemetry does; a log line shows its ``repr()``."""
+    if value is None or isinstance(value, (str, int, float, Enum)) or is_refused_secret(value):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", "replace")
+    if object_fields(value) is not None:  # a dataclass, model or named tuple
+        return value
+    if isinstance(value, Mapping):
+        return {key: _as_attribute(item) for key, item in value.items()}
+    if isinstance(value, Sequence):
+        return tuple(_as_attribute(item) for item in value)
+    kind = type(value)
+    if kind.__str__ is object.__str__ and kind.__repr__ is object.__repr__:
+        return None  # nothing to read, only an address in memory
+    return str(value)
+
+
 def _scrub_attribute(key: str, value: Any, secret_keys: Collection[str]) -> tuple[str, Any]:
-    # Bytes are searched as text, but stay bytes when they hold no secret.
-    plain = value.decode("latin-1") if isinstance(value, bytes) else value
+    plain = _as_attribute(value)
     shown = scrub_value(plain, key=key, extra_secret_keys=secret_keys)
-    if isinstance(value, bytes) and shown == plain:
+    if isinstance(value, (bytes, bytearray)) and shown == plain:
         shown = value
     return _scrub_text(key, secret_keys), shown
 
@@ -250,13 +268,20 @@ class OTelTracer:
             cm = self._tracer.start_as_current_span(name, **kwargs)
         except TypeError:
             cm = self._tracer.start_as_current_span(name, attributes=filtered)
+        failure: BaseException | None = None
         with cm as raw_span:
             adapter = _OTelSpanAdapter(raw_span, keys)
             try:
                 yield adapter
             except BaseException as exc:
                 adapter.record_exception(exc)
-                raise
+                failure = exc
+        # Raised only here: a tracer that took no ``record_exception=False`` would send it raw.
+        if failure is not None:
+            try:
+                raise failure
+            finally:
+                del failure  # breaks the cycle with its traceback
 
     def force_flush(self, timeout_millis: int = 5000) -> bool:
         """Flush buffered spans on the underlying TracerProvider if supported."""

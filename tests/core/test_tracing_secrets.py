@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+import contextlib
+from collections.abc import Generator
+from datetime import date
+from typing import Any, NamedTuple
 
+import httpx2
 import pytest
 from pydantic import SecretStr
 
@@ -136,3 +140,59 @@ async def test_an_exception_in_a_span_that_is_not_recorded_is_not_formatted() ->
     with pytest.raises(UnprintableError):
         async with tracer.start_span("op"):
             raise UnprintableError
+
+
+async def test_objects_in_attributes_are_written_as_their_text(
+    tracer: OTelTracer, exporter: InMemorySpanExporter
+) -> None:
+    class Plain:
+        pass
+
+    class Card(NamedTuple):
+        owner: str
+        password: str
+
+    attributes: dict[str, Any] = {
+        "url": httpx2.URL("https://example.com/a"),
+        "errors": [ValueError("nope"), RuntimeError("password=a-secret")],
+        "by_day": {"monday": date(2026, 1, 5), "token": "b-secret"},
+        "parts": [b"abc"],
+        "card": Card("Ann", "c-secret"),
+        "plain": Plain(),
+    }
+    async with tracer.start_span("op", attributes):
+        pass
+    (span,) = exporter.get_finished_spans()
+    sent = dict(span.attributes or {})
+    assert sent["url"] == "https://example.com/a"
+    assert sent["errors"] == ("nope", "password=[REDACTED]")
+    assert sent["by_day"] == {"monday": "2026-01-05", "token": "[REDACTED]"}
+    assert sent["parts"] == ("abc",)
+    assert sent["card"] == {"owner": "Ann", "password": "[REDACTED]"}
+    assert sent["plain"] is None
+
+
+async def test_a_tracer_that_records_exceptions_itself_does_not_see_them() -> None:
+    seen: list[BaseException] = []
+
+    class InnerTracer:
+        @contextlib.contextmanager
+        def start_as_current_span(
+            self, _name: str, attributes: dict[str, Any]
+        ) -> Generator[object]:
+            try:
+                yield object()
+            except BaseException as exc:
+                seen.append(exc)
+                raise
+
+    class Provider:
+        def get_tracer(self, _name: str, _version: str | None = None) -> InnerTracer:
+            return InnerTracer()
+
+    failure = RuntimeError("password=a-secret")
+    with pytest.raises(RuntimeError) as caught:
+        async with OTelTracer(provider=Provider()).start_span("op"):
+            raise failure
+    assert caught.value is failure
+    assert seen == []

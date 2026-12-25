@@ -163,6 +163,17 @@ A rule without a name is called `uq_<table>_<columns>`, `idx_<table>_<columns>` 
 
 On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other changes, such as dropping a column or adding a constraint, rebuild the table with Alembic's `batch_alter_table` and keep its indexes, triggers, checks and generated columns. A migration on SQLite runs with foreign keys off and checks them before it commits, so a rebuild can't delete rows that reference the table. If the database already had rows with a missing parent, the migration fails only when it ends with more of them. For the same reason `ON DELETE CASCADE` doesn't run inside a migration: delete the child rows yourself, or the migration fails and is undone. Outside migrations, use `async with schema.transaction():` for the same behaviour; inside a plain `db.transaction()`, rebuilding a table that others reference is refused. Dropping a column also drops the indexes and checks that use it, on both databases. A table with a `COLLATE` clause can't be rebuilt, because the clause would be lost. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
 
+**Changing a type** never loses a value without an error. If a value doesn't fit the new type, the migration stops and the table stays as it was. SQLite converts text that is exactly a number, date, time or JSON, and PostgreSQL asks how to convert text. Say it with `using=`, which takes the SQL for the new value and works on both:
+
+```python
+await s.alter(
+    "products",
+    lambda t: t.decimal("price").change(using="CAST(replace(price, ' EUR', '') AS NUMERIC)"),
+)
+```
+
+What `using=` gives must fit the new type, too. But `CAST` in SQLite itself turns `'abc'` into 0, so look at the values first. Decimals are rounded to the new scale on both databases, and a number with a fraction doesn't become an integer on SQLite.
+
 `schema.without_foreign_key_constraints()` runs its block in one transaction.
 
 Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes (Karu shortens it when it has more than 63 characters). `t.foreign_id("category_id").constrained()` references the plural table, `categories`.

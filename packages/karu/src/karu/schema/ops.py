@@ -148,6 +148,8 @@ def alter_kwargs(existing: dict[str, Any] | None, col: ColumnDef, dialect: str) 
         kw["existing_nullable"] = existing.get("nullable", True)
         if existing.get("default") is not None:
             kw["existing_server_default"] = sql_text(str(existing["default"]))
+    if col.using is not None and dialect == "postgresql":
+        kw["postgresql_using"] = col.using
     if col.has_default:
         kw["server_default"] = col.server_default(dialect)
     return kw

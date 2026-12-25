@@ -19,6 +19,7 @@ from karu.workflow import (
 )
 
 from karu_admin.display import key_from, key_text, text_of
+from karu_admin.history import remember
 from karu_admin.pages import page
 from karu_admin.privacy import json_without_secrets, without_secrets
 from karu_admin.urls import address
@@ -89,8 +90,10 @@ async def store(request: Request) -> Response:
         request.session.flash("admin_problem", problem)
     except Exception as exc:
         problem = _("The queue didn't answer. If the run is queued below, continue it again later.")
+        await _remember("workflow.retry", run)
         await _report_queue(request, exc, problem)
     else:
+        await _remember("workflow.retry", run)
         request.session.flash("admin_status", _("The run is queued to continue."))
     return redirect(_run_address("show", run.id), status=303)
 
@@ -105,13 +108,19 @@ async def destroy(request: Request) -> Response:
             "The queue didn't answer. If the run is cancelled below, only the run that waits for "
             "it, if any, has to be continued later."
         )
+        await _remember("workflow.cancel", run)
         await _report_queue(request, exc, problem)
     else:
         if run.status == "cancelled":
+            await _remember("workflow.cancel", run)
             request.session.flash("admin_status", _("The run is cancelled."))
         else:
             request.session.flash("admin_problem", _("The run had ended already."))
     return redirect(_run_address("show", run.id), status=303)
+
+
+async def _remember(action: str, run: WorkflowRun) -> None:
+    await remember(action, f"{run.name} {run.id}")
 
 
 async def _report_queue(request: Request, exc: Exception, problem: str) -> None:

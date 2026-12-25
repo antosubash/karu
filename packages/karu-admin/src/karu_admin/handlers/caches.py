@@ -9,6 +9,7 @@ from karu.i18n import ngettext
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import key_from, key_text
+from karu_admin.history import remember
 from karu_admin.pages import page
 from karu_admin.urls import address
 
@@ -35,6 +36,7 @@ async def destroy(request: Request) -> Response:
     if name not in cache.stores():
         raise NotFoundError
     count = await cache.use(name).flush()
+    await remember("cache.clear", name)
     text = ngettext(
         "Deleted {n} entry of {store}.", "Deleted {n} entries of {store}.", count, store=name
     )

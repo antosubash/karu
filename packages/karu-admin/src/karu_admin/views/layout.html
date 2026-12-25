@@ -25,6 +25,7 @@
       {% if has_features %}
       <li><a href="{{ route_path('admin.features.index') }}"{% if tool == "features" %} aria-current="page"{% endif %}>{{ _("Feature flags") }}</a></li>
       {% endif %}
+      <li><a href="{{ route_path('admin.history.index') }}"{% if tool == "history" %} aria-current="page"{% endif %}>{{ _("History") }}</a></li>
       {% endif %}
     </ul>
   </nav>

@@ -39,3 +39,20 @@ class AdminTaskRun(Base):
     succeeded_at: Mapped[datetime | None] = mapped_column(UtcDateTime, default=None)
     duration_ms: Mapped[float | None] = mapped_column(default=None)
     error: Mapped[str | None] = mapped_column(default=None)
+
+
+class AdminChange(Base):
+    """What someone did in the panel. Without a user it was a command."""
+
+    __tablename__ = "admin_changes"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    made_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    action: Mapped[str]
+    target: Mapped[str]
+    """The record's key as in addresses, or the name of what isn't a record."""
+
+    section: Mapped[str | None] = mapped_column(default=None)
+    fields: Mapped[str | None] = mapped_column(default=None)
+    user_id: Mapped[str | None] = mapped_column(default=None)
+    user_name: Mapped[str | None] = mapped_column(default=None)

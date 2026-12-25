@@ -15,9 +15,17 @@ msgstr ""
 msgid "A change here is lost when the app restarts, and other processes don't see it. Set FEATURE_STORE=database."
 msgstr "Un cambio aquí se pierde cuando la aplicación se reinicia, y otros procesos no lo ven. Usa FEATURE_STORE=database."
 
+#: handlers/history.py
+msgid "A command"
+msgstr "Un comando"
+
 #: views/workflows/show.html
 msgid "A step that is running now still finishes. The steps after it don't run."
 msgstr "Un paso que se está ejecutando ahora termina. Los siguientes no se ejecutan."
+
+#: handlers/history.py
+msgid "Added a record"
+msgstr "Añadió un registro"
 
 #: views/layout.html views/page.html
 msgid "Admin"
@@ -63,9 +71,17 @@ msgstr "Cancelar esta ejecución"
 msgid "Cancelled"
 msgstr "Cancelada"
 
+#: handlers/history.py
+msgid "Cancelled a workflow run"
+msgstr "Canceló una ejecución de un flujo de trabajo"
+
 #: views/features/index.html
 msgid "Change"
 msgstr "Cambiar"
+
+#: handlers/history.py
+msgid "Changed a record"
+msgstr "Cambió un registro"
 
 #: views/workflows/index.html
 msgid "Changed at"
@@ -84,9 +100,17 @@ msgstr "Vaciar este almacén"
 msgid "Clear {store}"
 msgstr "Vaciar {store}"
 
+#: handlers/history.py
+msgid "Cleared a cache store"
+msgstr "Vació un almacén de la caché"
+
 #: views/workflows/show.html
 msgid "Continue"
 msgstr "Continuar"
+
+#: handlers/history.py
+msgid "Continued a workflow run"
+msgstr "Continuó una ejecución de un flujo de trabajo"
 
 #: attention.py
 #, python-brace-format
@@ -116,6 +140,14 @@ msgstr "Eliminar este registro"
 #: views/records/index.html
 msgid "Deleted"
 msgstr "Eliminados"
+
+#: handlers/history.py
+msgid "Deleted a failed job"
+msgstr "Eliminó un trabajo fallido"
+
+#: handlers/history.py
+msgid "Deleted a record"
+msgstr "Eliminó un registro"
 
 #: handlers/caches.py
 #, python-brace-format
@@ -174,7 +206,11 @@ msgstr "Trabajos fallidos"
 msgid "Feature flags"
 msgstr "Funciones opcionales"
 
-#: views/workflows/show.html
+#: handlers/history.py
+msgid "Gave a feature flag back to the app's rule"
+msgstr "Devolvió una función opcional a la regla de la aplicación"
+
+#: views/history/index.html views/layout.html views/workflows/show.html
 msgid "History"
 msgstr "Historial"
 
@@ -211,11 +247,15 @@ msgstr "Funcionó por última vez: {when}"
 msgid "Late"
 msgstr "Con retraso"
 
+#: handlers/history.py
+msgid "Let someone into the panel"
+msgstr "Dio acceso al panel a alguien"
+
 #: views/layout.html
 msgid "Menu"
 msgstr "Menú"
 
-#: views/features/index.html views/workflows/show.html
+#: views/features/index.html views/history/index.html views/workflows/show.html
 msgid "Name"
 msgstr "Nombre"
 
@@ -231,7 +271,7 @@ msgstr "Nunca"
 msgid "New record"
 msgstr "Nuevo registro"
 
-#: views/records/index.html views/workflows/index.html
+#: views/history/index.html views/records/index.html views/workflows/index.html
 msgid "Next"
 msgstr "Siguiente"
 
@@ -262,6 +302,10 @@ msgstr "No se muestran, porque un correo en cola puede contener enlaces privados
 #: views/dashboard.html
 msgid "Nothing right now."
 msgstr "Nada por ahora."
+
+#: views/history/index.html
+msgid "Nothing was changed here yet."
+msgstr "Aquí no se ha cambiado nada todavía."
 
 #: handlers/changes.py
 msgid "Nothing was changed."
@@ -306,7 +350,7 @@ msgstr "Resumen"
 msgid "Page {page} of {last}"
 msgstr "Página {page} de {last}"
 
-#: views/records/index.html views/workflows/index.html
+#: views/history/index.html views/records/index.html views/workflows/index.html
 msgid "Pages"
 msgstr "Páginas"
 
@@ -314,7 +358,7 @@ msgstr "Páginas"
 msgid "Password"
 msgstr "Contraseña"
 
-#: views/records/index.html views/workflows/index.html
+#: views/history/index.html views/records/index.html views/workflows/index.html
 msgid "Previous"
 msgstr "Anterior"
 
@@ -326,9 +370,21 @@ msgstr "Cola"
 msgid "Queued"
 msgstr "En cola"
 
+#: handlers/history.py
+msgid "Ran a failed job again"
+msgstr "Ejecutó de nuevo un trabajo fallido"
+
+#: handlers/history.py
+msgid "Ran a scheduled task"
+msgstr "Ejecutó una tarea programada"
+
 #: views/records/show.html
 msgid "Restore"
 msgstr "Restaurar"
+
+#: handlers/history.py
+msgid "Restored a record"
+msgstr "Restauró un registro"
 
 #: views/workflows/show.html
 msgid "Result"
@@ -370,6 +426,14 @@ msgstr "Programación"
 #: views/records/index.html
 msgid "Search"
 msgstr "Buscar"
+
+#: views/history/index.html
+msgid "Show every change"
+msgstr "Mostrar todos los cambios"
+
+#: handlers/history.py
+msgid "Shut someone out of the panel"
+msgstr "Quitó el acceso al panel a alguien"
 
 #: views/errors/403.html views/login.html
 msgid "Sign in"
@@ -560,6 +624,14 @@ msgstr "Desactivar"
 msgid "Turn on"
 msgstr "Activar"
 
+#: handlers/history.py
+msgid "Turned a feature flag off"
+msgstr "Desactivó una función opcional"
+
+#: handlers/history.py
+msgid "Turned a feature flag on"
+msgstr "Activó una función opcional"
+
 #: views/jobs/index.html views/jobs/show.html
 msgid "Unreadable job"
 msgstr "Trabajo ilegible"
@@ -572,13 +644,21 @@ msgstr "Usar la regla de la aplicación"
 msgid "Waiting"
 msgstr "En espera"
 
-#: views/workflows/show.html
+#: views/history/index.html views/workflows/show.html
 msgid "What"
 msgstr "Qué"
 
-#: views/schedule/index.html views/workflows/show.html
+#: views/history/index.html views/schedule/index.html views/workflows/show.html
 msgid "When"
 msgstr "Cuándo"
+
+#: views/history/index.html
+msgid "Who"
+msgstr "Quién"
+
+#: views/records/show.html
+msgid "Who changed this record"
+msgstr "Quién cambió este registro"
 
 #: views/workflows/index.html
 msgid "Workflow"

@@ -23,6 +23,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_text, text_of
 from karu_admin.forms import Form, Input
+from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.resources import Section
@@ -54,6 +55,7 @@ async def store(request: Request) -> Response:
                 record = section.model(**values)
             session.add(record)
             await session.flush()
+            session.add(of_record("record.create", section, record, values))
             key = key_text(getattr(record, section.key.key))
     except (ValidationError, DBError) as exc:
         return await _show_form(section, form, sent, problems=_problems(exc))
@@ -89,6 +91,8 @@ async def update(request: Request) -> Response:
             for name, value in values.items():
                 with _refusals(name):
                     setattr(record, name, value)
+            if values:
+                session.add(of_record("record.update", section, record, values))
     except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:
             raise

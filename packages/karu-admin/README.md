@@ -128,6 +128,8 @@ They also see on the first page what **needs attention**: migrations that haven'
 
 **Feature flags** is in the menu of an app that has some. It shows the rule of each flag in the app's code. Turning a flag on or off here is an [override](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/integrations-and-io.md#feature-flags-karufeature): every check gets that answer, also for visitors and in a `Rollout`, until someone gives the decision back to the rule. A flag with other values than true and false also becomes plain true or false for that time. Use a store that all processes share: `FEATURE_STORE=database`.
 
+**History** lists who changed what in the panel: records that were added, changed, deleted or restored, and what was done on the pages above. `admin:grant` and `admin:revoke` are in it too, as done by a command. A change of a record is saved together with its entry, or neither is. The entry has the names of the changed fields and not their values, which could be private and would outlive the record. Operators see the entries of every model, also of those that `can_view` hides from them. Changes that the app or other tools make aren't in it. It grows until you delete the oldest entries, for example with `s.command("admin:prune-history", "--days=365").daily()` in the schedule.
+
 ## Who may use it
 
 | Command | What it does |

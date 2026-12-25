@@ -10,6 +10,7 @@ from karu.web import Request, Response, redirect
 from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_text
+from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.urls import address
 
@@ -22,6 +23,7 @@ async def store(request: Request) -> Response:
             record = await find_record(session, section, request)
             await authorize(section.can_delete, record)
             key = key_text(getattr(record, section.key.key))
+            session.add(of_record("record.delete", section, record))
             await session.delete(record)
     except (ForeignKeyViolationError, NotNullViolationError):
         request.session.flash("admin_problem", _("Other records still need this one."))
@@ -47,6 +49,7 @@ async def destroy(request: Request) -> Response:
             await authorize(section.can_delete, record)
             key = key_text(getattr(record, section.key.key))
             record.deleted_at = None
+            session.add(of_record("record.restore", section, record))
     except UniqueViolationError:
         request.session.flash("admin_problem", _("Another record has one of its values now."))
     except (DBError, StaleDataError) as exc:

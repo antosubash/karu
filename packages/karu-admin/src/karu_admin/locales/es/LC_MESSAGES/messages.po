@@ -11,6 +11,12 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
+#: views/features/index.html
+msgid "A change here is lost when the app restarts, and other processes don't see it. Set FEATURE_STORE=database."
+msgstr ""
+"Un cambio aquí se pierde cuando la aplicación se reinicia, y otros "
+"procesos no lo ven. Usa FEATURE_STORE=database."
+
 #: views/workflows/show.html
 msgid "A step that is running now still finishes. The steps after it don't run."
 msgstr "Un paso que se está ejecutando ahora termina. Los siguientes no se ejecutan."
@@ -54,6 +60,10 @@ msgstr "Cancelar esta ejecución"
 #: handlers/workflows.py
 msgid "Cancelled"
 msgstr "Cancelada"
+
+#: views/features/index.html
+msgid "Change"
+msgstr "Cambiar"
 
 #: views/workflows/index.html
 msgid "Changed at"
@@ -128,6 +138,10 @@ msgstr "Falló el"
 msgid "Failed jobs"
 msgstr "Trabajos fallidos"
 
+#: views/features/index.html views/layout.html
+msgid "Feature flags"
+msgstr "Funciones opcionales"
+
 #: views/workflows/show.html
 msgid "History"
 msgstr "Historial"
@@ -157,7 +171,7 @@ msgstr "Con retraso"
 msgid "Menu"
 msgstr "Menú"
 
-#: views/workflows/show.html
+#: views/features/index.html views/workflows/show.html
 msgid "Name"
 msgstr "Nombre"
 
@@ -200,6 +214,19 @@ msgstr "No se muestran, porque un correo en cola puede contener enlaces privados
 #: handlers/changes.py
 msgid "Nothing was changed."
 msgstr "No se ha cambiado nada."
+
+#: handlers/features.py
+msgid "Off"
+msgstr "Desactivada"
+
+#: handlers/features.py
+msgid "On"
+msgstr "Activada"
+
+#: handlers/features.py
+#, python-brace-format
+msgid "On for {percent}%"
+msgstr "Activada para el {percent} %"
 
 #: handlers/changes.py
 msgid "One of these values refers to a record that doesn't exist."
@@ -336,14 +363,35 @@ msgstr "Mantener la sesión iniciada"
 msgid "Stopped halfway"
 msgstr "Interrumpida"
 
+#: views/features/index.html
+msgid "Switched here"
+msgstr "Cambiada aquí"
+
 #: views/schedule/index.html
 msgid "Task"
 msgstr "Tarea"
+
+#: handlers/features.py
+msgid "The app decides for each user"
+msgstr "La aplicación decide para cada usuario"
+
+#: views/features/index.html
+msgid "The app has no feature flags."
+msgstr "La aplicación no tiene funciones opcionales."
 
 #: handlers/changes.py
 #, python-brace-format
 msgid "The app refused this: {reason}"
 msgstr "La aplicación no lo aceptó: {reason}"
+
+#: views/features/index.html
+msgid "The app's own rule"
+msgstr "La regla de la aplicación"
+
+#: handlers/features.py
+#, python-brace-format
+msgid "The app's own rule decides about {flag} again."
+msgstr "La regla de la aplicación vuelve a decidir sobre {flag}."
 
 #: handlers/changes.py
 msgid "The database can't store one of these values."
@@ -364,9 +412,7 @@ msgstr "El trabajo está de nuevo en su cola."
 
 #: handlers/workflows.py
 msgid "The queue didn't answer. If the run is cancelled below, only the run that waits for it, if any, has to be continued later."
-msgstr ""
-"La cola no respondió. Si abajo la ejecución está cancelada, solo hay que "
-"continuar más tarde la que la espera, si hay alguna."
+msgstr "La cola no respondió. Si abajo la ejecución está cancelada, solo hay que continuar más tarde la que la espera, si hay alguna."
 
 #: handlers/workflows.py
 msgid "The queue didn't answer. If the run is queued below, continue it again later."
@@ -430,9 +476,21 @@ msgstr "Este campo no puede estar vacío."
 msgid "This value can't be read."
 msgstr "Este valor no se puede leer."
 
+#: views/features/index.html
+msgid "Turn off"
+msgstr "Desactivar"
+
+#: views/features/index.html
+msgid "Turn on"
+msgstr "Activar"
+
 #: views/jobs/index.html views/jobs/show.html
 msgid "Unreadable job"
 msgstr "Trabajo ilegible"
+
+#: views/features/index.html
+msgid "Use the app's rule"
+msgstr "Usar la regla de la aplicación"
 
 #: handlers/workflows.py
 msgid "Waiting"
@@ -479,6 +537,16 @@ msgstr "opcional, si no {value}"
 #, python-brace-format
 msgid "the newest {n} are shown"
 msgstr "se muestran los {n} más recientes"
+
+#: handlers/features.py
+#, python-brace-format
+msgid "{flag} is off for everyone."
+msgstr "{flag} está desactivada para todos."
+
+#: handlers/features.py
+#, python-brace-format
+msgid "{flag} is on for everyone."
+msgstr "{flag} está activada para todos."
 
 #: display.py
 #, python-brace-format

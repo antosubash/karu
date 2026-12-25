@@ -124,7 +124,7 @@ async def test_two_apps_with_redis_broadcast_through_redis() -> None:
 async def test_one_mode_cannot_be_chained_on_another() -> None:
     async with TestClient(_app([])) as client:
         with client.without_csrf() as api:
-            with pytest.raises(TypeError, match="separately"):
+            with pytest.raises(TypeError, match="on the client"):
                 api.acting_as(1)
             assert client._acting_as_id is None
         assert not client._csrf_disabled
@@ -138,6 +138,9 @@ async def test_seeding_does_not_run_past_a_fake_that_was_never_entered() -> None
         client.fake_mail()
         with pytest.raises(RuntimeError, match=r"fake_mail.*never entered"):
             await seed_once(client)
+        client.fake_mail()
+        with pytest.raises(RuntimeError, match=r"fake_mail.*never entered"):
+            await seed_once(client.without_csrf())
 
 
 def test_sse_lines_split_on_cr_and_lf_only() -> None:

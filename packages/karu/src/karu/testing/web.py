@@ -166,7 +166,7 @@ class TestResponse(JsonAssertions):
         parser = SSEParser()
         pieces: list[str] = []
         chunks = 0
-        for line in (*split_lines(self._response.text), ""):
+        for line in split_lines(self._response.text)[:-1]:
             event = parser.feed(line)
             if event is None or event.data == "[DONE]":
                 continue

@@ -30,7 +30,7 @@ class Restore:
         self._restore = restore
 
     def __getattr__(self, name: str) -> Any:
-        if name.startswith("_"):
+        if name.startswith("_") and name != "_require_fakes_entered":  # seed_once(handle)
             raise AttributeError(name)
         return getattr(self._client, name)
 
@@ -43,7 +43,7 @@ class Restore:
     def _refuse_chain(self) -> NoReturn:
         # Which of the two settings ``with`` would undo is anyone's guess.
         raise TypeError(
-            "Set two request modes separately, not one on the other: "
+            "Set request modes on the client, not on the handle of another mode: "
             "`with client.without_csrf(), client.acting_as(user):`."
         )
 

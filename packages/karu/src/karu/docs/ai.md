@@ -54,7 +54,7 @@ What `ai.Karu()` does:
 - **Keys.** API keys and base URLs come from the app's environment, including `.env`. Providers that need more than a key and a URL (Azure, Bedrock, Vertex AI) read the process environment. Build such a model yourself in `Options(ai_model=...)` to configure it in code.
 - **Time limit.** One request to a model may take `AI_TIMEOUT` seconds, streaming included (100 by default, `0` for no limit). A request that takes longer raises `pydantic_ai.ModelRequestTimeout`. A `request_timeout` in the agent's or a model's own settings wins. With a `FallbackModel`, set it on every model or on none; a mix raises `AIError` unless `AI_TIMEOUT` is `0` or the agent sets one. A run makes one request for each round of tool calls, so bound the whole run with `timeout=` when that matters. A queue worker runs one job at a time by default, so give it `--concurrency` when jobs wait for models.
 - **Transactions.** When a run starts inside an open transaction, its tools run one after another, because they share one connection.
-- **Tracing.** Runs, model requests, and tool calls become spans of the app's own OpenTelemetry tracer. Prompts and answers are left out unless you set `AI_TRACE_CONTENT=true`. Any other tracer gets one `ai.run` span for each run.
+- **Tracing.** Runs, model requests, and tool calls become spans of the app's own OpenTelemetry tracer. Prompts, answers and the text of errors are left out unless you set `AI_TRACE_CONTENT=true`, which sends them without redaction. Any other tracer gets one `ai.run` span for each run.
 
 The agent looks these up when a run starts, so it can live at module level and be shared by several apps.
 

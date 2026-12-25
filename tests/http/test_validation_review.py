@@ -457,14 +457,27 @@ def test_openpyxl_layout_is_recognised_as_excel() -> None:
 
 
 async def test_email_rule_validates_addresses_without_extra_dependencies() -> None:
+    from pydantic import field_validator
+
     from karu.validation import Email
 
     class _EmailForm(BaseModel):
         email: str | None = None
 
+    class _TrimmedEmailForm(BaseModel):
+        email: Annotated[str, StringConstraints(to_lower=True, strip_whitespace=True)] | None = None
+
+        @field_validator("email", mode="before")
+        @classmethod
+        def _blank_to_none(cls, value: Any) -> Any:
+            return None if value == "" else value
+
     await validate(_EmailForm, {"email": "ada@example.com"}, field("email", Email()))
     await validate(_EmailForm, {"email": "ada+tag@sub.example.co.uk"}, field("email", Email()))
+    await validate(_EmailForm, {"email": "ada@münchen.de"}, field("email", Email()))
     await validate(_EmailForm, {"email": None}, field("email", Email()))
+    await validate(_TrimmedEmailForm, {"email": " ADA@example.com "}, field("email", Email()))
+    await validate(_TrimmedEmailForm, {"email": ""}, field("email", Email()))
 
     for bad in (
         "",
@@ -474,8 +487,20 @@ async def test_email_rule_validates_addresses_without_extra_dependencies() -> No
         "ada@example.",
         "ada@foo..bar.com",
         "ada@example.c",
+        "ada@127.0.0.10",
+        "ada@[not.an.ip]",
+        "ada@evil.com/path?a=b#frag",
+        "ada@bad/domain.com",
+        "ada@a!b.com",
+        "ada@exa_mple.com",
+        "ada@-example.com",
+        "ada@example-.com",
+        f"ada@a.{'b' * 64}.com",
         " ada@example.com",
         "ada@example.com\nBcc: evil@example.com",
+        "ü\x07@example.com",
+        "ü@foo\x01bar.com",
+        "ü@foo\x7fbar.com",
         "Ada <ada@example.com>",
         f"{'a' * 65}@example.com",
         f"a@{'b' * 250}.com",
@@ -484,6 +509,12 @@ async def test_email_rule_validates_addresses_without_extra_dependencies() -> No
         assert errs == {"email": ["The email must be a valid email address."]}, bad
 
     await validate(_EmailForm, {"email": "ada@localhost"}, field("email", Email(allow_local=True)))
+    local_bad = await _errors(
+        _EmailForm,
+        {"email": "ada@localhost/evil"},
+        field("email", Email(allow_local=True)),
+    )
+    assert local_bad == {"email": ["The email must be a valid email address."]}
     custom_errs = await _errors(
         _EmailForm,
         {"email": "bad"},

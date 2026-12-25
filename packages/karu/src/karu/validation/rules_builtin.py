@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from datetime import date, time
 from decimal import Decimal
@@ -235,6 +236,9 @@ class Confirmed:
         return None
 
 
+_DOMAIN_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
 class Email:
     """Email address rule backed by ``karu.mail.Address`` (no extra dependency needed)."""
 
@@ -243,10 +247,10 @@ class Email:
         self._message = message
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        value = ctx.final(None) if value is None else value
-        if value is None:
+        final = as_plain(ctx.final(value))
+        if final is None:
             return None
-        if not isinstance(value, str) or not _is_valid_email(value, allow_local=self._allow_local):
+        if not isinstance(final, str) or not _is_valid_email(final, allow_local=self._allow_local):
             return self._message or tr(
                 "The {field} must be a valid email address.", field=ctx.label
             )
@@ -255,6 +259,8 @@ class Email:
 
 def _is_valid_email(value: str, *, allow_local: bool) -> bool:
     if not value or len(value) > 254 or value != value.strip():
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
         return False
     from karu.mail.message import Address
 
@@ -267,12 +273,18 @@ def _is_valid_email(value: str, *, allow_local: bool) -> bool:
     local, _, domain = value.rpartition("@")
     if not local or len(local) > 64 or not domain:
         return False
+    try:
+        ascii_domain = domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    if not ascii_domain or len(ascii_domain) > 253:
+        return False
+    labels = ascii_domain.split(".")
+    if not all(_DOMAIN_LABEL_RE.fullmatch(label) for label in labels):
+        return False
     if allow_local:
         return True
-    if "." not in domain:
-        return False
-    labels = domain.split(".")
-    return all(labels) and len(labels[-1]) >= 2
+    return len(labels) >= 2 and len(labels[-1]) >= 2 and not labels[-1].isdigit()
 
 
 class Custom:

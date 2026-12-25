@@ -226,7 +226,9 @@ class _AIAdminUser(_AIAdminBase):
         del token
 
 
-async def test_ai_orm_models_read_saved_conversations_and_work_in_karu_admin() -> None:
+async def test_ai_orm_models_read_saved_conversations_and_work_in_karu_admin(
+    db_url: str,
+) -> None:
     from karu.ai import AIConversation, AIMessage, conversations_migration
     from karu.auth import ModelUsers
     from karu.migrate import Migration
@@ -243,7 +245,7 @@ async def test_ai_orm_models_read_saved_conversations_and_work_in_karu_admin() -
         await s.create("ai_admin_users", _define)
 
     options = Options(
-        env=read_testing_env({"AI_CONVERSATION_STORE": "database"}),
+        env=read_testing_env({"AI_CONVERSATION_STORE": "database", "DB_URL": db_url}),
         packages=(
             AdminPackage(
                 can_enter=anyone,

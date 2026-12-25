@@ -121,7 +121,7 @@ BROKEN = {
     "app/jobs/count_posts.py": "class CountPosts:\n    async def handle(self): ...",
     "app/jobs/sum_posts.py": "",
     "app/listeners/log_post.py": "async def log_post(event): ...",
-    "app/listeners/tell.py": "def tell(event): ...",
+    "app/listeners/tell.py": "def tell(): ...",
     "app/mails/digest.py": "class Digest: ...",
     "app/models/post.py": "class Post: ...",
     "app/models/post_policy.py": "class PostPolicy: ...",
@@ -166,3 +166,29 @@ def test_the_check_names_every_file_that_differs(tmp_path: Path) -> None:
     assert "in COMMANDS" in found["app/commands/clean_up.py"]
     assert "in JOBS" in found["app/jobs/count_posts.py"]
     assert "in LISTENERS" in found["app/listeners/log_post.py"]
+    assert "def tell(event: <Event>) -> None" in found["app/listeners/tell.py"]
+
+
+def test_contract_app_structure_accepts_synchronous_listener(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    (target / "app/listeners/count_example_event.py").write_text(
+        "from app.events.example_event import ExampleEvent\n\n"
+        "def count_example_event(event: ExampleEvent) -> None:\n"
+        "    del event\n",
+        encoding="utf-8",
+    )
+    (target / "app/listeners/__init__.py").write_text(
+        "from collections.abc import Callable\n"
+        "from typing import Any\n\n"
+        "from app.events.example_event import ExampleEvent\n"
+        "from app.listeners.count_example_event import count_example_event\n"
+        "from app.listeners.log_example_event import log_example_event\n\n"
+        "LISTENERS: tuple[tuple[type, Callable[..., Any]], ...] = (\n"
+        "    (ExampleEvent, log_example_event),\n"
+        "    (ExampleEvent, count_example_event),\n"
+        ")\n\n"
+        '__all__ = ["LISTENERS"]\n',
+        encoding="utf-8",
+    )
+    done = run([sys.executable, "-m", "pytest", "-q", "tests/test_standards.py"], target)
+    assert done.returncode == 0, done.stdout + done.stderr

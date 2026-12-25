@@ -55,16 +55,16 @@ class ClientExtrasMixin:
 
     def inertia(
         self,
-        *,
         component: str | None = None,
+        *,
         only: str | Sequence[str] | None = None,
         except_: str | Sequence[str] | None = None,
         error_bag: str | None = None,
     ) -> InertiaClient:
         """Make Inertia visits: ``await client.inertia().get("/")`` (current version header).
 
-        ``client.inertia(component="Posts/Index", only=["posts"]).get("/posts")`` performs a
-        partial reload.
+        ``client.inertia("Posts/Index", only=["posts"]).get("/posts")`` (or
+        ``component="Posts/Index"``) performs a partial reload.
         """
         return InertiaClient(
             cast("TestClient", self),

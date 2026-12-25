@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database / Testing:** `karu.background()`, `request.background()`, and `karu.task` helpers (`task.both()`, `task.map()`, `task.run()`, `task.first()`, `task.timeout()`) now preserve an active `RefreshDatabase` test transaction (serializing safely via `TransactionScope.turn()`) while still clearing any caller application transaction, preventing SQLite `:memory:` pool deadlocks and invisible uncommitted rows on PostgreSQL.
 - **OpenAPI:** the internal `/vendor/{ns}/{path:path}` asset route registered for packages with vendor assets is now excluded from generated OpenAPI schemas.
 - **Options:** widened `Options.views_path`, `Options.public_path`, and `Options.locales_path` to `str | Path | None` and `Options.log_extra_processors` to `Sequence[Any]`.
+- **Testing:** `TestClient.acting_as(user)` now applies to `client.websocket(...)` handshakes, so `authenticate_websocket()`, `auth.user()`, private/presence channel authorizers, and `broadcast.disconnect_user(user)` all recognize the acting user.
+- **Testing:** `contract_app_structure()` now accepts synchronous (`def`) event listeners in `app/listeners/` alongside `async def` listeners, matching `karu.event`.
+- **Testing:** `TestClient.inertia()` now accepts `component` either positionally (`client.inertia("Page", only=[...])`) or by keyword.
+- **Testing:** `MailFake.assert_sent_times()` now accepts either `(count)` or `(mailable_cls, count)`, matching `assert_queued_times()`.
 - **Tracing:** re-exported `TelemetryTracer` from `karu.tracing`.
 - **Web:** `karu.web.back()` now accepts `*, status: int = 302` to match `redirect()` and `redirect_route()`.
 

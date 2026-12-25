@@ -152,6 +152,12 @@ async def test_client_inertia_sends_version_and_partial_headers(tmp_path: Path) 
         partial = await client.inertia(component="Home", only=["posts"]).get("/")
         partial.assert_inertia("Home").where("posts", [1, 2]).missing("title")
 
+        positional = await client.inertia("Home", only=["posts"]).get("/")
+        positional.assert_inertia("Home").where("posts", [1, 2]).missing("title")
+
+        excluded = await client.inertia("Home", except_=["title"]).get("/")
+        excluded.assert_inertia("Home").where("posts", [1, 2]).missing("title")
+
         with pytest.raises(TypeError, match="component"):
             client.inertia(only="posts")
 

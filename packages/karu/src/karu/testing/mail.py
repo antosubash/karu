@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import Any, overload
 
 from karu.mail.manager import Mailer
 from karu.mail.message import Message
@@ -98,6 +98,20 @@ def _describe(
     return label if to is None else f"{label} to {to!r}"
 
 
+def _parse_times_args(
+    method: str, mailable_cls_or_count: type[Any] | int, count: int | None
+) -> tuple[type[Any] | None, int]:
+    if isinstance(mailable_cls_or_count, int) and not isinstance(mailable_cls_or_count, bool):
+        if count is not None:
+            raise TypeError(f"{method}(count) takes a single count; pass (cls, count) to filter.")
+        return None, mailable_cls_or_count
+    if not isinstance(mailable_cls_or_count, type):
+        raise TypeError(f"{method}() expects a mailable class or an int count.")
+    if count is None:
+        raise TypeError(f"{method}(cls, count) requires a count.")
+    return mailable_cls_or_count, count
+
+
 class MailFake(InstalledFake):
     """Record mail sent or queued on a single Mailer without invoking transports."""
 
@@ -140,12 +154,23 @@ class MailFake(InstalledFake):
             what = _describe(mailable_cls_or_pred, predicate, to)
             raise AssertionError(f"Expected {what} to be sent, but none were.")
 
-    def assert_sent_times(self, mailable_cls: type[Any], count: int) -> None:
-        """Assert exactly ``count`` instances of ``mailable_cls`` were sent."""
+    @overload
+    def assert_sent_times(self, mailable_cls_or_count: int, count: None = None) -> None: ...
+
+    @overload
+    def assert_sent_times(self, mailable_cls_or_count: type[Any], count: int) -> None: ...
+
+    def assert_sent_times(
+        self, mailable_cls_or_count: type[Any] | int, count: int | None = None
+    ) -> None:
+        """Assert exactly N mails were sent: ``(cls, n)`` for a class, or ``(n)`` for any."""
+        mailable_cls, expected = _parse_times_args(
+            "assert_sent_times", mailable_cls_or_count, count
+        )
         actual = len(self.sent(mailable_cls))
-        if actual != count:
+        if actual != expected:
             what = _describe(mailable_cls)
-            raise AssertionError(f"Expected {what} to be sent {count} time(s), got {actual}.")
+            raise AssertionError(f"Expected {what} to be sent {expected} time(s), got {actual}.")
 
     def assert_not_sent(
         self,
@@ -186,16 +211,19 @@ class MailFake(InstalledFake):
             what = _describe(mailable_cls_or_pred, predicate, to)
             raise AssertionError(f"Expected {what} to be queued, but none were.")
 
+    @overload
+    def assert_queued_times(self, mailable_cls_or_count: int, count: None = None) -> None: ...
+
+    @overload
+    def assert_queued_times(self, mailable_cls_or_count: type[Any], count: int) -> None: ...
+
     def assert_queued_times(
         self, mailable_cls_or_count: type[Any] | int, count: int | None = None
     ) -> None:
         """Assert exactly N mails were queued: ``(cls, n)`` for a class, or ``(n)`` for any."""
-        if isinstance(mailable_cls_or_count, int):
-            mailable_cls, expected = None, mailable_cls_or_count
-        elif count is None:
-            raise TypeError("assert_queued_times(cls, count) requires a count.")
-        else:
-            mailable_cls, expected = mailable_cls_or_count, count
+        mailable_cls, expected = _parse_times_args(
+            "assert_queued_times", mailable_cls_or_count, count
+        )
         actual = len(self.queued(mailable_cls))
         if actual != expected:
             what = _describe(mailable_cls)

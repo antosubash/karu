@@ -3,8 +3,8 @@ features, notifications, search, workflows, AI) and the in-process WebSocket dri
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Mapping, MutableMapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from karu.testing._disk import DiskFake
 from karu.testing._fakes import track
@@ -32,6 +32,12 @@ class ClientFakesMixin:
     _base_url: str
 
     _pending_fakes: list[Any]
+
+    if TYPE_CHECKING:
+
+        async def _asgi_entry(
+            self, scope: MutableMapping[str, Any], receive: Any, send: Any
+        ) -> None: ...
 
     def _require_fakes_entered(self) -> None:
         """Fail if a fake of this client was made and never entered, before anything real runs."""
@@ -104,7 +110,7 @@ class ClientFakesMixin:
         cookies: Mapping[str, str] | None = None,
         timeout: float = 5.0,
     ) -> WebSocketSession:
-        """Open ``path`` as a WebSocket against the App (sends the client's cookie jar).
+        """Open ``path`` as a WebSocket against the App (sends cookies and honors ``acting_as``).
 
         ``async with client.websocket("/ws") as ws: await ws.send_json(...)``;
         ``await ws.receive_json()`` raises ``WebSocketClosed`` when the server closes.
@@ -114,5 +120,10 @@ class ClientFakesMixin:
         if cookies:
             jar.update(cookies)
         return WebSocketSession(
-            self._app, path, headers=headers, cookies=jar, base_url=self._base_url, timeout=timeout
+            self._asgi_entry,
+            path,
+            headers=headers,
+            cookies=jar,
+            base_url=self._base_url,
+            timeout=timeout,
         )

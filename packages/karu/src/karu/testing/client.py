@@ -179,9 +179,11 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
             self._require_fakes_entered()
 
     async def _asgi_entry(self, scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
-        sink = self._session_sink_var.get()
-        if scope.get("type") == "http":
+        scope_type = scope.get("type")
+        if scope_type in ("http", "websocket"):
             self._apply_request_modes(scope)
+        if scope_type == "http":
+            sink = self._session_sink_var.get()
             if sink is not None:
                 scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
         await self._app(scope, receive, send)

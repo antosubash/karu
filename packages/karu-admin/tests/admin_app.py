@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any
 
-from karu import Options, orm
+from karu import Options, db, orm
 from karu.auth import ModelUsers
 from karu.config import read_testing_env
 from karu.crypt import generate_key
@@ -79,3 +81,14 @@ def app_options(
         users=ModelUsers(User, remember_token_col="remember_token_hash"),
         migrations=(Migration(name="m1_create_users", up=_create_users), *migrations),
     )
+
+
+@asynccontextmanager
+async def signed_in(options: Options) -> AsyncGenerator[Browser]:
+    """The app with someone signed in, who can send forms without their token."""
+    async with Browser(options) as client, client.refresh_database():
+        async with db.session() as session:
+            session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
+        client.acting_as(ada)
+        with client.without_csrf():
+            yield client

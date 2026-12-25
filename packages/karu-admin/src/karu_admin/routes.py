@@ -14,6 +14,7 @@ from karu_admin.handlers import (
     changes,
     dashboard,
     deletions,
+    features,
     jobs,
     records,
     schedule,
@@ -83,6 +84,10 @@ def _operator_pages(router: Router) -> None:
     router.post("/jobs/{connection}/{job}/delete", jobs.destroy).name("jobs.destroy")
     router.get("/schedule", schedule.index).name("schedule.index")
     router.post("/schedule/{task}/run", schedule.store).name("schedule.store")
+    router.get("/features", features.index).name("features.index")
+    router.post("/features/{flag}/on", features.store).name("features.store")
+    router.post("/features/{flag}/off", features.update).name("features.update")
+    router.post("/features/{flag}/clear", features.destroy).name("features.destroy")
     router.get("/workflows", workflows.index).name("workflows.index")
     router.get("/workflows/{run}", workflows.show).name("workflows.show")
     router.post("/workflows/{run}/retry", workflows.store).name("workflows.store")

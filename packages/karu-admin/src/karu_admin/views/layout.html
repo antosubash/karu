@@ -21,6 +21,9 @@
       {% if has_workflows %}
       <li><a href="{{ route_path('admin.workflows.index') }}"{% if tool == "workflows" %} aria-current="page"{% endif %}>{{ _("Workflows") }}</a></li>
       {% endif %}
+      {% if has_features %}
+      <li><a href="{{ route_path('admin.features.index') }}"{% if tool == "features" %} aria-current="page"{% endif %}>{{ _("Feature flags") }}</a></li>
+      {% endif %}
       {% endif %}
     </ul>
   </nav>

@@ -8,8 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
-from admin_app import Browser, User, app_options
-from karu import db
+from admin_app import Browser, app_options, signed_in
 from karu.queue import JobEnvelope, MemoryDriver, job
 from pydantic import TypeAdapter, ValidationError
 
@@ -30,12 +29,8 @@ async def _open(
     panel = AdminPackage(can_enter=anyone, can_operate=can_operate)
     options = app_options(panel, DB_URL="sqlite+aiosqlite:///:memory:", QUEUE_DRIVER=driver)
     options = dataclasses.replace(options, jobs=(send_invoice,), **options_)
-    async with Browser(options) as client, client.refresh_database():
-        async with db.session() as session:
-            session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
-        client.acting_as(ada)
-        with client.without_csrf():
-            yield client
+    async with signed_in(options) as client:
+        yield client
 
 
 def _driver(client: Browser) -> MemoryDriver:

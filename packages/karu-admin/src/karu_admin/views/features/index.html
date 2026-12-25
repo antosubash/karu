@@ -1,0 +1,45 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Feature flags") }}{% endblock %}
+{% macro button(url, text, name) %}
+{% if url %}
+<form method="post" action="{{ url }}">
+  {{ csrf_field() }}
+  <button class="quiet" type="submit" aria-label="{{ text }}: {{ name }}">{{ text }}</button>
+</form>
+{% endif %}
+{% endmacro %}
+{% block content %}
+{% if in_memory %}
+<p class="problem" role="alert">{{ _("A change here is lost when the app restarts, and other processes don't see it. Set FEATURE_STORE=database.") }}</p>
+{% endif %}
+{% if rows %}
+<div class="scroll" role="region" aria-label="{{ _('Feature flags') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Name") }}</th>
+        <th scope="col">{{ _("The app's own rule") }}</th>
+        <th scope="col">{{ _("Switched here") }}</th>
+        <th scope="col"><span class="unseen">{{ _("Change") }}</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="code">{{ row.name }}</td>
+        <td>{{ row.rule }}</td>
+        <td>{{ row.switched }}</td>
+        <td class="row-buttons">
+          {{ button(row.on_url, _("Turn on"), row.name) }}
+          {{ button(row.off_url, _("Turn off"), row.name) }}
+          {{ button(row.clear_url, _("Use the app's rule"), row.name) }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">{{ _("The app has no feature flags.") }}</p>
+{% endif %}
+{% endblock %}

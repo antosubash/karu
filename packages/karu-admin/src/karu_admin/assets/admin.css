@@ -135,3 +135,4 @@ th a { color: inherit; }
 .record dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 td.text { min-width: 16rem; white-space: normal; overflow-wrap: anywhere; }
 h2 { font-size: 1.15rem; margin: 2rem 0 .75rem; }
+.row-buttons form { display: inline-block; }

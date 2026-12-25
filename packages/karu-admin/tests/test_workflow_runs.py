@@ -10,8 +10,8 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from admin_app import Browser, User, app_options
-from karu import db, workflow
+from admin_app import Browser, app_options, signed_in
+from karu import workflow
 from karu.queue import MemoryDriver, Worker
 from karu.workflow import Workflow, WorkflowContext, workflows_migration
 
@@ -74,12 +74,8 @@ async def _open(
         options, workflows=workflows, queue_connections={"memory": MemoryDriver()}
     )
     fails.clear()
-    async with Browser(options) as client, client.refresh_database():
-        async with db.session() as session:
-            session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
-        client.acting_as(ada)
-        with client.without_csrf():
-            yield client
+    async with signed_in(options) as client:
+        yield client
 
 
 async def _work(client: Browser) -> None:

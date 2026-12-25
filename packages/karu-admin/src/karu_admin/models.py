@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from karu import orm
+from karu.orm import UtcDateTime
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -19,3 +22,17 @@ class AdminMember(orm.Timestamps, Base):
     user_id: Mapped[str]
     email: Mapped[str]
     account_created_at: Mapped[str | None] = mapped_column(default=None)
+
+
+class AdminTaskRun(Base):
+    """How the last run of a scheduled task went. ``task`` is its ``task_id()``."""
+
+    __tablename__ = "admin_task_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    task: Mapped[str]
+    status: Mapped[str]
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    succeeded_at: Mapped[datetime | None] = mapped_column(UtcDateTime, default=None)
+    duration_ms: Mapped[float | None] = mapped_column(default=None)
+    error: Mapped[str | None] = mapped_column(default=None)

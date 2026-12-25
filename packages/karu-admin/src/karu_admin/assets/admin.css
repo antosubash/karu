@@ -133,3 +133,4 @@ th a { color: inherit; }
 .record div + div { border-block-start: 1px solid var(--line); }
 .record dt { color: var(--soft); }
 .record dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+td.text { min-width: 16rem; white-space: normal; overflow-wrap: anywhere; }

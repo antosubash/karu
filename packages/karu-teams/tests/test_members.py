@@ -22,6 +22,7 @@ from teams_models import (
     Project,
     add_project,
     delete_user,
+    new_team,
     team_app,
     team_options,
 )
@@ -54,22 +55,12 @@ async def app(database: str) -> AsyncGenerator[Browser]:
         yield client
 
 
-async def _team(**roles: str) -> tuple[Team, dict[str, User]]:
-    """A team of Olga, who owns it, and of others by name with their roles."""
-    users = {"olga": await add_user("olga@example.com")}
-    team = await create_team(users["olga"], "One")
-    for name, role in roles.items():
-        users[name] = await add_user(f"{name}@example.com")
-        assert await add_member(team, users[name], role)
-    return team, users
-
-
 async def _roles(team: Team) -> list[str | None]:
     return [None if m.role is None else m.role.name for m in await members_of(team)]
 
 
 async def test_whoever_makes_a_team_owns_it(app: Browser) -> None:
-    team, users = await _team()
+    team, users = await new_team()
     role = await team_role(team, users["olga"])
     assert role is not None
     assert role.allows("anything")
@@ -78,7 +69,7 @@ async def test_whoever_makes_a_team_owns_it(app: Browser) -> None:
 
 
 async def test_adding_someone_twice_changes_nothing(app: Browser) -> None:
-    team, users = await _team(mia="member")
+    team, users = await new_team(mia="member")
     assert not await add_member(team, users["mia"], "admin")
     assert await team_role(team, users["mia"]) == MEMBER
     with pytest.raises(ValueError, match=r"no role 'boss' inside a team"):
@@ -86,7 +77,7 @@ async def test_adding_someone_twice_changes_nothing(app: Browser) -> None:
 
 
 async def test_the_last_owner_stays(app: Browser) -> None:
-    team, users = await _team(ann="admin")
+    team, users = await new_team(ann="admin")
     olga, ann = users["olga"], users["ann"]
     for attempt in (
         leave_team(team, olga),
@@ -103,7 +94,7 @@ async def test_the_last_owner_stays(app: Browser) -> None:
 
 
 async def test_an_owner_whose_account_is_gone_does_not_count(app: Browser) -> None:
-    team, users = await _team(ann="owner")
+    team, users = await new_team(ann="owner")
     await delete_user(users["ann"])
     assert await _roles(team) == ["owner"]
     with pytest.raises(LastOwnerError):
@@ -111,7 +102,7 @@ async def test_an_owner_whose_account_is_gone_does_not_count(app: Browser) -> No
 
 
 async def test_nobody_gives_or_takes_more_than_they_have(app: Browser) -> None:
-    team, users = await _team(ann="admin", bob="admin", mia="member", vic="viewer")
+    team, users = await new_team(ann="admin", bob="admin", mia="member", vic="viewer")
     olga, ann, mia, vic = (users[name] for name in ("olga", "ann", "mia", "vic"))
     stranger = await add_user("eve@example.com")
     refused: list[Any] = [
@@ -151,7 +142,7 @@ async def test_nobody_gives_or_takes_more_than_they_have(app: Browser) -> None:
 
 
 async def test_the_rights_from_another_team_do_not_count(app: Browser) -> None:
-    team, users = await _team(mia="member")
+    team, users = await new_team(mia="member")
     await create_team(users["mia"], "Two")
     with pytest.raises(ForbiddenError):
         await remove_member(team, users["olga"], by=users["mia"])
@@ -166,7 +157,7 @@ async def test_someone_who_is_removed_loses_everything_at_once(
         closed.append(user.email)
 
     monkeypatch.setattr(broadcast, "disconnect_user", disconnect)
-    team, users = await _team(mia="member")
+    team, users = await new_team(mia="member")
     app.acting_as(users["mia"])
     (await app.get(f"/teams/{team.slug}/projects")).assert_ok()
     await change_role(team, users["mia"], VIEWER.name)
@@ -204,7 +195,7 @@ def disconnects(app: Browser, monkeypatch: pytest.MonkeyPatch) -> _Disconnects:
 async def test_changing_a_role_again_closes_what_the_first_call_could_not(
     disconnects: _Disconnects,
 ) -> None:
-    team, users = await _team(mia="admin")
+    team, users = await new_team(mia="admin")
     disconnects.is_down = True
     with pytest.raises(ConnectionError):
         await change_role(team, users["mia"], "viewer")
@@ -215,7 +206,7 @@ async def test_changing_a_role_again_closes_what_the_first_call_could_not(
 
 @pytest.mark.usefixtures("app")
 async def test_a_team_that_stays_disconnects_nobody(disconnects: _Disconnects) -> None:
-    team, _ = await _team(mia="member")
+    team, _ = await new_team(mia="member")
     await add_project(team, "a")
     with pytest.raises(TeamInUseError):
         await delete_team(team)
@@ -233,7 +224,7 @@ async def test_a_team_that_stays_disconnects_nobody(disconnects: _Disconnects) -
 
 
 async def test_an_account_with_a_used_id_is_someone_else(app: Browser) -> None:
-    team, users = await _team(mia="member")
+    team, users = await new_team(mia="member")
     async with db.session() as session:  # as SQLite gives out the id again
         await session.execute(
             sa.update(TeamMember)
@@ -250,7 +241,7 @@ async def test_an_account_with_a_used_id_is_someone_else(app: Browser) -> None:
 
 
 async def test_a_role_that_the_code_dropped_gives_nothing(app: Browser) -> None:
-    team, users = await _team(mia="member")
+    team, users = await new_team(mia="member")
     async with db.session() as session:
         await session.execute(
             sa.update(TeamMember).where(TeamMember.role == "member").values(role="gone")
@@ -266,7 +257,7 @@ async def test_a_role_that_the_code_dropped_gives_nothing(app: Browser) -> None:
 async def test_a_role_with_every_permission_is_still_no_owner(database: str) -> None:
     package = TeamsPackage(team_roles=(*TEAM_ROLES, Role("boss", "*")))
     async with Browser(team_options(package, DB_URL=database)) as c, c.refresh_database():
-        team, users = await _team(bo="boss", mia="member")
+        team, users = await new_team(bo="boss", mia="member")
         with pytest.raises(ForbiddenError):
             await change_role(team, users["bo"], "owner", by=users["bo"])
         with pytest.raises(ForbiddenError):
@@ -323,7 +314,7 @@ async def test_many_checks_at_once_do_not_wait_for_each_other(tmp_path: Path) ->
     async with Browser(replace(options, users=OwnUsers())) as client:
         (await client.command().run("migrate")).assert_success()
         async with client.app.scope():
-            team, users = await _team()
+            team, users = await new_team()
 
         async def ask() -> bool:
             async with client.app.scope():

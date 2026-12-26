@@ -43,7 +43,25 @@ async def _create_teams(schema: Schema) -> None:
     await schema.create("teams_members", _define_members)
 
 
+def _define_invitations(t: Blueprint) -> None:
+    t.ulid().primary()
+    t.ulid("team_id").constrained("teams", on_delete="cascade")
+    t.string("email")
+    t.string("role", 64)
+    t.string("token_hash", 64).unique()  # also the index that finds an invitation by its link
+    t.string("invited_by")
+    t.string("inviter_created_at").nullable()
+    t.timestamp_tz("expires_at").index()
+    t.timestamp_tz("created_at")
+    t.unique("team_id", "email")
+
+
+async def _create_invitations(schema: Schema) -> None:
+    await schema.create("teams_invitations", _define_invitations)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(name="teams_0001_create_roles", up=_create_roles),
     Migration(name="teams_0002_create_teams", up=_create_teams),
+    Migration(name="teams_0003_create_invitations", up=_create_invitations),
 )

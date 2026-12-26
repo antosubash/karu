@@ -241,7 +241,7 @@ await remove_member(team, other, by=user)
 | --- | --- |
 | `create_team(user, name)` | Makes a team. Its `slug` ends with random letters, so it tells nobody that another team has the same name |
 | `rename_team(team, name)` | Changes the name, and returns `False` if it was that already. The slug stays, so links keep working |
-| `delete_team(team)` | Deletes it and its members, and closes their live connections. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
+| `delete_team(team)` | Deletes it, its members and its invitations, and closes the live connections of the members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
 | `teams_of(user)` | The teams of a user, each with their role |
 | `members_of(team)` | The users in a team, each with their role. It looks up every user, so don't call it in each request of a large team |
 | `is_member(team, user)`, `team_role(team, user)` | Whether someone is in it, and with which role |
@@ -258,16 +258,76 @@ A change counts from the next check on. It also closes the live connections of t
 
 As with roles, a membership belongs to one account. Read [whose role it is](#whose-role-it-is), which is true for members too.
 
+### Invite people
+
+An invitation is a mail with a link. Whoever gets it signs in, or signs up, with the address that it was sent to, and joins the team with the role that you chose:
+
+```python
+from karu_teams import invite
+
+await invite(team, "sam@example.com", "member", by=user)
+```
+
+| Function | What it does |
+| --- | --- |
+| `invite(team, email, role, by=)` | Mails a link that works for 7 days. An earlier invitation of this address to the team is replaced, and its link stops working |
+| `resend_invitation(team, invitation_id, by=)` | Mails a new link for another 7 days. The old one stops working, and `by` counts as the sender from then on |
+| `cancel_invitation(team, invitation_id, by=)` | Deletes an invitation |
+| `invitations_of(team)` | Those that nobody answered yet, also expired ones. An `Invitation` has `id`, `team`, `email`, `role`, `expires_at`, `is_expired` and `inviter` |
+| `find_invitation(token)` | The invitation of a link, or `None` if it was answered or cancelled, has expired, or your code no longer has its role |
+| `accept_invitation(token, user)` | Puts this user into the team and returns it. Someone who is in it already keeps their role |
+| `decline_invitation(token, user)` | Deletes the invitation |
+
+The first three need `by=`. As with `change_role`, this user must have the permission `members:manage` in the team, and nobody can invite someone to a role with more rights than their own. Nor can they replace, resend or cancel an open invitation to such a role. Otherwise it raises a `ForbiddenError`.
+
+**You write the page behind the link,** until this package brings one. The link goes to `/join?token=...` under `APP_URL`. Choose another address with `TeamsPackage(invitation_url="/welcome?invitation={token}")`. The token must come after a `?` or `#`, because Karu logs the path of a request and not its query. A server in front of your app may log both. Put `Authenticate()` on both routes:
+
+```python
+from karu import auth
+from karu.view import view
+from karu.web import NotFoundError, Request, Response, redirect
+from karu_teams import InvitationError, accept_invitation, find_invitation
+
+
+async def show(request: Request) -> Response:
+    token = request.query_params.get("token", "")
+    if (invitation := await find_invitation(token)) is None:
+        raise NotFoundError()
+    return view("invitations/show", {"invitation": invitation, "token": token})
+
+
+async def store(request: Request) -> Response:
+    form = await request.form()
+    try:
+        team = await accept_invitation(str(form.get("token", "")), auth.user())
+    except InvitationError as exc:
+        raise NotFoundError() from exc
+    return redirect(f"/teams/{team.slug}/projects", status=303)
+```
+
+Accept only in a `POST`, never when the link is opened: some mail servers open every link to check it.
+
+- **Who can answer:** only an account with the invited address. Upper and lower case are the same. If your user model is a `MustVerifyEmail`, the address must be verified to accept. Anyone else gets a `ForbiddenError`.
+- **Errors to show in your forms:** `invite` raises a `ValueError` for text that is no address. Catch it even if you check with the rule `Email()` first, which lets a few odd characters pass. It raises an `AlreadyMemberError` for the address of someone in the team. For any other address, the result is the same with and without an account. An `invitation_id` that isn't one of this team raises a `LookupError`.
+- **Limits:** one person can send 20 invitations in an hour, and one team 50. This counts those that are sent again, and attempts for someone who is in the team already. Then `invite` and `resend_invitation` raise a `TooManyAttemptsError`, which is a 429 page if you don't catch it.
+- **When someone loses rights:** if you remove a member or give them another role, or they leave, the open invitations that they sent and couldn't send any more are deleted. Removing someone also deletes an open invitation to their own address.
+- **The mail** goes out after the transaction, through your app's queue, in the language of the request that sends it. If it fails, the error is in your app's log, or the job is among the failed jobs if a queue worker sends it. Either way you can send the invitation again. The mail doesn't say who sent it. To change its HTML, run `karu vendor:publish --namespace=teams`. English and Spanish are included.
+- **Old invitations** stay in the list until you cancel them. `teams:prune-invitations` deletes those that expired more than 30 days ago, or as many as you say with `--days=`. They hold addresses of people who may not know your app, so run it every day: `s.command("teams:prune-invitations").daily()` in the schedule.
+
+**What isn't checked:** `invitations_of` and `find_invitation` don't ask who is signed in. Whoever has a link can see whom it is for. Without `MustVerifyEmail`, someone who got the link from the invited person can sign up with that address and join. Whether the person who invites has verified their own address is not checked either, so ask that on your page if strangers can sign up and make teams. If you delete an account, the invitations that it sent still work: call `remove_member` or `leave_team` before. The database has only a hash of the token, but a queued mail is stored with its link, so protect the tables of your queue like passwords.
+
 ## What it brings
 
 - **Options `roles` and `team_roles`:** the roles in the app and inside a team. With either, the app needs `Options(users=...)` and doesn't start without it.
-- **Three tables:** `teams_roles` has the user's id, the role, the address and age of the account, and when the role was given. `teams` has the teams, and `teams_members` who is in them.
-- **Three commands:** `teams:grant`, `teams:revoke` and `teams:roles`.
+- **Option `invitation_url`:** the page that the mail of an invitation links to.
+- **Four tables:** `teams_roles` has the user's id, the role, the address and age of the account, and when the role was given. `teams` has the teams, and `teams_members` who is in them. `teams_invitations` has the invitations that nobody answered yet, with the invited address.
+- **Four commands:** `teams:grant`, `teams:revoke`, `teams:roles` and `teams:prune-invitations`.
+- **One mail,** for an invitation.
 - **No routes, pages or settings.**
 
 ## What it doesn't do
 
-- **Invitations and pages for teams:** these are planned. Until then, build your own pages with the functions above.
+- **Pages for teams and invitations:** these are planned. Until then, build your own pages with the functions above.
 - **Teams inside teams, or roles that a team defines itself.**
 - **A database for each team:** the records of all teams share their tables.
 - **Roles made in the browser:** roles and their permissions are code, so that a review sees them change.

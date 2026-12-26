@@ -18,9 +18,20 @@ from karu.session import EncryptCookies, StartSession
 from karu.web import Request, Response, json_response
 from pydantic import BaseModel
 from sqlalchemy.orm import Mapped, mapped_column
-from teams_app import Base, Browser, User, app_options
+from teams_app import Base, Browser, User, add_user, app_options
 
-from karu_teams import InTeam, Role, Team, TeamOwned, TeamsPackage, as_team, current_team, team_can
+from karu_teams import (
+    InTeam,
+    Role,
+    Team,
+    TeamOwned,
+    TeamsPackage,
+    add_member,
+    as_team,
+    create_team,
+    current_team,
+    team_can,
+)
 
 ADMIN = Role("admin", "projects:edit", "members:manage")
 MEMBER = Role("member", "projects:edit")
@@ -94,6 +105,16 @@ def team_options(package: TeamsPackage | None = None, **settings: str) -> Option
 async def team_app(database: str) -> AsyncGenerator[Browser]:
     async with Browser(team_options(DB_URL=database)) as client, client.refresh_database():
         yield client
+
+
+async def new_team(**roles: str) -> tuple[Team, dict[str, User]]:
+    """A team of Olga, who owns it, and of others by name with their roles."""
+    users = {"olga": await add_user("olga@example.com")}
+    team = await create_team(users["olga"], "One")
+    for name, role in roles.items():
+        users[name] = await add_user(f"{name}@example.com")
+        assert await add_member(team, users[name], role)
+    return team, users
 
 
 async def add_project(team: Team, name: str) -> Project:

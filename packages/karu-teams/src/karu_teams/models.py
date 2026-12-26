@@ -15,7 +15,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu_teams.accounts import Account
 
-__all__ = ["Team", "TeamMember", "reading"]
+__all__ = ["Team", "TeamInvitation", "TeamMember", "reading"]
 
 
 class Base(orm.Model, DeclarativeBase):
@@ -50,6 +50,28 @@ class TeamMember(Base):
     def account(self) -> Account:
         """The account that joined."""
         return Account(self.user_id, self.account_created_at)
+
+
+class TeamInvitation(orm.UlidKey, Base):
+    """An open invitation to a team. It is deleted when it is answered or cancelled."""
+
+    __tablename__ = "teams_invitations"
+
+    team_id: Mapped[str] = mapped_column(sa.ForeignKey("teams.id"))
+    email: Mapped[str]
+    """The invited address, as ``address_key()`` returns it."""
+
+    role: Mapped[str]
+    token_hash: Mapped[str] = mapped_column(info=orm.HIDDEN, repr=False)
+    invited_by: Mapped[str]
+    inviter_created_at: Mapped[str | None]
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, init=False, insert_default=now)
+
+    @property
+    def inviter(self) -> Account:
+        """The account that sent it last."""
+        return Account(self.invited_by, self.inviter_created_at)
 
 
 @asynccontextmanager

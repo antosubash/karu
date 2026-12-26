@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from karu import services_of
 
-from karu_teams.roles import EVERY_PERMISSION, MANAGE_MEMBERS, Role
+from karu_teams.roles import EVERY_PERMISSION, MANAGE_MEMBERS, Role, checked_name
 
 __all__ = ["Settings", "current_settings"]
 
@@ -18,6 +18,8 @@ class Settings:
 
     roles: Mapping[str, Role]
     team_roles: Mapping[str, Role]
+    invitation_url: str
+    """The page that the mail of an invitation links to, with ``{token}`` where the token goes."""
 
     def role(self, name: str) -> Role:
         """Return an app-wide role by its name, or raise if the app doesn't define it."""
@@ -25,7 +27,7 @@ class Settings:
 
     def team_role(self, name: str) -> Role:
         """Return a role inside a team by its name, or raise if the app doesn't define it."""
-        return _find(self.team_roles, name, "inside a team")
+        return _find(self.team_roles, checked_name(name, "role"), "inside a team")
 
     def require_permission(self, permission: str) -> None:
         """Raise if no app-wide role names this permission, because then it may be a typo."""

@@ -17,8 +17,10 @@ from karu.auth import ApiToken, ModelUsers, MustVerifyEmail, Users
 __all__ = [
     "Account",
     "account_of",
+    "address_key",
     "address_of",
     "stored_account_of",
+    "stored_user_of",
     "user_with_address",
     "user_with_id",
 ]
@@ -60,6 +62,11 @@ async def stored_account_of(user: Any) -> Account:  # noqa: ANN401 - see account
 
     It raises an error if the account isn't saved, or has nothing in its ``created_at``.
     """
+    return (await stored_user_of(user))[0]
+
+
+async def stored_user_of(user: Any) -> tuple[Account, Any]:  # noqa: ANN401 - see account_of()
+    """Return ``stored_account_of()``, and the user as the database has them now."""
     account = await account_of(user)
     stored = None if account is None else await user_with_id(account.user_id)
     if account is None or type(stored) is not type(user) or _account(stored) != account:
@@ -72,7 +79,7 @@ async def stored_account_of(user: Any) -> Account:  # noqa: ANN401 - see account
             f"This {type(user).__name__} has no date and time in created_at, so it can't be told "
             "apart from an earlier account with the same id. Fill created_at first."
         )
-    return account
+    return account, stored
 
 
 async def user_with_id(user_id: int | str) -> Any | None:  # noqa: ANN401 - a user of the app
@@ -107,6 +114,17 @@ def address_of(user: Any) -> str | None:  # noqa: ANN401 - a user of the app
     else:
         address = getattr(user, "email", None)
     return None if address is None else str(address)
+
+
+def address_key(address: str) -> str:
+    """Return an email address in the form in which two of them are compared.
+
+    That is without spaces around it and in lower case, as Karu stores the addresses of users.
+    """
+    plain = address.strip()
+    # The Kelvin sign is the one character outside ASCII whose lower case is a plain letter, "k".
+    # Whoever has an address with it would otherwise pass for the owner of the plain one.
+    return plain if "\u212a" in plain else plain.lower()
 
 
 async def _is_from(users: Users[Any], user: Any) -> bool:  # noqa: ANN401 - see account_of()

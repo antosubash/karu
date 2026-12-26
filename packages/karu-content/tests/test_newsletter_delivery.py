@@ -16,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from content_app import Browser, app_options
 from karu import db
+from karu.brand import Brand
 from karu.queue import Worker, queue_migration
 from karu.testing import MailFake, postgres_schema
 
@@ -237,7 +238,10 @@ async def test_a_job_finds_the_issue_that_a_replica_does_not_have_yet(tmp_path: 
 
 async def test_an_issue_is_mailed_in_the_sites_brand_and_language(tmp_path: Path) -> None:
     # The app speaks English, and the content of this site is in Spanish.
-    package = ContentPackage(default_locale="es", can_edit=anyone, subscribe_throttle=None)
+    # A package brand without a name of its own, which the app's name fills in.
+    package = ContentPackage(
+        default_locale="es", can_edit=anyone, subscribe_throttle=None, brand=Brand()
+    )
     options = app_options(package, extra_env={"DB_URL": f"sqlite+aiosqlite:///{tmp_path}/es.db"})
     catalog = tmp_path / "lang" / "es" / "LC_MESSAGES" / "messages.po"  # the app has Spanish
     catalog.parent.mkdir(parents=True)

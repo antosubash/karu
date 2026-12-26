@@ -1,6 +1,6 @@
 {# layout(title, content) puts it in the app's brand, language and direction. #}
 {% set content %}
-<p style="margin:0;line-height:1.5;">{{ _("You are invited to the team “{team}” on {app}.", team=team, app=app) }}</p>
+<p style="margin:0;line-height:1.5;overflow-wrap:anywhere;word-break:break-word;">{{ _("You are invited to the team “{team}” on {app}.", team=team, app=app) }}</p>
 <p style="margin:24px 0;">
   <a href="{{ url }}" style="display:inline-block;padding:12px 22px;border:1px solid;border-radius:8px;color:inherit;font-weight:600;text-decoration:none;">{{ _("See the invitation") }}</a>
 </p>

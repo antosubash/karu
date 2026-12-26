@@ -712,7 +712,7 @@ msgid "A sent mail can't be taken back."
 msgstr "لا يمكن استرجاع رسالة أُرسلت."
 
 msgid "{label} entry"
-msgstr "إضافة إلى {label}"
+msgstr "محتوى في {label}"
 
 msgid "Nobody has confirmed a subscription yet, so there is nobody to send to."
 msgstr "لم يؤكد أحد اشتراكه بعد، فلا يوجد من يُرسل إليه."

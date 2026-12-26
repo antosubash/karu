@@ -1,4 +1,4 @@
-"""Who has which role in the whole app, and what that lets them do."""
+"""What a role lets someone do, and who has which role in the whole app."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from karu.auth import Ability
 from karu.dates import now, parse
 
 from karu_teams.accounts import Account, account_of, address_of, stored_account_of
+from karu_teams.current import current_team
+from karu_teams.members import team_role
 from karu_teams.roles import Role, checked_name
 from karu_teams.settings import current_settings
 
@@ -24,6 +26,7 @@ __all__ = [
     "revoke_lost_role",
     "revoke_role",
     "roles_of",
+    "team_can",
 ]
 
 
@@ -54,6 +57,23 @@ def can(permission: str) -> Ability[Any]:
         return any(role.allows(wanted) for role in await roles_of(user))
 
     return Ability(allowed, name=f"can({wanted!r})")
+
+
+def team_can(permission: str) -> Ability[Any]:
+    """Return an ``Ability`` for members whose role in the current team has this permission.
+
+    It never looks at app-wide roles, and ``can()`` never at those in a team: anyone can make a team
+    and own it. For someone who is signed in, it raises an error if no role inside a team names the
+    permission, and if there is no current team.
+    """
+    wanted = checked_name(permission, "permission")
+
+    async def allowed(user: Any, *_: Any) -> bool:  # noqa: ANN401 - the app's user and record
+        current_settings().require_team_permission(wanted)
+        role = await team_role(current_team(), user)
+        return role is not None and role.allows(wanted)
+
+    return Ability(allowed, name=f"team_can({wanted!r})")
 
 
 async def roles_of(user: Any) -> tuple[Role, ...]:  # noqa: ANN401 - whoever is signed in

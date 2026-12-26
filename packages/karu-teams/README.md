@@ -1,8 +1,8 @@
 # karu-teams
 
-Roles and permissions for [Karu](https://github.com/antosubash/karu) apps. Define roles in your code, give them to users, and ask in one line whether someone may do something. The same line works in your handlers, in the [admin panel](https://github.com/antosubash/karu/tree/main/packages/karu-admin) and in the [page builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages).
+Teams, roles and permissions for [Karu](https://github.com/antosubash/karu) apps. Define roles in your code, give them to users, and ask in one line whether someone may do something. The same line works in your handlers, in the [admin panel](https://github.com/antosubash/karu/tree/main/packages/karu-admin) and in the [page builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages).
 
-A role counts in the whole app. Teams with roles of their own are planned, see [what it doesn't do](#what-it-doesnt-do).
+You can use only the roles, or also [teams](#teams): groups of users that keep their records apart from other groups, with roles of their own inside each team.
 
 ## Add it to an app
 
@@ -130,16 +130,146 @@ If the model has a `created_at` and it is empty for an account, that account has
 
 Only users from `Options(users=...)` have roles. Others who sign in, such as customers from another table, have none, even if their id is the same as that of a user.
 
+## Teams
+
+A team is a group of users with records that no other team sees. A user can be in many teams, with one role in each. Say which roles there are, beside the roles for the whole app or without them:
+
+```python
+TeamsPackage(
+    team_roles=(
+        Role("admin", "projects:edit", "members:manage", label="Admin"),
+        Role("member", "projects:edit", label="Member"),
+        Role("viewer", label="Viewer"),
+    ),
+)
+```
+
+Every team also has at least one **owner**, who may do everything in it. You can't define that role yourself.
+
+**The two kinds of roles never mix.** `can()` asks for roles in the whole app, and `team_can()` for those in the current team. Anyone who may create a team owns it, and that must not give them rights over your app. So never use `team_can()` for the admin panel.
+
+### Keep the records of teams apart
+
+Give every model whose records belong to a team the mixin `TeamOwned`:
+
+```python
+from karu_teams import TeamOwned
+
+
+class Project(TeamOwned, Base):
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+```
+
+It adds the column `team_id`. Your migration makes it, with the foreign key and an index:
+
+```python
+t.ulid("team_id").constrained("teams").index()
+```
+
+Then put the team in the address, and `InTeam()` after `Authenticate()`:
+
+```python
+from karu_teams import InTeam, team_can
+
+team = router.prefix("/teams/{team}").middleware(Authenticate(), InTeam())
+team.get("/projects", projects.index)
+team.post("/projects", projects.store)
+```
+
+```python
+async def store(request: Request) -> Response:
+    await authorize(team_can("projects:edit"))  # 403 for a viewer
+    form = await validate(ProjectForm, request)
+    async with db.session() as session:
+        session.add(Project(name=form.name))  # belongs to the team in the address
+    ...
+
+
+async def index(request: Request) -> Response:
+    async with db.session(read_only=True) as session:
+        found = await session.scalars(select(Project))  # only those of this team
+    ...
+```
+
+- `InTeam()` looks for the team with the slug in the address, and for the signed-in user in it. Anyone else gets a 404, as for a team that doesn't exist. It only checks that they are a member, so ask for permissions with `team_can()`.
+- **Queries, changes and new records** are limited to the current team. Without one they raise an error and don't return the records of everybody. This is Karu's `orm.TenantOwned`: [Rows of separate tenants](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/models-and-factories.md#rows-of-separate-tenants) lists what it covers and what it refuses.
+- `current_team()` returns the team, with its `id`, `name` and `slug`.
+- Check every id that a form sends with `Exists(Project, "id")`. A foreign key alone accepts the record of another team.
+
+**What isn't kept apart:** raw SQL, `db.table()`, search results, files, cache entries, broadcast channels, and models without the mixin. Put `current_team().id` in their conditions, paths, keys and names. In the check of a broadcast channel, ask `await is_member(team, user)`.
+
+Let a test find the models that you forgot. It fails for a model that has a `team_id`, or refers to a team or to a record of one, and isn't `TeamOwned`:
+
+```python
+from karu_teams.testing import contract_team_models
+
+
+def test_records_of_teams_are_kept_apart() -> None:
+    contract_team_models(Base)
+```
+
+### Work for a team without a request
+
+Jobs, commands, WebSockets and tests have no address to take the team from. A job also doesn't get the team of the request that sent it. Send the id along, and name the team:
+
+```python
+async with as_team(team_id):
+    ...
+
+with all_teams():  # reads across all teams, such as for a report
+    async with db.session(read_only=True) as session:
+        ...
+```
+
+Neither asks who is signed in.
+
+### Create teams and manage members
+
+```python
+from karu_teams import add_member, change_role, create_team, remove_member
+
+team = await create_team(user, "Acme")  # this user owns it
+await add_member(team, other, "member")  # False if they were in it already
+await change_role(team, other, "admin", by=user)
+await remove_member(team, other, by=user)
+```
+
+| Function | What it does |
+| --- | --- |
+| `create_team(user, name)` | Makes a team. Its `slug` ends with random letters, so it tells nobody that another team has the same name |
+| `rename_team(team, name)` | Changes the name. The slug stays, so links keep working |
+| `delete_team(team)` | Deletes it and its members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
+| `teams_of(user)` | The teams of a user, each with their role |
+| `members_of(team)` | The users in a team, each with their role |
+| `is_member(team, user)`, `team_role(team, user)` | Whether someone is in it, and with which role |
+| `add_member(team, user, role)` | Adds a user |
+| `change_role(team, user, role, by=)`, `remove_member(team, user, by=)` | Change and remove a member |
+| `leave_team(team, user)` | Removes the user themselves |
+| `assignable_roles(team, by)` | The roles that this user may give to others, for a form |
+
+**Pass `by=` whenever a person asks for the change.** Then it raises a `ForbiddenError` unless that person's role has the permission `members:manage`. Nobody can give a role with more rights than their own, or change or remove someone who has more rights. Only an owner can make or change an owner. The other functions, and these without `by=`, check nothing, so ask first.
+
+The last owner can't leave, be removed or get another role: that raises a `LastOwnerError`. An owner whose account is deleted doesn't count. If a team has no other owner, make someone else one before you delete the account.
+
+A change counts from the next check on. It also closes the live connections of that user, who then connects again and is checked again.
+
+As with roles, a membership belongs to one account. Read [whose role it is](#whose-role-it-is), which is true for members too.
+
 ## What it brings
 
-- **Option `roles`:** the roles of the app. With roles, the app needs `Options(users=...)` and doesn't start without it.
-- **One table:** `teams_roles`, with the user's id, the role, the address and age of the account, and when the role was given.
+- **Options `roles` and `team_roles`:** the roles in the app and inside a team. With either, the app needs `Options(users=...)` and doesn't start without it.
+- **Three tables:** `teams_roles` has the user's id, the role, the address and age of the account, and when the role was given. `teams` has the teams, and `teams_members` who is in them.
 - **Three commands:** `teams:grant`, `teams:revoke` and `teams:roles`.
 - **No routes, pages or settings.**
 
 ## What it doesn't do
 
-- **Teams:** groups of users with roles of their own are planned. A role from `TeamsPackage(roles=...)` will never count as a role in a team, or the other way round, so a role named `owner` here has nothing to do with the owner of a team.
+- **Invitations and pages for teams:** these are planned. Until then, build your own pages with the functions above.
+- **Teams inside teams, or roles that a team defines itself.**
+- **A database for each team:** the records of all teams share their tables.
 - **Roles made in the browser:** roles and their permissions are code, so that a review sees them change.
 - **Permissions for one user:** give the user a role that has it.
 - **Rights to one record,** such as "the author of this post": write a policy with `Ability`, which can ask `can()` too.

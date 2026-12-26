@@ -1,6 +1,6 @@
 """Karu mail subsystem: safe Email builder, pluggable transports, Mailer, and auth bridges."""
 
-from karu.mail._auth_html import branded_html
+from karu.mail._auth_html import branded_html, notice_html
 from karu.mail.auth_emails import make_password_reset_sender, make_verification_sender
 from karu.mail.builder import Email, Mailable
 from karu.mail.manager import Mailer, MailInterceptorFn, PendingMail, SendMailJob
@@ -39,4 +39,5 @@ __all__ = [
     "guard_header",
     "make_password_reset_sender",
     "make_verification_sender",
+    "notice_html",
 ]

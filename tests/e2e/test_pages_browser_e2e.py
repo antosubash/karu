@@ -17,6 +17,7 @@ from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.dates import now
 from karu.testing import live_server
+from karu_content import ContentPackage, anyone
 from karu_pages import PagesPackage
 from karu_pages.models import Page, PageMenu
 
@@ -355,3 +356,25 @@ async def test_a_page_on_an_installed_phone_app(
         await last.scroll_into_view_if_needed()
         box = await last.bounding_box()
         assert box["y"] + box["height"] <= 375 - 21
+
+
+async def test_the_content_studio_fits_a_phone(
+    tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    env = read_testing_env(
+        {
+            "APP_KEY": generate_key(),
+            "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'studio.db'}",
+            "SESSION_SECURE_COOKIE": "false",
+        }
+    )
+    options = Options(env=env, packages=(ContentPackage(can_edit=anyone),), users=ModelUsers(User))
+    page, _console_errors, _page_errors = browser_page
+    async with live_server(options) as server:
+        await server.app.migrator().run()
+        await page.set_viewport_size({"width": 320, "height": 640})
+        await page.goto(f"{server.url}/content-studio/login")
+        await page.get_by_role("link", name="Back to site").wait_for()
+        assert await page.locator("#email").get_attribute("autocomplete") == "username"
+        assert (await page.get_by_role("button", name="Sign in").bounding_box())["height"] >= 44
+        assert await page.evaluate("document.documentElement.scrollWidth") == 320

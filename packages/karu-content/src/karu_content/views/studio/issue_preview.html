@@ -3,7 +3,7 @@
 {% block content %}
 <div class="kc-toolbar">
   <div>
-    <p><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
+    <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
     <h1>{{ issue.subject }} <span class="kc-badge">{{ issue.status }}</span></h1>
     {% if issue.status == 'draft' %}
       <p class="kc-meta">{{ _("Ready to send to {n} confirmed subscriber(s).").format(n=confirmed_count) }}</p>

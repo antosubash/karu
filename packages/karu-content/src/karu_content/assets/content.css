@@ -30,17 +30,25 @@ body {
   background: var(--kc-bg);
   color: var(--kc-text);
   line-height: 1.65;
+  overflow-wrap: break-word;
 }
+input, select, textarea { font: inherit; }
+img, video { max-width: 100%; height: auto; }
 a { color: var(--kc-accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-.kc-container { max-width: 960px; margin: 0 auto; padding: 0 1.25rem; }
-.kc-narrow { max-width: 740px; margin: 0 auto; padding: 0 1.25rem; }
+.kc-container, .kc-narrow {
+  margin: 0 auto;
+  /* Clear of the notch, on either side and in either direction of text. */
+  padding: 0 max(1.25rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+}
+.kc-container { max-width: 960px; }
+.kc-narrow { max-width: 740px; }
 
 .kc-header {
   border-bottom: 1px solid var(--kc-border);
   background: var(--kc-surface);
-  padding: 0.85rem 0;
+  padding: max(0.85rem, env(safe-area-inset-top, 0px)) 0 0.85rem;
 }
 .kc-header-inner {
   display: flex;
@@ -53,7 +61,7 @@ a:hover { text-decoration: underline; }
 .kc-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem; font-size: 0.95rem; }
 .kc-nav a.is-active { font-weight: 600; color: var(--kc-text); text-decoration: underline; }
 
-.kc-main { padding: 2rem 0 3.5rem; }
+.kc-main { padding: 2rem 0 max(3.5rem, env(safe-area-inset-bottom, 0px)); }
 .kc-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -62,6 +70,7 @@ a:hover { text-decoration: underline; }
   gap: 0.75rem;
   margin-bottom: 1.5rem;
 }
+.kc-toolbar > * { min-width: 0; }
 .kc-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; }
 .kc-pill {
   display: inline-block;
@@ -148,11 +157,14 @@ a:hover { text-decoration: underline; }
   color: var(--kc-text);
   font: inherit;
 }
-.kc-textarea { min-height: 160px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
+.kc-textarea { min-height: 160px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .kc-error { color: var(--kc-danger); font-size: 0.85rem; margin-top: 0.25rem; }
 
 .kc-btn {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
   padding: 0.5rem 0.95rem;
   border-radius: 6px;
   border: 1px solid var(--kc-border);
@@ -187,3 +199,20 @@ a:hover { text-decoration: underline; }
 }
 .kc-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .kc-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
+
+/* A wide table scrolls by itself, and the page doesn't. */
+@media (max-width: 46rem) {
+  .kc-table { display: block; overflow-x: auto; }
+}
+
+/* A finger needs more room than a mouse. */
+@media (pointer: coarse) {
+  .kc-brand, .kc-nav a, .kc-pill, .kc-back a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  input:not([type="checkbox"], [type="radio"], [type="hidden"]), select { min-height: 2.75rem; }
+}

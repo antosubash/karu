@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlencode
+
 from karu import db, services_of
 from karu.i18n import gettext as _
 from karu_pages import BlockContext, Component, Prop
 from markupsafe import Markup
 
+from karu_content.languages import listing_locale
 from karu_content.models import ContentEntry
 from karu_content.settings import Settings
 from karu_content.urls import address, collection_index_url, entry_public_url
@@ -30,10 +33,11 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
     from sqlalchemy.orm import defer
 
     async with db.session(read_only=True) as session:
+        language = await listing_locale(session, collection.slug, ctx.locale)
         entries = list(
             (
                 await session.scalars(
-                    ContentEntry.published(collection_slug=collection.slug)
+                    ContentEntry.published(collection_slug=collection.slug, locale=language)
                     .options(
                         defer(ContentEntry.body_markdown),
                         defer(ContentEntry.blocks),
@@ -73,13 +77,16 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
             min(len(items_html), 3), Markup("").join(items_html)
         )
 
+    more_url = collection_index_url(collection)
+    if language:
+        more_url = f"{more_url}?{urlencode({'locale': language})}"
     return Markup(
         '<section class="kp-block kp-container kp-cards kc-block-feed">'
         '<h2 class="kp-h2 kp-cards-heading">{}</h2>'
         "{}"
         '<p><a class="kp-card-link" href="{}">{} →</a></p>'
         "</section>"
-    ).format(heading, body, collection_index_url(collection), _("View all"))
+    ).format(heading, body, more_url, _("View all"))
 
 
 def _render_newsletter_signup(ctx: BlockContext) -> Markup:

@@ -25,6 +25,7 @@ from karu_pages.forms import (
 
 from karu_content.collections import Collection
 from karu_content.handlers.public import _render_entry_response, index
+from karu_content.languages import asked_locale
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
 from karu_content.urls import collection_index_url, entry_public_url, lookup_slug
@@ -42,7 +43,9 @@ async def store(request: Request, *, collection_slug: str) -> Response:
 
     slug = lookup_slug(request.path_value("slug"))
     form_id = request.path_value("form_id").strip()
-    raw_locale = request.query_params.get("locale", "").strip()
+    # A collection's forms say lang=, and locale= is then the language its list was asked for.
+    named = "locale" if slug else "lang"
+    raw_locale = request.query_params.get(named, "").strip()
     target_locale = settings.default_locale
     explicit_locale = False
     if raw_locale:
@@ -125,6 +128,8 @@ async def _store_from_list(
 
     def on_sent() -> Response:
         url = collection_index_url(collection)
+        if asked := asked_locale(request):
+            url = f"{url}?{urlencode({'locale': asked})}"
         return redirect(f"{url}#kp-sent-{quote(form_id, safe='')}", status=303)
 
     return await submit_form_block(

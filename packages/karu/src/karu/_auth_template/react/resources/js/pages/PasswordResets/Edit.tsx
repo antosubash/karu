@@ -23,6 +23,7 @@ export default function Edit({ token, email }: Props) {
         }}
       >
         <TextField
+          name="email"
           label={_("Email")}
           type="email"
           autoComplete="username"
@@ -31,6 +32,7 @@ export default function Edit({ token, email }: Props) {
           errors={form.errors.email}
         />
         <TextField
+          name="password"
           label={_("Password")}
           type="password"
           autoComplete="new-password"
@@ -39,6 +41,7 @@ export default function Edit({ token, email }: Props) {
           errors={form.errors.password}
         />
         <TextField
+          name="password_confirmation"
           label={_("Password again")}
           type="password"
           autoComplete="new-password"

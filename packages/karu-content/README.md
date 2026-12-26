@@ -48,6 +48,8 @@ Options(
 )
 ```
 
+`can_edit` says who may write. With karu-admin, `can_edit=karu_admin.is_member` lets in whoever `admin:grant` let in, so you need no column of your own.
+
 Run migrations to create the tables:
 
 ```bash
@@ -75,6 +77,8 @@ A draft with a **Schedule publish** date and time is published at that moment, r
 ## Public pages
 
 Article, list and newsletter pages use the app's brand (`Options(brand=...)`) for colors, corners, fonts and the logo. Once the [Page Builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages) has a site header or footer (the synced sections `site-header` and `site-footer`, or a default header or footer), these pages show it too, in place of their own header with the collections. Put the links to your collections in its menu.
+
+An entry page is in the language of the entry, and links its translations (the entries with the same slug). Lists, feeds and the Content Feed block show one language: the reader's, or the default one while the collection has nothing in theirs. `?locale=` asks a list or feed for another.
 
 A page of an entry names the editor who wrote it. For a collection with a byline field of its own, turn that off with `Collection(..., show_author=False)`.
 

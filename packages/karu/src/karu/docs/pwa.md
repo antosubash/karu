@@ -80,20 +80,23 @@ Mark elements with these attributes. Give them `hidden`: Karu shows them when th
 
 ```html
 <button type="button" data-pwa-install hidden>Install the app</button>
-<p data-pwa-install-help hidden>Open the share menu and choose "Add to Home Screen".</p>
+<p data-pwa-install-help hidden>
+  Open the share menu and choose "Add to Home Screen".
+  <button type="button" data-pwa-install-dismiss>Dismiss</button>
+</p>
 <button type="button" data-pwa-share hidden>Share</button>
 <p role="status" data-pwa-offline hidden>You are offline.</p>
 ```
 
-Put them where nothing moves when they appear, such as the end of the page, or `position: fixed`. A class that sets `display` shows an element although it is `hidden`, so add `[hidden] { display: none; }` to your CSS. Tailwind has that rule.
+Put them where nothing moves when they appear, such as the end of the page, or `position: fixed`. Don't let them cover the header, where people log out. New apps have the offline notice after the content (server-rendered) or at the end of the screen (React), and always above [Karu's own notice](#what-people-see). A class that sets `display` shows an element although it is `hidden`, so add `[hidden] { display: none; }` to your CSS. Tailwind has that rule.
 
-`data-pwa-install-help` is for iPhones and iPads, where only people can install an app. `data-pwa-share` shares the page, or what `data-url`, `data-title` and `data-text` say.
+`data-pwa-install-help` is for iPhones and iPads, where only people can install an app. A button with `data-pwa-install-dismiss` in it hides it for good on this device. `data-pwa-share` shares the page, or what `data-url`, `data-title` and `data-text` say.
 
-In your own scripts, use `window.karuPwa`. It has a `state` (`installed`, `canInstall`, `installByHand`, `canShare`, `online`), a `change` event, and the methods `install()` and `share()`, which you call from a click. Call `offerInstall()` once if you show an install button of your own. The script of `pwa_head()` can run after your bundle, so don't read `window.karuPwa` when a module loads.
+In your own scripts, use `window.karuPwa`. It has a `state` (`installed`, `canInstall`, `installByHand`, `canShare`, `online`), a `change` event, and the methods `install()` and `share()`, which you call from a click, and `dismissInstall()`, after which `installByHand` is `false`. Call `offerInstall()` once if you show an install button of your own. The script of `pwa_head()` can run after your bundle, so don't read `window.karuPwa` when a module loads.
 
 ### In React
 
-A new React app has `usePwa()` in `resources/js/hooks/usePwa.ts`. It returns the `state` and `install()`, and works while the server renders the page. `components/InstallApp.tsx` is the install button, and `components/FlashBanner.tsx` shows the offline notice.
+A new React app has `usePwa()` in `resources/js/hooks/usePwa.ts`. It returns the `state`, `install()` and `dismissInstall()`, and works while the server renders the page. `components/InstallApp.tsx` is the install button, and `components/FlashBanner.tsx` shows the offline notice.
 
 ```tsx
 const { online, canInstall, install } = usePwa();
@@ -134,7 +137,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 - `<button type="button" data-pwa-queue-open hidden>Waiting forms</button>` opens the list from your own menu. It shows while there is something in the list. Scripts call `karuPwa.showQueue()`.
 - To show a message in your page and not in the notice, add an element with `hidden` and `data-pwa-queue-status`, which is `waiting`, `expired`, `sent`, `refused` or `failed` (the form could not be saved). The notice still shows for a refused form and an expired session, because people have to do something then.
-- While the notice shows, the CSS property `--karu-pwa-notice` on `<html>` is its height. Use it to keep what you have at the end of the screen clear of it, such as `bottom: calc(1rem + var(--karu-pwa-notice, 0px))`.
+- While the notice shows, the CSS property `--karu-pwa-notice` on `<html>` is its height, with a small gap. Use it to keep what you have at the end of the screen clear of it, such as `bottom: calc(1rem + var(--karu-pwa-notice, 0px))`.
 - `PWA(form_notice=False)` leaves out the notice and the list. Then show both yourself, with [`karuPwa.queued()`](#from-your-own-scripts), or people take a form for lost and type it again.
 
 All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.

@@ -26,7 +26,7 @@ from karu_content.urls import parse_positive_int64
 async def _newsletter_context(request: Request, **extra: object) -> dict[str, object]:
     settings = services_of(Settings)
     locale = (current_locale() or settings.default_locale).strip().lower()
-    action = forms_of(settings.collections[0], locale=locale)
+    action = forms_of(settings.collections[0], lang=locale)
     chrome, types = await site_chrome(request, locale=locale, form_action=action)
     return {
         "brand": brand_of(request),

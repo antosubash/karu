@@ -39,8 +39,12 @@ function subscribe(onChange: () => void): () => void {
 const snapshot = () => window.karuPwa?.state ?? UNKNOWN;
 const serverSnapshot = () => UNKNOWN;
 
-/** Whether the app can be installed, is installed or is offline, with `install()`. */
+/** Whether the app can be installed, is installed or is offline, with `install()` and `dismissInstall()`. */
 export function usePwa() {
   const state = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
-  return { ...state, install: () => window.karuPwa?.install() };
+  return {
+    ...state,
+    install: () => window.karuPwa?.install(),
+    dismissInstall: () => window.karuPwa?.dismissInstall(),
+  };
 }

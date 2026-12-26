@@ -76,7 +76,7 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 | `choices` | Allowed values and labels for a column, as `{Post.status: (("draft", "Draft"), ("published", "Published"))}`, a mapping, or an `Enum` / `StrEnum` class |
 | `rules` | What your app checks in the form, besides types and lengths |
 
-**What is never shown:** columns marked with `info=orm.HIDDEN` and `orm.EncryptedText` columns. The panel doesn't read them from the database, sort by them or search in them. A column with a name like `password_hash` or `api_token` that isn't marked is left out too, unless you list it in `columns`. Listing a hidden column stops the app at startup.
+**What is never shown:** columns marked with `info=orm.HIDDEN` and `orm.EncryptedText` columns. The panel doesn't read them from the database, sort by them or search in them. A column with a name like `password_hash`, `api_token`, `totp_seed`, `verification_code` or `encryption_key` that isn't marked is left out too, unless you list it in `columns`. Listing a hidden column stops the app at startup.
 
 A model needs a primary key of one column, which addresses show. Records that were deleted with `orm.SoftDeletes` are left out, unless the panel may delete and restore them.
 

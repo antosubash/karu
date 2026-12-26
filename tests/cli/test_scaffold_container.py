@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,3 +27,26 @@ def test_a_new_app_has_container_files(kind: str, tmp_path: Path) -> None:
     assert "apt-get install -y --no-install-recommends git" in dockerfile  # for git sources
     # Only the React app has assets to build.
     assert ("pnpm run build" in dockerfile) == (kind == "react")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("kind", ["react", "ssr", "api"])
+def test_git_leaves_out_every_file_with_settings(kind: str, tmp_path: Path) -> None:
+    app = scaffold_app(
+        "shop", dest_dir=tmp_path, karu_source="pypi", api=kind == "api", ssr=kind == "ssr"
+    )
+    secret = {".env", ".env.production", "production.env", ".envrc"}
+    for name in secret:
+        (app / name).touch()
+
+    subprocess.run(["git", "init", "--quiet"], cwd=app, check=True)  # noqa: S607
+    listed = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],  # noqa: S607
+        cwd=app,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+
+    assert ".env.example" in listed
+    assert secret.isdisjoint(listed)

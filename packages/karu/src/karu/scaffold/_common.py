@@ -84,6 +84,10 @@ select = [
 
 GITIGNORE = (
     ".env\n"
+    ".env.*\n"
+    "*.env\n"
+    ".envrc\n"
+    "!.env.example\n"
     "__pycache__/\n"
     "*.pyc\n"
     ".pytest_cache/\n"

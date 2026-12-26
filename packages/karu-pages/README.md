@@ -13,17 +13,19 @@ It has the same version as Karu and requires exactly that version, so upgrade th
 ```python
 from karu import Options
 from karu.auth import ModelUsers
-from karu_pages import PagesPackage, anyone
+from karu_pages import PagesPackage
 
 Options(
     packages=(
         PagesPackage(
-            can_edit=anyone,  # or lambda user: user.is_staff, or an Ability
+            can_edit=lambda user: user.is_staff,  # or an Ability
         ),
     ),
     users=ModelUsers(User),
 )
 ```
+
+`can_edit` gets the signed-in user. `is_staff` stands for a column of your own that no form can set. Whoever may edit can publish pages on your domain, add redirects and read what visitors sent through forms. `anyone` means every account, also one that just signed up, so use it only when nobody but your team can get an account.
 
 Run the migrations to create the page builder tables:
 
@@ -33,7 +35,7 @@ python main.py migrate
 
 Open `/builder` to sign in and build pages. Published pages are served at `/pages/{slug}` by default; static pages ship zero client-side JavaScript, while pages containing interactive blocks (such as the built-in `map`) load their client runtime on demand.
 
-> **Secure by default:** `can_edit` defaults to `no_one`, so nobody can open the builder until you pass a rule (for example `anyone`, a function `lambda user: user.is_admin`, or a Karu `Ability`). The app must configure `Options(users=ModelUsers(User))`. Install `karu[schedule]` if you want scheduled publish/unpublish timestamps processed automatically by `schedule:work` (otherwise run `pages:schedule-run` on your own cadence).
+> **Secure by default:** `can_edit` defaults to `no_one`, so nobody can open the builder until you pass a rule (a function such as `lambda user: user.is_staff`, or a Karu `Ability`). The app must configure `Options(users=ModelUsers(User))`. Install `karu[schedule]` if you want scheduled publish/unpublish timestamps processed automatically by `schedule:work` (otherwise run `pages:schedule-run` on your own cadence).
 
 ## Features
 

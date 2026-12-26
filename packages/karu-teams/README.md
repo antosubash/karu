@@ -239,7 +239,7 @@ await remove_member(team, other, by=user)
 | --- | --- |
 | `create_team(user, name)` | Makes a team. Its `slug` ends with random letters, so it tells nobody that another team has the same name |
 | `rename_team(team, name, by=)` | Changes the name, and returns `False` if it was that already. The slug stays, so links keep working |
-| `delete_team(team, by=)` | Deletes it, its members and its invitations, and closes the live connections of the members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
+| `delete_team(team, by=)` | Deletes it, its members and its invitations, and closes the WebSockets of the members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
 | `teams_of(user)` | The teams of a user, each with their role |
 | `members_of(team)` | The users in a team, each with their role. It looks up every user, so don't call it in each request of a large team |
 | `is_member(team, user)`, `team_role(team, user)` | Whether someone is in it, and with which role |
@@ -252,7 +252,7 @@ await remove_member(team, other, by=user)
 
 The last owner can't leave, be removed or get another role: that raises a `LastOwnerError`. An owner whose account is deleted doesn't count. If a team has no other owner, make someone else one before you delete the account.
 
-A change counts from the next check on. It also closes the live connections of that user, who then connects again and is checked again. If that fails, for example because Redis is down, the call raises an error, but the change is saved. Inside `db.transaction()`, the end of its block raises it. Then call `broadcast.disconnect_user(user)` yourself. For `delete_team()`, ask for the members before.
+A change counts from the next check on. It also closes the WebSockets of that user, who then connects again and is checked again. A response that is still being sent, such as an `event_stream()`, goes on: ask `is_member()` in its loop. If that fails, for example because Redis is down, the call raises an error, but the change is saved. Inside `db.transaction()`, the end of its block raises it. Then call `broadcast.disconnect_user(user)` yourself. For `delete_team()`, ask for the members before.
 
 As with roles, a membership belongs to one account. Read [whose role it is](#whose-role-it-is), which is true for members too.
 

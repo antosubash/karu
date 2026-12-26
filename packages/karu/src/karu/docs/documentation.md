@@ -84,7 +84,7 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `wa
 | `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |
 | `karu[redis]` | `redis>=5.3` | `karu.redis` connections, cache/session stores, Redis queue, Redis broadcast |
 | `karu[storage]` | `obstore>=0.5` | `S3Disk` (AWS S3, MinIO, R2, RustFS) |
-| `karu[mail]` | `aiosmtplib>=3.0` | `SmtpTransport` |
+| `karu[mail]` | `aiosmtplib>=5.1.2` | `SmtpTransport` |
 | `karu[webhooks]` | `standardwebhooks>=1.4.2,<2` | Signing and verifying Standard Webhooks |
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |

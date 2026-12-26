@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import io
+import itertools
 import re
 import textwrap
 import tomllib
@@ -115,6 +116,22 @@ def test_package_license_and_pypi_metadata(package: str) -> None:
     assert not any(c.startswith("License ::") for c in project["classifiers"])
     for key in ("Homepage", "Repository", "Documentation", "Changelog", "Issues"):
         assert project["urls"][key].startswith("https://")
+
+
+@pytest.mark.parametrize(
+    ("requirement", "fixed_in"), [("python-multipart", "0.0.31"), ("aiosmtplib", "5.1.2")]
+)
+def test_the_oldest_allowed_version_has_the_security_fixes(requirement: str, fixed_in: str) -> None:
+    data = tomllib.loads((REPO_ROOT / "packages/karu/pyproject.toml").read_text("utf-8"))
+    project = data["project"]
+    listed = [
+        *project["dependencies"],
+        *itertools.chain(*project["optional-dependencies"].values()),
+    ]
+    floors = [line.split(">=")[1] for line in listed if line.startswith(f"{requirement}>=")]
+    assert floors
+    for floor in floors:
+        assert [int(n) for n in floor.split(".")] >= [int(n) for n in fixed_in.split(".")]
 
 
 _OPTIONAL_EXTRA_ROOTS: tuple[str, ...] = (
@@ -388,6 +405,17 @@ def test_docs_python_fenced_blocks_compile() -> None:
                 compile(wrapped, label, "exec")
             compiled_count += 1
     assert compiled_count >= 10
+
+
+@pytest.mark.docs
+@pytest.mark.parametrize(
+    "page", ["packages/karu-pages/README.md", "packages/karu/src/karu/docs/cli-and-reference.md"]
+)
+def test_page_builder_samples_do_not_open_it_to_every_account(page: str) -> None:
+    text = (REPO_ROOT / page).read_text(encoding="utf-8")
+    samples = [m[2] for m in _PYTHON_FENCE_RE.finditer(text) if "PagesPackage(" in m[2]]
+    assert samples
+    assert not any("anyone" in sample for sample in samples)
 
 
 def test_documented_api_patterns_smoke() -> None:

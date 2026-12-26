@@ -34,7 +34,28 @@ _TITLES = ("name", "title", "label")
 _FILE_NAME = 40
 """The room that the name of a stored file can take: random letters and an extension."""
 # Besides the names that Karu's log leaves out: they stand for a secret in another form.
-_SECRET_WORDS = frozenset({"digest", "hash", "otp", "passcode", "pin", "pwd", "recovery", "salt"})
+_SECRET_WORDS = frozenset(
+    {
+        "digest",
+        "hash",
+        "jwt",
+        "mnemonic",
+        "otp",
+        "passcode",
+        "pin",
+        "pwd",
+        "recovery",
+        "salt",
+        "totp",
+    }
+)
+# A "key" or "code" alone says nothing, as in ``postal_code``, so these count as a whole.
+_SECRET_NAMES = (
+    *("encryption_key", "master_key", "signing_key"),
+    *("auth_code", "backup_code", "login_code", "mfa_code", "reset_code", "security_code"),
+    *("two_factor_code", "two_factor_key", "two_factor_seed", "verification_code"),
+    "seed_phrase",
+)
 _SECRET_PARTS = ("passphrase", "passwd", "password", "secret")
 
 
@@ -520,7 +541,11 @@ def names_secret(name: str) -> bool:
     return (
         any(part in "".join(given) for part in _SECRET_PARTS)
         or not _SECRET_WORDS.isdisjoint(single)
-        or any(is_secret_key(run) for words in (given, single) for run in _runs(words))
+        or any(
+            is_secret_key(run, extra_secret_keys=_SECRET_NAMES)
+            for words in (given, single)
+            for run in _runs(words)
+        )
     )
 
 

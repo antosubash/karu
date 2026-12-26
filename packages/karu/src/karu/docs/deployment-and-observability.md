@@ -70,7 +70,7 @@ docker run --env-file production.env my-app python main.py migrate
 docker run --env-file production.env -p 8000:8000 my-app
 ```
 
-- `.env` and files ending in `.env`, such as `production.env`, are left out of the image. Give the settings as environment variables: at least `APP_KEY`, `APP_URL` and, for an app with a database, `DB_URL`. Keep `production.env` out of git and out of the folder you build from.
+- `.env` and files ending in `.env`, such as `production.env`, are left out of the image. Give the settings as environment variables: at least `APP_KEY`, `APP_URL` and, for an app with a database, `DB_URL`. New apps also keep these files out of git; in an app made before that, add `*.env`, `.env.*`, `.envrc` and `!.env.example` to `.gitignore`. Better still, keep `production.env` outside the app's folder.
 - Commit `uv.lock` and `pnpm-lock.yaml`, so that an image has the versions you tested.
 - A file written in the container is lost with it. Use PostgreSQL, or mount a volume at `/app/storage` for SQLite and local uploads.
 - A package that the app installs from a folder beside it, such as one made by `make:package`, is outside the build folder. Publish it, or build from the parent folder and change the `COPY` lines to match.

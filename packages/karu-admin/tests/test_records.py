@@ -353,7 +353,11 @@ async def test_any_key_leads_to_its_record(database: str) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["api_keys", "apiToken", "pw_hash", "token_expiry", "passwordhash", "pwd"],
+    [
+        *("api_keys", "apiToken", "pw_hash", "token_expiry", "passwordhash", "pwd"),
+        *("totp_seed", "verification_code", "two_factor_code", "twoFactorCode", "backup_codes"),
+        *("encryption_key", "userEncryptionKeys", "jwt", "jwtKey", "email_verification_code"),
+    ],
 )
 def test_names_that_sound_secret(name: str) -> None:
     assert names_secret(name)
@@ -363,7 +367,14 @@ def test_the_names_that_logs_leave_out_sound_secret() -> None:
     assert [name for name in SECRET_KEYS if not names_secret(name)] == []
 
 
-@pytest.mark.parametrize("name", ["author_id", "keyboard", "pinned", "hashtag", "key"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        *("author_id", "keyboard", "pinned", "hashtag", "key", "code", "postal_code"),
+        *("country_code", "zip_code", "promo_code", "two_factor_enabled", "seed", "sort_key"),
+        *("email_verified_at", "verification_status", "encryption_enabled", "idempotency_key"),
+    ],
+)
 def test_names_that_do_not(name: str) -> None:
     assert not names_secret(name)
 

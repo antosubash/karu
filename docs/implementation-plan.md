@@ -357,7 +357,7 @@ What each phase delivered. Work that is left is in [Remaining work](#4-remaining
 
 - **3-Tier HTTP Testing (from Phase 1):** (1) `httpx2.ASGITransport` with explicit `async with app:` lifespan, clock-aware cookie jar, and `wait_background()`; (2) direct ASGI `receive`/`send` harness for streaming/SSE/413/408/disconnects/`lifespan`; (3) real `uvicorn --port 0` TCP socket integration tests (`proxy_headers=False`).
 - **Isolation & Contract Tests:** `asyncio.gather` concurrent multi-`App` tests, `pytest-randomly`, strict `filterwarnings = ["error"]`, and reusable `karu.testing.contracts` suites executed against both fakes and real drivers (Postgres, Redis, RustFS, Mailpit).
-- **Static & Security Checks:** `ruff check` (incl. `"S"`), `ruff format --check`, `ty check`, and `pip-audit` enforced on every CI run.
+- **Static & Security Checks:** `ruff check` (incl. `"S"`), `ruff format --check`, and `ty check` run in CI for every code change. `audit.yml` looks for known vulnerabilities in the locked Python and Node dependencies, for every code change and once a week.
 - **Hot-Path Benchmarks:** Introduced per phase (`@pytest.mark.benchmark`) tracking ASGI dispatch, routing, JSON validation, ORM hydration, and cache/queue throughput.
 - **Browser / E2E Verification:** Starter app verified in a real browser via Playwright (Inertia v3, Vite, CSRF, auth, error pages, Reverb).
 - **Architecture Hygiene:** Source files focused and under ~600 lines, zero global singletons, no subsystem shipped without its test fake.

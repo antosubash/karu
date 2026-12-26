@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from enum import Enum
+from functools import lru_cache
 from typing import Any, cast
 
 import sqlalchemy as sa
@@ -115,9 +116,11 @@ async def from_route[M](
     The parameter is ``param``, or the model's name, such as ``{blog_post}`` for ``BlogPost``.
     The rest is as in ``from_key()``.
     """
-    query = model if isinstance(model, sa.Select) else sa.select(model)
-    name = param or snake(_entity(query)[1].class_.__name__)
-    return await from_key(session, query, request.path_value(name))
+    if isinstance(model, sa.Select):
+        name = param or snake(_entity(model)[1].class_.__name__)
+        return await from_key(session, model, request.path_value(name))
+    name = param or _snake_name(model.__name__)
+    return await from_key(session, model, request.path_value(name))
 
 
 async def from_key[M](
@@ -134,19 +137,46 @@ async def from_key[M](
     The key is ``by``, or else the attribute that ``__route_key__`` names, or the primary key.
     Pass a ``select()`` to load relations or to narrow down what can be found.
     """
-    query = model if isinstance(model, sa.Select) else sa.select(model)
-    entity, mapper = _entity(query)
-    kind = mapper.class_
+    by_given = by is not None
+    is_select = isinstance(model, sa.Select)
+    if is_select:
+        query = model
+        entity, mapper = _entity(query)
+        kind: type[Any] = mapper.class_
+    else:
+        kind = model
+        entity = model
+        mapper = cast("Mapper[Any]", sa.inspect(model).mapper)
+        query = None
+
     if key is None:
         raise model_not_found(kind)
+
+    is_single_pk = False
     if by is None:
-        by = _route_key(query, entity, kind)
+        by, is_single_pk = _resolve_route_key(entity, kind, mapper)
+
     try:
         value = _key_value(by.type, key, session.get_bind().dialect)
     except (ValueError, LookupError, OverflowError) as exc:
         raise model_not_found(kind) from exc
+
+    # Fast path: plain model class lookup by single primary key on a fresh identity map.
+    if not is_select and is_single_pk and not session.identity_map:
+        try:
+            found = await session.get(kind, value)
+        except (DBError, SQLAlchemyError, OverflowError) as exc:
+            if is_unusable_value(exc):
+                raise model_not_found(kind) from exc
+            raise
+        if found is None:
+            raise model_not_found(kind)
+        return found
+
+    if query is None:
+        query = sa.select(kind)
     narrowed = query.where(by == value)
-    if len(narrowed.get_final_froms()) > len(query.get_final_froms()):
+    if by_given and len(narrowed.get_final_froms()) > len(query.get_final_froms()):
         raise ValueError(f"The query doesn't select from the model or alias that {by} belongs to.")
     try:
         # unique() because a list that is loaded with a join repeats its row.
@@ -160,16 +190,29 @@ async def from_key[M](
     return found
 
 
-def _route_key(query: sa.Select[Any], entity: Any, kind: type[Any]) -> InstrumentedAttribute[Any]:
+@lru_cache(maxsize=256)
+def _snake_name(name: str) -> str:
+    return snake(name)
+
+
+@lru_cache(maxsize=64)
+def _type_adapter(tp: type[Any]) -> TypeAdapter[Any]:
+    return TypeAdapter(tp)
+
+
+def _resolve_route_key(
+    entity: Any, kind: type[Any], mapper: Mapper[Any]
+) -> tuple[InstrumentedAttribute[Any], bool]:
+    pk = mapper.primary_key
     if name := getattr(kind, "__route_key__", None):
-        return getattr(entity, name)
-    first, *others = _primary_key(query)
-    if others:
+        is_pk = len(pk) == 1 and mapper.get_property_by_column(pk[0]).key == name
+        return getattr(entity, name), is_pk
+    if len(pk) != 1:
         raise ValueError(
             f"{kind.__name__} has a primary key of several columns. "
             "Name one that is unique, with by= or __route_key__."
         )
-    return first
+    return getattr(entity, mapper.get_property_by_column(pk[0]).key), True
 
 
 def _key_value(kind: TypeEngine[Any], key: str, dialect: sa.Dialect) -> Any:
@@ -186,7 +229,7 @@ def _key_value(kind: TypeEngine[Any], key: str, dialect: sa.Dialect) -> Any:
             value = _converted(kind.python_type, key)  # an enum can accept more than its values
     else:
         key.encode()  # refuses text that isn't Unicode
-        value = TypeAdapter(kind.python_type).validate_python(key)
+        value = _type_adapter(kind.python_type).validate_python(key)
     fitting = kind.dialect_impl(dialect)
     to_send = fitting.bind_processor(dialect)
     sent = _converted(to_send, value) if to_send else value

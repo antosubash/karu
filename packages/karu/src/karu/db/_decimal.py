@@ -229,27 +229,63 @@ def fit_expressions(statement: Any) -> Any:
     columns = statement.table.c if model is None else model.mapper.columns
     clause = statement._post_values_clause
 
-    def fitted(values: Any) -> dict[Any, Any]:
-        return {key: _fit_expression(columns, key, value) for key, value in dict(values).items()}
+    def fitted(values: Any) -> tuple[dict[Any, Any], bool]:
+        changed_any = False
+        out: dict[Any, Any] = {}
+        for key, value in dict(values).items():
+            new_val = _fit_expression(columns, key, value)
+            if new_val is not value:
+                changed_any = True
+            out[key] = new_val
+        return out, changed_any
+
+    new_values = None
+    values_changed = False
+    if statement._values:
+        new_values, values_changed = fitted(statement._values)
+
+    new_multi = None
+    multi_changed = False
+    if statement._multi_values:
+        rows_out = []
+        for rows in statement._multi_values:
+            row_list = []
+            for row in rows:
+                if isinstance(row, dict):
+                    frow, fchanged = fitted(row)
+                    if fchanged:
+                        multi_changed = True
+                    row_list.append(frow)
+                else:
+                    row_list.append(row)
+            rows_out.append(row_list)
+        new_multi = tuple(rows_out)
+
+    new_clause_values = None
+    clause_changed = False
+    if isinstance(clause, dml.OnConflictDoUpdate):
+        new_clause_values, clause_changed = fitted(clause.update_values_to_set)
+
+    if not (values_changed or multi_changed or clause_changed):
+        return statement
 
     changed = statement._generate()
-    if statement._values:
-        changed._values = immutabledict(fitted(statement._values))
-    if statement._multi_values:
-        changed._multi_values = tuple(
-            [fitted(row) if isinstance(row, dict) else row for row in rows]
-            for rows in statement._multi_values
-        )
-    if isinstance(clause, dml.OnConflictDoUpdate):
+    if new_values is not None:
+        changed._values = immutabledict(new_values)
+    if new_multi is not None:
+        changed._multi_values = new_multi
+    if isinstance(clause, dml.OnConflictDoUpdate) and new_clause_values is not None:
         changed._post_values_clause = copy(clause)
-        changed._post_values_clause.update_values_to_set = fitted(clause.update_values_to_set)
+        changed._post_values_clause.update_values_to_set = new_clause_values
     return changed
 
 
 def _fit_expression(columns: Any, key: Any, value: Any) -> Any:
+    if not isinstance(value, sa.ClauseElement):
+        return value
     column = columns.get(key) if isinstance(key, str) else key
     scale = getattr(getattr(column, "type", None), "scale", None)
-    if scale is None or not is_decimal(column) or not isinstance(value, sa.ClauseElement):
+    if scale is None or not is_decimal(column):
         return value
     if isinstance(value, sa.BindParameter):
         return sa.type_coerce(value, column.type)  # which rounds it, or refuses it

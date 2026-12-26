@@ -617,3 +617,21 @@ async def test_postgres_top_level_read_only_session_avoids_set_transaction(notes
         assert await _labels(notes) == ["ok"]
     finally:
         event.remove(notes.primary_engine.sync_engine, "before_cursor_execute", _record)
+
+
+async def test_top_level_read_only_session_supports_begin_nested(notes: DB) -> None:
+    async with notes.session() as s:
+        s.add(Note(label="a"))
+
+    async with notes.session(read_only=True) as s:
+        async with s.begin_nested():
+            assert (await s.scalars(sa.select(Note.label))).all() == ["a"]
+        with pytest.raises(DBError, match=r"(?i)read-?only"):
+            async with s.begin_nested():
+                await s.execute(sa.delete(Note))
+        assert (await s.scalars(sa.select(Note.label))).all() == ["a"]
+
+    # The pooled connection can still write afterwards.
+    async with notes.session() as s:
+        s.add(Note(label="b"))
+    assert await _labels(notes) == ["a", "b"]

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
 from karu.db._session_events import watch_session
-from karu.db._sqlite import finish_even_if_cancelled, is_sqlite_memory
+from karu.db._sqlite import finish_even_if_cancelled, is_sqlite_memory, skip_sqlite_begin
 from karu.db.engine import open_connection
 from karu.db.tx import TransactionScope
 from karu.orm.session import ModelSession
@@ -28,13 +28,23 @@ class _RolledBackError(Exception):
 class _KaruSession(ModelSession):
     """Makes its savepoints cover the query builder and ``after_commit`` callbacks too."""
 
-    def __init__(self, *, scope: TransactionScope, **kw: Any) -> None:
+    def __init__(
+        self, *, scope: TransactionScope, autocommit_readonly: bool = False, **kw: Any
+    ) -> None:
         super().__init__(**kw)
         self.scope = scope
+        self.autocommit_readonly = autocommit_readonly
+        self._explicit_tx_started = False
         self.savepoints: set[SessionTransaction] = set()
         self.committed: set[SessionTransaction] = set()
 
     def begin_nested(self) -> SessionTransaction:
+        if self.autocommit_readonly and not self._explicit_tx_started:
+            conn = self.connection()
+            if conn.dialect.name == "postgresql":
+                # PostgreSQL requires a transaction block before SAVEPOINT.
+                conn.exec_driver_sql("BEGIN")
+                self._explicit_tx_started = True
         nested = super().begin_nested()
         self.connection()  # SQLAlchemy would send the SAVEPOINT with the next statement
         self.scope.push_level()
@@ -83,33 +93,31 @@ async def open_session(db: Any, *, read_only: bool) -> AsyncGenerator[AsyncSessi
         and db.active_tx() is None
         and not is_sqlite_memory(unquote(str(db.primary_engine.url)))
     )
-    pg_fresh_read = fresh_read and db.dialect.name == "postgresql"
-    opened = _read_connection(db, pg_readonly=pg_fresh_read) if fresh_read else db.transaction()
+    if fresh_read:
+        async with _read_connection(db) as tx, _bind_readonly(tx) as session:
+            yield session
+        return
+
     with contextlib.suppress(_RolledBackError):
         async with (
-            opened as tx,
-            (
-                contextlib.nullcontext()
-                if not read_only or pg_fresh_read
-                else _refuse_writes(tx, fresh_read=fresh_read)
-            ),
+            db.transaction() as tx,
+            _refuse_writes(tx) if read_only else contextlib.nullcontext(),
             _bind(tx) as session,
         ):
             yield session
 
 
 @contextlib.asynccontextmanager
-async def _read_connection(
-    db: Any, *, pg_readonly: bool = False
-) -> AsyncGenerator[TransactionScope]:
+async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
     engine, is_replica = db._select_engine(is_write=False, force_writer=False)
-    conn = await open_connection(engine, db.dialect.name)
+    conn = await open_connection(engine, db.dialect.name, read_only=True)
     try:
-        tx_conn = (
-            await conn.execution_options(postgresql_readonly=True)
-            if pg_readonly and hasattr(conn, "execution_options")
-            else conn
-        )
+        if db.dialect.name == "postgresql" and hasattr(conn, "execution_options"):
+            tx_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        elif db.dialect.name == "sqlite":
+            tx_conn = await skip_sqlite_begin(conn)
+        else:
+            tx_conn = conn
         yield TransactionScope(db, tx_conn, is_replica=is_replica)
     except BaseException as exc:
         db._raise_mapped(exc)
@@ -118,7 +126,7 @@ async def _read_connection(
 
 
 @contextlib.asynccontextmanager
-async def _refuse_writes(tx: TransactionScope, *, fresh_read: bool = False) -> AsyncGenerator[None]:
+async def _refuse_writes(tx: TransactionScope) -> AsyncGenerator[None]:
     """Let the database refuse every change on this connection until the block ends."""
     conn = tx.conn
     if conn.dialect.name == "postgresql":
@@ -139,7 +147,7 @@ async def _refuse_writes(tx: TransactionScope, *, fresh_read: bool = False) -> A
             await conn.invalidate(exc)  # or its next user could not write
             raise
 
-    already = (0,) if fresh_read else await (await driver.execute("PRAGMA query_only")).fetchone()
+    already = await (await driver.execute("PRAGMA query_only")).fetchone()
     try:
         await driver.execute("PRAGMA query_only = ON")
         yield
@@ -165,6 +173,49 @@ def _commit(session: Session, transaction: SessionTransaction) -> None:
         stack.push(transaction)
         if session.in_transaction():
             session.commit()  # raises if a failed statement undid the transaction
+
+
+async def _rollback_explicit(conn: Any) -> None:
+    if conn.invalidated:
+        return
+    try:
+        await conn.exec_driver_sql("ROLLBACK")
+    except BaseException as exc:
+        with contextlib.suppress(Exception):
+            await conn.invalidate(exc)
+        if not isinstance(exc, Exception):
+            raise
+
+
+@contextlib.asynccontextmanager
+async def _bind_readonly(tx: TransactionScope) -> AsyncGenerator[AsyncSession]:
+    """Bind a session to a pooled read-only autocommit connection without BEGIN/COMMIT."""
+    session = AsyncSession(
+        bind=tx.conn,
+        sync_session_class=_KaruSession,
+        scope=tx,
+        autocommit_readonly=True,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+    karu_session: Any = session.sync_session
+    with watch_session(tx):
+        try:
+            yield session
+            # If the caller staged ORM writes inside a read-only session, flush so the database
+            # refuses them with a read-only DBError just like a transactional read-only session.
+            if karu_session.new or karu_session.dirty or karu_session.deleted:
+                await session.flush()
+        finally:
+            try:
+                if karu_session._explicit_tx_started:
+                    await finish_even_if_cancelled(_rollback_explicit(tx.conn))
+                    karu_session._explicit_tx_started = False
+            finally:
+                if tx.conn.in_transaction():
+                    await finish_even_if_cancelled(session.close())
+                else:
+                    karu_session.close()
 
 
 @contextlib.asynccontextmanager

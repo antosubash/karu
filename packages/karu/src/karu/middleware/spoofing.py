@@ -66,28 +66,13 @@ def _peek_multipart_method(body: bytes, boundary: bytes) -> str:
     return ""
 
 
-async def _extract_method_override(request: Request) -> str:
-    header_val = request.headers.get("x-http-method-override", "").strip()
-    if header_val:
-        return header_val
-
-    ct = request.content_type
+async def _extract_form_method_override(request: Request, ct: str) -> str:
     if ct == "application/x-www-form-urlencoded":
-        peeked = await request.peek_body(PEEK_LIMIT)
-        found = _peek_urlencoded_method(peeked)
-        if found:
-            return found
-    elif ct == "multipart/form-data":
-        boundary = _extract_boundary(request.headers.get("content-type", ""))
-        if boundary is not None:
-            peeked = await request.peek_body(PEEK_LIMIT)
-            found = _peek_multipart_method(peeked, boundary)
-            if found:
-                return found
-
-    if not request.raw_query:
-        return ""
-    return request.query_params.get("_method", "").strip()
+        return _peek_urlencoded_method(await request.peek_body(PEEK_LIMIT))
+    boundary = _extract_boundary(request.headers.get("content-type", ""))
+    if boundary is not None:
+        return _peek_multipart_method(await request.peek_body(PEEK_LIMIT), boundary)
+    return ""
 
 
 class SpoofMethods:
@@ -95,7 +80,19 @@ class SpoofMethods:
 
     async def handle(self, request: Request, next: Next) -> Response:
         if request.method == "POST":
-            candidate = (await _extract_method_override(request)).upper()
-            if candidate in ALLOWED_SPOOF_METHODS:
-                request.set_method(candidate)
+            candidate = ""
+            for name, value in request.headers.raw:
+                if name == b"x-http-method-override":
+                    candidate = value.decode("latin-1").strip()
+                    break
+            if not candidate:
+                ct = request.content_type
+                if ct in ("application/x-www-form-urlencoded", "multipart/form-data"):
+                    candidate = await _extract_form_method_override(request, ct)
+            if not candidate and request.raw_query:
+                candidate = request.query_params.get("_method", "").strip()
+            if candidate:
+                upper = candidate.upper()
+                if upper in ALLOWED_SPOOF_METHODS:
+                    request.set_method(upper)
         return await next(request)

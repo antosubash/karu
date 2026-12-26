@@ -54,21 +54,29 @@ class SecurityHeaders:
             if value
         ]
         page_only = (_DEFAULT_CSP.encode(), _DEFAULT_PERMISSIONS.encode())
-        self._on_pages = [header for header in encoded if header[1] in page_only]
-        self._always = [header for header in encoded if header[1] not in page_only]
+        on_pages = [header for header in encoded if header[1] in page_only]
+        always = [header for header in encoded if header[1] not in page_only]
+        self._always_https = tuple(always)
+        self._always_http = tuple(h for h in always if h[0] != _HSTS)
+        self._pages_https = (*always, *on_pages)
+        self._pages_http = tuple(h for h in self._pages_https if h[0] != _HSTS)
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
-        wanted = [*self._always, *self._on_pages] if is_html(resp) else self._always
-        present = {name for name, _ in resp.headers.raw}
-        added = [
-            (name, value)
-            for name, value in wanted
-            if name not in present and (name != _HSTS or request.is_secure)
-        ]
+        if is_html(resp):
+            wanted = self._pages_https if request.is_secure else self._pages_http
+        else:
+            wanted = self._always_https if request.is_secure else self._always_http
+        if not wanted:
+            return resp
+        raw = resp.headers.raw
+        if not raw:
+            return resp._clone(headers=MutableHeaders(raw=list(wanted)))
+        present = {name for name, _ in raw}
+        added = [(name, value) for name, value in wanted if name not in present]
         if not added:
             return resp
-        return resp._clone(headers=MutableHeaders(raw=[*resp.headers.raw, *added]))
+        return resp._clone(headers=MutableHeaders(raw=[*raw, *added]))
 
 
 def _extract_app_host(app_url: str) -> str:

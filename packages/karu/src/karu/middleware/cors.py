@@ -148,7 +148,11 @@ class HandleCORS:
         if not self._matches_path(request):
             return await next(request)
 
-        origin = request.headers.get("origin", "").strip()
+        origin = ""
+        for name, value in request.headers.raw:
+            if name == b"origin":
+                origin = value.decode("latin-1").strip()
+                break
         if self._is_preflight(request):
             return self._handle_preflight(request, origin)
 

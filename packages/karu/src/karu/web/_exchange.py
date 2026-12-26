@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 from karu._internal.errors import ClientDisconnectedError, ServiceUnavailableError
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.response_hooks import apply_response_hooks
-from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
+from karu._internal.scope import (
+    UnitScope,
+    create_background_context,
+    current_unit,
+    snapshot_for_finish,
+)
 from karu.middleware.base import Middleware, Next
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
@@ -31,7 +36,7 @@ from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.send import ASGISend, send_buffered, send_file, send_stream
 
-__all__ = ["HttpExchange", "KernelSettings"]
+__all__ = ["HttpExchange", "KernelSettings", "compile_global_pipeline"]
 
 
 class KernelSettings(NamedTuple):
@@ -46,27 +51,45 @@ class KernelSettings(NamedTuple):
     ignore_incoming_headers: bool = False
 
 
-def _catch_errors(
-    next_fn: Next,
-    to_response: Callable[[Request, Exception], Awaitable[Response]],
-    middleware: Middleware | None = None,
-) -> Next:
-    """Make one pipeline step, whose errors reach the middleware around it as responses.
+def _resolve_exchange(request: Request) -> HttpExchange:
+    exchange: HttpExchange | None = getattr(request, "_exchange", None)
+    if exchange is not None:
+        return exchange
+    unit = current_unit()
+    if unit is not None and unit.request is not None:
+        exchange = getattr(unit.request, "_exchange", None)
+        if exchange is not None:
+            return exchange
+    raise RuntimeError("No active HttpExchange for request.")
 
-    The step calls ``next_fn``, through ``middleware`` if there is one.
-    """
 
+def _wrap_middleware(next_fn: Next, middleware: Middleware) -> Next:
     async def _step(request: Request) -> Response:
         try:
-            if middleware is None:
-                return await next_fn(request)
             return await middleware.handle(request, next_fn)
         except ClientDisconnectedError:
             raise
         except Exception as exc:
-            return await to_response(request, exc)
+            return await _resolve_exchange(request)._to_outer_response(request, exc)
 
     return _step
+
+
+def compile_global_pipeline(dispatch: Next, middleware: Sequence[Middleware]) -> Next:
+    """Compile the global middleware error-catching chain once for reuse across requests."""
+
+    async def _inner(request: Request) -> Response:
+        try:
+            return await dispatch(request)
+        except ClientDisconnectedError:
+            raise
+        except Exception as exc:
+            return await _resolve_exchange(request)._to_response(request, exc)
+
+    pipeline: Next = _inner
+    for mw in reversed(middleware):
+        pipeline = _wrap_middleware(pipeline, mw)
+    return pipeline
 
 
 def _cut_off_by_shutdown(exc: asyncio.CancelledError) -> bool:
@@ -126,13 +149,20 @@ class HttpExchange:
         self.broken_off: Exception | None = None
         """The error that ended a response after its status line had been sent."""
 
-    async def run(self, dispatch: Next, middleware: Sequence[Middleware]) -> int:
+    async def run(
+        self,
+        dispatch: Next,
+        middleware: Sequence[Middleware],
+        *,
+        pipeline: Next | None = None,
+    ) -> int:
         """Answer the request and return the status to log (499 when the client went away)."""
-        pipeline = _catch_errors(dispatch, self._to_response)
-        for mw in reversed(middleware):
-            pipeline = _catch_errors(pipeline, self._to_outer_response, mw)
+        compiled = (
+            pipeline if pipeline is not None else compile_global_pipeline(dispatch, middleware)
+        )
+        self._request._exchange = self
         try:
-            resp = await pipeline(self._request)
+            resp = await compiled(self._request)
             self._answered = True
             return await self._send_or_error(resp)
         except ClientDisconnectedError:
@@ -146,6 +176,8 @@ class HttpExchange:
             self._record(exc)
             await report_error(self._request, exc, self._errors)
             return 500
+        finally:
+            self._request._exchange = None
 
     async def _say_shutting_down(self) -> int:
         """Answer 503 to a request that the server stopped waiting for.

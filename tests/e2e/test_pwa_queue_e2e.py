@@ -27,9 +27,9 @@ type BrowserPage = tuple[Any, list[str], list[str]]
 
 _FORM = """<!doctype html><html lang="en"><head><title>Order</title>{{ pwa_head() }}</head><body>
 <p data-saved>{{ flash("saved", "") }}</p>
-<form method="post" action="/orders" data-pwa-queue="New order">
+<form method="post" action="/orders" data-pwa-queue="New order"{{ " data-pwa-keep" if keep }}>
 {% if not shared %}{{ csrf_field() }}{% endif %}
-<input name="item" aria-label="Item" required>
+<input name="item" aria-label="Item" value="{{ item }}" required>
 {% if secret %}<input name="pin" type="password" aria-label="PIN">{% endif %}
 <button name="kind" value="plain">Order</button>
 <button name="kind" value="fast">Order fast</button></form>
@@ -45,11 +45,15 @@ class _Orders:
 
     got: list[tuple[str, str, str]] = field(default_factory=list)
     lose_answers: int = 0
+    busy: bool = False
+    broken: str = ""
 
     async def store(self, request: Request) -> Response:
         data = await request.form()
         item = str(data["item"])
         assert not request.expects_json() or "_token" not in data
+        if item == self.broken:
+            raise RuntimeError("The app fails with this one.")
         if item == "bad":
             raise ValidationError({"item": ["We don't have it."]})
         session = request.session
@@ -58,7 +62,12 @@ class _Orders:
         return redirect("/form")
 
     async def lose(self, request: Request, next: Any) -> Response:
-        """Do the work, and then answer as a proxy does that lost the server's own answer."""
+        """Do the work, and then answer as a proxy does that lost the server's own answer.
+
+        When ``busy``, don't do it.
+        """
+        if self.busy and request.headers.get("x-karu-submission"):
+            return json_response({"message": "Busy"}, status=503)
         response = await next(request)
         if self.lose_answers and request.headers.get("x-karu-submission"):
             self.lose_answers -= 1
@@ -70,7 +79,13 @@ def _options(tmp_path: Path, orders: _Orders) -> Options:
     (tmp_path / "form.html").write_text(_FORM, encoding="utf-8")
 
     async def show(request: Request) -> Response:
-        given = {"secret": "secret" in request.query_params, "shared": request.is_shareable}
+        asked = request.query_params
+        given = {
+            "secret": "secret" in asked,
+            "keep": "keep" in asked,
+            "item": asked.get("item", ""),
+            "shared": request.is_shareable,
+        }
         return view("form", given)
 
     async def raw(request: Request) -> Response:
@@ -548,3 +563,138 @@ async def test_turning_the_app_off_deletes_the_forms(
         await until(
             page, "indexedDB.databases().then(all => all.every(({name}) => name !== 'karu-pwa'))"
         )
+
+
+@pytest.mark.parametrize("query", ["item=coffee", "keep=1"])
+async def test_a_form_that_changes_something_keeps_what_was_typed(
+    query: str, tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders()
+    async with _site(tmp_path, page, orders) as server:
+        await page.goto(f"{server.url}/form?{query}")
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        assert await page.get_by_label("Item").input_value() == "tea"
+        # Nothing was changed since, so this is no second order.
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await _worker_is_idle(page)
+        assert len(await _stored(page)) == 1
+        await _order(page, "milk")
+        await page.wait_for_function("karuPwa.state.queue.waiting === 2")
+
+        await page.context.set_offline(False)
+        await page.get_by_text("Sent", exact=True).wait_for()
+        assert await page.get_by_label("Item").input_value() == "milk"
+        assert [item for _, item, _ in orders.got] == ["tea", "milk"]
+
+
+async def test_a_later_form_does_not_overtake_an_older_one(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders(busy=True)
+    async with _site(tmp_path, page, orders) as server:
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        await page.context.set_offline(False)
+        await _worker_is_idle(page)
+        await _order(page, "milk")  # the server answers, but the first one still waits
+        await page.wait_for_function("karuPwa.state.queue.waiting === 2")
+        assert page.url == f"{server.url}/form"
+        orders.busy = False
+        await _order(page, "bread")  # sends the others first, and then goes out by itself
+        await page.get_by_text("Saved bread").wait_for()
+        assert [item for _, item, _ in orders.got] == ["tea", "milk", "bread"]
+
+
+async def test_the_page_says_when_a_login_is_needed(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders()
+    async with _site(tmp_path, page, orders) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        await page.context.clear_cookies()
+        await page.context.set_offline(False)
+        await page.wait_for_function("karuPwa.state.queue.expired")
+        assert len(await page.evaluate("karuPwa.queued()")) == 1  # it is still ada's page
+        await page.evaluate("fetch('/login/bob')")
+        assert await page.evaluate("karuPwa.queued()") == []  # and now it isn't, right away
+        # An Inertia app stays on the same page when ada signs in again.
+        await page.evaluate("fetch('/login/ada')")
+        await page.evaluate("document.dispatchEvent(new Event('inertia:navigate'))")
+        await page.wait_for_function("karuPwa.state.queue.waiting === 0")
+        await _worker_is_idle(page)
+        assert orders.got == [("ada", "tea", "plain")]
+        await _order_offline(page, "milk")
+        assert not await page.evaluate("karuPwa.state.queue.expired")
+
+
+async def test_a_page_asks_again_when_only_the_server_was_away(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders(busy=True)
+    await page.clock.install()
+    async with _site(tmp_path, page, orders):
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        await page.context.set_offline(False)
+        await _worker_is_idle(page)
+        assert orders.got == []
+        orders.busy = False
+        await page.clock.fast_forward(60_000)
+        await page.wait_for_function("karuPwa.state.queue.waiting === 0")
+        assert [item for _, item, _ in orders.got] == ["tea"]
+
+
+async def test_two_equal_orders_are_two(tmp_path: Path, browser_page: BrowserPage) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Orders()) as server:
+        await _worker_is_idle(page)
+        for number in (1, 2):
+            await _order_offline(page, "tea")
+            await page.wait_for_function(f"karuPwa.state.queue.waiting === {number}")
+        await page.context.set_offline(False)
+        await page.goto(f"{server.url}/form?keep=1")
+        await _worker_is_idle(page)
+        for number in (1, 2):
+            await _order_offline(page, "tea")
+            await page.wait_for_function(f"karuPwa.state.queue.waiting === {number}")
+            await page.evaluate("document.querySelector('form').reset()")
+
+
+async def test_a_form_that_the_app_fails_with_does_not_hold_up_others(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders(broken="tea")
+    async with _site(tmp_path, page, orders):
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        await _order_offline(page, "milk")
+        await page.context.set_offline(False)
+        for _ in range(5):
+            await page.evaluate("dispatchEvent(new Event('online'))")
+            await _worker_is_idle(page)
+        await page.wait_for_function("karuPwa.state.queue.refused === 1")
+        await _worker_is_idle(page)
+        assert [item for _, item, _ in orders.got] == ["milk"]
+        [form] = await page.evaluate("karuPwa.queued()")
+        assert (form["data"]["item"], form["status"]) == ("tea", 500)
+
+
+async def test_an_online_form_with_a_file_of_a_script_still_goes_out(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders()
+    async with _site(tmp_path, page, orders):
+        await _worker_is_idle(page)
+        await page.evaluate("""() => document.addEventListener("formdata", ({ formData }) =>
+          formData.append("drawing", new File(["x"], "drawing.txt")))""")
+        await _order(page, "tea")
+        await page.get_by_text("Saved tea").wait_for()

@@ -761,3 +761,21 @@ msgstr "Eres la única persona propietaria de este equipo. Para tener otro rol o
 #: views/members/index.html
 msgid "To invite someone or to change a role, ask an owner or another person who manages this team."
 msgstr "Para invitar a alguien o cambiar un rol, pídeselo a una persona propietaria o a otra que gestione este equipo."
+
+#: views/join/other_account.html
+msgid "Log out, and then log in or sign up with the invited address. Or ask for an invitation to the address of this account."
+msgstr "Cierra la sesión y luego entra o regístrate con la dirección invitada. O pide una invitación para la dirección de esta cuenta."
+
+#: views/join/other_account.html
+#, python-brace-format
+msgid "You are logged in as {email}."
+msgstr "Tu sesión es la de {email}."
+
+#: views/join/show.html
+#, python-brace-format
+msgid "You are logged in as {email}. The other members can see this address."
+msgstr "Tu sesión es la de {email}. Los demás miembros pueden ver esta dirección."
+
+#: views/join/gone.html
+msgid "Back home"
+msgstr "Volver al inicio"

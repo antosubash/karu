@@ -81,6 +81,7 @@ async def page(name: str, data: dict[str, Any] | None = None, *, status: int = 2
         "my_teams": await teams_of(user),
         "app_menu": _app_menu(),
         "is_guest": user is None,
+        "on_team_list": name == "teams::teams/index",
     }
     return view(name, {**shared, **(data or {})}, status=status)
 

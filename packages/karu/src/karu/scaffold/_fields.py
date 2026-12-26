@@ -24,7 +24,8 @@ __all__ = [
     "parse_fields",
 ]
 
-_FIELD_RE = re.compile(r"([a-z][a-z0-9_]*)(?::([A-Za-z][A-Za-z0-9_]*))?(\?)?")
+_FIELD_RE = re.compile(r"([a-z][a-z0-9_]*)(?::([A-Za-z][A-Za-z0-9_]*))?(?::([a-z0-9_,]+))?(\?)?")
+_ENUM_VALUE_RE = re.compile(r"[a-z][a-z0-9_]*")
 TABLE_NAMES = frozenset({"id", "created_at", "updated_at"})
 # Fields can't have these names: the base class or the body of the class uses them.
 MODEL_NAMES = frozenset(
@@ -67,6 +68,7 @@ _KINDS = {
     ),
     "date": _Kind('date("{name}")', "date", "today()", ("from datetime import date",), (_TODAY,)),
     "time": _Kind('time("{name}")', "time", "time(9, 0)", (_TIME,), (_TIME,)),
+    "enum": _Kind('string("{name}", {length})', "", ""),
     "datetime": _Kind(
         'timestamp_tz("{name}")', "datetime", "now()", ("from datetime import datetime",), (_NOW,)
     ),
@@ -78,7 +80,8 @@ _KEYS = {
 }
 FIELD_HELP = (
     f"Fields as name:type, where the type is {', '.join(_KINDS)}, or a model, as in "
-    "author:User. End with ? when it may be empty."
+    "author:User. An enum names its values, as in status:enum:draft,paid. End with ? when it may "
+    "be empty."
 )
 _FAKE_BY_NAME = {"email": "fake.email()", "slug": "fake.slug()"}
 # Models whose ``name`` is a person's. Another model's is a word or two, such as a ticket type's.
@@ -186,6 +189,8 @@ class Field:
     length: int = 255  # of a string
     unique: bool = False
     hidden: bool = False  # kept out of JSON and logs, as passwords are anyway
+    values: tuple[str, ...] = ()  # of an enum
+    enum: str = ""  # the name of its class
 
     @property
     def _kind(self) -> _Kind:
@@ -204,7 +209,8 @@ class Field:
 
     def model(self, relation_options: str = "") -> str:
         """Its lines in a model."""
-        python = f"{self._kind.python} | None" if self.nullable else self._kind.python
+        python = self.enum or self._kind.python
+        python = f"{python} | None" if self.nullable else python
         if self.target is not None:
             args = [f'ForeignKey("{self.target.table}.id")']
         else:
@@ -222,13 +228,21 @@ class Field:
         call = f"relationship({relation_options}init=False)"
         return line + _wrapped(f"    {self.relation}: Mapped[{related}] = {call}")
 
+    def enum_class(self) -> str:
+        """The class of its values, which goes above the model. Empty for another type."""
+        if not self.enum:
+            return ""
+        members = "".join(f'    {value.upper()} = "{value}"\n' for value in self.values)
+        about = f'    """What ``{self.name}`` can be."""'
+        return f"class {self.enum}(StrEnum):\n{about}\n\n{members}\n\n"
+
     def factory(self, model: str) -> str | None:
         """Its entry in a factory. The caller gives what a relation points to."""
         value = self._fake(model)
         return None if value is None else f'"{self.name}": {value[0]}'
 
     def imports(self) -> tuple[str, ...]:
-        return self._kind.imports
+        return ("from enum import StrEnum",) if self.enum else self._kind.imports
 
     def factory_imports(self) -> tuple[str, ...]:
         value = self._fake("")  # no value for a name needs an import
@@ -238,6 +252,8 @@ class Field:
         """The factory's value and what it imports. ``None`` when the factory leaves it out."""
         if self.relation is not None or self.nullable:
             return None
+        if self.enum:
+            return f"{self.enum}.{self.values[0].upper()}", ()
         return _fake_for(self.name, self.type, model) or (self._kind.fake, self._kind.fake_imports)
 
 
@@ -270,7 +286,8 @@ def parse_fields(
         match = _FIELD_RE.fullmatch(text)
         if match is None:
             raise ValueError(f"Invalid field {text!r}: write name:type, e.g. title:string.")
-        name, kind, optional = match[1], match[2] or _guess(match[1]), match[3] is not None
+        name, kind, optional = match[1], match[2] or _guess(match[1]), match[4] is not None
+        values = _enum_values(text, kind, match[3])
         if match[2] is None:
             model = _model_of(name, find, taken)
             kind = model if model and model != own else kind
@@ -283,8 +300,32 @@ def parse_fields(
                 raise ValueError(f"Invalid field {text!r}: {used!r} already means something else.")
             if any(used in (field.name, field.relation) for field in fields):
                 raise ValueError(f"The field {used!r} is there twice.")
-        fields.append(Field(names[0], kind, optional, relation, find(kind) if relation else None))
+        target = find(kind) if relation else None
+        enum = own + "".join(part.capitalize() for part in name.split("_")) if values else ""
+        field = Field(names[0], kind, optional, relation, target, values=values, enum=enum)
+        fields.append(field)
+    if clash := {f.enum for f in fields if f.enum} & {f.type for f in fields if f.target}:
+        raise ValueError(f"The enum and the model {min(clash)} would have one name.")
     return fields
+
+
+def _enum_values(text: str, kind: str, listed: str | None) -> tuple[str, ...]:
+    """The values of an ``enum`` field, as listed after its type."""
+    if kind != "enum":
+        if listed is not None:
+            raise ValueError(f"Invalid field {text!r}: only an enum lists values.")
+        return ()
+    values = tuple(listed.split(",")) if listed else ()
+    if (
+        not values
+        or len(set(values)) != len(values)
+        or not all(_ENUM_VALUE_RE.fullmatch(value) for value in values)
+    ):
+        raise ValueError(
+            f"Invalid field {text!r}: list its values, each once and starting with a letter, "
+            "e.g. status:enum:draft,paid."
+        )
+    return values
 
 
 def guess_fields(names: Iterable[str], find: Callable[[str], Target] | None = None) -> list[Field]:

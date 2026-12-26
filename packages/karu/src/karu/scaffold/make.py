@@ -115,6 +115,7 @@ def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[s
         dates_import=dates,
         model_imports=import_lines(imports),
         fields="".join(lines) + methods,
+        enums="".join(field.enum_class() for field in fields),
     )
 
 
@@ -153,9 +154,11 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
             "\n\n    The empty password fits no login: to sign in through a form, pass\n"
             "    ``password=await app.hasher.make(...)``."
         )
+    enums = [field.enum for field in fields if field.enum and not field.nullable]
     return _stubs.FACTORY.format(
         name=name,
         model_module=module,
+        model_names=", ".join(sorted([name, *enums])),
         python_imports=import_lines(line for line in imports if "karu" not in line),
         karu_imports=import_lines(line for line in imports if "karu" in line),
         about=about,

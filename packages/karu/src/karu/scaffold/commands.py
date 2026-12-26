@@ -47,6 +47,17 @@ async def _init_repository(target: Path) -> bool:
     return await _git(git, target, "init", "--quiet") == 0
 
 
+def _first_grants(*, admin: bool, teams: bool) -> list[str]:
+    """The commands that let the first person in, after the tables exist."""
+    if not admin:
+        return []
+    # admin:grant makes the account, which teams:grant needs. The role opens the teams' pages.
+    steps = ["uv run python main.py admin:grant you@example.com"]
+    if teams:
+        steps.append("uv run python main.py teams:grant you@example.com operator")
+    return steps
+
+
 class NewCommand:
     """Scaffold a new Karu application directory from the bundled starter template."""
 
@@ -75,6 +86,11 @@ class NewCommand:
         click.Option(
             ["--admin"], is_flag=True, help="Add the admin panel of karu-admin, at /admin."
         ),
+        click.Option(
+            ["--teams"],
+            is_flag=True,
+            help="Add teams, invitations and roles of karu-teams. Needs --auth.",
+        ),
         ValueOption(
             ["--db"],
             type=click.Choice(DB_CHOICES),
@@ -101,6 +117,7 @@ class NewCommand:
                 jinja=jinja,
                 auth=c.params["auth"],
                 admin=c.params["admin"],
+                teams=c.params["teams"],
                 karu_source=c.params["karu_source"],
                 db=c.params["db"],
                 redis=c.params["redis"],
@@ -126,11 +143,14 @@ class NewCommand:
             steps.append("pnpm install && pnpm run build")
         steps += [
             "uv run python main.py migrate",
-            *(["uv run python main.py admin:grant you@example.com"] if c.params["admin"] else []),
+            *_first_grants(admin=c.params["admin"], teams=c.params["teams"]),
             "uv run python main.py serve",
             *(["uv run python main.py queue:work"] if c.params["redis"] else []),
             "uv run pytest",
         ]
         for step in steps:
             c.echo_raw(f"  {step}")
+        if c.params["teams"]:
+            c.echo("")
+            c.echo("Users make teams at /teams. The app's README says how to give a team records.")
         return 0

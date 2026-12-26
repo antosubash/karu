@@ -72,6 +72,7 @@ Options for `karu new`:
 - `--api` creates a JSON API and `--jinja` creates an app with Jinja2 pages. Neither needs Node.
 - `--auth` adds sign-up, login, email verification and password reset pages. It works with React and with `--jinja`.
 - `--admin` adds the admin panel of [`karu-admin`](packages/karu-admin/README.md) at `/admin`, in every kind of app. Let someone in with `python main.py admin:grant <email>`.
+- `--teams` adds teams, invitations and roles from [`karu-teams`](packages/karu-teams/README.md), with pages at `/teams`. It needs `--auth`, and doesn't work with `--api`, because an invitation opens a page.
 - `--db=postgres` uses PostgreSQL instead of SQLite, and `--redis` adds Redis.
 - `--no-git` skips `git init`, which otherwise runs unless the app is inside a repository already.
 - `--karu-source` sets where the app installs Karu from: `pypi`, a path to a Karu checkout, or `git+<url>[@<rev>]`.

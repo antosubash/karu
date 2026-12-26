@@ -264,6 +264,8 @@ jobs:
             db: sqlite+aiosqlite:///storage/karu.db
           - flags: "--api --admin"
             db: sqlite+aiosqlite:///storage/karu.db
+          - flags: "--auth --teams --admin"
+            db: sqlite+aiosqlite:///storage/karu.db
           - flags: "--api --db postgres --redis"
             db: postgresql://karu:karu@localhost:5432/karu_test
             redis: redis://localhost:6379/0

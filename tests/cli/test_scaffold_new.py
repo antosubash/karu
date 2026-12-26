@@ -104,6 +104,13 @@ def test_source_resolution_modes(tmp_path: Path) -> None:
         resolve_karu_source(str(tmp_path))
 
 
+@pytest.mark.parametrize("name", ["karu", "Karu_Admin", "karu-pages", "karu--teams"])
+def test_an_app_can_not_have_the_name_of_what_it_installs(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ValueError, match="like a package that it may install"):
+        scaffold_app(name, dest_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_pypi_source_writes_no_uv_sources(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True, karu_source="pypi")
     assert "sources" not in _pyproject(target)["tool"]["uv"]

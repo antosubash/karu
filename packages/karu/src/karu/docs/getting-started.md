@@ -33,6 +33,7 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
 | `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--jinja` app (see [Build Login](authentication.md)) |
 | `--admin` | Adds the [`karu-admin`](https://github.com/antosubash/karu/blob/main/packages/karu-admin/README.md) panel at `/admin`, in any kind of app. Let someone in with `uv run python main.py admin:grant <email>` |
+| `--teams` | With `--auth`: teams, invitations and roles from [`karu-teams`](validation-and-security.md#teams-karu-teams), with pages at `/teams`. Not for `--api`, because an invitation opens a page. The roles are in `app/roles.py` |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
 | `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |
@@ -64,19 +65,20 @@ uv add "karu[bcrypt]"       # bcrypt password hashing (Argon2id is built in)
 uv add "karu[testing]"      # Faker helpers for factories (usually in dev dependencies)
 ```
 
-For optional companion packages, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin) (server-rendered admin panel) or [`karu-pages`](cli-and-reference.md#page-builder-karu-pages) (drag-and-drop visual page builder):
+For optional companion packages, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin) (server-rendered admin panel), [`karu-pages`](cli-and-reference.md#page-builder-karu-pages) (drag-and-drop visual page builder) or [`karu-teams`](validation-and-security.md#teams-karu-teams) (teams, invitations and roles):
 
 ```bash
 uv add karu-admin
 uv add karu-pages
+uv add karu-teams
 ```
 
-Both have the same version as Karu and require exactly that version. Upgrade them together with Karu, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
+They have the same version as Karu and require exactly that version. Upgrade them together with Karu, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
 ### Upgrading
 
 ```bash
-uv lock --upgrade-package karu   # add --upgrade-package for karu-admin and karu-pages
+uv lock --upgrade-package karu   # add --upgrade-package for karu-admin, karu-pages and karu-teams
 uv sync
 uv run karu agents:update        # AGENTS.md and the agent skills
 uv run pytest
@@ -180,7 +182,7 @@ my-app/
 └── .agents/skills/              # Task-oriented Karu skills shipped with the app
 ```
 
-Add `app/mails/`, `app/notifications/`, `app/workflows/`, `app/agents/`, `app/features/`, and `app/rules/` as your application needs them.
+Add `app/mails/`, `app/notifications/`, `app/workflows/`, `app/agents/`, `app/features/`, and `app/rules/` as your application needs them. An app with [teams](validation-and-security.md#teams-karu-teams) has `app/roles.py` for its roles.
 
 ## Building Your First Feature
 

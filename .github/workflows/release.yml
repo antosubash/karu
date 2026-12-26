@@ -424,28 +424,34 @@ jobs:
         with:
           name: karu-dist
           path: dist/
+          overwrite: true # an earlier attempt of this job may have uploaded it
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: karu-admin-dist
           path: dist-admin/
+          overwrite: true # an earlier attempt of this job may have uploaded it
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: karu-pages-dist
           path: dist-pages/
+          overwrite: true # an earlier attempt of this job may have uploaded it
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: karu-content-dist
           path: dist-content/
+          overwrite: true # an earlier attempt of this job may have uploaded it
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: karu-teams-dist
           path: dist-teams/
+          overwrite: true # an earlier attempt of this job may have uploaded it
 
-  # The only job that pushes. It runs nothing but git.
+  # The only job that pushes. It runs nothing but git. An earlier attempt may have pushed and still
+  # failed, so it looks for that commit before it makes one.
   commit:
     needs: [prepare, build]
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
@@ -470,14 +476,30 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             base64 -d <<<"$PATCH" | git apply --index
-            git commit -m "chore(release): ${TAG_NAME}"
-            git push origin "HEAD:${REF_NAME}"
+            git fetch origin "$REF_NAME"
+            # The release commit has this run's commit as its parent, exactly the files that
+            # were built and the same subject.
+            wanted="$(git rev-parse HEAD) $(git write-tree) chore(release): ${TAG_NAME}"
+            release_sha="$(git log --format='%H %P %T %s' HEAD..FETCH_HEAD |
+              WANTED="$wanted" awk 'substr($0, index($0, " ") + 1) == ENVIRON["WANTED"] { print $1 }')"
+            if [ -z "$release_sha" ]; then
+              git commit -m "chore(release): ${TAG_NAME}"
+              if ! git push origin "HEAD:${REF_NAME}"; then
+                echo "::error::Could not push the release commit. If ${REF_NAME} has new commits, start a new run: re-running this one can't succeed."
+                exit 1
+              fi
+              release_sha="$(git rev-parse HEAD)"
+            fi
+          else
+            release_sha="$(git rev-parse HEAD)"
           fi
-          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "release_sha=${release_sha}" >> "$GITHUB_OUTPUT"
 
   # The add-ons go first. Each requires the Karu of this release, so nobody can install it until
   # Karu is there, and Karu never appears without its add-ons, which would let an upgrade take an
-  # older add-on. If a job fails, "Re-run failed jobs" finishes the release.
+  # older add-on. If a job fails, "Re-run failed jobs" finishes the release: PyPI accepts a file
+  # again if it is byte for byte the same, and every attempt publishes the artifacts of `build`.
+  # "Re-run all jobs" builds new files, so don't use it once anything was pushed or published.
   publish-admin:
     needs: commit
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
@@ -606,8 +628,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.prepare.outputs.tag }}
           RELEASE_SHA: ${{ needs.commit.outputs.release_sha }}
+        # An earlier attempt may have published the release. A draft that it left behind doesn't
+        # count: `gh release create` makes a new release beside it.
         run: |
-          if [ -s release-notes.md ]; then
+          if draft="$(gh release view "$TAG_NAME" --json isDraft --jq .isDraft)" && [ "$draft" = false ]; then
+            sha="$(gh api "repos/{owner}/{repo}/commits/tags/${TAG_NAME}" --jq .sha)"
+            if [ "$sha" != "$RELEASE_SHA" ]; then
+              echo "::error::The release ${TAG_NAME} is of ${sha}, not of ${RELEASE_SHA}"
+              exit 1
+            fi
+            assets="$(gh release view "$TAG_NAME" --json assets --jq '.assets[].name')"
+            for file in dist/*; do
+              if ! grep -qxF "${file##*/}" <<<"$assets"; then
+                gh release upload "$TAG_NAME" "$file"
+              fi
+            done
+          elif [ -s release-notes.md ]; then
             gh release create "$TAG_NAME" dist/* --target "$RELEASE_SHA" --title "$TAG_NAME" --notes-file release-notes.md
           else
             gh release create "$TAG_NAME" dist/* --target "$RELEASE_SHA" --title "$TAG_NAME" --generate-notes

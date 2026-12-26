@@ -16,7 +16,7 @@ Response builders exported by `karu.web`:
 - `redirect(url, *, status=302, headers=None)` / `redirect_route(...)` / `back(request, fallback="/", *, status=302)`
 - `is_safe_redirect(target, *, allowed_host=None, allowed_scheme=None)`
 - `stream(...)` / `json_stream(...)`
-- **Server-Sent Events (SSE):** `event_stream(gen, *, status=200, headers=None)` with `SSEEvent(data=..., event=None, id=None, retry=None, comment=None)` (sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`). An event with only a `comment`, `id` or `retry` is sent without `data`, so a keep-alive `SSEEvent(comment="ping")` doesn't reach the browser's `onmessage`.
+- **Server-Sent Events (SSE):** `event_stream(gen, *, status=200, headers=None)` with `SSEEvent(data=..., event=None, id=None, retry=None, comment=None)` (sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`). An event with only a `comment`, `id` or `retry` is sent without `data`, so a keep-alive `SSEEvent(comment="ping")` doesn't reach the browser's `onmessage`. Who may read the stream is checked only when it starts. A logout or a lost right doesn't end it, and `auth.user()` stays the user it started with. So read what the user may see from the database again in the loop, and end the stream after a while: the browser then connects again by itself, and is checked again.
 
 Error helpers:
 

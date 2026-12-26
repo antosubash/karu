@@ -25,11 +25,11 @@ Read `ai.md` in `karu.docs`. Requires `karu[ai]` plus a model provider extra (e.
 Keep agents as plain module-level `pydantic_ai.Agent` instances equipped with `capabilities=[ai.Karu()]`:
 
 ```python
-from karu import ai, db
+from karu import ai, auth, db
 from pydantic_ai import Agent
 from sqlalchemy import select
 
-from app.models import Order
+from app.models import Order, User
 
 support = Agent(
     name="support",
@@ -40,13 +40,17 @@ support = Agent(
 
 @support.tool_plain
 async def order_status(number: int) -> str:
-    """Return the status of an order."""
+    """Return the status of one of the user's orders."""
+    user = auth.require_user(User)
     async with db.session(read_only=True) as session:
-        order = await session.scalar(select(Order).where(Order.number == number))
+        order = await session.scalar(
+            select(Order).where(Order.number == number, Order.user_id == user.id)
+        )
     return "unknown order" if order is None else order.status
 ```
 
 - `ai.Karu()` resolves `AI_MODEL`, `.env` provider keys, `AI_TIMEOUT`, and per-`App` OpenTelemetry spans at run time, so one agent can be shared safely across apps and parallel tests.
+- The model chooses a tool's arguments from what the visitor writes: check in every tool what `auth.require_user(User)` may see or change. Instructions are not an access check. In a job or command, set the user with `with auth.with_user(user):`.
 - Run inside any active `UnitScope` (handler, job, command, or `app.scope()`): `result = await support.run("Where is order 7?")`.
 - If a run starts inside an open DB transaction, its tools execute sequentially on that connection.
 

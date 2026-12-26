@@ -21,8 +21,8 @@ A model on your own machine works too, for example `AI_MODEL=ollama:qwen3` with 
 
 ```python
 # app/agents/support.py
-from app.models import Order
-from karu import ai, db
+from app.models import Order, User
+from karu import ai, auth, db
 from pydantic_ai import Agent
 from sqlalchemy import select
 
@@ -35,13 +35,18 @@ support = Agent(
 
 @support.tool_plain
 async def order_status(number: int) -> str:
-    """The status of an order."""
+    """The status of one of the user's orders."""
+    user = auth.require_user(User)
     async with db.session(read_only=True) as session:
-        order = await session.scalar(select(Order).where(Order.number == number))
+        order = await session.scalar(
+            select(Order).where(Order.number == number, Order.user_id == user.id)
+        )
     return "unknown order" if order is None else order.status
 ```
 
-Run it wherever a `UnitScope` is active, such as a handler, a job, or a command:
+The model chooses a tool's arguments from what the visitor writes, so treat them like any other input. A tool checks itself what the signed-in user may see or change, as `order_status` does with `user_id`. Instructions to the model are not an access check.
+
+Run it wherever a `UnitScope` is active, such as a handler, a job, or a command. In a job or a command nobody is signed in, so set the user with `auth.with_user(user)` when a tool needs one:
 
 ```python
 result = await support.run("Where is order 7?")

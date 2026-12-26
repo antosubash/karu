@@ -4,6 +4,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+.env.*
+*.env
+.envrc
+!.env.example
 node_modules/
 public/build/
 public/hot

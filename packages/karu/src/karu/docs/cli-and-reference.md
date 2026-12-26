@@ -280,17 +280,19 @@ uv add karu-pages
 ```python
 from karu import Options
 from karu.auth import ModelUsers
-from karu_pages import PagesPackage, anyone
+from karu_pages import PagesPackage
 
 options = Options(
     users=ModelUsers(User, remember_token_col="remember_token_hash"),
     packages=(
         PagesPackage(
-            can_edit=anyone,  # defaults to no_one; pass a function or Ability
+            can_edit=lambda user: user.is_staff,  # defaults to no_one; or an Ability
         ),
     ),
 )
 ```
+
+`can_edit` gets the signed-in user. `is_staff` stands for a column of your own that no form can set. Whoever may edit can publish pages on your domain, add redirects and read what visitors sent through forms. `anyone` means every account, also one that just signed up, so use it only when nobody but your team can get an account.
 
 Create its tables (`pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, `pages_form_submissions`):
 

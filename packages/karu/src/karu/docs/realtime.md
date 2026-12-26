@@ -35,21 +35,26 @@ def web_routes(router: Router) -> None:
 Channels prefixed with `private-` or `presence-` **fail closed** until you register an authorizer. Register authorizers in `app/routes/channels.py` via `registrar.channel(pattern, fn)` (or `app.reverb.authorize(pattern, fn)`):
 
 ```python
-from karu import Registrar, auth
+from app.models import Order, RoomMember
+from karu import Registrar, auth, db
 
 
-def _can_view_order(requester: object, id: str) -> bool:
-    del requester
+async def _can_view_order(requester: object, id: str) -> bool:
     user = auth.user()
-    return user is not None and str(user.id) == id
-
-
-def _join_room(requester: object, room_id: str) -> dict[str, object] | bool:
-    del requester, room_id
-    user = auth.user()
-    if user is None:
+    if user is None or not id.isdecimal():
         return False
-    return {"id": user.id, "info": {"name": user.name}}
+    async with db.session(read_only=True) as session:
+        order = await session.get(Order, int(id))
+    return order is not None and order.user_id == user.id
+
+
+async def _join_room(requester: object, room_id: str) -> dict[str, object] | bool:
+    user = auth.user()
+    if user is None or not room_id.isdecimal():
+        return False
+    async with db.session(read_only=True) as session:
+        member = await session.get(RoomMember, (int(room_id), user.id))
+    return member is not None and {"id": user.id, "info": {"name": user.name}}
 
 
 def register(r: Registrar) -> None:
@@ -59,6 +64,7 @@ def register(r: Registrar) -> None:
 
 Authorizer rules:
 
+- The name of the channel comes from the browser. Load the record it names and check that this user may see it; being signed in is not enough.
 - Authorizers may be sync or `async`.
 - Pattern parameters (`{id}`, `{room_id}`) are matched by keyword name; any remaining parameters are passed positionally.
 - Use `karu.auth.user()` inside authorizers (`requester` is the `KaruWebSocket` during direct socket subscribe, or the `Request` on `POST /broadcasting/auth`).
@@ -73,9 +79,11 @@ Opt any event into broadcasting by implementing `broadcast_on()` (the `Broadcast
 ```python
 from dataclasses import dataclass
 
-from karu import broadcast, event
+from app.models import Board, Card
+from app.policies import edit_board
+from karu import auth, broadcast, db, event, orm
 from karu.broadcast import Channel, PrivateChannel
-from karu.web import Request, Response, json_response
+from karu.web import NotFoundError, Request, Response, json_response
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,11 +102,16 @@ class CardMoved:
 
 
 async def move_card(request: Request) -> Response:
-    board_id = request.path_int("board")
     card_id = request.path_int("card")
+    async with db.session(read_only=True) as session:
+        board = await orm.from_route(session, Board, request)
+        card = await session.get(Card, card_id)
+    await auth.authorize(edit_board, board)
+    if card is None or card.board_id != board.id:
+        raise NotFoundError("This board has no such card.")
     # Exclude the tab that sent X-Socket-ID
     with broadcast.to_others():
-        await event.dispatch(CardMoved(board_id=board_id, card_id=card_id))
+        await event.dispatch(CardMoved(board_id=board.id, card_id=card.id))
     return json_response({"ok": True})
 ```
 
@@ -326,13 +339,13 @@ Also available on `BroadcastFake`: `assert_broadcast_on`, `assert_not_broadcast`
 
 ```python
 async def test_websocket_subscribe(client: TestClient) -> None:
-    with client.acting_as(user):
+    with client.acting_as(user):  # the owner of `order`
         async with client.websocket("/ws") as ws:
             hello = await ws.receive_json()
             assert hello["event"] == "karu:connection_established"
 
             await ws.send_json(
-                {"event": "karu:subscribe", "data": {"channel": f"private-orders.{user.id}"}}
+                {"event": "karu:subscribe", "data": {"channel": f"private-orders.{order.id}"}}
             )
             reply = await ws.receive_json()
             assert reply["event"] == "karu_internal:subscription_succeeded"

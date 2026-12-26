@@ -36,22 +36,36 @@ def register(router: Router) -> None:
 Register channel authorizers in `app/routes/channels.py` via `registrar.channel(pattern, fn)` (called from `app/bootstrap.py`):
 
 ```python
-from karu import Registrar, auth
+from karu import Registrar, auth, db
+
+from app.models import Order, RoomMember
+
+
+async def _can_view_order(requester: object, id: str) -> bool:
+    user = auth.user()
+    if user is None or not id.isdecimal():
+        return False
+    async with db.session(read_only=True) as session:
+        order = await session.get(Order, int(id))
+    return order is not None and order.user_id == user.id
+
+
+async def _join_room(requester: object, room_id: str) -> dict[str, object] | bool:
+    user = auth.user()
+    if user is None or not room_id.isdecimal():
+        return False
+    async with db.session(read_only=True) as session:
+        member = await session.get(RoomMember, (int(room_id), user.id))
+    return member is not None and {"id": user.id, "info": {"name": user.name}}
 
 
 def register(r: Registrar) -> None:
-    r.channel(
-        "private-orders.{id}", lambda _req, id: auth.user() is not None and str(auth.id()) == id
-    )
-    r.channel(
-        "presence-room.{id}",
-        lambda _req, id: (
-            {"id": auth.id(), "info": {"name": auth.user().name}} if auth.check() else False
-        ),
-    )
+    r.channel("private-orders.{id}", _can_view_order)
+    r.channel("presence-room.{room_id}", _join_room)
 ```
 
 - `private-*` and `presence-*` channels **fail closed** without a matching authorizer.
+- The browser chooses the channel's name: load the record it names and check that this user may see it. Being signed in is not enough.
 - Always use `karu.auth.user()` / `karu.auth.id()` inside authorizers (works on both direct WebSocket subscribe and `POST /broadcasting/auth`).
 - Channel names: 1–200 ASCII chars of letters, digits, and `_ - = @ , . ;` (no `:`).
 

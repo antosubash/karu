@@ -118,7 +118,7 @@ A role that you remove from your code gives nothing any more. It stays in the ta
 
 ### Whose role it is
 
-Anyone can sign up with someone else's address. If your user model is a `MustVerifyEmail`, `teams:grant` asks before it gives a role to an account whose address was never verified. Otherwise check yourself who made the account.
+Anyone can sign up with someone else's address. If your user model is a `MustVerifyEmail`, `teams:grant` and the [pages in the admin panel](#in-the-admin-panel) ask before they give a role to an account whose address was never verified. Otherwise check yourself who made the account.
 
 A role belongs to one account and stays when its address changes. The table keeps the user's id and the `created_at` of the account, because SQLite can give the id of a deleted user to the next one who signs up. The new account doesn't get the role.
 
@@ -316,6 +316,31 @@ Accept only in a `POST`, never when the link is opened: some mail servers open e
 
 **What isn't checked:** `invitations_of` and `find_invitation` don't ask who is signed in. Whoever has a link can see whom it is for. Without `MustVerifyEmail`, someone who got the link from the invited person can sign up with that address and join. Whether the person who invites has verified their own address is not checked either, so ask that on your page if strangers can sign up and make teams. If you delete an account, the invitations that it sent still work: call `remove_member` or `leave_team` before. The database has only a hash of the token, but a queued mail is stored with its link, so protect the tables of your queue like passwords.
 
+## In the admin panel
+
+If your app has the [admin panel](https://github.com/antosubash/karu/tree/main/packages/karu-admin), the package has pages for it. Installing `karu-teams` doesn't install the panel, so run `uv add karu-admin` first. Then give it the pages:
+
+```python
+from karu_admin import AdminPackage
+from karu_teams import can
+from karu_teams.admin import teams_pages
+
+AdminPackage(pages=teams_pages(), can_operate=can("app:operate"))
+```
+
+To add pages of your own too, write `pages=(*teams_pages(), my_pages)`. The menu gets two entries:
+
+- **Teams** lists all teams, the newest first, and searches their names and slugs. On the page of a team you can rename or delete it, add someone who has an account by their email address, give a member another role, and remove a member. You don't have to be in the team, and `members:manage` isn't asked for. The last owner stays, and a team with records that your foreign keys protect isn't deleted: the page says why. Members whose account was deleted are listed too, so that you can remove them.
+- **People and roles** lists who has which role in the whole app, as `teams:roles` does, also roles that no longer count. You can give a role to an account by its email address, and take one away.
+
+An app that uses only one of the two leaves the other out: `teams_pages(teams=False)` or `teams_pages(roles=False)`.
+
+**Only operators see these pages,** those whom `can_operate` of the panel lets in. By default that is nobody. Whoever can give roles can give themselves every permission, so choose operators as you would choose owners.
+
+If your user model is a `MustVerifyEmail` and the address of an account was never verified, the pages ask you to confirm it, as `teams:grant` does. [Otherwise](#whose-role-it-is) check yourself who made the account. Before you take away a role of your own, the page warns you that it may shut you out. It doesn't refuse, so make sure that someone else can operate the panel, or that you can run `teams:grant`.
+
+Each change is saved together with an entry in the panel's **History**. For members and roles, the entry has the email address of the person. If the account is gone or has nothing in `created_at`, it has the id of the member, or the address that is stored with the role. It stays there until you run `admin:prune-history`.
+
 ## What it brings
 
 - **Options `roles` and `team_roles`:** the roles in the app and inside a team. With either, the app needs `Options(users=...)` and doesn't start without it.
@@ -323,14 +348,14 @@ Accept only in a `POST`, never when the link is opened: some mail servers open e
 - **Four tables:** `teams_roles` has the user's id, the role, the address and age of the account, and when the role was given. `teams` has the teams, and `teams_members` who is in them. `teams_invitations` has the invitations that nobody answered yet, with the invited address.
 - **Four commands:** `teams:grant`, `teams:revoke`, `teams:roles` and `teams:prune-invitations`.
 - **One mail,** for an invitation.
-- **No routes, pages or settings.**
+- **Pages for the admin panel,** if you [add them](#in-the-admin-panel). They have their texts in English and Spanish.
+- **No other routes or pages, and no settings.**
 
 ## What it doesn't do
 
-- **Pages for teams and invitations:** these are planned. Until then, build your own pages with the functions above.
+- **Pages where members manage their own team, or answer an invitation:** these are planned. Until then, build your own pages with the functions above.
 - **Teams inside teams, or roles that a team defines itself.**
 - **A database for each team:** the records of all teams share their tables.
 - **Roles made in the browser:** roles and their permissions are code, so that a review sees them change.
 - **Permissions for one user:** give the user a role that has it.
 - **Rights to one record,** such as "the author of this post": write a policy with `Ability`, which can ask `can()` too.
-- **Pages to manage roles:** use the commands, or call `grant_role` from your own page.

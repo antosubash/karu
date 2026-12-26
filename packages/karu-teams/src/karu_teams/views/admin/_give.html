@@ -1,0 +1,25 @@
+{# The form that gives an account a role, found by its address. #}
+{% macro form(send_to, back, roles, button) %}
+{% set unproven = error("confirmed") %}
+{% set chosen = old("role") %}
+<form class="edit" method="post" action="{{ send_to }}">
+  {{ csrf_field() }}
+  {% if unproven %}<p class="problem" id="unproven" role="alert">{{ unproven }}</p>{% endif %}
+  <label for="email">{{ _("Email address") }}</label>
+  <input id="email" name="email" type="email" inputmode="email" autocomplete="off" maxlength="255" required value="{{ old('email') }}"
+    {%- if error("email") %} aria-invalid="true" aria-describedby="email-problem"{% else %} aria-describedby="email-hint"{% endif %}>
+  {% if error("email") %}<p class="wrong" id="email-problem">{{ error("email") }}</p>
+  {% else %}<p class="hint" id="email-hint">{{ _("They need an account in the app already.") }}</p>{% endif %}
+  <label for="role">{{ _("Role") }}</label>
+  <select id="role" name="role" required{% if error("role") %} aria-invalid="true" aria-describedby="role-problem"{% endif %}>
+    <option value="">{{ _("Choose a role") }}</option>
+    {% for role in roles %}<option value="{{ role.name }}"{% if role.name == chosen %} selected{% endif %}>{{ role.label }}</option>
+    {% endfor %}
+  </select>
+  {% if error("role") %}<p class="wrong" id="role-problem">{{ error("role") }}</p>{% endif %}
+  {% if unproven %}
+  <label class="check"><input type="checkbox" name="confirmed" value="{{ old('email') }}" aria-describedby="unproven"> {{ _("I know that {email} belongs to the right person", email=old("email")) }}</label>
+  {% endif %}
+  <div class="buttons"><button type="submit">{{ button }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></div>
+</form>
+{% endmacro %}

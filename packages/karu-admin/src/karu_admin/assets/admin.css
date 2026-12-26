@@ -181,7 +181,7 @@ label.check {
   margin-block: .75rem;
   font-weight: 400;
 }
-label.check input[type="checkbox"] { width: 1.15rem; height: 1.15rem; accent-color: var(--main); }
+label.check input[type="checkbox"] { flex-shrink: 0; width: 1.15rem; height: 1.15rem; accent-color: var(--main); }
 input:not([type="checkbox"]), textarea, select {
   width: 100%;
   min-height: 2.75rem;

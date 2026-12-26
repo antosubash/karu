@@ -7,23 +7,303 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: admin/members.py
+msgid "Account {id}"
+msgstr "Cuenta {id}"
+
+#: views/admin/members/create.html
+msgid "Add"
+msgstr "Añadir"
+
+#: views/admin/members/create.html views/admin/teams/show.html
+msgid "Add a member"
+msgstr "Añadir un miembro"
+
+#: admin/members.py
+msgid "Added a member"
+msgstr "Añadió un miembro"
+
+#: views/admin/_give.html views/admin/members/edit.html views/admin/roles/show.html views/admin/teams/delete.html views/admin/teams/edit.html
+msgid "Cancel"
+msgstr "Cancelar"
+
+#: views/admin/teams/show.html
+msgid "Change"
+msgstr "Cambiar"
+
+#: views/admin/teams/show.html
+msgid "Change {name}"
+msgstr "Cambiar {name}"
+
+#: admin/members.py
+msgid "Changed a member"
+msgstr "Cambió un miembro"
+
+#: admin/teams.py
+msgid "Changed a team"
+msgstr "Cambió un equipo"
+
+#: views/admin/_give.html
+msgid "Choose a role"
+msgstr "Elige un rol"
+
+#: admin/shared.py
+msgid "Choose a role from the list."
+msgstr "Elige un rol de la lista."
+
+#: views/admin/roles/index.html views/admin/roles/show.html
+msgid "Counts"
+msgstr "Cuenta"
+
+#: views/admin/teams/index.html views/admin/teams/show.html
+msgid "Created"
+msgstr "Creado"
+
+#: views/admin/teams/delete.html views/admin/teams/show.html
+msgid "Delete the team"
+msgstr "Eliminar el equipo"
+
+#: views/admin/teams/delete.html
+msgid "Delete {name}?"
+msgstr "¿Eliminar {name}?"
+
+#: admin/deletions.py
+msgid "Deleted a team"
+msgstr "Eliminó un equipo"
+
+#: admin/members.py
+msgid "Deleted account {id}"
+msgstr "Cuenta eliminada {id}"
+
+#: views/admin/_give.html views/admin/roles/index.html views/admin/roles/show.html views/admin/teams/show.html
+msgid "Email address"
+msgstr "Correo electrónico"
+
+#: admin/teams.py
+msgid "Enter a name."
+msgstr "Escribe un nombre."
+
+#: admin/roles.py
+msgid "Gave someone a role"
+msgstr "Dio un rol a alguien"
+
+#: views/admin/roles/create.html views/admin/roles/index.html
+msgid "Give someone a role"
+msgstr "Dar un rol a alguien"
+
+#: views/admin/roles/create.html
+msgid "Give the role"
+msgstr "Dar el rol"
+
+#: views/admin/_give.html
+msgid "I know that {email} belongs to the right person"
+msgstr "Sé que {email} es de la persona correcta"
+
 msgid "If the button doesn't work, open this address:"
 msgstr "Si el botón no funciona, abre esta dirección:"
 
 msgid "If you didn't expect this, ignore this mail."
 msgstr "Si no esperabas esto, ignora este correo."
 
+#: views/admin/teams/index.html views/admin/teams/show.html
+msgid "Members"
+msgstr "Miembros"
+
+#: admin/teams.py views/admin/teams/edit.html views/admin/teams/index.html
+msgid "Name"
+msgstr "Nombre"
+
+#: views/admin/_pages.html
+msgid "Next"
+msgstr "Siguiente"
+
+#: views/admin/teams/index.html
+msgid "No team has this in its name or slug."
+msgstr "Ningún equipo tiene esto en su nombre o slug."
+
+#: admin/shared.py
+msgid "No user has this email address."
+msgstr "Ningún usuario tiene este correo electrónico."
+
+#: views/admin/roles/index.html
+msgid "Nobody has a role here."
+msgstr "Aquí nadie tiene un rol."
+
+#: views/admin/roles/index.html views/admin/teams/index.html
+msgid "Open"
+msgstr "Abrir"
+
 msgid "Open this address to answer:\n{url}"
 msgstr "Abre esta dirección para responder:\n{url}"
+
+#: views/admin/roles/index.html views/admin/teams/index.html
+msgid "Open {name}"
+msgstr "Abrir {name}"
+
+#: roles.py
+msgid "Owner"
+msgstr "Propietario"
+
+#: views/admin/_pages.html
+msgid "Page {page}"
+msgstr "Página {page}"
+
+#: views/admin/_pages.html
+msgid "Pages"
+msgstr "Páginas"
+
+#: admin/__init__.py views/admin/roles/create.html views/admin/roles/index.html views/admin/roles/show.html
+msgid "People and roles"
+msgstr "Personas y roles"
+
+#: views/admin/_pages.html
+msgid "Previous"
+msgstr "Anterior"
+
+#: views/admin/members/edit.html
+msgid "Remove"
+msgstr "Quitar"
+
+#: views/admin/members/edit.html
+msgid "Remove from the team"
+msgstr "Quitar del equipo"
+
+#: admin/members.py
+msgid "Removed a member"
+msgstr "Quitó un miembro"
+
+#: views/admin/teams/show.html
+msgid "Rename"
+msgstr "Cambiar el nombre"
+
+#: views/admin/teams/edit.html
+msgid "Rename {name}"
+msgstr "Cambiar el nombre de {name}"
+
+#: admin/members.py views/admin/_give.html views/admin/roles/index.html views/admin/roles/show.html views/admin/teams/show.html
+msgid "Role"
+msgstr "Rol"
+
+#: views/admin/members/edit.html
+msgid "Role in the team"
+msgstr "Rol en el equipo"
+
+#: views/admin/members/edit.html views/admin/teams/edit.html
+msgid "Save"
+msgstr "Guardar"
+
+#: views/admin/teams/index.html
+msgid "Search"
+msgstr "Buscar"
 
 msgid "See the invitation"
 msgstr "Ver la invitación"
 
+#: views/admin/roles/index.html views/admin/roles/show.html views/admin/teams/show.html
+msgid "Since"
+msgstr "Desde"
+
+#: views/admin/teams/index.html views/admin/teams/show.html
+msgid "Slug"
+msgstr "Slug"
+
+#: views/admin/roles/show.html
+msgid "Take the role away"
+msgstr "Quitar el rol"
+
+#: admin/__init__.py views/admin/teams/index.html views/admin/teams/show.html
+msgid "Teams"
+msgstr "Equipos"
+
+#: views/admin/teams/delete.html
+msgid "The app decides what happens to records of the team: they are deleted too, or the team can't be deleted while it has some."
+msgstr "La aplicación decide qué pasa con los registros del equipo: también se eliminan, o el equipo no se puede eliminar mientras tenga alguno."
+
+#: views/admin/roles/index.html
+msgid "The app defines no roles that you could give."
+msgstr "La aplicación no define roles que puedas dar."
+
 msgid "The link works for {days} days, and only for an account with the address {email}."
 msgstr "El enlace funciona durante {days} días y solo para una cuenta con la dirección {email}."
 
+#: views/admin/roles/create.html
+msgid "The role counts in the whole app, from now on. Give it only to people you trust with it."
+msgstr "El rol cuenta en toda la aplicación desde ahora. Dalo solo a personas de confianza."
+
+#: admin/members.py
+msgid "The role of {email} was saved."
+msgstr "Se guardó el rol de {email}."
+
+#: views/admin/teams/edit.html
+msgid "The slug {slug} stays, so links keep working."
+msgstr "El slug {slug} no cambia, así que los enlaces siguen funcionando."
+
+#: admin/deletions.py
+msgid "The team still has records in the app, so it wasn't deleted. Delete those first."
+msgstr "El equipo todavía tiene registros en la aplicación, así que no se eliminó. Elimina primero esos registros."
+
+#: admin/teams.py
+msgid "The team was saved."
+msgstr "Se guardó el equipo."
+
+#: admin/deletions.py
+msgid "The team {name} is deleted."
+msgstr "El equipo {name} se eliminó."
+
+#: views/admin/teams/index.html
+msgid "There are no teams here."
+msgstr "Aquí no hay equipos."
+
+#: views/admin/teams/show.html
+msgid "There is nobody here."
+msgstr "Aquí no hay nadie."
+
+#: views/admin/roles/index.html
+msgid "These roles count in the whole app. The roles inside a team are on the page of the team."
+msgstr "Estos roles cuentan en toda la aplicación. Los roles dentro de un equipo están en la página del equipo."
+
+#: views/admin/members/edit.html
+msgid "They can't open the team any more. Their account stays."
+msgstr "Ya no podrá abrir el equipo. Su cuenta se conserva."
+
+#: views/admin/roles/show.html
+msgid "They lose what only this role lets them do, from now on. Their account stays."
+msgstr "Desde ahora pierde lo que solo este rol le permite hacer. Su cuenta se conserva."
+
+#: views/admin/_give.html
+msgid "They need an account in the app already."
+msgstr "Ya debe tener una cuenta en la aplicación."
+
+#: admin/shared.py
+msgid "This account has nothing in created_at. Fill it first, or it can't have a role."
+msgstr "Esta cuenta no tiene nada en created_at. Complétalo primero, o no podrá tener un rol."
+
+#: views/admin/members/edit.html
+msgid "This account has nothing in created_at, so this membership doesn't count. Fill it with the time it had, or remove the member."
+msgstr "Esta cuenta no tiene nada en created_at, así que esta membresía no cuenta. Complétalo con la hora que tenía o quita el miembro."
+
+#: views/admin/members/edit.html
+msgid "This account is gone, so nobody can use this membership. You can remove it."
+msgstr "Esta cuenta ya no existe, así que nadie puede usar esta membresía. Puedes quitarla."
+
+#: admin/shared.py
+msgid "This account never proved that the address is theirs. It may be someone else's."
+msgstr "Esta cuenta nunca demostró que la dirección es suya. Puede ser de otra persona."
+
+#: views/admin/teams/delete.html
+msgid "This can't be undone. The accounts of the members stay, but nobody can use the team any more."
+msgstr "Esto no se puede deshacer. Las cuentas de los miembros se conservan, pero nadie podrá usar el equipo."
+
 msgid "This invitation is for another email address."
 msgstr "Esta invitación es para otra dirección de correo."
+
+#: views/admin/roles/show.html
+msgid "This is your own role. Without it you may be shut out of this page or of the whole panel, until someone else gives it back or runs teams:grant."
+msgstr "Este es tu propio rol. Sin él puedes perder el acceso a esta página o a todo el panel, hasta que otra persona te lo devuelva o ejecute teams:grant."
+
+#: admin/roles.py
+msgid "Took a role away"
+msgstr "Quitó un rol"
 
 msgid "Verify your email address first."
 msgstr "Verifica primero tu dirección de correo."
@@ -31,5 +311,61 @@ msgstr "Verifica primero tu dirección de correo."
 msgid "You are invited to the team “{team}” on {app}."
 msgstr "Te han invitado al equipo «{team}» en {app}."
 
+#: admin/teams.py
+msgid "more than {n}"
+msgstr "más de {n}"
+
+#: holders.py
+msgid "no, it was given to an earlier account"
+msgstr "no, se dio a una cuenta anterior"
+
+#: holders.py
+msgid "no, the account has nothing in created_at"
+msgstr "no, la cuenta no tiene nada en created_at"
+
+#: holders.py
+msgid "no, the app has no such role"
+msgstr "no, la aplicación no tiene ese rol"
+
+#: holders.py
+msgid "no, there is no such account"
+msgstr "no, esa cuenta no existe"
+
+#: holders.py
+msgid "yes"
+msgstr "sí"
+
 msgid "{app}: invitation to the team “{team}”"
 msgstr "{app}: invitación al equipo «{team}»"
+
+#: admin/roles.py
+msgid "{email} had the role {role} already. Nothing changed."
+msgstr "{email} ya tenía el rol {role}. No cambió nada."
+
+#: admin/roles.py
+msgid "{email} has the role {role} now."
+msgstr "{email} tiene ahora el rol {role}."
+
+#: admin/members.py
+msgid "{email} is in the team now."
+msgstr "{email} está ahora en el equipo."
+
+#: admin/members.py
+msgid "{email} is no longer in the team."
+msgstr "{email} ya no está en el equipo."
+
+#: admin/members.py
+msgid "{email} is the only owner of this team. Make someone else one first."
+msgstr "{email} es el único propietario de este equipo. Nombra primero a otra persona."
+
+#: admin/roles.py
+msgid "{email} no longer has the role {role}."
+msgstr "{email} ya no tiene el rol {role}."
+
+#: admin/members.py
+msgid "{email} was in the team already. Nothing changed."
+msgstr "{email} ya estaba en el equipo. No cambió nada."
+
+#: admin/shared.py
+msgid "{role} (the app has no such role)"
+msgstr "{role} (la aplicación no tiene ese rol)"

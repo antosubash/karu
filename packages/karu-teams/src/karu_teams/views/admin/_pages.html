@@ -1,0 +1,10 @@
+{# The links to the page before and after. #}
+{% macro links(pages, route, params=(), query={}) %}
+{% if pages.previous_page or pages.next_page %}
+<nav class="pages" aria-label="{{ _('Pages') }}">
+  {% if pages.previous_page %}<a rel="prev" href="{{ route_path(route, *params, page=pages.previous_page, **query) }}">{{ _("Previous") }}</a>{% endif %}
+  <span>{{ _("Page {page}", page=pages.current_page) }}</span>
+  {% if pages.next_page %}<a rel="next" href="{{ route_path(route, *params, page=pages.next_page, **query) }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

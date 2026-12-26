@@ -1,0 +1,17 @@
+{% extends "admin::layout" %}
+{% set back = route_path("admin.teams.show", team.slug) %}
+{% block title %}{{ _("Rename {name}", name=team.name) }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ team.name }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<form class="edit" method="post" action="{{ route_path('admin.teams.update', team.slug) }}">
+  {{ csrf_field() }}
+  <label for="name">{{ _("Name") }}</label>
+  <input id="name" name="name" type="text" maxlength="{{ longest }}" required value="{{ old('name', team.name) }}" aria-describedby="{{ 'name-problem' if error('name') else 'name-hint' }}"{% if error("name") %} aria-invalid="true"{% endif %}>
+  {% if error("name") %}<p class="wrong" id="name-problem">{{ error("name") }}</p>
+  {% else %}<p class="hint" id="name-hint">{{ _("The slug {slug} stays, so links keep working.", slug=team.slug) }}</p>{% endif %}
+  <div class="buttons"><button type="submit">{{ _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></div>
+</form>
+{% endblock %}

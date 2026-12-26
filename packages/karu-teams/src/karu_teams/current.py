@@ -16,7 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from karu_teams.members import is_member
 from karu_teams.models import Team, reading
 
-__all__ = ["InTeam", "TeamOwned", "as_team", "current_team"]
+__all__ = ["InTeam", "TeamOwned", "as_team", "current_team", "find_team"]
 
 #: With the unit of work it was chosen in. A job that a request starts has a unit of its own, and
 #: must say itself which team it works for: in production it runs in another process.
@@ -39,7 +39,7 @@ async def as_team(team: Team | str) -> AsyncGenerator[Team]:
 
     It doesn't ask who is signed in, or whether they are in the team.
     """
-    found = team if isinstance(team, Team) else await _find(Team.id == team)
+    found = team if isinstance(team, Team) else await find_team(Team.id == team)
     if found is None:
         raise LookupError(f"There is no team with the id {team!r}.")
     token = _current.set((current_unit(), found))
@@ -67,7 +67,7 @@ class InTeam:
                 f"/teams/{{{self._parameter}}}/projects."
             )
         # PostgreSQL has no text with a NUL character.
-        team = None if "\0" in slug else await _find(Team.slug == slug)
+        team = None if "\0" in slug else await find_team(Team.slug == slug)
         if team is None or not await is_member(team, auth.user()):
             raise NotFoundError()
         # Not reset: a streamed response is still being made after this returns.
@@ -95,6 +95,6 @@ class TeamOwned(orm.TenantOwned, kw_only=True, eq=False, repr=False):
         return current_team().id
 
 
-async def _find(condition: sa.ColumnElement[bool]) -> Team | None:
+async def find_team(condition: sa.ColumnElement[bool]) -> Team | None:
     async with reading() as session:
         return (await session.scalars(sa.select(Team).where(condition))).one_or_none()

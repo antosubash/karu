@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -9,8 +10,9 @@ from typing import Any
 from karu import db
 from karu.auth import Ability
 from karu.dates import now, parse
+from karu.db import Query
 
-from karu_teams.accounts import Account, account_of, address_of, stored_account_of, user_with_id
+from karu_teams.accounts import Account, account_of, address_of, owner_of, stored_account_of
 from karu_teams.current import current_team
 from karu_teams.members import team_role
 from karu_teams.roles import Role, checked_name
@@ -21,8 +23,10 @@ _TABLE = "teams_roles"
 __all__ = [
     "Grant",
     "can",
+    "find_grant",
     "grant_role",
     "grants",
+    "revoke_grant",
     "revoke_lost_role",
     "revoke_role",
     "roles_of",
@@ -124,11 +128,9 @@ async def revoke_role(user: Any, role: str) -> bool:  # noqa: ANN401 - a user of
     A role that the app no longer defines can still be taken away from those who have it stored.
     """
     name, account = checked_name(role, "role"), await account_of(user)
-    if account is not None:
-        # Whenever the account was made: a role of an earlier account with this id can go too.
-        stored = db.table(_TABLE).where("user_id", account.user_id).where("role", name)
-        if await stored.delete():
-            return True
+    # Whenever the account was made: a role of an earlier account with this id can go too.
+    if account is not None and await _stored(account.user_id, name).delete():
+        return True
     current_settings().role(name)
     return False
 
@@ -143,23 +145,46 @@ async def revoke_lost_role(email: str, role: str) -> bool:
     for grant in await grants():
         if grant.role != name or grant.email is None or grant.email.lower() != email.lower():
             continue
-        account = await account_of(await user_with_id(grant.account.user_id))
-        if account is None or not account.owns(grant.account):
+        if await owner_of(grant.account) is None:
             # With the address, a new account that gets the role right now keeps it.
-            stored = db.table(_TABLE).where("user_id", grant.account.user_id).where("role", name)
-            removed = bool(await stored.where("email", grant.email).delete()) or removed
+            stored = _stored(grant.account.user_id, name).where("email", grant.email)
+            removed = bool(await stored.delete()) or removed
     return removed
 
 
-async def grants() -> list[Grant]:
-    """Return every stored role of every user, oldest first."""
-    rows = await db.table(_TABLE).use_writer().order_by("id").get()
-    return [
-        Grant(
-            Account(row["user_id"], row["account_created_at"]),
-            row["role"],
-            row["email"],
-            parse(row["granted_at"]),
-        )
-        for row in rows
-    ]
+async def revoke_grant(grant: Grant) -> bool:
+    """Take away exactly this role, and return False if it is gone or someone else's by now."""
+    created_at = grant.account.created_at
+    stored = _stored(grant.account.user_id, grant.role)
+    if created_at is None:
+        stored = stored.where_null("account_created_at")
+    else:
+        stored = stored.where("account_created_at", created_at)
+    return bool(await stored.delete())
+
+
+async def grants(*, limit: int | None = None, offset: int = 0) -> list[Grant]:
+    """Return the stored roles of all users, oldest first: every one, or a part of them."""
+    query = db.table(_TABLE).use_writer().order_by("id")
+    if limit is not None:
+        query = query.limit(limit).offset(offset)
+    return [_grant(row) for row in await query.get()]
+
+
+async def find_grant(user_id: str, role: str) -> Grant | None:
+    """Return a stored role, whether or not it still counts."""
+    row = await _stored(user_id, role).use_writer().first()
+    return None if row is None else _grant(row)
+
+
+def _stored(user_id: str, role: str) -> Query:
+    return db.table(_TABLE).where("user_id", user_id).where("role", role)
+
+
+def _grant(row: Mapping[str, Any]) -> Grant:
+    return Grant(
+        Account(row["user_id"], row["account_created_at"]),
+        row["role"],
+        row["email"],
+        parse(row["granted_at"]),
+    )

@@ -11,19 +11,26 @@ from typing import Any
 
 import sqlalchemy as sa
 from karu import db, require_app
-from karu.auth import MustVerifyEmail
 from karu.dates import now
 from karu.i18n import gettext as _
 from karu.mail import Address
 from karu.web import ForbiddenError, TooManyAttemptsError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from karu_teams.accounts import Account, address_key, address_of, stored_user_of, user_with_address
+from karu_teams.accounts import (
+    Account,
+    address_key,
+    address_of,
+    is_unproven,
+    owner_of,
+    stored_user_of,
+    user_with_address,
+)
 from karu_teams.invitation_mail import LIFETIME_DAYS, send_invitation
 from karu_teams.members import TeamError
 from karu_teams.models import Team, TeamInvitation, reading
 from karu_teams.roles import Role
-from karu_teams.rows import allowed, living_user, lock, look_up, put_member, require_right, row_of
+from karu_teams.rows import allowed, lock, look_up, put_member, require_right, row_of
 from karu_teams.settings import current_settings
 
 __all__ = [
@@ -152,7 +159,7 @@ async def invitations_of(team: Team) -> tuple[Invitation, ...]:
     inviters: dict[Account, Any] = {}
     for row in rows:
         if row.inviter not in inviters:
-            inviters[row.inviter] = await living_user(row.inviter)
+            inviters[row.inviter] = await owner_of(row.inviter)
     return tuple(_invitation(team, row, inviters[row.inviter]) for row in rows)
 
 
@@ -176,7 +183,7 @@ async def accept_invitation(token: str, user: Any) -> Team:  # noqa: ANN401 - a 
     team = await _team_of(token)
     async with db.session() as session:
         row = await _open_row(session, team, token, stored)
-        if isinstance(stored, MustVerifyEmail) and not stored.has_verified_email():
+        if is_unproven(stored):
             raise ForbiddenError(_("Verify your email address first."))
         await put_member(session, team, account, current_settings().team_role(row.role))
         await session.delete(row)
@@ -293,7 +300,7 @@ def _guarded_role(row: TeamInvitation | None) -> Role | None:
 
 
 async def _shown(team: Team, row: TeamInvitation) -> Invitation:
-    return _invitation(team, row, await living_user(row.inviter))
+    return _invitation(team, row, await owner_of(row.inviter))
 
 
 def _invitation(team: Team, row: TeamInvitation, inviter: Any) -> Invitation:  # noqa: ANN401

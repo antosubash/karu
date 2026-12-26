@@ -1,0 +1,11 @@
+{% extends "admin::layout" %}
+{% from "teams::admin/_give" import form with context %}
+{% set back = route_path("admin.teams.show", team.slug) %}
+{% block title %}{{ _("Add a member") }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ team.name }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+{{ form(route_path("admin.teams.members.store", team.slug), back, roles, _("Add")) }}
+{% endblock %}

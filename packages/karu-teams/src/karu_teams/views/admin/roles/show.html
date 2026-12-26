@@ -1,0 +1,29 @@
+{% extends "admin::layout" %}
+{% set back = route_path("admin.teams-roles.index") %}
+{% block title %}{{ held.name }}: {{ held.label }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ _("People and roles") }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<dl class="record">
+  <div><dt>{{ _("Email address") }}</dt><dd>{{ held.name }}</dd></div>
+  <div><dt>{{ _("Role") }}</dt><dd>{{ held.label }}</dd></div>
+  <div><dt>{{ _("Since") }}</dt><dd>{{ held.since }}</dd></div>
+  <div><dt>{{ _("Counts") }}</dt><dd>{{ held.standing }}</dd></div>
+</dl>
+<h2>{{ _("Take the role away") }}</h2>
+{% if is_own %}
+<p class="problem" id="own">{{ _("This is your own role. Without it you may be shut out of this page or of the whole panel, until someone else gives it back or runs teams:grant.") }}</p>
+{% elif held.counts %}
+<p>{{ _("They lose what only this role lets them do, from now on. Their account stays.") }}</p>
+{% endif %}
+<form class="actions" method="post" action="{{ route_path('admin.teams-roles.destroy') }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="user" value="{{ held.user }}">
+  <input type="hidden" name="since" value="{{ held.account_since }}">
+  <input type="hidden" name="role" value="{{ held.role }}">
+  <button class="danger" type="submit"{% if is_own %} aria-describedby="own"{% endif %}>{{ _("Take the role away") }}</button>
+  <a href="{{ back }}">{{ _("Cancel") }}</a>
+</form>
+{% endblock %}

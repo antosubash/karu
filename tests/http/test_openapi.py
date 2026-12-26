@@ -308,6 +308,8 @@ async def test_swagger_and_scalar_ui_mounting_disable_flags_and_xss_escaping() -
         swagger_res.assert_ok()
         assert "text/html" in swagger_res.headers["content-type"]
         assert "SwaggerUIBundle" in swagger_res.text
+        # Without its CDN the page says why it is empty.
+        assert "could not reach" in swagger_res.text
         assert "/schema/openapi.json" in swagger_res.text
         assert "</script><script>alert" not in swagger_res.text
 

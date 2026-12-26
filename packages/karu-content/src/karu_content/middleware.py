@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from karu import services_of
 from karu.auth import Authenticatable, authorize, set_current_user
-from karu.middleware import Next
-from karu.web import Request, Response
+from karu.middleware import Next, ValidateSignature
+from karu.web import InvalidSignatureError, Request, Response
 
+from karu_content.newsletter_pages import dead_link
 from karu_content.settings import Settings
 
 
@@ -27,3 +28,13 @@ class RequireContentAccess:
     async def handle(self, request: Request, next: Next) -> Response:
         await authorize(services_of(Settings).can_edit)
         return await next(request)
+
+
+class SignedNewsletterLink:
+    """``ValidateSignature``, with a page a reader understands for a link that fails it."""
+
+    async def handle(self, request: Request, next: Next) -> Response:
+        try:
+            return await ValidateSignature().handle(request, next)
+        except InvalidSignatureError:
+            return await dead_link(request)

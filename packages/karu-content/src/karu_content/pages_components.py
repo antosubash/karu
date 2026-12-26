@@ -5,6 +5,7 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from karu import db, services_of
+from karu.i18n import format_date
 from karu.i18n import gettext as _
 from karu_pages import BlockContext, Component, Prop
 from markupsafe import Markup
@@ -52,7 +53,7 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
     items_html: list[Markup] = []
     for entry in entries:
         url = entry_public_url(entry, collection) or "#"
-        date_str = entry.published_at.strftime("%b %d, %Y") if entry.published_at else ""
+        date_str = format_date(entry.published_at) if entry.published_at else ""
         summary_html = (
             Markup('<p class="kp-card-body">{}</p>').format(entry.summary)
             if entry.summary

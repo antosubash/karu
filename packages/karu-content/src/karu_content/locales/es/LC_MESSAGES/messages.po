@@ -384,12 +384,6 @@ msgstr "Gracias por suscribirte. Recibirás las novedades en tu correo."
 msgid "These credentials don't match an account."
 msgstr "Estas credenciales no coinciden con ninguna cuenta."
 
-msgid "This confirmation link is invalid or has already been replaced."
-msgstr "Este enlace de confirmación no es válido o ya fue reemplazado."
-
-msgid "This unsubscribe link is invalid or has expired."
-msgstr "Este enlace para cancelar la suscripción no es válido o ha caducado."
-
 msgid "Title"
 msgstr "Título"
 
@@ -760,3 +754,15 @@ msgstr "Entrada de {label}"
 
 msgid "Nobody has confirmed a subscription yet, so there is nobody to send to."
 msgstr "Todavía nadie ha confirmado su suscripción, así que no hay a quién enviar."
+
+msgid "Nothing matches “{query}”."
+msgstr "Nada coincide con “{query}”."
+
+msgid "Show all"
+msgstr "Mostrar todo"
+
+msgid "This link no longer works"
+msgstr "Este enlace ya no funciona"
+
+msgid "It may be old or incomplete. To subscribe, sign up again on the site. To unsubscribe, use the link in a newer email."
+msgstr "Puede que sea antiguo o esté incompleto. Para suscribirte, vuelve a registrarte en el sitio. Para darte de baja, usa el enlace de un correo más reciente."

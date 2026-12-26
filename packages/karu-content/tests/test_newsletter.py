@@ -218,6 +218,8 @@ async def test_confirm_link_cannot_resubscribe_after_unsubscribe() -> None:
             confirm_url = match.group(0).replace("http://testserver", "")
 
             (await client.post(confirm_url)).assert_ok()
+            # The link says what happened, and doesn't ask again.
+            (await client.get(confirm_url)).assert_ok().assert_dont_see("Confirm subscription")
 
             async with client.app.scope(), db.session(read_only=True) as session:
                 sub = (
@@ -230,6 +232,12 @@ async def test_confirm_link_cannot_resubscribe_after_unsubscribe() -> None:
                 unsub_url = unsubscribe_url(sub.id, sub.email).replace("http://testserver", "")
 
             (await client.post(unsub_url)).assert_ok()
+            again = (await client.get(unsub_url)).assert_ok()
+            again.assert_see("You&#39;ve been unsubscribed")
+            again.assert_dont_see("<button")
+            cut_off = await client.get(confirm_url[:-3])
+            assert cut_off.status_code == 403
+            cut_off.assert_see("This link no longer works")
 
             # Replaying the still-valid 48h confirmation link must be rejected
             replay = await client.post(confirm_url)

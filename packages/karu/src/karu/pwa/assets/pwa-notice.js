@@ -30,10 +30,18 @@
   const message = make("p", { role: "status" });
   const reasons = make("ul", { className: "reasons" });
   const show = button(texts.show, () => pwa.showQueue(), "main");
+  const resend = button(
+    texts.again,
+    () => {
+      const { form, button: sender } = pwa.lastForm;
+      form.requestSubmit(sender?.isConnected ? sender : null);
+    },
+    "main",
+  );
   const reload = button(texts.reload, () => location.reload(), "main");
   const close = button("×", () => dismiss(), "close");
   close.setAttribute("aria-label", texts.dismiss);
-  const notice = make("div", { className: "notice", hidden: true }, message, reasons, show, reload, close);
+  const notice = make("div", { className: "notice", hidden: true }, message, reasons, resend, show, reload, close);
 
   // The list
 
@@ -97,7 +105,9 @@
     const why = name === "open" ? correcting.reasons : [];
     reasons.replaceChildren(...why.map((text) => make("li", {}, text)));
     reasons.hidden = !why.length;
-    show.hidden = ["sent", "open", "settled"].includes(name) || !(queue.waiting || queue.refused);
+    resend.hidden = name !== "failed" || !pwa.lastForm?.form.isConnected;
+    const isOwn = ["sent", "open", "settled", "failed"].includes(name);
+    show.hidden = isOwn || !(queue.waiting || queue.refused);
     reload.hidden = !["sent", "expired"].includes(name);
     for (const element of document.querySelectorAll("[data-pwa-queue-open]")) {
       element.hidden = !(queue.waiting || queue.refused);

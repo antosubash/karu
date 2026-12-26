@@ -36,6 +36,10 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <option value="2">By post</option></select></label>
 <fieldset disabled><label>Not sent <input name="off" value="x"></label></fieldset>
 <input type="submit" value="Order"></form>
+<form method="post" action="/photos" enctype="multipart/form-data"{{ " data-pwa-queue" if photo }}>
+{{ csrf_field() }}<input name="note" aria-label="Note">
+<input type="file" name="photo" aria-label="Photo">
+<button>Add photo</button></form>
 {% if lines %}<form method="post" action="/orders" data-pwa-queue="New line">
 <input name="item" aria-label="New line"></form>
 {% for line in lines %}<form method="post" action="/orders" data-pwa-queue="Line">
@@ -60,8 +64,16 @@ class _Shop:
         if self.for_users and request.session.user_id is None:
             return view("login")
         lines = self.lines if "lines" in request.query_params else []
-        page = view("form", {"own": "own" in request.query_params, "lines": lines})
+        asked = request.query_params
+        given = {"own": "own" in asked, "lines": lines, "photo": "photo" in asked}
+        page = view("form", given)
         return page.with_header("Content-Security-Policy", _CSP)
+
+    async def photo(self, request: Request) -> Response:
+        data = await request.form()
+        photo: Any = data["photo"]
+        self.got.append(f"{data['note']} {(await photo.read()).decode()}")
+        return redirect("/form")
 
     async def store(self, request: Request) -> Response:
         item = str((await request.form())["item"])
@@ -87,6 +99,7 @@ async def _site(
         group.get("/form", shop.show)
         group.post("/orders", shop.store)
         group.post("/raw", raw)
+        group.post("/photos", shop.photo)
 
     options = Options(
         pwa=pwa or PWA(),
@@ -517,3 +530,68 @@ async def test_filling_in_a_form_does_not_send_it(
         await page.evaluate("karuPwa.queued()")
         assert shop.got == []
         assert await page.evaluate("karuPwa.state.queue.refused") == 1
+
+
+@pytest.mark.parametrize("query", ["", "?photo"])
+async def test_a_form_with_a_photo_stays_and_can_be_sent_again(
+    query: str, tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form{query}")
+        await page.evaluate("navigator.serviceWorker.ready")
+        await page.context.set_offline(True)
+        await page.get_by_label("Note").fill("dent")
+        file = {"name": "a.txt", "mimeType": "text/plain", "buffer": b"photo"}
+        await page.get_by_label("Photo").set_input_files(file)
+        await page.get_by_role("button", name="Add photo").click()
+        await page.get_by_text("This form was not sent").wait_for()
+        assert await page.evaluate("karuPwa.queued()") == []
+        again = page.get_by_role("button", name="Try again")
+        await again.click()  # still no connection
+        await page.get_by_text("This form was not sent").wait_for()
+        await page.context.set_offline(False)
+        async with page.expect_navigation():
+            await again.click()
+        assert shop.got == ["dent photo"]
+
+
+async def test_a_photo_can_be_sent_when_only_the_check_fails(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?photo")
+        await page.evaluate("navigator.serviceWorker.ready")
+        await page.evaluate("karuPwa.connected = async () => false")  # as behind some proxies
+        file = {"name": "a.txt", "mimeType": "text/plain", "buffer": b"photo"}
+        await page.get_by_label("Photo").set_input_files(file)
+        await page.get_by_role("button", name="Add photo").click()
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Try again").click()
+        assert shop.got == ["None photo"]
+
+
+async def test_a_form_that_is_held_during_a_correction_says_so(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await _refused(page, "tea")
+        await _correct(page)
+        await page.context.set_offline(True)
+        await page.get_by_role("button", name="Add photo").click()
+        await page.get_by_text("This form was not sent, and is still filled in.").wait_for()
+        assert await page.get_by_role("button", name="Try again").is_visible()
+
+
+async def test_without_a_notice_the_browser_shows_its_own_error(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop(), PWA(form_notice=False)):
+        await page.context.set_offline(True)
+        async with page.expect_event("requestfailed"):
+            await page.get_by_role("button", name="Add photo").click()

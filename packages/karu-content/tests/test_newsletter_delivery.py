@@ -20,10 +20,12 @@ from karu.queue import Worker, queue_migration
 from karu.testing import MailFake, postgres_schema
 
 from karu_content import (
+    ContentPackage,
     NewsletterDelivery,
     NewsletterIssue,
     NewsletterSent,
     Subscriber,
+    anyone,
     dispatch_issue,
     newsletter,
     send_newsletter_issue,
@@ -233,13 +235,24 @@ async def test_a_job_finds_the_issue_that_a_replica_does_not_have_yet(tmp_path: 
         assert len(mails.sent_messages()) == 2
 
 
-async def test_an_issue_is_mailed_in_the_sites_brand_and_language(client: Browser) -> None:
+async def test_an_issue_is_mailed_in_the_sites_brand_and_language(tmp_path: Path) -> None:
+    # The app speaks English, and the content of this site is in Spanish.
+    package = ContentPackage(default_locale="es", can_edit=anyone, subscribe_throttle=None)
+    options = app_options(package, extra_env={"DB_URL": f"sqlite+aiosqlite:///{tmp_path}/es.db"})
+    catalog = tmp_path / "lang" / "es" / "LC_MESSAGES" / "messages.po"  # the app has Spanish
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text('msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n')
+    options = replace(options, locales_path=str(tmp_path / "lang"))
+    async with Browser(options) as client, client.refresh_database():
+        await _check_mail(client)
+
+
+async def _check_mail(client: Browser) -> None:
     issue_id = await _add_issue(client, 1)
     with MailFake(client.app.mail) as mails:
         await _dispatch(client, issue_id)
-        await _work(client)
         (message,) = mails.sent_messages()
     html = message.html or ""
-    assert '<html lang="en" dir="ltr">' in html
+    assert '<html lang="es" dir="ltr">' in html
     assert ">Karu Test</p>" in html  # the name of the brand, over the card
-    assert "Text" in html and "/unsubscribe/" in html
+    assert "Text" in html and "/unsubscribe/" in html and "Cancelar suscripción" in html

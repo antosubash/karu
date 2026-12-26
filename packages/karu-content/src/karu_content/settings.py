@@ -41,8 +41,8 @@ class Settings:
 
     def brand_of(self, app: App) -> Brand:
         """Return the brand of public pages, feeds and mails: the package's own, or the app's."""
-        return self.brand or app.brand
+        return (self.brand or app.brand).with_default_name(app.config.app.name)
 
     def site_name(self, app: App) -> str:
         """Return what the site calls itself."""
-        return self.brand_of(app).name or app.config.app.name
+        return self.brand_of(app).name

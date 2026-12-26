@@ -47,13 +47,17 @@ type LifecycleHook = Callable[[], Awaitable[Any] | Any]
 __all__ = ["LifecycleHook", "Request"]
 
 
+_DEFAULT_LIMITS = Limits()
+
+
 class Request(RequestExtMixin):
     """Per-request view over an ASGI scope and streaming BoundedReceive."""
 
     __slots__ = (
-        "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only", "_json_value",
-        "_limits", "_method", "_path", "_path_params", "_query_params", "_raw_path", "_raw_query",
-        "_receive", "_route_domain", "_route_name", "_route_pattern", "_scope", "_transforms",
+        "_content_type", "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
+        "_json_value", "_limits", "_method", "_path", "_path_params", "_query_params", "_raw_path",
+        "_raw_query", "_receive", "_route_domain", "_route_name", "_route_pattern", "_scope",
+        "_transforms",
     )  # fmt: skip
 
     def __init__(
@@ -74,12 +78,13 @@ class Request(RequestExtMixin):
         self._scope = scope
         self._receive = receive
         self._headers = headers
+        self._content_type: str | None = None
         self._ip = ip
         self._is_secure = is_secure
         self._host = host
         self._app = app
         self._request_id = request_id
-        self._limits = limits if limits is not None else Limits()
+        self._limits = limits if limits is not None else _DEFAULT_LIMITS
         self._method = str(scope.get("method", "GET")).upper()
         self._raw_path = coerce_raw_path(scope.get("raw_path"), str(scope.get("path", "/")))
         self._raw_query = coerce_raw_bytes(scope.get("query_string"), "")
@@ -241,13 +246,15 @@ class Request(RequestExtMixin):
         self._is_shareable = True
         # Such as from SetLocale in the global stack, which ran before the route was known.
         self._vary = tuple(h for h in self._vary if not isinstance(h, UnreadOnShareable))
-        self._headers, self._cookies = headers, {}
+        self._headers, self._cookies, self._content_type = headers, {}, None
         self._scope = {**self._scope, "headers": headers.raw}
 
     @property
     def content_type(self) -> str:
         """Lowercase media type of the request body, without parameters."""
-        return media_type(self._headers)
+        if self._content_type is None:
+            self._content_type = media_type(self._headers)
+        return self._content_type
 
     @property
     def is_json(self) -> bool:

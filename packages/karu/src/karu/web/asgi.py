@@ -93,8 +93,8 @@ def keep_private_page_unstored(request: Request, resp: Response) -> Response:
     that sets ``Cache-Control`` decides for itself; ``private`` alone is what Karu adds.
     """
     if (
-        resp.headers.get("cache-control", "private") != "private"
-        or not is_html(resp)
+        not is_html(resp)
+        or resp.headers.get("cache-control", "private") != "private"
         or request.user() is None
     ):
         return resp

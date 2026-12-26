@@ -157,10 +157,16 @@ class Response:
 
 def is_html(resp: Response) -> bool:
     """Return whether ``resp`` is an HTML page."""
-    content_type = resp.headers.get("content-type") or resp.media_type
-    if content_type is None and resp.file_path is not None:  # sent with the type of its name
-        content_type = guess_type(resp.filename or resp.file_path)[0]
-    return (content_type or "").lower().startswith("text/html")
+    content_type: str | None = None
+    for name, value in resp.headers.raw:
+        if name == b"content-type":
+            content_type = value.decode("latin-1")
+            break
+    if not content_type:
+        content_type = resp.media_type
+        if content_type is None and resp.file_path is not None:  # sent with the type of its name
+            content_type = guess_type(resp.filename or resp.file_path)[0]
+    return bool(content_type) and content_type.lower().startswith("text/html")
 
 
 def text(content: str, *, status: int = 200, headers: Mapping[str, str] | None = None) -> Response:

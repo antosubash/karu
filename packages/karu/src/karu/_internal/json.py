@@ -214,6 +214,14 @@ def _prepare_dict_cow(obj: dict[Any, Any]) -> dict[str, Any]:
             continue
         if v is MISSING:
             nv = MISSING
+        elif vtp is dict:
+            nv = _prepare_dict_cow(v)
+            if nv is v:
+                continue
+        elif vtp is list:
+            nv = _prepare_list_cow(v)
+            if nv is v:
+                continue
         elif vtp is datetime:
             nv = v.isoformat()
         elif vtp is Decimal:
@@ -251,6 +259,14 @@ def _prepare_dict_cow(obj: dict[Any, Any]) -> dict[str, Any]:
                 continue
             if rv is MISSING:
                 del out[rk]
+            elif rvtp is dict:
+                nv = _prepare_dict_cow(rv)
+                if nv is not rv:
+                    out[rk] = nv
+            elif rvtp is list:
+                nv = _prepare_list_cow(rv)
+                if nv is not rv:
+                    out[rk] = nv
             elif rvtp is datetime:
                 out[rk] = rv.isoformat()
             elif rvtp is Decimal:
@@ -273,6 +289,14 @@ def _prepare_list_cow(obj: list[Any]) -> list[Any]:
             continue
         if v is MISSING:
             nv: Any = MISSING
+        elif vtp is dict:
+            nv = _prepare_dict_cow(v)
+            if nv is v:
+                continue
+        elif vtp is list:
+            nv = _prepare_list_cow(v)
+            if nv is v:
+                continue
         elif vtp is datetime:
             nv = v.isoformat()
         elif vtp is Decimal:
@@ -290,6 +314,10 @@ def _prepare_list_cow(obj: list[Any]) -> list[Any]:
                 out.append(rv)
             elif rv is MISSING:
                 continue
+            elif rvtp is dict:
+                out.append(_prepare_dict_cow(rv))
+            elif rvtp is list:
+                out.append(_prepare_list_cow(rv))
             elif rvtp is datetime:
                 out.append(rv.isoformat())
             elif rvtp is Decimal:

@@ -52,6 +52,8 @@ class TrimStrings:
 class EmptyToNone:
     """One request's empty strings turned into ``None``, and where that happened."""
 
+    __slots__ = ("_except", "paths")
+
     def __init__(self, except_: tuple[str, ...]) -> None:
         self._except = except_
         self.paths: set[str] = set()

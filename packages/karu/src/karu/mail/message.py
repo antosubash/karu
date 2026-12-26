@@ -7,7 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from email.errors import MessageError, NonASCIILocalPartDefect
 from email.headerregistry import Address as ParsedAddress
+from email.headerregistry import BaseHeader, HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage
+from email.policy import EmailPolicy
 from email.utils import make_msgid, parseaddr, quote
 from functools import cache
 from typing import Annotated, Any
@@ -32,6 +34,36 @@ _HEADER_NAME_RE = re.compile(r"[!-9;-~]+")  # RFC 5322 field name: printable ASC
 _ADDRESS_SPECIALS_RE = re.compile(r'[\s()<>\[\]:;,\\"]')
 _ENCODED_WORD_RE = re.compile(r"=(?=\?[^?]*\?[bq]\?)", re.IGNORECASE)
 _BUILT_HEADERS = frozenset({"from", "to", "cc", "bcc", "reply-to", "subject", "mime-version"})
+_LINK_HEADERS = ("archive", "help", "owner", "post", "subscribe", "unsubscribe")
+
+
+class _LinkHeader(UnstructuredHeader, BaseHeader):
+    """A ``List-*`` header, whose links mail apps read as they are (RFC 2369).
+
+    Python writes an address that is too long for one line as encoded words, which only text has.
+    """
+
+    def fold(self, *, policy: Any) -> str:
+        if not self.isascii():
+            return super().fold(policy=policy)
+        # Lines break between the links only. RFC 5322 allows 998 characters in one.
+        first, *others = self.split() or [""]
+        lines = [f"{self.name}: {first}"]
+        for word in others:
+            if len(lines[-1]) + 1 + len(word) > policy.max_line_length:
+                lines.append("")
+            lines[-1] += f" {word}"
+        return policy.linesep.join(lines) + policy.linesep
+
+
+def _message_policy() -> EmailPolicy[Any]:
+    headers = HeaderRegistry()
+    for name in _LINK_HEADERS:
+        headers.map_to_type(f"list-{name}", _LinkHeader)
+    return EmailPolicy(header_factory=headers)
+
+
+_POLICY = _message_policy()
 
 
 class MailError(KaruError):
@@ -188,7 +220,7 @@ class Message:
 
     def to_email_message(self) -> EmailMessage:
         """Build a stdlib EmailMessage (multipart/alternative + related/attachments)."""
-        msg = EmailMessage()
+        msg = EmailMessage(policy=_POLICY)
         msg["From"] = self.from_address.format()
         if self.to:
             msg["To"] = ", ".join(a.format() for a in self.to)

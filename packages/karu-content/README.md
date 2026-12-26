@@ -59,13 +59,18 @@ Open `/content-studio` to manage entries, tags, newsletter issues, and subscribe
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.
-2. **Visual Page Builder:** Click **Open Visual Page Builder** on any entry to edit its `blocks` inline using `karu-pages`'s drag-and-drop studio.
+2. **Visual Page Builder & Forms:** Click **Open Visual Page Builder** on any entry to edit its `blocks` inline using `karu-pages`'s drag-and-drop studio — including live `form` blocks (standalone `forms` collections or embedded forms in any entry) whose submissions flow into Page Builder's Submissions dashboard.
 3. **Markdown files (`.md`):** Place files under `content/<collection>/<slug>.md` with YAML (`---`) or TOML (`+++`) frontmatter and run:
 
 ```bash
 python main.py content:sync
 python main.py content:sync --prune
 ```
+
+## Snapshots, rollback & caching
+
+- **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.
+- **Public SSR caching:** Public entry pages, collection indexes, tag filters, and RSS/Atom feeds are cached in `karu.cache` (`cache_ttl=300` by default; `0` disables) with weak `ETag` / `304 Not Modified` support and O(1) generation invalidation on every write.
 
 ## Newsletter
 
@@ -80,7 +85,10 @@ python main.py content:sync --prune
 | --- | --- |
 | `content:sync [path] [--prune]` | Sync `.md` files with frontmatter into `content_entries` |
 | `content:entries` | List all content entries |
-| `content:publish <collection> <slug>` | Publish a draft entry |
+| `content:publish <collection> <slug> [--locale]` | Publish a draft entry |
 | `content:schedule-run` | Publish all due scheduled entries |
+| `content:snapshots [--collection] [--slug] [--batch]` | List stored content snapshots |
+| `content:snapshot [collection/slug] [--note]` | Create a manual snapshot for one entry or all entries |
+| `content:rollback <snapshot_id \| batch_id>` | Restore a snapshot or roll back an entire batch |
 | `content:subscribers` | List newsletter subscribers |
 | `content:send-issue <issue_id>` | Queue a draft newsletter issue for delivery |

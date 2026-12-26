@@ -58,16 +58,51 @@ def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
     }
 
 
-def _blocks_are_cacheable(blocks: list[dict[str, Any]], registry: Any) -> bool:  # noqa: ANN401
-    """Return False if any block in ``blocks`` (recursively) declares ``cache=False``."""
+async def _blocks_are_cacheable(
+    blocks: list[dict[str, Any]],
+    registry: Any,  # noqa: ANN401
+    *,
+    _depth: int = 0,
+    _visited_synced: frozenset[str] = frozenset(),
+) -> bool:
+    """Return False if any block (including nested slots and synced blocks) sets ``cache=False``."""
+    from karu_pages.blocks import normalize_slug
+    from karu_pages.models import SyncedBlock
+
+    if _depth > 6:
+        return True
     for block in blocks:
-        comp = registry.get(str(block.get("type") or ""))
+        btype = str(block.get("type") or "")
+        comp = registry.get(btype)
         if comp is not None and not comp.cache:
             return False
+        if btype == "synced-block":
+            raw_props = block.get("props")
+            props = raw_props if isinstance(raw_props, dict) else {}
+            synced_slug = normalize_slug(str(props.get("synced_slug") or ""))
+            if synced_slug and synced_slug not in _visited_synced:
+                async with db.session(read_only=True) as session:
+                    synced = (
+                        await session.scalars(
+                            sa.select(SyncedBlock).where(SyncedBlock.slug == synced_slug)
+                        )
+                    ).first()
+                if synced is not None and not await _blocks_are_cacheable(
+                    synced.blocks or [],
+                    registry,
+                    _depth=_depth + 1,
+                    _visited_synced=_visited_synced | {synced_slug},
+                ):
+                    return False
         raw_slots = block.get("slots")
         if isinstance(raw_slots, dict):
             for nested in raw_slots.values():
-                if isinstance(nested, list) and not _blocks_are_cacheable(nested, registry):
+                if isinstance(nested, list) and not await _blocks_are_cacheable(
+                    nested,
+                    registry,
+                    _depth=_depth + 1,
+                    _visited_synced=_visited_synced,
+                ):
                     return False
     return True
 
@@ -238,7 +273,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     cacheable = True
     if entry.is_visual:
         pages_settings = services_of(PagesSettings)
-        cacheable = _blocks_are_cacheable(entry.blocks or [], pages_settings.registry)
+        cacheable = await _blocks_are_cacheable(entry.blocks or [], pages_settings.registry)
 
     resp = await _render_entry_response(request, collection, entry, tags)
     html = resp.body.decode("utf-8")

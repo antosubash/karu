@@ -110,6 +110,12 @@ A file whose fields don't fit is not synced. The command names it with the reaso
 
 Links to files outside the content directory are skipped with an error, and so are files that can't be read or parsed. `--prune` keeps their entries, and all those of a directory that can't be read or is a link.
 
+## Languages
+
+An entry has a **Language**, a code such as `en`, `es` or `pt-BR`. A new one gets `ContentPackage(default_locale=...)`. **Add a translation** on an entry starts a copy under the same slug. Entries of one collection with the same slug are translations of each other, as pages with one slug are in the page builder, so changing the slug of one unlinks it. In a `.md` file, `locale:` names the language, and `slug:` links it to the others.
+
+A newsletter made from an entry is in the entry's language, when the app has that language. Subscribers have none, so every issue goes to all of them.
+
 ## Addresses
 
 Entry and tag slugs hold the letters and digits of any script, so an Arabic title needs no Latin slug. Latin accents are dropped as before. The studio's tags field also splits at Arabic and East Asian commas.

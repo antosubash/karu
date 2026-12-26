@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu._internal.scope import enter_unit
+from karu._internal.security_log import LogLimit, log_warning
 from karu.middleware.security import TrustHosts
 from karu.reverb.handshake import (
     WS_MIDDLEWARE_SCOPE_KEY,
@@ -42,7 +43,8 @@ __all__ = [
     "run_websocket",
 ]
 
-_logger = logging.getLogger("karu.web")
+#: An origin as a browser writes it. The sender chooses the header, so nothing else is logged.
+_ORIGIN = re.compile(r"null|[a-z][a-z0-9+.-]{0,20}://[A-Za-z0-9._:\[\]-]{1,260}")
 
 
 class KaruWebSocket(StarletteWebSocket):
@@ -124,14 +126,23 @@ async def check_websocket_origin(
     *,
     is_secure: bool,
     send: ASGISend,
+    limit: LogLimit,
     debug: bool | None = None,
     env: str | None = None,
-    logger: logging.Logger = _logger,
 ) -> bool:
     """Enforce WebSocket origin policy, closing with 1008 and returning False when refused."""
     if ws_origin_allowed(app, headers.get("origin"), host, is_secure=is_secure):
         return True
-    logger.warning("websocket handshake from origin %r refused", headers.get("origin"))
+    if (left_out := limit.take()) is not None:
+        origin = headers.get("origin") or ""
+        log_warning(
+            app.logger,
+            "websocket.untrusted_origin",
+            origin=origin if _ORIGIN.fullmatch(origin) else "(not an origin)",
+            detail="Refused a handshake from this origin. Set APP_URL to the address that "
+            "visitors use, or list the origin in BROADCAST_ALLOWED_ORIGINS.",
+            refused_since_last_warning=left_out,
+        )
     if debug is None or env is None:
         cfg = getattr(app, "config", None)
         debug = bool(cfg.app.debug) if cfg is not None else False
@@ -199,6 +210,7 @@ async def handle_websocket(
         host,
         is_secure=is_secure,
         send=send,
+        limit=kernel._origin_warnings,
         debug=debug,
         env=env,
     ):

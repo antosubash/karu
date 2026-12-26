@@ -15,6 +15,7 @@ from karu._internal.errors import (
 from karu._internal.protocols import NoOpTracer
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_path, normalize_uri
 from karu._internal.scope import enter_unit, set_log_attrs
+from karu._internal.security_log import LogLimit
 from karu.brand.css import THEME_CSS_PATH
 from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import Middleware, MiddlewareStacks, Next, as_middleware, chain
@@ -70,6 +71,7 @@ class Kernel:
             self._proxies = Proxies()
         self._errors = errors
         self._handlers: dict[int, tuple[tuple[Middleware, ...], Next]] = {}
+        self._origin_warnings = LogLimit()
         self._health_path = normalize_uri(health_path) if health_path else None
         self._ready_path = normalize_uri(ready_path) if ready_path else None
         self._api_prefix = api_prefix

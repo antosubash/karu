@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
 import click
 
 from karu._internal.routepattern import normalize_uri
+from karu._internal.security_log import LogLimit
 from karu.console._click import ValueOption
 from karu.console._reload import RELOAD_OPTION
 from karu.console._serve import (
@@ -36,7 +36,6 @@ __all__ = [
 
 DEFAULT_REVERB_PORT = 8080
 DEFAULT_REVERB_PATH = "/ws"
-_logger = logging.getLogger("karu.reverb")
 
 type ASGIApp = Callable[[dict[str, Any], ASGIReceive, ASGISend], Coroutine[Any, Any, None]]
 
@@ -51,6 +50,7 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
     )
 
     target_path = normalize_uri(ws_path)
+    origin_warnings = LogLimit()
     routes_opts = app.options.routes
     health_path = normalize_uri(routes_opts.health) if routes_opts.health else None
     ready_path = normalize_uri(routes_opts.ready) if routes_opts.ready else None
@@ -99,7 +99,7 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
             host,
             is_secure=is_secure,
             send=send,
-            logger=_logger,
+            limit=origin_warnings,
         ):
             return
 

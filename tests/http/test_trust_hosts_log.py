@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from karu.middleware import security
+from karu._internal import security_log
 from karu.middleware.security import TrustHosts
 from karu.web.websocket import check_websocket_hosts
 
@@ -23,7 +23,7 @@ class _Log:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [1000.0]
-    monkeypatch.setattr(security, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(security_log, "time", SimpleNamespace(monotonic=lambda: now[0]))
     return now
 
 

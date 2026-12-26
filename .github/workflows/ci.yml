@@ -184,7 +184,7 @@ jobs:
           pnpm --dir "$tmpd/tpl" install --frozen-lockfile
           pnpm --dir "$tmpd/tpl" run types:check
           pnpm --dir "$tmpd/tpl" run build
-      - run: uv run pytest -n 4 -m "not e2e" --cov=karu --cov=karu_admin --cov=karu_pages --cov=karu_teams --cov-report=term
+      - run: uv run pytest -n 4 -m "not e2e" --cov=karu --cov=karu_admin --cov=karu_content --cov=karu_pages --cov=karu_teams --cov-report=term
         env:
           KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test
           KARU_TEST_REDIS_URL: redis://localhost:6379/0

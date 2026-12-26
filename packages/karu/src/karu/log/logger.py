@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import sys
 import threading
@@ -12,6 +13,7 @@ from io import FileIO
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
+import pydantic_core
 import structlog
 
 from karu._internal.clock import SystemClock
@@ -229,6 +231,21 @@ def _show_control_characters(
     return shown
 
 
+def _serialize_json_log(
+    event_dict: Any,
+    *,
+    default: Callable[[Any], Any] | None = None,
+    **kwargs: Any,
+) -> str:
+    """Render a scrubbed log event dict with ``pydantic_core`` instead of stdlib ``json``."""
+    if kwargs:
+        return json.dumps(event_dict, default=default, **kwargs)
+    try:
+        return pydantic_core.to_json(event_dict, fallback=default).decode("utf-8")
+    except pydantic_core.PydanticSerializationError:
+        return json.dumps(event_dict, default=default)
+
+
 def create_logger(
     config: LogConfig | None = None,
     *,
@@ -243,7 +260,7 @@ def create_logger(
     cfg = LogConfig() if config is None else config
     min_level = level_number(cfg.level)
     renderers: tuple[structlog.typing.Processor, ...] = (
-        (structlog.processors.JSONRenderer(),)
+        (structlog.processors.JSONRenderer(serializer=_serialize_json_log),)
         if _writes_json(cfg, env)
         else (_show_control_characters, structlog.dev.ConsoleRenderer(colors=False))
     )

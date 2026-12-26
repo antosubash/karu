@@ -182,7 +182,8 @@ async def update(request: Request) -> Response:
             issue.preview_text = preview_text
             issue.body_markdown = body_markdown
             await session.flush()
-    return redirect(address("issues.edit", issue_id), status=303)
+    then = "issues.show" if form.get("action") == "preview" else "issues.edit"
+    return redirect(address(then, issue_id), status=303)
 
 
 async def destroy(request: Request) -> Response:

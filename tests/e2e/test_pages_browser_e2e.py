@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 from browser_helpers import COLORS_BEHIND_TEXT, under_a_notch
 
+from app.database.migrations import MIGRATIONS
 from app.models import User
 from karu import Options, db
 from karu.auth import ModelUsers
@@ -399,3 +401,66 @@ async def test_the_content_studio_fits_a_phone(
         assert await page.evaluate("document.documentElement.scrollWidth") == 320
         # The page builder's own size, not that of any picture.
         assert 29 < float(logo_height.removesuffix("px")) < 30
+
+
+async def test_the_studio_warns_before_unsaved_changes_are_left(
+    tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    with socket.socket() as probe:  # the forms post to APP_URL, so it names the server's port
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = read_testing_env(
+        {
+            "APP_KEY": generate_key(),
+            "APP_URL": f"http://127.0.0.1:{port}",
+            "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'leave.db'}",
+            "SESSION_SECURE_COOKIE": "false",
+        }
+    )
+    options = Options(
+        env=env,
+        packages=(ContentPackage(can_edit=anyone), PagesPackage(can_edit=anyone)),
+        users=ModelUsers(User),
+        migrations=MIGRATIONS,
+    )
+    page, _console_errors, page_errors = browser_page
+    async with live_server(options, port=port) as server:
+        await server.app.migrator().run()
+        hashed = await server.app.hasher.make("secret-pass-123")
+        async with server.app.scope(), db.session() as session:
+            session.add(User(name="Ada", email="ada@example.com", password=hashed))
+        await page.goto(f"{server.url}/content-studio/login")
+        await page.fill("#email", "ada@example.com")
+        await page.fill("#password", "secret-pass-123")
+        await page.get_by_role("button", name="Sign in").click()
+        await page.wait_for_url(f"{server.url}/content-studio")
+
+        asked: list[str] = []
+
+        async def stay(dialog: Any) -> None:
+            asked.append(dialog.type)
+            await dialog.dismiss()
+
+        page.on("dialog", stay)
+        # Nothing typed: leaving asks nothing.
+        await page.goto(f"{server.url}/content-studio/entries/new")
+        await page.get_by_role("link", name="All entries").click()
+        await page.wait_for_url(f"{server.url}/content-studio")
+        assert asked == []
+
+        await page.goto(f"{server.url}/content-studio/entries/new")
+        await page.fill("#title", "Bread")
+        await page.get_by_role("link", name="All entries").click()
+        await page.wait_for_timeout(300)
+        assert asked == ["beforeunload"]
+        assert page.url.endswith("/entries/new")
+
+        # Enter saves, and saving asks nothing.
+        await page.press("#title", "Enter")
+        await page.wait_for_url("**/edit")
+        await page.fill("#title", "Rye bread")
+        await page.get_by_role("button", name="Publish", exact=True).click()
+        await page.get_by_role("button", name="Unpublish").wait_for()
+        assert await page.input_value("#title") == "Rye bread"
+        assert asked == ["beforeunload"]
+    assert not page_errors

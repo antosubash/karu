@@ -6,6 +6,7 @@ import ipaddress
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 from starlette.datastructures import MutableHeaders
 
@@ -168,6 +169,26 @@ class Proxies:
                 return str(parsed), entry
         return str(peer) if peer is not None else client_addr, entry
 
+    def apply_fast(
+        self,
+        client_addr: str,
+        scheme: str,
+        raw_headers: Any,
+    ) -> tuple[str, bool, str] | None:
+        """Zero-copy fast path when peer is untrusted and no forwarded headers are present."""
+        if self.is_trusted(client_addr):
+            return None
+        raw_host_bytes: bytes | None = None
+        for name, value in raw_headers:
+            if name in _RAW_FORWARDED_HEADERS:
+                return None
+            if name == b"host" and raw_host_bytes is None:
+                raw_host_bytes = value
+        raw_host = raw_host_bytes.decode("latin-1").strip() if raw_host_bytes else ""
+        is_secure = scheme == "https" or scheme.strip().lower() == "https"
+        host = raw_host if _is_valid_host_cached(raw_host) else "localhost"
+        return (_normalize_peer_cached(client_addr), is_secure, host)
+
     def apply(
         self,
         client_addr: str,
@@ -186,9 +207,8 @@ class Proxies:
             if any(name in _RAW_FORWARDED_HEADERS for name, _ in headers.raw):
                 for name in FORWARDED_HEADERS:
                     del headers[name]
-            host = raw_host if is_valid_host(raw_host) else "localhost"
-            peer = _parse_peer(client_addr)
-            return (str(peer) if peer is not None else client_addr, is_secure, host)
+            host = raw_host if _is_valid_host_cached(raw_host) else "localhost"
+            return (_normalize_peer_cached(client_addr), is_secure, host)
 
         entries = _parse_x_forwarded(headers)
         if "forwarded" in headers and not any(entry.keys() - {"port"} for entry in entries):
@@ -205,6 +225,31 @@ class Proxies:
             host = _apply_forwarded_port(host, entry.get("port", ""), is_secure=is_secure)
 
         return (ip, is_secure, host)
+
+
+_MAX_CACHED_PROXY_STR = 128
+
+
+@lru_cache(maxsize=256)
+def _is_valid_host_lru(host: str) -> bool:
+    return is_valid_host(host)
+
+
+def _is_valid_host_cached(host: str) -> bool:
+    return _is_valid_host_lru(host) if len(host) <= _MAX_CACHED_PROXY_STR else is_valid_host(host)
+
+
+@lru_cache(maxsize=256)
+def _normalize_peer_lru(client_addr: str) -> str:
+    peer = _parse_peer(client_addr)
+    return str(peer) if peer is not None else client_addr
+
+
+def _normalize_peer_cached(client_addr: str) -> str:
+    if len(client_addr) <= _MAX_CACHED_PROXY_STR:
+        return _normalize_peer_lru(client_addr)
+    peer = _parse_peer(client_addr)
+    return str(peer) if peer is not None else client_addr
 
 
 def parse_proxies(*proxies: str) -> Proxies:

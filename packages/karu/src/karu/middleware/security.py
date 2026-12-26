@@ -66,6 +66,8 @@ class SecurityHeaders:
             for name, value in wanted
             if name not in present and (name != _HSTS or request.is_secure)
         ]
+        if not added:
+            return resp
         return resp._clone(headers=MutableHeaders(raw=[*resp.headers.raw, *added]))
 
 

@@ -166,6 +166,10 @@
       // Counted and added in one transaction, because another tab may add one at the same time.
       const added = await inStore("forms", "readwrite", async (store) => {
         const own = (await settled(store.getAll())).filter(({ owner }) => owner === form.owner);
+        if (own.some(({ id, state }) => id === form.id && state === "refused")) {
+          store.put(kept); // its correction
+          return true;
+        }
         if (own.length >= MAX_FORMS) return false;
         store.add(kept);
         return true;

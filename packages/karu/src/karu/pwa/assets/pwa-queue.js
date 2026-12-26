@@ -174,14 +174,17 @@
   }
 
   async function keep(
-    { url, method = "POST", data = {}, label = "", id = crypto.randomUUID() },
+    { url, method = "POST", data = {}, label = "", id = crypto.randomUUID(), page },
     fields,
   ) {
+    if (page && new URL(page, document.baseURI).origin !== location.origin) {
+      throw new TypeError("The page of a form must be of this site.");
+    }
     const target = new URL(url, document.baseURI);
     const verb = method.toUpperCase();
     if (target.origin !== location.origin) throw new TypeError("Only forms of this site can wait.");
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
-    const form = { id, url: target.href, method: verb, label, fields, ...encode(data) };
+    const form = { id, url: target.href, method: verb, label, page, fields, ...encode(data) };
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
@@ -211,7 +214,8 @@
     /** Keep a form and send it as soon as the server answers. Resolves to its id.
      *
      * If you have tried to send it yourself, with an `X-Karu-Submission` header, give that `id`:
-     * then `OncePerSubmission()` knows a form whose answer got lost on the way. */
+     * then `OncePerSubmission()` knows a form whose answer got lost on the way. With the `id` of a
+     * refused form, this one takes its place. */
     queue: (form) => queue(form),
 
     /** The forms of the signed-in user that are waiting or were refused, oldest first.
@@ -371,16 +375,30 @@
     const target = setting(form, button, "action") || location.href;
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
+    const page = location.href;
+    const { pwaCorrects: corrects } = form.dataset;
+    if (corrects) {
+      // Always through the worker: the refused one stays until the server has this one.
+      await queue({ id: corrects, url, data, label, page }, fields);
+      delete form.dataset.pwaCorrects;
+      pwa.update({ correcting: null });
+      return leave(form, { id: corrects, url, data });
+    }
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
     const connected = await pwa.connected();
     if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
     let id;
     try {
-      id = await queue({ url, data, label }, fields);
+      id = await queue({ url, data, label, page }, fields);
     } catch (error) {
       if (connected) return pass(form, button); // there is no room to queue behind the others
       throw error;
     }
+    leave(form, { id, url, data });
+  }
+
+  /** Empty a form that is kept, or remember what it shows. */
+  function leave(form, { id, url, data }) {
     const options = { bubbles: true, cancelable: true, detail: { id } };
     if (!form.dispatchEvent(new CustomEvent("karu:queued", options))) return;
     if (!form.matches("[data-pwa-keep]") && isBlankAfterReset(form)) {

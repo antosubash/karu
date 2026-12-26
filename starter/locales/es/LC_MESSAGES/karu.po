@@ -55,6 +55,9 @@ msgstr "Confirma que esta dirección de correo es tuya."
 msgid "Conflict"
 msgstr "Conflicto"
 
+msgid "Correct"
+msgstr "Corregir"
+
 #, python-brace-format
 msgid "Could not reach the OAuth provider '{name}'."
 msgstr "No se pudo conectar con el proveedor de OAuth '{name}'."
@@ -809,6 +812,9 @@ msgstr "Esta conversación no está actualizada. Recárgala y vuelve a intentarl
 msgid "This endpoint requires a user, not a program API token."
 msgstr "Esta dirección necesita un usuario, no el token de API de un programa."
 
+msgid "This form is not on its page any more. What you typed is still in the list."
+msgstr "Este formulario ya no está en su página. Lo que escribiste sigue en la lista."
+
 msgid "This form is still being handled."
 msgstr "Este formulario todavía se está procesando."
 
@@ -830,6 +836,9 @@ msgstr "Esta página necesita conexión. Se abrirá sola cuando vuelvas a estar 
 #, python-brace-format
 msgid "This token lacks a scope it needs: {scopes}."
 msgstr "A este token le falta un permiso que necesita: {scopes}."
+
+msgid "This was not accepted. Correct it and send it again."
+msgstr "Esto no fue aceptado. Corrígelo y envíalo de nuevo."
 
 #, python-brace-format
 msgid "Timezone offset of {tz_expected} required, got {tz_actual}"

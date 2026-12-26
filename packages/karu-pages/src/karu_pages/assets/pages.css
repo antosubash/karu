@@ -508,6 +508,10 @@
   gap: 1rem;
 }
 .kp-stat {
+  /* A screen reader hears the label, then its value; the eye gets the value first. */
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
   padding: 1.35rem 1.5rem;
   border: 1px solid var(--kp-border);
   border-radius: var(--kp-radius);

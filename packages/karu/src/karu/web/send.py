@@ -40,10 +40,16 @@ def build_raw_headers(
 ) -> list[tuple[bytes, bytes]]:
     """Convert response headers and cookies into ASGI raw header tuples."""
     raw = list(headers.raw)
-    present = {name for name, _ in raw}
-    if default_media_type and b"content-type" not in present:
+    has_ct = False
+    has_cl = False
+    for name, _ in raw:
+        if name == b"content-type":
+            has_ct = True
+        elif name == b"content-length":
+            has_cl = True
+    if default_media_type and not has_ct:
         raw.append((b"content-type", default_media_type.encode("latin-1")))
-    if include_content_length and body_len is not None and b"content-length" not in present:
+    if include_content_length and body_len is not None and not has_cl:
         raw.append((b"content-length", str(body_len).encode("latin-1")))
     for cookie in cookies:
         raw.append((b"set-cookie", cookie.to_header_value().encode("latin-1")))

@@ -67,11 +67,14 @@ def is_api_path(path: str, api_prefix: str | None) -> bool:
 
 def ensure_security_headers(resp: Response) -> Response:
     """Attach default security headers when absent (used on outer error safety nets)."""
+    added: list[tuple[bytes, bytes]] = []
     if "x-frame-options" not in resp.headers:
-        resp = resp.with_header("X-Frame-Options", "SAMEORIGIN")
+        added.append((b"x-frame-options", b"SAMEORIGIN"))
     if "x-content-type-options" not in resp.headers:
-        resp = resp.with_header("X-Content-Type-Options", "nosniff")
-    return resp
+        added.append((b"x-content-type-options", b"nosniff"))
+    if not added:
+        return resp
+    return resp._clone(headers=MutableHeaders(raw=[*resp.headers.raw, *added]))
 
 
 def keep_private_page_unstored(request: Request, resp: Response) -> Response:

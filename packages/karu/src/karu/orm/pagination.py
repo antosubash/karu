@@ -36,12 +36,39 @@ from karu.strings import snake
 __all__ = ["cursor_paginate", "from_key", "from_route", "paginate", "simple_paginate"]
 
 
+def _selects_only_entities(query: sa.Select[Any]) -> bool:
+    descs = query.column_descriptions
+    return bool(descs) and all(
+        desc["entity"] is not None and desc["expr"] is desc["entity"] for desc in descs
+    )
+
+
+def _count_query(query: sa.Select[Any]) -> sa.Select[Any]:
+    """Build a direct ``SELECT count(*)`` for simple queries, falling back to a subquery."""
+    if (
+        not query._distinct
+        and not query._distinct_on
+        and not query._group_by_clauses
+        and not query._having_criteria
+        and query._limit_clause is None
+        and query._offset_clause is None
+        and query._fetch_clause is None
+        and query._for_update_arg is None
+        and not query._prefixes
+        and not query._suffixes
+        and not query._setup_joins
+        and _selects_only_entities(query)
+    ):
+        return query.with_only_columns(sa.func.count(), maintain_column_froms=True).order_by(None)
+    return sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
+
+
 async def paginate[T](
     session: AsyncSession, query: sa.Select[T], *, page: int = 1, per_page: int = 15
 ) -> Paginator[T]:
     """Return one page of ``query`` and the number of all its rows."""
     check_page_args(page, per_page)
-    counted = sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
+    counted = _count_query(query)
     options = query.get_execution_options()
     total = await session.scalar(counted, execution_options=options)
     items = await _offset_page(session, query, page, per_page, per_page)

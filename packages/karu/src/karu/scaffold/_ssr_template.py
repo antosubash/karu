@@ -149,7 +149,7 @@ _BASE_HTML = """\
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   {% block head %}{{ head().title(app_name | default('{{app_name}}')).render() }}{% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="{{ asset('css/app.css') }}">
   {{ pwa_head() }}
 </head>
 <body>

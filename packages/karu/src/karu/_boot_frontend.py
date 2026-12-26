@@ -162,6 +162,7 @@ def _build_views(app: Any) -> Any:
     engine.register_function("vite", app.vite.tags)
     engine.register_function("vite_react_refresh", app.vite.react_refresh)
     engine.register_function("vendor_asset", app.vendor_assets.asset_url)
+    engine.register_function("asset", app.vendor_assets.public_url)
     engine.register_function("theme_stylesheet", lambda: app.theme_stylesheet.url)
     engine.register_function("theme_mode", theme_mode)
     engine.register_function("pwa_head", partial(_pwa_head, app))

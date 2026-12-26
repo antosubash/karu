@@ -307,3 +307,59 @@ def test_model_users_rejects_non_authenticatable_at_construction() -> None:
     ) as exc2:
         ModelUsers(cast(Any, _RememberColumnCollision))
     assert "remember_token" in str(exc2.value)
+
+
+async def test_find_by_ids_handles_empty_invalid_duplicates_and_soft_deletes(handle: DB) -> None:
+    ada = await _add(handle, Member(email="ada@x.test", pw_hash="$1"))
+    bob = await _add(handle, Member(email="bob@x.test", pw_hash="$1"))
+    gone = await _add(handle, Member(email="gone@x.test", pw_hash="$1"))
+    async with handle.session() as session:
+        session.add(gone)
+        await session.delete(gone)
+
+    users = _member_users(handle)
+    assert await users.find_by_ids([]) == []
+    assert await users.find_by_ids(["not-an-int", "also-bad"]) == []
+
+    loaded = await users.find_by_ids([ada.id, str(ada.id), bob.id, gone.id, "bad", 999999])
+    assert len(loaded) == 2
+    assert {u.id for u in loaded} == {ada.id, bob.id}
+
+
+async def test_find_by_ids_with_uuid_keys(handle: DB) -> None:
+    bob = await _add(handle, Guest(email="bob@x.test", pw_hash="$1"))
+    eve = await _add(handle, Guest(email="eve@x.test", pw_hash="$1"))
+    users = ModelUsers(Guest, password_col="pw_hash", remember_token_col="rem_tok", db=handle)
+
+    loaded = await users.find_by_ids([str(bob.id), str(eve.id), str(bob.id), "1", 1, str(uuid4())])
+    assert len(loaded) == 2
+    assert {u.id for u in loaded} == {bob.id, eve.id}
+
+
+async def test_find_by_ids_chunks_large_batches(handle: DB) -> None:
+    total = 550
+    async with handle.session() as session:
+        created = [Member(email=f"chunk{i}@x.test", pw_hash="$1") for i in range(total)]
+        session.add_all(created)
+        await session.flush()
+        ids = [m.id for m in created]
+
+    users = _member_users(handle)
+    selects = 0
+
+    def _count(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        nonlocal selects
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects += 1
+
+    from sqlalchemy import event
+
+    engine = handle.primary_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", _count)
+    try:
+        loaded = await users.find_by_ids(ids)
+    finally:
+        event.remove(engine, "before_cursor_execute", _count)
+
+    assert len(loaded) == total
+    assert selects == 2

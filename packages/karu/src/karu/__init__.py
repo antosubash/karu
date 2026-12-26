@@ -37,11 +37,9 @@ if TYPE_CHECKING:
     from karu._internal.json import SecretStr
     from karu._internal.scope import current_app, current_unit, require_app
     from karu.app import App, services_of
-    from karu.background import background
     from karu.brand import Brand
     from karu.finish import on_finish, on_finish_for
     from karu.metrics import MetricsConfig
-    from karu.once import once, once_for
     from karu.openapi import OpenAPIConfig
     from karu.options import Options, Routes
     from karu.package import Package, Registrar, builder

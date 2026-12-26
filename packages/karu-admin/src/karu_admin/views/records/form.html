@@ -7,8 +7,10 @@
 {% block content %}
 {% if note %}<p class="notice">{{ note }}</p>{% endif %}
 {% for problem in problems %}<p class="problem" role="alert">{{ problem }}</p>{% endfor %}
-<form class="edit" method="post" action="{{ send_to }}"{% if inputs | selectattr("kind", "equalto", "file") | list %} enctype="multipart/form-data"{% endif %}>
-  {{ csrf_field() }}
+{% if asks_tenant %}<p>{{ _("First say whose record it is. The choices in the rest of the form depend on it.") }}</p>{% endif %}
+{% if owner %}<dl class="record"><div><dt>{{ _(owner.label) }}</dt><dd>{{ owner.text }}</dd></div></dl>{% endif %}
+<form class="edit" method="{{ 'get' if asks_tenant else 'post' }}" action="{{ send_to }}"{% if inputs | selectattr("kind", "equalto", "file") | list %} enctype="multipart/form-data"{% endif %}>
+  {% if not asks_tenant %}{{ csrf_field() }}{% endif %}
   {% if marks.value %}<input type="hidden" name="{{ marks.name }}" value="{{ marks.value }}">{% endif %}
   {% for item in inputs %}
   {% set id = "field-" ~ item.name %}
@@ -40,6 +42,6 @@
   {% endif %}
   {% if item.problems %}<p class="wrong" id="{{ id }}-problem">{{ item.problems | join(" ") }}</p>{% endif %}
   {% endfor %}
-  <p class="buttons"><button type="submit">{{ _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></p>
+  <p class="buttons"><button type="submit">{{ _("Continue") if asks_tenant else _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></p>
 </form>
 {% endblock %}

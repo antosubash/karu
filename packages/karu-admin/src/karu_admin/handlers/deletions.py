@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlalchemy as sa
-from karu import db, services_of
+from karu import db, orm, services_of
 from karu.auth import authorize
 from karu.db import DBError, ForeignKeyViolationError, NotNullViolationError, UniqueViolationError
 from karu.i18n import gettext as _
@@ -17,6 +17,7 @@ from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.settings import Settings
+from karu_admin.tenants import save
 from karu_admin.titles import titles_of
 from karu_admin.urls import address
 
@@ -30,7 +31,10 @@ async def create(request: Request) -> Response:
         await forbid_protected(record, operator=await is_operator())
         key = getattr(record, section.key.key)
         # SoftDeletes only sets a date, so nothing else goes.
-        lost = [] if section.restores else await also_deleted(session, record)
+        lost = []
+        if not section.restores:
+            with orm.all_tenants():  # a shared record takes the rows of every tenant along
+                lost = await also_deleted(session, record)
     return await page(
         "records/delete",
         {
@@ -67,10 +71,13 @@ async def store(request: Request) -> Response:
             await forbid_protected(record, operator=operator)  # SoftDeletes leaves no trace below
             key = key_text(getattr(record, section.key.key))
             session.add(of_record("record.delete", section, record))
-            await session.delete(record)
+            with orm.all_tenants():  # this only looks for what the relationships take with it
+                await session.delete(record)
             # What the relationships take with it, before the database is told.
             for gone in list(session.deleted):
                 await forbid_protected(gone, operator=operator)
+            # Deleting for good also reads and changes what refers to the record, in every tenant.
+            await save(session, of_tenants=section.reads_tenants or bool(session.deleted))
     except (ForeignKeyViolationError, NotNullViolationError):
         request.session.flash("admin_problem", _("Other records still need this one."))
     except (DBError, StaleDataError) as exc:
@@ -97,7 +104,7 @@ async def destroy(request: Request) -> Response:
             operator = await is_operator()
             record.deleted_at = None
             session.add(of_record("record.restore", section, record))
-            await session.flush()
+            await save(session, of_tenants=section.reads_tenants)
             await forbid_protected(record, operator=operator)  # as the account is once it is back
     except UniqueViolationError:
         request.session.flash("admin_problem", _("Another record has one of its values now."))

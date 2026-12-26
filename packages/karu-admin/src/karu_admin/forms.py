@@ -31,7 +31,7 @@ from sqlalchemy.orm.base import LoaderCallableStatus
 from karu_admin.fields import Field, plain_type
 from karu_admin.uploads import Upload
 
-__all__ = ["Form", "Input", "form_of", "remove_box"]
+__all__ = ["Form", "Input", "form_of", "is_taken", "remove_box"]
 
 
 _LEAVE_OUT = object()
@@ -184,6 +184,16 @@ class Form:
                 touched.append(item)
         return await self._read(request, touched, sent, rules)
 
+    async def read_one(self, request: Request, name: str, text: str) -> Any:  # noqa: ANN401
+        """Return the value of one field, or None if it is empty or wrong."""
+        asked = [item for item in self.inputs if item.name == name]
+        if "\x00" in text:
+            return None
+        try:
+            return (await self._read(request, asked, {name: text}, ())).get(name)
+        except ValidationError:
+            return None
+
     async def _read(
         self,
         request: Request,
@@ -246,11 +256,15 @@ def form_of(
     *,
     creating: bool,
     uploads: Mapping[str, Upload] | None = None,
+    tenant: str | None = None,
 ) -> Form:
     """Return the form for what the constructor of a model takes.
 
     The constructor of an ``orm.Model`` leaves out what the app or the database fills in, such as
     ``id`` and ``created_at``. If it needs what the form can't ask for, this is a ``ValueError``.
+
+    A new record also needs its ``tenant``, whether or not the constructor takes that. It can't
+    change later, because the records that belong to this one would stay behind.
     """
     inputs: list[Input] = []
     types: dict[str, Any] = {}
@@ -258,7 +272,14 @@ def form_of(
     names = {field.name for field in fields}
     for field in fields:
         column = _column(model, field.name)
-        if column is None or not _is_for_people(model, field.name, column, creating=creating):
+        if column is None:
+            continue
+        is_tenant = field.name == tenant
+        if is_tenant:
+            asked = creating and not _fills_tenant(model, field.name, column)
+        else:
+            asked = _is_for_people(model, field.name, column, creating=creating)
+        if not asked:
             continue
         upload = (uploads or {}).get(field.name)
         described = ("file", UploadedFile, {}) if upload else _describe(field)
@@ -266,17 +287,18 @@ def form_of(
             continue
         kind, annotation, choices = described
         choice_labels = {} if upload else {_choice_key(v): label for v, label in field.choices}
-        default = _default(model, field.name, column)
+        nullable = bool(column.nullable) and not is_tenant
+        default = None if is_tenant else _default(model, field.name, column)
         # A NOT NULL column with this default can be empty, but is never NULL.
-        blank = "" if default == "" and not column.nullable else None
-        if creating and _has_default(model, field.name, column):
+        blank = "" if default == "" and not nullable else None
+        if creating and not is_tenant and _has_default(model, field.name, column):
             blank = _LEAVE_OUT
         item = Input(
             field=field,
             kind=kind,
             attribute=_attribute(field.name, names),
-            required=not column.nullable and blank is None,
-            nullable=bool(column.nullable),
+            required=not nullable and blank is None,
+            nullable=nullable,
             choices=choices,
             choice_labels=choice_labels,
             default=default,
@@ -284,7 +306,7 @@ def form_of(
             upload=upload,
         )
         inputs.append(item)
-        accepted = annotation | None if column.nullable else annotation
+        accepted = annotation | None if nullable else annotation
         types[item.attribute] = (accepted, Limits(alias=field.name, default=None))
     labels = {item.name: item.field.label for item in inputs}
 
@@ -298,6 +320,13 @@ def form_of(
             f"The panel can't create a {model.__name__}: its constructor needs {missing[0]!r}, "
             "which the form doesn't have."
         )
+    if creating and tenant is not None and tenant not in labels:
+        column = _column(model, tenant)
+        if column is None or not _fills_tenant(model, tenant, column):
+            raise ValueError(
+                f"The panel can't create a {model.__name__}: it has no field that asks for "
+                f"{tenant!r}. Leave can_create= out."
+            )
     return Form(made, tuple(inputs))
 
 
@@ -326,18 +355,38 @@ def _is_for_people(model: type[Any], name: str, column: sa.Column[Any], *, creat
         return name in parameters and (not column.primary_key or name in _needed(model))
     # A constructor that takes everything doesn't tell.
     if column.primary_key:
-        # With a table for each subclass, the key is a column of each, and the first table fills it.
-        first = mapper.column_attrs[name].columns[-1]
-        filled = first.default is not None or first.server_default is not None
-        return not filled and first is not first.table.autoincrement_column
+        return not _fills_key(model, name)
     filled = column.default is not None or column.server_default is not None
     return not (column.onupdate is not None or (filled and isinstance(column.type, sa.DateTime)))
+
+
+def _fills_key(model: type[Any], name: str) -> bool:
+    """Return whether the app or the database chooses the primary key of a new record."""
+    # With a table for each subclass, the key is a column of each, and the first table fills it.
+    first = sa.inspect(model).column_attrs[name].columns[-1]
+    filled = first.default is not None or first.server_default is not None
+    return filled or first is first.table.autoincrement_column
+
+
+def _fills_tenant(model: type[Any], name: str, column: sa.Column[Any]) -> bool:
+    """Return whether a new record is a tenant itself, with a key that nobody has to choose."""
+    if not column.primary_key:
+        return False
+    if name in (_parameters(model) or {}):
+        return name not in _needed(model)
+    return _fills_key(model, name)
 
 
 def _parameters(model: type[Any]) -> Mapping[str, inspect.Parameter] | None:
     """Return what the constructor takes, or None if it takes everything."""
     parameters = inspect.signature(model).parameters
     return None if any(p.kind is p.VAR_KEYWORD for p in parameters.values()) else parameters
+
+
+def is_taken(model: type[Any], name: str) -> bool:
+    """Return whether the constructor takes a value for the column."""
+    parameters = _parameters(model)
+    return parameters is None or name in parameters
 
 
 def _needed(model: type[Any]) -> set[str]:

@@ -998,3 +998,6 @@ msgstr "Recursos"
 
 msgid "More"
 msgstr "Más"
+
+msgid "First say whose record it is. The choices in the rest of the form depend on it."
+msgstr "Primero indica de quién es el registro. Las opciones del resto del formulario dependen de ello."

@@ -12,6 +12,7 @@ from karu.auth import allows
 from karu_admin.display import shortened, text_of
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.tenants import across
 
 __all__ = ["MOST_CHOICES", "choices_of", "named_target", "referring_to", "titles_of"]
 
@@ -34,33 +35,44 @@ async def titles_of(section: Section, keys: Iterable[Any]) -> dict[Any, str]:
         return {}
     query = sa.select(section.key, section.title.column).where(section.key.in_(wanted))
     async with db.session(read_only=True) as session:
-        found = await session.execute(query)
+        with across(section.reads_tenants):
+            found = await session.execute(query)
     return {key: _short(title) for key, title in found if title not in (None, "")}
 
 
-async def choices_of(section: Section) -> list[tuple[Any, str]] | None:
-    """Return the key and name of every record, or None if there are too many to list."""
+async def choices_of(
+    section: Section, *where: sa.ColumnElement[bool]
+) -> list[tuple[Any, str]] | None:
+    """Return the key and name of every record, or None if there are too many to list.
+
+    ``where`` narrows down which ones."""
     if (title := section.title) is None:
         return None
-    query = sa.select(section.key, title.column)
+    query = sa.select(section.key, title.column).where(*where)
     query = query.order_by(title.column, section.key).limit(MOST_CHOICES + 1)
     async with db.session(read_only=True) as session:
-        found = list(await session.execute(query))
+        with across(section.reads_tenants):
+            found = list(await session.execute(query))
     if len(found) > MOST_CHOICES:
         return None
     return [(key, _short(title) or text_of(key)) for key, title in found]
 
 
-async def referring_to(section: Section, term: str) -> list[sa.ColumnElement[bool]]:
-    """Return how to find the records that refer to one whose title has ``term`` in it."""
+async def referring_to(section: Section, term: str) -> tuple[list[sa.ColumnElement[bool]], bool]:
+    """Return how to find the records that refer to one whose title has ``term`` in it.
+
+    The second value is whether that reads the rows of tenants, which the user may see then.
+    """
     parts: list[sa.ColumnElement[bool]] = []
+    reads_tenants = False
     for field in section.fields if section.search_references else ():
         target = await named_target(field.points_to)
         if target and target.title:
             matching = sa.select(target.key)
             matching = matching.where(target.title.column.icontains(term, autoescape=True))
             parts.append(field.column.in_(matching))
-    return parts
+            reads_tenants |= target.reads_tenants
+    return parts, reads_tenants
 
 
 def _short(title: object) -> str:

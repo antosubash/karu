@@ -68,7 +68,7 @@ Each gets a list that can be searched, sorted and paged through, and a page for 
 | `label` | The heading. Write `gettext_noop("Notes")` to translate it with your app |
 | `labels` | What to call the fields: `{"body": gettext_noop("Text")}`. By default made from their names (with trailing `_id` stripped on links to another listed model) |
 | `name` | The slug in the address. By default the table name with `_` replaced by `-` (for example `blog_posts` becomes `blog-posts`) |
-| `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability` |
+| `can_view` | Who may see the model, out of those who may use the panel: a function or an `Ability`. By default all of them. A model with `orm.TenantOwned` [needs it](#rows-of-separate-tenants) |
 | `can_create` | Who may add a record. By default nobody |
 | `can_edit` | Who may change a record. By default nobody. For users, see [Users are special](#users-are-special) |
 | `can_delete` | Who may delete a record. By default nobody |
@@ -145,6 +145,49 @@ Give each upload a `rule`: without one, any kind of file is taken, up to the ser
 ### Delete and restore
 
 The panel deletes with `session.delete()`, so your model's events run. Cascades do too, for a model without `orm.SoftDeletes`. Before someone confirms, a page of its own says how many records go along, by your relationships' cascades and by `ON DELETE CASCADE` in the database (from tables in the same schema). The app doesn't start if a relation's cascade would remove records with `orm.SoftDeletes` for good. An `ON DELETE CASCADE` in the database can still remove such records. A model with `orm.SoftDeletes` keeps the record: the list has a tab for deleted records, which everyone sees whom `can_view` lets in, and whoever may delete one may restore it, except that [accounts are guarded](#users-are-special). The panel never removes such a record for good. If the database refuses because other records need this one, the page says so.
+
+### Rows of separate tenants
+
+The panel is for the people who run the app. So it shows the records of **all** tenants of a model with [`orm.TenantOwned`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/models-and-factories.md#rows-of-separate-tenants), also if the person who looks belongs to one of them. Say who may see that with `can_view`, or the app doesn't start:
+
+```python
+from karu.validation import Unique, field
+from karu_admin import AdminPackage, Resource, in_tenant
+
+AdminPackage(
+    resources=(
+        Resource(Company),
+        Resource(
+            Invoice,
+            can_view=lambda user: user.is_staff,
+            can_create=lambda user: user.is_staff,
+            rules=(
+                field("number", in_tenant(lambda key: Unique(Invoice, where={"company_id": key}))),
+            ),
+        ),
+    )
+)
+```
+
+**Never let a customer pass such a `can_view`:** it gives all tenants or none. `can_view=anyone` is everyone who may use the panel. The same goes for a model without a tenant that has a `column_property()` which reads the rows of tenants.
+
+- **The list** shows the tenant's column, unless `columns` leaves it out. List the tenant's own model too, such as `Company`, to see names instead of keys.
+- **A new record** needs its tenant, so the form always asks for it, also if `fields` leaves it out. If the form can offer records of the same tenant by name, it asks for the tenant first.
+- **A saved record** keeps its tenant. The form shows it and can't change it, because the records that belong to this one would stay behind. Move them together in your app.
+- **A reference** to a record that has a tenant too must stay in the same tenant. The form offers only those, and refuses the key of another one, also for a model that the panel doesn't list. The app doesn't start if a form has a reference that the panel can't check like this: a column that refers to two such models, or only a part of a key with several columns, unless the other one is the tenant. The error says what to do. If your app has two kinds of tenants, such as companies and offices, the panel can't know that a desk of an office may name a customer of a company. It refuses that one, unless the two happen to have the same key, or doesn't start if the keys have different types. Say so with `across_tenants=(Desk.customer_id,)`. Such a field takes a record of any tenant, so use it only for this, and for the parent of a model that is a tenant itself. The panel knows a reference by its `ForeignKey` or by a `relationship()`. It can't check a plain column that has a foreign key only in the database, or a model without the mixin.
+- **`Unique` and `Exists`** in `rules` don't know the tenant of the record, so the app doesn't start with them. Wrap them in `in_tenant()`, which gives you its key. It takes what `field()` takes, also a function, but doesn't work in an `Upload`. Such a rule sees all rows, so name the tenant in `where`. The key is `None` for a record without a tenant, and for a new one that is a tenant itself and gets its key when it is saved. Leave `where` out only for a value that is unique among all tenants. A unique index still has the last word: the form says that another record has the value.
+- **Deleting** a shared record also deletes what belongs to it in every tenant. The page says how many records that is. Give `can_delete` for such a model with care.
+
+**What your code sees:** the panel turns the filter off only for its own queries. `can_view` and the other rules, `rules`, and your model's constructor and `@validates` methods run with the filter on. A query for the rows of tenants there raises a `TenantError`, or finds those of the signed-in user's tenant. Use `orm.all_tenants()` in them if you need more. These run with the filter off:
+
+- your events, such as `before_create` and the listeners of `Created`, when the panel saves a record of a model with a tenant, or with a `column_property()` that reads the rows of tenants. They are part of saving. Name the record's own tenant in their queries
+- your events when the panel deletes a record of any model for good, because that can also change what belongs to it in every tenant
+- the rule that `in_tenant()` returns
+- `find_by_id()` of your `Options(users=...)`, when the panel asks whose account a record is
+
+For other models, your events run with the filter on when a record is created, changed or restored, or when `orm.SoftDeletes` only sets a date. What events do after the commit, and the jobs they send, always run with the filter on.
+
+For a model without a tenant, your rules, and your events when a saved record changes, get the record without the relations that would load rows of tenants. Relations further on are left out in the same way: a post keeps its author, but the author comes without their memberships. If the panel can't leave out only a part, as with an alias, a child model, `lazy="subquery"` or `lazy="immediate"`, it leaves out the whole relation. A `column_property()` of a related or child model that reads such rows is left out too. If your code needs any of these, it can query them itself.
 
 ### Users are special
 

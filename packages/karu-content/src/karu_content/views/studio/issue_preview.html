@@ -1,6 +1,9 @@
 {% extends "content::studio/layout" %}
 {% block title %}{{ issue.subject }} — {{ _("Preview") }}{% endblock %}
 {% block content %}
+{% if flash("content_status") %}
+<div class="kc-alert kc-alert-ok" role="status">{{ flash("content_status") }}</div>
+{% endif %}
 <div class="kc-toolbar">
   <div>
     <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
@@ -14,10 +17,11 @@
   {% if issue.status == 'draft' %}
   <div class="kc-actions">
     <a class="kc-btn" href="{{ route('content.issues.edit', issue.id) }}">{{ _("Edit") }}</a>
-    <form method="post" action="{{ route('content.issues.send', issue.id) }}" class="kc-inline-form">
+    <form method="post" action="{{ route('content.issues.test', issue.id) }}" class="kc-inline-form">
       <input type="hidden" name="_token" value="{{ csrf_token() }}">
-      <button type="submit" class="kc-btn kc-btn-primary">{{ _("Send now") }}</button>
+      <button type="submit" class="kc-btn">{{ _("Send me a test") }}</button>
     </form>
+    <a class="kc-btn kc-btn-primary" href="{{ route('content.issues.confirm_send', issue.id) }}">{{ _("Send") }}</a>
   </div>
   {% endif %}
 </div>

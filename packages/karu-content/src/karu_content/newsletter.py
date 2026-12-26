@@ -422,6 +422,55 @@ async def dispatch_issue(issue_id: int) -> int:
     return count
 
 
+def _subject_line(issue: NewsletterIssue) -> str:
+    return " ".join(issue.subject.split())  # a header holds one line
+
+
+def _issue_mails(issue: NewsletterIssue) -> Callable[[str], Email]:
+    """Return what builds the mail of ``issue`` for one reader, from their unsubscribe link."""
+    settings = services_of(Settings)
+    app = require_app("karu_content")
+    subject = _subject_line(issue)
+    preview_text = issue.preview_text
+    body_html = render_markdown(issue.body_markdown, absolute=True)
+    body_plain = strip_markdown(issue.body_markdown, absolute=True)
+    site_name = settings.site_name(app)
+
+    def build_mail(unsub_link: str) -> Email:
+        mail = (
+            Email()
+            .subject(subject)
+            .text(f"{body_plain}\n\n---\n{_('Unsubscribe')}: {unsub_link}\n")
+            .view(
+                "content::mail/issue",
+                {
+                    "site_name": site_name,
+                    "subject": subject,
+                    "preview_text": preview_text,
+                    "body_html": body_html,
+                    "unsubscribe_url": unsub_link,
+                    "layout": partial(branded_html, brand=settings.brand_of(app)),
+                },
+            )
+        )
+        return _apply_sender(mail, settings)
+
+    return build_mail
+
+
+async def send_test_issue(issue: NewsletterIssue, to: str) -> None:
+    """Mail ``issue`` as readers will get it to one address, without counting it as sent."""
+    app = require_app("karu_content")
+    # A test has no subscriber to unsubscribe: the link leads to the issue instead.
+    link = app.urls.route("content.issues.show", issue.id)
+    # In the language of the real send, not of the editor who asks.
+    with in_language(services_of(Settings).default_locale):
+        mail = _issue_mails(issue)(link)
+        mail.subject(_("[Test] {subject}").format(subject=_subject_line(issue)))
+        async with asyncio.timeout(_MAIL_SECONDS):
+            await app.mail.to(to).send(mail)
+
+
 @job(
     name="content.send_newsletter_issue",
     tries=5,
@@ -445,32 +494,15 @@ async def send_newsletter_issue(issue_id: int) -> None:
         issue = await session.get(NewsletterIssue, issue_id)
         if issue is None or issue.status != "sending":
             return
-        subject = " ".join(issue.subject.split())  # a header holds one line
-        preview_text = issue.preview_text
-        body_html = render_markdown(issue.body_markdown, absolute=True)
-        body_plain = strip_markdown(issue.body_markdown, absolute=True)
-    site_name = settings.site_name(app)
+        subject = _subject_line(issue)
+        issue_mail = _issue_mails(issue)
 
     def build_mail(unsub_link: str) -> Email:
-        mail = (
-            Email()
-            .subject(subject)
-            .text(f"{body_plain}\n\n---\n{_('Unsubscribe')}: {unsub_link}\n")
-            .view(
-                "content::mail/issue",
-                {
-                    "site_name": site_name,
-                    "subject": subject,
-                    "preview_text": preview_text,
-                    "body_html": body_html,
-                    "unsubscribe_url": unsub_link,
-                    "layout": partial(branded_html, brand=settings.brand_of(app)),
-                },
-            )
+        return (
+            issue_mail(unsub_link)
             .header("List-Unsubscribe", f"<{unsub_link}>")
             .header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
         )
-        return _apply_sender(mail, settings)
 
     await _fail_abandoned(issue_id)
     # In the site's language: an issue names none, and the job may run inside a request.

@@ -139,7 +139,11 @@ def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
         router.get("/issues/{issue}", issues.show).name("issues.show")
         router.get("/issues/{issue}/edit", issues.edit).name("issues.edit")
         router.post("/issues/{issue}", issues.update).name("issues.update")
+        router.get("/issues/{issue}/send", issue_dispatches.create).name("issues.confirm_send")
         router.post("/issues/{issue}/send", issue_dispatches.store).name("issues.send")
+        router.post("/issues/{issue}/test", issue_dispatches.test).middleware(
+            Throttle(10, 600, prefix="karu-content-test-send")
+        ).name("issues.test")
         router.get("/issues/{issue}/delete", partial(deletions.show, kind="issue")).name(
             "issues.delete"
         )

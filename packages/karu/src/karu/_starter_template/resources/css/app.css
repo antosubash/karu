@@ -178,9 +178,11 @@
     cursor: pointer;
   }
   /* Room below the fields of a form. A button on its own stays in line with its neighbors. */
-  :is(label, input, textarea, select, [role="alert"]) ~ button:is(:not([class]), .secondary, .danger),
-  :is(label, input, textarea, select, [role="alert"])
-    ~ input[type="submit"]:is(:not([class]), .secondary, .danger) {
+  :is(label, input:not([type="hidden"]), textarea, select, div, p, [role="alert"])
+    ~ button:is(:not([class]), .secondary, .danger),
+  :is(label, input:not([type="hidden"]), textarea, select, div, p, [role="alert"])
+    ~ input[type="submit"]:is(:not([class]), .secondary, .danger),
+  p + form > button:is(:not([class]), .secondary, .danger):only-of-type {
     margin-block-start: 1.25rem;
   }
   button:is(:not([class]), .danger):hover,

@@ -31,8 +31,19 @@ _SIGNATURE_DETAILS = frozenset(
     {
         "Invalid signature.",
         "Invalid signature encoding.",
-        "Invalid signature or expires encoding.",
+        "Missing URL signature.",
+        "Malformed signature parameter.",
+        "Malformed expires parameter.",
+        "Duplicate signature parameter.",
+        "Duplicate expires parameter.",
+        "Invalid expires parameter.",
         "Signature has expired.",
+        "Invalid signature or expires encoding.",
+        "Invalid storage URL signature.",
+        "Missing storage URL signature.",
+        "Missing signature or expires parameter.",
+        "Malformed signed storage query parameter.",
+        "Duplicate signed storage query parameter.",
         "Storage URL signature has expired.",
     }
 )

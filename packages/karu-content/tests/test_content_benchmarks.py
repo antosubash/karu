@@ -151,7 +151,7 @@ async def test_the_content_benchmark_script_runs(tmp_path: Path) -> None:
     """Verify benchmarks/content_cpu.py runs cleanly and shows positive cache speedup."""
     benchmark = runpy.run_path(str(_CONTENT_BENCHMARK))
     results = await benchmark["measure"](
-        f"sqlite:///{tmp_path / 'bench.db'}", rounds=1, round_seconds=0.02
+        f"sqlite:///{tmp_path / 'bench.db'}", rounds=3, round_seconds=0.02
     )
     assert len(results) == 13
     assert all(value > 0 for value in results.values())

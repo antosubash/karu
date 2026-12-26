@@ -35,7 +35,7 @@
       </a>
       <nav class="kc-nav" aria-label="{{ _('Collections') }}">
         {% for col in collections %}
-          <a href="{{ route('content.public.' ~ col.slug ~ '.index') }}"{% if collection is defined and collection and collection.slug == col.slug %} class="is-active"{% endif %}>{{ col.label }}</a>
+          <a href="{{ route('content.public.' ~ col.slug ~ '.index') }}{% if list_locale and collection is defined and collection and collection.slug == col.slug %}?locale={{ list_locale | urlencode }}{% endif %}"{% if collection is defined and collection and collection.slug == col.slug %} class="is-active"{% endif %}>{{ col.label }}</a>
         {% endfor %}
         {% if rss_url %}<a href="{{ rss_url }}">{{ _("RSS") }}</a>{% endif %}
         {% if atom_url %}<a href="{{ atom_url }}">{{ _("Atom") }}</a>{% endif %}

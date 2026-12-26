@@ -16,7 +16,9 @@ def _texts() -> dict[str, str]:
         "expired": tr("Saved on this device. Log in again to send it."),
         "sent": tr("What you saved offline is sent."),
         "refused": tr("Something you saved offline was not accepted."),
-        "failed": tr("There is no connection, and this form could not be saved. Try again later."),
+        "failed": tr(
+            "This form was not sent, and is still filled in. Check your connection and try again."
+        ),
         "show": tr("Show"),
         "reload": tr("Reload the page"),
         "dismiss": tr("Dismiss"),
@@ -26,6 +28,12 @@ def _texts() -> dict[str, str]:
         "isWaiting": tr("Waiting for a connection"),
         "isRefused": tr("Not accepted"),
         "typed": tr("What you typed"),
+        "correct": tr("Correct"),
+        "open": tr("This was not accepted. Correct it and send it again."),
+        "gone": tr("This form is not on its page any more. What you typed is still in the list."),
+        "settled": tr(
+            "What this corrects has been sent or deleted. Send it only if you need both."
+        ),
         "again": tr("Try again"),
         "delete": tr("Delete"),
         "sure": tr("Delete it for good?"),

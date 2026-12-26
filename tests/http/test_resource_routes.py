@@ -62,3 +62,15 @@ def test_a_misspelled_name_is_refused(target: Any, options: dict[str, Any], mess
 def test_a_singleton_has_no_index() -> None:
     with pytest.raises(ValueError, match="only= names index"):
         Router().singleton("profile", IndexOnly(), only=["index"])
+
+
+def test_a_group_registers_resources_under_its_prefix_and_name() -> None:
+    router = Router()
+    teams = router.prefix("/teams/{team}").name("teams.")
+    listed = teams.resource("posts", IndexOnly(), only=["index"])
+    shown = teams.singleton("profile", {"show": _ok}, only=["show"])
+    assert [(route.uri, route.route_name) for route in (*listed, *shown)] == [
+        ("/teams/{team}/posts", "teams.posts.index"),
+        ("/teams/{team}/profile", "teams.profile.show"),
+    ]
+    assert len(router.routes) == 2

@@ -156,9 +156,9 @@ def validate_custom_fields(
         elif spec.kind == "number":
             try:
                 num = float(text)
-                if not math.isfinite(num):  # JSON has no such numbers
-                    raise ValueError(text)
             except ValueError:
+                num = math.nan
+            if not math.isfinite(num):  # JSON has no such numbers
                 errors[f"field_{spec.name}"] = _("{label} must be a number.").format(
                     label=spec.label
                 )

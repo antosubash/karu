@@ -77,12 +77,12 @@ Links to files outside the content directory are skipped with an error, and so a
 
 - **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.
 - **Restoring and publishing:** A restored revision also gets the status it had, so one saved while the entry was live is live again. Unpublishing cancels a planned publication, and a restored plan only counts if its moment is still ahead.
-- **Public SSR caching:** Public entry pages, collection indexes, tag filters, and RSS/Atom feeds are cached in `karu.cache` (`cache_ttl=300` by default; `0` disables) with weak `ETag` / `304 Not Modified` support and O(1) generation invalidation on every write.
+- **Public SSR caching:** Public entry pages, collection indexes, tag filters, and RSS/Atom feeds are cached in `karu.cache` (`cache_ttl=300` by default; `0` disables) with weak `ETag` / `304 Not Modified` support and O(1) generation invalidation on every write, also of synced sections. An entry that shows a component with `cache=False` is not kept.
 
 ## Newsletter
 
-- **Public signup** at `POST /newsletter/subscribe` with per-network throttling, honeypot field, same-origin check, and anti-enumeration.
-- **Double opt-in** (default `require_double_opt_in=True`): sends a 48-hour signed confirmation link with a scanner-safe `GET` confirmation page and `POST` submit.
+- **Public signup** at `POST /newsletter/subscribe` with per-network throttling, honeypot field, same-origin check, and anti-enumeration. The address is stored and mailed in the background, after the answer.
+- **Double opt-in** (default `require_double_opt_in=True`): sends a 48-hour signed confirmation link with a scanner-safe `GET` confirmation page and `POST` submit. An address gets at most three of these mails a day, however often it is signed up.
 - **One-click unsubscribe:** Every newsletter issue includes signed `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058).
 - **Queued idempotent delivery:** Dispatching an issue creates unique `(issue_id, subscriber_id)` delivery rows and runs `content.send_newsletter_issue` on `karu.queue`.
 

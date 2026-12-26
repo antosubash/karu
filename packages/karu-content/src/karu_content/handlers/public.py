@@ -16,12 +16,14 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
 from karu_pages import render_blocks
+from karu_pages.renderer import recording_types
 from karu_pages.settings import Settings as PagesSettings
 
 from karu_content.caching import (
     apply_public_cache_headers,
     cached_or_not_modified,
     compute_etag,
+    current_generation,
     matches_etag,
     not_modified_response,
     put_cached_payload,
@@ -31,6 +33,8 @@ from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
 from karu_content.urls import address, collection_index_url, entry_absolute_url, entry_public_url
+
+_MAX_SEARCH_LEN = 200
 
 
 def _collection_from_route(request: Request, collection_slug: str) -> Collection:
@@ -58,65 +62,18 @@ def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
     }
 
 
-async def _blocks_are_cacheable(
-    blocks: list[dict[str, Any]],
-    registry: Any,  # noqa: ANN401
-    *,
-    _depth: int = 0,
-    _visited_synced: frozenset[str] = frozenset(),
-) -> bool:
-    """Return False if any block (including nested slots and synced blocks) sets ``cache=False``."""
-    from karu_pages.blocks import normalize_slug
-    from karu_pages.models import SyncedBlock
-
-    if _depth > 6:
-        return True
-    for block in blocks:
-        btype = str(block.get("type") or "")
-        comp = registry.get(btype)
-        if comp is not None and not comp.cache:
-            return False
-        if btype == "synced-block":
-            raw_props = block.get("props")
-            props = raw_props if isinstance(raw_props, dict) else {}
-            synced_slug = normalize_slug(str(props.get("synced_slug") or ""))
-            if synced_slug and synced_slug not in _visited_synced:
-                async with db.session(read_only=True) as session:
-                    synced = (
-                        await session.scalars(
-                            sa.select(SyncedBlock).where(SyncedBlock.slug == synced_slug)
-                        )
-                    ).first()
-                if synced is not None and not await _blocks_are_cacheable(
-                    synced.blocks or [],
-                    registry,
-                    _depth=_depth + 1,
-                    _visited_synced=_visited_synced | {synced_slug},
-                ):
-                    return False
-        raw_slots = block.get("slots")
-        if isinstance(raw_slots, dict):
-            for nested in raw_slots.values():
-                if isinstance(nested, list) and not await _blocks_are_cacheable(
-                    nested,
-                    registry,
-                    _depth=_depth + 1,
-                    _visited_synced=_visited_synced,
-                ):
-                    return False
-    return True
-
-
 async def index(request: Request, *, collection_slug: str) -> Response:
     """Render a paginated public collection index with optional tag and search filters."""
     settings = services_of(Settings)
     collection = _collection_from_route(request, collection_slug)
     tag_slug = request.query_params.get("tag", "").strip()
-    q = request.query_params.get("q", "").strip()
+    # No database column holds a NUL, and SQLite refuses very long patterns.
+    q = request.query_params.get("q", "").replace("\x00", "").strip()[:_MAX_SEARCH_LEN]
     try:
         page = max(1, int(request.query_params.get("page", "1") or "1"))
     except ValueError:
         page = 1
+    requested_page = page
 
     ui_locale = (current_locale() or settings.default_locale).strip().lower()
     cache_key = None if q else f"index:{collection.slug}:{ui_locale}:{tag_slug}:{page}"
@@ -125,6 +82,7 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         if cached is not None:
             return cached
 
+    generation = await current_generation()
     per_page = collection.per_page or settings.per_page
     stmt = ContentEntry.published(collection_slug=collection.slug)
     active_tag: ContentTag | None = None
@@ -140,12 +98,11 @@ async def index(request: Request, *, collection_slug: str) -> Response:
                 ContentEntryTag.tag_id == active_tag.id
             )
         if q:
-            like = f"%{q}%"
             stmt = stmt.where(
                 sa.or_(
-                    ContentEntry.title.ilike(like),
-                    ContentEntry.summary.ilike(like),
-                    ContentEntry.body_markdown.ilike(like),
+                    ContentEntry.title.icontains(q, autoescape=True),
+                    ContentEntry.summary.icontains(q, autoescape=True),
+                    ContentEntry.body_markdown.icontains(q, autoescape=True),
                 )
             )
 
@@ -223,10 +180,12 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     if cache_key is not None:
         html = resp.body.decode("utf-8")
         etag = compute_etag(html)
-        await put_cached_payload(
-            cache_key,
-            {"body": html, "etag": etag, "content_type": "text/html; charset=utf-8"},
-        )
+        if page == requested_page:  # a page past the last one shows that one: keep no copy
+            await put_cached_payload(
+                cache_key,
+                {"body": html, "etag": etag, "content_type": "text/html; charset=utf-8"},
+                generation=generation,
+            )
         if matches_etag(request, etag):
             return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
         return apply_public_cache_headers(resp, etag=etag, cache_ttl=settings.cache_ttl)
@@ -247,6 +206,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     if cached is not None:
         return cached
 
+    generation = await current_generation()
     async with db.session(read_only=True) as session:
         entry = (
             await session.scalars(
@@ -276,12 +236,10 @@ async def show(request: Request, *, collection_slug: str) -> Response:
             ).all()
         )
 
-    cacheable = True
-    if entry.is_visual:
-        pages_settings = services_of(PagesSettings)
-        cacheable = await _blocks_are_cacheable(entry.blocks or [], pages_settings.registry)
-
-    resp = await _render_entry_response(request, collection, entry, tags)
+    with recording_types() as types:
+        resp = await _render_entry_response(request, collection, entry, tags)
+    registry = services_of(PagesSettings).registry
+    cacheable = all(registry.cacheable(name) for name in types)
     html = resp.body.decode("utf-8")
     etag = compute_etag(html)
     last_modified = (
@@ -296,6 +254,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
                 "last_modified": last_modified,
                 "content_type": "text/html; charset=utf-8",
             },
+            generation=generation,
         )
     if matches_etag(request, etag):
         return not_modified_response(

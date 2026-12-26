@@ -62,6 +62,7 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
     )
     sub_res.assert_ok()
     sub_res.assert_see("Check your inbox")
+    await client.app.wait_background()
     assert len(mail_fake.queued_messages()) == 1
     confirm_mail = mail_fake.queued_messages()[0]
     assert confirm_mail.to[0].email == "reader@example.com"
@@ -101,6 +102,7 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
     )
     dup.assert_ok()
     dup.assert_see("Check your inbox")
+    await client.app.wait_background()
     assert len(mail_fake.queued_messages()) == 1
 
     # Create a published entry and turn it into a newsletter issue in one click
@@ -205,6 +207,7 @@ async def test_confirm_link_cannot_resubscribe_after_unsubscribe() -> None:
     async with Browser(app_options()) as client, client.refresh_database():
         with MailFake(client.app.mail) as mail_fake:
             await client.post("/newsletter/subscribe", data={"email": "once@example.com"})
+            await client.app.wait_background()
             confirm_mail = mail_fake.queued_messages()[0]
             match = _URL_RE.search(confirm_mail.text or "")
             assert match is not None
@@ -250,6 +253,7 @@ async def test_unsubscribe_link_survives_app_key_rotation(tmp_path: object) -> N
         assert (await client1.command().run("migrate")).exit_code == 0
         with MailFake(client1.app.mail) as mail_fake:
             await client1.post("/newsletter/subscribe", data={"email": "rotate@example.com"})
+            await client1.app.wait_background()
             match = _URL_RE.search(mail_fake.queued_messages()[0].text or "")
             assert match is not None
             await client1.post(match.group(0).replace("http://testserver", ""))

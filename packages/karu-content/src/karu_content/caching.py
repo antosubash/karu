@@ -12,6 +12,7 @@ from karu_pages.caching import (
     matches_etag,
     not_modified_response,
 )
+from karu_pages.caching import current_generation as current_pages_generation
 
 from karu_content.settings import Settings
 
@@ -30,15 +31,23 @@ __all__ = [
 _GEN_KEY = "karu_content:gen"
 
 
-def _cache_key(generation: int, key: str) -> str:
-    return f"karu_content:v{generation}:{key}"
+type Generation = tuple[int, int]
 
 
-async def current_generation() -> int:
-    """Return the monotonic invalidation generation counter for ``karu-content``."""
+def _cache_key(generation: Generation, key: str) -> str:
+    content, pages = generation
+    return f"karu_content:v{content}.{pages}:{key}"
+
+
+async def current_generation() -> Generation:
+    """Return the invalidation counters of ``karu-content`` and ``karu-pages``.
+
+    Entries show synced sections, which are saved in ``karu-pages``.
+    """
     app = require_app("karu_content")
     raw = await app.cache.get(_GEN_KEY)
-    return int(raw) if isinstance(raw, int) and raw >= 0 else 0
+    own = int(raw) if isinstance(raw, int) and raw >= 0 else 0
+    return own, await current_pages_generation()
 
 
 async def bump_content_cache_generation() -> None:
@@ -58,14 +67,17 @@ async def get_cached_payload(key: str) -> dict[str, Any] | None:
     return cached if isinstance(cached, dict) else None
 
 
-async def put_cached_payload(key: str, payload: dict[str, Any]) -> None:
-    """Store rendered body + ETag in ``app.cache`` when caching is enabled."""
+async def put_cached_payload(key: str, payload: dict[str, Any], *, generation: Generation) -> None:
+    """Store rendered body + ETag in ``app.cache`` when caching is enabled.
+
+    ``generation`` is the one from before the content was read: if that changed since, nobody
+    looks for this copy.
+    """
     ttl = services_of(Settings).cache_ttl
     if ttl <= 0:
         return
     app = require_app("karu_content")
-    gen = await current_generation()
-    await app.cache.put(_cache_key(gen, key), payload, ttl=ttl)
+    await app.cache.put(_cache_key(generation, key), payload, ttl=ttl)
 
 
 async def cached_or_not_modified(request: Request, key: str) -> Response | None:

@@ -1,0 +1,164 @@
+"""What public pages and feeds keep in the cache, and how much work they are."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+from xml.etree import ElementTree as ET
+
+import pytest
+from content_app import Browser, app_options
+from karu import dates, db
+from karu_pages.caching import bump_cache_generation
+from karu_pages.models import SyncedBlock
+from sqlalchemy import Engine, event
+
+from karu_content import Collection, ContentEntry, Field
+from karu_content.caching import bump_content_cache_generation
+from karu_content.collections import validate_custom_fields
+
+
+def _entry(slug: str, **values: Any) -> ContentEntry:
+    values = {"title": slug, "status": "published", "published_at": dates.now(), **values}
+    return ContentEntry(collection_slug="articles", slug=slug, **values)
+
+
+async def _add(client: Browser, *rows: object) -> None:
+    async with client.app.scope(), db.session() as session:
+        session.add_all(rows)
+
+
+def _shows(slug: str) -> dict[str, Any]:
+    return {"id": f"b-{slug}", "type": "synced-block", "props": {"synced_slug": slug}}
+
+
+async def _unpublish(client: Browser) -> None:
+    async with client.app.scope():
+        async with db.session() as session:
+            for entry in (await session.scalars(ContentEntry.published())).all():
+                entry.status = "draft"
+        await bump_content_cache_generation()
+
+
+@pytest.mark.parametrize("address", ["/articles", "/articles/gone", "/articles/rss.xml"])
+async def test_an_entry_unpublished_while_it_is_read_is_not_kept(
+    address: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("gone", title="Soon gone"))
+
+        from karu_content.handlers import feeds, public
+
+        def after_reading(real: Any) -> Any:
+            async def store(*args: Any, **kwargs: Any) -> None:
+                await _unpublish(client)
+                await real(*args, **kwargs)
+
+            return store
+
+        for module in (feeds, public):
+            real = module.put_cached_payload
+            monkeypatch.setattr(module, "put_cached_payload", after_reading(real))
+
+        assert "Soon gone" in (await client.get(address)).assert_ok().text
+        assert "Soon gone" not in (await client.get(address)).text
+
+
+async def test_an_entry_shows_a_changed_synced_section() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        heading = {"id": "h", "type": "heading", "props": {"text": "Before"}}
+        section = SyncedBlock(name="note", slug="note", blocks=[heading])
+        await _add(client, _entry("e", body_format="blocks", blocks=[_shows("note")]), section)
+        (await client.get("/articles/e")).assert_see("Before")
+
+        async with client.app.scope():
+            async with db.session() as session:
+                found = await session.get(SyncedBlock, section.id)
+                assert found is not None
+                found.blocks = [{**heading, "props": {"text": "After"}}]
+            await bump_cache_generation()
+
+        (await client.get("/articles/e")).assert_see("After").assert_dont_see("Before")
+
+
+async def test_a_page_number_past_the_end_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    from karu_content.handlers import public
+
+    kept: list[str] = []
+
+    async def store(key: str, *_args: Any, **_kwargs: Any) -> None:
+        kept.append(key)
+
+    monkeypatch.setattr(public, "put_cached_payload", store)
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, *(_entry(f"e{i}") for i in range(13)))
+        for page in (1, 2, 3, 4, 10**30, -1):
+            (await client.get(f"/articles?page={page}")).assert_ok()
+
+    assert kept == ["index:articles:en::1", "index:articles:en::2", "index:articles:en::1"]
+
+
+async def test_search_takes_the_words_as_they_are() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("a", title="100% wool"), _entry("b", title="100 sheep"))
+
+        found = await client.get("/articles", params={"q": "100%"})
+        found.assert_ok().assert_see("100% wool").assert_dont_see("100 sheep")
+        for words in ("x" * 60_000, "\x00"):
+            (await client.get("/articles", params={"q": words})).assert_ok()
+
+
+async def test_nested_sections_are_each_read_once() -> None:
+    sections = [SyncedBlock(name="s0", slug="s0", blocks=[_shows("none")])]
+    for level in range(1, 5):
+        blocks = [_shows(f"s{level - 1}")] * 20
+        sections.append(SyncedBlock(name=f"s{level}", slug=f"s{level}", blocks=blocks))
+
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e", body_format="blocks", blocks=[_shows("s4")]), *sections)
+        statements: list[str] = []
+
+        def count(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+            statements.append(statement)
+
+        event.listen(Engine, "before_cursor_execute", count)
+        try:
+            async with asyncio.timeout(60):
+                (await client.get("/articles/e")).assert_ok()
+        finally:
+            event.remove(Engine, "before_cursor_execute", count)
+
+    assert 0 < len(statements) < 40
+
+
+async def test_a_live_block_deep_in_sections_keeps_the_entry_out_of_the_cache() -> None:
+    feed = {"id": "f", "type": "content-feed", "props": {"collection": "articles"}}
+    sections = [SyncedBlock(name="s0", slug="s0", blocks=[feed])]
+    for level in range(1, 10):
+        blocks = [_shows(f"s{level - 1}")]
+        sections.append(SyncedBlock(name=f"s{level}", slug=f"s{level}", blocks=blocks))
+
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e", body_format="blocks", blocks=[_shows("s9")]), *sections)
+        page = await client.get("/articles/e")
+
+    page.assert_see("kc-block-feed")
+    assert page.headers["cache-control"] == "public, no-cache"
+
+
+async def test_feeds_leave_out_characters_that_xml_lacks() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e", title="Ti\x0btle \U0001f600", author_name="A\x1b<b>"))
+        for feed in ("rss", "atom"):
+            document = (await client.get(f"/articles/{feed}.xml")).assert_ok()
+            root = ET.fromstring(document.text)  # noqa: S314 - our own feed
+            titles = [node.text for node in root.iter()]
+            assert "Title \U0001f600" in titles
+
+
+@pytest.mark.parametrize("number", ["nan", "inf", "-Infinity", "1e400"])
+def test_a_number_field_takes_only_numbers(number: str) -> None:
+    collection = Collection("a", "A", fields=(Field("price", "Price", kind="number"),))
+
+    assert set(validate_custom_fields(collection, {"price": number})[1]) == {"field_price"}
+    assert validate_custom_fields(collection, {"price": "1.5"}) == ({"price": 1.5}, {})

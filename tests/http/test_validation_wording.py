@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import deque
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from uuid import UUID
 
@@ -9,6 +11,11 @@ import pytest
 from pydantic import BaseModel
 
 from karu.validation import ImageRule, ValidationContext, ValidationError, validate
+
+
+@dataclass
+class _Point:
+    x: int
 
 
 class _Kinds(BaseModel):
@@ -22,6 +29,9 @@ class _Kinds(BaseModel):
     tags: list[str]
     key: UUID
     meta: dict[str, int]
+    codes: frozenset[str]
+    queue: deque[int]
+    point: _Point
 
 
 async def test_a_value_of_the_wrong_kind_says_what_it_must_be() -> None:
@@ -38,6 +48,9 @@ async def test_a_value_of_the_wrong_kind_says_what_it_must_be() -> None:
         "tags": "The tags field must be a list.",
         "key": "The key field must be a UUID.",
         "meta": "The meta field must be an object.",
+        "codes": "The codes field must be a list.",
+        "queue": "The queue field must be a list.",
+        "point": "The point field must be an object.",
     }
 
 

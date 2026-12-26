@@ -126,13 +126,15 @@ def _plain_message(err_type: str, path: str, field: str) -> str | None:
             return tr("The {field} field must be a time.", field=field)
         case "string_type":
             return tr("The {field} field must be text.", field=field)
-        case "list_type" | "set_type" | "tuple_type":
+        case "list_type" | "set_type" | "frozen_set_type" | "tuple_type" | "deque_type":
             return tr("The {field} field must be a list.", field=field)
         case "uuid_type" | "uuid_parsing":
             return tr("The {field} field must be a UUID.", field=field)
-        case "model_type" | "model_attributes_type" | "dict_type" if path == "__root__":
+        case "model_type" | "model_attributes_type" | "dataclass_type" | "dict_type" if (
+            path == "__root__"
+        ):
             return tr("The input must be an object.")
-        case "model_type" | "model_attributes_type" | "dict_type":
+        case "model_type" | "model_attributes_type" | "dataclass_type" | "dict_type":
             return tr("The {field} field must be an object.", field=field)
         case _:
             return None

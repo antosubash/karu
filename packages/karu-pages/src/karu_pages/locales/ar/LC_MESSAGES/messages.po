@@ -1,4 +1,4 @@
-# What visitors read on published pages. The builder itself is in English and Spanish.
+# Header, footer and contact form texts of published pages. The builder is in English and Spanish.
 msgid ""
 msgstr ""
 "Project-Id-Version: karu-pages\n"

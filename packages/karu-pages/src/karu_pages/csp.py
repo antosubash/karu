@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from karu import services_of
 from karu.middleware import Next, SecurityHeaders
-from karu.web import Request, Response
+from karu.web import BUILT_IN_STYLE_SOURCE, Request, Response
 
 from karu_pages.blocks import player_hosts
 from karu_pages.settings import Settings
@@ -27,7 +27,8 @@ def page_csp(
 ) -> str:
     """Return the policy of a public page, or of an editor, which nothing may frame."""
     policy = (
-        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "default-src 'self'; script-src 'self'; "
+        f"style-src 'self' {BUILT_IN_STYLE_SOURCE}; "
         "img-src 'self' https: http: data:; media-src 'self' https: http:; "
         f"{_frame_src(allowed_embed_hosts, frame_self)}; "
         "object-src 'none'; base-uri 'none'; form-action 'self'"

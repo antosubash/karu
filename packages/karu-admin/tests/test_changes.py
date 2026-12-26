@@ -228,7 +228,7 @@ async def test_what_is_left_empty_gets_its_default(database: str) -> None:
         ({"room": "huge"}, "Input should be"),
         ({"starts_at": "soon"}, "can't be read"),
         ({"starts_at": "9999-12-31T23:59-01:00"}, "can't be read"),
-        ({"code": "x"}, "valid UUID"),
+        ({"code": "x"}, "must be a UUID"),
         ({"tags": "{"}, "can't be read"),
         ({"host_id": "7"}, "The selected"),
     ],

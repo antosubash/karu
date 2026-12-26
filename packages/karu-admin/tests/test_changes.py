@@ -221,7 +221,7 @@ async def test_what_is_left_empty_gets_its_default(database: str) -> None:
         ({"title": ""}, "The Title field is required"),
         ({"title": "x" * 21}, "at most 20 characters"),
         ({"seats": "40000"}, "less than or equal to 32767"),
-        ({"seats": "many"}, "valid integer"),
+        ({"seats": "many"}, "must be a whole number"),
         ({"price": "1.234"}, "no more than 2 decimal places"),
         ({"ratio": "inf"}, "finite number"),
         ({"level": "9"}, "Input should be"),

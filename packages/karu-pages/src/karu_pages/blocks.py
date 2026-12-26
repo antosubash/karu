@@ -301,7 +301,7 @@ def _validate_block_node(
     if not isinstance(raw_props, Mapping):
         raise BlockValidationError(f"Props for block {component.type!r} must be an object.")
     props = _validate_props(
-        component.props, raw_props, component.type, block_id=block_id, issues=state.issues
+        component.props, raw_props, component.label, block_id=block_id, issues=state.issues
     )
 
     slots: dict[str, list[dict[str, Any]]] = {}

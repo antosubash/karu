@@ -9,6 +9,7 @@ from typing import Any, Literal, Self
 
 from pydantic import MISSING
 
+from karu._internal.json import encode_json
 from karu._internal.scope import UnitScope, current_unit, require_app, require_unit
 from karu.search._models import declared_names, search_relations
 from karu.search.engines import NullSearchEngine
@@ -76,8 +77,21 @@ class SearchQueryBuilder:
         return replace(self, _query=replace(self._query, **changes))
 
     def where(self, field_name: str, value: Any) -> SearchQueryBuilder:
-        """Add an exact-equality filter condition."""
-        return self._with(filters={**self._query.filters, field_name: value})
+        """Add an exact-equality filter condition.
+
+        A field has one condition: a second one with another value raises ``ValueError``.
+        """
+        filters = self._query.filters
+        changed = self._with(filters={**filters, field_name: value})
+        # As JSON, where True isn't 1.
+        if field_name in filters and encode_json(filters[field_name]) != encode_json(
+            changed._query.filters[field_name]
+        ):
+            raise ValueError(
+                f"The search is already filtered by another value of {field_name!r}. "
+                "A field can have only one where()."
+            )
+        return changed
 
     def where_eq_if(self, field_name: str, value: Any) -> SearchQueryBuilder:
         """Filter by ``value``, unless it is None or a form field left out of the request."""

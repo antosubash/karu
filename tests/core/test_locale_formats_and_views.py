@@ -37,6 +37,25 @@ async def test_formats_follow_the_language_and_the_app_timezone(tmp_path: Path) 
             format_date(None)  # ty: ignore[invalid-argument-type]
 
 
+@pytest.mark.parametrize(
+    ("moment", "zone", "day"),
+    [
+        (dt.datetime(9999, 12, 31, 23, 59, 59, tzinfo=dt.UTC), "Europe/Berlin", "Dec 31, 9999"),
+        (dt.datetime(1, 1, 1, tzinfo=dt.UTC), "America/New_York", "Jan 1, 1"),
+    ],
+)
+async def test_a_moment_at_the_end_of_the_calendar_is_shown(
+    tmp_path: Path, moment: dt.datetime, zone: str, day: str
+) -> None:
+    app = _app(tmp_path, APP_TIMEZONE=zone)
+    template = app.views.env.from_string("{{ at|strftime('%d.%m. %H:%M') }}")
+    async with app.scope():
+        assert format_date(moment) == day
+        assert format_datetime(moment).startswith(day)
+        assert "UTC" in format_time(moment, "long")
+        assert template.render(at=moment) == f"{moment:%d.%m. %H:%M}"
+
+
 async def test_strftime_shows_the_apps_time_without_babel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

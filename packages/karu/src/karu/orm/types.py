@@ -16,7 +16,7 @@ from karu._internal.json import json_value
 from karu._internal.scope import current_unit
 from karu.crypt._columns import decrypt_text, encrypt_text
 from karu.db._decimal import fit, from_number, to_number
-from karu.db.types import coerce_dialect_value, to_sqlite_number
+from karu.db.types import coerce_dialect_value, to_db_value, to_sqlite_number
 from karu.numeric.decimal import parse
 
 __all__ = [
@@ -77,7 +77,7 @@ class UtcDateTime(sa.TypeDecorator[datetime]):
             return None
         if value.tzinfo is None:
             raise ValueError(f"{value!r} has no time zone. Use karu.dates.now() or set tzinfo.")
-        return coerce_dialect_value(value, dialect.name)
+        return coerce_dialect_value(to_db_value(value), dialect.name)
 
     def process_result_value(self, value: Any, dialect: sa.Dialect) -> datetime | None:
         del dialect

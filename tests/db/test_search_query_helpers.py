@@ -70,6 +70,25 @@ async def test_where_full_text_sqlite_live_single_and_multi_column(tmp_path: Pat
         await db.close()
 
 
+async def test_where_full_text_on_sqlite_takes_any_number_of_words(tmp_path: Path) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'fts.db'}")))
+    try:
+        await Schema(db).create("notes", lambda t: (t.id(), t.text("a").nullable(), t.text("b")))
+        words = [f"word{number}/%" for number in range(4_000)]
+        await db.table("notes").insert_many(
+            [
+                {"a": " ".join(words), "b": "É last"},
+                {"a": None, "b": " ".join(words[1:])},
+                {"a": None, "b": "none"},
+            ]
+        )
+        for query, found in ((" ".join([*words, "É", "LAST"]), [1]), ("none", [3]), ("x", [])):
+            both = db.table("notes").where_full_text(("a", "b"), query)
+            assert await both.pluck("id") == found, query[:20]
+    finally:
+        await db.close()
+
+
 def test_where_full_text_postgres_compilation_and_validation() -> None:
     pg_db = _StubPostgresDB()
     stmt = (

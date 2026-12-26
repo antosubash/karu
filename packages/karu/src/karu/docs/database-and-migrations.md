@@ -15,6 +15,8 @@ db = open_db(DatabaseConfig())  # defaults to sqlite+aiosqlite:///storage/karu.d
 
 On an `App`, pass `Options(db=db)` (or let `app.db` open it lazily from `cfg.database`). In `Options.configure(cfg, env)`, update `cfg.database` (not `cfg.db`).
 
+**PostgreSQL sessions use UTC.** Every connection that Karu opens, also to a replica, has the session time zone UTC, whatever the server, the role or `options` in `DB_URL` say. The other `options` stay as they are. So raw SQL such as `now()::date` and `date_trunc('day', created_at)` counts the days in UTC, as `where_date()` does, and a date with a time zone is stored in UTC in a column without one. The other way round, text or a date without a time zone counts as UTC in a `timestamp_tz` column, when you store it, compare with it, or change a `timestamp` column to `timestamp_tz`. If the stored values are in another zone, say so: `t.timestamp_tz("starts_at").change(using="starts_at AT TIME ZONE 'Europe/Berlin'")`. For the days of another zone, name it: `(now() AT TIME ZONE 'Europe/Berlin')::date`. If the server uses another zone, a new connection sends `SET TIME ZONE 'UTC'`. PgBouncer keeps that for each client, also in transaction mode. If your pooler doesn't, set the zone for the role: `ALTER ROLE app SET timezone = 'UTC'`.
+
 Key top-level helpers in `karu.db`:
 
 - Query entrypoints: `table(name)`, `select`, `select_first`, `select_one`, `scalar`, `cursor`, `exec`, `values`, `raw`.
@@ -125,7 +127,7 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 - To carry on after a failed statement, put it in `async with session.begin_nested():`. If that block raises, its query builder changes and `after_commit` callbacks are dropped too. Catch the error outside that block: after a failed flush, the block refuses more work.
 - `await session.rollback()` undoes the whole block, query builder changes included. Leave the block after it.
 - Query listeners, tracing and sticky reads cover sessions too.
-- Use `UtcDateTime` for the columns that `timestamp_tz()` and `timestamps_tz()` create. It stores dates as the query builder does, always returns UTC, and refuses a date without a time zone. Adding a `timedelta` to such a column works on PostgreSQL only. SQLAlchemy's own `DateTime` drops the time zone on SQLite.
+- Use `UtcDateTime` for the columns that `timestamp_tz()` and `timestamps_tz()` create. It stores dates as the query builder does, always returns UTC, and refuses a date without a time zone, or one outside the years 1 to 9999 in UTC. Adding a `timedelta` to such a column works on PostgreSQL only. SQLAlchemy's own `DateTime` drops the time zone on SQLite.
 
 `db.session(read_only=True)` is for blocks that only read. The database refuses every change that the session sends, raw SQL included. When no transaction is open, the session reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then. Inside an open transaction (so also in tests with `RefreshDatabase`), or with an in-memory SQLite database, it does share it, and can't write in the block either.
 

@@ -81,8 +81,9 @@
   padding-inline: max(1.5rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
 
-/* The outer container already keeps clear of the notch. */
-.kp-container .kp-container { padding-inline: 1.5rem; }
+/* The outer container already keeps clear of the notch, so that the blocks in a section start
+   where the blocks around it do. A box with its own background keeps room inside. */
+.kp-container .kp-container { padding-inline: 0; }
 
 .kp-width-narrow { width: min(46rem, 100%); }
 .kp-width-normal { width: min(72rem, 100%); }
@@ -218,6 +219,9 @@
 .kp-gap-lg { gap: 2.5rem; }
 .kp-column { min-width: 0; }
 .kp-column .kp-container { padding-inline: 0; }
+:is(.kp-container, .kp-column) :is(.kp-theme-muted, .kp-theme-accent, .kp-theme-dark) > .kp-container {
+  padding-inline: 1.5rem;
+}
 
 /* Divider */
 .kp-divider-sm { padding-block: 0.75rem; }
@@ -429,6 +433,13 @@
   display: grid;
   gap: 1.25rem;
 }
+/* Up to the chosen number of columns, fewer where a card would get too narrow to read. */
+.kp-cards-grid.kp-cols-2 {
+  grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 14rem), (100% - 1.25rem) / 2), 1fr));
+}
+.kp-cards-grid.kp-cols-3 {
+  grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 12rem), (100% - 2.5rem) / 3), 1fr));
+}
 .kp-card {
   padding: 1.5rem;
   background: var(--kp-card);
@@ -520,9 +531,9 @@
 }
 
 /* Rich text */
-.kp-richtext { max-width: 68ch; }
-.kp-richtext.kp-align-center { margin-inline: auto; }
-.kp-richtext.kp-align-right { margin-inline-start: auto; }
+.kp-richtext > * { max-width: 68ch; }
+.kp-richtext.kp-align-center > * { margin-inline: auto; }
+.kp-richtext.kp-align-right > * { margin-inline-start: auto; }
 .kp-richtext h2, .kp-richtext h3, .kp-richtext h4 { margin: 1.25em 0 0.45em; line-height: 1.25; }
 .kp-richtext p { margin: 0 0 0.9em; }
 .kp-richtext ul, .kp-richtext ol { margin: 0 0 1em; padding-inline-start: 1.4rem; }
@@ -561,7 +572,7 @@
 .kp-btn-size-lg .kp-btn { padding: 0.85rem 1.65rem; font-size: 1.05rem; }
 
 /* Video */
-.kp-video { margin: 0; }
+.kp-video { margin: 0 auto; }
 .kp-video-frame {
   position: relative;
   width: 100%;
@@ -937,6 +948,7 @@
 
 /* Footer component */
 .kp-footer {
+  container-type: inline-size;
   border-top: 1px solid var(--kp-border);
   padding-block: 3rem 2rem;
 }
@@ -1046,7 +1058,7 @@
   color: var(--kp-soft);
 }
 
-@media (max-width: 48rem) {
+@container (max-width: 48rem) {
   .kp-footer-top {
     grid-template-columns: 1fr;
     gap: 2rem;

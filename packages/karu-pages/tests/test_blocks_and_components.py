@@ -195,3 +195,10 @@ async def test_rendering_builtin_custom_template_and_xss_escaping(tmp_path: Path
         assert 'data-block-id="b2"' in editor_html
         assert 'data-slot-parent="b2"' in editor_html
         assert 'data-slot-name="body"' in editor_html
+
+
+@pytest.mark.parametrize("block_type", ["richtext", "video", "button"])
+async def test_block_keeps_to_the_page_margins(block_type: str) -> None:
+    async with Browser(app_options()) as client, client.scope():
+        html = str(await render_blocks([{"type": block_type}], editing=False))
+    assert "kp-block kp-container" in html

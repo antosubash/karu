@@ -352,11 +352,38 @@ class MakeTestCommand(SimpleMake):
         conftest = resolve_app_root(c.app) / "tests" / "conftest.py"
         shared = conftest.is_file() and "def client(" in conftest.read_text(encoding="utf-8")
         stub = _stubs.TEST_WITH_CLIENT if shared and c.params["directory"] is None else _stubs.TEST
-        return stub.format(name=name, snake=snake.removeprefix("test_"))
+        snake = snake.removeprefix("test_")
+        return stub.format(name=name, snake=snake, path=_tested_path(c, snake))
 
     def hint(self, name: str, snake: str) -> str | None:
         del name, snake
         return "Run it with: uv run pytest"
+
+
+def _tested_path(c: ConsoleContext, snake: str) -> str:
+    """The page or endpoint of the handler of that name, or ``/up`` when a test can't reach one.
+
+    A guard or a domain would fail a plain request, so such a route doesn't count.
+    """
+    names = (snake, f"api_{snake}")
+    modules = {f"app.handlers.{name}" for name in names}
+    paths = [
+        route.pattern.raw
+        for route in c.require_app()._router.routes
+        if "GET" in route.methods
+        and "{" not in route.pattern.raw
+        and not (route.domain or route.middleware)
+        and getattr(route.handler, "__module__", None) in modules
+    ]
+    if paths:
+        return paths[0]
+    handlers = resolve_app_root(c.app) / "app" / "handlers"
+    if any((handlers / f"{name}.py").is_file() for name in names):
+        c.warning(
+            f"The {snake} handler has no GET route without a parameter, middleware or domain, "
+            "so the test only requests /up."
+        )
+    return "/up"
 
 
 class MakeEventCommand(SimpleMake):

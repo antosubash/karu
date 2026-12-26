@@ -98,7 +98,7 @@ def render_scalar_ui(*, title: str, spec_url: str) -> str:
     """Render a Scalar API Reference HTML page pointing at ``spec_url``."""
     safe_title = html_lib.escape(title, quote=True)
     safe_attr_url = html_lib.escape(spec_url, quote=True)
-    safe_config = html_safe_json_dumps({"spec": {"url": spec_url}, **_SCALAR_SETTINGS})
+    safe_config = html_safe_json_dumps(dict(_SCALAR_SETTINGS))
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'

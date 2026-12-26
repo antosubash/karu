@@ -19,10 +19,10 @@ def test_swagger_ui_follows_a_dark_system() -> None:
 def test_scalar_leaves_out_its_makers_tools() -> None:
     page = render_scalar_ui(title="Shop", spec_url="/openapi.json")
 
+    assert 'data-url="/openapi.json"' in page
     found = re.search(r'data-configuration="([^"]*)"', page)
     assert found is not None
     assert json.loads(html.unescape(found[1])) == {
-        "spec": {"url": "/openapi.json"},
         "showDeveloperTools": "never",
         "agent": {"disabled": True},
         "hideClientButton": True,

@@ -6,17 +6,17 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from admin_app import Browser, app_options
+from admin_app import Browser, app_options, signed_in
 from karu import App, Options, Routes, StartupError
 from karu.config import read_testing_env
 from karu.openapi import OpenAPIConfig
 from karu.routing import Router
 from karu.testing import assert_translations_complete
 from karu.testing.contracts import contract_package
-from karu.web import Request, Response, json_response
+from karu.web import Request, Response, html, json_response
 
 import karu_admin
-from karu_admin import AdminPackage
+from karu_admin import AdminPackage, anyone
 
 SOURCE = Path(karu_admin.__file__).parent
 
@@ -132,3 +132,20 @@ async def test_root_mounted_panel_does_not_hijack_host_routes_or_wildcards() -> 
     async with Browser(with_wildcard) as client:
         (await client.get("/")).assert_redirect("/login")
         (await client.get("/docs/guide")).assert_ok().assert_see("page:docs/guide")
+
+
+async def test_the_menu_leads_to_the_page_builder_and_the_content_studio() -> None:
+    async def nothing(_request: Request) -> Response:
+        return html("")
+
+    def web(router: Router) -> None:
+        router.get("/builder", nothing).name("pages.index")
+        router.get("/builder/blocks", nothing).name("pages.synced_blocks.index")
+        router.get("/studio", nothing).name("content.index")
+        router.get("/studio/session", nothing).name("content.session.show")
+
+    options = replace(app_options(AdminPackage(can_enter=anyone)), routes=Routes(web=web))
+    async with signed_in(options) as client:
+        page = (await client.get("/admin")).assert_ok()
+        page.assert_see('<a href="/builder">Page builder</a>')
+        page.assert_see('<a href="/studio">Content studio</a>')

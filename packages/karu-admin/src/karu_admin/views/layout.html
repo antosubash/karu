@@ -43,6 +43,9 @@
       {% if builder_path %}
       <li><a href="{{ builder_path }}">{{ _("Page builder") }}</a></li>
       {% endif %}
+      {% if studio_path %}
+      <li><a href="{{ studio_path }}">{{ _("Content studio") }}</a></li>
+      {% endif %}
       {% if can_operate %}
       <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool_here == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
       <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool_here == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>

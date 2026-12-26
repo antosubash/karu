@@ -6,6 +6,7 @@ import asyncio
 import re
 import time
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,8 +20,10 @@ from content_app import (
     csrf_from,
     sign_in,
 )
-from karu import db
+from karu import Routes, db
+from karu.routing import Router
 from karu.testing import MailFake, postgres_schema
+from karu.web import Request, Response, html
 
 from karu_content import (
     Collection,
@@ -372,3 +375,17 @@ async def test_a_schedule_at_a_time_the_clocks_skip_is_refused() -> None:
         refused = await client.post("/content-studio/entries", data=form)
         refused.assert_unprocessable()
         assert "is not a date and time in Europe/Vienna." in refused.text
+
+
+async def test_the_studio_links_back_to_the_admin_panel() -> None:
+    async def nothing(_request: Request) -> Response:
+        return html("")
+
+    def web(router: Router) -> None:
+        router.get("/admin", nothing).name("admin.dashboard")  # as karu-admin names it
+
+    options = replace(app_options(), routes=Routes(web=web))
+    async with Browser(options) as client, client.refresh_database():
+        await create_user(client)
+        await sign_in(client)
+        (await client.get("/content-studio/")).assert_ok().assert_see('href="/admin">Admin</a>')

@@ -78,7 +78,12 @@ def role_text(role: Role | None) -> str:
 
 async def page(name: str, data: dict[str, Any] | None = None, *, status: int = 200) -> Response:
     """Render a page. A layout of the app gets ``my_teams`` too, to show and switch the team."""
-    shared = {"my_teams": await teams_of(signed_in()), "app_menu": _app_menu()}
+    user = signed_in()
+    shared = {
+        "my_teams": await teams_of(user),
+        "app_menu": _app_menu(),
+        "is_guest": user is None,
+    }
     return view(name, {**shared, **(data or {})}, status=status)
 
 

@@ -49,6 +49,13 @@ async def answer(client: Browser, link: str, action: str = "/join") -> TestRespo
     return await send(client, link, action, token=link.partition("token=")[2])
 
 
+async def go_on_as_a_guest(client: Browser, link: str, to: str) -> TestResponse:
+    """Choose "Log in" or "Sign up" on the page that a guest gets, and return the page after it."""
+    token = link.partition("token=")[2]
+    sent = await send(client, link, "/join/continue", token=token, to=to)
+    return sent.assert_ok().assert_see_text(f"To join the team One, continue with {GUEST}.")
+
+
 async def test_the_way_from_the_mail_through_the_login(client: Browser) -> None:
     team, users = await new_team()
     password = await client.app.hasher.make("a long password")
@@ -57,8 +64,11 @@ async def test_the_way_from_the_mail_through_the_login(client: Browser) -> None:
     with client.fake_mail() as mail:
         await invite(team, GUEST, "member", by=users["olga"])
         link = await link_to(client, mail)
-        (await client.get(link)).assert_redirect("/login")
-        fields = {"_token": token_in(await client.get("/login")), "email": GUEST}
+        invited = (await client.get(link)).assert_ok()
+        invited.assert_see_text_in_order(["Join One", GUEST]).assert_see('value="register"')
+        login = await go_on_as_a_guest(client, link, "login")
+        login.assert_see("<h1>Log in</h1>").assert_see(f'value="{GUEST}"')
+        fields = {"_token": token_in(login), "email": GUEST}
         sent = await client.post("/login", data={**fields, "password": "a long password"})
         assert sent.headers["location"].endswith(link)
         page = (await client.get(link)).assert_ok()
@@ -76,8 +86,8 @@ async def test_the_way_from_the_mail_through_a_sign_up(client: Browser) -> None:
     with client.fake_mail() as mail:
         await invite(team, GUEST, "member", by=users["olga"])
         link = await link_to(client, mail)
-        (await client.get(link)).assert_redirect("/login")
-        fields = {"_token": token_in(await client.get("/login")), "email": GUEST}
+        signup = await go_on_as_a_guest(client, link, "register")
+        fields = {"_token": token_in(signup), "email": GUEST}
         made = await client.post("/register", data={**fields, "password": "a long password"})
         made.assert_redirect("/verify-email")
         (await client.get(link)).assert_redirect("/verify-email")
@@ -134,7 +144,8 @@ async def test_an_app_without_a_page_to_verify_says_what_to_do(database: str) ->
         link = await link_to(client, mail)
         with client.acting_as(guest):
             (await client.get(link)).assert_ok().assert_see_text("Verify your email address first.")
-        (await client.get(link)).assert_redirect("/login")
+        invited = (await client.get(link)).assert_ok()
+        invited.assert_see('value="login"').assert_dont_see('value="register"')
 
 
 async def test_another_account_is_told_whom_it_is_for(client: Browser) -> None:
@@ -156,8 +167,7 @@ async def test_another_account_is_told_whom_it_is_for(client: Browser) -> None:
     sent = {"_token": token_in(page), "token": link.partition("token=")[2]}
     out = (await client.post("/join/sign-out", data=sent)).assert_status(303)
     assert out.headers["location"] == link
-    (await client.get(link)).assert_redirect("/login")
-    await add_user(GUEST)
+    (await client.get(link)).assert_ok().assert_see('value="login"')
 
 
 async def test_an_invitation_is_declined(client: Browser) -> None:
@@ -290,3 +300,10 @@ async def test_an_account_that_cannot_be_a_member_is_told(client: Browser, actio
         told = await answer(client, link, action)
     told.assert_ok().assert_see_text("Your account can't join or own a team yet")
     assert len(await invitations_of(team)) == 1
+
+
+async def test_a_guest_with_a_link_that_is_no_good_is_not_sent_on(client: Browser) -> None:
+    fields = {"_token": token_in(await client.get("/login")), "token": "wrong", "to": "login"}
+    sent = await client.post("/join/continue", data=fields)
+    assert sent.assert_status(303).headers["location"] == "/join?token=wrong"
+    (await client.get("/join?token=wrong")).assert_not_found().assert_dont_see("/logout")

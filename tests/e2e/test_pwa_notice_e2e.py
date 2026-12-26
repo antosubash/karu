@@ -442,6 +442,30 @@ async def test_a_correction_never_goes_into_the_form_of_something_else(
         assert len(await page.evaluate("karuPwa.queued()")) == 1
 
 
+async def test_another_form_can_be_kept_during_a_correction(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?lines")
+        await page.context.set_offline(True)
+        await page.get_by_label("Item").fill("tea")
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await _correct(page)
+        why = page.get_by_text("There is no tea left.").first  # the list has it too
+        await why.wait_for()
+        await page.context.set_offline(True)
+        await page.get_by_label("two").fill("bread")
+        await page.get_by_role("button", name="Save two").click()
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await why.wait_for()
+        assert shop.got == ["bread"]
+
+
 async def test_a_correction_that_cannot_be_kept_says_so(
     tmp_path: Path, browser_page: BrowserPage
 ) -> None:

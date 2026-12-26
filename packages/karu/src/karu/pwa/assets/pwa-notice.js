@@ -63,9 +63,9 @@
   function current({ queue, correcting }) {
     const { waiting, refused, expired, sent, failed } = queue;
     if (failed && !isSaid("failed")) return "failed";
-    if (correcting) return correcting.state;
     // The answer to what the person has just done, before what is wrong with an older form.
     if (justKept && waiting && !expired && !isSaid("waiting")) return "waiting";
+    if (correcting) return correcting.state;
     if (refused) return "refused"; // also when the page says it: only the list has a way out
     if (expired) return "expired";
     if (waiting) return isSaid("waiting") ? null : "waiting";

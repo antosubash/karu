@@ -70,6 +70,7 @@
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
     sent = failed = false; // that was somebody else's
+    pwa.update({ correcting: null });
     await wake();
   }
 

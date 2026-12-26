@@ -62,14 +62,14 @@ class VendorAssets:
         """Return the address of a file in ``public/``, with a hash of its content.
 
         Browsers keep a file for a while, so only a new address brings them a change at once.
-        ``prefix`` is where the app's ``public_asset_handler()`` route is.
+        ``prefix`` is where the app's ``public_asset_handler()`` route is. A file that isn't there
+        gets its plain address: a page without it is better than no page.
         """
-        found = None
-        if self.public_dir is not None:
-            found = resolve_static_file(self.public_dir, rel_path)
-        if found is None:
-            raise FileNotFoundError(f"Public file not found: {rel_path}")
-        return f"{prefix.rstrip('/')}/{quote(rel_path)}?v={self._digest(found)}"
+        url = f"{prefix.rstrip('/')}/{quote(rel_path)}"
+        if self.public_dir is None:
+            return url
+        found = resolve_static_file(self.public_dir, rel_path)
+        return url if found is None else f"{url}?v={self._digest(found)}"
 
     def serve_response(self, ns: str, rel_path: str, *, version: str = "") -> Response:
         """Serve an asset, cached for good only when ``version`` is the hash of its content.

@@ -699,8 +699,7 @@ class TestPublicAssetUrls:
         assert assets.public_url("css/app.css") != first
 
     @pytest.mark.parametrize("path", ["css/missing.css", "../secret.txt", ".env"])
-    def test_only_a_file_of_public_has_one(self, tmp_path: Path, path: str) -> None:
+    def test_only_a_file_of_public_gets_a_hash(self, tmp_path: Path, path: str) -> None:
         _write(tmp_path / "public" / ".env", "KEY=1")
         _write(tmp_path / "secret.txt", "no")
-        with pytest.raises(FileNotFoundError):
-            VendorAssets(tmp_path / "public").public_url(path)
+        assert "?v=" not in VendorAssets(tmp_path / "public").public_url(path)

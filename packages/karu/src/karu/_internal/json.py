@@ -103,13 +103,14 @@ def dropped_fields() -> Generator[list[type[Any]]]:
 
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if obj is MISSING or (convert is None and type(obj) in _PLAIN_TYPES):
+    tp = type(obj)
+    if obj is MISSING or (convert is None and tp in _PLAIN_TYPES):
         return obj
-    prepare = partial(prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
         _refuse_secret(obj)
-    if bool(getattr(type(obj), "__karu_hidden__", False)):
+    if bool(getattr(tp, "__karu_hidden__", False)):
         return MISSING
+    prepare = prepare_for_json if convert is None else partial(prepare_for_json, convert=convert)
     if convert is not None:
         converted = convert(obj)
         if converted is not obj:
@@ -123,8 +124,20 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
-            if convert is None and type(k) is str and type(v) in _PLAIN_TYPES:
-                out[k] = v  # most of what an API returns, so it skips the calls below
+            if convert is None and type(k) is str:
+                vtp = type(v)
+                if vtp in _PLAIN_TYPES:
+                    out[k] = v  # most of what an API returns, so it skips the calls below
+                    continue
+                if vtp is datetime or vtp is date:
+                    out[k] = v.isoformat()
+                    continue
+                if vtp is UUID:
+                    out[k] = str(v)
+                    continue
+                prepared = prepare_for_json(v)
+                if prepared is not MISSING:
+                    out[k] = prepared
                 continue
             if _is_secret_refusal(k):
                 raise TypeError(
@@ -139,8 +152,21 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
                 out[_json_key(k)] = prepared
         return out
     if isinstance(obj, (list, tuple, set, frozenset)):
+        if convert is None:
+            res: list[Any] = []
+            for v in obj:
+                vtp = type(v)
+                if vtp in _PLAIN_TYPES:
+                    res.append(v)
+                elif vtp is datetime or vtp is date:
+                    res.append(v.isoformat())
+                elif vtp is UUID:
+                    res.append(str(v))
+                elif (item := prepare_for_json(v)) is not MISSING:
+                    res.append(item)
+            return res
         return [item for item in (prepare(v) for v in obj) if item is not MISSING]
-    to_json = getattr(type(obj), "__karu_json__", None)
+    to_json = getattr(tp, "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
         return prepare(to_json(obj))
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):

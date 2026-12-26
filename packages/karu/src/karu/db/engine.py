@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from decimal import Decimal
 from typing import Any
+from urllib.parse import unquote
 
 import sqlalchemy as sa
 from sqlalchemy import event
@@ -171,15 +172,62 @@ def create_async_db_engine(
     return engine, dialect_name
 
 
-async def open_connection(engine: AsyncEngine, dialect_name: str) -> AsyncConnection:
+async def _pg_set_default_readonly(driver: Any, *, read_only: bool) -> None:
+    sql = (
+        "SET default_transaction_read_only = on"
+        if read_only
+        else "SET default_transaction_read_only = off"
+    )
+    was_autocommit = driver.autocommit
+    if not was_autocommit:
+        await driver.set_autocommit(True)
+    try:
+        await driver.execute(sql)
+    finally:
+        if not was_autocommit:
+            await driver.set_autocommit(False)
+
+
+async def _sync_readonly_mode(conn: AsyncConnection, dialect_name: str, *, read_only: bool) -> None:
+    """Switch a pooled connection between read-only and read-write only when its mode changes."""
+    if dialect_name == "sqlite":
+        if is_sqlite_memory(unquote(str(conn.engine.url))):
+            return
+        info = conn.info
+        if bool(info.get("karu_query_only", False)) == read_only:
+            return
+        driver: Any = (await conn.get_raw_connection()).driver_connection
+        await driver.execute("PRAGMA query_only = ON" if read_only else "PRAGMA query_only = OFF")
+        info["karu_query_only"] = read_only
+    elif dialect_name == "postgresql":
+        info = conn.info
+        if bool(info.get("karu_pg_readonly", False)) == read_only:
+            return
+        driver = (await conn.get_raw_connection()).driver_connection
+        if driver is not None and hasattr(driver, "execute"):
+            await _pg_set_default_readonly(driver, read_only=read_only)
+            info["karu_pg_readonly"] = read_only
+
+
+async def open_connection(
+    engine: AsyncEngine, dialect_name: str, *, read_only: bool = False
+) -> AsyncConnection:
     """Check a connection out of the pool, raising connection failures as ``DBError``.
 
     The pool replaces its own stale connections; this retries a new one that is dropped once.
     """
     for attempt in range(2):
+        conn: AsyncConnection | None = None
         try:
-            return await engine.connect()
+            conn = await engine.connect()
+            await _sync_readonly_mode(conn, dialect_name, read_only=read_only)
+            return conn
         except BaseException as exc:
+            if conn is not None:
+                with contextlib.suppress(Exception):
+                    await conn.invalidate(exc)
+                with contextlib.suppress(Exception):
+                    await conn.close()
             if not _is_connect_exc(exc):
                 raise
             if attempt == 0 and is_connection_lost(exc):
@@ -244,6 +292,12 @@ async def execute_standalone[T](
         try:
             conn = await engine.connect()
             if is_write:
+                try:
+                    await _sync_readonly_mode(conn, db.dialect.name, read_only=False)
+                except BaseException as sync_exc:
+                    with contextlib.suppress(Exception):
+                        await conn.invalidate(sync_exc)
+                    raise
                 async with (await begin_as_writer(conn)).begin():
                     return await fn(conn)
             read_conn = await _standalone_read_conn(conn, db.dialect.name, retry=retry)

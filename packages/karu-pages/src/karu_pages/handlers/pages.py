@@ -169,6 +169,7 @@ async def store(request: Request) -> Response:
             old_input={"title": form.title, "slug": slug, "description": form.description},
         ) from exc
 
+    await forget_page_cache(slug, loc)
     await emit(
         PageSaved(
             page_id=page.id,

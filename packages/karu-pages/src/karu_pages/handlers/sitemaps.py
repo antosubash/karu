@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
 from xml.sax.saxutils import escape as xml_escape
 
 import sqlalchemy as sa
-from karu import db, services_of
+from karu import db
 from karu.web import Request, Response
 
 from karu_pages.caching import get_cached_sitemap, put_cached_sitemap
 from karu_pages.models import Page
-from karu_pages.settings import Settings
-from karu_pages.urls import public_address
+from karu_pages.urls import page_url_path
 
 
 async def show(request: Request) -> Response:
@@ -28,7 +26,6 @@ async def show(request: Request) -> Response:
         resp.headers["Cache-Control"] = "public, max-age=300"
         return resp
 
-    settings = services_of(Settings)
     stmt = (
         sa.select(Page.slug, Page.locale, Page.is_homepage, Page.updated_at)
         .where(Page.status == "published", Page.noindex.is_(False))
@@ -39,14 +36,7 @@ async def show(request: Request) -> Response:
 
     entries: list[str] = []
     for slug, locale, is_homepage, updated_at in rows:
-        if is_homepage and settings.mount_homepage:
-            path = (
-                f"/?{urlencode({'locale': locale})}"
-                if locale and locale != settings.default_locale
-                else "/"
-            )
-        else:
-            path = public_address(slug, locale=locale) or ""
+        path = page_url_path(slug, locale=locale, is_homepage=bool(is_homepage)) or ""
         if not path:
             continue
         loc = xml_escape(f"{origin}{path}")

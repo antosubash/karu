@@ -57,6 +57,41 @@ def local(
     return moment.astimezone(resolve_timezone(tz))
 
 
+def from_wall_time(value: datetime, tz: str | tzinfo | None = None) -> datetime:
+    """Return what a clock in ``tz`` (default ``APP_TIMEZONE``) shows as an aware datetime.
+
+    A time that happens twice, when the clocks go back, is the first of the two. A time that the
+    clocks skip when they go forward raises a ``ValueError``. An aware value is returned as is.
+    """
+    if value.tzinfo is not None:
+        return value
+    zone = resolve_timezone(tz)
+    aware = value.replace(tzinfo=zone, fold=0)
+    try:
+        back = aware.astimezone(UTC).astimezone(zone)
+    except OverflowError:  # at the very start or end of Python's years
+        return aware
+    if back.replace(tzinfo=None) != value.replace(fold=0):
+        raise ValueError(f"{value:%H:%M} does not exist on {value.date()} in {zone}.")
+    return aware
+
+
+def to_datetime_local(value: str | datetime | None, tz: str | tzinfo | None = None) -> str:
+    """Return the value of an ``<input type="datetime-local">``: the time in ``tz``, to the minute.
+
+    ``tz`` is ``APP_TIMEZONE`` by default, and a moment without a zone is read as UTC. A string,
+    such as old input, is returned as it is, and ``None`` is ``""``.
+    """
+    if value is None or isinstance(value, str):
+        return value or ""
+    moment = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    try:
+        moment = moment.astimezone(resolve_timezone(tz))
+    except OverflowError:  # not in the years 1 to 9999 there
+        return ""
+    return moment.replace(tzinfo=None).isoformat(timespec="minutes")
+
+
 def parse(value: str | datetime | dt_date) -> datetime:
     """Parse an ISO-8601 string, date, or datetime into a timezone-aware UTC datetime."""
     if isinstance(value, datetime):

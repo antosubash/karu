@@ -9,6 +9,7 @@ from karu.dates.calendar import (
     diff_in_days,
     diff_in_seconds,
     end_of_day,
+    from_wall_time,
     is_future,
     is_past,
     is_today,
@@ -16,6 +17,7 @@ from karu.dates.calendar import (
     now,
     parse,
     start_of_day,
+    to_datetime_local,
     today,
 )
 
@@ -28,6 +30,7 @@ __all__ = [
     "diff_in_days",
     "diff_in_seconds",
     "end_of_day",
+    "from_wall_time",
     "is_future",
     "is_past",
     "is_today",
@@ -35,5 +38,6 @@ __all__ = [
     "now",
     "parse",
     "start_of_day",
+    "to_datetime_local",
     "today",
 ]

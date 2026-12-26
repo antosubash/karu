@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from admin_app import Base, Browser, User, app_options
 from karu import db, orm
+from karu.dates import now
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
 from karu.testing import record_queries
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from karu_admin import AdminPackage, Resource, anyone
 from karu_admin.resources import sections_of
+from karu_admin.rules import no_one
 
 
 class Note(orm.SoftDeletes, Base):
@@ -236,6 +238,30 @@ async def test_a_record_that_loads_a_relation_by_subquery_is_locked(database: st
             done = await client.post(f"/admin/data/clippings/{action}/1")
             done.assert_redirect(f"/admin/data/clippings{back}")
         assert await _count(Clipping) == 1
+
+
+async def test_a_deleted_record_keeps_its_name_and_says_that_it_is_deleted(database: str) -> None:
+    async with _open(database, Resource(Note, title=Note.text, can_delete=anyone)) as client:
+        page = (await client.get("/admin/data/notes/show/1")).assert_ok()
+        page.assert_dont_see("This record is deleted")
+        (await client.post("/admin/data/notes/delete/1")).assert_redirect()
+        page = (await client.get("/admin/data/notes/show/1")).assert_ok()
+        page.assert_see("<h1>Milk</h1>").assert_see_text("This record is deleted")
+
+
+@pytest.mark.parametrize(("restorable", "found"), [(True, "1 record"), (False, "0 records")])
+async def test_a_search_among_deleted_records_names_only_what_may_be_seen(
+    database: str, restorable: bool, found: str
+) -> None:
+    notes = Resource(Note, title=Note.text, can_delete=anyone if restorable else no_one)
+    async with _open(database, notes, Resource(Clipping, can_delete=anyone)) as client:
+        async with db.session() as session:
+            session.add(Clipping(note_id=1))
+        (await client.post("/admin/data/clippings/delete/1")).assert_redirect()
+        async with db.session() as session:
+            await session.execute(sa.update(Note).values(deleted_at=now()))
+        page = (await client.get("/admin/data/clippings?deleted=1&q=Milk")).assert_ok()
+        page.assert_see_text(found)
 
 
 async def test_a_note_whose_text_was_used_again_stays_deleted(database: str) -> None:

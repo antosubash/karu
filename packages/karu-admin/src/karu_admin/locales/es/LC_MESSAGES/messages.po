@@ -1012,3 +1012,6 @@ msgstr "Primero indica de quién es el registro. Las opciones del resto del form
 
 msgid "Sort by"
 msgstr "Ordenar por"
+
+msgid "This record is deleted."
+msgstr "Este registro está eliminado."

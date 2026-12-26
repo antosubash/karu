@@ -53,7 +53,7 @@ async def index(request: Request) -> Response:
 
 
 async def _names(changes: list[AdminChange], linked: set[str]) -> dict[tuple[str, str], str]:
-    """Return the titles of the changed records that are still there, by section and target."""
+    """Return the titles of the changed records that the panel shows, by section and target."""
     targets: dict[str, set[str]] = {}
     for change in changes:
         if change.section in linked:

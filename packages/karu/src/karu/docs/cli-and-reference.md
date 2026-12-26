@@ -105,7 +105,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:notification <Name>` | `app/notifications/<snake>.py` |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` (appended to `WORKFLOWS`) |
 | `make:mail <Name>` | `app/mails/<snake>.py` |
-| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`; adds `AI_MODEL` to `.env.example`) |
+| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`; adds `AI_MODEL` to `.env.example` if the file doesn't name it) |
 | `make:package <name>` | New sibling distribution `karu-<name>/` (never overwrites) |
 
 ### Field Syntax for `make:model` and `make:migration`

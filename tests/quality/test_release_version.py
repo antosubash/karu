@@ -103,7 +103,7 @@ def test_a_version_that_cannot_be_published_stops_the_release(
 def test_karu_is_published_after_its_add_ons_and_a_dry_run_publishes_nothing() -> None:
     workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     jobs = yaml.safe_load(workflow)["jobs"]
-    add_ons = {"publish-admin", "publish-pages"}
+    add_ons = {"publish-admin", "publish-pages", "publish-teams"}
 
     assert add_ons < set(jobs["publish-pypi"]["needs"])
     for name in (*add_ons, "publish-pypi"):

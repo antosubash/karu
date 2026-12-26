@@ -76,7 +76,7 @@ async def test_the_name_of_a_team_can_not_pass_for_something_else() -> None:
     for body in (message.html, message.text or ""):
         assert "evil.example" not in body
         assert "ok@evil" not in body
-    # A line break ends in a header, and the others hide or turn around the text.
+    # A line break would end a header, and the others break or turn around the text.
     message = await _mail_for("A\r\nBcc: b@example.com\x00\u202e Inc.")
     assert message.subject == "Shop & Co: invitation to the team “A Bcc: b@example.com Inc.”"
     assert "\x00" not in (message.text or "")

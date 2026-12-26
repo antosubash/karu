@@ -6,8 +6,6 @@ You can use only the roles, or also [teams](#teams): groups of users that keep t
 
 ## Add it to an app
 
-> This package is not on PyPI yet. The changelog will say which release has it.
-
 ```bash
 uv add karu-teams
 ```

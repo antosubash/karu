@@ -203,8 +203,11 @@ jobs:
           KARU_TEST_SMTP_HOST: localhost
           KARU_TEST_SMTP_PORT: "1025"
           KARU_TEST_MAILPIT_API: http://localhost:8025
-      - if: matrix.python-version == '3.13'
-        run: uv run --with pip-audit pip-audit --desc on
+
+  audit:
+    needs: scope
+    if: needs.scope.outputs.run != 'docs'
+    uses: ./.github/workflows/audit.yml
 
   e2e:
     needs: scope

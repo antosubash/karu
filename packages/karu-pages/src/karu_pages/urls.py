@@ -75,8 +75,20 @@ def preview_mark(page: Page) -> str:
 
 def admin_path(request: Request) -> str:
     """Return the mounted admin dashboard URL when ``AdminPackage`` is installed, else ``""``."""
+    return _mounted_path(request, "admin.dashboard")
+
+
+def studio_path(request: Request) -> str:
+    """Return the content studio's URL when ``ContentPackage`` is installed, else ``""``."""
+    # An app can have a ``content.index`` of its own, but hardly the studio's session check too.
+    if not request.app.urls.has("content.session.show"):
+        return ""
+    return _mounted_path(request, "content.index")
+
+
+def _mounted_path(request: Request, name: str) -> str:
     try:
-        return request.app.urls.route_path("admin.dashboard")
+        return request.app.urls.route_path(name)
     except KeyError:  # no such route, or one that needs parameters we don't have
         return ""
 

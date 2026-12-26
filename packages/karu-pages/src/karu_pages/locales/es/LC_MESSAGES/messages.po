@@ -1883,3 +1883,6 @@ msgid_plural "Restored {n} pages."
 msgstr[0] "Se restauró {n} página."
 msgstr[1] "Se restauraron {n} páginas."
 msgstr[2] "Se restauraron {n} páginas."
+
+msgid "Content studio"
+msgstr "Estudio de contenido"

@@ -178,3 +178,12 @@ async def test_an_issue_in_a_language_the_app_lacks_is_mailed_in_the_contents(
             sent = mail.sent_messages()
         assert len(sent) == 2
         assert all("Cancelar suscripción" in (message.html or "") for message in sent)
+
+
+async def test_the_page_builder_links_to_the_studio() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        await sign_in(client)
+        page = (await client.get("/builder")).assert_ok()
+
+    page.assert_see('href="/content-studio"')

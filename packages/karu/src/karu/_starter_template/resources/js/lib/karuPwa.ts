@@ -11,8 +11,15 @@ export interface PwaState {
   canShare: boolean;
   online: boolean;
   /** How many forms of this person wait for a connection, or were not accepted. When their
-   * session has `expired`, the forms wait until they have logged in again. */
-  queue?: Readonly<{ waiting: number; refused: number; expired: boolean }>;
+   * session has `expired`, the forms wait until they have logged in again. `sent`: all that
+   * waited has arrived. `failed`: the last one could not be kept. */
+  queue?: Readonly<{
+    waiting: number;
+    refused: number;
+    expired: boolean;
+    sent: boolean;
+    failed: boolean;
+  }>;
 }
 
 export interface QueuedForm {
@@ -21,7 +28,11 @@ export interface QueuedForm {
   method: string;
   label: string;
   data: Record<string, unknown>;
+  /** What the person saw in a form with `data-pwa-queue`: pairs of a label and a text. */
+  fields?: [label: string, text: string][];
   created: number;
+  /** False for a form that another guest of this device may have typed: don't show its `data`. */
+  isOfThisVisit: boolean;
   state: "waiting" | "refused";
   /** The answer to a refused one. */
   message?: string;
@@ -52,6 +63,8 @@ export interface KaruPwa extends EventTarget {
   queued(): Promise<QueuedForm[]>;
   discard(id: string): Promise<void>;
   retry(id: string): Promise<void>;
+  /** Open Karu's list of these forms. Missing with `PWA(form_notice=False)`. */
+  showQueue?(): Promise<void>;
 }
 
 declare global {

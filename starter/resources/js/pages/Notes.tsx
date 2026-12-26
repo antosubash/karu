@@ -145,11 +145,6 @@ export default function Notes({ notes }: NotesProps) {
             {notKept ? (
               <p role="alert">{_("The server could not be reached. Please try again.")}</p>
             ) : null}
-            {queue?.waiting ? (
-              <p role="status" className="mt-3 text-sm text-ink-muted">
-                {_("Saved on this device. It is sent when you are online.")}
-              </p>
-            ) : null}
             {queue?.refused ? (
               <p role="alert">
                 {_("A note from when you were offline was not accepted.")}{" "}

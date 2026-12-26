@@ -190,6 +190,8 @@ async def _pg_set_default_readonly(driver: Any, *, read_only: bool) -> None:
 
 async def _sync_readonly_mode(conn: AsyncConnection, dialect_name: str, *, read_only: bool) -> None:
     """Switch a pooled connection between read-only and read-write only when its mode changes."""
+    if not hasattr(conn, "info") or not hasattr(conn, "engine"):
+        return
     if dialect_name == "sqlite":
         if is_sqlite_memory(unquote(str(conn.engine.url))):
             return

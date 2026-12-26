@@ -1,6 +1,7 @@
 {% extends "admin::layout" %}
 {% block title %}{{ _("Cache") }}{% endblock %}
 {% block content %}
+<p class="hint">{{ _("Saved results that make the app faster. You rarely need to clear them.") }}</p>
 <div class="scroll" role="region" aria-label="{{ _('Cache') }}" tabindex="0">
   <table>
     <thead>

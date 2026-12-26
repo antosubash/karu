@@ -135,8 +135,8 @@
   const mediaModalEl = document.getElementById("kp-media-modal");
   const mediaModalBodyEl = document.getElementById("kp-media-modal-body");
   const mediaModalCloseBtn = document.getElementById("kp-media-modal-close");
-  const syncedSlugsListEl = document.getElementById("kp-synced-slugs-list");
-  const menuSlugsListEl = document.getElementById("kp-menu-slugs-list");
+  // What a block can show by name: filled once loaded, null until then.
+  const choices = { synced: null, menus: null };
   const editorEl = document.getElementById("kp-editor");
   const sessionBannerEl = document.getElementById("kp-session-banner");
   const sessionMessageEl = document.getElementById("kp-session-message");
@@ -1586,18 +1586,21 @@
       return group;
     }
 
+    const listed =
+      prop.name === "synced_slug"
+        ? choices.synced
+        : prop.name === "menu_slug" || prop.name === "bottom_menu_slug"
+          ? choices.menus
+          : null;
+    if (listed) {
+      group.appendChild(buildSlugSelect(inputId, currentVal, listed, onChange));
+      return group;
+    }
+
     const input = document.createElement("input");
     input.id = inputId;
     input.type = prop.kind === "number" ? "number" : prop.kind === "url" ? "url" : "text";
     if (prop.kind === "number") input.step = "any";
-    if (prop.name === "synced_slug" && syncedSlugsListEl) {
-      input.setAttribute("list", "kp-synced-slugs-list");
-    } else if (
-      (prop.name === "menu_slug" || prop.name === "bottom_menu_slug") &&
-      menuSlugsListEl
-    ) {
-      input.setAttribute("list", "kp-menu-slugs-list");
-    }
     input.value = currentVal == null ? "" : String(currentVal);
     if (prop.placeholder) input.placeholder = prop.placeholder;
     if (prop.min_value !== undefined) input.min = String(prop.min_value);
@@ -1615,6 +1618,27 @@
     });
     group.appendChild(input);
     return group;
+  }
+
+  // A list to pick from, so that nobody has to type an address name.
+  function buildSlugSelect(id, current, listed, onChange) {
+    const sel = document.createElement("select");
+    sel.id = id;
+    const value = current == null ? "" : String(current);
+    const add = (slug, text) => {
+      const option = document.createElement("option");
+      option.value = slug;
+      option.textContent = text;
+      option.selected = slug === value;
+      sel.appendChild(option);
+    };
+    add("", listed.length ? labels.choose_one || "Choose…" : labels.nothing_to_choose || "None yet");
+    for (const item of listed) add(item.slug, item.label);
+    if (value && !listed.some((item) => item.slug === value)) {
+      add(value, `${value} (${labels.not_found || "not found"})`);
+    }
+    sel.addEventListener("change", () => onChange(sel.value));
+    return sel;
   }
 
   function buildItemsControl(blockId, initialItems, prop) {
@@ -1799,35 +1823,33 @@
 
   // ===================== TOOLBAR & SHORTCUTS =====================
 
-  async function loadSyncedSlugs() {
-    if (!syncedSlugsListEl || !urls.synced_blocks) return;
+  // Fills ``choices`` and draws the settings again, unless someone is typing in them.
+  async function loadChoices(kind, url, label) {
+    if (!url) return;
     try {
-      const payload = await getJson(urls.synced_blocks);
-      syncedSlugsListEl.textContent = "";
-      for (const item of payload.items || []) {
-        const opt = document.createElement("option");
-        opt.value = item.slug;
-        opt.label = item.name;
-        syncedSlugsListEl.appendChild(opt);
+      const items = [];
+      let page = 0;
+      let last = 1;
+      // Every page of the list: what is left out could not be picked at all.
+      while (page < last) {
+        page += 1;
+        const payload = await getJson(`${url}?page=${page}`);
+        items.push(...(payload.items || []));
+        last = payload.last_page || 1;
+      }
+      // One entry for each address name, named in the page's language if it has that one.
+      const bySlug = new Map();
+      for (const item of items) {
+        if (!bySlug.has(item.slug) || item.locale === state.page.locale) {
+          bySlug.set(item.slug, { slug: item.slug, label: label(item) });
+        }
+      }
+      choices[kind] = [...bySlug.values()];
+      if (!document.getElementById("kp-inspector").contains(document.activeElement)) {
+        renderInspector();
       }
     } catch (_err) {
-      // Optional autocomplete; ignore network hiccups.
-    }
-  }
-
-  async function loadMenuSlugs() {
-    if (!menuSlugsListEl || !urls.menus) return;
-    try {
-      const payload = await getJson(urls.menus);
-      menuSlugsListEl.textContent = "";
-      for (const item of payload.items || []) {
-        const opt = document.createElement("option");
-        opt.value = item.slug;
-        opt.label = `${item.name} (${item.locale})`;
-        menuSlugsListEl.appendChild(opt);
-      }
-    } catch (_err) {
-      // Optional autocomplete; ignore network hiccups.
+      // The field stays a text box.
     }
   }
 
@@ -2439,7 +2461,7 @@
     zoneEl.textContent = `${labels.time_zone || "Times are in your time zone"}: ${zone}`;
   }
   syncPageMetaUI();
-  loadSyncedSlugs();
-  loadMenuSlugs();
+  loadChoices("synced", urls.synced_blocks, (item) => item.name);
+  loadChoices("menus", urls.menus, (item) => item.name);
   offerDraft();
 })();

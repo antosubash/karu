@@ -51,7 +51,8 @@ async def index(request: Request) -> Response:
                         "block_count": len(item.blocks or ()),
                     }
                     for item in paged.items
-                ]
+                ],
+                "last_page": paged.last_page,
             }
         )
     async with db.session(read_only=True) as session:

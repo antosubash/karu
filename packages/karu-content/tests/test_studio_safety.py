@@ -6,6 +6,7 @@ import asyncio
 import re
 import time
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,8 +20,10 @@ from content_app import (
     csrf_from,
     sign_in,
 )
-from karu import db
+from karu import Routes, db
+from karu.routing import Router
 from karu.testing import MailFake, postgres_schema
+from karu.web import Request, Response, html
 
 from karu_content import (
     Collection,
@@ -437,3 +440,17 @@ async def test_the_entry_list_keeps_its_filters_across_pages_and_says_what_was_d
         )
         await client.post(f"/content-studio/entries/{entry_id}/delete", data={"_token": token})
         (await client.get("/content-studio")).assert_see("Entry deleted.")
+
+
+async def test_the_studio_links_back_to_the_admin_panel() -> None:
+    async def nothing(_request: Request) -> Response:
+        return html("")
+
+    def web(router: Router) -> None:
+        router.get("/admin", nothing).name("admin.dashboard")  # as karu-admin names it
+
+    options = replace(app_options(), routes=Routes(web=web))
+    async with Browser(options) as client, client.refresh_database():
+        await create_user(client)
+        await sign_in(client)
+        (await client.get("/content-studio/")).assert_ok().assert_see('href="/admin">Admin</a>')

@@ -40,7 +40,7 @@ karu admin:grant ada@example.com
 
 Nobody can use the panel until an admin is added. If there is no account with that address, the command asks whether to create one, then for a name and a password. Both `admin:setup` and `admin:grant` can create accounts for models that build on `orm.Model` whose other required fields are text or yes-or-no, such as `is_staff`. In an app with other models or other required fields, create the account first and sign in with it during setup or grant it with `admin:grant`. Only a yes (`y`, `yes`, `true` or `1`) creates it on the command line, so without input `admin:grant` creates nothing. Open `/admin` and sign in.
 
-If the app also has the [page builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages), the panel's menu links to it, and the builder links back. You sign in once for both. Each link is shown to everyone who is signed in there; the other side still checks who may use it.
+If the app also has the [page builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages) or the [content studio](https://github.com/antosubash/karu/tree/main/packages/karu-content), the panel's menu links to them, and they link back. You sign in once for all. Each link is shown to everyone who is signed in there; the other side still checks who may use it.
 
 In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the panel is part of the installed app. Its pages are never stored on the device.
 
@@ -313,7 +313,7 @@ A mistake in these stops the app at startup.
 
 **What protects them:** all that protects the panel's own pages. That is the sign-in, `can_enter`, the CSRF check, the content policy, no caching, and the panel's error pages. `can_view` is asked on every request, so your handlers don't ask it again. It can only narrow who gets in: `can_enter` counts first. Check in the handler what depends on a record. The app's own middleware doesn't run, and a route can't use `without()`, `stack()`, `shareable()` or a WebSocket.
 
-**Templates** extend `admin::layout` and fill the blocks `title` and `content`. `page()` adds what the layout needs, and its values win over yours, such as `menu`. `view()` and `router.view()` show the menu on added pages too, but there your values win: don't pass one called `menu`, `added_pages`, `builder_path`, `can_operate`, `has_features`, `has_workflows` or `admin_here`. A package brings its templates with `r.views("teams", folder)`, renders them as `page("teams::index", ...)`, and brings its translations with `r.translations(folder)`. The content policy allows no scripts and no styles in the page, so use these classes of the panel's stylesheet:
+**Templates** extend `admin::layout` and fill the blocks `title` and `content`. `page()` adds what the layout needs, and its values win over yours, such as `menu`. `view()` and `router.view()` show the menu on added pages too, but there your values win: don't pass one called `menu`, `added_pages`, `builder_path`, `studio_path`, `can_operate`, `has_features`, `has_workflows` or `admin_here`. A package brings its templates with `r.views("teams", folder)`, renders them as `page("teams::index", ...)`, and brings its translations with `r.translations(folder)`. The content policy allows no scripts and no styles in the page, so use these classes of the panel's stylesheet:
 
 | For | Write |
 | --- | --- |

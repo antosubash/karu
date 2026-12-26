@@ -1,6 +1,7 @@
 {% extends "admin::layout" %}
 {% block title %}{{ _("Workflows") }}{% endblock %}
 {% block content %}
+<p class="hint">{{ _("Work that runs in several steps. Open a run to see how far it got, to continue it or to cancel it.") }}</p>
 <nav class="kinds" aria-label="{{ _('Status') }}">
   {% for tab in tabs %}
   <a href="{{ tab.url }}"{% if tab.open %} aria-current="page"{% endif %}>{{ tab.label }}</a>

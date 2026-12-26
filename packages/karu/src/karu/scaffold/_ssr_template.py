@@ -179,7 +179,8 @@ _BASE_HTML = """\
 {{ _("Install app") }}</button></p>
     <p class="install muted" data-pwa-install-help hidden>\
 {{ _('To install this app, open the share menu and choose "Add to Home Screen".') }}
-      <button type="button" class="quiet" data-pwa-install-dismiss>{{ _("Dismiss") }}</button></p>
+      <button type="button" class="quiet" data-pwa-install-dismiss aria-label="{{ _("Dismiss") }}">
+        <span aria-hidden="true">&times;</span></button></p>
   </main>
   <p class="offline warning" role="status" data-pwa-offline hidden>{{ _("You are offline.") }}</p>
 </body>

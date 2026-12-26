@@ -1,3 +1,5 @@
+{# Visitors get no hint about a picture nobody chose. #}
+{% if props.src or editing %}
 <figure class="kp-block kp-container kp-image">
   {% if props.src %}
   <div class="kp-image-frame kp-aspect-{{ props.aspect }}{% if props.rounded %} kp-rounded{% endif %}">
@@ -10,3 +12,4 @@
   {% endif %}
   {% if props.caption %}<figcaption class="kp-image-caption">{{ props.caption }}</figcaption>{% endif %}
 </figure>
+{% endif %}

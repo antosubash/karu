@@ -110,6 +110,7 @@ async def test_a_long_list_is_not_offered(database: str, monkeypatch: Any) -> No
     async with _panel(database, Resource(Customer), _VISITS) as client:
         page = await client.get("/admin/data/visits/new")
         page.assert_dont_see("<option").assert_see('type="number"')
+        page.assert_see_text("Type the key that the list of Customers shows")
 
 
 class Code(Base):

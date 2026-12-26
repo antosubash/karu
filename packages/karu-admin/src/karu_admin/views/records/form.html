@@ -14,7 +14,7 @@
   {% if marks.value %}<input type="hidden" name="{{ marks.name }}" value="{{ marks.value }}">{% endif %}
   {% for item in inputs %}
   {% set id = "field-" ~ item.name %}
-  {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.insists %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}{% endset %}
+  {% set common %}id="{{ id }}" name="{{ item.name }}"{% if item.insists %} required{% endif %}{% if item.problems %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% elif item.hint %} aria-describedby="{{ id }}-hint"{% endif %}{% endset %}
   <label for="{{ id }}">{{ _(item.label) }}{% if item.optional_hint %} <span class="optional">{{ _("optional, otherwise {value}", value=item.otherwise) if item.otherwise else _("optional") }}</span>{% endif %}</label>
   {% if item.kind == "choice" %}
   <select {{ common }}>
@@ -40,6 +40,7 @@
   {% else %}
   <input {{ common }} type="{{ item.kind }}"{% if item.kind != "date" %} step="1"{% endif %} value="{{ item.value }}">
   {% endif %}
+  {% if item.hint %}<p class="hint" id="{{ id }}-hint">{{ item.hint }}</p>{% endif %}
   {% if item.problems %}<p class="wrong" id="{{ id }}-problem">{{ item.problems | join(" ") }}</p>{% endif %}
   {% endfor %}
   <p class="buttons"><button type="submit">{{ _("Continue") if asks_tenant else _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></p>

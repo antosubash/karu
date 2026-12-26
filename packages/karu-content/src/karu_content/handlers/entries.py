@@ -13,6 +13,7 @@ from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, redirect
+from karu_pages.urls import admin_path
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, validate_custom_fields
@@ -58,8 +59,7 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
         "timezone": str(app.config.app.timezone),
         "collections": settings.collections,
         "enable_newsletter": settings.enable_newsletter,
-        "has_admin": app.urls.has("admin.index"),
-        "admin_url": app.urls.route_path("admin.index") if app.urls.has("admin.index") else None,
+        "admin_url": admin_path(request),
         "has_pages": app.urls.has("pages.index"),
         "pages_url": app.urls.route_path("pages.index") if app.urls.has("pages.index") else None,
         "brand": settings.brand_of(app),

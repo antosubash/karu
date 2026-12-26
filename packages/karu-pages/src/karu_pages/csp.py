@@ -8,16 +8,15 @@ from karu import services_of
 from karu.middleware import Next, SecurityHeaders
 from karu.web import Request, Response
 
+from karu_pages.blocks import player_hosts
 from karu_pages.settings import Settings
 
 
 def _frame_src(allowed_embed_hosts: Sequence[str], frame_self: bool) -> str:
     hosts = sorted(
-        {
-            f"https://{host.strip().lower()}"
-            for host in allowed_embed_hosts
-            if host and host.strip() and " " not in host and ";" not in host
-        }
+        f"https://{host}"
+        for host in player_hosts(allowed_embed_hosts)
+        if host and " " not in host and ";" not in host
     )
     sources = ["'self'", *hosts] if frame_self else hosts
     return "frame-src " + " ".join(sources) if sources else "frame-src 'none'"

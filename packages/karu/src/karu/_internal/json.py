@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from functools import lru_cache, partial
+from functools import lru_cache
 from typing import Any, ClassVar, NoReturn
 from uuid import UUID
 
@@ -40,6 +40,11 @@ class SecretStr(pydantic.SecretStr):
 
 #: Types that JSON has as they are. Subclasses, such as an ``IntEnum``, are not among them.
 _PLAIN_TYPES = frozenset({type(None), bool, int, float, str})
+
+
+#: Exact types that ``pydantic_core.to_json`` serializes identically to ``prepare_for_json``
+#: and that can never be secret or hidden subclasses (exact ``type()`` match only).
+_DIRECT_TYPES = frozenset({type(None), bool, int, float, str, date, UUID})
 
 
 def _refuse_secret(value: object) -> NoReturn:
@@ -172,20 +177,153 @@ def _prepare_dict_items(items: Any) -> dict[str, Any]:
     return out
 
 
-def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
-    """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
+def _check_non_str_key(key: Any) -> str:
+    if _is_secret_refusal(key):
+        raise TypeError(
+            f"Refusing to serialize secret dict key of type {type(key).__name__} to JSON."
+        )
+    if bool(getattr(type(key), "__karu_hidden__", False)):
+        raise TypeError(
+            f"Refusing to serialize hidden dict key of type {type(key).__name__} to JSON."
+        )
+    return _json_key(key)
+
+
+def _prepare_dict_cow(obj: dict[Any, Any]) -> dict[str, Any]:
+    """Copy-on-write preparation for an exact ``dict`` headed to ``pydantic_core.to_json``."""
+    it = iter(obj.items())
+    for k, v in it:
+        if type(k) is not str:
+            rebuilt: dict[str, Any] = {}
+            for pk, pv in obj.items():
+                if pk is k:
+                    break
+                rebuilt[pk] = pv
+            key_str = _check_non_str_key(k)
+            nv = _prepare(v, None, True)
+            if nv is not MISSING:
+                rebuilt[key_str] = nv
+            for rk, rv in it:
+                rkey = rk if type(rk) is str else _check_non_str_key(rk)
+                nv = _prepare(rv, None, True)
+                if nv is not MISSING:
+                    rebuilt[rkey] = nv
+            return rebuilt
+        vtp = type(v)
+        if vtp in _DIRECT_TYPES:
+            continue
+        if v is MISSING:
+            nv = MISSING
+        elif vtp is datetime:
+            nv = v.isoformat()
+        elif vtp is Decimal:
+            nv = _format_decimal(v)
+        else:
+            nv = _prepare(v, None, True)
+            if nv is v and nv is not MISSING:
+                continue
+        out = obj.copy()
+        if nv is MISSING:
+            del out[k]
+        else:
+            out[k] = nv
+        for rk, rv in it:
+            if type(rk) is not str:
+                # Preserve exact insertion order AND reuse already-prepared values in ``out``.
+                rebuilt = {}
+                for pk in obj:
+                    if pk is rk:
+                        break
+                    if pk in out:
+                        rebuilt[pk] = out[pk]
+                key_str = _check_non_str_key(rk)
+                nv = _prepare(rv, None, True)
+                if nv is not MISSING:
+                    rebuilt[key_str] = nv
+                for tk, tv in it:
+                    tkey = tk if type(tk) is str else _check_non_str_key(tk)
+                    nv = _prepare(tv, None, True)
+                    if nv is not MISSING:
+                        rebuilt[tkey] = nv
+                return rebuilt
+            rvtp = type(rv)
+            if rvtp in _DIRECT_TYPES:
+                continue
+            if rv is MISSING:
+                del out[rk]
+            elif rvtp is datetime:
+                out[rk] = rv.isoformat()
+            elif rvtp is Decimal:
+                out[rk] = _format_decimal(rv)
+            else:
+                nv = _prepare(rv, None, True)
+                if nv is MISSING:
+                    del out[rk]
+                elif nv is not rv:
+                    out[rk] = nv
+        return out
+    return obj
+
+
+def _prepare_list_cow(obj: list[Any]) -> list[Any]:
+    """Copy-on-write preparation for an exact ``list`` headed to ``pydantic_core.to_json``."""
+    for i, v in enumerate(obj):
+        vtp = type(v)
+        if vtp in _DIRECT_TYPES:
+            continue
+        if v is MISSING:
+            nv: Any = MISSING
+        elif vtp is datetime:
+            nv = v.isoformat()
+        elif vtp is Decimal:
+            nv = _format_decimal(v)
+        else:
+            nv = _prepare(v, None, True)
+            if nv is v and nv is not MISSING:
+                continue
+        out = obj[:i]
+        if nv is not MISSING:
+            out.append(nv)
+        for rv in obj[i + 1 :]:
+            rvtp = type(rv)
+            if rvtp in _DIRECT_TYPES:
+                out.append(rv)
+            elif rv is MISSING:
+                continue
+            elif rvtp is datetime:
+                out.append(rv.isoformat())
+            elif rvtp is Decimal:
+                out.append(_format_decimal(rv))
+            elif (item := _prepare(rv, None, True)) is not MISSING:
+                out.append(item)
+        return out
+    return obj
+
+
+def _prepare(obj: Any, convert: Callable[[Any], Any] | None, direct: bool) -> Any:
+    """Normalize Karu wrappers, hidden fields, and fail closed on secret types.
+
+    When ``direct`` is True (``convert`` is None), exact ``dict``/``list`` containers are prepared
+    copy-on-write and exact ``date``/``UUID`` values are passed straight to ``pydantic_core``.
+    """
     tp = type(obj)
-    if obj is MISSING or (convert is None and tp in _PLAIN_TYPES):
+    if direct:
+        if tp in _DIRECT_TYPES or obj is MISSING:
+            return obj
+        if tp is dict:
+            return _prepare_dict_cow(obj)
+        if tp is list:
+            return _prepare_list_cow(obj)
+    elif obj is MISSING or (convert is None and tp in _PLAIN_TYPES):
         return obj
     if _is_secret_refusal(obj):
         _refuse_secret(obj)
     if bool(getattr(tp, "__karu_hidden__", False)):
         return MISSING
-    prepare = prepare_for_json if convert is None else partial(prepare_for_json, convert=convert)
     if convert is not None:
         converted = convert(obj)
         if converted is not obj:
-            return prepare(converted)
+            return _prepare(converted, convert, False)
     if isinstance(obj, Decimal):
         return _format_decimal(obj)
     if isinstance(obj, (datetime, date)):
@@ -195,35 +333,29 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
-            if convert is None and type(k) is str:
-                vtp = type(v)
-                if vtp in _PLAIN_TYPES:
-                    out[k] = v  # most of what an API returns, so it skips the calls below
-                    continue
-                if vtp is datetime or vtp is date:
-                    out[k] = v.isoformat()
-                    continue
-                if vtp is UUID:
-                    out[k] = str(v)
-                    continue
-                prepared = prepare_for_json(v)
+            if type(k) is str:
+                if convert is None:
+                    vtp = type(v)
+                    if vtp in _PLAIN_TYPES:
+                        out[k] = v  # most of what an API returns, so it skips the calls below
+                        continue
+                    if vtp is datetime or vtp is date:
+                        out[k] = v.isoformat()
+                        continue
+                    if vtp is UUID:
+                        out[k] = str(v)
+                        continue
+                prepared = _prepare(v, convert, direct)
                 if prepared is not MISSING:
                     out[k] = prepared
                 continue
-            if _is_secret_refusal(k):
-                raise TypeError(
-                    f"Refusing to serialize secret dict key of type {type(k).__name__} to JSON."
-                )
-            if bool(getattr(type(k), "__karu_hidden__", False)):
-                raise TypeError(
-                    f"Refusing to serialize hidden dict key of type {type(k).__name__} to JSON."
-                )
-            prepared = prepare(v)
+            key_str = _check_non_str_key(k)
+            prepared = _prepare(v, convert, direct)
             if prepared is not MISSING:
-                out[_json_key(k)] = prepared
+                out[key_str] = prepared
         return out
     if isinstance(obj, (list, tuple, set, frozenset)):
-        if convert is None:
+        if convert is None and not direct:
             res: list[Any] = []
             for v in obj:
                 vtp = type(v)
@@ -233,15 +365,17 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
                     res.append(v.isoformat())
                 elif vtp is UUID:
                     res.append(str(v))
-                elif (item := prepare_for_json(v)) is not MISSING:
+                elif (item := _prepare(v, None, False)) is not MISSING:
                     res.append(item)
             return res
-        return [item for item in (prepare(v) for v in obj) if item is not MISSING]
+        return [item for item in (_prepare(v, convert, direct) for v in obj) if item is not MISSING]
     to_json = getattr(tp, "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
-        return prepare(to_json(obj))
+        return _prepare(to_json(obj), convert, direct)
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        prepared_fields = {name: prepare(value) for name, value in visible_fields(obj).items()}
+        prepared_fields = {
+            name: _prepare(value, convert, direct) for name, value in visible_fields(obj).items()
+        }
         return {name: val for name, val in prepared_fields.items() if val is not MISSING}
     if (
         convert is None
@@ -249,15 +383,22 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
         and not obj.model_extra
         and _dropped.get() is None
     ):
-        return _prepare_dict_items(obj.__dict__.items())
+        return (
+            _prepare_dict_cow(obj.__dict__) if direct else _prepare_dict_items(obj.__dict__.items())
+        )
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
-        return prepare(obj.model_dump(mode="python"))
+        return _prepare(obj.model_dump(mode="python"), convert, direct)
     if isinstance(obj, Enum):
-        return prepare(obj.value)
+        return _prepare(obj.value, convert, direct)
     if isinstance(obj, (deque, Iterator)):
         # The encoder accepts these too, and would write the hidden fields of models in them.
-        return prepare(list(obj))
+        return _prepare(list(obj), convert, direct)
     return obj
+
+
+def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
+    """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
+    return _prepare(obj, convert, False)
 
 
 def _json_fallback(obj: Any) -> NoReturn:
@@ -270,7 +411,7 @@ def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> byt
     ``convert`` may replace any value, at every depth, before its default encoding applies. It
     never gets secret or hidden values, and must return a value it already converted unchanged.
     """
-    prepared = prepare_for_json(obj, convert)
+    prepared = _prepare(obj, convert, convert is None)
     if prepared is MISSING:
         return b"null"
     return pydantic_core.to_json(prepared, fallback=_json_fallback)
@@ -287,7 +428,7 @@ def encode_client_json(obj: Any) -> bytes:
     JSON has no such numbers, and ``JSON.stringify`` does the same. ``encode_json`` keeps them, for
     values that Karu itself reads back.
     """
-    prepared = prepare_for_json(obj)
+    prepared = _prepare(obj, None, True)
     if prepared is MISSING:
         return b"null"
     return pydantic_core.to_json(prepared, inf_nan_mode="null", fallback=_json_fallback)

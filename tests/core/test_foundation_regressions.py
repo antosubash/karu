@@ -849,6 +849,85 @@ def test_hidden_primitive_subclass_is_omitted_from_json() -> None:
     }
 
 
+def test_encode_json_copy_on_write_preserves_caller_containers_and_key_order() -> None:
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from uuid import UUID
+
+    from pydantic import MISSING
+
+    from karu._internal.json import encode_client_json, encode_json_str
+
+    when = datetime(2026, 7, 1, 12, 30, 0, tzinfo=UTC)
+    uid = UUID("12345678-1234-5678-1234-567812345678")
+    row: dict[str, Any] = {
+        "id": 1,
+        "uid": uid,
+        "created_at": when,
+        "price": Decimal("1E+3"),
+        "omit": MISSING,
+        "tags": ["a", when, MISSING],
+    }
+    raw = encode_client_json(row)
+    assert raw == (
+        b'{"id":1,"uid":"12345678-1234-5678-1234-567812345678",'
+        b'"created_at":"2026-07-01T12:30:00+00:00","price":"1000",'
+        b'"tags":["a","2026-07-01T12:30:00+00:00"]}'
+    )
+    # Caller's dict and list must not be mutated.
+    assert row["created_at"] is when
+    assert row["price"] == Decimal("1E+3")
+    assert row["omit"] is MISSING
+    assert row["tags"] == ["a", when, MISSING]
+
+    # MISSING as the very first non-direct entry in a dict or list must still be omitted.
+    assert encode_json_str({"a": 1, "omit": MISSING}) == '{"a":1}'
+    assert encode_json_str([1, MISSING]) == "[1]"
+
+    # Non-string key after a dirty string key must preserve exact insertion order
+    # without re-consuming an iterator prepared earlier in the same dict.
+    mixed: dict[Any, Any] = {"when": when, "items": iter([1, 2, 3]), 1: "one", "after": True}
+    assert encode_json_str(mixed) == (
+        '{"when":"2026-07-01T12:30:00+00:00","items":[1,2,3],"1":"one","after":true}'
+    )
+
+
+def test_json_logger_uses_fast_serializer_with_structlog_fallback() -> None:
+    import io
+    import json
+
+    from karu.config.models import LogConfig
+    from karu.log.logger import create_logger
+
+    class Custom:
+        def __structlog__(self) -> dict[str, str]:
+            return {"kind": "custom"}
+
+    def attach_custom(_logger: Any, _method: str, event_dict: Any) -> Any:
+        # Attached after make_scrub_processor so _serialize_json_log's fallback=default runs.
+        event_dict["post_scrub"] = Custom()
+        return event_dict
+
+    stream = io.StringIO()
+    logger = create_logger(
+        LogConfig(format="json"), stream=stream, extra_processors=(attach_custom,)
+    )
+    logger.info("hello", count=3)
+    parsed = json.loads(stream.getvalue())
+    assert parsed["event"] == "hello"
+    assert parsed["post_scrub"] == {"kind": "custom"}
+    assert parsed["count"] == 3
+
+    # Lone surrogates and non-UTF-8 bytes fall back cleanly instead of crashing the logger.
+    edge_stream = io.StringIO()
+    create_logger(LogConfig(format="json"), stream=edge_stream).info(
+        "edge", surrogate="\ud800", raw=b"\xff\xfe"
+    )
+    edge_parsed = json.loads(edge_stream.getvalue())
+    assert edge_parsed["event"] == "edge"
+    assert edge_parsed["surrogate"] == "\ud800"
+
+
 async def test_waiting_for_a_task_that_just_finished_ends() -> None:
     """It is still in the set then, and a loop that never lets go would hang here."""
     group, go = BackgroundGroup(App(Options(env=read_testing_env()))), asyncio.Event()

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Installable apps (`karu.pwa`):** `Options(pwa=PWA())` with `{{ pwa_head() }}` in the layout makes an app installable: a web app manifest in the language of the page, icons drawn from the brand, a service worker and an offline page. Only `immutable` and `public` responses are kept on the device, never the pages of signed-in users. `data-pwa-install`, `data-pwa-share` and `data-pwa-offline` add controls without a script of your own. Off unless you set it; see the new guide "Installable Apps".
 - **Auth:** `ModelUsers.find_by_ids(user_ids)` loads multiple users in chunked primary-key batches.
 - **Benchmarks:** added `benchmarks/admin_cpu.py`, `benchmarks/teams_cpu.py`, and `benchmarks/scaling_cpu.py` covering `karu-admin`, `karu-teams`, large route tables, and large database tables.
 

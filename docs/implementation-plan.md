@@ -16,7 +16,7 @@ Karu is a learning experiment. It carries over the reference framework's design,
 
 | Status | What |
 | --- | --- |
-| **In scope** | The app core, HTTP, database and models, validation, auth, sessions, cache, storage on local disk, views and Inertia, events, queues, scheduling, workflows, broadcasting through Karu's own WebSocket server, feature flags, localization, notifications (mail, database, broadcast), search on the app's own database, mail |
+| **In scope** | The app core, HTTP, database and models, validation, auth, sessions, cache, storage on local disk, views and Inertia, events, queues, scheduling, workflows, broadcasting through Karu's own WebSocket server, feature flags, localization, installable apps (PWA), notifications (mail, database, broadcast), search on the app's own database, mail |
 | **In scope, optional extra** | AI agents on Pydantic AI: model configuration, saved conversations, streaming chat, a test fake. Approving tool calls through workflows and semantic search may follow |
 | **Optional adapters, kept as they are** | Redis, S3-compatible storage, SMTP, social login, OpenTelemetry export. All are off by default, and no new work is planned on them |
 | **Out of scope** | SMS, Slack, Amazon SQS, Amazon SES, Resend, Meilisearch, Typesense, Turbopuffer, MySQL, compatibility with the Echo client |

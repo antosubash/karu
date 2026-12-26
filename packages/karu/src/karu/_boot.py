@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu._internal.callables import call_with_accepted
 from karu.config.models import Config, CORSConfig
@@ -19,6 +19,9 @@ from karu.package import Registrar
 from karu.routing.matcher import CompiledRouter, validate_routes
 from karu.routing.router import Router
 from karu.web.errors import Errors, combine_error_renderers, combine_error_reporters
+
+if TYPE_CHECKING:
+    from karu.pwa.config import PWA
 
 __all__ = [
     "build_middleware_stacks",
@@ -145,9 +148,27 @@ def resolve_openapi_config(opts: Any, cfg: Any) -> Any:
     return resolved if resolved.enabled else None
 
 
+def _mount_pwa(
+    router: Router, options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
+) -> PWA | None:
+    if options.pwa is None:
+        return None
+    from karu.pwa.runtime import ASSET_NAMESPACE, ASSETS_DIR, mount_pwa_routes, resolve_pwa
+
+    try:
+        pwa = resolve_pwa(options, cfg)
+    except (TypeError, ValueError) as exc:
+        errors.append(exc)
+        return None
+    if pwa is not None:
+        registrar.vendor_assets(ASSET_NAMESPACE, ASSETS_DIR)
+        mount_pwa_routes(router, pwa)
+    return pwa
+
+
 def register_and_validate_routes(
     options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
-) -> CompiledRouter:
+) -> tuple[CompiledRouter, PWA | None]:
     router = Router(stack="web")
     web_hooks = [*registrar.web_hooks, *((options.routes.web,) if options.routes.web else ())]
     api_hooks = [*registrar.api_hooks, *((options.routes.api,) if options.routes.api else ())]
@@ -174,6 +195,7 @@ def register_and_validate_routes(
         except Exception as exc:
             errors.append(exc)
 
+    pwa = _mount_pwa(router, options, cfg, registrar, errors)
     if registrar.vendor_asset_dirs:
 
         async def _serve_vendor_asset(request: Any) -> Any:
@@ -233,7 +255,7 @@ def register_and_validate_routes(
     fallback_mw = getattr(fallback, "middleware", ())
     if isinstance(fallback_mw, (list, tuple)):
         _validate_cors_items(fallback_mw, errors)
-    return compiled_router
+    return compiled_router, pwa
 
 
 def _check_unique_names(items: Sequence[Any], label: str, errors: list[Exception]) -> None:

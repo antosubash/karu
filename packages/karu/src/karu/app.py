@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from karu.i18n.catalog import Translations
     from karu.metrics.collectors import BuiltinMetrics
     from karu.metrics.registry import MetricsRegistry
+    from karu.pwa.runtime import PwaRuntime
     from karu.rate.limiter import RateLimiter
     from karu.redis.connections import Connections
 
@@ -105,7 +106,9 @@ class App(
         errors.extend(self.env.errors)
 
         stacks = _boot.build_middleware_stacks(opts, self.config, registrar, errors)
-        compiled_router = _boot.register_and_validate_routes(opts, self.config, registrar, errors)
+        compiled_router, pwa = _boot.register_and_validate_routes(
+            opts, self.config, registrar, errors
+        )
         commands, services_map = _boot.validate_commands_and_services(opts, registrar, errors)
         migrations, listeners, query_listeners = _boot.validate_migrations_and_listeners(
             opts, registrar, errors
@@ -150,6 +153,7 @@ class App(
         self.translations: Translations = translations
         self.brand: Brand = resolved_brand
         self.theme_stylesheet: ThemeStylesheet = ThemeStylesheet.from_tokens(resolved_brand.tokens)
+        self.pwa: PwaRuntime | None = _boot_frontend.build_pwa(self, pwa)
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
         self.tracer: TelemetryTracer = _boot_tracing.build_tracer(
@@ -207,6 +211,7 @@ class App(
         self.serving = False  # True in a process that answers requests
         self._undo_log_forwarding: Callable[[], None] | None = None
         _boot_checks.warn_setting_names(self)
+        _boot_frontend.check_offline_view(self)
         self._kernel = Kernel(
             self,
             compiled_router,

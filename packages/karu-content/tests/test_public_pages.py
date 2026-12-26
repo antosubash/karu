@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -350,8 +351,13 @@ async def test_a_refused_form_keeps_the_list_and_tags_find_their_entry() -> None
         await _add(client, _region("site-footer", _CONTACT))
 
         # The list falls back to all languages; a form sent from it doesn't change that.
-        refused = await client.post("/articles/_forms/ask?lang=en", data={"email": "no"})
+        shown = (await client.get("/articles")).assert_ok().text
+        action = re.search(r'action="(/articles/_forms/ask[^"]*)"', shown)
+        assert action is not None
+        refused = await client.post(action[1].replace("&amp;", "&"), data={"email": "no"})
         refused.assert_status(422).assert_see("Arabic piece")
 
         page = await client.get("/articles/e?locale=ar")
         assert 'href="/articles?tag=only&amp;locale=ar"' in page.text
+        # Another collection may have nothing in this language: its link names none.
+        assert 'href="http://testserver/news"' in page.text

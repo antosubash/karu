@@ -40,6 +40,8 @@ input, select, textarea { font: inherit; }
   img, video { max-width: 100%; height: auto; }
   a { color: var(--kc-accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
+  /* Markdown headings. Those of builder blocks keep their own spacing. */
+  .kc-prose h2, .kc-prose h3, .kc-prose h4 { margin-top: 1.75rem; margin-bottom: 0.5rem; }
 }
 
 .kc-container, .kc-narrow {
@@ -116,7 +118,6 @@ input, select, textarea { font: inherit; }
 .kc-badge-published { border-color: var(--kc-success); color: var(--kc-success); }
 .kc-badge-draft { border-color: var(--kc-border); color: var(--kc-muted); }
 
-.kc-prose h2, .kc-prose h3, .kc-prose h4 { margin-top: 1.75rem; margin-bottom: 0.5rem; }
 .kc-prose pre {
   padding: 1rem;
   border-radius: var(--kc-radius);
@@ -205,7 +206,9 @@ input, select, textarea { font: inherit; }
   color: var(--kc-text);
   font: inherit;
 }
-.kc-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+/* The spam trap, out of sight without moving off the page: far to the left, a right-to-left page
+   could be scrolled to it. */
+.kc-hp { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .kc-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
 
 /* A wide table scrolls by itself, and the page doesn't. */

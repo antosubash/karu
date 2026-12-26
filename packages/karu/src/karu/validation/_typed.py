@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
+from datetime import tzinfo
 from enum import Enum
 from functools import lru_cache, partial
 from typing import Any, Literal, get_args, get_origin
@@ -26,6 +27,7 @@ from karu._internal.annotations import (
     union_choices,
     unwrap,
 )
+from karu.validation._moments import read_moments
 
 __all__ = [
     "UNRESOLVED",
@@ -53,6 +55,8 @@ class Source:
     """Whether Pydantic read it as JSON, which it does by other rules than Python objects."""
     by_name: bool = False
     """Whether ``as_plain`` made it, so that the keys are field names and never aliases."""
+    zone: tzinfo | None = None
+    """The zone of dates and times that name none, as Pydantic read them."""
 
 
 def _field_values(value: Any, *, only_set: bool = False) -> dict[str, Any]:
@@ -138,9 +142,12 @@ class FieldTarget:
     info: FieldInfo | None = None
     """The field's declaration, when it is a field that the client could have sent."""
     from_json: bool = False
+    zone: tzinfo | None = None
 
     def parse(self, value: Any) -> Any:
         """Return a value parsed as the field's declared type, else ``UNRESOLVED``."""
+        if self.zone is not None and self.annotation is not UNRESOLVED:
+            value, _ = read_moments(self.annotation, value, self.zone, strict=False)
         return parse_as(self.annotation, value, self.outer, from_json=self.from_json)
 
     def final_value(self, validated: Any, parsed_items: dict[tuple[str, ...], Any]) -> Any:
@@ -244,9 +251,10 @@ def _target(
     info: FieldInfo | None = None,
     *,
     from_json: bool = False,
+    zone: tzinfo | None = None,
 ) -> FieldTarget:
     dotted = ".".join(map(str, path))
-    return FieldTarget(dotted, names, annotation, value, item, outer, info, from_json)
+    return FieldTarget(dotted, names, annotation, value, item, outer, info, from_json, zone)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -311,7 +319,7 @@ def locate(
     branches = {} if branches is None else branches
     source = data if isinstance(data, Source) else Source(data)
     by_name = source.by_name
-    target_of = partial(_target, from_json=source.from_json)
+    target_of = partial(_target, from_json=source.from_json, zone=source.zone)
 
     def _walk(
         node: Any,

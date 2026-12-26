@@ -443,6 +443,8 @@
   font-size: 1.12rem;
   font-weight: 700;
 }
+.kp-card-title a { color: var(--kp-strong); text-decoration: none; }
+.kp-card-title a:hover { text-decoration: underline; }
 .kp-card-body {
   margin: 0;
   color: var(--kp-soft);

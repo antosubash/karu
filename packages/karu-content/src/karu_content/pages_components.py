@@ -50,34 +50,36 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
         url = entry_public_url(entry, collection) or "#"
         date_str = entry.published_at.strftime("%b %d, %Y") if entry.published_at else ""
         summary_html = (
-            Markup('<p class="kc-feed-summary">{}</p>').format(entry.summary)
+            Markup('<p class="kp-card-body">{}</p>').format(entry.summary)
             if entry.summary
             else Markup("")
         )
         items_html.append(
             Markup(
-                '<article class="kc-feed-card">'
-                '<h3><a href="{}">{}</a></h3>'
-                '<div class="kc-feed-meta">{}</div>'
+                '<article class="kp-card kc-feed-card">'
+                '<h3 class="kp-card-title"><a href="{}">{}</a></h3>'
+                '<p class="kp-card-body">{}</p>'
                 "{}"
                 "</article>"
             ).format(url, entry.title, date_str, summary_html)
         )
 
     if not items_html:
-        body = Markup('<p class="kc-feed-empty">{}</p>').format(
+        body = Markup('<p class="kp-card-body">{}</p>').format(
             _("No published entries in {label} yet.").format(label=collection.label)
         )
     else:
-        body = Markup('<div class="kc-feed-grid">{}</div>').format(Markup("").join(items_html))
+        body = Markup('<div class="kp-cards-grid kp-cols-{}">{}</div>').format(
+            min(len(items_html), 3), Markup("").join(items_html)
+        )
 
-    more_url = collection_index_url(collection)
     return Markup(
-        '<section class="kc-block-feed">'
-        '<div class="kc-feed-head"><h2>{}</h2><a href="{}">{}</a></div>'
+        '<section class="kp-block kp-container kp-cards kc-block-feed">'
+        '<h2 class="kp-h2 kp-cards-heading">{}</h2>'
         "{}"
+        '<p><a class="kp-card-link" href="{}">{} →</a></p>'
         "</section>"
-    ).format(heading, more_url, _("View all"), body)
+    ).format(heading, body, collection_index_url(collection), _("View all"))
 
 
 def _render_newsletter_signup(ctx: BlockContext) -> Markup:
@@ -90,27 +92,35 @@ def _render_newsletter_signup(ctx: BlockContext) -> Markup:
     ).strip()
     button_label = str(ctx.props.get("button_label") or _("Subscribe")).strip()
     action = address("public.newsletter.subscribe")
+    # The classes of the builder's contact form, which hide the spam trap in every direction.
     return Markup(
-        '<section class="kc-block-newsletter">'
-        "<h2>{}</h2>"
-        "<p>{}</p>"
-        '<form method="post" action="{}" class="kc-newsletter-form">'
-        '<input type="email" name="email" required placeholder="{}" aria-label="{}">'
-        '<input type="text" name="name" placeholder="{}" aria-label="{}">'
-        '<input type="text" name="website" tabindex="-1" autocomplete="off" class="kc-hp" '
-        'aria-hidden="true">'
-        '<button type="submit">{}</button>'
+        '<section class="kp-form-block kc-block-newsletter">'
+        '<h2 class="kp-form-heading">{heading}</h2>'
+        '<p class="kp-form-desc">{description}</p>'
+        '<form class="kp-public-form" method="post" action="{action}">'
+        '<div class="kp-hp-field" aria-hidden="true">'
+        '<input type="text" name="website" tabindex="-1" autocomplete="off">'
+        "</div>"
+        '<div class="kp-form-field">'
+        '<input type="email" name="email" required autocomplete="email" '
+        'placeholder="{email_hint}" aria-label="{email_label}">'
+        "</div>"
+        '<div class="kp-form-field">'
+        '<input type="text" name="name" autocomplete="name" '
+        'placeholder="{name_hint}" aria-label="{name_label}">'
+        "</div>"
+        '<button class="kp-btn kp-btn-primary" type="submit">{button}</button>'
         "</form>"
         "</section>"
     ).format(
-        heading,
-        description,
-        action,
-        _("you@example.com"),
-        _("Email address"),
-        _("Name (optional)"),
-        _("Name"),
-        button_label,
+        heading=heading,
+        description=description,
+        action=action,
+        email_hint=_("you@example.com"),
+        email_label=_("Email address"),
+        name_hint=_("Name (optional)"),
+        name_label=_("Name"),
+        button=button_label,
     )
 
 

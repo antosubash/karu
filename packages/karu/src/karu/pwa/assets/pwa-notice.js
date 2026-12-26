@@ -52,6 +52,7 @@
   // What to say
 
   let shown = null;
+  let justKept = false; // a form of this page
   let closed = null; // the notice that the person has closed, on this page only
 
   /** Whether the page says this itself. */
@@ -59,6 +60,8 @@
 
   function current({ waiting, refused, expired, sent, failed }) {
     if (failed && !isSaid("failed")) return "failed";
+    // The answer to what the person has just done, before what is wrong with an older form.
+    if (justKept && waiting && !expired && !isSaid("waiting")) return "waiting";
     if (refused) return "refused"; // also when the page says it: only the list has a way out
     if (expired) return "expired";
     if (waiting) return isSaid("waiting") ? null : "waiting";
@@ -177,6 +180,9 @@
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("[data-pwa-queue-open]")) quietly(pwa.showQueue);
+  });
+  pwa.addEventListener("queue", ({ detail }) => {
+    justKept = detail.state === "waiting";
   });
   pwa.addEventListener("change", render);
   document.addEventListener("inertia:navigate", render);

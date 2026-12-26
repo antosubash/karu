@@ -312,11 +312,12 @@
   const isBlankAfterReset = (form) =>
     ![...form.elements].some(
       (field) =>
-        (field.matches("input, textarea") &&
+        !field.matches(":disabled") &&
+        ((field.matches("input, textarea") &&
           !NO_TEXT.includes(field.type) &&
           field.defaultValue.trim() !== "") ||
-        (field.matches("select") &&
-          Array.from(field.options).some((option, at) => at > 0 && option.defaultSelected)),
+          (field.matches("select") &&
+            Array.from(field.options).some((option, at) => at > 0 && option.defaultSelected))),
     );
 
   /** What the person sees in the form, as pairs of a label and a text, for the list. */

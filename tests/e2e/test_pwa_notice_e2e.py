@@ -142,10 +142,22 @@ async def test_a_refused_form_has_its_reason_and_a_way_out(
         listed = page.get_by_role("dialog")
         await listed.get_by_text("There is no tea left.").wait_for()
 
+        # What was just done comes first, or people take the old problem for the answer to it.
+        await listed.get_by_role("button", name="Close").click()
+        await page.goto(f"{server.url}/form")
+        await page.get_by_text("was not accepted").wait_for()
+        await _order_offline(page, "milk")
+        await page.get_by_text("It is sent when").wait_for()
+        assert await page.get_by_label("Item").input_value() == ""
+        await page.context.set_offline(False)
+        await page.get_by_text("was not accepted").wait_for()
+        assert shop.got == ["milk"]
+        await page.get_by_role("button", name="Show").click()
+
         shop.sold_out.clear()
         await listed.get_by_role("button", name="Try again").click()
         await listed.get_by_text("Nothing is waiting.").wait_for()
-        assert shop.got == ["tea"]
+        assert shop.got == ["milk", "tea"]
 
 
 async def test_deleting_asks_once_more(tmp_path: Path, browser_page: BrowserPage) -> None:

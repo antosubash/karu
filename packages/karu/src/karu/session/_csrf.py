@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from urllib.parse import unquote
 
 from karu._internal.errors import CSRFTokenMismatchError
+from karu._internal.json import decode_json
 from karu.middleware.base import Next
 from karu.web.form import match_path_patterns
 from karu.web.request import Request
@@ -37,13 +38,15 @@ class ValidateCSRFToken:
             raw = form.get("_token")
             return raw if isinstance(raw, str) and raw else None
         if content_type == "application/json" or content_type.endswith("+json"):
+            # Not request.json(): it runs the input transforms on every value of the body.
             try:
-                payload = await request.json()
+                body = await request.body()
+                payload = decode_json(body) if body else None
             except Exception:
                 return None
             if isinstance(payload, dict):
                 raw = payload.get("_token")
-                return raw if isinstance(raw, str) and raw else None
+                return raw.strip() if isinstance(raw, str) and raw.strip() else None
         return None
 
     async def handle(self, request: Request, next: Next) -> Response:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -41,10 +41,11 @@ from karu_pages.chrome_sync import (
     chrome_to_write,
     export_chrome_for_pages,
     export_menus_for_blocks,
+    menus_to_write,
 )
 from karu_pages.components import ComponentRegistry
-from karu_pages.events import PagesImported, SyncedBlockSaved, emit
-from karu_pages.models import Page, SyncedBlock
+from karu_pages.events import ChromeSaved, MenuSaved, PagesImported, SyncedBlockSaved, emit
+from karu_pages.models import Page, PageMenu, SiteChrome, SyncedBlock
 from karu_pages.redirects import clear_redirect_for_slug
 from karu_pages.settings import Settings
 from karu_pages.snapshots import new_batch_id, prune_snapshots_for_pages, record_snapshot
@@ -155,7 +156,7 @@ async def export_bundle(
             locales=page_locales,
             default_locale=default_locale,
         )
-    media, missing = await export_media([pages, synced, chrome])
+    media, missing = await export_media([pages, synced, chrome, menus])
     bundle = wrap_bundle(pages, synced, media, menus=menus, chrome=chrome)
     if missing:
         bundle["missing_media"] = missing
@@ -211,20 +212,20 @@ async def import_bundle(
     # by then, and the next import of this bundle does.
     needed = [item for name, item in zip(stand_ins, new_media, strict=True) if name in used]
     addresses.update(await add_media(needed, author_id=actor_id))
-    chrome_changed: list[bool] = []
+    saved_chrome: list[tuple[PageMenu | SiteChrome, str]] = []
     saved_sections: list[tuple[SyncedBlock, str]] = []
     report, _ = await write(
         _with_addresses(site, addresses),
         dry_run=False,
         unstored=set(stand_ins) - used,
-        on_chrome_changed=lambda: chrome_changed.append(True),
+        saved_chrome=saved_chrome,
         saved_sections=saved_sections,
     )
     await _announce(
         report,
         sections=saved_sections,
+        chrome=saved_chrome,
         actor_id=actor_id,
-        chrome_changed=bool(chrome_changed),
     )
     return replace(report, media_added=len(used), media_reused=reused)
 
@@ -233,20 +234,21 @@ async def _announce(
     report: ImportReport,
     *,
     sections: Sequence[tuple[SyncedBlock, str]],
+    chrome: Sequence[tuple[PageMenu | SiteChrome, str]],
     actor_id: str | None,
-    chrome_changed: bool,
 ) -> None:
     """Drop cached pages and tell listeners, once an import is saved."""
-    if (
-        report.created
-        or report.updated
-        or report.synced_created
-        or report.synced_updated
-        or chrome_changed
-    ):
+    if report.created or report.updated or report.synced_created or report.synced_updated or chrome:
         await bump_cache_generation()
         for section, action in sections:
             await emit(SyncedBlockSaved(section.id, section.slug, action, actor_id=actor_id))
+        for row, action in chrome:
+            if isinstance(row, PageMenu):
+                await emit(MenuSaved(row.id, row.slug, row.locale, action, actor_id=actor_id))
+            else:
+                await emit(
+                    ChromeSaved(row.id, row.kind, row.slug, row.locale, action, actor_id=actor_id)
+                )
         await emit(
             PagesImported(
                 created=report.created,
@@ -273,7 +275,7 @@ def _with_addresses(site: SiteBundle, addresses: Mapping[str, str]) -> SiteBundl
         ],
         synced_blocks=[{**item, "blocks": rewrite(item["blocks"])} for item in site.synced_blocks],
         media=site.media,
-        menus=site.menus,
+        menus=[{**item, "items": rewrite(item["items"])} for item in site.menus],
         chrome=[{**item, "blocks": rewrite(item["blocks"])} for item in site.chrome],
     )
 
@@ -287,7 +289,7 @@ async def _write_site(
     note: str,
     actor_id: str | None,
     unstored: Collection[str] = (),
-    on_chrome_changed: Callable[[], None] | None = None,
+    saved_chrome: list[tuple[PageMenu | SiteChrome, str]] | None = None,
     saved_sections: list[tuple[SyncedBlock, str]] | None = None,
 ) -> tuple[ImportReport, list[Any]]:
     """Plan the import of ``site`` and, unless ``dry_run``, apply it in one transaction.
@@ -325,7 +327,10 @@ async def _write_site(
             chrome = await chrome_to_write(
                 session, site.chrome, mode=mode, status_policy=status_policy
             )
-            content = _written(entries, site.synced_blocks, chrome, report)
+            menus = await menus_to_write(
+                session, site.menus, mode=mode, status_policy=status_policy
+            )
+            content = _written(entries, site.synced_blocks, [*chrome, *menus], report)
             return _with_takeovers(report, entries, takeovers), content
 
     now = dates.now()
@@ -404,19 +409,16 @@ async def _write_site(
                 saved=saved_sections,
             )
             chrome: list[dict[str, Any]] = []
-            if (
-                await apply_bundle_chrome(
-                    session,
-                    site.menus,
-                    site.chrome,
-                    mode=mode,
-                    status_policy=status_policy,
-                    actor_id=actor_id,
-                    written=chrome,
-                )
-                and on_chrome_changed is not None
-            ):
-                on_chrome_changed()
+            await apply_bundle_chrome(
+                session,
+                site.menus,
+                site.chrome,
+                mode=mode,
+                status_policy=status_policy,
+                actor_id=actor_id,
+                written=chrome,
+                saved=[] if saved_chrome is None else saved_chrome,
+            )
             # The site changed since the plan, so an entry it skipped is written after all.
             if named_in(_written(entries, site.synced_blocks, chrome, planned), unstored):
                 raise BundleError("Import conflicted with a concurrent page change; please retry.")
@@ -436,7 +438,7 @@ async def _write_site(
 def _written(
     pages: Sequence[Mapping[str, Any]],
     sections: Sequence[Mapping[str, Any]],
-    chrome: Sequence[Mapping[str, Any]],
+    chrome_and_menus: Sequence[Mapping[str, Any]],
     report: ImportReport,
 ) -> list[Any]:
     """Return the entries of a bundle that an import writes, by its report."""
@@ -448,7 +450,7 @@ def _written(
             if diff.action in ("create", "update")
         ),
         *(item for item in sections if item["slug"] in saved),
-        *chrome,
+        *chrome_and_menus,
     ]
 
 

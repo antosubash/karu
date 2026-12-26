@@ -318,6 +318,40 @@ def _writes_chrome(
     )
 
 
+def _writes_menu(entry: Mapping[str, Any], existing: PageMenu | None, *, mode: str) -> bool:
+    """Return whether an import that publishes creates or changes the menu of ``entry``."""
+    if existing is None:
+        return mode != "update_only"
+    return mode != "create_only" and (
+        existing.name != entry["name"]
+        or existing.description != entry["description"]
+        or (existing.items or []) != entry["items"]
+    )
+
+
+async def _menus_here(session: AsyncSession) -> dict[tuple[str, str], PageMenu]:
+    return {(m.locale, m.slug): m for m in (await session.scalars(sa.select(PageMenu))).all()}
+
+
+async def menus_to_write(
+    session: AsyncSession,
+    menus: Sequence[dict[str, Any]],
+    *,
+    mode: str,
+    status_policy: str,
+) -> list[dict[str, Any]]:
+    """Return the menus that an import would write, without writing them."""
+    # A menu has no draft, so an import as drafts leaves them all alone.
+    if not menus or status_policy == "draft":
+        return []
+    existing = await _menus_here(session)
+    return [
+        entry
+        for entry in menus
+        if _writes_menu(entry, existing.get((entry["locale"], entry["slug"])), mode=mode)
+    ]
+
+
 async def chrome_to_write(
     session: AsyncSession,
     chrome: Sequence[dict[str, Any]],
@@ -351,41 +385,33 @@ async def apply_bundle_chrome(
     status_policy: str,
     actor_id: str | None,
     written: list[dict[str, Any]],
-) -> bool:
+    saved: list[tuple[PageMenu | SiteChrome, str]],
+) -> None:
     """Import validated menus and header/footer chrome inside an active transaction.
 
-    ``written`` gets the headers and footers that are created or changed.
+    ``written`` gets the entries that are created or changed, and ``saved`` their rows, each
+    with what happened to it.
     """
-    changed = False
-    if menus and status_policy != "draft":
-        existing_menus = {
-            (m.locale, m.slug): m for m in (await session.scalars(sa.select(PageMenu))).all()
-        }
-        for entry in menus:
-            existing = existing_menus.get((entry["locale"], entry["slug"]))
-            if existing is None:
-                if mode == "update_only":
-                    continue
-                session.add(
-                    PageMenu(
-                        name=entry["name"],
-                        slug=entry["slug"],
-                        locale=entry["locale"],
-                        description=entry["description"],
-                        items=entry["items"],
-                        author_id=actor_id,
-                    )
-                )
-                changed = True
-            elif mode != "create_only" and (
-                existing.name != entry["name"]
-                or existing.description != entry["description"]
-                or (existing.items or []) != entry["items"]
-            ):
-                existing.name = entry["name"]
-                existing.description = entry["description"]
-                existing.items = entry["items"]
-                changed = True
+    existing_menus = await _menus_here(session) if menus else {}
+    for entry in await menus_to_write(session, menus, mode=mode, status_policy=status_policy):
+        written.append(entry)
+        menu = existing_menus.get((entry["locale"], entry["slug"]))
+        if menu is None:
+            menu = PageMenu(
+                name=entry["name"],
+                slug=entry["slug"],
+                locale=entry["locale"],
+                description=entry["description"],
+                items=entry["items"],
+                author_id=actor_id,
+            )
+            session.add(menu)
+            saved.append((menu, "created"))
+        else:
+            menu.name = entry["name"]
+            menu.description = entry["description"]
+            menu.items = entry["items"]
+            saved.append((menu, "updated"))
 
     if chrome:
         all_chrome = list((await session.scalars(sa.select(SiteChrome))).all())
@@ -396,7 +422,6 @@ async def apply_bundle_chrome(
             if not _writes_chrome(entry, existing, mode=mode, status_policy=status_policy):
                 continue
             written.append(entry)
-            changed = True
             if existing is None:
                 slot = (entry["locale"], entry["kind"])
                 grant_default = bool(entry["is_default"])
@@ -413,18 +438,18 @@ async def apply_bundle_chrome(
                         .values(is_default=False)
                     )
                     existing_defaults.add(slot)
-                session.add(
-                    SiteChrome(
-                        kind=entry["kind"],
-                        name=entry["name"],
-                        slug=entry["slug"],
-                        locale=entry["locale"],
-                        description=entry["description"],
-                        is_default=grant_default,
-                        blocks=entry["blocks"],
-                        author_id=actor_id,
-                    )
+                region = SiteChrome(
+                    kind=entry["kind"],
+                    name=entry["name"],
+                    slug=entry["slug"],
+                    locale=entry["locale"],
+                    description=entry["description"],
+                    is_default=grant_default,
+                    blocks=entry["blocks"],
+                    author_id=actor_id,
                 )
+                session.add(region)
+                saved.append((region, "created"))
                 if grant_default:
                     await session.flush()
             else:
@@ -443,5 +468,4 @@ async def apply_bundle_chrome(
                 existing.description = entry["description"]
                 existing.is_default = entry["is_default"]
                 existing.blocks = entry["blocks"]
-
-    return changed
+                saved.append((existing, "updated"))

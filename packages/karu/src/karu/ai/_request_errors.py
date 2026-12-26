@@ -87,7 +87,12 @@ def _meant(tried: list[_Errors]) -> _Errors:
         for path, error in typed[0]
         if all((path, error["type"]) in other for other in shared)
     ]
-    return common or min(typed, key=len)
+    return common or min(typed, key=_misfit)
+
+
+def _misfit(found: _Errors) -> tuple[int, int]:
+    """How badly a kind of part fits: fields it doesn't have, then errors."""
+    return sum(error["type"] == "extra_forbidden" for _, error in found), len(found)
 
 
 def _one_approval(found: _Errors) -> _Errors:

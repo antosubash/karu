@@ -61,6 +61,8 @@ input, select, textarea { font: inherit; }
 .kc-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem; font-size: 0.95rem; }
 .kc-nav a.is-active { font-weight: 600; color: var(--kc-text); text-decoration: underline; }
 
+.kc-skip { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.kc-skip:focus { clip-path: none; width: auto; height: auto; z-index: 60; padding: 0.5rem 1rem; background: var(--kc-surface); }
 .kc-main { padding: 2rem 0 max(3.5rem, env(safe-area-inset-bottom, 0px)); }
 .kc-toolbar {
   display: flex;

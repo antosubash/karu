@@ -15,6 +15,7 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
 from karu_pages import render_blocks
+from karu_pages.forms import in_language
 from karu_pages.renderer import recording_types
 from karu_pages.settings import Settings as PagesSettings
 
@@ -208,9 +209,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     slug = request.path_value("slug").strip()
     requested_locale = request.query_params.get("locale", "").strip().lower()
     target_locale = requested_locale or settings.default_locale
-    ui_locale = (current_locale() or settings.default_locale).strip().lower()
-
-    cache_key = f"entry:{collection.slug}:{target_locale}:{ui_locale}:{slug}"
+    cache_key = f"entry:{collection.slug}:{target_locale}:{slug}"
     cached = await cached_or_not_modified(request, cache_key)
     if cached is not None:
         return cached
@@ -290,40 +289,45 @@ async def _render_entry_response(
 ) -> tuple[Response, set[str]]:
     """Render a public ``ContentEntry`` view with ``form_action`` wired for embedded forms.
 
-    Also returns the types of the builder blocks on it, the site header and footer included.
+    The whole page is in the language of the entry, as a builder page is in its own. Also returns
+    the types of the builder blocks on it, the site header and footer included.
     """
-    form_action = forms_of(collection, entry.slug, entry.locale)
-    types: set[str] = set()
-    if entry.is_visual:
-        pages_settings = services_of(PagesSettings)
-        with recording_types() as types:
-            body_html = await render_blocks(
-                entry.blocks or [],
-                editing=False,
-                registry=pages_settings.registry,
-                locale=entry.locale,
-                form_action=form_action,
-            )
-    else:
-        body_html = render_markdown(entry.body_markdown)
+    with in_language(entry.locale):
+        form_action = forms_of(collection, entry.slug, entry.locale)
+        types: set[str] = set()
+        if entry.is_visual:
+            pages_settings = services_of(PagesSettings)
+            with recording_types() as types:
+                body_html = await render_blocks(
+                    entry.blocks or [],
+                    editing=False,
+                    registry=pages_settings.registry,
+                    locale=entry.locale,
+                    form_action=form_action,
+                )
+        else:
+            body_html = render_markdown(entry.body_markdown)
 
-    chrome, chrome_types = await site_chrome(request, locale=entry.locale, form_action=form_action)
-    types = types | chrome_types
-    assets = builder_assets(types)
-    response = view(
-        "content::public/show",
-        {
-            **_public_chrome(request, collection),
-            **chrome,
-            **assets,
-            "builder_styles": assets["builder_styles"] or entry.is_visual,
-            "entry": entry,
-            "tags": tags,
-            "body_html": body_html,
-            "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
-            "canonical_url": entry_absolute_url(entry, collection),
-        },
-    )
+        chrome, chrome_types = await site_chrome(
+            request, locale=entry.locale, form_action=form_action
+        )
+        types = types | chrome_types
+        assets = builder_assets(types)
+        response = view(
+            "content::public/show",
+            {
+                **_public_chrome(request, collection),
+                **chrome,
+                **assets,
+                "builder_styles": assets["builder_styles"] or entry.is_visual,
+                "entry": entry,
+                "page_locale": entry.locale,
+                "tags": tags,
+                "body_html": body_html,
+                "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
+                "canonical_url": entry_absolute_url(entry, collection),
+            },
+        )
     return response, types
 
 

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="{{ locale() }}" dir="{{ text_direction() }}">
+<html lang="{{ page_locale or locale() }}" dir="{{ text_direction(page_locale) }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}{{ brand.name }}{% endblock %}</title>
-  {{ pwa_head(brand=brand) }}
+  {{ pwa_head(brand=brand, language=page_locale) }}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
   {# Below content.css, which puts the builder's layer above its own. #}
@@ -18,7 +18,8 @@
   {% if atom_url %}<link rel="alternate" type="application/atom+xml" title="{{ collection.label }} Atom" href="{{ atom_url }}">{% endif %}
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if builder_styles %} class="kp-public-body"{% endif %}>
+  <a class="kc-skip" href="#kc-main">{{ _("Skip to content") }}</a>
   {% if site_header %}
   {{ site_header }}
   {% else %}
@@ -42,7 +43,7 @@
     </div>
   </header>
   {% endif %}
-  <main class="kc-main">
+  <main id="kc-main" class="kc-main">
     {% block content %}{% endblock %}
   </main>
   {% if site_footer %}

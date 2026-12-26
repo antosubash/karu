@@ -620,3 +620,6 @@ msgstr "Escriba una dirección que empiece por https://, http:// o /, de 500 car
 
 msgid "Not saved. Check the fields marked below."
 msgstr "No se ha guardado. Revise los campos marcados abajo."
+
+msgid "Skip to content"
+msgstr "Saltar al contenido"

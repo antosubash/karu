@@ -674,6 +674,11 @@ def test_an_enum_field_writes_its_class(tmp_path: Path) -> None:
     assert "kind: Mapped[OrderKind | None]" in model
     (target / "tests" / "feature" / "test_orders.py").write_text(_SAVES_AN_ORDER, "utf-8")
     assert_checks_pass(target)
+    long = ("delivery_channel:enum:email,sms", "escalation_level:enum:tell_the_whole_team_at_once")
+    done = cli(target, "make:model", "SubscriptionInvoiceReminder", "-f", *long)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert_checks_pass(target)
+    assert cli(target, "make:model", "Other", "a1:enum:x", "a_1:enum:y").returncode == 1
     for wrong in ("state:enum", "state:enum:a,a", "state:enum:1st", "state:string:a,b"):
         assert cli(target, "make:model", "Other", wrong).returncode == 1, wrong
 

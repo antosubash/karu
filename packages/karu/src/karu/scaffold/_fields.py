@@ -304,8 +304,10 @@ def parse_fields(
         enum = own + "".join(part.capitalize() for part in name.split("_")) if values else ""
         field = Field(names[0], kind, optional, relation, target, values=values, enum=enum)
         fields.append(field)
-    if clash := {f.enum for f in fields if f.enum} & {f.type for f in fields if f.target}:
-        raise ValueError(f"The enum and the model {min(clash)} would have one name.")
+    named = [f.enum for f in fields if f.enum]
+    taken_names = {f.type for f in fields if f.target}
+    if clash := {name for name in named if name in taken_names or named.count(name) > 1}:
+        raise ValueError(f"Two classes would be called {min(clash)}: rename a field.")
     return fields
 
 
@@ -319,7 +321,7 @@ def _enum_values(text: str, kind: str, listed: str | None) -> tuple[str, ...]:
     if (
         not values
         or len(set(values)) != len(values)
-        or not all(_ENUM_VALUE_RE.fullmatch(value) for value in values)
+        or not all(_ENUM_VALUE_RE.fullmatch(value) and len(value) <= 255 for value in values)
     ):
         raise ValueError(
             f"Invalid field {text!r}: list its values, each once and starting with a letter, "

@@ -7,9 +7,11 @@
 <div class="kc-toolbar">
   <div>
     <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
-    <h1>{{ issue.subject }} <span class="kc-badge">{{ issue.status }}</span></h1>
+    <h1>{{ issue.subject }} {% include "content::studio/issue_status" %}</h1>
     {% if issue.status == 'draft' %}
       <p class="kc-meta">{{ _("Ready to send to {n} confirmed subscriber(s).").format(n=confirmed_count) }}</p>
+    {% elif issue.status == 'sending' %}
+      <p class="kc-meta" role="status">{{ _("Sending: {sent} of {total} so far. Reload the page to see more.").format(sent=issue.sent_count, total=issue.recipient_count) }}</p>
     {% else %}
       <p class="kc-meta">{{ _("Sent {sent} of {total} ({failed} failed).").format(sent=issue.sent_count, total=issue.recipient_count, failed=issue.failed_count) }}</p>
     {% endif %}

@@ -823,3 +823,12 @@ msgstr "{n} fallidos"
 
 msgid "Saved."
 msgstr "Guardado."
+
+msgid "No entries match."
+msgstr "Ninguna entrada coincide."
+
+msgid "A language code, such as en, es or ar."
+msgstr "Un código de idioma, como en, es o ar."
+
+msgid "Sending: {sent} of {total} so far. Reload the page to see more."
+msgstr "Enviando: {sent} de {total} por ahora. Recarga la página para ver más."

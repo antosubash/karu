@@ -170,6 +170,10 @@ input, select, textarea { font: inherit; }
   font: inherit;
 }
 .kc-textarea { min-height: 160px; font-family: var(--karu-font-mono, ui-monospace, monospace); }
+.kc-form-group.kc-check { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; }
+.kc-check label { margin: 0; order: 1; }
+.kc-check input { width: 1.25rem; height: 1.25rem; }
+.kc-form-group > [data-kc-media-open] { margin-bottom: 0.5rem; }
 .kc-error { color: var(--kc-danger); font-size: 0.85rem; margin-top: 0.25rem; }
 
 .kc-btn {

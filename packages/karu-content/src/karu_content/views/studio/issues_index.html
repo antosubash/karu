@@ -23,12 +23,7 @@
     {% for issue in issues %}
       <tr>
         <td><strong><a href="{{ route('content.issues.show', issue.id) }}">{{ issue.subject }}</a></strong></td>
-        <td data-label="{{ _('Status') }}"><span class="kc-badge">
-          {%- if issue.status == 'draft' %}{{ _("Draft") }}
-          {%- elif issue.status == 'sending' %}{{ _("Sending") }}
-          {%- elif issue.failed_count and not issue.sent_count %}{{ _("Failed") }}
-          {%- else %}{{ _("Sent") }}{% endif -%}
-        </span></td>
+        <td data-label="{{ _('Status') }}">{% include "content::studio/issue_status" %}</td>
         <td data-label="{{ _('Delivered') }}">
           {%- if issue.status != 'draft' %}{{ _("{sent} of {total}").format(sent=issue.sent_count, total=issue.recipient_count) }}{% if issue.failed_count %} <span class="kc-error">{{ _("{n} failed").format(n=issue.failed_count) }}</span>{% endif %}{% endif -%}
         </td>

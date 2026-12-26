@@ -34,6 +34,8 @@ def _member_routes(router: Router) -> None:
 '''
 
 _SHARED_EDITS = (
+    # The installed app opens where signed-in users work, and asks others to log in.
+    Edit(_BOOTSTRAP, "pwa=PWA(),", 'pwa=PWA(start_url="/dashboard"),'),
     Edit(_USER, "from karu import orm\n", "from karu import orm\nfrom karu.dates import now\n"),
     Edit(
         _USER,

@@ -116,6 +116,7 @@ uv run python main.py make:model Post author:User title body:text 'published_at?
 
 - Supported scalar types: `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date`, `time`, `datetime`. A `string` column holds 255 characters.
 - Model relation syntax: `author:User` creates `author_id` (indexed FK to `users`) and `author` relationship. Deleting a user with posts is refused (`on_delete="restrict"`); with `author:User?` their `author_id` becomes empty. Change the rule in the migration if the rows should go too.
+- `make:model --team` makes a model whose rows belong to a team of [karu-teams](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md): it gets `TeamOwned`, and its migration (with `-m`) a `team_id`.
 - Suffix `?` marks a nullable field (quote in shells that expand `?`).
 - Omitted types infer from suffix (`*_id` -> a relation to that model, with its foreign key, if the app has it, such as `user_id`, and else `bigint`; `*_at` -> `datetime`, `*_on` -> `date`, `is_*` -> `bool`, `*_count` -> `int`, otherwise `string`).
 

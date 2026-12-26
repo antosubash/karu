@@ -3,9 +3,9 @@ import { AuthPage } from "../../components/AuthPage";
 import { TextField } from "../../components/TextField";
 import { useI18n } from "../../hooks/useI18n";
 
-export default function Create() {
+export default function Create({ email }: { email: string }) {
   const { _ } = useI18n();
-  const form = useForm({ name: "", email: "", password: "", password_confirmation: "" });
+  const form = useForm({ name: "", email, password: "", password_confirmation: "" });
 
   return (
     <AuthPage title={_("Sign up")} links={<Link href="/login">{_("Log in instead")}</Link>}>

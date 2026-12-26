@@ -48,14 +48,14 @@ _CREATE_RE = re.compile(r"^create_(\w+?)(?:_table)?$")
 _ALTER_RE = re.compile(r"^add_(\w+?)_to_(\w+?)(?:_table)?$")
 
 
-def _render(snake: str, full_name: str, fields: Sequence[Field]) -> str:
+def _render(snake: str, full_name: str, fields: Sequence[Field], columns: str) -> str:
     created = _CREATE_RE.match(snake)
     if created:
         return _stubs.MIGRATION_CREATE.format(
             snake=snake,
             full_name=full_name,
             table=created.group(1),
-            columns="".join(field.migration() for field in fields),
+            columns=columns + "".join(field.migration() for field in fields),
         )
     altered = _ALTER_RE.match(snake)
     if altered:
@@ -91,6 +91,7 @@ def create_migration_file(
     now: datetime,
     fields: Sequence[Field] = (),
     source: str | None = None,
+    columns: str = "",
 ) -> tuple[Path, str]:
     """Write a new migration module and return ``(path, full_name)``.
 
@@ -102,7 +103,11 @@ def create_migration_file(
         raise FileExistsError(f"A migration named {snake!r} already exists: {clash.name}")
     full_name = f"m{_unique_stamp(directory, now)}_{snake}"
     path = directory / f"{full_name}.py"
-    text = _render(snake, full_name, fields) if source is None else source.format(name=full_name)
+    text = (
+        _render(snake, full_name, fields, columns)
+        if source is None
+        else source.format(name=full_name)
+    )
     path.write_text(text, encoding="utf-8")
     return path, full_name
 
@@ -223,11 +228,12 @@ def generate_migration(
     *,
     fields: Sequence[Field] = (),
     source: str | None = None,
+    columns: str = "",
 ) -> int:
     """Create + register a migration, reporting on ``c``; returns the exit code."""
     try:
         path, full_name = create_migration_file(
-            directory, snake, now=now, fields=fields, source=source
+            directory, snake, now=now, fields=fields, source=source, columns=columns
         )
     except (FileExistsError, ValueError) as exc:
         c.error(str(exc))

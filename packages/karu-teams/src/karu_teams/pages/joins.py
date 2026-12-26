@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from karu.auth import require_user
 from karu.auth import user as signed_in
 from karu.i18n import gettext as _
 from karu.web import ForbiddenError, Request, Response, redirect
@@ -16,9 +15,11 @@ from karu_teams.invitations import (
     find_invitation,
 )
 from karu_teams.members import is_member
+from karu_teams.pages.middleware import login_address
 from karu_teams.pages.shared import (
     home_of,
     page,
+    path_of,
     role_text,
     tell,
     to,
@@ -32,7 +33,16 @@ async def show(request: Request) -> Response:
     token = request.query_params.get("token", "")
     if (invitation := await find_invitation(token)) is None:
         return await page("teams::join/gone", status=404)
-    user = require_user()
+    if (user := signed_in()) is None:
+        return await page(
+            "teams::join/guest",
+            {
+                "team": invitation.team,
+                "email": invitation.email,
+                "token": token,
+                "can_sign_up": path_of("register") is not None,
+            },
+        )
     address = address_of(user)
     data = {"invitation": invitation, "team": invitation.team, "token": token, "address": address}
     if address is None or address_key(address) != invitation.email:
@@ -42,6 +52,27 @@ async def show(request: Request) -> Response:
         return await _ask_to_verify(request, invitation)
     data["is_member"] = await is_member(invitation.team, user)
     return await page("teams::join/show", {**data, "role": role_text(invitation.role)})
+
+
+async def create(request: Request) -> Response:
+    """Send a guest to log in or sign up, and bring them back to the invitation afterwards.
+
+    The next page greets them with the team, and its form has the invited address already.
+    """
+    token = await token_of(request)
+    if (invitation := await find_invitation(token)) is None:
+        return back_to(request, token)  # which says why
+    target = (await request.form()).get("to")
+    address = path_of("register") if target == "register" else None
+    request.session.put("url.intended", request.app.urls.route_path("teams.join.show", token=token))
+    request.session.flash_input({"email": invitation.email})
+    message = _(
+        "To join the team {name}, continue with {email}.",
+        name=invitation.team.name,
+        email=invitation.email,
+    )
+    tell(request, "status", message)
+    return redirect(address or login_address(), status=303)
 
 
 async def store(request: Request) -> Response:

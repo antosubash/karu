@@ -27,7 +27,7 @@ After the steps that `karu new` prints, open `/register`, sign up and follow the
 | `app/handlers/sessions.py` | Log in and out |
 | `app/handlers/email_verifications.py` | Ask for the link in the mail, send it again, and take it |
 | `app/handlers/password_resets.py` | Ask for a link, and set a new password |
-| `app/handlers/dashboard.py` | The first page after login: replace it with yours |
+| `app/handlers/dashboard.py` | The first page after login, where the installed app opens too: replace it with yours. With `--teams` it lists the user's teams |
 | `app/actions/send_verification_link.py`, `app/actions/send_password_reset_link.py`, `app/actions/reset_password.py` | What the handlers share |
 | `app/models/user.py` | The `User`, with the methods that email verification needs (`MustVerifyEmail`) |
 

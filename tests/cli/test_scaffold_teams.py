@@ -81,22 +81,24 @@ def test_an_app_with_teams_passes_its_checks_and_migrates(
 
 def test_a_team_gets_records_of_its_own_as_the_readme_says(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, jinja=True, auth=True, teams=True)
-    made = cli(target, "make:model", "Project", "name:string", "-m")
+    made = cli(target, "make:model", "Project", "name:string", "--team", "-m", "-f")
     assert made.returncode == 0, made.stdout + made.stderr
+    unmigrated = cli(target, "make:model", "Label", "--team", "--dir=spare")
+    assert 't.ulid("team_id")' in unmigrated.stdout
+    refused = cli(target, "make:model", "Task", "team:string", "--team")
+    assert refused.returncode == 1
 
     def change(path: Path, old: str, new: str) -> None:
         text = path.read_text(encoding="utf-8")
         assert text.count(old) == 1, (path, old)
         path.write_text(text.replace(old, new), encoding="utf-8")
 
-    model = target / "app" / "models" / "project.py"
-    change(
-        model, "from karu import orm\n", "from karu import orm\nfrom karu_teams import TeamOwned\n"
-    )
-    change(model, "(orm.Timestamps, Base)", "(TeamOwned, orm.Timestamps, Base)")
-    [migration] = (target / "app" / "database" / "migrations").glob("*_create_projects.py")
-    column = '    t.ulid("team_id").constrained("teams").index()\n'
-    change(migration, "    t.id()\n", f"    t.id()\n{column}")
+    model = (target / "app" / "models" / "project.py").read_text(encoding="utf-8")
+    assert "class Project(TeamOwned, orm.Timestamps, Base):" in model
+    # As generated: lint and format pass before anything is added.
+    for check in (["check", "."], ["format", "--check", "."]):
+        done = run([sys.executable, "-m", "ruff", *check], target)
+        assert done.returncode == 0, done.stdout
     # The test that tests/test_standards.py shows in a comment.
     standards = target / "tests" / "test_standards.py"
     lines = standards.read_text(encoding="utf-8").splitlines()
@@ -112,6 +114,8 @@ def test_a_team_gets_records_of_its_own_as_the_readme_says(tmp_path: Path) -> No
         run(command, target)
 
     assert_checks_pass(target)
+    migrated = cli(target, "migrate")
+    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
 
 
 @pytest.mark.parametrize(

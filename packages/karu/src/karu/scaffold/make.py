@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -81,7 +82,13 @@ _JSON_ACTIONS = {
 }
 
 
-def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[str]) -> str:
+# The column that TeamOwned maps. The table of teams isn't the app's, so only this names it.
+_TEAM_COLUMN = '    t.ulid("team_id").constrained("teams").index()\n'
+
+
+def _model_source(
+    name: str, table: str, fields: Sequence[Field], imports: set[str], *, team: bool = False
+) -> str:
     related = [field.type for field in fields if field.target is not None]
     orm = "from sqlalchemy.orm import Mapped, mapped_column"
     core = ["ForeignKey"] if related else []
@@ -101,6 +108,10 @@ def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[s
         lines.append(field.model(options))
     python = [line for field in fields for line in field.imports()]
     methods = ""
+    mixins = "orm.Timestamps"
+    if team:
+        python.append("from karu_teams import TeamOwned")
+        mixins = f"TeamOwned, {mixins}"
     if name == "User":
         python.append("from karu.dates import now")
         orm += ", validates"
@@ -110,6 +121,7 @@ def _model_source(name: str, table: str, fields: Sequence[Field], imports: set[s
     return _stubs.MODEL.format(
         name=name,
         table=table,
+        mixins=mixins,
         python_imports=f"{standard}\n" if standard else "",
         sqlalchemy_imports=f"{orm}\n",
         dates_import=dates,
@@ -176,6 +188,7 @@ class MakeModelCommand:
         click.Option(["-m", "--migration"], is_flag=True, help="Also create its migration."),
         click.Option(["-f", "--factory"], is_flag=True, help="Also create its factory."),
         ValueOption(["--table"], help="Table name, instead of the plural of the model's."),
+        click.Option(["--team"], is_flag=True, help="Each team has its own rows (karu-teams)."),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -184,6 +197,13 @@ class MakeModelCommand:
             return 1
         snake = snake_case(name)
         table = c.params["table"] or plural(snake)
+        team = c.params["team"]
+        if team and find_spec("karu_teams") is None:
+            c.error("--team needs karu-teams, with TeamsPackage turned on in app/bootstrap.py.")
+            return 1
+        if team and name == "User":
+            c.error("An account belongs to no single team: leave out --team.")
+            return 1
         models_dir = target_dir(c, "app/models")
         root = resolve_app_root(c.app)
         custom = c.params["directory"] is not None
@@ -200,7 +220,8 @@ class MakeModelCommand:
 
         try:
             default = [] if name == "User" else ["name"]
-            fields = parse_fields(c.params["fields"] or default, find, taken=MODEL_NAMES, own=name)
+            taken = MODEL_NAMES | {"team", "team_id"} if team else MODEL_NAMES
+            fields = parse_fields(c.params["fields"] or default, find, taken=taken, own=name)
             if name == "User":
                 fields = user_fields(fields)
         except ValueError as exc:
@@ -210,7 +231,7 @@ class MakeModelCommand:
         base = models_dir / "base.py"
         if not base.exists() and not write_new_file(c, base, _stubs.MODEL_BASE):
             return 1
-        source = _model_source(name, table, fields, imports)
+        source = _model_source(name, table, fields, imports, team=team)
         if not write_new_file(c, models_dir / f"{snake}.py", source):
             return 1
         module = import_path(package, snake)
@@ -222,11 +243,15 @@ class MakeModelCommand:
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
             if not write_new_file(c, factory_path, factory):
                 return 1
+        if team and not c.params["migration"]:
+            c.info(f"Its migration needs: {_TEAM_COLUMN.strip()}")
         if c.params["migration"]:
             clock = getattr(c.app, "clock", None)
             now = clock.now() if clock is not None else date_now()
             directory = database_dir(app_dir, "migrations")
-            return generate_migration(c, directory, f"create_{table}", now, fields=fields)
+            return generate_migration(
+                c, directory, f"create_{table}", now, fields=fields, columns=_TEAM_COLUMN * team
+            )
         return 0
 
     def _export(self, c: ConsoleContext, models_dir: Path, module: str, name: str) -> None:
@@ -352,11 +377,38 @@ class MakeTestCommand(SimpleMake):
         conftest = resolve_app_root(c.app) / "tests" / "conftest.py"
         shared = conftest.is_file() and "def client(" in conftest.read_text(encoding="utf-8")
         stub = _stubs.TEST_WITH_CLIENT if shared and c.params["directory"] is None else _stubs.TEST
-        return stub.format(name=name, snake=snake.removeprefix("test_"))
+        snake = snake.removeprefix("test_")
+        return stub.format(name=name, snake=snake, path=_tested_path(c, snake))
 
     def hint(self, name: str, snake: str) -> str | None:
         del name, snake
         return "Run it with: uv run pytest"
+
+
+def _tested_path(c: ConsoleContext, snake: str) -> str:
+    """The page or endpoint of the handler of that name, or ``/up`` when a test can't reach one.
+
+    A guard or a domain would fail a plain request, so such a route doesn't count.
+    """
+    names = (snake, f"api_{snake}")
+    modules = {f"app.handlers.{name}" for name in names}
+    paths = [
+        route.pattern.raw
+        for route in c.require_app()._router.routes
+        if "GET" in route.methods
+        and "{" not in route.pattern.raw
+        and not (route.domain or route.middleware)
+        and getattr(route.handler, "__module__", None) in modules
+    ]
+    if paths:
+        return paths[0]
+    handlers = resolve_app_root(c.app) / "app" / "handlers"
+    if any((handlers / f"{name}.py").is_file() for name in names):
+        c.warning(
+            f"The {snake} handler has no GET route without a parameter, middleware or domain, "
+            "so the test only requests /up."
+        )
+    return "/up"
 
 
 class MakeEventCommand(SimpleMake):

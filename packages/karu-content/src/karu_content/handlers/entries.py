@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,10 +47,8 @@ def _schedule_input_value(moment: datetime | None) -> str:
     """Return ``moment`` as ``<input type="datetime-local">`` takes it, in ``APP_TIMEZONE``."""
     if moment is None:
         return ""
-    try:
+    with suppress(OverflowError):  # the end of year 9999, ahead of UTC: left as stored
         moment = moment.astimezone(app_timezone())
-    except OverflowError:  # the last hours of year 9999, ahead of UTC: left as stored
-        pass
     return moment.replace(tzinfo=None).isoformat(timespec="minutes")
 
 

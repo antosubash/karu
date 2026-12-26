@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -82,8 +83,8 @@ async def test_the_last_owner_stays(app: Browser) -> None:
     ):
         with pytest.raises(LastOwnerError):
             await attempt
-    await change_role(team, olga, "owner", by=olga)  # is one already
-    await change_role(team, ann, "owner", by=olga)
+    assert not await change_role(team, olga, "owner", by=olga)  # is one already
+    assert await change_role(team, ann, "owner", by=olga)
     await leave_team(team, olga)
     assert await _roles(team) == ["owner"]
     assert await teams_of(olga) == ()
@@ -237,3 +238,32 @@ async def test_two_owners_cannot_leave_at_the_same_moment(kind: str, tmp_path: P
         return
     async with postgres_schema() as url:
         await leave_together(url)
+
+
+async def test_many_checks_at_once_do_not_wait_for_each_other(tmp_path: Path) -> None:
+    """Each needs a connection for the user and one for the team, and the pool has a few."""
+
+    class OwnUsers:
+        async def find_by_id(self, user_id: Any) -> Any:
+            async with db.session(read_only=True) as session:
+                found = await session.get(User, int(user_id))
+                await asyncio.sleep(0.01)
+                return found
+
+        async def find_by_email(self, email: str) -> Any:
+            raise NotImplementedError
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'app.db'}"
+    options = team_options(DB_URL=url, DB_POOL_SIZE="1", DB_MAX_OVERFLOW="1")
+    async with Browser(replace(options, users=OwnUsers())) as client:
+        (await client.command().run("migrate")).assert_success()
+        async with client.app.scope():
+            team, users = await _team()
+
+        async def ask() -> bool:
+            async with client.app.scope():
+                role = await team_role(team, users["olga"])
+                return role is not None and await is_member(team, users["olga"])
+
+        async with asyncio.timeout(5):
+            assert all(await asyncio.gather(*(ask() for _ in range(30))))

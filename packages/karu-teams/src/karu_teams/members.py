@@ -91,13 +91,18 @@ async def create_team(user: Any, name: str) -> Team:  # noqa: ANN401 - a user of
     return team
 
 
-async def rename_team(team: Team, name: str) -> None:
-    """Give a team another name. Its address stays the same, so that links keep working."""
+async def rename_team(team: Team, name: str) -> bool:
+    """Give a team another name, and return False if it had that one already.
+
+    Its address stays the same, so that links keep working.
+    """
     checked = _checked_team_name(name)
     async with db.session() as session:
         await _lock(session, team)
-        await session.execute(sa.update(Team).where(Team.id == team.id).values(name=checked))
+        other = sa.and_(Team.id == team.id, Team.name != checked)
+        changed: Any = await session.execute(sa.update(Team).where(other).values(name=checked))
     team.name = checked
+    return bool(changed.rowcount)
 
 
 async def delete_team(team: Team) -> None:
@@ -112,10 +117,10 @@ async def delete_team(team: Team) -> None:
             members = await _living(await _rows(session, team))
             await session.execute(sa.delete(TeamMember).where(TeamMember.team_id == team.id))
             await session.execute(sa.delete(Team).where(Team.id == team.id))
+            for _row, user in members:
+                await broadcast.disconnect_user(user)  # which waits for the commit
     except ForeignKeyViolationError as exc:
         raise TeamInUseError(f"The team {team.name!r} still has records.") from exc
-    for _row, user in members:
-        await broadcast.disconnect_user(user)
 
 
 async def teams_of(user: Any) -> tuple[Membership, ...]:  # noqa: ANN401 - whoever is signed in
@@ -145,16 +150,15 @@ async def members_of(team: Team) -> tuple[Member, ...]:
     """
     async with reading() as session:
         rows = await _rows(session, team)
+    with db.writer():  # a replica may not know the newest accounts yet
+        found = await _living(rows)
     roles = current_settings().team_roles
-    return tuple(
-        Member(user, roles.get(row.role), row.joined_at) for row, user in await _living(rows)
-    )
+    return tuple(Member(user, roles.get(row.role), row.joined_at) for row, user in found)
 
 
 async def is_member(team: Team, user: Any) -> bool:  # noqa: ANN401 - whoever is signed in
     """Return whether a user is in a team, whatever the role."""
-    async with reading() as session:
-        return await _row_of(session, team, user) is not None
+    return await _look_up(team, user) is not None
 
 
 async def team_role(team: Team, user: Any) -> Role | None:  # noqa: ANN401 - whoever is signed in
@@ -162,8 +166,7 @@ async def team_role(team: Team, user: Any) -> Role | None:  # noqa: ANN401 - who
 
     It asks the database every time, so that a change counts at once.
     """
-    async with reading() as session:
-        row = await _row_of(session, team, user)
+    row = await _look_up(team, user)
     return None if row is None else current_settings().team_roles.get(row.role)
 
 
@@ -210,8 +213,8 @@ async def change_role(
     role: str,
     *,
     by: Any = _NOT_ASKED,  # noqa: ANN401 - a user of the app
-) -> None:
-    """Give a member another role.
+) -> bool:
+    """Give a member another role, and return False if they had that one already.
 
     With ``by``, check that this user may do that, and raise a ``ForbiddenError`` otherwise. The
     last owner can't become something else.
@@ -224,8 +227,11 @@ async def change_role(
             await _require_right(session, team, by, row.role, wanted)
         if row.role == OWNER.name and wanted is not OWNER:
             await _require_another_owner(session, team, row)
+        if row.role == wanted.name:
+            return False
         row.role = wanted.name
     await broadcast.disconnect_user(user)  # an open socket was allowed with the old role
+    return True
 
 
 async def remove_member(team: Team, user: Any, *, by: Any = _NOT_ASKED) -> None:  # noqa: ANN401 - users
@@ -292,6 +298,19 @@ async def _stored_row(session: AsyncSession, team: Team, user_id: str) -> TeamMe
         TeamMember.team_id == team.id, TeamMember.user_id == user_id
     )
     return (await session.scalars(query)).one_or_none()
+
+
+async def _look_up(team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401
+    """Return the row of a user outside of a transaction.
+
+    It asks for the account first: the app's users can need a database connection of their own,
+    and holding one while waiting for another can use up the pool.
+    """
+    if (account := await account_of(user)) is None:
+        return None
+    async with reading() as session:
+        row = await _stored_row(session, team, account.user_id)
+    return row if row is not None and account.owns(row.account) else None
 
 
 async def _row_of(session: AsyncSession, team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401

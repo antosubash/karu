@@ -174,6 +174,20 @@ async def test_looking_at_a_team_waits_for_nobody(tmp_path: Path) -> None:
             await asyncio.wait_for(asyncio.create_task(look()), timeout=2)
 
 
+async def test_a_replica_that_is_behind_is_not_asked(tmp_path: Path) -> None:
+    """It could still have someone who was just removed, or not know a new team."""
+    main, replica = (f"sqlite+aiosqlite:///{tmp_path / name}" for name in ("app.db", "old.db"))
+    async with Browser(team_options(DB_URL=replica)) as client:
+        (await client.command().run("migrate")).assert_success()
+    async with Browser(team_options(DB_URL=main, DB_READ_URLS=replica)) as client:
+        (await client.command().run("migrate")).assert_success()
+        async with client.app.scope():
+            team = await create_team(user := await add_user(), "One")
+        async with client.app.scope():
+            assert await is_member(team, user)
+            assert len(await teams_of(user)) == len(await members_of(team)) == 1
+
+
 async def test_a_role_counts_in_its_own_team(app: Browser) -> None:
     ada = await add_user()
     sam = await add_user("sam@example.com")
@@ -217,6 +231,7 @@ async def test_a_team_keeps_its_address_when_its_name_changes(app: Browser) -> N
     await rename_team(team, "Other")
     (found,) = await teams_of(user)
     assert (found.team.name, found.team.slug, team.name) == ("Other", slug, "Other")
+    assert not await rename_team(team, " Other ")
     assert (await create_team(user, "日本" * 50)).slug != (await create_team(user, "日本")).slug
     for name in ("", "  ", "x" * 101):
         with pytest.raises(ValueError, match="1 to 100 characters"):

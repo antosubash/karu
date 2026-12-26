@@ -240,13 +240,13 @@ await remove_member(team, other, by=user)
 | Function | What it does |
 | --- | --- |
 | `create_team(user, name)` | Makes a team. Its `slug` ends with random letters, so it tells nobody that another team has the same name |
-| `rename_team(team, name)` | Changes the name. The slug stays, so links keep working |
+| `rename_team(team, name)` | Changes the name, and returns `False` if it was that already. The slug stays, so links keep working |
 | `delete_team(team)` | Deletes it and its members, and closes their live connections. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
 | `teams_of(user)` | The teams of a user, each with their role |
 | `members_of(team)` | The users in a team, each with their role. It looks up every user, so don't call it in each request of a large team |
 | `is_member(team, user)`, `team_role(team, user)` | Whether someone is in it, and with which role |
 | `add_member(team, user, role, by=)` | Adds a user |
-| `change_role(team, user, role, by=)`, `remove_member(team, user, by=)` | Change and remove a member |
+| `change_role(team, user, role, by=)`, `remove_member(team, user, by=)` | Change and remove a member. `change_role` returns `False` if they had the role already |
 | `leave_team(team, user)` | Removes the user themselves |
 | `assignable_roles(team, by)` | The roles that this user may give to others, for a form |
 

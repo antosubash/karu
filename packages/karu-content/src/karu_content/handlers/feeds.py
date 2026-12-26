@@ -64,7 +64,7 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         return cached
 
     generation = await current_generation()
-    site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
+    site_name = settings.site_name(request.app)
     entries = await _recent_entries(collection.slug, settings.feed_limit, asked)
     xml = render_rss(
         site_name=site_name,
@@ -101,7 +101,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
         return cached
 
     generation = await current_generation()
-    site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
+    site_name = settings.site_name(request.app)
     entries = await _recent_entries(collection.slug, settings.feed_limit, asked)
     xml = render_atom(
         site_name=site_name,

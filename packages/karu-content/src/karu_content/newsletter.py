@@ -10,15 +10,16 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import sqlalchemy as sa
 from karu import dates, db, require_app, services_of
 from karu.db import UniqueViolationError
 from karu.i18n import gettext as _
-from karu.mail import Address, Email
+from karu.mail import Address, Email, branded_html
 from karu.queue import job
-from karu_pages.forms import comes_from_this_site
+from karu_pages.forms import comes_from_this_site, in_language
 
 from karu_content.events import (
     NewsletterSent,
@@ -208,7 +209,7 @@ async def _queue_confirmation_email(subscriber_id: int, email_addr: str, raw_tok
     app = require_app("karu_content")
     settings = services_of(Settings)
     link = confirmation_url(subscriber_id, raw_token)
-    site_name = settings.brand.name if settings.brand is not None else app.config.app.name
+    site_name = settings.site_name(app)
     subject = _("Confirm your subscription to {site}").format(site=site_name)
     text_body = _(
         "Thanks for signing up to {site}.\n\nConfirm your subscription here:\n{link}\n\n"
@@ -220,7 +221,11 @@ async def _queue_confirmation_email(subscriber_id: int, email_addr: str, raw_tok
         .text(text_body)
         .view(
             "content::mail/confirm",
-            {"site_name": site_name, "confirm_url": link},
+            {
+                "site_name": site_name,
+                "confirm_url": link,
+                "layout": partial(branded_html, brand=settings.brand_of(app)),
+            },
         )
     )
     _apply_sender(mail, settings)
@@ -444,7 +449,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
         preview_text = issue.preview_text
         body_html = render_markdown(issue.body_markdown)
         body_plain = strip_markdown(issue.body_markdown)
-    site_name = settings.brand.name if settings.brand is not None else app.config.app.name
+    site_name = settings.site_name(app)
 
     def build_mail(unsub_link: str) -> Email:
         mail = (
@@ -459,6 +464,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
                     "preview_text": preview_text,
                     "body_html": body_html,
                     "unsubscribe_url": unsub_link,
+                    "layout": partial(branded_html, brand=settings.brand_of(app)),
                 },
             )
             .header("List-Unsubscribe", f"<{unsub_link}>")
@@ -467,7 +473,9 @@ async def send_newsletter_issue(issue_id: int) -> None:
         return _apply_sender(mail, settings)
 
     await _fail_abandoned(issue_id)
-    await _deliver_queued(issue_id, build_mail, stop_at)
+    # In the site's language: an issue names none, and the job may run inside a request.
+    with in_language(settings.default_locale):
+        await _deliver_queued(issue_id, build_mail, stop_at)
 
     counts = await _update_issue(issue_id)
     if counts["queued"] or counts["sending"]:

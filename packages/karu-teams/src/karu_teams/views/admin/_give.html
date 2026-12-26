@@ -11,12 +11,15 @@
   {% if error("email") %}<p class="wrong" id="email-problem">{{ error("email") }}</p>
   {% else %}<p class="hint" id="email-hint">{{ _("They need an account in the app already.") }}</p>{% endif %}
   <label for="role">{{ _("Role") }}</label>
-  <select id="role" name="role" required{% if error("role") %} aria-invalid="true" aria-describedby="role-problem"{% endif %}>
+  {% set about = roles and roles[0].about is defined %}
+  <select id="role" name="role" required{% if error("role") %} aria-invalid="true"{% endif %}
+    {%- if error("role") or about %} aria-describedby="{{ 'role-problem' if error('role') else 'role-about' }}"{% endif %}>
     <option value="">{{ _("Choose a role") }}</option>
     {% for role in roles %}<option value="{{ role.name }}"{% if role.name == chosen %} selected{% endif %}>{{ role.label }}</option>
     {% endfor %}
   </select>
   {% if error("role") %}<p class="wrong" id="role-problem">{{ error("role") }}</p>{% endif %}
+  {% if about %}<div id="role-about">{% for role in roles %}<p class="hint"><strong>{{ role.label }}:</strong> {{ role.about }}</p>{% endfor %}</div>{% endif %}
   {% if unproven %}
   <label class="check"><input type="checkbox" name="confirmed" value="{{ old('email') }}" aria-describedby="unproven"> {{ _("I know that {email} belongs to the right person", email=old("email")) }}</label>
   {% endif %}

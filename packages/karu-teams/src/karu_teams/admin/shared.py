@@ -20,6 +20,7 @@ from karu_teams.forms import (
     label_of,
     page_number,
     refused,
+    team_role_choices,
     without_nul,
 )
 from karu_teams.models import Team
@@ -40,6 +41,7 @@ __all__ = [
     "refuse_if_gone",
     "refused",
     "team_of",
+    "team_role_choices",
     "to",
     "without_nul",
 ]

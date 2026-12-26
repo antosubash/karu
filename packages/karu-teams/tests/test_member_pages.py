@@ -337,3 +337,36 @@ async def test_a_team_that_is_deleted_during_an_invitation_is_not_found(
     monkeypatch.setattr(invitations, "_count_mail", count_and_delete)
     path = f"/teams/{team.slug}/invitations/new"
     assert await post(client, users["olga"], path, email=GUEST, role="member") == 404
+
+
+async def test_the_invite_form_says_what_each_role_may_do(client: Browser) -> None:
+    team, users = await filled_team()
+    with client.acting_as(users["olga"]):
+        page = (await client.get(f"/teams/{team.slug}/invitations/new")).assert_ok()
+    page.assert_see_text_in_order(
+        [
+            "Owner: Everything, also rename and delete the team.",
+            "admin: Can invite people, and change and remove members.",
+            "member: Can't invite, change or remove members.",
+        ]
+    )
+
+
+async def test_who_can_not_invite_is_told_whom_to_ask(client: Browser) -> None:
+    team, users = await filled_team()
+    path = f"/teams/{team.slug}/members"
+    for name, told in (("mia", True), ("olga", False)):
+        with client.acting_as(users[name]):
+            page = (await client.get(path)).assert_ok()
+        assert ("ask an owner of this team" in page.text) is told, name
+
+
+async def test_the_only_owner_gets_no_form_that_would_be_refused(client: Browser) -> None:
+    team, users = await filled_team()
+    olga = users["olga"]
+    edit = f"/teams/{team.slug}/members/edit?user={olga.id}"
+    with client.acting_as(olga):
+        page = (await client.get(edit)).assert_ok()
+        page.assert_see_text("You are the only owner of this team.").assert_dont_see("<select")
+        await change_role(team, users["mia"], "owner")
+        (await client.get(edit)).assert_ok().assert_see("<select")

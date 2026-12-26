@@ -250,6 +250,7 @@ async def test_a_role_is_changed_and_a_member_removed(client: Browser) -> None:
 async def test_a_wrong_role_for_a_member_is_told(client: Browser) -> None:
     team, olga = await _team()
     path = f"/admin/teams/{team.slug}/members/edit"
+    await add_member(team, await add_user("mia@example.com"), "owner")  # so the form shows
     await client.get(f"{path}?user={olga.id}")
     (await client.post(path, data=await about(olga, role="staff"))).assert_redirect(
         f"{path}?user={olga.id}"
@@ -457,3 +458,19 @@ async def test_a_form_without_its_token_is_refused(database: str) -> None:
         (await client.get(f"/admin/teams/{team.slug}")).assert_ok()
         (await client.post(f"/admin/teams/{team.slug}/delete")).assert_status(419)
         assert await _stored(team) is not None
+
+
+async def test_the_only_owner_gets_no_form_that_would_be_refused(client: Browser) -> None:
+    team, olga = await _team()
+    path = f"/admin/teams/{team.slug}/members/edit?user={olga.id}"
+    page = (await client.get(path)).assert_ok()
+    page.assert_see_text("is the only owner of this team").assert_dont_see("<select")
+    page.assert_dont_see("/members/remove")
+    await add_member(team, await add_user("mia@example.com"), "owner")
+    (await client.get(path)).assert_ok().assert_see("<select").assert_see("/members/remove")
+
+
+async def test_the_role_of_a_member_is_explained(client: Browser) -> None:
+    team, _olga = await _team()
+    page = (await client.get(f"/admin/teams/{team.slug}/members/new")).assert_ok()
+    page.assert_see_text("Everything, also rename and delete the team.")

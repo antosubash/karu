@@ -18,16 +18,23 @@ from karu_teams.admin.shared import (
     GiveForm,
     answer_404_if_gone,
     checked_role,
-    choices_of,
     find_account,
     label_of,
     refuse_if_gone,
     team_of,
+    team_role_choices,
     to,
     without_nul,
 )
-from karu_teams.members import LastOwnerError, add_member, change_role, remove_member
+from karu_teams.members import (
+    LastOwnerError,
+    add_member,
+    change_role,
+    members_of,
+    remove_member,
+)
 from karu_teams.models import Team, TeamMember, reading
+from karu_teams.roles import OWNER
 from karu_teams.rows import lock, remove_row, stored_row
 from karu_teams.settings import current_settings
 
@@ -73,7 +80,7 @@ async def listed_member(row: TeamMember) -> ListedMember:
 async def create(request: Request) -> Response:
     """Ask for the address of a new member."""
     team = await team_of(request)
-    roles = choices_of(current_settings().team_roles.values())
+    roles = team_role_choices(current_settings().team_roles.values())
     return await page("teams::admin/members/create", {"team": team, "roles": roles})
 
 
@@ -101,8 +108,10 @@ async def edit(request: Request) -> Response:
     """Show what can be done with the member with the id ``?user=``."""
     team = await team_of(request)
     member = await _find_member(team, request.query_params.get("user", ""))
-    roles = choices_of(current_settings().team_roles.values())
-    return await page("teams::admin/members/edit", {"team": team, "member": member, "roles": roles})
+    roles = team_role_choices(current_settings().team_roles.values())
+    data = {"team": team, "member": member, "roles": roles}
+    data["only_owner"] = await _is_only_owner(team, member)
+    return await page("teams::admin/members/edit", data)
 
 
 async def update(request: Request) -> Response:
@@ -153,6 +162,13 @@ async def _find_member(team: Team, user_id: str, form: AccountForm | None = None
     if row is None or (form is not None and not form.is_about(row.account)):
         raise NotFoundError()
     return await listed_member(row)
+
+
+async def _is_only_owner(team: Team, member: ListedMember) -> bool:
+    """Whether this is the one owner that counts, who can't be changed or removed."""
+    if member.user is None or member.row.role != OWNER.name:
+        return False
+    return sum(one.role is OWNER for one in await members_of(team)) == 1
 
 
 async def _remove_row(team: Team, member: ListedMember) -> None:

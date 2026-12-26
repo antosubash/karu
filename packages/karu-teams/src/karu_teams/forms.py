@@ -12,7 +12,7 @@ from pydantic import BaseModel, StringConstraints
 
 from karu_teams.accounts import Account
 from karu_teams.names import MAX_TEAM_NAME
-from karu_teams.roles import Role
+from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
 
 __all__ = [
     "PER_PAGE",
@@ -23,6 +23,7 @@ __all__ = [
     "label_of",
     "page_number",
     "refused",
+    "team_role_choices",
     "without_nul",
 ]
 
@@ -77,6 +78,20 @@ def label_of(role: Role | None, name: str) -> str:
 def choices_of(roles: Iterable[Role]) -> list[dict[str, str]]:
     """Return the roles for a ``<select>``."""
     return [{"name": role.name, "label": label_of(role, role.name)} for role in roles]
+
+
+def team_role_choices(roles: Iterable[Role]) -> list[dict[str, str]]:
+    """Return the roles inside a team for a ``<select>``, each with what it lets people do."""
+    return [{**choice, "about": _about(role)} for role in roles for choice in choices_of([role])]
+
+
+def _about(role: Role) -> str:
+    """Say in words what the package knows about a role. The app's own permissions have none."""
+    if role is OWNER:
+        return _("Everything, also rename and delete the team.")
+    if role.allows(MANAGE_MEMBERS):
+        return _("Can invite people, and change and remove members.")
+    return _("Can't invite, change or remove members.")
 
 
 def page_number(request: Request) -> int:

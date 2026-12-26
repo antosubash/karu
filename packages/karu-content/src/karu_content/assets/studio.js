@@ -37,7 +37,8 @@
     for (const field of form.elements) {
       if (!field.name || field.name === "_token" || field.type === "submit") continue;
       if (field.type === "checkbox") field.checked = kept.has(field.name);
-      else field.value = kept.get(field.name) ?? "";
+      // A field the draft never had stays as the server has it.
+      else if (kept.has(field.name)) field.value = kept.get(field.name);
     }
     keep();
   }
@@ -61,7 +62,13 @@
       use();
     };
     notice("restore").addEventListener("click", () => decide(() => restore(found.values)));
-    notice("discard").addEventListener("click", () => decide(() => draft.clear()));
+    // A browser going back may have put the discarded text into the fields again.
+    notice("discard").addEventListener("click", () =>
+      decide(() => {
+        form.reset();
+        draft.clear();
+      }),
+    );
   }
 
   form.addEventListener("input", keep);
@@ -71,6 +78,8 @@
   form.addEventListener("submit", async (event) => {
     if (sending) return;
     event.preventDefault();
+    // The buttons beside the form wait for the choice about the draft too.
+    if (form.inert) notice("found").scrollIntoView({ block: "nearest" });
     if (asking || form.inert) return;
     asking = true;
     const button = event.submitter;
@@ -91,6 +100,8 @@
     } finally {
       asking = false;
     }
+    // Typed away meanwhile: nothing would be sent.
+    if (!button?.formNoValidate && !form.reportValidity()) return;
     sending = true;
     form.requestSubmit(button);
   });

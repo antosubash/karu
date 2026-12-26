@@ -15,8 +15,8 @@ export function AuthPage({ title, links, children }: AuthPageProps) {
   return (
     <>
       <Head title={title} />
-      <main className="mx-auto max-w-md px-4 py-10 sm:py-16">
-        <Link href="/" className="inline-flex min-h-11 items-center font-bold text-ink">
+      <main className="mx-auto max-w-md px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-10 sm:pt-[max(4rem,env(safe-area-inset-top))] sm:pb-16">
+        <Link href="/" className="inline-flex min-h-11 min-w-11 items-center font-bold text-ink">
           {props.brand.name}
         </Link>
         <div className="mt-3 rounded-xl border border-border bg-surface p-6 sm:p-8">

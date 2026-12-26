@@ -12,7 +12,7 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
   return (
     <>
       <Head title={`${app_name} — Karu`} />
-      <header className="flex min-h-15 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2 sm:px-6">
+      <header className="flex min-h-15 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]">
         <span className="flex items-center gap-2.5 font-bold text-ink">
           <span
             aria-hidden="true"

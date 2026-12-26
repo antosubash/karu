@@ -16,7 +16,7 @@ _APP_CSS = """\
   background: var(--karu-bg);
   color: var(--karu-ink);
 }
-body { margin: 0; min-height: 100dvh; }
+body { margin: 0; min-height: 100dvh; overflow-wrap: break-word; }
 main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
 .top, main {
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
@@ -34,6 +34,11 @@ img { max-width: 100%; height: auto; }
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: .5rem 1.25rem; min-height: 3.75rem;
   background: var(--karu-surface); border-block-end: 1px solid var(--karu-border);
+}
+/* The header reaches under the status bar of an installed app. */
+.top {
+  padding-top: env(safe-area-inset-top, 0px);
+  min-height: calc(3.75rem + env(safe-area-inset-top, 0px));
 }
 .brand {
   display: inline-flex; align-items: center; gap: .6rem; min-height: 2.75rem;

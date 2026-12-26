@@ -3,7 +3,7 @@
 {% block content %}
 <div class="kc-toolbar">
   <div>
-    <p><a href="{{ route('content.index') }}">&larr; {{ _("All entries") }}</a></p>
+    <p class="kc-back"><a href="{{ route('content.index') }}">&larr; {{ _("All entries") }}</a></p>
     <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ collection.label }}</span></h1>
   </div>
   {% if entry %}

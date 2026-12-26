@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{ _("Sign in") }} — {{ _("Content Studio") }}</title>
   <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
 </head>
@@ -15,12 +15,12 @@
           <input type="hidden" name="_token" value="{{ csrf_token() }}">
           <div class="kc-form-group">
             <label for="email">{{ _("Email") }}</label>
-            <input id="email" type="email" name="email" value="{{ old('email') }}" required class="kc-input">
+            <input id="email" type="email" name="email" value="{{ old('email') }}" autocomplete="username" required class="kc-input">
             {% if error('email') %}<div class="kc-error">{{ error('email') }}</div>{% endif %}
           </div>
           <div class="kc-form-group">
             <label for="password">{{ _("Password") }}</label>
-            <input id="password" type="password" name="password" required class="kc-input">
+            <input id="password" type="password" name="password" autocomplete="current-password" required class="kc-input">
             {% if error('password') %}<div class="kc-error">{{ error('password') }}</div>{% endif %}
           </div>
           {% if can_stay %}
@@ -30,6 +30,8 @@
           {% endif %}
           <button type="submit" class="kc-btn kc-btn-primary">{{ _("Sign in") }}</button>
         </form>
+        {# An installed app has no back button. #}
+        <p class="kc-back"><a href="/">{{ _("Back to site") }}</a></p>
       </div>
     </div>
   </main>

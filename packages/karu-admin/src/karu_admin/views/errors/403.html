@@ -12,5 +12,7 @@
   {% else %}
   <p><a href="{{ route_path('admin.login') }}">{{ _("Sign in") }}</a></p>
   {% endif %}
+  {# An installed app has no back button. #}
+  <p class="card-foot"><a href="/">{{ _("Back to site") }}</a></p>
 </main>
 {% endblock %}

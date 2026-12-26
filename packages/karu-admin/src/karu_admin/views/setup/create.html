@@ -32,7 +32,7 @@
     {% if problems.get("") %}<p class="problem" id="problem" role="alert">{{ problems[""] }}</p>{% endif %}
     {% for field in text_fields %}
     <label for="field-{{ field.name }}">{{ field.label }}</label>
-    <input id="field-{{ field.name }}" name="{{ field.input_name }}" type="text" required
+    <input id="field-{{ field.name }}" name="{{ field.input_name }}" type="text"{% if field.name == "name" %} autocomplete="name"{% endif %} required
       value="{{ values.get(field.input_name, '') }}"{% if problems.get(field.input_name) %} aria-invalid="true" aria-describedby="problem-{{ field.input_name }}"{% endif %}>
     {% if problems.get(field.input_name) %}<p class="wrong" id="problem-{{ field.input_name }}">{{ problems[field.input_name] }}</p>{% endif %}
     {% endfor %}

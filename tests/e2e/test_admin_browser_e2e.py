@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from browser_helpers import HEX_COLORS
+from browser_helpers import HEX_COLORS, under_a_notch
 
+import karu_teams
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note, User
 from karu import App, db
@@ -141,3 +142,28 @@ async def test_setup_wizard_creates_first_admin_and_signs_in(
 
         response = await page.goto(f"{server.url}/admin/setup")
         assert response is not None and response.status == 404
+
+
+async def test_links_on_a_phone_are_easy_to_hit(panel: tuple[str, Any]) -> None:
+    url, page = panel
+    await page.set_viewport_size({"width": 390, "height": 844})
+    await page.goto(f"{url}/data/notes")
+    await page.locator("tbody a").first.click()
+    crumb = page.locator(".crumb a")
+    await crumb.wait_for()
+    assert (await crumb.bounding_box())["height"] >= 44
+
+
+async def test_the_header_of_the_teams_pages_clears_the_status_bar(
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    page, _console_errors, _page_errors = browser_page
+    css = (Path(karu_teams.__file__).parent / "assets" / "teams.css").read_text(encoding="utf-8")
+    await page.set_content(
+        f"<style>{css}</style><body class='teams-body'>"
+        "<header class='teams-top'><a class='teams-brand' href='/'>ab</a></header>"
+    )
+    await under_a_notch(page, top=47)
+    brand = await page.locator(".teams-brand").bounding_box()
+    assert brand["y"] >= 47
+    assert brand["width"] >= 44

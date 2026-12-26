@@ -34,6 +34,10 @@
 /* An element without a class looks right as it is. Give it a class to style it from scratch.
    Only the focus outline and the placeholder color apply to every element. */
 @layer base {
+  /* A long word or address wraps, so it doesn't make the page wider than a phone. */
+  body {
+    overflow-wrap: break-word;
+  }
   :focus-visible {
     outline: 3px solid var(--karu-focus);
     outline-offset: 2px;

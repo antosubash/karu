@@ -39,6 +39,8 @@
   background: var(--kp-bg);
   color: var(--kp-text);
   -webkit-font-smoothing: antialiased;
+  /* A long word or address wraps, so it doesn't make the page wider than a phone. */
+  overflow-wrap: break-word;
 }
 
 .kp-page {
@@ -75,13 +77,17 @@
 .kp-container {
   width: min(72rem, 100%);
   margin-inline: auto;
-  padding-inline: 1.5rem;
+  /* Clear of the notch, on either side and in either direction of text. */
+  padding-inline: max(1.5rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
+
+/* The outer container already keeps clear of the notch. */
+.kp-container .kp-container { padding-inline: 1.5rem; }
 
 .kp-width-narrow { width: min(46rem, 100%); }
 .kp-width-normal { width: min(72rem, 100%); }
 .kp-width-wide { width: min(88rem, 100%); }
-.kp-width-full { width: 100%; padding-inline: 1.5rem; }
+.kp-width-full { width: 100%; }
 
 .kp-block {
   padding-block: 1.75rem;
@@ -534,6 +540,7 @@
   background: var(--kp-surface);
 }
 .kp-richtext a { color: var(--kp-strong); text-decoration: underline; }
+.kp-richtext a, .kp-richtext code { overflow-wrap: anywhere; }
 
 /* Standalone Button group */
 .kp-button-group {
@@ -1042,6 +1049,48 @@
     grid-template-columns: 1fr;
     gap: 2rem;
   }
+}
+
+/* A finger needs more room than a mouse. */
+@media (pointer: coarse) {
+  .kp-navbar-brand,
+  .kp-nav-mobile-toggle,
+  .kp-card-link,
+  .kp-faq-question {
+    min-height: 2.75rem;
+  }
+  .kp-card-link { display: inline-flex; align-items: center; }
+  .kp-nav-link,
+  .kp-nav-trigger,
+  .kp-nav-sublink,
+  .kp-nav-mobile-list .kp-nav-link,
+  .kp-nav-mobile-list .kp-nav-sublink,
+  .kp-footer .kp-nav-link,
+  .kp-footer .kp-nav-sublink {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  .kp-nav-mobile-list .kp-nav-link,
+  .kp-nav-mobile-list .kp-nav-sublink,
+  .kp-nav-submenu .kp-nav-sublink {
+    display: flex;
+  }
+  .kp-footer-list { gap: 0; }
+}
+
+/* The screen of an installed app reaches under the status bar and the home indicator. */
+.kp-public-body > .kp-preview-banner { padding-top: max(0.55rem, env(safe-area-inset-top, 0px)); }
+.kp-public-body > .kp-site-header { padding-top: env(safe-area-inset-top, 0px); background: var(--kp-bg); }
+.kp-public-body > .kp-preview-banner ~ .kp-site-header { padding-top: 0; }
+.kp-public-body > main:first-child { padding-top: env(safe-area-inset-top, 0px); }
+.kp-public-body > .kp-site-footer { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.kp-public-body > main:last-child { padding-bottom: env(safe-area-inset-bottom, 0px); }
+/* A menu longer than the screen scrolls, also under a header that stays in place. */
+.kp-navbar-sticky .kp-nav-mobile-panel {
+  max-height: calc(100dvh - 5rem - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
 }
 
 }

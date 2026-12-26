@@ -3,7 +3,7 @@
 {% block content %}
 <div class="kc-toolbar">
   <div>
-    <p><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
+    <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
     <h1>{{ issue.subject if issue else _("New Issue") }}</h1>
   </div>
   {% if issue %}

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from browser_helpers import COLORS_BEHIND_TEXT
+from browser_helpers import COLORS_BEHIND_TEXT, under_a_notch
 
 from app.models import User
 from karu import Options, db
@@ -17,8 +17,9 @@ from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.dates import now
 from karu.testing import live_server
+from karu_content import ContentPackage, anyone
 from karu_pages import PagesPackage
-from karu_pages.models import Page
+from karu_pages.models import Page, PageMenu
 
 pytestmark = pytest.mark.e2e
 
@@ -316,3 +317,85 @@ async def test_header_and_footer_menus_work_on_desktop_and_phone_with_accessible
         await page.locator(".kp-nav-mobile-toggle").click()
         assert await page.locator(".kp-nav-mobile-panel a", has_text="Guides").is_visible()
         assert not [err for err in console_errors if "favicon" not in err and "404" not in err]
+
+
+async def test_a_page_on_an_installed_phone_app(
+    tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    env = read_testing_env(
+        {"APP_KEY": generate_key(), "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'phone.db'}"}
+    )
+    options = Options(env=env, packages=(PagesPackage(),), users=ModelUsers(User))
+    blocks = [
+        _block("navbar", menu_slug="main", cta_label="Order", cta_url="/o", sticky=True),
+        _block("richtext", body="See https://example.com/" + "a" * 120 + " and `" + "b" * 90 + "`"),
+    ]
+    page, _console_errors, _page_errors = browser_page
+    async with live_server(options) as server:
+        await server.app.migrator().run()
+        async with server.app.scope(), db.session() as session:
+            row = Page(title="Phone", slug="phone", status="published", blocks=blocks)
+            row.published_title, row.published_blocks = row.title, blocks
+            row.published_at = now()
+            session.add(row)
+            links = [{"label": f"Link {number}", "url": "/o"} for number in range(8)]
+            session.add(PageMenu(name="Main", slug="main", items=links))
+        await page.set_viewport_size({"width": 844, "height": 390})
+        await page.goto(f"{server.url}/pages/phone")
+        await under_a_notch(page, left=47, right=47)
+        assert (await page.locator(".kp-navbar-brand").bounding_box())["x"] >= 47
+        assert await page.evaluate("document.documentElement.scrollWidth") == 844
+        await page.set_viewport_size({"width": 320, "height": 640})
+        assert await page.evaluate("document.documentElement.scrollWidth") == 320
+
+        # The menu of a header that stays in place scrolls to its last link.
+        await page.set_viewport_size({"width": 667, "height": 375})
+        await under_a_notch(page, bottom=21)
+        await page.locator(".kp-nav-mobile-toggle").click()
+        last = page.locator(".kp-nav-mobile-panel").get_by_role("link", name="Order")
+        await last.scroll_into_view_if_needed()
+        box = await last.bounding_box()
+        assert box["y"] + box["height"] <= 375 - 21
+
+
+async def test_the_content_studio_fits_a_phone(
+    tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
+) -> None:
+    env = read_testing_env(
+        {
+            "APP_KEY": generate_key(),
+            "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'studio.db'}",
+            "SESSION_SECURE_COOKIE": "false",
+        }
+    )
+    options = Options(
+        env=env,
+        packages=(ContentPackage(can_edit=anyone), PagesPackage(can_edit=anyone)),
+        users=ModelUsers(User),
+    )
+    page, _console_errors, _page_errors = browser_page
+    async with live_server(options) as server:
+        await server.app.migrator().run()
+        await page.set_viewport_size({"width": 320, "height": 640})
+        await page.goto(f"{server.url}/content-studio/login")
+        await page.get_by_role("link", name="Back to site").wait_for()
+        assert await page.locator("#email").get_attribute("autocomplete") == "username"
+        assert (await page.get_by_role("button", name="Sign in").bounding_box())["height"] >= 44
+        assert await page.evaluate("document.documentElement.scrollWidth") == 320
+        logo_height = await page.evaluate("""async () => {
+            const load = (href) => new Promise((done) => {
+                const link = document.createElement("link");
+                Object.assign(link, {rel: "stylesheet", href});
+                link.onload = done;
+                document.head.append(link);
+            });
+            await load("/vendor/pages/pages.css");
+            document.querySelector("main, body").insertAdjacentHTML("beforeend", `
+                <h1>${"long".repeat(60)}</h1>
+                <img class="kp-navbar-logo" id="logo" width="600" height="200" alt="">
+            `);
+            return getComputedStyle(document.getElementById("logo")).height;
+        }""")
+        assert await page.evaluate("document.documentElement.scrollWidth") == 320
+        # The page builder's own size, not that of any picture.
+        assert 29 < float(logo_height.removesuffix("px")) < 30

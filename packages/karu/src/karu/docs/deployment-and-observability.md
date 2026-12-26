@@ -82,7 +82,7 @@ docker run --env-file production.env -p 8000:8000 my-app
 1. **Environment and key:**
    - `APP_ENV=production` (the default when unset) and `APP_DEBUG=false`
    - In production, the web server, `reverb:start`, `queue:work`, `schedule:work`, `schedule:run` and your own commands with `with_ticks` don't start without `APP_KEY`. An app with migrations or a database-backed driver also needs `DB_URL`; name `sqlite+aiosqlite:///storage/karu.db` to keep SQLite, on a disk that outlives the container. One-off commands such as `migrate` are not held to this.
-   - `APP_URL=https://example.com` (used by `TrustHosts`, signed URLs, and email links)
+   - `APP_URL=https://example.com` (used by `TrustHosts`, signed URLs, and email links). A wrong one answers `400` to every request and logs `http.untrusted_host`, while `/ready` stays `200`.
    - Generate `APP_KEY` via `karu key:generate --show`. To rotate keys without invalidating existing sessions or encrypted columns, move the old key into comma-separated `APP_PREVIOUS_KEYS`.
 2. **Reverse proxy headers:**
    - `TRUSTED_PROXIES` defaults to empty `()` (fail-closed). Set it to the exact IP addresses or CIDRs of your reverse proxies (e.g. `TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8`). Avoid `*` in production (logs `security.trusted_proxies_wildcard`).
@@ -152,8 +152,9 @@ Karu writes these warnings without any setup:
 | `auth.login.failed` | A `SessionGuard` refused a password, in your app, the admin panel or the page builder. `user_id` and `user_type` are there if the account exists. |
 | `auth.login.throttled` | `attempt_throttled()` refused to check, because of too many tries. |
 | `http.request.throttled` | `Throttle` answered `429`, with its `limit`, and the `user` if someone is signed in. |
+| `http.untrusted_host` | `TrustHosts` refused a `Host`, at most once a minute. |
 
-Each has the `client` address, the `route`, `request_id`, `method` and `path`. The two lines about a limit are written once per window and key, not for every request. None has the password or the address that was typed, because people type passwords into that field too. Behind a proxy, set `TRUSTED_PROXIES`, or `client` is the proxy.
+The first three have the `client` address, the `route`, `request_id`, `method` and `path`. The last one has the `host` and how many were refused since the line before it. The two lines about a limit are written once per window and key, not for every request. None has the password or the address that was typed, because people type passwords into that field too. Behind a proxy, set `TRUSTED_PROXIES`, or `client` is the proxy.
 
 To be told at once, listen to the [login events](validation-and-security.md), `LoginFailed` and `LoginThrottled`. A listener runs for every refused try, so limit how often it sends, and don't pass on `event.email`:
 

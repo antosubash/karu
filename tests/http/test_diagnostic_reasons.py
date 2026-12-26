@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -128,7 +129,8 @@ async def test_untrusted_host_reason() -> None:
         headers=__import__("starlette.datastructures", fromlist=["Headers"]).Headers(
             {"host": "evil.test"}
         ),
-        ip="1.1.1.1", is_secure=False, host="evil.test", app=None, path="/", request_id="x",
+        ip="1.1.1.1", is_secure=False, host="evil.test", path="/", request_id="x",
+        app=SimpleNamespace(logger=SimpleNamespace(warning=lambda *args, **fields: None)),
     )  # fmt: skip
     with pytest.raises(BadRequestError):
         await mw.handle(req, nxt)

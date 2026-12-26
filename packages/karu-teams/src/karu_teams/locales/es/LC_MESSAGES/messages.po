@@ -334,11 +334,11 @@ msgid "Settings"
 msgstr "Ajustes"
 
 #: views/join/other_account.html
-msgid "Log out"
+msgid "Sign out"
 msgstr "Cerrar sesión"
 
 #: views/join/other_account.html
-msgid "Log out, and then log in or sign up with the invited address. Or ask for an invitation to the address of this account."
+msgid "Sign out, and then sign in or sign up with the invited address. Or ask for an invitation to the address of this account."
 msgstr "Cierra la sesión y luego entra o regístrate con la dirección invitada. O pide una invitación para la dirección de esta cuenta."
 
 #: views/admin/roles/index.html views/admin/roles/show.html
@@ -589,12 +589,12 @@ msgstr "Te invitan a este equipo. Tu rol será: {role}."
 
 #: views/join/other_account.html
 #, python-brace-format
-msgid "You are logged in as {email}."
+msgid "You are signed in as {email}."
 msgstr "Tu sesión es la de {email}."
 
 #: views/join/show.html
 #, python-brace-format
-msgid "You are logged in as {email}. The other members can see this address."
+msgid "You are signed in as {email}. The other members can see this address."
 msgstr "Tu sesión es la de {email}. Los demás miembros pueden ver esta dirección."
 
 #: pages/departures.py
@@ -710,6 +710,10 @@ msgstr "Cuenta"
 msgid "Dashboard"
 msgstr "Panel"
 
+#: views/_menu.html
+msgid "Log out"
+msgstr "Cerrar sesión"
+
 #: views/_team.html
 msgid "Overview"
 msgstr "Resumen"
@@ -758,6 +762,20 @@ msgstr "Eres la única persona propietaria de este equipo. Para tener otro rol o
 msgid "To invite someone or to change a role, ask an owner or another person who manages this team."
 msgstr "Para invitar a alguien o cambiar un rol, pídeselo a una persona propietaria o a otra que gestione este equipo."
 
-#: views/_menu.html views/join/gone.html
+#: views/join/other_account.html
+msgid "Log out, and then log in or sign up with the invited address. Or ask for an invitation to the address of this account."
+msgstr "Cierra la sesión y luego entra o regístrate con la dirección invitada. O pide una invitación para la dirección de esta cuenta."
+
+#: views/join/other_account.html
+#, python-brace-format
+msgid "You are logged in as {email}."
+msgstr "Tu sesión es la de {email}."
+
+#: views/join/show.html
+#, python-brace-format
+msgid "You are logged in as {email}. The other members can see this address."
+msgstr "Tu sesión es la de {email}. Los demás miembros pueden ver esta dirección."
+
+#: views/join/gone.html
 msgid "Back home"
 msgstr "Volver al inicio"

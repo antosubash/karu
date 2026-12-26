@@ -32,6 +32,8 @@ dev = [
     "ruff>=0.9",
     "ty>=0.0.29",
 ]
+# What the release workflow builds and checks the packages with, so that the lockfile pins it.
+release = ["hatchling", "twine"]
 
 [tool.uv.sources]
 karu = { workspace = true }

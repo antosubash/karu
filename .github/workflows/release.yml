@@ -30,21 +30,35 @@ on:
 permissions:
   contents: read
 
+# Code of dependencies (tests, npm, build backends) runs only in `build`, which can't write to the
+# repository and holds no credentials. The version bump goes from `prepare` to the other jobs as a
+# job output, which `build` can't change.
 jobs:
-  build:
+  prepare:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
-      release_sha: ${{ steps.commit_bump.outputs.release_sha }}
+      patch: ${{ steps.patch.outputs.patch }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # main too, to look for the commit of a tag
+          persist-credentials: false
+
+      - name: Refuse a tag whose commit is not on main
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The commit of this tag is not on main"
+            exit 1
+          fi
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.13"
+          version: "0.11.32"
+          enable-cache: false
 
       - name: Resolve and bump version
         id: meta
@@ -208,13 +222,39 @@ jobs:
 
       - name: Update lockfile after version bump
         if: ${{ steps.meta.outputs.bumped == 'true' }}
-        run: uv lock
+        run: uv lock --no-build
+
+      - name: Pass the changes to the other jobs
+        id: patch
+        run: |
+          git diff -- CHANGELOG.md pyproject.toml packages/*/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock > "$RUNNER_TEMP/release.patch"
+          echo "patch=$(base64 -w0 "$RUNNER_TEMP/release.patch")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.13"
+          version: "0.11.32"
+          enable-cache: false
+
+      - name: Apply the version bump
+        if: ${{ needs.prepare.outputs.patch != '' }}
+        env:
+          PATCH: ${{ needs.prepare.outputs.patch }}
+        run: base64 -d <<<"$PATCH" | git apply
 
       - run: uv sync --frozen --dev
 
       - name: Verify package version consistency
         env:
-          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           uv run python -c '
           import os, tomllib
@@ -256,12 +296,10 @@ jobs:
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
-          version: 10
+          version: "10.28.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-          cache: pnpm
-          cache-dependency-path: starter/pnpm-lock.yaml
       - name: Build starter frontend
         run: |
           pnpm --dir starter install --frozen-lockfile
@@ -288,11 +326,16 @@ jobs:
       - name: Run the tests of the teams package
         run: uv run pytest packages/karu-teams/tests -n 4
 
+      - name: Pin the build backend to the lockfile
+        run: |
+          uv export --frozen --only-group release --output-file "$RUNNER_TEMP/build-constraints.txt" --quiet
+          echo "UV_BUILD_CONSTRAINT=$RUNNER_TEMP/build-constraints.txt" >> "$GITHUB_ENV"
+
       - name: Build sdist and wheel
-        run: uv build --package karu --out-dir dist
+        run: uv build --require-hashes --package karu --out-dir dist
 
       - name: Validate distributions with twine
-        run: uv run --with twine twine check --strict dist/*
+        run: uv run --group release twine check --strict dist/*
 
       - name: Smoke-test built wheel in isolated venv
         run: |
@@ -315,8 +358,8 @@ jobs:
 
       - name: Build the admin panel and check that its wheel is complete
         run: |
-          uv build --package karu-admin --out-dir dist-admin
-          uv run --with twine twine check --strict dist-admin/*
+          uv build --require-hashes --package karu-admin --out-dir dist-admin
+          uv run --group release twine check --strict dist-admin/*
           uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-admin/*.whl
           /tmp/karu-release-smoke/bin/python -c '
           import karu_admin
@@ -331,8 +374,8 @@ jobs:
 
       - name: Build the page builder and check that its wheel is complete
         run: |
-          uv build --package karu-pages --out-dir dist-pages
-          uv run --with twine twine check --strict dist-pages/*
+          uv build --require-hashes --package karu-pages --out-dir dist-pages
+          uv run --group release twine check --strict dist-pages/*
           uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-pages/*.whl
           /tmp/karu-release-smoke/bin/python -c '
           import karu_pages
@@ -347,8 +390,8 @@ jobs:
 
       - name: Build the content package and check that its wheel is complete
         run: |
-          uv build --package karu-content --out-dir dist-content
-          uv run --with twine twine check --strict dist-content/*
+          uv build --require-hashes --package karu-content --out-dir dist-content
+          uv run --group release twine check --strict dist-content/*
           uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-pages/*.whl dist-content/*.whl
           /tmp/karu-release-smoke/bin/python -c '
           import karu_content
@@ -363,8 +406,8 @@ jobs:
 
       - name: Build the teams package and check that its wheel is complete
         run: |
-          uv build --package karu-teams --out-dir dist-teams
-          uv run --with twine twine check --strict dist-teams/*
+          uv build --require-hashes --package karu-teams --out-dir dist-teams
+          uv run --group release twine check --strict dist-teams/*
           uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-teams/*.whl
           /tmp/karu-release-smoke/bin/python -c '
           import karu_teams
@@ -376,25 +419,6 @@ jobs:
           built, source = files(Path(karu_teams.__file__).parent), files(Path("packages/karu-teams/src/karu_teams"))
           assert built == source, built ^ source
           '
-
-      - name: Commit and push version bump
-        id: commit_bump
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          TAG_NAME: ${{ steps.meta.outputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" != "true" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add CHANGELOG.md pyproject.toml packages/*/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(release): ${TAG_NAME}"
-              git push origin "HEAD:${REF_NAME}"
-            fi
-          fi
-          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -421,11 +445,41 @@ jobs:
           name: karu-teams-dist
           path: dist-teams/
 
+  # The only job that pushes. It runs nothing but git.
+  commit:
+    needs: [prepare, build]
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_sha: ${{ steps.commit_bump.outputs.release_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: true # for the push
+
+      - name: Commit and push version bump
+        id: commit_bump
+        env:
+          PATCH: ${{ needs.prepare.outputs.patch }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -n "$PATCH" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            base64 -d <<<"$PATCH" | git apply --index
+            git commit -m "chore(release): ${TAG_NAME}"
+            git push origin "HEAD:${REF_NAME}"
+          fi
+          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   # The add-ons go first. Each requires the Karu of this release, so nobody can install it until
   # Karu is there, and Karu never appears without its add-ons, which would let an upgrade take an
   # older add-on. If a job fails, "Re-run failed jobs" finishes the release.
   publish-admin:
-    needs: build
+    needs: commit
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -442,7 +496,7 @@ jobs:
           packages-dir: dist/
 
   publish-pages:
-    needs: build
+    needs: commit
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -459,7 +513,7 @@ jobs:
           packages-dir: dist/
 
   publish-content:
-    needs: [build, publish-pages]
+    needs: [commit, publish-pages]
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -476,7 +530,7 @@ jobs:
           packages-dir: dist/
 
   publish-teams:
-    needs: build
+    needs: commit
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -493,7 +547,7 @@ jobs:
           packages-dir: dist/
 
   publish-pypi:
-    needs: [build, publish-admin, publish-pages, publish-content, publish-teams]
+    needs: [commit, publish-admin, publish-pages, publish-content, publish-teams]
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -510,14 +564,15 @@ jobs:
           packages-dir: dist/
 
   github-release:
-    needs: [build, publish-pypi, publish-admin, publish-pages, publish-content, publish-teams]
+    needs: [prepare, commit, publish-pypi, publish-admin, publish-pages, publish-content, publish-teams]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.build.outputs.release_sha }}
+          ref: ${{ needs.commit.outputs.release_sha }}
+          persist-credentials: false
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -527,7 +582,7 @@ jobs:
 
       - name: Extract release notes from CHANGELOG.md
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python3 -c '
           import os, re
@@ -549,8 +604,8 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.build.outputs.tag }}
-          RELEASE_SHA: ${{ needs.build.outputs.release_sha }}
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+          RELEASE_SHA: ${{ needs.commit.outputs.release_sha }}
         run: |
           if [ -s release-notes.md ]; then
             gh release create "$TAG_NAME" dist/* --target "$RELEASE_SHA" --title "$TAG_NAME" --notes-file release-notes.md

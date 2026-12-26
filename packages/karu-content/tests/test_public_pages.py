@@ -20,7 +20,16 @@ from karu_pages.caching import bump_cache_generation
 from karu_pages.models import FormSubmission, SyncedBlock
 from sqlalchemy import Engine, event
 
-from karu_content import Collection, ContentEntry, ContentPackage, ContentSnapshot, Field, anyone
+from karu_content import (
+    Collection,
+    ContentEntry,
+    ContentEntryTag,
+    ContentPackage,
+    ContentSnapshot,
+    ContentTag,
+    Field,
+    anyone,
+)
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import validate_custom_fields
 
@@ -231,7 +240,10 @@ async def test_content_pages_look_like_the_rest_of_the_site(address: str) -> Non
 
 @pytest.mark.parametrize(
     ("address", "action"),
-    [("/articles/e", "/articles/_forms/ask/e"), ("/articles", "/articles/_forms/ask")],
+    [
+        ("/articles/e", "/articles/_forms/ask/e?locale=en"),
+        ("/articles", "/articles/_forms/ask?lang=en"),
+    ],
 )
 async def test_a_form_in_the_site_footer_can_be_sent_from_content_pages(
     address: str, action: str
@@ -239,13 +251,13 @@ async def test_a_form_in_the_site_footer_can_be_sent_from_content_pages(
     async with Browser(app_options()) as client, client.refresh_database():
         await _add(client, _entry("e"), _region("site-footer", _CONTACT))
         page = (await client.get(address)).assert_ok()
-        assert f'action="{action}?locale=en"' in page.text
+        assert f'action="{action}"' in page.text
 
-        refused = await client.post(f"{action}?locale=en", data={"email": "not one"})
+        refused = await client.post(action, data={"email": "not one"})
         refused.assert_status(422).assert_see("must be a valid email address")
         assert refused.headers["cache-control"] == "private, no-store"
 
-        sent = await client.post(f"{action}?locale=en", data={"email": "a@example.com"})
+        sent = await client.post(action, data={"email": "a@example.com"})
         sent.assert_status(303)
         assert sent.headers["location"].endswith("#kp-sent-ask")
         async with client.app.scope(), db.session() as session:
@@ -324,3 +336,22 @@ async def test_lists_and_feeds_show_one_language() -> None:
 
     assert 'hreflang="ar" href="http://testserver/articles/e?locale=ar"' in entry.text
     assert 'hreflang="en" href="http://testserver/articles/e"' in entry.text
+
+
+async def test_a_refused_form_keeps_the_list_and_tags_find_their_entry() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e", title="Arabic piece", locale="ar"))
+        async with client.app.scope(), db.session() as session:
+            tag = ContentTag(name="only", slug="only")
+            session.add(tag)
+            await session.flush()
+            entry = (await session.scalars(ContentEntry.published())).one()
+            session.add(ContentEntryTag(entry_id=entry.id, tag_id=tag.id))
+        await _add(client, _region("site-footer", _CONTACT))
+
+        # The list falls back to all languages; a form sent from it doesn't change that.
+        refused = await client.post("/articles/_forms/ask?lang=en", data={"email": "no"})
+        refused.assert_status(422).assert_see("Arabic piece")
+
+        page = await client.get("/articles/e?locale=ar")
+        assert 'href="/articles?tag=only&amp;locale=ar"' in page.text

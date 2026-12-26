@@ -185,7 +185,7 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         for entry in entries
     ]
     chrome, types = await site_chrome(
-        request, locale=ui_locale, form_action=forms_of(collection, locale=ui_locale)
+        request, locale=ui_locale, form_action=forms_of(collection, lang=ui_locale, locale=asked)
     )
     cacheable = _cacheable(types)
     resp = view(
@@ -193,6 +193,7 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         {
             **_public_chrome(request, collection, language or ""),
             "asked_locale": asked,
+            "list_locale": asked,
             **chrome,
             **builder_assets(types),
             "items": items,
@@ -328,7 +329,7 @@ async def _render_entry_response(
     ]
 
     with in_language(entry.locale):
-        form_action = forms_of(collection, entry.slug, entry.locale)
+        form_action = forms_of(collection, entry.slug, locale=entry.locale)
         types: set[str] = set()
         if entry.is_visual:
             pages_settings = services_of(PagesSettings)
@@ -353,6 +354,8 @@ async def _render_entry_response(
             {
                 **_public_chrome(request, collection, entry.locale),
                 "alternates": alternates,
+                # The lists this page links show its language, so that they have this entry.
+                "list_locale": entry.locale,
                 **chrome,
                 **assets,
                 "builder_styles": assets["builder_styles"] or entry.is_visual,

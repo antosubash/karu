@@ -78,7 +78,7 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
         )
 
     more_url = collection_index_url(collection)
-    if language and language != settings.default_locale:
+    if language:
         more_url = f"{more_url}?{urlencode({'locale': language})}"
     return Markup(
         '<section class="kp-block kp-container kp-cards kc-block-feed">'

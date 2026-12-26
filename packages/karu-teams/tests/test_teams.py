@@ -210,9 +210,11 @@ async def test_a_replica_that_is_behind_is_not_asked(tmp_path: Path, own: bool) 
             await create_team(user, "Two")
         async with client.app.scope():
             await grant_role(user, "staff")
+        granted = await client.command().run("teams:grant", "ada@example.com", "editor")
+        granted.assert_success()
         async with client.app.scope():
             assert not await revoke_lost_role("ada@example.com", "staff")
-            assert len(await roles_of(user)) == 1
+            assert len(await roles_of(user)) == 2
 
 
 async def test_a_role_counts_in_its_own_team(app: Browser) -> None:

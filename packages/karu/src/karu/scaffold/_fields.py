@@ -80,7 +80,9 @@ FIELD_HELP = (
     f"Fields as name:type, where the type is {', '.join(_KINDS)}, or a model, as in "
     "author:User. End with ? when it may be empty."
 )
-_FAKE_BY_NAME = {"name": "fake.name()", "email": "fake.email()", "slug": "fake.slug()"}
+_FAKE_BY_NAME = {"email": "fake.email()", "slug": "fake.slug()"}
+# Models whose ``name`` is a person's. Another model's is a word or two, such as a ticket type's.
+_PEOPLE = ("User", "Customer", "Person", "Author", "Member", "Contact", "Employee")
 
 
 def _is_hidden_field(name: str) -> bool:
@@ -88,9 +90,12 @@ def _is_hidden_field(name: str) -> bool:
     return name in {"password", "password_hash"} or name.endswith(("_password", "_password_hash"))
 
 
-def _fake_for(name: str, kind: str) -> tuple[str, tuple[str, ...]] | None:
+def _fake_for(name: str, kind: str, model: str) -> tuple[str, tuple[str, ...]] | None:
     """A value that suits the field's name, with what it imports, or ``None`` for the usual one."""
     if kind == "string":
+        if name == "name":
+            person = model.endswith(_PEOPLE)
+            return "fake.name()" if person else 'fake.sentence(nb_words=2).rstrip(".")', ()
         if name in _FAKE_BY_NAME:
             return _FAKE_BY_NAME[name], ()
         if name.endswith("_email"):
@@ -206,23 +211,23 @@ class Field:
         call = f"relationship({relation_options}init=False)"
         return line + _wrapped(f"    {self.relation}: Mapped[{related}] = {call}")
 
-    def factory(self) -> str | None:
+    def factory(self, model: str) -> str | None:
         """Its entry in a factory. The caller gives what a relation points to."""
-        value = self._fake()
+        value = self._fake(model)
         return None if value is None else f'"{self.name}": {value[0]}'
 
     def imports(self) -> tuple[str, ...]:
         return self._kind.imports
 
     def factory_imports(self) -> tuple[str, ...]:
-        value = self._fake()
+        value = self._fake("")  # no value for a name needs an import
         return () if value is None else value[1]
 
-    def _fake(self) -> tuple[str, tuple[str, ...]] | None:
+    def _fake(self, model: str) -> tuple[str, tuple[str, ...]] | None:
         """The factory's value and what it imports. ``None`` when the factory leaves it out."""
         if self.relation is not None or self.nullable:
             return None
-        return _fake_for(self.name, self.type) or (self._kind.fake, self._kind.fake_imports)
+        return _fake_for(self.name, self.type, model) or (self._kind.fake, self._kind.fake_imports)
 
 
 def _wrapped(line: str) -> str:
@@ -250,6 +255,8 @@ def parse_fields(
         if match is None:
             raise ValueError(f"Invalid field {text!r}: write name:type, e.g. title:string.")
         name, kind, optional = match[1], match[2] or _guess(match[1]), match[3] is not None
+        if match[2] is None:
+            kind = _model_of(name, find) or kind
         relation = name.removesuffix("_id") if kind[0].isupper() else None
         if relation is None and kind not in _KINDS:
             raise ValueError(f"Unknown type {kind!r} of {name}: use {', '.join(_KINDS)}.")
@@ -263,19 +270,36 @@ def parse_fields(
     return fields
 
 
-def guess_fields(names: Iterable[str]) -> list[Field]:
-    """Added columns of which only the names are known."""
-    fields = {name: Field(name, _guess(name)) for name in names}
-    for name in fields:
+def guess_fields(names: Iterable[str], find: Callable[[str], Target] | None = None) -> list[Field]:
+    """Added columns of which only the names are known. ``find`` is as in ``parse_fields``."""
+    fields: dict[str, Field] = {}
+    for name in names:
         if re.fullmatch(r"[a-z][a-z0-9_]*", name) is None:
             raise ValueError(f"Invalid column {name!r}: start it with a letter.")
+        model = None if find is None else _model_of(name, find)
+        if find is not None and model is not None:
+            fields[name] = Field(name, model, False, name.removesuffix("_id"), find(model))
+        else:
+            fields[name] = Field(name, _guess(name))
     return list(fields.values())
+
+
+def _model_of(name: str, find: Callable[[str], Target]) -> str | None:
+    """The model that a column such as ``user_id`` points to, if the app has it."""
+    if not name.endswith("_id"):
+        return None
+    model = "".join(part.capitalize() for part in name.removesuffix("_id").split("_"))
+    try:
+        find(model)
+    except ValueError:  # no such model, or one whose key can't be read
+        return None
+    return model
 
 
 def _guess(name: str) -> str:
     """The type of a field without one, from the usual endings."""
     if name.endswith("_id"):
-        return "bigint"  # no foreign key: the name does not say for sure which table
+        return "bigint"  # no foreign key: the app has no model of that name
     if name.endswith("_at"):
         return "datetime"
     if name.endswith(("_on", "_date")):

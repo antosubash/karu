@@ -19,6 +19,7 @@ from karu.scaffold._common import MIGRATIONS_INIT
 from karu.scaffold._fields import (
     TABLE_NAMES,
     Field,
+    Target,
     find_target,
     guess_fields,
     import_lines,
@@ -156,11 +157,15 @@ class MakeMigrationCommand:
             return 1
         try:
             folders = model_folders(resolve_app_root(c.app))
-            fields = parse_fields(
-                c.params["fields"],
-                lambda model: find_target(model, folders)[0],
-                taken=TABLE_NAMES if _CREATE_RE.match(snake) else (),
-            )
+
+            def find(model: str) -> Target:
+                return find_target(model, folders)[0]
+
+            taken = TABLE_NAMES if _CREATE_RE.match(snake) else ()
+            fields = parse_fields(c.params["fields"], find, taken=taken)
+            altered = _ALTER_RE.match(snake)
+            if altered and not fields:
+                fields = guess_fields(altered.group(1).split("_and_"), find)
         except ValueError as exc:
             c.error(str(exc))
             return 1

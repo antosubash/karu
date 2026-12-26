@@ -629,3 +629,28 @@ def test_a_policy_uses_the_right_article(tmp_path: Path) -> None:
     assert cli(target, "make:policy", "Appointment").returncode == 0
     policy = (target / "app/models/appointment_policy.py").read_text(encoding="utf-8")
     assert "with an appointment." in policy
+
+
+def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for step in (
+        ("make:model", "User", "-m"),
+        ("make:model", "TicketType", "-m", "-f"),
+        ("make:migration", "add_user_id_and_shop_id_to_ticket_types"),
+        ("make:model", "Order", "-m", "-f", "ticket_type_id", "shop_id"),
+    ):
+        done = cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    migrations = target / "app" / "database" / "migrations"
+    added = next(migrations.glob("*_add_user_id_and_shop_id_*.py")).read_text(encoding="utf-8")
+    assert 't.foreign_id("user_id").nullable().index().constrained("users"' in added
+    assert 't.big_integer("shop_id").nullable()' in added
+    order = (target / "app" / "models" / "order.py").read_text(encoding="utf-8")
+    assert 'ForeignKey("ticket_types.id")' in order
+    assert "ticket_type: Mapped[TicketType]" in order
+    assert "shop_id: Mapped[int]" in order
+    # A ticket type's name is no person's.
+    factory = target / "app" / "database" / "factories" / "ticket_type_factory.py"
+    assert "fake.name()" not in factory.read_text(encoding="utf-8")
+    assert_checks_pass(target)
+    assert cli(target, "migrate").returncode == 0

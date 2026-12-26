@@ -747,3 +747,9 @@ async def test_chat_text_joins_the_streamed_answer(client: TestClient) -> None:
     assert res.chat_text() == "The answer is 42.\nReally."
     with pytest.raises(AssertionError, match=r"ai\.chat"):
         (await client.get("/chat/c1", headers=ADA)).chat_text()
+
+
+async def test_a_message_with_too_many_json_values_is_refused(tmp_path: Path) -> None:
+    async with TestClient(_app(tmp_path / "chat.db")) as client:
+        body = {**_body("hi"), "more": [0] * 200_000}
+        (await client.post("/chat", json=body, headers={"x-user": "7"})).assert_status(413)

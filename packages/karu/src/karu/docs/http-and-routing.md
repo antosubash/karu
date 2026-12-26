@@ -32,6 +32,8 @@ from karu.web import Limits
 upload_limits = Limits(body=1024 * 1024, uploads=20 * 1024 * 1024, max_files=10, max_fields=100)
 ```
 
+A JSON body may have 200,000 values, counting those inside lists and objects, such as 10,000 rows of 15 fields. More is answered with `413`, by `request.json()`, `all_input()`, `input()` and `validate()`. For a bulk endpoint, raise it with `Limits(max_values=...)`, and remember that reading a large body holds up other requests of that worker meanwhile.
+
 A route's limits replace the global ones (`SERVER_MAX_BODY_BYTES`, `SERVER_MAX_UPLOAD_BYTES`), so they can be higher or lower. Middleware in the global stack that reads the whole body runs before the route is known, and is held to the global limit.
 
 ### Error rendering

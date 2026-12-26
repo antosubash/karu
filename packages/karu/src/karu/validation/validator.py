@@ -52,6 +52,8 @@ from karu.validation.rule import (
     run_rule,
 )
 from karu.validation.rules_builtin import Confirmed
+from karu.web._json_size import check_json_values
+from karu.web.body import Limits
 
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
@@ -68,7 +70,7 @@ _UNSAFE_RAW_JSON_BYTES_RE = re.compile(
 # Matches a JSON byte sequence where every string literal is non-empty and has no leading or
 # trailing ASCII whitespace/control bytes, while allowing structural whitespace outside quotes.
 _SAFE_JSON_STRINGS_RE = re.compile(
-    rb'[^"]*(?:"(?![\x00-\x20])(?:[^"\\]|\\.)+(?<![\x00-\x20])"[^"]*)*'
+    rb'[^"]*+(?:"(?![\x00-\x20])(?:[^"\\]++|\\.)++(?<![\x00-\x20])"[^"]*+)*+'
 )
 
 
@@ -470,6 +472,8 @@ async def validate_request[T](
         repeatable = payload.keys()
     elif is_json:
         raw = await request.body()
+        # The raw bytes may go to Pydantic as they are, which json() never sees.
+        check_json_values(raw, (getattr(request, "limits", None) or Limits()).max_values)
         raw_query = getattr(request, "raw_query", None)
         has_query = bool(raw_query) if isinstance(raw_query, bytes) else bool(request.query_params)
         if not raw:

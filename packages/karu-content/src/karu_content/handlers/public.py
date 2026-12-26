@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from email.utils import format_datetime
 from typing import Any
-from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from karu import db, services_of
@@ -16,6 +15,7 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
 from karu_pages import render_blocks
+from karu_pages.forms import in_language
 from karu_pages.renderer import recording_types
 from karu_pages.settings import Settings as PagesSettings
 
@@ -32,6 +32,7 @@ from karu_content.collections import Collection
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
+from karu_content.site_chrome import brand_of, builder_assets, forms_of, site_chrome
 from karu_content.urls import address, collection_index_url, entry_absolute_url, entry_public_url
 
 _MAX_SEARCH_LEN = 200
@@ -47,9 +48,8 @@ def _collection_from_route(request: Request, collection_slug: str) -> Collection
 
 def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
     settings = services_of(Settings)
-    app = request.app
     return {
-        "brand": settings.brand or app.brand,
+        "brand": brand_of(request),
         "collections": settings.collections,
         "collection": collection,
         "enable_newsletter": settings.enable_newsletter,
@@ -62,7 +62,7 @@ def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
     }
 
 
-async def index(request: Request, *, collection_slug: str) -> Response:
+async def index(request: Request, *, collection_slug: str, fresh: bool = False) -> Response:
     """Render a paginated public collection index with optional tag and search filters."""
     settings = services_of(Settings)
     collection = _collection_from_route(request, collection_slug)
@@ -76,7 +76,8 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     requested_page = page
 
     ui_locale = (current_locale() or settings.default_locale).strip().lower()
-    cache_key = None if q else f"index:{collection.slug}:{ui_locale}:{tag_slug}:{page}"
+    # ``fresh`` is a page shown again with what a visitor typed, which is theirs alone.
+    cache_key = None if q or fresh else f"index:{collection.slug}:{ui_locale}:{tag_slug}:{page}"
     if cache_key is not None:
         cached = await cached_or_not_modified(request, cache_key)
         if cached is not None:
@@ -164,10 +165,16 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         }
         for entry in entries
     ]
+    chrome, types = await site_chrome(
+        request, locale=ui_locale, form_action=forms_of(collection, locale=ui_locale)
+    )
+    cacheable = _cacheable(types)
     resp = view(
         "content::public/index",
         {
             **_public_chrome(request, collection),
+            **chrome,
+            **builder_assets(types),
             "items": items,
             "tags": tags,
             "active_tag": active_tag,
@@ -180,15 +187,18 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     if cache_key is not None:
         html = resp.body.decode("utf-8")
         etag = compute_etag(html)
-        if page == requested_page:  # a page past the last one shows that one: keep no copy
+        ttl = settings.cache_ttl if cacheable else 0
+        if (
+            cacheable and page == requested_page
+        ):  # a page past the last one shows that one: keep no copy
             await put_cached_payload(
                 cache_key,
                 {"body": html, "etag": etag, "content_type": "text/html; charset=utf-8"},
                 generation=generation,
             )
         if matches_etag(request, etag):
-            return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
-        return apply_public_cache_headers(resp, etag=etag, cache_ttl=settings.cache_ttl)
+            return not_modified_response(etag=etag, cache_ttl=ttl)
+        return apply_public_cache_headers(resp, etag=etag, cache_ttl=ttl)
     return resp
 
 
@@ -199,9 +209,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     slug = request.path_value("slug").strip()
     requested_locale = request.query_params.get("locale", "").strip().lower()
     target_locale = requested_locale or settings.default_locale
-    ui_locale = (current_locale() or settings.default_locale).strip().lower()
-
-    cache_key = f"entry:{collection.slug}:{target_locale}:{ui_locale}:{slug}"
+    cache_key = f"entry:{collection.slug}:{target_locale}:{slug}"
     cached = await cached_or_not_modified(request, cache_key)
     if cached is not None:
         return cached
@@ -236,10 +244,8 @@ async def show(request: Request, *, collection_slug: str) -> Response:
             ).all()
         )
 
-    with recording_types() as types:
-        resp = await _render_entry_response(request, collection, entry, tags)
-    registry = services_of(PagesSettings).registry
-    cacheable = all(registry.cacheable(name) for name in types)
+    resp, types = await _render_entry_response(request, collection, entry, tags)
+    cacheable = _cacheable(types)
     html = resp.body.decode("utf-8")
     etag = compute_etag(html)
     last_modified = (
@@ -270,44 +276,59 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     )
 
 
+def _cacheable(types: Set[str]) -> bool:
+    registry = services_of(PagesSettings).registry
+    return all(registry.cacheable(name) for name in types)
+
+
 async def _render_entry_response(
     request: Request,
     collection: Collection,
     entry: ContentEntry,
     tags: Sequence[ContentTag],
-) -> Response:
-    """Render a public ``ContentEntry`` view with ``form_action`` wired for embedded forms."""
-    if entry.is_visual:
-        pages_settings = services_of(PagesSettings)
-        route_name = f"content.public.{collection.slug}.forms.store"
+) -> tuple[Response, set[str]]:
+    """Render a public ``ContentEntry`` view with ``form_action`` wired for embedded forms.
 
-        def _entry_form_action(block_id: str) -> str:
-            if not request.app.urls.has(route_name):
-                return "#"
-            base = request.app.urls.route_path(route_name, form_id=block_id, slug=entry.slug)
-            return f"{base}?{urlencode({'locale': entry.locale})}"
+    The whole page is in the language of the entry, as a builder page is in its own. Also returns
+    the types of the builder blocks on it, the site header and footer included.
+    """
+    with in_language(entry.locale):
+        form_action = forms_of(collection, entry.slug, entry.locale)
+        types: set[str] = set()
+        if entry.is_visual:
+            pages_settings = services_of(PagesSettings)
+            with recording_types() as types:
+                body_html = await render_blocks(
+                    entry.blocks or [],
+                    editing=False,
+                    registry=pages_settings.registry,
+                    locale=entry.locale,
+                    form_action=form_action,
+                )
+        else:
+            body_html = render_markdown(entry.body_markdown)
 
-        body_html = await render_blocks(
-            entry.blocks or [],
-            editing=False,
-            registry=pages_settings.registry,
-            locale=entry.locale,
-            form_action=_entry_form_action,
+        chrome, chrome_types = await site_chrome(
+            request, locale=entry.locale, form_action=form_action
         )
-    else:
-        body_html = render_markdown(entry.body_markdown)
-
-    return view(
-        "content::public/show",
-        {
-            **_public_chrome(request, collection),
-            "entry": entry,
-            "tags": tags,
-            "body_html": body_html,
-            "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
-            "canonical_url": entry_absolute_url(entry, collection),
-        },
-    )
+        types = types | chrome_types
+        assets = builder_assets(types)
+        response = view(
+            "content::public/show",
+            {
+                **_public_chrome(request, collection),
+                **chrome,
+                **assets,
+                "builder_styles": assets["builder_styles"] or entry.is_visual,
+                "entry": entry,
+                "page_locale": entry.locale,
+                "tags": tags,
+                "body_html": body_html,
+                "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
+                "canonical_url": entry_absolute_url(entry, collection),
+            },
+        )
+    return response, types
 
 
 def _visible_fields(

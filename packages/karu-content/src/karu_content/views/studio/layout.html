@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}{{ _("Content Studio") }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
   <script src="{{ vendor_asset('pages', 'editor_safety.js') }}" defer></script>
   <script src="{{ vendor_asset('content', 'studio.js') }}" defer></script>

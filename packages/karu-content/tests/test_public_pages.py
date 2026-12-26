@@ -7,13 +7,20 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 import pytest
-from content_app import Browser, app_options
+import sqlalchemy as sa
+from content_app import (
+    Browser,
+    app_options,
+    create_entry_via_studio,
+    create_user,
+    sign_in,
+)
 from karu import dates, db
 from karu_pages.caching import bump_cache_generation
-from karu_pages.models import SyncedBlock
+from karu_pages.models import FormSubmission, SyncedBlock
 from sqlalchemy import Engine, event
 
-from karu_content import Collection, ContentEntry, Field
+from karu_content import Collection, ContentEntry, ContentPackage, ContentSnapshot, Field, anyone
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import validate_custom_fields
 
@@ -119,7 +126,8 @@ async def test_nested_sections_are_each_read_once() -> None:
         statements: list[str] = []
 
         def count(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
-            statements.append(statement)
+            if statement.startswith("SELECT"):
+                statements.append(statement)
 
         event.listen(Engine, "before_cursor_execute", count)
         try:
@@ -172,10 +180,117 @@ async def test_content_blocks_use_the_builders_styles_and_hide_the_spam_trap() -
     async with Browser(app_options()) as client, client.refresh_database():
         await _add(client, _entry("e", body_format="blocks", blocks=blocks))
         page = (await client.get("/articles/e")).assert_ok()
-        styles = (await client.get("/_karu/vendor/content/content.css")).text
+        styles = (await client.get("/vendor/content/content.css")).assert_ok().text
 
     # The rules of pages.css, which every builder page loads, and no rules of this package.
     for used in ("kp-card ", "kp-form-block", "kp-btn-primary", 'class="kp-hp-field"'):
         assert used in page.text
     # Off to the left, the trap let a right-to-left page scroll thousands of pixels sideways.
     assert "-9999px" not in styles
+
+
+def _region(slug: str, *blocks: dict[str, Any]) -> SyncedBlock:
+    return SyncedBlock(name=slug, slug=slug, blocks=list(blocks))
+
+
+def _heading(text: str) -> dict[str, Any]:
+    return {"id": "h", "type": "heading", "props": {"text": text}}
+
+
+_CONTACT = {
+    "id": "ask",
+    "type": "form",
+    "props": {
+        "fields": [{"name": "email", "label": "Email", "kind": "email", "required": True}],
+        "submit_label": "Send",
+    },
+}
+
+
+@pytest.mark.parametrize("address", ["/articles", "/articles/e"])
+async def test_content_pages_look_like_the_rest_of_the_site(address: str) -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e"))
+        own = (await client.get(address)).assert_ok().text
+        assert "/_karu/theme.css" in own
+        assert "kc-header" in own
+
+        await _add(
+            client,
+            _region("site-header", _heading("Top of the site")),
+            _region("site-footer", _heading("Bottom of the site")),
+        )
+        async with client.app.scope():
+            await bump_cache_generation()
+        page = (await client.get(address)).assert_ok()
+
+    page.assert_see("Top of the site").assert_see("Bottom of the site")
+    assert "kc-header" not in page.text  # the site's header takes the place of the package's
+    assert "/vendor/pages/pages.css" in page.text
+
+
+@pytest.mark.parametrize(
+    ("address", "action"),
+    [("/articles/e", "/articles/_forms/ask/e"), ("/articles", "/articles/_forms/ask")],
+)
+async def test_a_form_in_the_site_footer_can_be_sent_from_content_pages(
+    address: str, action: str
+) -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e"), _region("site-footer", _CONTACT))
+        page = (await client.get(address)).assert_ok()
+        assert f'action="{action}?locale=en"' in page.text
+
+        refused = await client.post(f"{action}?locale=en", data={"email": "not one"})
+        refused.assert_status(422).assert_see("must be a valid email address")
+        assert refused.headers["cache-control"] == "private, no-store"
+
+        sent = await client.post(f"{action}?locale=en", data={"email": "a@example.com"})
+        sent.assert_status(303)
+        assert sent.headers["location"].endswith("#kp-sent-ask")
+        async with client.app.scope(), db.session() as session:
+            kept = (await session.scalars(sa.select(FormSubmission))).all()
+
+    assert [row.data for row in kept] == [{"email": "a@example.com"}]
+
+
+async def test_a_collection_can_leave_out_the_editor() -> None:
+    collections = (Collection(slug="articles", label="Articles", show_author=False),)
+    options = app_options(ContentPackage(can_edit=anyone, collections=collections))
+    async with Browser(options) as client, client.refresh_database():
+        await _add(client, _entry("e", author_name="Ada Editor"))
+        for address in ("/articles", "/articles/e", "/articles/atom.xml"):
+            (await client.get(address)).assert_ok().assert_dont_see("Ada Editor")
+
+
+async def test_an_entry_page_is_in_the_language_of_the_entry() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(
+            client,
+            _entry("e", locale="ar", title="الأنهار"),
+            _region("site-header", _heading("Top")),
+            _region("site-header-ar", _heading("أعلى الموقع")),
+        )
+        page = (await client.get("/articles/e?locale=ar")).assert_ok()
+
+    assert '<html lang="ar" dir="rtl">' in page.text
+    page.assert_see("أعلى الموقع")
+
+
+async def test_a_snapshot_of_builder_blocks_is_previewed_with_their_styles() -> None:
+    blocks = [_heading("Built")]
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token, body_format="blocks")
+        async with client.app.scope(), db.session() as session:
+            found = await session.get(ContentEntry, entry_id)
+            assert found is not None
+            found.blocks = blocks
+        await client.post(f"/content-studio/entries/{entry_id}/snapshots", data={"_token": token})
+        async with client.app.scope(), db.session() as session:
+            newest = await session.scalar(sa.select(sa.func.max(ContentSnapshot.id)))
+        page = (await client.get(f"/content-studio/snapshots/{newest}/preview")).assert_ok()
+
+    page.assert_see("Built")
+    assert "/vendor/pages/pages.css" in page.text

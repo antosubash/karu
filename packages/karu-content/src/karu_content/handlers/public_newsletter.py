@@ -6,6 +6,7 @@ from functools import partial
 
 from karu import services_of
 from karu.db import NotFoundError
+from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, abort
@@ -18,14 +19,20 @@ from karu_content.newsletter import (
     unsubscribe_subscriber,
 )
 from karu_content.settings import Settings
+from karu_content.site_chrome import brand_of, builder_assets, forms_of, site_chrome
 from karu_content.urls import parse_positive_int64
 
 
-def _newsletter_context(request: Request, **extra: object) -> dict[str, object]:
+async def _newsletter_context(request: Request, **extra: object) -> dict[str, object]:
     settings = services_of(Settings)
+    locale = (current_locale() or settings.default_locale).strip().lower()
+    action = forms_of(settings.collections[0], locale=locale)
+    chrome, types = await site_chrome(request, locale=locale, form_action=action)
     return {
-        "brand": settings.brand or request.app.brand,
+        "brand": brand_of(request),
         "collections": settings.collections,
+        **chrome,
+        **builder_assets(types),
         **extra,
     }
 
@@ -43,7 +50,7 @@ async def store(request: Request) -> Response:
     if honeypot:
         return view(
             "content::public/newsletter_status",
-            _newsletter_context(
+            await _newsletter_context(
                 request,
                 heading=_("Check your inbox"),
                 message=_(
@@ -59,7 +66,7 @@ async def store(request: Request) -> Response:
     except ValueError:
         return view(
             "content::public/newsletter_status",
-            _newsletter_context(
+            await _newsletter_context(
                 request,
                 heading=_("Invalid email address"),
                 message=_("Please enter a valid email address and try again."),
@@ -79,7 +86,7 @@ async def store(request: Request) -> Response:
 
     return view(
         "content::public/newsletter_status",
-        _newsletter_context(request, heading=heading, message=message),
+        await _newsletter_context(request, heading=heading, message=message),
     )
 
 
@@ -88,7 +95,7 @@ async def show(request: Request) -> Response:
     parse_positive_int64(request, "subscriber", _("Subscriber not found."))
     return view(
         "content::public/newsletter_action",
-        _newsletter_context(
+        await _newsletter_context(
             request,
             heading=_("Confirm your subscription"),
             message=_("Click the button below to confirm your newsletter subscription."),
@@ -107,7 +114,7 @@ async def update(request: Request) -> Response:
         abort(403, _("This confirmation link is invalid or has already been replaced."))
     return view(
         "content::public/newsletter_status",
-        _newsletter_context(
+        await _newsletter_context(
             request,
             heading=_("You're subscribed"),
             message=_("Your email address has been confirmed."),
@@ -120,7 +127,7 @@ async def edit(request: Request) -> Response:
     parse_positive_int64(request, "subscriber", _("Subscriber not found."))
     return view(
         "content::public/newsletter_action",
-        _newsletter_context(
+        await _newsletter_context(
             request,
             heading=_("Unsubscribe from newsletter"),
             message=_("Click the button below to stop receiving newsletter emails."),
@@ -139,7 +146,7 @@ async def destroy(request: Request) -> Response:
         abort(403, _("This unsubscribe link is invalid or has expired."))
     return view(
         "content::public/newsletter_status",
-        _newsletter_context(
+        await _newsletter_context(
             request,
             heading=_("You've been unsubscribed"),
             message=_("You will no longer receive newsletter emails from us."),

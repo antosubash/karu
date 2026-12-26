@@ -158,6 +158,22 @@ def recording_types() -> Generator[set[str]]:
 
 
 @contextmanager
+def posting_forms_to(form_action: Callable[[str], str] | None) -> Generator[None]:
+    """Post the forms rendered inside, also in a site header or footer, to ``form_action``.
+
+    It gets the id of the block. ``None`` leaves what is in place.
+    """
+    if form_action is None:
+        yield
+        return
+    token = _CURRENT_FORM_ACTION.set(form_action)
+    try:
+        yield
+    finally:
+        _CURRENT_FORM_ACTION.reset(token)
+
+
+@contextmanager
 def _telling_the_locale(locale: str | None) -> Generator[None]:
     """Tell the blocks rendered meanwhile that they belong to a page in ``locale``, if given."""
     if not locale:
@@ -187,17 +203,12 @@ async def render_blocks(
     """
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    form_token = _CURRENT_FORM_ACTION.set(form_action) if form_action is not None else None
-    try:
-        with _telling_the_locale(locale), render_budget():
-            parts = [
-                await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
-                for block in blocks
-                if isinstance(block, Mapping)
-            ]
-    finally:
-        if form_token is not None:
-            _CURRENT_FORM_ACTION.reset(form_token)
+    with posting_forms_to(form_action), _telling_the_locale(locale), render_budget():
+        parts = [
+            await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
+            for block in blocks
+            if isinstance(block, Mapping)
+        ]
     return Markup("\n").join(part for part in parts if part)
 
 

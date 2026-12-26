@@ -56,7 +56,7 @@ from __future__ import annotations
 from app.models.base import Base
 {model_imports}
 
-class {name}(orm.Timestamps, Base):
+class {name}({mixins}, Base):
     """A persisted row of the ``{table}`` table."""
 
     __tablename__ = "{table}"

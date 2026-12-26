@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from urllib.parse import quote
 
 from karu.view.engine import validate_namespace
 from karu.web.response import Response, text
@@ -19,7 +20,8 @@ class VendorAssets:
     """
 
     def __init__(self, public_dir: str | Path | None = None) -> None:
-        self.published_dir = Path(public_dir) / "vendor" if public_dir is not None else None
+        self.public_dir = Path(public_dir) if public_dir is not None else None
+        self.published_dir = self.public_dir / "vendor" if self.public_dir is not None else None
         self._namespaces: dict[str, Path] = {}
         self._digests: dict[Path, tuple[int, int, str]] = {}
 
@@ -55,6 +57,19 @@ class VendorAssets:
         if path is None:
             raise FileNotFoundError(f"Vendor asset not found: {ns}::{rel_path}")
         return f"/vendor/{ns}/{rel_path}?v={self._digest(path)}"
+
+    def public_url(self, rel_path: str, prefix: str = "/static") -> str:
+        """Return the address of a file in ``public/``, with a hash of its content.
+
+        Browsers keep a file for a while, so only a new address brings them a change at once.
+        ``prefix`` is where the app's ``public_asset_handler()`` route is.
+        """
+        found = None
+        if self.public_dir is not None:
+            found = resolve_static_file(self.public_dir, rel_path)
+        if found is None:
+            raise FileNotFoundError(f"Public file not found: {rel_path}")
+        return f"{prefix.rstrip('/')}/{quote(rel_path)}?v={self._digest(found)}"
 
     def serve_response(self, ns: str, rel_path: str, *, version: str = "") -> Response:
         """Serve an asset, cached for good only when ``version`` is the hash of its content.

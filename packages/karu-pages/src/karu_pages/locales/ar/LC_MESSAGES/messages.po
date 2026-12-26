@@ -1,0 +1,51 @@
+# Header, footer and contact form texts of published pages. The builder is in English and Spanish.
+msgid ""
+msgstr ""
+"Project-Id-Version: karu-pages\n"
+"Language: ar\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Skip to content"
+msgstr "تخطَّ إلى المحتوى"
+
+msgid "Menu"
+msgstr "القائمة"
+
+msgid "Toggle navigation menu"
+msgstr "فتح قائمة التنقل أو إغلاقها"
+
+msgid "Main navigation"
+msgstr "التنقل الرئيسي"
+
+msgid "Main menu"
+msgstr "القائمة الرئيسية"
+
+msgid "Legal navigation"
+msgstr "روابط قانونية"
+
+msgid "Social links"
+msgstr "روابط التواصل الاجتماعي"
+
+msgid "Interactive map"
+msgstr "خريطة تفاعلية"
+
+msgid "Thanks! Your message has been received."
+msgstr "شكرًا! وصلتنا رسالتك."
+
+msgid "Too many attempts were made. Please wait a few minutes and try again."
+msgstr "أُجريت محاولات كثيرة. يُرجى الانتظار بضع دقائق ثم المحاولة مرة أخرى."
+
+msgid "{field} is required."
+msgstr "حقل «{field}» مطلوب."
+
+msgid "{field} is too long."
+msgstr "حقل «{field}» طويل جدًا."
+
+msgid "{field} must be a valid email address."
+msgstr "يجب أن يحتوي حقل «{field}» على عنوان بريد إلكتروني صالح."
+
+msgid "New message from the page {page}"
+msgstr "رسالة جديدة من الصفحة {page}"

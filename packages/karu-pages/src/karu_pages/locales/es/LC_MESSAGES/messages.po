@@ -1255,14 +1255,14 @@ msgstr "barra-de-anuncios"
 msgid "https://youtu.be/... or /videos/demo.mp4"
 msgstr "https://youtu.be/... o /videos/demo.mp4"
 
-msgid "is required."
-msgstr "es obligatorio."
+msgid "{field} is required."
+msgstr "{field} es obligatorio."
 
-msgid "is too long."
-msgstr "es demasiado largo."
+msgid "{field} is too long."
+msgstr "{field} es demasiado largo."
 
-msgid "must be a valid email address."
-msgstr "debe ser un correo electrónico válido."
+msgid "{field} must be a valid email address."
+msgstr "{field} debe ser un correo electrónico válido."
 
 msgid "Redirect would create a loop."
 msgstr "La redirección crearía un bucle."

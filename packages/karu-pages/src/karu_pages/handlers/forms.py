@@ -16,6 +16,7 @@ from karu_pages.forms import (
     FormState,
     comes_from_this_site,
     find_form_block,
+    in_language,
     showing,
     submit_form_block,
 )
@@ -53,15 +54,18 @@ async def store(request: Request) -> Response:
     async def render_again(state: FormState, status: int) -> Response:
         return await _show_again(request, page, state, status=status)
 
-    return await submit_form_block(
-        request,
-        block=block,
-        form_id=form_id,
-        source_slug=page.slug,
-        page_id=page.id,
-        render_again=render_again,
-        on_sent=lambda: _sent(page, form_id),
-    )
+    asked = current_locale()
+    # What is wrong with a field is said in the page's language, like the rest of the page.
+    with in_language(page.locale):
+        return await submit_form_block(
+            request,
+            block=block,
+            form_id=form_id,
+            source_slug=page.slug,
+            page_id=page.id,
+            render_again=render_again,
+            on_sent=lambda: _sent(page, form_id, asked),
+        )
 
 
 async def _show_again(request: Request, page: Page, state: FormState, *, status: int) -> Response:
@@ -71,10 +75,10 @@ async def _show_again(request: Request, page: Page, state: FormState, *, status:
     return resp.with_status(status).with_header("Cache-Control", "private, no-store")
 
 
-def _sent(page: Page, form_id: str) -> Response:
+def _sent(page: Page, form_id: str, asked: str) -> Response:
     """Redirect to the page, whose form shows its success message to this address."""
     url = page_public_url(page) or "/"
     # Without ?locale the visitor's browser would choose the language of the page.
-    if "?" not in url and current_locale() != page.locale:
+    if "?" not in url and asked != page.locale:
         url = f"{url}?{urlencode({'locale': page.locale})}"
     return redirect(f"{url}#kp-sent-{quote(form_id, safe='')}", status=303)

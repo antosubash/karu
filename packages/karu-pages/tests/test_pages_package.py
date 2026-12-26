@@ -5,11 +5,13 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import pkgutil
+import re
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 
 import pytest
+from babel.messages import pofile
 from karu import App, Options, SecretStr, StartupError
 from karu.config import read_testing_env
 from karu.schedule import Schedule
@@ -56,7 +58,22 @@ def test_every_text_is_translated() -> None:
         locales_path=str(SOURCE / "locales"),
         views_path=str(SOURCE / "views"),
     )
-    assert_translations_complete(App(options))
+    # Arabic has what visitors read; the builder is in English and Spanish.
+    assert_translations_complete(App(options), "es")
+
+
+def test_arabic_messages_name_real_texts_and_keep_their_placeholders() -> None:
+    catalogs = {}
+    for name in ("es", "ar"):
+        with (SOURCE / "locales" / name / "LC_MESSAGES" / "messages.po").open("rb") as po:
+            catalogs[name] = pofile.read_po(po)
+    known = {message.id for message in catalogs["es"] if message.id}
+    for message in catalogs["ar"]:
+        if message.id:
+            assert message.id in known
+            assert set(re.findall(r"{\w+}", str(message.string))) == set(
+                re.findall(r"{\w+}", str(message.id))
+            )
 
 
 def test_every_handler_module_uses_only_standard_resource_verbs() -> None:

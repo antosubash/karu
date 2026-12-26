@@ -499,6 +499,9 @@
   font-size: 0.92rem;
 }
 .kp-card-link:hover { text-decoration: underline; }
+/* Points where the text is read to. */
+.kp-card-arrow::after { content: "→"; }
+.kp-card-arrow:dir(rtl)::after { content: "←"; }
 
 /* Stats */
 .kp-stats-grid {

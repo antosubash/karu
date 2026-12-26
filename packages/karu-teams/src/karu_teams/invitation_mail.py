@@ -53,7 +53,10 @@ class InvitationMail:
             Email()
             .subject(_("{app}: invitation to the team “{team}”", app=values["app"], team=name))
             .text("\n\n".join(lines))
-            .view("teams::mail/invitation", {**values, "layout": partial(branded_html, brand=app.brand)})
+            .view(
+                "teams::mail/invitation",
+                {**values, "layout": partial(branded_html, brand=app.brand)},
+            )
         )
 
 

@@ -118,6 +118,9 @@ def _hide_rejected_input(error: dict[Any, Any]) -> None:
         context["tag"] = REDACTED
 
 
+_EXACT_PLAIN = frozenset({type(None), bool, int, float})
+
+
 class _Scrubber:
     """Redacts values with one set of secret key names."""
 
@@ -130,13 +133,16 @@ class _Scrubber:
         """Return a redacted copy; ``parents`` are the ids of the objects ``value`` is inside."""
         if key is not None and self._names_secret(key):
             return REDACTED
-        if type(value) is str and len(parents) < _MAX_DEPTH:  # most values
+        vtp = type(value)
+        if vtp is str and len(parents) < _MAX_DEPTH:  # most values
             return redact_text(value, self._extra_keys)
+        if vtp in _EXACT_PLAIN:
+            return value
         if is_refused_secret(value):
             return REDACTED
         if isinstance(value, Enum):
             return self._scrub_member(value, parents)
-        if value is None or isinstance(value, _PLAIN_TYPES):
+        if isinstance(value, _PLAIN_TYPES):
             return value
         if isinstance(value, PurePath):
             shown = self._scrub_text(str(value))

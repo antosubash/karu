@@ -28,7 +28,6 @@ from karu.session.session import (
 )
 from karu.session.stores import CookieSessionStore, SessionStore
 from karu.validation.precognition import PrecognitionShortCircuit
-from karu.web.errors import handle_error
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -211,6 +210,8 @@ class StartSession:
         except PrecognitionShortCircuit as signal:
             return signal.response
         except HttpError as exc:
+            from karu.web.errors import handle_error
+
             cfg = getattr(request.app, "config", None) if request.app is not None else None
             errors_cfg = getattr(request.app, "_errors", None) if request.app is not None else None
             debug = bool(getattr(getattr(cfg, "app", None), "debug", False))

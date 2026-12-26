@@ -22,14 +22,13 @@ from karu._internal.routepattern import (
     specificity_key,
 )
 from karu.routing._table import RouteTableEntry, build_route_table
-from karu.routing.group import _to_constraint_fn
+from karu.routing._trie import ConflictTrie, MatchTrie
 from karu.urls.generator import Generator, ResolvedRoute
-from karu.web.body import Limits
-from karu.web.form import extract_hostname
 
 if TYPE_CHECKING:
     from karu.openapi.config import OpenAPIMeta
     from karu.routing.router import Handler, Route
+    from karu.web.body import Limits
 
 __all__ = [
     "CompiledRoute",
@@ -110,6 +109,8 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         if seg.param_type:
             param_types[seg.value] = seg.param_type
             if seg.value not in constraints and seg.param_type in PARAM_TYPE_PATTERNS:
+                from karu.routing.group import _to_constraint_fn
+
                 constraints[seg.value] = _to_constraint_fn(PARAM_TYPE_PATTERNS[seg.param_type])
     param_types.update(route.route_param_types)
     compiled = CompiledRoute(
@@ -192,20 +193,27 @@ def validate_routes(
                         )
                         break
 
-    for i, first in enumerate(compiled):
-        for second in compiled[i + 1 :]:
-            if first.domain != second.domain:
-                continue
+    conflict_index = ConflictTrie()
+    conflict_pairs: list[tuple[int, int, list[str]]] = []
+    for i, second in enumerate(compiled):
+        for j in sorted(conflict_index.candidates(second.domain, second.variants)):
+            first = compiled[j]
             shared_methods = sorted(set(first.methods) & set(second.methods))
             if shared_methods and patterns_conflict(
                 first.pattern, second.pattern, first.constraints, second.constraints
             ):
-                errors.append(
-                    ValueError(
-                        f"Conflicting routes for [{', '.join(shared_methods)}]: "
-                        f"{_described(first)} and {_described(second)}."
-                    )
-                )
+                conflict_pairs.append((j, i, shared_methods))
+        conflict_index.insert(second.domain, second.variants, i)
+
+    conflict_pairs.sort()
+    for j, i, shared_methods in conflict_pairs:
+        first, second = compiled[j], compiled[i]
+        errors.append(
+            ValueError(
+                f"Conflicting routes for [{', '.join(shared_methods)}]: "
+                f"{_described(first)} and {_described(second)}."
+            )
+        )
 
     return compiled, errors
 
@@ -286,12 +294,17 @@ class CompiledRouter:
             reverse=True,
         )
         self._routes: tuple[CompiledRoute, ...] = tuple(ordered)
-        # What each request needs of a route. Methods are compared for every route it passes.
-        self._http = [(r, _http_methods(r)) for r in ordered if _http_methods(r)]
-        self._websocket = [
-            (r, (WEBSOCKET_METHOD,)) for r in ordered if WEBSOCKET_METHOD in r.methods
-        ]
         self._static = _index_static(ordered)
+        http_entries = [
+            (idx, r, methods) for idx, r in enumerate(ordered) if (methods := _http_methods(r))
+        ]
+        ws_entries = [
+            (idx, r, (WEBSOCKET_METHOD,))
+            for idx, r in enumerate(ordered)
+            if WEBSOCKET_METHOD in r.methods
+        ]
+        self._http_trie = MatchTrie(http_entries)
+        self._ws_trie = MatchTrie(ws_entries)
         self._named: dict[str, CompiledRoute] = {r.name: r for r in ordered if r.name}
         if fallback is not None and not isinstance(fallback, Fallback):
             fallback = Fallback(fallback)
@@ -334,11 +347,17 @@ class CompiledRouter:
         if found is not None:
             return MatchResult(kind="match", route=found)
         path_parts = () if norm_path == "/" else tuple(norm_path[1:].split("/"))
-        hostname = extract_hostname(host.strip()) if host else ""
+        if host:
+            from karu.web.form import extract_hostname
+
+            hostname = extract_hostname(host.strip())
+        else:
+            hostname = ""
         is_ws = req_method == WEBSOCKET_METHOD
         allowed: set[str] = set()
 
-        for route, route_allowed in self._websocket if is_ws else self._http:
+        trie = self._ws_trie if is_ws else self._http_trie
+        for _, route, route_allowed in trie.candidates(path_parts):
             if not _domain_matches(route.domain, hostname):
                 continue
             params = _match_route(route, path_parts)

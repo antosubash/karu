@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from karu.web import ForbiddenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from karu_teams.accounts import Account, account_of, address_key, address_of, owner_of
+from karu_teams.accounts import Account, account_of, address_key, address_of, owner_of, owners_of
 from karu_teams.models import Team, TeamInvitation, TeamMember, reading
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
 from karu_teams.settings import current_settings
@@ -53,8 +53,11 @@ async def rows_of(session: AsyncSession, team: Team) -> Iterable[TeamMember]:
 
 async def living(rows: Iterable[TeamMember]) -> list[tuple[TeamMember, Any]]:
     """Return the rows whose account still exists, with the user."""
-    found = [(row, await owner_of(row.account)) for row in rows]
-    return [(row, user) for row, user in found if user is not None]
+    items = list(rows)
+    if not items:
+        return []
+    owners = await owners_of([row.account for row in items])
+    return [(row, user) for row in items if (user := owners.get(row.account)) is not None]
 
 
 async def look_up(team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401

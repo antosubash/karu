@@ -18,11 +18,11 @@ from karu.web import ForbiddenError, TooManyAttemptsError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from karu_teams.accounts import (
-    Account,
     address_key,
     address_of,
     is_unproven,
     owner_of,
+    owners_of,
     stored_user_of,
     user_with_address,
 )
@@ -156,11 +156,8 @@ async def invitations_of(team: Team) -> tuple[Invitation, ...]:
     )
     async with reading() as session:
         rows = (await session.scalars(query)).all()
-    inviters: dict[Account, Any] = {}
-    for row in rows:
-        if row.inviter not in inviters:
-            inviters[row.inviter] = await owner_of(row.inviter)
-    return tuple(_invitation(team, row, inviters[row.inviter]) for row in rows)
+    inviters = await owners_of([row.inviter for row in rows])
+    return tuple(_invitation(team, row, inviters.get(row.inviter)) for row in rows)
 
 
 async def find_invitation(token: str) -> Invitation | None:

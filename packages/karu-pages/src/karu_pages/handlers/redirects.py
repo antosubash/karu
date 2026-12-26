@@ -10,7 +10,7 @@ from karu.view import view
 from karu.web import Request, Response, redirect
 
 from karu_pages.blocks import is_valid_locale, is_valid_slug, normalize_locale, normalize_slug
-from karu_pages.caching import forget_page_cache
+from karu_pages.caching import bump_page_cache_generation, forget_page_cache
 from karu_pages.models import PageRedirect
 from karu_pages.redirects import record_manual_redirect
 from karu_pages.settings import Settings
@@ -63,7 +63,7 @@ async def store(request: Request) -> Response:
     except ValueError:
         request.session.flash("pages_error", _("Redirect would create a loop."))
         return redirect(address("redirects.index"), status=303)
-    await forget_page_cache(from_slug, loc)
+    await bump_page_cache_generation()
     request.session.flash("pages_status", _("Redirect saved."))
     return redirect(address("redirects.index"), status=303)
 

@@ -8,30 +8,41 @@ import sqlalchemy as sa
 from karu import db
 from karu.web import Request, Response
 
+from karu_pages.caching import get_cached_sitemap, put_cached_sitemap
 from karu_pages.models import Page
-from karu_pages.urls import page_public_url
+from karu_pages.urls import page_url_path
 
 
 async def show(request: Request) -> Response:
     """Return an XML sitemap of every published page with ``noindex=False``."""
     origin = request.root.rstrip("/")
+    cached = await get_cached_sitemap(origin)
+    if cached is not None:
+        resp = Response(
+            body=cached.encode("utf-8"),
+            status=200,
+            media_type="application/xml; charset=utf-8",
+        )
+        resp.headers["Cache-Control"] = "public, max-age=300"
+        return resp
+
     stmt = (
-        sa.select(Page)
+        sa.select(Page.slug, Page.locale, Page.is_homepage, Page.updated_at)
         .where(Page.status == "published", Page.noindex.is_(False))
         .order_by(Page.updated_at.desc(), Page.id.asc())
     )
     async with db.session(read_only=True) as session:
-        pages = list((await session.scalars(stmt)).all())
+        rows = (await session.execute(stmt)).all()
 
     entries: list[str] = []
-    for page in pages:
-        path = page_public_url(page) or ""
+    for slug, locale, is_homepage, updated_at in rows:
+        path = page_url_path(slug, locale=locale, is_homepage=bool(is_homepage)) or ""
         if not path:
             continue
         loc = xml_escape(f"{origin}{path}")
         lastmod = ""
-        if page.updated_at is not None:
-            lastmod = f"<lastmod>{page.updated_at.strftime('%Y-%m-%dT%H:%M:%SZ')}</lastmod>"
+        if updated_at is not None:
+            lastmod = f"<lastmod>{updated_at.strftime('%Y-%m-%dT%H:%M:%SZ')}</lastmod>"
         entries.append(f"  <url><loc>{loc}</loc>{lastmod}</url>")
 
     body = (
@@ -41,6 +52,7 @@ async def show(request: Request) -> Response:
         + ("\n" if entries else "")
         + "</urlset>\n"
     )
+    await put_cached_sitemap(origin, body)
     resp = Response(
         body=body.encode("utf-8"),
         status=200,

@@ -35,14 +35,19 @@ def public_address(slug: str, *, locale: str | None = None) -> str | None:
     return path
 
 
+def page_url_path(slug: str, *, locale: str | None = None, is_homepage: bool = False) -> str | None:
+    """Return the public URL path for a page's slug, locale, and homepage flag."""
+    settings = services_of(Settings)
+    if is_homepage and settings.mount_homepage:
+        if locale and locale != settings.default_locale:
+            return f"/?{urlencode({'locale': locale})}"
+        return "/"
+    return public_address(slug, locale=locale)
+
+
 def page_public_url(page: Page) -> str | None:
     """Return the public URL for ``page``, accounting for homepage mounting and locale."""
-    settings = services_of(Settings)
-    if page.is_homepage and settings.mount_homepage:
-        if page.locale and page.locale != settings.default_locale:
-            return f"/?{urlencode({'locale': page.locale})}"
-        return "/"
-    return public_address(page.slug, locale=page.locale)
+    return page_url_path(page.slug, locale=page.locale, is_homepage=bool(page.is_homepage))
 
 
 def admin_path(request: Request) -> str:

@@ -89,6 +89,25 @@ def _resolve_locale(explicit: str | None) -> str:
     return services_of(Settings).default_locale
 
 
+async def _find_page_in_session(
+    session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
+    slug: str,
+    *,
+    include_drafts: bool = False,
+    locale: str | None = None,
+    target_locale: str | None = None,
+) -> Page | None:
+    settings = services_of(Settings)
+    resolved = target_locale if target_locale is not None else _resolve_locale(locale)
+    base = sa.select(Page) if include_drafts else Page.published()
+    page = (await session.scalars(base.where(Page.slug == slug, Page.locale == resolved))).first()
+    if page is not None or locale is not None or resolved == settings.default_locale:
+        return page
+    return (
+        await session.scalars(base.where(Page.slug == slug, Page.locale == settings.default_locale))
+    ).first()
+
+
 async def find_page(
     slug: str,
     *,
@@ -96,20 +115,10 @@ async def find_page(
     locale: str | None = None,
 ) -> Page | None:
     """Return the ``Page`` matching ``slug`` (and optional ``locale``), falling back to default."""
-    settings = services_of(Settings)
-    target_locale = _resolve_locale(locale)
-    base = sa.select(Page) if include_drafts else Page.published()
     async with db.session(read_only=True) as session:
-        page = (
-            await session.scalars(base.where(Page.slug == slug, Page.locale == target_locale))
-        ).first()
-        if page is not None or locale is not None or target_locale == settings.default_locale:
-            return page
-        return (
-            await session.scalars(
-                base.where(Page.slug == slug, Page.locale == settings.default_locale)
-            )
-        ).first()
+        return await _find_page_in_session(
+            session, slug, include_drafts=include_drafts, locale=locale
+        )
 
 
 async def find_homepage(*, locale: str | None = None) -> Page | None:
@@ -326,6 +335,8 @@ async def _try_cached_response(
     cached = await get_cached_page(cache_slug, target_locale)
     if cached is None:
         return None
+    if "redirect_to" in cached:
+        return redirect(str(cached["redirect_to"]), status=int(cached.get("status_code", 301)))
     etag = str(cached["etag"])
     last_mod = cached.get("last_modified")
     if matches_etag(request, etag):
@@ -353,12 +364,26 @@ async def render_page(
         if hit is not None:
             return hit
 
-    page = await find_page(slug, include_drafts=False, locale=locale)
+    async with db.session(read_only=True) as session:
+        page = await _find_page_in_session(
+            session, slug, include_drafts=False, locale=locale, target_locale=target_locale
+        )
+        redir = (
+            None
+            if page is not None
+            else await _find_redirect_in_session(session, slug, target_locale)
+        )
+
     if page is None:
-        redir = await _find_redirect(slug, target_locale)
         if redir is not None:
             dest = public_address(redir.to_slug, locale=redir.locale)
             if dest is not None:
+                if template is None and settings.cache_ttl > 0:
+                    await put_cached_page(
+                        slug,
+                        target_locale,
+                        {"redirect_to": dest, "status_code": redir.status_code},
+                    )
                 return redirect(dest, status=redir.status_code)
         raise NotFoundError(f"Page {slug!r} was not found.")
 
@@ -425,7 +450,11 @@ async def _serve_public_page(
     return apply_public_cache_headers(resp, etag=etag, cache_ttl=cache_ttl, last_modified=last_mod)
 
 
-async def _find_redirect(slug: str, target_locale: str) -> PageRedirect | None:
+async def _find_redirect_in_session(
+    session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
+    slug: str,
+    target_locale: str,
+) -> PageRedirect | None:
     default_locale = services_of(Settings).default_locale
     locales = (
         (target_locale,) if target_locale == default_locale else (target_locale, default_locale)
@@ -433,8 +462,7 @@ async def _find_redirect(slug: str, target_locale: str) -> PageRedirect | None:
     stmt = sa.select(PageRedirect).where(
         PageRedirect.from_slug == slug, PageRedirect.locale.in_(locales)
     )
-    async with db.session(read_only=True) as session:
-        rows = list((await session.scalars(stmt)).all())
+    rows = list((await session.scalars(stmt)).all())
     by_loc = {r.locale: r for r in rows}
     return by_loc.get(target_locale) or by_loc.get(default_locale)
 

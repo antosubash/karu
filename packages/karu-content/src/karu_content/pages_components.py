@@ -27,11 +27,18 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
         limit = 3
     heading = str(ctx.props.get("heading") or collection.label).strip()
 
+    from sqlalchemy.orm import defer
+
     async with db.session(read_only=True) as session:
         entries = list(
             (
                 await session.scalars(
                     ContentEntry.published(collection_slug=collection.slug)
+                    .options(
+                        defer(ContentEntry.body_markdown),
+                        defer(ContentEntry.blocks),
+                        defer(ContentEntry.fields),
+                    )
                     .order_by(ContentEntry.published_at.desc(), ContentEntry.id.desc())
                     .limit(limit)
                 )

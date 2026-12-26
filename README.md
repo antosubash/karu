@@ -101,6 +101,7 @@ The guides ship inside the package, so they match the version you have installed
 - [CLI, generators, environment and admin reference](packages/karu/src/karu/docs/cli-and-reference.md)
 - [Testing](packages/karu/src/karu/docs/testing.md)
 - [Admin panel](packages/karu-admin/README.md), a separate package
+- [Content & newsletter](packages/karu-content/README.md), a separate package
 - [Page builder](packages/karu-pages/README.md), a separate package
 - [Teams, roles and permissions](packages/karu-teams/README.md), a separate package
 

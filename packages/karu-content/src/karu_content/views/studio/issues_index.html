@@ -1,0 +1,41 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ _("Newsletter") }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-toolbar">
+  <div>
+    <h1>{{ _("Newsletter Issues") }}</h1>
+    <p class="kc-meta">{{ _("{n} confirmed subscriber(s)").format(n=confirmed_count) }}</p>
+  </div>
+  <a class="kc-btn kc-btn-primary" href="{{ route('content.issues.create') }}">+ {{ _("New Issue") }}</a>
+</div>
+
+{% if issues %}
+<table class="kc-table">
+  <thead>
+    <tr>
+      <th>{{ _("Subject") }}</th>
+      <th>{{ _("Status") }}</th>
+      <th>{{ _("Delivered") }}</th>
+      <th>{{ _("Actions") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for issue in issues %}
+      <tr>
+        <td><strong><a href="{{ route('content.issues.show', issue.id) }}">{{ issue.subject }}</a></strong></td>
+        <td><span class="kc-badge">{{ issue.status }}</span></td>
+        <td>{{ issue.sent_count }} / {{ issue.recipient_count }}</td>
+        <td class="kc-actions">
+          <a class="kc-btn" href="{{ route('content.issues.show', issue.id) }}">{{ _("Preview") }}</a>
+          {% if issue.status == 'draft' %}
+            <a class="kc-btn" href="{{ route('content.issues.edit', issue.id) }}">{{ _("Edit") }}</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="kc-card"><p class="kc-meta">{{ _("No newsletter issues yet.") }}</p></div>
+{% endif %}
+{% endblock %}

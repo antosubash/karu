@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ _("Content Studio") }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
+</head>
+<body>
+  <header class="kc-header">
+    <div class="kc-container kc-header-inner">
+      <div class="kc-actions">
+        <a class="kc-brand" href="{{ route('content.index') }}">{{ brand.name }} · {{ _("Content Studio") }}</a>
+        <nav class="kc-nav" aria-label="{{ _('Studio navigation') }}">
+          <a href="{{ route('content.index') }}"{% if active_nav == 'entries' %} class="is-active"{% endif %}>{{ _("Entries") }}</a>
+          <a href="{{ route('content.snapshots.index') }}"{% if active_nav == 'snapshots' %} class="is-active"{% endif %}>{{ _("Snapshots") }}</a>
+          <a href="{{ route('content.tags.index') }}"{% if active_nav == 'tags' %} class="is-active"{% endif %}>{{ _("Tags") }}</a>
+          {% if enable_newsletter %}
+            <a href="{{ route('content.issues.index') }}"{% if active_nav == 'issues' %} class="is-active"{% endif %}>{{ _("Newsletter") }}</a>
+            <a href="{{ route('content.subscribers.index') }}"{% if active_nav == 'subscribers' %} class="is-active"{% endif %}>{{ _("Subscribers") }}</a>
+          {% endif %}
+        </nav>
+      </div>
+      <div class="kc-actions">
+        {% if has_pages and pages_url %}<a class="kc-btn" href="{{ pages_url }}">{{ _("Page Builder") }}</a>{% endif %}
+        {% if has_admin and admin_url %}<a class="kc-btn" href="{{ admin_url }}">{{ _("Admin") }}</a>{% endif %}
+        <form method="post" action="{{ route('content.logout') }}" class="kc-inline-form">
+          <input type="hidden" name="_token" value="{{ csrf_token() }}">
+          <button type="submit" class="kc-btn">{{ _("Sign out") }}</button>
+        </form>
+      </div>
+    </div>
+  </header>
+  <main class="kc-main">
+    <div class="kc-container">
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</body>
+</html>

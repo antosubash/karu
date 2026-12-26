@@ -1,0 +1,91 @@
+{% extends "content::public/layout" %}
+{% block title %}{{ collection.label }} — {{ brand.name }}{% endblock %}
+{% block content %}
+<div class="kc-container">
+  <div class="kc-toolbar">
+    <div>
+      <h1>{{ collection.label }}</h1>
+      {% if collection.description %}<p class="kc-meta">{{ collection.description }}</p>{% endif %}
+    </div>
+    <form method="get" action="{{ collection_url }}" class="kc-actions">
+      {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag.slug }}">{% endif %}
+      <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search...') }}" class="kc-input" aria-label="{{ _('Search') }}">
+      <button type="submit" class="kc-btn">{{ _("Search") }}</button>
+    </form>
+  </div>
+
+  {% if tags %}
+  <div class="kc-pills">
+    <a class="kc-pill{% if not active_tag %} is-active{% endif %}" href="{{ collection_url }}">{{ _("All") }}</a>
+    {% for tag in tags %}
+      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if items %}
+    {% for item in items %}
+      <article class="kc-card">
+        <h2><a href="{{ item.url }}">{{ item.entry.title }}</a></h2>
+        <div class="kc-meta">
+          {% if item.entry.author_name %}{{ item.entry.author_name }} · {% endif %}
+          {% if item.entry.published_at %}{{ item.entry.published_at.strftime('%b %d, %Y') }} · {% endif %}
+          {% if item.entry.is_visual %}
+            {{ _("Visual Page") }}
+          {% else %}
+            {{ _("{n} min read").format(n=item.entry.reading_minutes) }}
+          {% endif %}
+        </div>
+        {% if item.entry.summary %}<p>{{ item.entry.summary }}</p>{% endif %}
+        {% if item.card_fields %}
+          <div class="kc-pills">
+            {% for f in item.card_fields %}
+              <span class="kc-pill">{{ f.label }}: {{ f.display }}</span>
+            {% endfor %}
+          </div>
+        {% endif %}
+        {% if item.tags %}
+          <div class="kc-pills">
+            {% for tag in item.tags %}
+              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </article>
+    {% endfor %}
+
+    {% if total_pages > 1 %}
+      <nav class="kc-pager" aria-label="{{ _('Pagination') }}">
+        {% if page > 1 %}
+          <a class="kc-btn" href="{{ collection_url }}?page={{ page - 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">{{ _("Newer") }}</a>
+        {% else %}
+          <span></span>
+        {% endif %}
+        <span class="kc-meta">{{ _("Page {page} of {total}").format(page=page, total=total_pages) }}</span>
+        {% if page < total_pages %}
+          <a class="kc-btn" href="{{ collection_url }}?page={{ page + 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">{{ _("Older") }}</a>
+        {% else %}
+          <span></span>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <div class="kc-card">
+      <p class="kc-meta">{{ _("No published entries found.") }}</p>
+    </div>
+  {% endif %}
+
+  {% if enable_newsletter and newsletter_action %}
+  <section class="kc-newsletter-box">
+    <h2>{{ _("Subscribe to the newsletter") }}</h2>
+    <p class="kc-meta">{{ _("Get new updates delivered straight to your inbox.") }}</p>
+    <form method="post" action="{{ newsletter_action }}" class="kc-newsletter-form">
+      <input type="email" name="email" required placeholder="{{ _('you@example.com') }}" aria-label="{{ _('Email address') }}">
+      <input type="text" name="name" placeholder="{{ _('Name (optional)') }}" aria-label="{{ _('Name') }}">
+      <input type="text" name="website" tabindex="-1" autocomplete="off" class="kc-hp" aria-hidden="true">
+      <button type="submit" class="kc-btn kc-btn-primary">{{ _("Subscribe") }}</button>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

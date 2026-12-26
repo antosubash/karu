@@ -1,0 +1,70 @@
+{% extends "content::public/layout" %}
+{% block title %}{{ entry.title }} — {{ brand.name }}{% endblock %}
+{% block head %}
+  {% if entry.is_visual %}<link rel="stylesheet" href="{{ vendor_asset('pages', 'pages.css') }}">{% endif %}
+  {% if entry.summary %}<meta name="description" content="{{ entry.summary }}">{% endif %}
+  {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}">{% endif %}
+{% endblock %}
+{% block content %}
+<article class="kc-narrow">
+  {% if snapshot_preview %}
+  <div class="kc-alert kc-alert-ok" role="status">
+    <strong>{{ _("Snapshot preview") }} #{{ snapshot_preview.id }}</strong> · {{ snapshot_preview.reason_label }} · <a href="{{ snapshot_preview.back_url }}">{{ _("Back to snapshots") }}</a>
+  </div>
+  {% endif %}
+  <p><a href="{{ collection_url }}">&larr; {{ collection.label }}</a></p>
+  <h1>{{ entry.title }}</h1>
+  <div class="kc-meta">
+    {% if entry.author_name %}{{ entry.author_name }} · {% endif %}
+    {% if entry.published_at %}{{ entry.published_at.strftime('%b %d, %Y') }} · {% endif %}
+    {% if entry.is_visual %}
+      {{ _("Visual Page") }}
+    {% else %}
+      {{ _("{n} min read").format(n=entry.reading_minutes) }}
+    {% endif %}
+  </div>
+  {% if tags %}
+    <div class="kc-pills">
+      {% for tag in tags %}
+        <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if entry.cover_image %}
+    <img class="kc-cover" src="{{ entry.cover_image }}" alt="{{ entry.title }}">
+  {% endif %}
+  {% if custom_fields %}
+    <div class="kc-fields-grid">
+      {% for f in custom_fields %}
+        <div>
+          <div class="kc-field-label">{{ f.label }}</div>
+          <div class="kc-field-value">
+            {% if f.kind == "url" %}
+              <a href="{{ f.value }}" target="_blank" rel="noopener noreferrer">{{ f.display }}</a>
+            {% else %}
+              {{ f.display }}
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="kc-prose">
+    {{ body_html }}
+  </div>
+
+  {% if enable_newsletter and newsletter_action %}
+  <section class="kc-newsletter-box">
+    <h2>{{ _("Subscribe to the newsletter") }}</h2>
+    <p class="kc-meta">{{ _("Get new updates delivered straight to your inbox.") }}</p>
+    <form method="post" action="{{ newsletter_action }}" class="kc-newsletter-form">
+      <input type="email" name="email" required placeholder="{{ _('you@example.com') }}" aria-label="{{ _('Email address') }}">
+      <input type="text" name="name" placeholder="{{ _('Name (optional)') }}" aria-label="{{ _('Name') }}">
+      <input type="text" name="website" tabindex="-1" autocomplete="off" class="kc-hp" aria-hidden="true">
+      <button type="submit" class="kc-btn kc-btn-primary">{{ _("Subscribe") }}</button>
+    </form>
+  </section>
+  {% endif %}
+</article>
+{% endblock %}

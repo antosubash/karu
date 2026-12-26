@@ -1,0 +1,80 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ _("Entries") }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-toolbar">
+  <h1>{{ _("Entries") }}</h1>
+  <div class="kc-actions">
+    {% for col in collections %}
+      <a class="kc-btn kc-btn-primary" href="{{ route('content.entries.create') }}?collection={{ col.slug }}">+ {{ _("New {name}").format(name=col.singular_label) }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="kc-pills">
+  <a class="kc-pill{% if not col_filter %} is-active{% endif %}" href="{{ route('content.index') }}">{{ _("All") }} ({{ total_count }})</a>
+  {% for col in collections %}
+    <a class="kc-pill{% if col_filter == col.slug %} is-active{% endif %}" href="{{ route('content.index') }}?collection={{ col.slug }}">{{ col.label }} ({{ counts.get(col.slug, 0) }})</a>
+  {% endfor %}
+</div>
+
+<div class="kc-toolbar">
+  <div class="kc-pills">
+    <a class="kc-pill{% if not status_filter %} is-active{% endif %}" href="{{ route('content.index') }}{% if col_filter %}?collection={{ col_filter }}{% endif %}">{{ _("All statuses") }}</a>
+    <a class="kc-pill{% if status_filter == 'published' %} is-active{% endif %}" href="{{ route('content.index') }}?status=published{% if col_filter %}&amp;collection={{ col_filter }}{% endif %}">{{ _("Published") }}</a>
+    <a class="kc-pill{% if status_filter == 'scheduled' %} is-active{% endif %}" href="{{ route('content.index') }}?status=scheduled{% if col_filter %}&amp;collection={{ col_filter }}{% endif %}">{{ _("Scheduled") }}</a>
+    <a class="kc-pill{% if status_filter == 'draft' %} is-active{% endif %}" href="{{ route('content.index') }}?status=draft{% if col_filter %}&amp;collection={{ col_filter }}{% endif %}">{{ _("Draft") }}</a>
+  </div>
+  <form method="get" action="{{ route('content.index') }}" class="kc-actions">
+    {% if col_filter %}<input type="hidden" name="collection" value="{{ col_filter }}">{% endif %}
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search entries...') }}" class="kc-input">
+    <button type="submit" class="kc-btn">{{ _("Filter") }}</button>
+  </form>
+</div>
+
+{% if rows %}
+<table class="kc-table">
+  <thead>
+    <tr>
+      <th>{{ _("Title") }}</th>
+      <th>{{ _("Collection") }}</th>
+      <th>{{ _("Format") }}</th>
+      <th>{{ _("Status") }}</th>
+      <th>{{ _("Actions") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>
+          <strong><a href="{{ route('content.entries.edit', row.entry.id) }}">{{ row.entry.title }}</a></strong>
+          <div class="kc-meta">/{{ row.entry.collection_slug }}/{{ row.entry.slug }}{% if row.entry.source_path %} · {{ _("synced") }}{% endif %}</div>
+        </td>
+        <td>{{ row.collection.label if row.collection else row.entry.collection_slug }}</td>
+        <td><span class="kc-badge">{{ _("Blocks") if row.entry.is_visual else _("Markdown") }}</span></td>
+        <td>
+          <span class="kc-badge kc-badge-{{ row.entry.status }}">{{ row.entry.status }}</span>
+        </td>
+        <td class="kc-actions">
+          <a class="kc-btn" href="{{ route('content.entries.edit', row.entry.id) }}">{{ _("Edit") }}</a>
+          <a class="kc-btn" href="{{ route('content.entries.blocks.edit', row.entry.id) }}">{{ _("Visual") }}</a>
+          {% if enable_newsletter %}
+          <form method="post" action="{{ route('content.entries.issues.store', row.entry.id) }}" class="kc-inline-form">
+            <input type="hidden" name="_token" value="{{ csrf_token() }}">
+            <button type="submit" class="kc-btn">{{ _("Issue") }}</button>
+          </form>
+          {% endif %}
+          {% if row.entry.is_published and row.public_url %}
+            <a class="kc-btn" href="{{ row.public_url }}">{{ _("View") }}</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="kc-card">
+  <p class="kc-meta">{{ _("No entries yet.") }}</p>
+</div>
+{% endif %}
+{% endblock %}

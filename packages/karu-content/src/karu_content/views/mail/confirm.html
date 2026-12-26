@@ -1,0 +1,9 @@
+<!doctype html>
+<html>
+<body>
+  <h1>{{ _("Confirm your subscription to {site}").format(site=site_name) }}</h1>
+  <p>{{ _("Thanks for signing up. Click the link below to confirm your email address:") }}</p>
+  <p><a href="{{ confirm_url }}">{{ _("Confirm subscription") }}</a></p>
+  <p>{{ _("If you did not request this, you can safely ignore this email.") }}</p>
+</body>
+</html>

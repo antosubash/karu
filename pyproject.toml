@@ -9,6 +9,7 @@ dependencies = []
 members = [
     "packages/karu",
     "packages/karu-admin",
+    "packages/karu-content",
     "packages/karu-pages",
     "packages/karu-teams",
     "starter",
@@ -18,6 +19,7 @@ members = [
 dev = [
     "karu[postgres,sqlite,redis,bcrypt,schedule,storage,mail,otel,social,ai,i18n,testing,webhooks]",
     "karu-admin",
+    "karu-content",
     "karu-pages",
     "karu-teams",
     "playwright>=1.49",
@@ -34,6 +36,7 @@ dev = [
 [tool.uv.sources]
 karu = { workspace = true }
 karu-admin = { workspace = true }
+karu-content = { workspace = true }
 karu-pages = { workspace = true }
 karu-teams = { workspace = true }
 
@@ -64,11 +67,11 @@ select = [
 "starter/tests/**/*.py" = ["S101", "S105", "S106", "S107"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["karu", "karu_admin", "karu_pages", "karu_teams", "app"]
+known-first-party = ["karu", "karu_admin", "karu_content", "karu_pages", "karu_teams", "app"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/karu-admin/tests", "packages/karu-pages/tests", "packages/karu-teams/tests"]
-pythonpath = ["starter", "tests", "packages/karu-pages/tests"]
+testpaths = ["tests", "packages/karu-admin/tests", "packages/karu-content/tests", "packages/karu-pages/tests", "packages/karu-teams/tests"]
+pythonpath = ["starter", "tests", "packages/karu-content/tests", "packages/karu-pages/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
@@ -86,7 +89,7 @@ markers = [
 ]
 
 [tool.ty.environment]
-extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "packages/karu-pages/src", "packages/karu-pages/tests", "packages/karu-teams/src", "packages/karu-teams/tests", "starter", "tests"]
+extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "packages/karu-content/src", "packages/karu-content/tests", "packages/karu-pages/src", "packages/karu-pages/tests", "packages/karu-teams/src", "packages/karu-teams/tests", "starter", "tests"]
 
 [tool.ty.src]
 # The bundled app templates are projects of their own (their `app` package would resolve to

@@ -1,0 +1,41 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ issue.subject if issue else _("New Issue") }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-toolbar">
+  <div>
+    <p><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
+    <h1>{{ issue.subject if issue else _("New Issue") }}</h1>
+  </div>
+  {% if issue %}
+  <div class="kc-actions">
+    <a class="kc-btn" href="{{ route('content.issues.show', issue.id) }}">{{ _("Preview & Send") }}</a>
+  </div>
+  {% endif %}
+</div>
+
+<form method="post" action="{{ form_action }}" class="kc-card">
+  <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  {% set sub = submitted if submitted is defined else {} %}
+  <div class="kc-form-group">
+    <label for="subject">{{ _("Subject") }}</label>
+    <input id="subject" type="text" name="subject" value="{{ sub.get('subject', issue.subject if issue else '') }}" required class="kc-input">
+    {% if errors.get('subject') %}<div class="kc-error">{{ errors['subject'] }}</div>{% endif %}
+  </div>
+  <div class="kc-form-group">
+    <label for="preview_text">{{ _("Preview text") }}</label>
+    <input id="preview_text" type="text" name="preview_text" value="{{ sub.get('preview_text', issue.preview_text if issue else '') }}" class="kc-input">
+  </div>
+  <div class="kc-form-group">
+    <label for="body_markdown">{{ _("Body (Markdown)") }}</label>
+    <textarea id="body_markdown" name="body_markdown" rows="14" class="kc-textarea">{{ sub.get('body_markdown', issue.body_markdown if issue else '') }}</textarea>
+  </div>
+  <button type="submit" class="kc-btn kc-btn-primary">{{ _("Save draft") }}</button>
+</form>
+
+{% if issue %}
+<form method="post" action="{{ route('content.issues.destroy', issue.id) }}">
+  <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete issue") }}</button>
+</form>
+{% endif %}
+{% endblock %}

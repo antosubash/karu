@@ -30,6 +30,13 @@
         <span id="kp-toolbar-title" class="kp-toolbar-title">{{ item.name }}</span>
         <span class="kp-toolbar-slug">{{ _("Saving updates every page that uses this header.") if kind == "header" else _("Saving updates every page that uses this footer.") }}</span>
       </div>
+      {% elif kind == "entry" %}
+      <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ back_url }}">← {{ back_label }}</a>
+      <div class="kp-page-meta">
+        <span id="kp-toolbar-title" class="kp-toolbar-title">{{ page.title }}</span>
+        <span id="kp-toolbar-slug" class="kp-toolbar-slug">/{{ page.slug }}</span>
+      </div>
+      <span id="kp-status-pill" class="kp-pill kp-pill-{{ page.status }}">{{ _(page.status) }}</span>
       {% else %}
       <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.index') }}">← {{ _("Pages") }}</a>
       <div class="kp-page-meta">
@@ -67,7 +74,9 @@
       {% elif kind in ("header", "footer") %}
       <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">{{ _("Save header") if kind == "header" else _("Save footer") }}</button>
       {% else %}
+      {% if kind != "entry" %}
       <a id="kp-preview-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.previews.show', page.id) }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
+      {% endif %}
       <a id="kp-live-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm{% if not public_url %} kp-hidden{% endif %}" href="{{ public_url or '#' }}" target="_blank" rel="noopener">{{ _("View live") }}</a>
       <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm">{{ _("Save") }}</button>
       <button type="button" id="kp-publish-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">
@@ -247,6 +256,7 @@
           <input id="kp-page-unpublish-at" type="datetime-local">
           <p id="kp-time-zone" class="kp-muted"></p>
         </div>
+        {% if kind != "entry" %}
         <hr class="kp-inspector-rule">
         <button type="button" id="kp-share-preview-btn" class="kp-ui-btn kp-ui-btn-ghost kp-full kp-page-action-link">{{ _("Copy 48h share preview link") }}</button>
         <input id="kp-share-preview-output" type="text" readonly class="kp-hidden kp-share-output">
@@ -258,6 +268,7 @@
           {{ csrf_field() }}
           <button type="submit" class="kp-ui-btn kp-ui-btn-danger kp-full">{{ _("Delete page") }}</button>
         </form>
+        {% endif %}
       </div>
       {% endif %}
     </aside>

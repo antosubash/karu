@@ -1,0 +1,63 @@
+[project]
+name = "karu-content"
+version = "0.0.6"
+description = "Multi-type content collections, Page Builder + Markdown authoring, feeds, and newsletter for Karu apps"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "Anto Subash", email = "antosubash@live.com" }]
+keywords = ["cms", "content", "blog", "newsletter", "rss", "markdown", "karu", "web", "async"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
+]
+# The release workflow sets this to the version of the release, which is the same for all.
+dependencies = ["karu[db,i18n]==0.0.6", "karu-pages==0.0.6"]
+
+[project.urls]
+Homepage = "https://github.com/antosubash/karu"
+Repository = "https://github.com/antosubash/karu"
+Documentation = "https://github.com/antosubash/karu/blob/main/packages/karu-content/README.md"
+Changelog = "https://github.com/antosubash/karu/blob/main/CHANGELOG.md"
+Issues = "https://github.com/antosubash/karu/issues"
+
+[dependency-groups]
+dev = ["karu[schedule,sqlite,testing]", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "ty>=0.0.29"]
+
+[tool.uv.sources]
+karu = { workspace = true }
+karu-pages = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/karu_content"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "ANN", "ASYNC", "N"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["ANN401", "S101", "S105", "S106", "S107"]

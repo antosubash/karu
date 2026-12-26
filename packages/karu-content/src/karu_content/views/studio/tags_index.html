@@ -1,0 +1,44 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ _("Tags") }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Tags") }}</h1>
+<form method="post" action="{{ route('content.tags.store') }}" class="kc-card">
+  <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  <div class="kc-actions">
+    <input type="text" name="name" placeholder="{{ _('Tag name') }}" required class="kc-input">
+    <input type="text" name="description" placeholder="{{ _('Description (optional)') }}" class="kc-input">
+    <button type="submit" class="kc-btn kc-btn-primary">{{ _("Add tag") }}</button>
+  </div>
+  {% if error %}<div class="kc-error">{{ error }}</div>{% endif %}
+</form>
+
+{% if tags %}
+<table class="kc-table">
+  <thead>
+    <tr>
+      <th>{{ _("Name") }}</th>
+      <th>{{ _("Slug") }}</th>
+      <th>{{ _("Description") }}</th>
+      <th>{{ _("Actions") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for tag in tags %}
+      <tr>
+        <td><strong>{{ tag.name }}</strong></td>
+        <td>{{ tag.slug }}</td>
+        <td>{{ tag.description }}</td>
+        <td>
+          <form method="post" action="{{ route('content.tags.destroy', tag.id) }}" class="kc-inline-form">
+            <input type="hidden" name="_token" value="{{ csrf_token() }}">
+            <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete") }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="kc-card"><p class="kc-meta">{{ _("No tags yet.") }}</p></div>
+{% endif %}
+{% endblock %}

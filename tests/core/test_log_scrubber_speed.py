@@ -20,6 +20,7 @@ _HELPERS = {
     "OPTION_RE",
     "_BARE_VALUE_RE",
     "_BLOCK_RE",
+    "_COLUMN_RE",
     "_CONTINUED_RE",
     "_FLAT_RE",
     "_HEADER_OBJECT_END_RE",
@@ -75,7 +76,7 @@ def test_every_match_has_a_character_that_the_shortcut_looks_for(name: str) -> N
 
 
 def test_the_proof_notices_a_pattern_that_needs_no_such_character() -> None:
-    assert len(_SEARCHES) == 11
+    assert len(_SEARCHES) == 13
     for text in ("abc", "a=?", "(?:a=|b)", "[=a]", "(?==)a", "[^=]"):
         assert not _always_has_one(parser.parse(text)), text
 

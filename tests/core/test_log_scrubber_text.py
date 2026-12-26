@@ -181,7 +181,8 @@ _FORMS = (
     "cookie={'sid': 'S'}", "/x?token=S&a=1", "/x?user%5Bpassword%5D=S", "/x?a=%3Ftoken%3DS",
     "--password S", "['--password', 'S']", "[b'cookie', b'S']", "https://u:S@h/", "https://S@h/",
     "redis://u:a@S@h", "Bearer S", "[type=int_type, input_value='S', input_type=str]",
-    "Input tag 'S' found using 'k'",
+    "Input tag 'S' found using 'k'", "Failing row contains (1, S).",
+    "Key (api_token)=(S) already exists.",
 )  # fmt: skip
 _BETWEEN = (" ", "\n", ";", ",", ", ", ".", "/", "-", ": ", "=", "&", "'", '"', "' ", '": ', "\\")
 
@@ -407,3 +408,48 @@ def test_redacting_twice_changes_nothing() -> None:
     once = scrub_value("password: a cookie: b; c https://u:p@h/?token=x&b=1 Bearer abc")
     assert scrub_value(once) == once
     assert re.search("abc|:p@|=x", once) is None
+
+
+@pytest.mark.parametrize("value", ["hunter2", "a). b, hunter2", "a).\n[SQL: hunter2", "hun\nter2"])
+def test_the_row_in_an_error_of_postgresql_is_redacted(value: str) -> None:
+    error = (
+        'new row for relation "users" violates check constraint "users_credit_check"\n'
+        f"DETAIL:  Failing row contains (3, ada@example.com, {value}, null).\n[SQL: INSERT]"
+    )
+    shown = scrub_value(f"{error}\n\nThe above exception\n{error}")
+    hidden = error.replace(f"3, ada@example.com, {value}, null", REDACTED)
+    assert shown == f"{hidden}\n\nThe above exception\n{hidden}"
+
+
+def test_a_row_that_was_cut_off_is_redacted() -> None:
+    assert scrub_value("Failing row contains (1, a") == f"Failing row contains ({REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("columns", "is_hidden"),
+    [
+        ("api_token", True),
+        ("company_id, api_token", True),
+        ("lower(reset_token)", True),
+        ("email", False),
+        ("tokens_used", False),
+    ],
+)
+@pytest.mark.parametrize(
+    "end",
+    [
+        ") already exists.",
+        ') is not present in table "users".',
+        ') is still referenced from table "users".',
+    ],
+)
+def test_a_secret_key_in_an_error_of_postgresql_is_redacted(
+    columns: str, is_hidden: bool, end: str
+) -> None:
+    shown = scrub_value(f"DETAIL:  Key ({columns})=(1, some value{end}")
+    assert shown == f"DETAIL:  Key ({columns})=({REDACTED if is_hidden else '1, some value'}{end}"
+
+
+def test_both_keys_of_a_conflict_are_redacted() -> None:
+    shown = scrub_value("Key (token)=(abc) conflicts with existing key (token)=(def).")
+    assert shown == f"Key (token)=({REDACTED}) conflicts with existing key (token)=({REDACTED})."

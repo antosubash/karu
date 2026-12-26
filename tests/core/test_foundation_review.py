@@ -375,6 +375,16 @@ def test_daily_log_has_one_file_per_day_and_deletes_old_ones(
     assert "second 3" in content
 
 
+@pytest.mark.parametrize("method", ["debug", "info", "warning", "error", "exception", "critical"])
+def test_a_stream_that_can_not_be_written_does_not_fail_the_caller(method: str) -> None:
+    class FullDisk(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+    logger = log.create_logger(LogConfig(level="DEBUG"), stream=FullDisk())
+    getattr(logger, method)("order.paid")
+
+
 def test_a_huge_number_of_log_days_keeps_everything(tmp_path: Path) -> None:
     (tmp_path / "karu-2020-01-01.log").touch()
     log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=10**9))

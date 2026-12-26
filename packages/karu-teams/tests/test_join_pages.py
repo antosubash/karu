@@ -159,7 +159,7 @@ async def test_another_account_is_told_whom_it_is_for(client: Browser) -> None:
     fields = {"_token": token_in(await client.get("/login")), "email": "mia@example.com"}
     await client.post("/login", data={**fields, "password": "a long password"})
     page = (await client.get(link)).assert_ok()
-    page.assert_see_text(f"is for {GUEST}.").assert_see_text("signed in as mia@example.com.")
+    page.assert_see_text(f"is for {GUEST}.").assert_see_text("logged in as mia@example.com.")
     page.assert_dont_see('action="/join"')
     for action in ("/join", "/join/decline"):  # the form of a page that it doesn't get
         (await answer(client, link, action)).assert_ok().assert_see_text(f"is for {GUEST}.")
@@ -307,3 +307,8 @@ async def test_a_guest_with_a_link_that_is_no_good_is_not_sent_on(client: Browse
     sent = await client.post("/join/continue", data=fields)
     assert sent.assert_status(303).headers["location"] == "/join?token=wrong"
     (await client.get("/join?token=wrong")).assert_not_found().assert_dont_see("/logout")
+
+
+async def test_a_guest_with_a_dead_link_is_sent_home(client: Browser) -> None:
+    page = (await client.get("/join?token=nothing")).assert_not_found()
+    page.assert_see_text("Back home").assert_dont_see("Your teams")

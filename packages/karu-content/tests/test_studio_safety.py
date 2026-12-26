@@ -58,11 +58,17 @@ async def test_one_network_cannot_try_account_after_account() -> None:
 
 @pytest.mark.parametrize("part", ["[a](", "[a](b", "`a`", "[a](/b)", "**a", "[a]((b)", "("])
 def test_long_text_renders_in_a_moment(part: str) -> None:
-    text = part * (150_000 // len(part))
-    started = time.perf_counter()
-    render_markdown(text)
-    strip_markdown(text)
-    assert time.perf_counter() - started < 5
+    def seconds(length: int) -> float:
+        text = part * (length // len(part))
+        started = time.process_time()  # not the time the other test workers take
+        render_markdown(text)
+        strip_markdown(text)
+        return time.process_time() - started
+
+    # Ten times the text takes about ten times as long, also when coverage slows every line.
+    # A quadratic parser would take a hundred times as long.
+    short = seconds(15_000)
+    assert seconds(150_000) < 30 * short + 0.5
 
 
 def test_links_keep_pairs_of_parentheses_in_their_address() -> None:

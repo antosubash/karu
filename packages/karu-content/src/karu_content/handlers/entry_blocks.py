@@ -95,7 +95,7 @@ async def update(request: Request) -> Response:
     current = user()
     actor_id = str(current.auth_id()) if current is not None else None
     async with db.session() as session:
-        entry = await session.get(ContentEntry, entry_id)
+        entry = await session.get(ContentEntry, entry_id, with_for_update=True)
         if entry is None:
             raise NotFoundError(_("Entry not found."))
         await record_snapshot(

@@ -156,9 +156,9 @@ _CLICK = """async ([tag, action]) => {
 
 
 async def test_the_worker_shows_a_message_and_opens_its_page(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, page_errors = browser_page
+    page, _, page_errors = notifying_page
     async with _shop(tmp_path) as shop:
         await _allow(page, shop)
         await _ready(page, f"{shop.url}/")
@@ -197,9 +197,9 @@ async def test_the_worker_shows_a_message_and_opens_its_page(
 
 
 async def test_the_worker_opens_no_other_site_and_survives_a_broken_message(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, _ = browser_page
+    page, _, _ = notifying_page
     async with _shop(tmp_path) as shop:
         await _allow(page, shop)
         await _ready(page, f"{shop.url}/orders/9")
@@ -218,9 +218,9 @@ async def test_the_worker_opens_no_other_site_and_survives_a_broken_message(
 
 
 async def test_the_button_turns_notifications_on_until_a_logout(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, page_errors = browser_page
+    page, _, page_errors = notifying_page
     device = Browser("phone")
     await page.add_init_script(_STAND_IN.replace("__DATA__", json.dumps(device.data)))
     async with _shop(tmp_path) as shop:
@@ -253,9 +253,9 @@ async def test_the_button_turns_notifications_on_until_a_logout(
 
 
 async def test_a_new_password_keeps_only_this_browser(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, _ = browser_page
+    page, _, _ = notifying_page
     device = Browser("phone")
     await page.add_init_script(_STAND_IN.replace("__DATA__", json.dumps(device.data)))
     async with _shop(tmp_path) as shop:
@@ -276,9 +276,9 @@ async def test_a_new_password_keeps_only_this_browser(
 
 
 async def test_a_changed_app_key_subscribes_the_browser_again(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, _ = browser_page
+    page, _, _ = notifying_page
     device = Browser("phone")
     await page.add_init_script(_STAND_IN.replace("__DATA__", json.dumps(device.data)))
     keys = [f"base64:{base64.b64encode(bytes([n]) * 32).decode()}" for n in (1, 2)]
@@ -306,9 +306,9 @@ async def test_a_changed_app_key_subscribes_the_browser_again(
 
 
 async def test_a_subscription_that_the_browser_lost_is_made_again(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, page_errors = browser_page
+    page, _, page_errors = notifying_page
     await page.add_init_script(_STAND_IN.replace("__DATA__", json.dumps(Browser("phone").data)))
     async with _shop(tmp_path) as shop:
         await _allow(page, shop)
@@ -335,9 +335,9 @@ async def test_a_subscription_that_the_browser_lost_is_made_again(
 
 
 async def test_turned_off_without_a_connection_it_stays_off(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, _ = browser_page
+    page, _, _ = notifying_page
     await page.add_init_script(_STAND_IN.replace("__DATA__", json.dumps(Browser("phone").data)))
     async with _shop(tmp_path) as shop:
         await _allow(page, shop)
@@ -359,9 +359,9 @@ async def test_turned_off_without_a_connection_it_stays_off(
 
 
 async def test_a_browser_that_says_no_disables_the_button(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, _ = browser_page
+    page, _, _ = notifying_page
     async with _shop(tmp_path) as shop:
         await _ready(page, f"{shop.url}/")
         await _state(page, "off")
@@ -373,9 +373,9 @@ async def test_a_browser_that_says_no_disables_the_button(
 
 
 async def test_the_button_stays_hidden_where_push_does_not_exist(
-    tmp_path: Path, browser_page: BrowserPage
+    tmp_path: Path, notifying_page: BrowserPage
 ) -> None:
-    page, _, _ = browser_page
+    page, _, _ = notifying_page
     await page.add_init_script("delete window.PushManager")
     async with _shop(tmp_path) as shop:
         await _ready(page, f"{shop.url}/")

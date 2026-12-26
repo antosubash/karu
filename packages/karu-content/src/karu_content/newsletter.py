@@ -406,7 +406,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
         if issue is None:
             return
         issue_status = issue.status
-        subject = issue.subject
+        subject = " ".join(issue.subject.split())  # a header holds one line
         preview_text = issue.preview_text
         body_html = render_markdown(issue.body_markdown)
         body_plain = strip_markdown(issue.body_markdown)

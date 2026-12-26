@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -114,6 +115,12 @@ def default_collections() -> tuple[Collection, ...]:
     )
 
 
+def cover_image_url(raw: object) -> str:
+    """Return ``raw`` if it is a safe URL that fits its column, or ``""``."""
+    checked = safe_url(str(raw or "")) or ""
+    return checked if len(checked) <= 500 else ""
+
+
 def validate_custom_fields(
     collection: Collection,
     raw: Mapping[str, Any],
@@ -149,6 +156,8 @@ def validate_custom_fields(
         elif spec.kind == "number":
             try:
                 num = float(text)
+                if not math.isfinite(num):  # JSON has no such numbers
+                    raise ValueError(text)
             except ValueError:
                 errors[f"field_{spec.name}"] = _("{label} must be a number.").format(
                     label=spec.label

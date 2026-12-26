@@ -17,6 +17,7 @@ from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
+from karu_pages.csp import page_csp
 from karu_pages.handlers import (
     batch_restores,
     block_previews,
@@ -49,35 +50,6 @@ from karu_pages.settings import DEFAULT_ALLOWED_EMBED_HOSTS
 from karu_pages.urls import login_address
 
 
-def _frame_src(allowed_embed_hosts: Sequence[str]) -> str:
-    hosts = sorted(
-        {
-            f"https://{host.strip().lower()}"
-            for host in allowed_embed_hosts
-            if host and host.strip() and " " not in host and ";" not in host
-        }
-    )
-    return "frame-src " + " ".join(hosts) if hosts else "frame-src 'none'"
-
-
-def _editor_csp(allowed_embed_hosts: Sequence[str]) -> str:
-    return (
-        "default-src 'self'; script-src 'self'; style-src 'self'; "
-        "img-src 'self' https: http: data:; media-src 'self' https: http:; "
-        f"{_frame_src(allowed_embed_hosts)}; "
-        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-    )
-
-
-def _public_csp(allowed_embed_hosts: Sequence[str]) -> str:
-    return (
-        "default-src 'self'; script-src 'self'; style-src 'self'; "
-        "img-src 'self' https: http: data:; media-src 'self' https: http:; "
-        f"{_frame_src(allowed_embed_hosts)}; "
-        "object-src 'none'; base-uri 'none'; form-action 'self'"
-    )
-
-
 def routes_at(
     editor_path: str,
     public_path: str | None,
@@ -88,8 +60,8 @@ def routes_at(
     allowed_embed_hosts: Sequence[str] = DEFAULT_ALLOWED_EMBED_HOSTS,
 ) -> Callable[[Router], None]:
     """Return a registrar callback mounting the builder and optional public pages."""
-    editor_csp = _editor_csp(allowed_embed_hosts)
-    public_csp = _public_csp(allowed_embed_hosts)
+    editor_csp = page_csp(allowed_embed_hosts, editor=True)
+    public_csp = page_csp(allowed_embed_hosts)
 
     def register(router: Router) -> None:
         builder = router.prefix(editor_path).name("pages.").error_views("pages")

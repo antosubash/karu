@@ -82,6 +82,8 @@ An entry page is in the language of the entry, and links its translations (the e
 
 A page of an entry names the editor who wrote it. For a collection with a byline field of its own, turn that off with `Collection(..., show_author=False)`.
 
+The video block plays from the hosts in `PagesPackage(allowed_embed_hosts=...)`: YouTube, Vimeo and Loom unless you set it. To change the list, register your own `PagesPackage` before `ContentPackage`.
+
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.

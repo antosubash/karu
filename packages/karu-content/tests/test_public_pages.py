@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -17,6 +18,7 @@ from content_app import (
     sign_in,
 )
 from karu import dates, db
+from karu_pages import PagesPackage
 from karu_pages.caching import bump_cache_generation
 from karu_pages.models import FormSubmission, SyncedBlock
 from sqlalchemy import Engine, event
@@ -361,3 +363,19 @@ async def test_a_refused_form_keeps_the_list_and_tags_find_their_entry() -> None
         assert 'href="/articles?tag=only&amp;locale=ar"' in page.text
         # Another collection may have nothing in this language: its link names none.
         assert 'href="http://testserver/news"' in page.text
+
+
+async def test_videos_play_from_the_hosts_the_builder_allows() -> None:
+    pages = PagesPackage(can_edit=anyone, allowed_embed_hosts=("player.vimeo.com",))
+    options = app_options()
+    options = replace(options, packages=(pages, *options.packages))
+    async with Browser(options) as client, client.refresh_database():
+        for address, framed in (
+            ("/articles", "SAMEORIGIN"),
+            ("/content-studio/login", "DENY"),
+        ):
+            response = await client.get(address)
+            response.assert_ok()
+            policy = response.headers["content-security-policy"]
+            assert "frame-src 'self' https://player.vimeo.com;" in policy, address
+            assert response.headers["x-frame-options"] == framed, address

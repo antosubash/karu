@@ -297,3 +297,31 @@ async def test_preview_and_send_saves_the_issue_first() -> None:
         saved = await client.post(f"/content-studio/issues/{issue.id}", data=form)
         saved.assert_redirect(f"/content-studio/issues/{issue.id}")
         assert "New subject" in (await client.get(f"/content-studio/issues/{issue.id}")).text
+
+
+async def test_a_studio_form_can_ask_for_its_token_after_signing_in_again() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        headers = {"accept": "application/json"}
+        out = await client.get("/content-studio/session", headers=headers)
+        assert out.status_code == 401
+        token = await sign_in(client)
+        answer = await client.get("/content-studio/session", headers=headers)
+        assert answer.json() == {"csrf_token": token}
+
+
+async def test_a_saved_form_tells_the_next_page_to_drop_its_draft_once() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        user = await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token, publish=False)
+        url = f"/content-studio/entries/{entry_id}/edit"
+        dropped = f'data-kc-saved="kc-draft:{user.id}:entry:new:articles '
+        assert dropped in (await client.get(url)).text
+        assert "data-kc-saved" not in (await client.get(url)).text
+
+        form = {"_token": token, "title": "Changed"}
+        await client.post(f"/content-studio/entries/{entry_id}", data=form)
+        assert (
+            f'data-kc-saved="kc-draft:{user.id}:entry:{entry_id} ' in (await client.get(url)).text
+        )

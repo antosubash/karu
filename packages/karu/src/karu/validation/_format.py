@@ -109,6 +109,37 @@ def moment_message(cls: Any, path: str, kind: str, value: datetime) -> str:
     return tr("The {field} field is out of range.", field=named)
 
 
+def _plain_message(err_type: str, path: str, field: str) -> str | None:
+    """Return Karu's own words where Pydantic's would say "Input" or speak of parsing."""
+    match err_type:
+        case "int_type" | "int_parsing" | "int_parsing_size" | "int_from_float":
+            return tr("The {field} field must be a whole number.", field=field)
+        case "float_type" | "float_parsing" | "decimal_type" | "decimal_parsing":
+            return tr("The {field} field must be a number.", field=field)
+        case "bool_type" | "bool_parsing":
+            return tr("The {field} field must be true or false.", field=field)
+        case "date_type" | "date_parsing" | "date_from_datetime_parsing":
+            return tr("The {field} field must be a date.", field=field)
+        case "datetime_type" | "datetime_parsing" | "datetime_from_date_parsing":
+            return tr("The {field} field must be a date and time.", field=field)
+        case "time_type" | "time_parsing":
+            return tr("The {field} field must be a time.", field=field)
+        case "string_type":
+            return tr("The {field} field must be text.", field=field)
+        case "list_type" | "set_type" | "frozen_set_type" | "tuple_type" | "deque_type":
+            return tr("The {field} field must be a list.", field=field)
+        case "uuid_type" | "uuid_parsing":
+            return tr("The {field} field must be a UUID.", field=field)
+        case "model_type" | "model_attributes_type" | "dataclass_type" | "dict_type" if (
+            path == "__root__"
+        ):
+            return tr("The input must be an object.")
+        case "model_type" | "model_attributes_type" | "dataclass_type" | "dict_type":
+            return tr("The {field} field must be an object.", field=field)
+        case _:
+            return None
+
+
 def _apply_overrides(
     field_path: str,
     err_type: str,
@@ -124,9 +155,11 @@ def _apply_overrides(
             return messages[key].replace(":attribute", label or field_name(field_path))
     if blank:
         return tr("The {field} field is required.", field=label or field_name(field_path))
+    named = label or field_name(field_path)
+    if plain := _plain_message(err_type, field_path, named):
+        return plain
     if label is None and (field_path == "__root__" or err_type not in _PYDANTIC_WORDED):
         return default_msg  # an app's own sentence, or about the input as a whole
-    named = label or field_name(field_path)
     return tr("The {field} field: {message}", field=named, message=default_msg)
 
 

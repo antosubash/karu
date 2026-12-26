@@ -12,6 +12,7 @@ from starlette.datastructures import UploadFile
 
 from karu._internal.annotations import declared_fields, iter_types, union_choices, unwrap
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
+from karu.openapi._chat import ChatRequest
 from karu.openapi.analysis import SourceCache, analyze_handler
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, configured_openapi, merge_meta
 from karu.openapi.decorator import get_handler_openapi
@@ -224,6 +225,13 @@ def _build_components(
     return components
 
 
+def _describe_stream(responses: dict[str, dict[str, Any]]) -> None:
+    """Say that a chat's answer is a stream of events, unless the app described it itself."""
+    answer = responses.get("200")
+    if answer is not None and "content" not in answer:
+        answer["content"] = {"text/event-stream": {"schema": {"type": "string"}}}
+
+
 def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str, Any]:
     """Generate a deterministic OpenAPI 3.1.0 document dict from a Karu App."""
     cfg = config or configured_openapi(app.options, app.config)
@@ -268,7 +276,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         )
         facts = analyze_handler(route.handler, source_cache=source_cache)
         if needs_inferred_body and inferred_body is None:
-            inferred_body = facts.body
+            inferred_body = facts.body or (ChatRequest if facts.chat else None)
 
         effective_query = meta.query if meta.query is not None else facts.query
         # validate() reads the query string when the request has no body.
@@ -298,6 +306,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
 
         inferred_return = _infer_return_type(hints)
         errors = set(facts.raised)
+        if facts.chat:
+            errors |= {401, 404, 415, 422}
         if mw_hints.auth_schemes:
             errors.add(401)
         if mw_hints.verified_email or mw_hints.token_scopes:
@@ -386,6 +396,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     registry,
                     known_error_shape=known_error_shape,
                 )
+                if facts.chat:
+                    _describe_stream(op["responses"])
                 path_item[m_lower] = op
 
     info: dict[str, Any] = {

@@ -2,6 +2,7 @@
  *
  *   <form method="post" data-pwa-queue>             is kept when the server can't be reached
  *   <form method="post" data-pwa-queue="New order"> the same, with a label for your own list
+ *   <form method="post" data-pwa-queue data-pwa-keep> is not emptied once it is kept
  *   <input data-pwa-private>                        a form with this is never kept
  *   <p data-pwa-queue-status="waiting" hidden>      shows while forms are waiting; also "sent",
  *                                                   "refused" and "failed"
@@ -65,7 +66,7 @@
     const hasSession = cookies().some(([name]) => name === "XSRF-TOKEN");
     if (!hasSession || (await currentMark()) !== null) return;
     const who = await ask("who");
-    if (!who) return; // until it is known, nothing is kept
+    if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
     await wake();
   }
@@ -80,9 +81,10 @@
 
   let sent = false;
   let failed = false;
+  let expired = false; // the session of this page's user, and nobody else has signed in
 
   async function forms() {
-    const mark = await currentMark();
+    const mark = (await currentMark()) ?? (expired ? owner.mark : null);
     return mark === null ? [] : ask("list", { owner: mark });
   }
 
@@ -98,7 +100,25 @@
   async function refresh() {
     const all = await forms();
     const count = (state) => all.filter((form) => form.state === state).length;
-    pwa.update({ queue: Object.freeze({ waiting: count("waiting"), refused: count("refused") }) });
+    const waiting = count("waiting");
+    const queue = { waiting, refused: count("refused"), expired: expired && waiting > 0 };
+    if (waiting !== pwa.state.queue.waiting) wait = SOON;
+    pwa.update({ queue: Object.freeze(queue) });
+    later();
+  }
+
+  // The browser tells when the network is back, but not when the server is. So ask now and then.
+  const SOON = 15_000;
+  let wait = SOON;
+  let timer;
+  function later() {
+    clearTimeout(timer);
+    const { waiting, expired: needsLogin } = pwa.state.queue;
+    if (!waiting || needsLogin || document.visibilityState !== "visible") return;
+    timer = setTimeout(() => {
+      wait = Math.min(wait * 2, 300_000);
+      look();
+    }, wait);
   }
 
   /** Delete the forms of who logged out, have the others sent, and show how many there are. */
@@ -255,16 +275,49 @@
     }
   }
 
+  const NO_TEXT = ["hidden", "submit", "button", "reset", "image", "checkbox", "radio", "range"];
+
+  /** Whether a form is blank after a reset. One that changes something would show old values. */
+  const isBlankAfterReset = (form) =>
+    ![...form.elements].some(
+      (field) =>
+        field.matches("input, textarea") &&
+        !NO_TEXT.includes(field.type) &&
+        field.defaultValue.trim() !== "",
+    );
+
+  /** What each form of this page has kept last. */
+  const kept = new WeakMap();
+
+  /** Whether an older form for this address still waits, after another attempt to send it. */
+  async function isBehind(url) {
+    if (!pwa.state.queue.waiting || (await currentMark()) === null) return false;
+    const enough = new Promise((resolve) => setTimeout(resolve, 10_000));
+    await Promise.race([ask("send"), enough]);
+    return (await forms()).some((other) => other.state === "waiting" && other.url === url);
+  }
+
   async function keepOrPass(form, button) {
     // What is in the form now. While the server is asked, the person may go on typing.
     const data = new FormData(form, button);
-    if (await pwa.connected()) return pass(form, button);
-    const url = setting(form, button, "action") || location.href;
+    const target = setting(form, button, "action") || location.href;
+    const url = new URL(target, document.baseURI).href;
+    const { body } = encode(data);
+    const last = kept.get(form);
+    if (last?.body === body && last.url === url) {
+      // Nothing was changed since, so it is the same form and not another one.
+      const same = (await forms()).find(({ id }) => id === last.id);
+      if (same?.state === "waiting") return look();
+    }
+    if ((await pwa.connected()) && !(await isBehind(url))) return pass(form, button);
     const label = form.dataset.pwaQueue || document.title;
     const id = await pwa.queue({ url, data, label });
+    kept.set(form, { id, url, body });
     const options = { bubbles: true, cancelable: true, detail: { id } };
     const mayEmpty = form.dispatchEvent(new CustomEvent("karu:queued", options));
-    if (mayEmpty) HTMLFormElement.prototype.reset.call(form);
+    if (mayEmpty && !form.matches("[data-pwa-keep]") && isBlankAfterReset(form)) {
+      HTMLFormElement.prototype.reset.call(form);
+    }
   }
 
   // The page's own listeners have already seen a form that is passed on.
@@ -287,10 +340,14 @@
   const quietly = (work) => () => work().catch((error) => console.debug("Karu PWA:", error));
   const look = quietly(wake);
 
-  pwa.update({ queue: Object.freeze({ waiting: 0, refused: 0 }) });
+  pwa.update({ queue: Object.freeze({ waiting: 0, refused: 0, expired: false }) });
   pwa.addEventListener("change", render);
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {
     if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;
+    if ("expired" in data) {
+      expired = data.expired;
+      return quietly(refresh)();
+    }
     if (data.state === "sent") sent = true;
     if (data.state === "waiting") sent = false;
     const { id, state } = data;
@@ -301,6 +358,7 @@
   addEventListener("pageshow", ({ persisted }) => persisted && look());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") look();
+    else later(); // stops
   });
   document.addEventListener("inertia:navigate", quietly(followLogin));
   look();

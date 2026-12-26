@@ -130,6 +130,16 @@ web = (EncryptCookies(), StartSession(), ValidateCSRFToken(), OncePerSubmission(
 
 It is for the case that the connection breaks before the answer arrives. The browser then sends the form again with the same id, and the middleware answers without running your handler a second time. A handler that failed can run again. The ids are in the [cache](integrations-and-io.md), so with more than one process use a cache store that they share.
 
+### What Stays in the Form
+
+Once it is kept, a form is emptied for the next entry. A form that has text in its fields when the page opens, such as one that edits a record, keeps what was typed, because emptying it would bring the old values back. Give a form that starts blank but isn't for several entries, such as an answer to one question, `data-pwa-keep`:
+
+```html
+<form method="post" action="/checks/7/answer" data-pwa-queue="Brakes" data-pwa-keep>
+```
+
+When someone sends such a form again without a change, while it waits, there is no second one. Forms for the same address are sent in the order in which they were filled in, also when the last one is sent with a connection.
+
 ### What Happens to a Form
 
 | Answer | The form |
@@ -140,14 +150,14 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
 
-Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again.
+Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again. While a page is open and forms wait, it also asks now and then whether the server is back.
 
 A person has room for 50 forms of up to 1 MB each. After 7 days, a form is deleted, sent or not. So show the ones that wait, and don't use this for what must not get lost.
 
 ### Whose Form It Is
 
 - Each form belongs to the user who was signed in on its page, or to guests. It is sent only while that same user is signed in.
-- When a session expires, its forms wait for the next login of the same user. When a user **logs out, their forms are deleted**.
+- When a session expires, its forms wait for the next login of the same user. The page they are from has `karuPwa.state.queue.expired` then. When a user **logs out, their forms are deleted**.
 - The worker asks at `/_karu/pwa/session` who is signed in, below `SESSION_PATH` if you set one. This address uses the `EncryptCookies()` and `StartSession()` of your global middleware or of the first page in `Routes(web=...)` that has a session. While it can't read the visitor's session, forms wait. A page whose `StartSession()` has another store or other settings keeps no forms.
 - A visitor whose session has expired, but who has a remember cookie, may be a user. On a page that doesn't check it, a form is not kept but stays filled in, and `failed` shows. Add `via(lambda r: r.app.session_guard.authenticate_request(r)).optional()` to such pages, as `karu new --auth` does.
 - Every form is sent with a fresh CSRF token, which belongs to one login. So keep `ValidateCSRFToken()` on these routes, without exceptions.
@@ -182,8 +192,8 @@ form.post("/orders", {
 
 - `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. A refused one also has `status`, `message` and `errors`.
 - `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is. To correct one, fill a form with its `data` and discard it.
-- `karuPwa.state.queue` has the numbers `waiting` and `refused`. The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
-- A stored form of the page is emptied. To do something else, listen to its `karu:queued` event and call `preventDefault()`.
+- `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
+- To do something else with a form of the page once it is stored, listen to its `karu:queued` event and call `preventDefault()`. Then it isn't emptied.
 
 ## Sharing Into the App
 

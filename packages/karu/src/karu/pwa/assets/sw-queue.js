@@ -26,7 +26,9 @@
       else store.delete(id);
     });
 
-  /** Ask the server who is signed in now. It may start or renew the session. Null without an answer. */
+  /** Ask the server who is signed in now. It may start or renew the session. Null without an answer.
+   *
+   * Without `owners`, the server can't read the visitor's session, as when it has expired. */
   async function askWho() {
     try {
       const answer = await fetch(karu.session, {
@@ -34,6 +36,7 @@
         cache: "no-store",
         signal: AbortSignal.timeout(20_000),
       });
+      if (answer.status === 409) return { owners: [] };
       return answer.ok ? await answer.json() : null;
     } catch {
       return null;
@@ -87,6 +90,10 @@
     for (const page of pages) page.postMessage({ type: "karu:queue", ...detail });
   }
 
+  /** Say why forms wait: their user's session has expired, or somebody else has signed in. */
+  const tellNotSignedIn = (owner, { owners }) =>
+    tell({ owner, expired: !owners.length || owners.includes("") });
+
   /** Send what may be sent now. Returns false if some of it has to be tried again later. */
   async function sendForms() {
     await forgetWhoLeft();
@@ -94,22 +101,34 @@
     if (!waiting.length) return true;
     let who = await askWho();
     let all = who !== null;
-    for (const { id, owner } of waiting) {
+    const behind = new Set(); // addresses with an older form that still waits
+    for (const { id, owner, url } of waiting) {
       if (!who) return false;
-      if (!who.owners.includes(owner)) continue;
+      if (!who.owners.includes(owner)) {
+        await tellNotSignedIn(owner, who);
+        continue;
+      }
+      // Two changes of the same thing must not arrive the other way round.
+      if (behind.has(url)) continue;
       const form = await inStore("forms", "readonly", (store) => settled(store.get(id)));
       if (form?.state !== "waiting") continue; // deleted while the others were sent
       let answer = await post(form, who.token);
       if (answer?.status === 419) {
         who = await askWho();
         if (!who) return false;
-        if (!who.owners.includes(owner)) continue;
+        if (!who.owners.includes(owner)) {
+          await tellNotSignedIn(owner, who);
+          continue;
+        }
         answer = await post(form, who.token);
       }
       if (!answer) return false;
       const state = await conclude(form, answer);
       await tell({ id, owner, state });
-      if (state === "waiting") all = false;
+      if (state === "waiting") {
+        all = false;
+        behind.add(url);
+      }
       if (answer.status === 429) return false;
     }
     return all;
@@ -155,6 +174,10 @@
     async retry({ id, owner }) {
       await settle(id, { state: "waiting", status: null, message: "", errors: {} });
       await tell({ id, owner, state: "waiting" });
+    },
+    /** Send now. The answer comes when that is done, whatever came of it. */
+    async send() {
+      await sendOrWait();
     },
     who: askWho,
   };

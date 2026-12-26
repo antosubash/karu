@@ -56,7 +56,7 @@ from __future__ import annotations
 from app.models.base import Base
 {model_imports}
 
-{enums}class {name}(orm.Timestamps, Base):
+{enums}class {name}({mixins}, Base):
     """A persisted row of the ``{table}`` table."""
 
     __tablename__ = "{table}"
@@ -266,7 +266,7 @@ from app.bootstrap import create_options
 
 async def test_{snake}() -> None:
     async with TestClient(create_options()) as client:
-        response = await client.get("/up")
+        response = await client.get("{path}")
         response.assert_ok()
 '''
 
@@ -278,7 +278,7 @@ from karu.testing import TestClient
 
 
 async def test_{snake}(client: TestClient) -> None:
-    response = await client.get("/up")
+    response = await client.get("{path}")
     response.assert_ok()
 '''
 

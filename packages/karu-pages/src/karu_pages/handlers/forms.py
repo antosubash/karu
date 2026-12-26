@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from urllib.parse import quote, urlencode
 
 from karu.db import NotFoundError
@@ -29,7 +30,7 @@ async def store(request: Request) -> Response:
     if not comes_from_this_site(request):
         raise ForbiddenError(_("This form can only be sent from its own website."))
 
-    slug = request.path_value("slug")
+    slug = unicodedata.normalize("NFC", request.path_value("slug"))
     form_id = request.path_value("form_id")
     raw_locale = request.query_params.get("locale", "").strip()
     explicit_locale: str | None = None

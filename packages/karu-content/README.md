@@ -95,6 +95,10 @@ python main.py content:sync --prune
 
 Links to files outside the content directory are skipped with an error, and so are files that can't be read or parsed. `--prune` keeps their entries, and all those of a directory that can't be read or is a link.
 
+## Addresses
+
+Entry and tag slugs hold the letters and digits of any script, so an Arabic title needs no Latin slug. Latin accents are dropped as before. The studio's tags field also splits at Arabic and East Asian commas.
+
 ## Snapshots, rollback & caching
 
 - **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.

@@ -680,3 +680,8 @@ msgstr "No recibirá más ediciones. Esto no se puede deshacer."
 
 msgid "Cancel"
 msgstr "Cancelar"
+
+#: handlers/entries.py handlers/tags.py
+#, python-brace-format
+msgid "A tag needs at least one letter or number: {tags}"
+msgstr "Una etiqueta necesita al menos una letra o un número: {tags}"

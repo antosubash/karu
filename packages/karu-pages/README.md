@@ -236,6 +236,10 @@ You can also run the full workflow from the web UI under `/builder/import` (**Sy
 - Restoring a snapshot always snapshots the current live state first, so even a rollback is reversible—and deleted pages can be restored cleanly with their history intact.
 - Use `--as-draft` (CLI) or **Import all as draft for review** (UI) to stage synced changes in production before making them live.
 
+## Page addresses
+
+A slug holds the letters and digits of any script, so a page titled `من نحن` gets `/pages/من-نحن`. Latin accents are dropped as before (`Café` becomes `cafe`). Slugs are stored in Unicode form NFC, and an address typed in another form finds the same page.
+
 ## Serve pages on your own routes
 
 Set `public_path=None` to disable the built-in `/pages/{slug}` route and render published pages from your own handlers:

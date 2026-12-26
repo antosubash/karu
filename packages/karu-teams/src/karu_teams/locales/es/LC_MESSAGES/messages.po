@@ -725,3 +725,19 @@ msgstr "Eres la única persona propietaria, así que no puedes salir. Antes, haz
 #: views/settings/delete.html
 msgid "The team's records in the app are deleted with it, or keep it from being deleted."
 msgstr "Los registros del equipo en la aplicación se eliminan con él, o impiden que se elimine."
+
+#: views/join/guest.html
+msgid "You are invited to this team. To join, use an account with the address {email}."
+msgstr "Te han invitado a este equipo. Para unirte, usa una cuenta con la dirección {email}."
+
+#: pages/joins.py
+msgid "To join the team {name}, continue with {email}."
+msgstr "Para unirte al equipo {name}, continúa con {email}."
+
+#: views/join/guest.html
+msgid "Log in"
+msgstr "Iniciar sesión"
+
+#: views/join/guest.html
+msgid "Sign up"
+msgstr "Registrarse"

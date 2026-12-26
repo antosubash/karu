@@ -47,6 +47,7 @@ def routes_at(session: StartSession, *, joins: bool) -> Callable[[Router], None]
                     permissions_policy=None,
                 )
             )
+            _anyone(private, session).group(_guest_pages)
             _signed_in(private, session).group(_join_pages)
         for route in router.routes[before:]:
             route.openapi(include_in_schema=False)
@@ -54,7 +55,8 @@ def routes_at(session: StartSession, *, joins: bool) -> Callable[[Router], None]
     return register
 
 
-def _signed_in(group: RouteGroup, session: StartSession) -> RouteGroup:
+def _anyone(group: RouteGroup, session: StartSession) -> RouteGroup:
+    """Return the group with what a page needs whether someone is signed in or not."""
     return group.middleware(
         CacheHeaders(cache_control="no-store"),
         EncryptCookies(),
@@ -63,9 +65,11 @@ def _signed_in(group: RouteGroup, session: StartSession) -> RouteGroup:
         via(lambda request: request.app.session_guard.authenticate_request(request)).optional(),
         SetLocale(),  # after the user, who can have a preferred language
         ValidateCSRFToken(),
-        Authenticate(redirect_to=login_address),
-        LoadInFull(),
     )
+
+
+def _signed_in(group: RouteGroup, session: StartSession) -> RouteGroup:
+    return _anyone(group, session).middleware(Authenticate(redirect_to=login_address), LoadInFull())
 
 
 def _team_pages(router: Router) -> None:
@@ -94,8 +98,13 @@ def _pages_of_a_team(router: Router) -> None:
     router.post("/settings/leave", departures.store).name("departures.store")
 
 
+def _guest_pages(router: Router) -> None:
+    """What someone needs who got an invitation and isn't signed in yet."""
+    router.get("/join", joins.show).middleware(LoadInFull()).name("join.show")
+    router.post("/join/continue", joins.create).name("join.continue")
+
+
 def _join_pages(router: Router) -> None:
-    router.get("/join", joins.show).name("join.show")
     router.post("/join", joins.store).name("join.store")
     router.post("/join/decline", joins.destroy).name("join.destroy")
     router.post("/join/sign-out", sessions.destroy).name("join.sign_out")

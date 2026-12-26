@@ -1,6 +1,7 @@
 {# The links at the top of every page. To show the menu of your app instead, change your copy of
    this file in resources/views/vendor/teams/. "app_menu" has the app's routes "dashboard" and
    "logout", where it has them. #}
+{% if not is_guest %}
 <nav class="teams-menu" aria-label="{{ _('Account') }}">
   <a class="teams-link" href="{{ route_path('teams.index') }}">{{ _("Your teams") }}</a>
   {% if app_menu.dashboard %}<a class="teams-link" href="{{ app_menu.dashboard }}">{{ _("Dashboard") }}</a>{% endif %}
@@ -12,3 +13,4 @@
   </form>
   {% endif %}
 </nav>
+{% endif %}

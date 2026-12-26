@@ -28,7 +28,7 @@ from karu_content.handlers.public import _render_entry_response, index
 from karu_content.languages import asked_locale
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
-from karu_content.urls import collection_index_url, entry_public_url
+from karu_content.urls import collection_index_url, entry_public_url, lookup_slug
 
 
 async def store(request: Request, *, collection_slug: str) -> Response:
@@ -41,7 +41,7 @@ async def store(request: Request, *, collection_slug: str) -> Response:
     if collection is None:
         raise NotFoundError(_("Collection not found."))
 
-    slug = request.path_value("slug").strip()
+    slug = lookup_slug(request.path_value("slug"))
     form_id = request.path_value("form_id").strip()
     # A collection's forms say lang=, and locale= is then the language its list was asked for.
     named = "locale" if slug else "lang"

@@ -663,6 +663,44 @@ def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
     assert cli(target, "migrate").returncode == 0
 
 
+@pytest.mark.parametrize("api", [True, False])
+def test_make_test_requests_the_handler_s_route(tmp_path: Path, api: bool) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=api, ssr=not api)
+    name = "ApiBooks" if api else "Books"
+    assert cli(target, "make:handler", name).returncode == 0
+    early = cli(target, "make:test", "Books")
+    assert "The books handler has no GET route" in early.stdout + early.stderr
+    (target / "tests" / "feature" / "test_books.py").unlink()
+
+    routes = target / "app" / "routes" / ("api.py" if api else "web.py")
+    module = "api_books" if api else "books"
+    text = routes.read_text(encoding="utf-8").replace(
+        "from karu.routing import Router\n",
+        f"from karu.routing import Router\n\nfrom app.handlers import {module}\n",
+    )
+    # At the top of register(), so that no guard of a group covers it.
+    text = text.replace(
+        "    del cfg\n", f'    del cfg\n    router.get("/books", {module}.index)\n', 1
+    )
+    routes.write_text(text, encoding="utf-8")
+    done = cli(target, "make:test", "Books")
+    assert done.returncode == 0, done.stdout + done.stderr
+    test = (target / "tests" / "feature" / "test_books.py").read_text(encoding="utf-8")
+    assert f'client.get("{"/api" if api else ""}/books")' in test
+    tested = run([sys.executable, "-m", "pytest", "-q", "tests/feature/test_books.py"], target)
+    assert tested.returncode == 0, tested.stdout + tested.stderr
+
+    # A guarded route would answer a plain request with 401.
+    open_route = f'    router.get("/books", {module}.index)\n'
+    guard = "router.middleware(lambda request, call_next: call_next(request))."
+    guarded = open_route.replace("router.", guard)
+    routes.write_text(routes.read_text(encoding="utf-8").replace(open_route, guarded), "utf-8")
+    (target / "tests" / "feature" / "test_books.py").unlink()
+    assert cli(target, "make:test", "Books").returncode == 0
+    test = (target / "tests" / "feature" / "test_books.py").read_text(encoding="utf-8")
+    assert 'client.get("/up")' in test
+
+
 def test_an_enum_field_writes_its_class(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
     fields = ("status:enum:draft,paid", "kind:enum:small,extra_large?")

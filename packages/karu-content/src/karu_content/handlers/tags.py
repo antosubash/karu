@@ -6,14 +6,14 @@ import sqlalchemy as sa
 from karu import db
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
-from karu.strings import slug as slugify
 from karu.view import view
 from karu.web import Request, Response, redirect
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.handlers.entries import _studio_nav
 from karu_content.models import ContentTag
-from karu_content.urls import address, parse_positive_int64
+from karu_content.sync_markdown import find_tag
+from karu_content.urls import address, clean_slug, parse_positive_int64
 
 
 async def index(request: Request) -> Response:
@@ -31,8 +31,8 @@ async def store(request: Request) -> Response:
     form = await request.form()
     name = str(form.get("name") or "").strip()
     description = str(form.get("description") or "").strip()[:300]
-    clean_slug = slugify(name)[:100]
-    if not name or not clean_slug:
+    new_slug = clean_slug(name, 100)
+    if not new_slug:
         async with db.session(read_only=True) as session:
             tags = list(
                 (await session.scalars(sa.select(ContentTag).order_by(ContentTag.name))).all()
@@ -42,18 +42,20 @@ async def store(request: Request) -> Response:
             {
                 **_studio_nav(request, "tags"),
                 "tags": tags,
-                "error": _("Tag name is required."),
+                "error": _("A tag needs at least one letter or number: {tags}").format(
+                    tags=name[:80]
+                )
+                if name
+                else _("Tag name is required."),
             },
             status=422,
         )
 
     try:
         async with db.session() as session:
-            existing = (
-                await session.scalars(sa.select(ContentTag).where(ContentTag.slug == clean_slug))
-            ).first()
+            existing = await find_tag(session, name)
             if existing is None:
-                session.add(ContentTag(name=name[:80], slug=clean_slug, description=description))
+                session.add(ContentTag(name=name[:80], slug=new_slug, description=description))
                 await session.flush()
     except UniqueViolationError:
         pass

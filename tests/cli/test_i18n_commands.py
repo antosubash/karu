@@ -226,7 +226,6 @@ async def test_a_translation_waiting_for_review_never_returns_as_finished(root: 
 async def test_extract_keeps_overrides_of_package_translations(root: Path, tmp_path: Path) -> None:
     package = tmp_path / "storage" / "package"
     _write(package / "es/LC_MESSAGES/messages.po", ("Invoice", "Factura"))
-    _write(package / "zh_hant/LC_MESSAGES/messages.po", ("Invoice", "發票"))
 
     class Billing:
         name = "billing"

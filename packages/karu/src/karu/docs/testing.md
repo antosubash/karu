@@ -51,7 +51,7 @@ async def test_over_tcp() -> None:
 
 `TestResponse` assertions:
 
-- Status & headers: `assert_status`, `assert_ok`, `assert_created`, `assert_no_content`, `assert_not_found`, `assert_forbidden`, `assert_unauthorized`, `assert_redirect`, `assert_header`, `assert_cookie`.
+- Status & headers: `assert_status`, `assert_ok`, `assert_created`, `assert_no_content`, `assert_not_found`, `assert_forbidden`, `assert_unauthorized`, `assert_unprocessable`, `assert_redirect`, `assert_header`, `assert_cookie`.
 - AI chat: `chat_text()` returns the answer of an `ai.chat()` stream with its pieces joined (`assert "42" in res.chat_text()`); `assert_see` reads the raw stream, where the answer is split. A stream that reports an error fails.
 - Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json` (exact), `assert_json_subset(expected, path=None)` (recursive: objects may have extra keys, lists match element-wise), `assert_json_fragment(mapping)` (some object anywhere in the body contains it), `assert_json_path(path, value)`, `assert_json_missing_path(path)`, `assert_json_count(n, path=None)`.
 - Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors(fields=None, *, status=422, bag="default", response_key="errors")`, `assert_session_has`, **`assert_inertia(component=None)`** (supports `.where(...)`, `.flash(...)`, `.has_live(key, *, channel=None, event=None)` for `karu.inertia.live()` props, where `channel` includes its `private-` or `presence-` prefix, `.props`, and `.page`).
@@ -62,7 +62,7 @@ async def test_over_tcp() -> None:
 >
 > **HTML / SSR assertions with `TestClient`:** `httpx2` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Use `client.as_browser()` (or pass `headers={"Accept": "text/html"}`) when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >
-> **`TestClient` `base_url` and `TrustHosts`:** `TestClient` defaults to `base_url="http://localhost"`. When testing with `APP_ENV=production` and a non-localhost `APP_URL` (for example `APP_URL=http://testserver`), `TrustHosts` returns `400 Untrusted host header.` unless you pass `TestClient(app, base_url="http://testserver")` or an explicit `Host: testserver` header.
+> **`TestClient` `base_url`, `TrustHosts` and production boot checks:** `TestClient` defaults to `base_url="http://localhost"`. When testing with `APP_ENV=production` and a non-localhost `APP_URL` (for example `APP_URL=http://testserver`), `TrustHosts` returns `400 Untrusted host header.` unless you pass `TestClient(app, base_url="http://testserver")` or an explicit `Host: testserver` header. `TestClient` runs `App` startup without production server guards (`APP_KEY`, `DB_URL`) so tests can exercise production HTTP/log behavior; use `run_lifespan(app)` or `app.check_production()` when testing production boot requirements.
 >
 > **Session cookies and `Secure`:** `SESSION_SECURE_COOKIE` defaults to `true` everywhere (testing included), so session/`XSRF-TOKEN` cookies carry `Secure`. Like a browser, the `TestClient` cookie jar treats `localhost`, `*.localhost` and loopback IPs as a secure context and sends `Secure` cookies back over `http://`, so the default `base_url="http://localhost"` logs in and posts CSRF-protected forms with no extra settings. With a non-loopback plain-http `base_url` (e.g. `http://testserver`) such cookies are dropped and `TestClient` emits a `UserWarning` naming the cookie; use `https://testserver` or set `SESSION_SECURE_COOKIE=false`.
 >
@@ -166,6 +166,17 @@ queue.assert_pushed(BuildReport)
 disk.assert_exists("reports/5.csv")
 ```
 
+For sequential outbound HTTP responses, call `http.sequence([...], pattern=...)` directly on `HttpFake` (not inside `http.fake({...})`):
+
+```python
+with client.fake_http() as http:
+    http.sequence(
+        [http.response(status=503), http.response({"ok": True})],
+        pattern="https://api.example.com/*",
+    )
+    (await client.post("/sync")).assert_ok()
+```
+
 A forgotten `with` fails instead of letting the real service run: after `client.fake_http()` without one, the client's next request (or `scope()`, `command()`, `tick()`, `websocket()`, `seed_once()`, `refresh_database()`, or leaving the client) raises `RuntimeError`, and so does an assertion on a fake that was never entered. This holds for `client.lottery()` and `client.refresh_database()` too. Rules such as `fake()` and `prevent_stray_requests()` can be added before the block. `client.fake_disk()` replaces the app's default disk, or the one you name, and `as` gives the `StorageFake`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image(name="photo.png", *, fmt=None)` (returns `(filename, bytes, content_type)` with valid PNG, JPEG, GIF, or WebP magic bytes; format defaults to the extension of `name`).
 
 ## An App's Own Structure
@@ -191,7 +202,7 @@ To add it to an older app, list what differs in `exempt`, as paths from the app'
 
 Reusable backend-agnostic contract suites verify driver and fake parity across SQLite, PostgreSQL, local/memory/S3 storage, and models:
 
-- DB core & query: `contract_crud_and_query_builder`, `contract_db_sessions`, `contract_db_session_replicas`, `contract_orm_models`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`.
+- DB core & query: `contract_crud_and_query_builder`, `contract_db_sessions`, `contract_db_session_replicas`, `contract_orm_models`, `contract_tenant_owned`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`.
 - Schema & migrations: `contract_schema_and_migrations`, `contract_postgres_concurrent_index`.
 - Storage: `contract_disk_operations`.
 - Cache, session & queue drivers: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_queue_driver`, `contract_lapsed_jobs`.

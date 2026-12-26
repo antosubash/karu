@@ -2,7 +2,7 @@
   {% if props.heading %}<h2 class="kp-form-heading">{{ props.heading }}</h2>{% endif %}
   {% if props.description %}<p class="kp-form-desc">{{ props.description }}</p>{% endif %}
   {% set state = form_state(block_id) %}
-  <p id="kp-sent-{{ block_id }}" class="kp-alert kp-alert-notice kp-form-sent" role="status" tabindex="-1" hidden>
+  <p id="kp-sent-{{ block_id }}" class="kp-alert kp-alert-notice kp-form-sent" role="status" aria-live="polite" tabindex="-1">
     {{ props.success_message or _("Thanks! Your message has been received.") }}
   </p>
   {% if state.message %}

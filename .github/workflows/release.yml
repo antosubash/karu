@@ -117,6 +117,7 @@ jobs:
               "packages/karu-admin/pyproject.toml",
               "packages/karu-content/pyproject.toml",
               "packages/karu-pages/pyproject.toml",
+              "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
           )
           bumped = False
@@ -136,6 +137,7 @@ jobs:
                   "packages/karu-admin/pyproject.toml",
                   "packages/karu-content/pyproject.toml",
                   "packages/karu-pages/pyproject.toml",
+                  "packages/karu-teams/pyproject.toml",
               ):
                   p = Path(pkg_manifest)
                   updated, count = re.subn(
@@ -227,11 +229,16 @@ jobs:
               "packages/karu-admin/pyproject.toml",
               "packages/karu-content/pyproject.toml",
               "packages/karu-pages/pyproject.toml",
+              "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
           ):
               ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
               assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
-          for rel in ("packages/karu-admin/pyproject.toml", "packages/karu-pages/pyproject.toml"):
+          for rel in (
+              "packages/karu-admin/pyproject.toml",
+              "packages/karu-pages/pyproject.toml",
+              "packages/karu-teams/pyproject.toml",
+          ):
               requires = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["dependencies"]
               assert requires == [f"karu[db,i18n]=={expected}"], f"{rel} dependencies={requires!r}"
           content_req = tomllib.loads(
@@ -245,7 +252,7 @@ jobs:
 
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages tests starter
+      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages packages/karu-teams tests starter
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -278,6 +285,8 @@ jobs:
         run: uv run pytest packages/karu-pages/tests -n 4
       - name: Run the tests of the content package
         run: uv run pytest packages/karu-content/tests -n 4
+      - name: Run the tests of the teams package
+        run: uv run pytest packages/karu-teams/tests -n 4
 
       - name: Build sdist and wheel
         run: uv build --package karu --out-dir dist
@@ -352,6 +361,22 @@ jobs:
           assert built == source, built ^ source
           '
 
+      - name: Build the teams package and check that its wheel is complete
+        run: |
+          uv build --package karu-teams --out-dir dist-teams
+          uv run --with twine twine check --strict dist-teams/*
+          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-teams/*.whl
+          /tmp/karu-release-smoke/bin/python -c '
+          import karu_teams
+          from pathlib import Path
+
+          def files(root):
+              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
+
+          built, source = files(Path(karu_teams.__file__).parent), files(Path("packages/karu-teams/src/karu_teams"))
+          assert built == source, built ^ source
+          '
+
       - name: Commit and push version bump
         id: commit_bump
         env:
@@ -390,6 +415,11 @@ jobs:
         with:
           name: karu-content-dist
           path: dist-content/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: karu-teams-dist
+          path: dist-teams/
 
   # The add-ons go first. Each requires the Karu of this release, so nobody can install it until
   # Karu is there, and Karu never appears without its add-ons, which would let an upgrade take an
@@ -445,8 +475,25 @@ jobs:
         with:
           packages-dir: dist/
 
+  publish-teams:
+    needs: build
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: karu-teams-dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+
   publish-pypi:
-    needs: [build, publish-admin, publish-pages, publish-content]
+    needs: [build, publish-admin, publish-pages, publish-content, publish-teams]
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -463,7 +510,7 @@ jobs:
           packages-dir: dist/
 
   github-release:
-    needs: [build, publish-pypi, publish-admin, publish-pages, publish-content]
+    needs: [build, publish-pypi, publish-admin, publish-pages, publish-content, publish-teams]
     runs-on: ubuntu-latest
     permissions:
       contents: write

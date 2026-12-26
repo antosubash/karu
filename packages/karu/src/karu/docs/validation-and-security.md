@@ -36,7 +36,7 @@ Key exports in `karu.validation`:
 
 > **Omitted vs explicit `null`:** Declare the field as `nickname: str | MISSING | None = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
 >
-> **Email validation (`Email` vs `pydantic.EmailStr`):** Use Karu's built-in `Email()` rule (`field("email", Email())`; pass `allow_local=True` to accept single-label domains like `localhost`) with no extra dependencies. Karu installs `pydantic` without `[email]`, so `pydantic.EmailStr` requires `uv add email-validator`.
+> **Email validation (`karu.validation.Email` vs `pydantic.EmailStr`):** Use Karu's built-in `karu.validation.Email()` rule (`field("email", Email())`; pass `allow_local=True` to accept single-label domains like `localhost`) with no extra dependency needed. Karu installs `pydantic` without `[email]`, so `pydantic.EmailStr` requires `uv add email-validator`.
 >
 > **`Password` rule usage:** `Password` wraps a `karu.hash.PasswordRule` instance (not `min=` keyword arguments), e.g. `field("password", Password(PasswordRule().min(8)))`.
 
@@ -46,7 +46,7 @@ Key exports in `karu.validation`:
 2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`), with the key the client sent when the field has an alias.
 3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts, and also checks items that a validator built from other input). `Confirmed` always compares what the client sent. The rules run in Python for each item, so a `*` stands for at most 1,000 items, and a longer list is an error. To allow more, declare it with `Field(max_length=5000)` on every list in the path. Rules are skipped for paths (and their children) that already failed Phase 1. A rule may name a field by its own name or its alias. `rules()` must return `field(...)` rules; anything else raises `TypeError`.
 
-`Unique` and `Exists` take a table name or a model class: `Unique(User, ignore=user)`. With a class, `column` and the keys of `where` are the model's field names, and `column` is the name of the validated field unless you pass it: `field("assignee_id", Exists(User, column="id"))`. Soft-deleted rows count, because a unique index in the database counts them too. For a subclass that shares a table, `Exists` wants a row of that class, and `Unique` looks at all rows of the table. To leave them out, add `where={"deleted_at": None}`.
+`Unique` and `Exists` take a table name or a model class: `Unique(User, ignore=user)`. With a class, `column` and the keys of `where` are the model's field names, and `column` is the name of the validated field unless you pass it: `field("assignee_id", Exists(User, column="id"))`. Soft-deleted rows count, because a unique index in the database counts them too. For a subclass that shares a table, `Exists` wants a row of that class, and `Unique` looks at all rows of the table. To leave them out, add `where={"deleted_at": None}`. For a model with [`orm.TenantOwned`](models-and-factories.md#rows-of-separate-tenants), both look only at the rows of the current tenant. If a value must be unique among all of them, also pass the table: `Unique("projects", "slug")`.
 
 A field that accepts `None` skips `Email`, `In`, `Contains`, `Confirmed`, `Password`, `Unique`, `Exists` and the file rules when its value is `None`. `RequiredIf`, `RequiredWithout` and `CurrentPassword` still run. In `RequiredIf("items.*.type", "gift")`, `*` means the same item as in the rule's own path.
 
@@ -234,7 +234,7 @@ Select the default store via `CACHE_DRIVER`: `memory` (default), `database`, `fi
 
 A `FailoverStore` copies nothing between its two stores: a key changed or forgotten during an outage has its old value again when the primary comes back, until that value expires. Use short TTLs for anything that must not be stale. Locks stay on the primary and raise while it is down; `failover_locks=True` moves them to the fallback, where two owners can hold the same lock.
 
-Console commands (always registered on `default_commands()`; database-backed stores require `karu[sqlite]`/`karu[postgres]`): `cache:clear [store]` and `cache:prune [store]`.
+Console commands (always registered on `default_commands()`; database-backed stores require `karu[sqlite]`/`karu[postgres]`): `cache:clear [store]` and `cache:prune [store]`. For `cache_migration()`, `create_cache_tables()`, and distributed lock examples, see [Cache](async-and-operations.md#cache-karucache).
 
 `karu.redis` (requires `karu[redis]`) exports `Connections`, `RedisCacheStore`, and `RedisSessionStore`.
 
@@ -351,7 +351,7 @@ form = await request.validate(RegisterForm, field("email", Unique("users", "emai
 - Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `await verify_email_request(request, user, *, users=None, events=None) -> bool`. It checks the link, calls `user.mark_email_as_verified()` and stores the fields that this changed through `users` (by default `Options.users`). For users from another provider, pass that one as `users=`. With a user provider that has no `mark_email_as_verified(user)`, save the user yourself.
 - Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
 
-> **The column behind `remember_token()`:** In a SQLAlchemy model, write `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)`. The field can't be called `remember_token`, because `Authenticatable` has a method of that name. Pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
+> **The column behind `remember_token()`:** In a SQLAlchemy model, write `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)`. The field can't be called `remember_token`, because `Authenticatable` has a method of that name. Pass `remember_token_col="remember_token_hash"` (with `# noqa: S106` when Ruff's `"S"` rules are enabled, matching `make:model User`, or omit it when the column is mapped as `mapped_column("remember_token", ...)` so the default `"remember_token"` applies) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
 >
 > **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx2` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
 
@@ -429,6 +429,40 @@ From the command line: `token:create <name> --scope=<scope> [--user=<id>] [--day
 Tokens keep working when the user changes their password. Call `revoke_all(owner=user)` where that should end them. A revoked token is refused from the next request on, but a WebSocket that is already open stays open: `broadcast.disconnect_user(user)` closes it.
 
 For a second class of users, give them a table and a store of their own: `create_api_tokens_table(schema, users_table="admins", table="admin_tokens")` and `via(lambda request: ApiTokens(request.app.db, admins, table="admin_tokens").authenticate(request))`. Pass the user as `owner=` there, not a token of the other store.
+
+### Teams (`karu-teams`)
+
+`karu new --auth --teams` makes an app in which signed-in users make teams and invite each other. The roles of such an app are in `app/roles.py`. To add the package to an app that you have, see [its README](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md), which also has the pages, the functions and the rules for invitations.
+
+It has two kinds of roles, which never mix. `can("app:operate")` asks for a role in the whole app, and `team_can("projects:edit")` for a role in the current team. Both are an `Ability`, so `authorize()` and `allows()` take them.
+
+A model with the mixin `TeamOwned` is limited to the current team by every `db.session()`, as [rows of separate tenants](models-and-factories.md#rows-of-separate-tenants). Put `InTeam()` after `Authenticate()` on routes below `/teams/{team}`, and use `async with as_team(team_id):` in a job or command. `contract_team_models(Base)` from `karu_teams.testing` fails for a model that looks like a team's but lacks the mixin.
+
+**The row filter covers nothing else.** Name the team yourself in each of these:
+
+| What | How to include the team |
+| --- | --- |
+| Raw SQL | `await db.select("SELECT name FROM projects WHERE team_id = :team", {"team": current_team().id})` |
+| `db.table()` | `db.table("projects").where("team_id", current_team().id)`, and set `team_id` in each row that you insert |
+| Search | One index holds the records of all teams. Return `team_id` from `to_searchable_array()`, and add `.where("team_id", current_team().id)` to every query |
+| Files | A folder for each team: `f"teams/{current_team().id}/logo.png"`. Check the team again before you serve a file or sign its URL |
+| Cache keys | `f"teams:{current_team().id}:stats"` |
+| Live channels | Put the id in the name, and let only members join, as below |
+
+```python
+from karu import Registrar, auth
+from karu_teams import teams_of
+
+
+async def _in_team(requester: object, team: str) -> bool:
+    del requester
+    user = auth.user()
+    return user is not None and any(one.team.id == team for one in await teams_of(user))
+
+
+def register(r: Registrar) -> None:
+    r.channel("private-teams.{team}", _in_team)
+```
 
 ## Social OAuth2 (`karu.auth.social`)
 

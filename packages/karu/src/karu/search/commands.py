@@ -9,6 +9,7 @@ from typing import Any
 import click
 
 from karu._internal.models import is_mapped
+from karu._internal.scope import all_tenants
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.search._models import is_model, model_batches
@@ -142,8 +143,9 @@ class SearchImportCommand:
             count = 0
             try:
                 records = _records(c.app, model_cls, idx_name, chunk_size)
-                async for batch in _batches(records, chunk_size):
-                    count += await search_mgr.index(batch, index=idx_name)
+                with all_tenants():
+                    async for batch in _batches(records, chunk_size):
+                        count += await search_mgr.index(batch, index=idx_name)
             except SearchError as exc:
                 c.error(str(exc))
                 return 1

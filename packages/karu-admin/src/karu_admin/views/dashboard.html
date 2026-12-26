@@ -15,6 +15,24 @@
 {% else %}
 <p class="notice">{{ _("Nothing right now.") }}</p>
 {% endif %}
+{% endif %}
+{% if menu %}
+<h2>{{ _("Resources") }}</h2>
+<ul class="resource-links">
+  {% for item in menu %}
+  <li><a href="{{ route_path('admin.records.index', item.name) }}">{{ _(item.label) }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if added_pages %}
+<h2>{{ _("More") }}</h2>
+<ul class="resource-links">
+  {% for item in added_pages %}
+  <li><a href="{{ item.url }}">{{ _(item.label) }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if can_operate or menu or added_pages %}
 <h2>{{ _("The app") }}</h2>
 {% endif %}
 <dl class="facts">

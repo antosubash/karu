@@ -1,0 +1,35 @@
+{% extends "admin::layout" %}
+{% set back = route_path("admin.teams.show", team.slug) %}
+{% block title %}{{ member.name }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ team.name }}</a></p>
+<h1>{{ member.name }}</h1>
+{% endblock %}
+{% block content %}
+{% if member.user is none %}
+<p class="notice">{% if member.is_gone %}{{ _("This account is gone, so nobody can use this membership. You can remove it.") }}{% else %}{{ _("This account has nothing in created_at, so this membership doesn't count. Fill it with the time it had, or remove the member.") }}{% endif %}</p>
+{% else %}
+{% set chosen = old("role", member.row.role) %}
+<form class="edit" method="post" action="{{ route_path('admin.teams.members.update', team.slug) }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="user" value="{{ member.row.user_id }}">
+  <input type="hidden" name="since" value="{{ member.row.account_created_at or '' }}">
+  <label for="role">{{ _("Role in the team") }}</label>
+  <select id="role" name="role" required{% if error("role") %} aria-invalid="true" aria-describedby="role-problem"{% endif %}>
+    {% if chosen not in roles | map(attribute="name") | list %}<option value="">{{ member.role }}</option>{% endif %}
+    {% for role in roles %}<option value="{{ role.name }}"{% if role.name == chosen %} selected{% endif %}>{{ role.label }}</option>
+    {% endfor %}
+  </select>
+  {% if error("role") %}<p class="wrong" id="role-problem">{{ error("role") }}</p>{% endif %}
+  <div class="buttons"><button type="submit">{{ _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></div>
+</form>
+{% endif %}
+<h2>{{ _("Remove from the team") }}</h2>
+{% if member.user is not none %}<p>{{ _("They can't open the team any more. Their account stays.") }}</p>{% endif %}
+<form class="actions" method="post" action="{{ route_path('admin.teams.members.destroy', team.slug) }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="user" value="{{ member.row.user_id }}">
+  <input type="hidden" name="since" value="{{ member.row.account_created_at or '' }}">
+  <button class="danger" type="submit">{{ _("Remove") }}</button>
+</form>
+{% endblock %}

@@ -11,7 +11,7 @@ from karu.web import Request, Response, redirect
 
 from karu_pages.models import FormSubmission
 from karu_pages.settings import Settings
-from karu_pages.urls import address
+from karu_pages.urls import address, admin_path
 
 
 async def index(request: Request) -> Response:
@@ -33,6 +33,7 @@ async def index(request: Request) -> Response:
         {
             "paginator": paged,
             "slug_filter": slug_filter,
+            "admin_path": admin_path(request),
         },
     )
 

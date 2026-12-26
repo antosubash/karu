@@ -1,6 +1,6 @@
 [project]
 name = "karu-admin"
-version = "0.0.5"
+version = "0.0.6"
 description = "An admin panel for Karu apps"
 readme = "README.md"
 license = "MIT"
@@ -22,7 +22,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # The release workflow sets this to the version of the release, which is the same for both.
-dependencies = ["karu[db,i18n]==0.0.5"]
+dependencies = ["karu[db,i18n]==0.0.6"]
 
 [project.urls]
 Homepage = "https://github.com/antosubash/karu"
@@ -48,6 +48,7 @@ packages = ["src/karu_admin"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = ["docs: tests that read the README; CI runs only these for a docs change"]
 pythonpath = ["src"]
 
 [tool.ruff]

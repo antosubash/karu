@@ -1767,3 +1767,14 @@ msgstr "Usa el nombre del menú por defecto"
 
 msgid "This header or footer was updated in another session. Reload before saving to avoid overwriting changes."
 msgstr "Este encabezado o pie se actualizó en otra sesión. Recarga antes de guardar para no sobrescribir cambios."
+msgid "Page Builder navigation"
+msgstr "Navegación del constructor de páginas"
+
+msgid "Panels"
+msgstr "Paneles"
+
+msgid "Toggle components panel"
+msgstr "Mostrar u ocultar el panel de componentes"
+
+msgid "Toggle inspector panel"
+msgstr "Mostrar u ocultar el panel del inspector"

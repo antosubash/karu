@@ -55,6 +55,11 @@
       <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-viewport="mobile">{{ _("Mobile") }}</button>
     </div>
 
+    <div class="kp-toolbar-group kp-panel-toggles" role="group" aria-label="{{ _('Panels') }}">
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm is-active" data-panel-toggle="palette" aria-controls="kp-palette" aria-pressed="true" title="{{ _('Toggle components panel') }}">{{ _("Components") }}</button>
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm is-active" data-panel-toggle="inspector" aria-controls="kp-inspector" aria-pressed="true" title="{{ _('Toggle inspector panel') }}">{{ _("Inspector") }}</button>
+    </div>
+
     <div class="kp-toolbar-group kp-drawer-toggles">
       <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-drawer="palette" aria-controls="kp-palette" aria-expanded="false">+ {{ _("Add block") }}</button>
       <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" data-drawer="inspector" aria-controls="kp-inspector" aria-expanded="false">{{ _("Settings") }}</button>

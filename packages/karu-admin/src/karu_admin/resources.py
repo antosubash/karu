@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
+from enum import Enum
 from itertools import combinations
 from typing import Any
 
@@ -13,16 +14,20 @@ from karu.log import is_secret_key
 from karu.orm import SoftDeletes, hidden_fields
 from karu.storage import StorageError, normalize_storage_path
 from karu.strings import snake
-from karu.validation import FieldRule
+from karu.validation import Exists, FieldRule, Unique
 from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
+from karu_admin.inheritance import KeysOfParents
 from karu_admin.rules import Rule, ability, anyone, no_one
+from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of, why_unchecked
 from karu_admin.uploads import Upload
 
 __all__ = ["Resource", "Section", "sections_of"]
+
+type ChoiceSpec = Sequence[tuple[Any, str]] | Mapping[Any, str] | type[Enum]
 
 _LIST_LENGTH = 6
 _TITLES = ("name", "title", "label")
@@ -76,14 +81,29 @@ class Resource[M]:
     )
     """Text columns for which the form takes a file, and that then hold its path."""
 
+    choices: Mapping[InstrumentedAttribute[Any] | str, ChoiceSpec] = field(
+        default_factory=dict[InstrumentedAttribute[Any] | str, ChoiceSpec]
+    )
+    """Allowed values and labels: ``{Post.status: (("draft", "Draft"), ("live", "Live"))}``."""
+
     rules: Sequence[FieldRule] = ()
     """What the app checks in the form, besides types and lengths: ``field("title", MinLen(3))``.
 
     A rule runs when its field was filled in or changed, and sees only such fields.
     """
 
-    can_view: Rule = anyone
-    """Who may see the model, out of those who may use the panel."""
+    across_tenants: Sequence[InstrumentedAttribute[Any]] = ()
+    """Foreign keys that may name a record of any tenant, for a model with ``orm.TenantOwned``.
+
+    It is for a record with another kind of tenant, such as a customer of a company at the desk of
+    an office, and for the parent of a tenant. Every other reference has to stay in the tenant.
+    """
+
+    can_view: Rule | None = None
+    """Who may see the model, out of those who may use the panel. By default all of them.
+
+    A model with ``orm.TenantOwned`` needs it, because the panel shows the rows of every tenant.
+    """
 
     can_create: Rule = no_one
     """Who may add a record."""
@@ -118,6 +138,15 @@ class Section:
     """Whether a search also looks at the titles of what the records refer to."""
 
     rules: tuple[FieldRule, ...]
+    tenant: str | None
+    """The attribute that names the tenant of a record, for a model with ``orm.TenantOwned``."""
+
+    across_tenants: frozenset[str]
+    """The fields that may refer to a record of any tenant."""
+
+    reads_tenants: bool
+    """Whether reading these records takes the rows of every tenant."""
+
     can_view: Ability[Any]
     can_create: Ability[Any]
     can_edit: Ability[Any]
@@ -162,7 +191,12 @@ def _table(model: type[Any]) -> sa.Table:
 
 def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) -> Section:
     model, mapper = resource.model, sa.inspect(resource.model)
-    hidden = hidden_fields(model)
+    hidden, tenant, of_tenants = hidden_fields(model), tenant_of(model), reads_tenants(model)
+    if of_tenants and resource.can_view is None:
+        raise ValueError(
+            f"The panel shows what every tenant has in {model.__name__}, so say who may see it: "
+            f"Resource({model.__name__}, can_view=...)."
+        )
     if len(mapper.primary_key) != 1:
         raise ValueError(f"The panel can't show {model.__name__}: its key has several columns.")
     key = mapper.get_property_by_column(mapper.primary_key[0]).key
@@ -175,13 +209,18 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
             "isn't secret, list it in columns=."
         )
     listed = [_checked(resource, attribute, hidden) for attribute in resource.columns]
+    choices = _choices(resource, hidden)
     fields = {
-        attr.key: _field(getattr(model, attr.key), resource.labels, by_table)
+        attr.key: _field(getattr(model, attr.key), resource.labels, by_table, choices)
         for attr in mapper.column_attrs
         if attr.key not in hidden and (attr.key in listed or not _is_secret(attr))
     }
     if unknown := sorted(resource.labels.keys() - fields.keys()):
         raise ValueError(f"labels= names {unknown[0]!r}, which {model.__name__} doesn't show.")
+    if unknown_choices := sorted(choices.keys() - fields.keys()):
+        raise ValueError(
+            f"choices= names {unknown_choices[0]!r}, which {model.__name__} doesn't show."
+        )
     if resource.search is None:
         search = [f.column for f in fields.values() if _is_text(f.column)]
     else:
@@ -202,6 +241,9 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     if deletes:
         _check_deletion(mapper)
     create_form, edit_form = _forms(resource, fields, hidden)
+    shown = listed or list(fields)[:_LIST_LENGTH]
+    if not listed and tenant is not None and tenant in fields and tenant not in shown:
+        shown.append(tenant)
     return Section(
         name=name,
         label=resource.label or _label(_table(model).name),
@@ -210,11 +252,14 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         model=model,
         key=getattr(model, key),
         fields=tuple(fields.values()),
-        listed=tuple(fields[name] for name in listed or list(fields)[:_LIST_LENGTH]),
+        listed=tuple(fields[name] for name in shown),
         search=tuple(search),
         search_references=resource.search is None or bool(resource.search),
         rules=tuple(resource.rules),
-        can_view=ability(resource.can_view),
+        tenant=tenant,
+        across_tenants=_across_tenants(resource, hidden),
+        reads_tenants=of_tenants,
+        can_view=ability(resource.can_view or anyone),
         can_create=ability(resource.can_create),
         can_edit=ability(resource.can_edit),
         can_delete=ability(resource.can_delete),
@@ -232,16 +277,28 @@ def _forms(
     name, asked = resource.model.__name__, list(fields)
     if resource.fields is not None:
         asked = [_checked(resource, attribute, hidden) for attribute in resource.fields]
+    tenant = tenant_of(resource.model)
+    if tenant is not None:
+        if resource.can_create is not no_one and tenant not in fields:
+            raise ValueError(
+                f"The panel can't create a {name}: it has to ask for {tenant!r}, which is hidden "
+                "or sounds secret."
+            )
+        # First, because the choices of other fields depend on it.
+        asked = [tenant, *(key for key in asked if key != tenant)]
     known = [fields[key] for key in asked if key in fields]
     uploads = _uploads(resource, fields, hidden)
+    if clash := [key for key in uploads if fields[key].choices]:
+        raise ValueError(f"{name}.{clash[0]} can't be in both uploads= and choices=.")
     forms = [
-        form_of(resource.model, known, creating=creating, uploads=uploads)
+        form_of(resource.model, known, creating=creating, uploads=uploads, tenant=tenant)
         if rule is not no_one
         else None
         for creating, rule in ((True, resource.can_create), (False, resource.can_edit))
     ]
     inputs = {item.name for form in forms if form for item in form.inputs}
-    if resource.fields is not None and (missing := [key for key in asked if key not in inputs]):
+    listed = [attribute.key for attribute in resource.fields or ()]
+    if missing := [key for key in listed if key not in inputs]:
         raise ValueError(f"fields= lists {name}.{missing[0]}, which no form can change.")
     if (resource.can_create is not no_one or resource.can_edit is not no_one) and (
         unused := [key for key in uploads if key not in inputs]
@@ -252,7 +309,104 @@ def _forms(
         raise ValueError(f"rules= checks {checked[0]!r}: give the rule to its Upload instead.")
     if unknown := [key for key in names if key.split(".")[0] not in inputs]:
         raise ValueError(f"rules= checks {unknown[0]!r}, which no form for a {name} asks for.")
+    _check_rules(resource, tenant)
+    _check_references(resource, fields, inputs)
     return forms[0], forms[1]
+
+
+def _check_rules(resource: Resource[Any], tenant: str | None) -> None:
+    """Refuse rules that would look among the rows of the wrong tenant."""
+    name = resource.model.__name__
+    for field_rule in resource.rules:
+        for rule in field_rule.rules:
+            if isinstance(rule, InTenant) and tenant is None:
+                raise ValueError(f"in_tenant() checks {name}, which has no orm.TenantOwned.")
+            if isinstance(rule, Unique | Exists) and tenant is not None:
+                kind = type(rule).__name__
+                raise ValueError(
+                    f"rules= has {kind}() for {name}.{field_rule.name}, which doesn't know the "
+                    f"tenant of the record. Write in_tenant(lambda key: {kind}(..., "
+                    f"where={{{tenant!r}: key}}))."
+                )
+
+
+def _check_references(
+    resource: Resource[Any], fields: Mapping[str, Field], names: set[str]
+) -> None:
+    """Refuse a form that could take a record of another tenant without the panel noticing."""
+    model, tenant = resource.model, tenant_of(resource.model)
+    free = {tenant, *(attribute.key for attribute in resource.across_tenants)}
+    if tenant is None:
+        return
+    for name in sorted(set(names) - free):
+        if why := why_unchecked(model, fields[name].column):
+            raise ValueError(
+                f"The panel can't check that {model.__name__}.{name} stays in the tenant of the "
+                f"record: {why}. Leave it out with fields=, or allow records of every tenant with "
+                f"across_tenants=({model.__name__}.{name},)."
+            )
+
+
+def _across_tenants(resource: Resource[Any], hidden: frozenset[str]) -> frozenset[str]:
+    """Return the names of the references that aren't kept in the tenant of the record."""
+    names = [_checked(resource, attribute, hidden) for attribute in resource.across_tenants]
+    tenant = tenant_of(resource.model)
+    for name in names:
+        if tenant in (None, name) or owned_target(getattr(resource.model, name)) is None:
+            raise ValueError(
+                f"across_tenants= names {resource.model.__name__}.{name}, which is no reference "
+                "from one record with a tenant to another."
+            )
+    return frozenset(names)
+
+
+def _choices(
+    resource: Resource[Any], hidden: frozenset[str]
+) -> dict[str, tuple[tuple[Any, str], ...]]:
+    """Validate and normalize ``Resource(choices=...)`` by column name."""
+    model, mapper = resource.model, sa.inspect(resource.model)
+    result: dict[str, tuple[tuple[Any, str], ...]] = {}
+    for target, spec in resource.choices.items():
+        if isinstance(target, str):
+            if target not in mapper.column_attrs:
+                raise ValueError(
+                    f"choices= names {target!r}, which is not a column of {model.__name__}."
+                )
+            if target in hidden:
+                raise ValueError(
+                    f"{model.__name__}.{target} is hidden or encrypted, so the panel can't show it."
+                )
+            key = target
+        else:
+            key = _checked(resource, target, hidden)
+        column = getattr(model, key)
+        items = _normalize_choices(column, spec)
+        if not items:
+            raise ValueError(f"choices= for {model.__name__}.{key} must not be empty.")
+        seen: list[Any] = []
+        for value, _label_text in items:
+            if any(existing == value and type(existing) is type(value) for existing in seen):
+                raise ValueError(f"choices= for {model.__name__}.{key} repeats {value!r}.")
+            seen.append(value)
+        result[key] = items
+    return result
+
+
+def _normalize_choices(
+    column: InstrumentedAttribute[Any], spec: ChoiceSpec
+) -> tuple[tuple[Any, str], ...]:
+    if isinstance(spec, type) and issubclass(spec, Enum):
+        try:
+            python = column.type.python_type
+        except NotImplementedError:
+            python = None
+        use_member = python is spec
+        return tuple(
+            (member if use_member else member.value, _label(member.name)) for member in spec
+        )
+    if isinstance(spec, Mapping):
+        return tuple((value, str(label)) for value, label in spec.items())
+    return tuple((value, str(label)) for value, label in spec)
 
 
 def _uploads(
@@ -266,6 +420,11 @@ def _uploads(
         shown = fields.get(key)
         if shown is None or not _is_text(shown.column) or shown.column.foreign_keys:
             raise ValueError(f"uploads= needs a text column that the panel shows, not {name}.")
+        if isinstance(upload.rule, InTenant):
+            raise ValueError(
+                f"The Upload of {name} can't have in_tenant() as its rule, which only works in "
+                "rules=. Give it a FileRule."
+            )
         if folder := upload.directory.strip("/"):
             try:  # now, not at the first upload
                 normalize_storage_path(folder)
@@ -315,24 +474,36 @@ def _checked(
 
 
 def _field(
-    column: InstrumentedAttribute[Any], labels: Mapping[str, str], by_table: dict[sa.Table, str]
+    column: InstrumentedAttribute[Any],
+    labels: Mapping[str, str],
+    by_table: dict[sa.Table, str],
+    choices: Mapping[str, tuple[tuple[Any, str], ...]],
 ) -> Field:
+    points_to = _points_to(column, by_table)
     return Field(
         name=column.key,
-        label=labels.get(column.key) or _label(column.key),
+        label=labels.get(column.key) or _field_label(column.key, points_to=points_to),
         column=column,
         sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
-        points_to=_points_to(column, by_table),
+        points_to=points_to,
+        choices=choices.get(column.key, ()),
     )
 
 
+def _field_label(name: str, *, points_to: str | None) -> str:
+    if points_to is not None and name.endswith("_id") and len(name) > 3:
+        name = name.removesuffix("_id")
+    return _label(name)
+
+
 def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]) -> str | None:
+    keys = KeysOfParents(sa.inspect(column.class_).iterate_to_root())
     for key in getattr(column, "foreign_keys", ()):
         try:
             target = key.column
         except NoReferencedTableError:  # the app has no model for that table
             continue
-        if target.primary_key and target.table in by_table:
+        if target.primary_key and target.table in by_table and not keys.are_one(key.parent, target):
             return by_table[target.table]
     return None
 

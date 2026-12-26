@@ -87,11 +87,11 @@ The reference keeps one kind of code in each package at the root of the applicat
 | `tests/tests.go`, `tests/feature/` | `tests/conftest.py`, `tests/feature/` | Shared test setup and feature tests |
 | `AGENTS.md`, `.agents/skills/` | `AGENTS.md`, `.agents/skills/` | Guidance for coding agents |
 
-Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, and `rules/`.
+Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, and `rules/`, and `roles.py` for the roles of an app with `karu-teams`.
 
 `starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` and `.agents/skills/`, and `tests/test_standards.py` checks this layout in every app; `starter/` relies on the one at the root of this repository.
 
-The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. First-party packages (`karu-admin`, `karu-pages`) follow `building-packages` and are checked with `contract_package`.
+The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. First-party packages (`karu-admin`, `karu-pages`, `karu-teams`) follow `building-packages` and are checked with `contract_package`.
 
 ## Deliberate differences
 
@@ -105,6 +105,7 @@ The rules for each kind of file are in the `building-modules` skill, and `contra
 | Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](implementation-plan.md#scope) |
 | AI agents | An SDK of its own | Pydantic AI agents, connected to the app by `ai.Karu()` | An established Python library already does the model side well |
 | API tokens | A guard that the app gives its own lookup | A table of hashed tokens with scopes, and `via(api_token)` | Every API needs one, and it is easy to get wrong. *Scopes* is the usual word in Python, and `Ability` already names a policy |
+| Rows of several tenants | The app filters each query | `orm.TenantOwned` limits the statements of a session, and refuses those it can't limit | A forgotten filter would show one customer the data of another |
 | Lost connections | Retries reads and writes once | Retries safe reads, and writes only when marked idempotent | A retried write can be applied twice |
 | File size | Split by responsibility, not line count | Split by responsibility, with a tested limit of about 600 lines | Keeps modules reviewable |
 

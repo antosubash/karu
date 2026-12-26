@@ -847,3 +847,21 @@ def test_hidden_primitive_subclass_is_omitted_from_json() -> None:
     assert decode_json(encode_json({"public": "ok", "secret": HiddenStr("leak")})) == {
         "public": "ok"
     }
+
+
+async def test_waiting_for_a_task_that_just_finished_ends() -> None:
+    """It is still in the set then, and a loop that never lets go would hang here."""
+    group, go = BackgroundGroup(App(Options(env=read_testing_env()))), asyncio.Event()
+
+    async def wait_when_it_is_done() -> bool:
+        await go.wait()
+        assert group.pending_count == 1
+        return await group.wait()
+
+    # Both wake up in the same round of the event loop, the task of the group first.
+    group.spawn(go.wait)
+    waiter = asyncio.create_task(wait_when_it_is_done())
+    await asyncio.sleep(0)
+    go.set()
+    assert await waiter
+    assert group.pending_count == 0

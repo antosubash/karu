@@ -1,0 +1,20 @@
+{# The fields of the forms, each with its label and what is wrong with it. #}
+{% macro name_field(value, longest) %}
+{% set problem = error("name") %}
+<label for="name">{{ _("Name of the team") }}</label>
+<input id="name" name="name" autocomplete="off" maxlength="{{ longest }}" required value="{{ old('name', value) }}"
+  {%- if problem %} aria-invalid="true" aria-describedby="name-problem"{% endif %}>
+{% if problem %}<p class="teams-wrong" id="name-problem">{{ problem }}</p>{% endif %}
+{% endmacro %}
+
+{% macro role_field(roles, chosen="") %}
+{% set problem = error("role") %}
+{% set picked = old("role", chosen) %}
+<label for="role">{{ _("Role") }}</label>
+<select id="role" name="role" required{% if problem %} aria-invalid="true" aria-describedby="role-problem"{% endif %}>
+  {% if picked not in roles | map(attribute="name") %}<option value="">{{ _("Choose a role") }}</option>{% endif %}
+  {% for role in roles %}<option value="{{ role.name }}"{% if role.name == picked %} selected{% endif %}>{{ role.label }}</option>
+  {% endfor %}
+</select>
+{% if problem %}<p class="teams-wrong" id="role-problem">{{ problem }}</p>{% endif %}
+{% endmacro %}

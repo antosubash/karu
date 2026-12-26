@@ -1,18 +1,7 @@
-{% extends "pages::page" %}
+{% extends "pages::dashboard" %}
+{% set active_nav = "form_submissions" %}
 {% block title %}{{ _("Form Submissions") }}{% endblock %}
-{% block body %}
-<header class="kp-topbar">
-  <div class="kp-topbar-left">
-    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
-  </div>
-  <div class="kp-topbar-right">
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
-  </div>
-</header>
-
+{% block content %}
 <main id="content" class="kp-dashboard">
   <div class="kp-dash-header">
     <div>

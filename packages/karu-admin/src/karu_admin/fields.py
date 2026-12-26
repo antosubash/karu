@@ -21,6 +21,15 @@ class Field:
     sortable: bool
     points_to: str | None = None
     """The name of the section whose records this column refers to."""
+    choices: tuple[tuple[Any, str], ...] = ()
+    """Allowed values and their labels when restricted by ``Resource(choices=...)``."""
+
+    def choice_label(self, value: Any) -> str | None:  # noqa: ANN401 - whatever a column holds
+        """Return the configured label for ``value``, or None if none matches."""
+        for choice, label in self.choices:
+            if isinstance(choice, bool) is isinstance(value, bool) and choice == value:
+                return label
+        return None
 
 
 def plain_type(column: InstrumentedAttribute[Any]) -> Any:  # noqa: ANN401 - SQLAlchemy's types

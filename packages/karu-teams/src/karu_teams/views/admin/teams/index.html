@@ -1,0 +1,41 @@
+{% extends "admin::layout" %}
+{% from "teams::admin/_pages" import links with context %}
+{% block title %}{{ _("Teams") }}{% endblock %}
+{% block content %}
+<form class="search" role="search" method="get" action="{{ route_path('admin.teams.index') }}">
+  <label for="q">{{ _("Search") }}</label>
+  <input id="q" name="q" type="search" maxlength="200" value="{{ term }}">
+  <button type="submit">{{ _("Search") }}</button>
+</form>
+{% if teams %}
+<div class="scroll actions" role="region" aria-label="{{ _('Teams') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col"><span class="unseen">{{ _("Open") }}</span></th>
+        <th scope="col">{{ _("Name") }}</th>
+        <th scope="col">{{ _("Slug") }}</th>
+        <th scope="col">{{ _("Members") }}</th>
+        <th scope="col">{{ _("Created") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for team in teams %}
+      <tr>
+        <td class="open"><a href="{{ route_path('admin.teams.show', team.slug) }}" aria-label="{{ _('Open {name}', name=team.name) }}">{{ _("Open") }}</a></td>
+        <td class="text" data-label="{{ _('Name') }}">{{ team.name }}</td>
+        <td data-label="{{ _('Slug') }}">{{ team.slug }}</td>
+        <td data-label="{{ _('Members') }}">{{ team.size }}</td>
+        <td data-label="{{ _('Created') }}">{{ team.created }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif term %}
+<p class="empty">{{ _("No team has this in its name or slug.") }}</p>
+{% else %}
+<p class="empty">{{ _("There are no teams here.") }}</p>
+{% endif %}
+{{ links(pages, "admin.teams.index", query={"q": term} if term else {}) }}
+{% endblock %}

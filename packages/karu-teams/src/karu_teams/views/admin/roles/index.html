@@ -1,0 +1,40 @@
+{% extends "admin::layout" %}
+{% from "teams::admin/_pages" import links with context %}
+{% block title %}{{ _("People and roles") }}{% endblock %}
+{% block content %}
+<p>{{ _("These roles count in the whole app. The roles inside a team are on the page of the team.") }}</p>
+{% if has_roles %}
+<p><a class="button" href="{{ route_path('admin.teams-roles.create') }}">{{ _("Give someone a role") }}</a></p>
+{% else %}
+<p class="notice">{{ _("The app defines no roles that you could give.") }}</p>
+{% endif %}
+{% if rows %}
+<div class="scroll" role="region" aria-label="{{ _('People and roles') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col"><span class="unseen">{{ _("Open") }}</span></th>
+        <th scope="col">{{ _("Email address") }}</th>
+        <th scope="col">{{ _("Role") }}</th>
+        <th scope="col">{{ _("Since") }}</th>
+        <th scope="col">{{ _("Counts") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="open"><a href="{{ route_path('admin.teams-roles.show', user=row.user, role=row.role) }}" aria-label="{{ _('Open {name}', name=row.name ~ ', ' ~ row.label) }}">{{ _("Open") }}</a></td>
+        <td class="text" data-label="{{ _('Email address') }}">{{ row.name }}</td>
+        <td data-label="{{ _('Role') }}">{{ row.label }}</td>
+        <td data-label="{{ _('Since') }}">{{ row.since }}</td>
+        <td data-label="{{ _('Counts') }}">{{ row.standing }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">{{ _("Nobody has a role here.") }}</p>
+{% endif %}
+{{ links(pages, "admin.teams-roles.index") }}
+{% endblock %}

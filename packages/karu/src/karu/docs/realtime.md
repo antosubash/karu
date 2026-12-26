@@ -5,6 +5,7 @@ Karu ships a built-in WebSocket channel hub (`karu.reverb`) and event broadcaste
 - For single-process apps, `BROADCAST_DRIVER=local` delivers directly to sockets in the current process.
 - For multi-worker servers, background queue workers, or a standalone WebSocket process (`reverb:start`), set `BROADCAST_DRIVER=redis` (`karu[redis]`).
 - For automatic React/Inertia prop reloads over Reverb, see [Realtime Live Props](frontend-and-inertia.md#realtime-live-props-karuinertialive).
+- For one-way **Server-Sent Events (SSE)** streams from HTTP handlers (`event_stream()` and `SSEEvent`), see [Requests and Responses](http-and-routing.md#requests-and-responses-karuweb).
 
 ## Quick Setup
 

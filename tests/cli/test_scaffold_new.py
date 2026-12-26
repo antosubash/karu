@@ -104,6 +104,13 @@ def test_source_resolution_modes(tmp_path: Path) -> None:
         resolve_karu_source(str(tmp_path))
 
 
+@pytest.mark.parametrize("name", ["karu", "Karu_Admin", "karu-pages", "karu--teams"])
+def test_an_app_can_not_have_the_name_of_what_it_installs(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ValueError, match="like a package that it may install"):
+        scaffold_app(name, dest_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_pypi_source_writes_no_uv_sources(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True, karu_source="pypi")
     assert "sources" not in _pyproject(target)["tool"]["uv"]
@@ -458,3 +465,195 @@ async def test_new_says_how_to_let_the_first_admin_in(tmp_path: Path) -> None:
     code, out = await _new(["demo", f"--dir={tmp_path}", "--admin", "--no-git"])
     assert code == 0, out
     assert "admin:grant you@example.com" in out
+
+
+async def test_ssr_auth_field_partial_prefers_old_input_over_value(tmp_path: Path) -> None:
+    from karu import Routes
+    from karu.middleware import MiddlewareStacks
+    from karu.routing import Router
+    from karu.session import MemorySessionStore, StartSession
+    from karu.testing import TestClient
+    from karu.view import view
+    from karu.web import Request, Response, redirect
+
+    target = _scaffold("ssr-auth", tmp_path)
+    views_dir = target / "resources" / "views"
+    (views_dir / "edit_probe.html").write_text(
+        '{% from "partials/field.html" import field %}'
+        '{{ field("title", "Title", value="Original") }}',
+        encoding="utf-8",
+    )
+
+    def routes(router: Router) -> None:
+        async def show(request: Request) -> Response:
+            del request
+            return view("edit_probe", {})
+
+        async def submit(request: Request) -> Response:
+            form = await request.form()
+            request.session.flash_input({"title": form.get("title")})
+            return redirect("/edit", status=303)
+
+        router.get("/edit", show)
+        router.post("/edit", submit)
+
+    store = MemorySessionStore()
+
+    def mw(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(StartSession(store))
+
+    opts = Options(
+        env=Env({"APP_ENV": "testing", "SESSION_SECURE_COOKIE": "false"}),
+        views_path=str(views_dir),
+        routes=Routes(web=routes),
+        middleware=mw,
+    )
+    async with TestClient(opts) as client:
+        with client.as_browser():
+            # Initial render uses the model's value.
+            initial = await client.get("/edit")
+            initial.assert_ok().assert_see('value="Original"')
+
+            # After a failed edit, old input must win over the model's value.
+            (await client.post("/edit", data={"title": "Edited"})).assert_redirect("/edit")
+            after_edit = await client.get("/edit")
+            after_edit.assert_ok().assert_see('value="Edited"')
+
+            # Clearing the field keeps it empty rather than reverting to the original value.
+            (await client.post("/edit", data={"title": ""})).assert_redirect("/edit")
+            after_clear = await client.get("/edit")
+            after_clear.assert_ok().assert_see('value=""')
+
+
+@pytest.mark.parametrize("kind", ["ssr", "ssr-auth"])
+async def test_ssr_base_layout_renders_flash_status_and_error_once(
+    tmp_path: Path, kind: str
+) -> None:
+    from karu import Routes
+    from karu.middleware import MiddlewareStacks
+    from karu.routing import Router
+    from karu.session import MemorySessionStore, StartSession
+    from karu.testing import TestClient
+    from karu.view import view
+    from karu.web import Request, Response, redirect
+
+    target = _scaffold(kind, tmp_path)
+    views_dir = target / "resources" / "views"
+    template = "pages/home" if kind == "ssr" else "layouts/auth"
+
+    def routes(router: Router) -> None:
+        async def page(request: Request) -> Response:
+            del request
+            return view(template, {"app_name": "demo"})
+
+        async def trigger(request: Request) -> Response:
+            request.session.flash("status", "Profile saved!")
+            request.session.flash("error", "Something went wrong.")
+            return redirect("/page", status=303)
+
+        router.get("/page", page)
+        router.post("/trigger", trigger)
+        router.get("/login", page).name("login")
+        router.get("/register", page).name("register")
+
+    store = MemorySessionStore()
+
+    def mw(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(StartSession(store))
+
+    opts = Options(
+        env=Env({"APP_ENV": "testing", "SESSION_SECURE_COOKIE": "false"}),
+        views_path=str(views_dir),
+        routes=Routes(web=routes),
+        middleware=mw,
+    )
+    async with TestClient(opts) as client:
+        with client.as_browser():
+            (await client.post("/trigger")).assert_redirect("/page")
+            rendered = await client.get("/page")
+            rendered.assert_ok()
+            assert rendered.text.count("Profile saved!") == 1
+            assert rendered.text.count("Something went wrong.") == 1
+            assert 'role="status"' in rendered.text
+            assert 'role="alert"' in rendered.text
+
+
+async def test_ssr_base_layout_renders_default_svg_favicon_only_without_brand_favicon(
+    tmp_path: Path,
+) -> None:
+    target = _scaffold("ssr", tmp_path)
+    views = str(target / "resources" / "views")
+
+    default_app = App(Options(env=Env({"APP_ENV": "testing"}), views_path=views))
+    async with default_app.scope():
+        default_page = default_app.views.render("layouts/base", {})
+    assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in default_page
+
+    custom_app = App(
+        Options(
+            env=Env({"APP_ENV": "testing"}),
+            views_path=views,
+            brand=Brand(name="Acme", favicon="/custom.ico"),
+        )
+    )
+    async with custom_app.scope():
+        custom_page = custom_app.views.render("layouts/base", {})
+    assert "data:image/svg+xml," not in custom_page
+
+
+def test_ssr_auth_dashboard_handler_docstring_mentions_auth_user(tmp_path: Path) -> None:
+    ssr_target = _scaffold("ssr-auth", tmp_path / "ssr")
+    ssr_dashboard = (ssr_target / "app" / "handlers" / "dashboard.py").read_text(encoding="utf-8")
+    assert "auth_user()" in ssr_dashboard
+    assert "shared `auth` prop" not in ssr_dashboard
+
+    react_target = _scaffold("inertia-auth", tmp_path / "react")
+    react_dashboard = (react_target / "app" / "handlers" / "dashboard.py").read_text(
+        encoding="utf-8"
+    )
+    assert "shared `auth` prop" in react_dashboard
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected", "omitted"),
+    [
+        ("api", "`api.py`, `channels.py`", "web.py"),
+        ("ssr", "`web.py`, `channels.py`", "api.py"),
+        ("inertia", "`web.py`, `api.py`, `channels.py`", None),
+    ],
+)
+def test_agents_md_lists_only_existing_route_files_per_kind(
+    tmp_path: Path, kind: str, expected: str, omitted: str | None
+) -> None:
+    target = _scaffold(kind, tmp_path)
+    agents = (target / "AGENTS.md").read_text(encoding="utf-8")
+    assert f"route files ({expected})" in agents
+    if omitted is not None:
+        assert omitted not in agents
+
+
+def test_react_flash_banner_and_datetime_stay_in_sync_with_starter() -> None:
+    repo_root = KARU_PROJECT.parent.parent
+    template_js = Path(karu.__file__).parent / "_starter_template" / "resources" / "js"
+    starter_js = repo_root / "starter" / "resources" / "js"
+
+    flash_template = (template_js / "components" / "FlashBanner.tsx").read_text(encoding="utf-8")
+    flash_starter = (starter_js / "components" / "FlashBanner.tsx").read_text(encoding="utf-8")
+    assert flash_template == flash_starter
+    for needle in (
+        "flash.status",
+        'role="status"',
+        'role="alert"',
+        'aria-label={_("Dismiss")}',
+        "bottom-4",
+        "pointer-events-none",
+        "pointer-events-auto",
+    ):
+        assert needle in flash_template
+    assert "top-4" not in flash_template
+
+    dt_template = (template_js / "components" / "DateTime.tsx").read_text(encoding="utf-8")
+    dt_starter = (starter_js / "components" / "DateTime.tsx").read_text(encoding="utf-8")
+    assert dt_template == dt_starter
+    assert "export function DateTime(" in dt_template
+    assert "export default DateTime;" in dt_template

@@ -276,6 +276,9 @@ async def test_event_and_schedule_list_formatting_and_filters() -> None:
         assert "when,between(09:00-17:00)" in sc_tty_out
         assert "Runs only when maintenance mode is off" in sc_tty_out
         assert "—" in sc_tty_out
+        plain_line = next(line for line in sc_tty_out.splitlines() if "plain-hourly" in line)
+        assert plain_line.count("—") == 3
+        assert " - " not in plain_line
 
         sc_json_ctx, sc_json_buf = console_ctx(
             client.app, ("--json",), command=ScheduleListCommand()

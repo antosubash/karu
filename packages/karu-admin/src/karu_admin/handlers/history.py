@@ -12,6 +12,7 @@ from karu.web import Request, Response
 from sqlalchemy import select
 
 from karu_admin.display import key_from, text_of
+from karu_admin.history import PAGES_SECTION
 from karu_admin.models import AdminChange
 from karu_admin.pages import page
 from karu_admin.resources import Section
@@ -78,6 +79,8 @@ def _key_of(section: Section, text: str) -> Any:  # noqa: ANN401 - of any type
 def _row(
     change: AdminChange, linked: set[str], names: dict[tuple[str, str], str]
 ) -> dict[str, str]:
+    if change.section and change.section.startswith(PAGES_SECTION):
+        return _added_row(change)
     known = change.section in linked
     section = services_of(Settings).sections.get(change.section or "")
     labels = {f.name: _(f.label) for f in section.fields} if section else {}
@@ -93,6 +96,22 @@ def _row(
         "target": target,
         "url": address("records.show", change.section, change.target) if known else "",
         "fields": ", ".join(labels.get(name, name) for name in fields),
+    }
+
+
+def _added_row(change: AdminChange) -> dict[str, str]:
+    """Return the row of an entry that ``record_change()`` wrote. Its texts are the author's."""
+    name = (change.section or "").removeprefix(PAGES_SECTION)
+    added = services_of(Settings).pages.get(name)
+    fields = change.fields.split(", ") if change.fields else []
+    return {
+        "when": text_of(change.made_at),
+        "who": change.user_name or _("A command"),
+        "what": _(change.action),
+        "section": _(added.label) if added else name,
+        "target": change.target,
+        "url": "",
+        "fields": ", ".join(_(field) for field in fields),
     }
 
 

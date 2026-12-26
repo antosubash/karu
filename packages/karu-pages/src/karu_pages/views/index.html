@@ -1,34 +1,16 @@
-{% extends "pages::page" %}
+{% extends "pages::dashboard" %}
+{% set active_nav = "pages" %}
 {% block title %}{{ _("Pages") }}{% endblock %}
-{% block body %}
-<header class="kp-topbar">
-  <div class="kp-topbar-left">
-    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
-  </div>
-  <div class="kp-topbar-right">
-    {% if admin_path %}<a class="kp-ui-btn kp-ui-btn-ghost" href="{{ admin_path }}">{{ _("Admin") }}</a>{% endif %}
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.menus.index') }}">{{ _("Menus") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.index') }}">{{ _("Headers & Footers") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.media.index') }}">{{ _("Media") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.redirects.index') }}">{{ _("Redirects") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Submissions") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.snapshots.index') }}">{{ _("Snapshots") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.imports.create') }}">{{ _("Sync & Import") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}">{{ _("Export all") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.create') }}">+ {{ _("New page") }}</a>
-    <form method="post" action="{{ route_path('pages.logout') }}">
-      {{ csrf_field() }}
-      <button class="kp-ui-btn kp-ui-btn-ghost" type="submit">{{ _("Sign out") }}</button>
-    </form>
-  </div>
-</header>
-
+{% block content %}
 <main id="content" class="kp-dashboard">
   <div class="kp-dash-header">
     <div>
       <h1>{{ _("Pages") }}</h1>
       <p class="kp-muted">{{ _("Create, arrange, and publish pages with drag-and-drop components.") }}</p>
+    </div>
+    <div class="kp-header-actions">
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}">{{ _("Export all") }}</a>
+      <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.create') }}">+ {{ _("New page") }}</a>
     </div>
   </div>
 

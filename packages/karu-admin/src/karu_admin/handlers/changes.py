@@ -8,7 +8,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from karu import db, jsonlib, services_of
-from karu.auth import authorize
+from karu.auth import allows, authorize
 from karu.db import (
     CheckViolationError,
     DBError,
@@ -18,7 +18,7 @@ from karu.db import (
 )
 from karu.db.errors import is_unusable_value
 from karu.i18n import gettext as _
-from karu.validation import Exists, FieldRule, UploadFile, ValidationError, field
+from karu.validation import Exists, FieldRule, Rule, UploadFile, ValidationError, field
 from karu.web import Request, Response, redirect
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -32,14 +32,21 @@ from karu_admin.accounts import (
 )
 from karu_admin.columns import single_lines
 from karu_admin.display import key_text, text_of
-from karu_admin.forms import Form, Input, remove_box
+from karu_admin.forms import Form, Input, is_taken, remove_box
 from karu_admin.history import of_record
 from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.tenants import (
+    AcrossTenants,
+    ExistsForCurrentTenant,
+    InTenant,
+    owned_target,
+    save,
+)
 from karu_admin.titles import choices_of, named_target, titles_of
-from karu_admin.uploads import StoredFiles
+from karu_admin.uploads import StoredFiles, accept_for
 from karu_admin.urls import address
 
 _MARKS = "_shown"
@@ -47,11 +54,17 @@ _MARKS = "_shown"
 
 
 async def create(request: Request) -> Response:
-    """Show an empty form."""
+    """Show an empty form, or ask for the tenant first if other choices depend on it."""
     section = await find_section(request)
     await authorize(section.can_create)
-    form = _given(section.create_form)
-    return await _show_form(section, form, {})
+    form, texts = _given(section.create_form), dict[str, str]()
+    if section.tenant and (chosen := request.query_params.get(section.tenant)):
+        texts[section.tenant] = chosen
+    tenant = await _chosen_tenant(request, section, form, texts)
+    if tenant is None and await _needs_tenant_first(section, form):
+        wrong = {section.tenant or "": [_("This value can't be read.")]} if texts else None
+        return await _show_form(section, form, texts, problems=wrong, asks_tenant=True)
+    return await _show_form(section, form, texts, tenant=tenant)
 
 
 async def store(request: Request) -> Response:
@@ -60,25 +73,28 @@ async def store(request: Request) -> Response:
     await authorize(section.can_create)
     form = _given(section.create_form)
     sent, operator = await _sent(request), await is_operator()
+    tenant = await _chosen_tenant(request, section, form, sent)
     try:
-        values = await form.read_new(request, sent, *_rules(section, form))
+        values = await form.read_new(request, sent, *await _rules(section, form, tenant))
+        if tenant is None and _asks_tenant(section, form):  # so in_tenant() checked nothing
+            raise ValidationError({section.tenant or "": [_("This value can't be read.")]})
         async with StoredFiles() as files:
             # Before the transaction: a slow upload must not keep other writers waiting.
             values = await files.store(form.uploads, values)
             async with db.session() as session:
                 try:
-                    record = section.model(**values)
+                    record = _new_record(section, values)
                 except ValueError as exc:
                     raise ValidationError(_at_field(section.model, values, exc)) from exc
                 session.add(record)
-                await session.flush()
+                await save(session, of_tenants=section.reads_tenants)
                 if await is_protected(record, operator=operator):
                     raise ValidationError({"": [refusal(record)]})
                 session.add(of_record("record.create", section, record, values))
                 key = key_text(getattr(record, section.key.key))
                 files.keep()
     except (ValidationError, DBError) as exc:
-        return await _show_form(section, form, sent, problems=_problems(exc))
+        return await _show_form(section, form, sent, problems=_problems(exc), tenant=tenant)
     request.session.flash("admin_status", _("The record is saved."))
     return redirect(address("records.show", section.name, key), status=303)
 
@@ -94,14 +110,14 @@ async def edit(request: Request) -> Response:
         form = _given(form)
         texts = {item.name: item.text(getattr(record, item.name)) for item in form.inputs}
         marks = jsonlib.dumps(form.marks(record))
-        key = getattr(record, section.key.key)
-    return await _show_form(section, form, {**texts, _MARKS: marks}, key=key)
+        key, tenant = getattr(record, section.key.key), _tenant_of(section, record)
+    return await _show_form(section, form, {**texts, _MARKS: marks}, key=key, tenant=tenant)
 
 
 async def update(request: Request) -> Response:
     """Save the fields that were changed, and leave the others to whoever changes them now."""
     section = await find_section(request)
-    form, sent, key = section.edit_form, await _sent(request), None
+    form, sent, key, tenant = section.edit_form, await _sent(request), None, None
     paths: dict[str, str] = {}  # of the files that the record has
     try:
         async with StoredFiles() as files:
@@ -109,6 +125,7 @@ async def update(request: Request) -> Response:
             if form is not None and await _sends_files(request, form):
                 record = await _editable(request, section)
                 key, paths = getattr(record, section.key.key), _paths(form, record)
+                tenant = _tenant_of(section, record)
                 stored = await _store_chosen(request, section, form, sent, record, files)
             async with db.session() as session:
                 lock = keeps_accounts(section.model)
@@ -117,8 +134,8 @@ async def update(request: Request) -> Response:
                 operator = await is_operator()
                 await forbid_protected(record, operator=operator)
                 form, key = _given(form), getattr(record, section.key.key)
-                paths = _paths(form, record)
-                rules = _rules(section, form)
+                paths, tenant = _paths(form, record), _tenant_of(section, record)
+                rules = await _rules(section, form, tenant)
                 values = await form.read_changes(request, sent, _shown(sent), record, *rules)
                 values |= stored
                 for name, value in values.items():
@@ -128,7 +145,7 @@ async def update(request: Request) -> Response:
                         raise ValidationError({name: [_refusal(exc)]}) from exc
                 if values:
                     session.add(of_record("record.update", section, record, values))
-                    await session.flush()
+                    await save(session, of_tenants=section.reads_tenants)
                     if await is_protected(
                         record, operator=operator
                     ):  # as the account is with the change
@@ -137,11 +154,60 @@ async def update(request: Request) -> Response:
     except (ValidationError, DBError, StaleDataError) as exc:
         if form is None or key is None:
             raise
-        texts = {**sent, **paths}
-        return await _show_form(section, form, texts, key=key, problems=_problems(exc))
+        texts, problems = {**sent, **paths}, _problems(exc)
+        return await _show_form(section, form, texts, key=key, problems=problems, tenant=tenant)
     said = _("The record is saved.") if values else _("Nothing was changed.")
     request.session.flash("admin_status", said)
     return redirect(address("records.show", section.name, key_text(key)), status=303)
+
+
+def _tenant_of(section: Section, record: object) -> Any:  # noqa: ANN401 - of any type
+    return getattr(record, section.tenant) if section.tenant else None
+
+
+async def _chosen_tenant(
+    request: Request, section: Section, form: Form, texts: Mapping[str, str]
+) -> Any:  # noqa: ANN401 - of any type
+    """Return the tenant that a form for a new record names, or None."""
+    if section.tenant is None:
+        return None
+    return await form.read_one(request, section.tenant, texts.get(section.tenant, ""))
+
+
+def _asks_tenant(section: Section, form: Form) -> bool:
+    """Return whether a form has a field for the tenant, which only one for a new record has."""
+    return section.tenant is not None and section.tenant in {item.name for item in form.inputs}
+
+
+def _new_record(section: Section, values: Mapping[str, Any]) -> Any:  # noqa: ANN401 - a model
+    """Call the model's constructor, which often doesn't take the tenant."""
+    late = {
+        name: value
+        for name, value in values.items()
+        if name == section.tenant and not is_taken(section.model, name)
+    }
+    record = section.model(**{name: value for name, value in values.items() if name not in late})
+    for name, value in late.items():
+        setattr(record, name, value)
+    return record
+
+
+def _shares_tenant(section: Section, item: Input) -> bool:
+    """Return whether what a field refers to has to belong to the tenant of the record."""
+    if section.tenant is None or item.name in (section.tenant, *section.across_tenants):
+        return False
+    return owned_target(item.field.column) is not None
+
+
+async def _needs_tenant_first(section: Section, form: Form) -> bool:
+    """Return whether the choices of a field depend on the tenant, and that can be asked for."""
+    if not _asks_tenant(section, form):
+        return False
+    for item in form.inputs:
+        target = await named_target(item.field.points_to)
+        if target is not None and _shares_tenant(section, item):
+            return True
+    return False
 
 
 def _paths(form: Form, record: object) -> dict[str, str]:
@@ -175,7 +241,7 @@ async def _store_chosen(
     The values must be valid first. They are checked again in the transaction, against the
     record as it is then.
     """
-    rules = _rules(section, form)
+    rules = await _rules(section, form, _tenant_of(section, record))
     values = await form.read_changes(request, sent, _shown(sent), record, *rules)
     chosen = {name: value for name, value in values.items() if isinstance(value, UploadFile)}
     return await files.store(form.uploads, chosen)
@@ -237,15 +303,24 @@ async def _show_form(
     *,
     key: Any = None,  # noqa: ANN401 - of any type
     problems: Mapping[str, list[str]] | None = None,
+    tenant: Any = None,  # noqa: ANN401 - of any type
+    asks_tenant: bool = False,
 ) -> Response:
-    """Show the form, also after a mistake: a long text may not fit into the session."""
-    if key is None:
+    """Show the form, also after a mistake: a long text may not fit into the session.
+
+    With ``asks_tenant`` it only has that field, and leads to the form with all of them.
+    """
+    items = [item for item in form.inputs if not asks_tenant or item.name == section.tenant]
+    if asks_tenant:
+        send_to = address("changes.create", section.name)
+        back = address("records.index", section.name)
+    elif key is None:
         send_to = address("changes.store", section.name)
         back = address("records.index", section.name)
     else:
         send_to = address("changes.update", section.name, key_text(key))
         back = address("records.show", section.name, key_text(key))
-    by_name = {item.name: [] for item in form.inputs}
+    by_name = {item.name: [] for item in items}
     general: list[str] = []
     for path, messages in (problems or {}).items():
         by_name.get(path.split(".")[0], general).extend(messages)  # "tags.0" belongs to "tags"
@@ -258,16 +333,16 @@ async def _show_form(
             creating=key is None,
             removing=remove_box(item.name) in texts,
         )
-        for item in form.inputs
+        for item in items
     ]
-    single = await single_lines(section, form.inputs)
-    for item, shown in zip(form.inputs, inputs, strict=True):
+    single = await single_lines(section, items)
+    for item, shown in zip(items, inputs, strict=True):
         # An <input> drops line breaks, also a lone "\r".
         if (
             item.name in single and not shown["long"] and "\r" not in shown["value"]
         ):  # a textarea keeps what is long already
             shown["kind"] = "line"
-        await _offer(item, shown)
+        await _offer(section, item, shown, tenant)
     title = "" if key is None else (await titles_of(section, [key])).get(key, text_of(key))
     return await page(
         "records/form",
@@ -277,6 +352,8 @@ async def _show_form(
             "problems": general,
             "note": note,
             "marks": {"name": _MARKS, "value": texts.get(_MARKS, "")},
+            "asks_tenant": asks_tenant,
+            "owner": None if key is None else await _owner(section, tenant),
             "send_to": send_to,
             "back": back,
             "key": None if key is None else title,
@@ -288,15 +365,26 @@ async def _show_form(
 def _described(
     item: Input, text: str, problems: list[str], *, creating: bool, removing: bool
 ) -> dict[str, Any]:
-    names = {name: text_of(value) for name, value in item.choices.items()}
+    names = {
+        name: _(item.choice_labels[name]) if name in item.choice_labels else text_of(value)
+        for name, value in item.choices.items()
+    }
+    non_null_bool_default = (
+        creating and not item.nullable and isinstance(item.default, bool) and item.kind == "choice"
+    )
+    if non_null_bool_default and text == "":
+        text = item.text(item.default)
     return {
         "name": item.name,
         "label": item.field.label,
         "kind": item.kind,
         "required": item.required,
+        "nullable": item.nullable,
+        "optional_hint": not item.required and not non_null_bool_default,
         "otherwise": text_of(item.default) if creating else "",
         # The browser must not insist on a value that the record never had.
         "insists": item.required and (creating or (text != "" and not item.upload)),
+        "accept": accept_for(item.upload.rule) if item.upload else "",
         "remove": remove_box(item.name),
         "removing": removing,
         "choices": names,
@@ -306,10 +394,31 @@ def _described(
     }
 
 
-async def _offer(item: Input, shown: dict[str, Any]) -> None:
+async def _owner(section: Section, tenant: Any) -> dict[str, str] | None:  # noqa: ANN401
+    """Return the tenant of a record as the form shows it, which can't change it."""
+    field = next((field for field in section.fields if field.name == section.tenant), None)
+    if field is None:
+        return None
+    target = await named_target(field.points_to)
+    names = await titles_of(target, [tenant]) if target else {}
+    return {"label": field.label, "text": names.get(tenant) or text_of(tenant)}
+
+
+async def _offer(
+    section: Section,
+    item: Input,
+    shown: dict[str, Any],
+    tenant: Any,  # noqa: ANN401 - of any type
+) -> None:
     """Let a reference be chosen by name, where there aren't too many to choose from."""
-    target = await named_target(item.field.points_to)
-    if target is None or (choices := await choices_of(target)) is None:
+    target, where = await named_target(item.field.points_to), []
+    if target is None:
+        return
+    if target.tenant and _shares_tenant(section, item):
+        if tenant is None:  # so nobody knows whose records to offer
+            return
+        where.append(getattr(target.model, target.tenant) == tenant)
+    if (choices := await choices_of(target, *where)) is None:
         return
     names = {item.text(key): name for key, name in choices}  # as the form reads it back
     if (value := shown["value"]) and value not in names:  # one that is gone, or not one at all
@@ -317,17 +426,59 @@ async def _offer(item: Input, shown: dict[str, Any]) -> None:
     shown |= {"kind": "choice", "choices": names, "long": False}
 
 
-def _rules(section: Section, form: Form) -> list[FieldRule]:
+async def _rules(section: Section, form: Form, tenant: Any) -> list[FieldRule]:  # noqa: ANN401
     """Return the app's rules, and that the records that this one refers to exist.
 
-    The second needs the panel to have their model.
+    The second needs the panel to have their model, or that to have a tenant as this one does.
     """
+    rules = section.rules if section.tenant is None else _rules_for(section, form, tenant)
     sections = services_of(Settings).sections
-    return list(section.rules) + [
-        field(item.name, Exists(target.model, column=target.key.key))
+    return [*rules] + [
+        field(item.name, rule)
         for item in form.inputs
-        if item.field.points_to and (target := sections[item.field.points_to])
+        if (rule := await _exists(section, item, sections.get(item.field.points_to or ""), tenant))
     ]
+
+
+def _rules_for(section: Section, form: Form, tenant: Any) -> list[FieldRule]:  # noqa: ANN401
+    """Return the app's rules for a record of this tenant.
+
+    A form that asks for the tenant is refused without one, so ``in_tenant()`` can wait. Any other
+    record without one is saved, so its rules have to run.
+    """
+    waits = tenant is None and _asks_tenant(section, form)
+    return [
+        field(
+            one.name,
+            *(
+                AcrossTenants(rule.build(tenant)) if isinstance(rule, InTenant) else rule
+                for rule in one.rules
+                if not (waits and isinstance(rule, InTenant))
+            ),
+        )
+        for one in section.rules
+    ]
+
+
+async def _exists(
+    section: Section,
+    item: Input,
+    target: Section | None,
+    tenant: Any,  # noqa: ANN401 - of any type
+) -> Rule | None:
+    """Return the rule that a record exists, which this one may refer to."""
+    if _shares_tenant(section, item) and (owned := owned_target(item.field.column)):
+        model, name = owned
+        of_tenant = {model.__tenant_column__: tenant}
+        return AcrossTenants(Exists(model, column=name, where=of_tenant))
+    if target is None:
+        return None
+    key = target.key.key
+    if target.tenant is None:
+        return Exists(target.model, column=key)
+    if await allows(target.can_view):
+        return AcrossTenants(Exists(target.model, column=key))
+    return ExistsForCurrentTenant(target.model, column=key)
 
 
 def _problems(exc: ValidationError | DBError | StaleDataError) -> dict[str, list[str]]:

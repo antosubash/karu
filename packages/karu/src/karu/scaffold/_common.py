@@ -140,10 +140,11 @@ TESTS_CONFTEST = (
 )
 
 
-# What AGENTS.md says per app kind: summary, frontend files, frontend commands, react skill row.
+# What AGENTS.md says per app kind: summary, routes, frontend files, frontend commands, react skill.
 _AGENTS_TEXT = {
     "react": (
         "A full-stack Karu application with an Inertia, React, TypeScript and Tailwind frontend.",
+        "`web.py`, `api.py`, `channels.py`",
         "- `resources/js/pages/`: Inertia React pages.\n",
         "- Check and build the frontend: `pnpm run types:check` and `pnpm run build`\n",
         "| Inertia v3, React, Vite, SSR, live props"
@@ -151,19 +152,21 @@ _AGENTS_TEXT = {
     ),
     "ssr": (
         "A Karu application that renders its pages on the server with Jinja2 templates.",
+        "`web.py`, `channels.py`",
         "- `resources/views/`: page templates and their layout. `public/` has the static files.\n",
         "",
         "",
     ),
-    "api": ("A headless JSON API built with Karu.", "", "", ""),
+    "api": ("A headless JSON API built with Karu.", "`api.py`, `channels.py`", "", "", ""),
 }
 
 
 def agents_tokens(kind: str) -> dict[str, str]:
     """The parts of ``AGENTS.md`` that differ between the kinds of app."""
-    summary, files, commands, react_skill = _AGENTS_TEXT[kind]
+    summary, routes, files, commands, react_skill = _AGENTS_TEXT[kind]
     return {
         "{{agents_summary}}": summary,
+        "{{agents_routes}}": routes,
         "{{agents_frontend_files}}\n": files,
         "{{agents_frontend_commands}}\n": commands,
         "{{agents_react_skill}}\n": react_skill,

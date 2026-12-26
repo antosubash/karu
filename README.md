@@ -72,6 +72,7 @@ Options for `karu new`:
 - `--api` creates a JSON API and `--jinja` creates an app with Jinja2 pages. Neither needs Node.
 - `--auth` adds sign-up, login, email verification and password reset pages. It works with React and with `--jinja`.
 - `--admin` adds the admin panel of [`karu-admin`](packages/karu-admin/README.md) at `/admin`, in every kind of app. Let someone in with `python main.py admin:grant <email>`.
+- `--teams` adds teams, invitations and roles from [`karu-teams`](packages/karu-teams/README.md), with pages at `/teams`. It needs `--auth`, and doesn't work with `--api`, because an invitation opens a page.
 - `--db=postgres` uses PostgreSQL instead of SQLite, and `--redis` adds Redis.
 - `--no-git` skips `git init`, which otherwise runs unless the app is inside a repository already.
 - `--karu-source` sets where the app installs Karu from: `pypi`, a path to a Karu checkout, or `git+<url>[@<rev>]`.
@@ -102,6 +103,7 @@ The guides ship inside the package, so they match the version you have installed
 - [Admin panel](packages/karu-admin/README.md), a separate package
 - [Content & newsletter](packages/karu-content/README.md), a separate package
 - [Page builder](packages/karu-pages/README.md), a separate package
+- [Teams, roles and permissions](packages/karu-teams/README.md), a separate package
 
 ## Design
 
@@ -121,7 +123,7 @@ uv sync --frozen --dev
 pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build
 uv run ruff check .
 uv run ruff format --check .
-uv run ty check packages/karu/src tests starter
+uv run ty check packages/karu/src packages/karu-admin packages/karu-pages packages/karu-teams tests starter
 uv run pytest
 ```
 

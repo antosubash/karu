@@ -29,6 +29,7 @@ from karu_admin.commands import (
     RevokeCommand,
     SetupCommand,
 )
+from karu_admin.extensions import AdminPages, checked_pages
 from karu_admin.migrations import MIGRATIONS
 from karu_admin.resources import Resource, Section, sections_of
 from karu_admin.routes import routes_at
@@ -61,6 +62,9 @@ class AdminPackage:
     brand: Brand | None = None
     """Optional brand overriding ``Options(brand=...)`` for the panel alone."""
 
+    pages: Sequence[AdminPages] = ()
+    """Pages of other packages, and of the app, in the panel."""
+
     def register(self, r: Registrar) -> None:
         base = "/" + self.path.strip("/") if self.path.strip("/") else ""
         stylesheet = (
@@ -68,10 +72,13 @@ class AdminPackage:
             if self.brand is not None
             else None
         )
+        can_operate = ability(self.can_operate)
+        pages = checked_pages(self.pages, can_operate)
         settings = Settings(
             can_enter=ability(self.can_enter),
-            can_operate=ability(self.can_operate),
+            can_operate=can_operate,
             sections=sections_of(self.resources),
+            pages=pages,
             brand=self.brand,
             stylesheet=stylesheet,
             uses_default_access=self.can_enter is is_member,
@@ -89,7 +96,7 @@ class AdminPackage:
         r.views("admin", _HERE / "views")
         r.vendor_assets("admin", _HERE / "assets")
         r.translations(_HERE / "locales")
-        r.bare(routes_at(self.path, self.session, stylesheet=stylesheet))
+        r.bare(routes_at(self.path, self.session, stylesheet=stylesheet, pages=tuple(self.pages)))
         r.listen(ScheduledTaskStarting, on_starting)
         r.listen(ScheduledTaskFinished, on_finished)
         r.listen(ScheduledTaskFailed, on_failed)

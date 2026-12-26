@@ -1,6 +1,6 @@
 """Karu — A full-stack, async-first Python web framework."""
 
-__version__ = "0.0.5"
+__version__ = "0.0.6"
 
 from karu import (
     ai,

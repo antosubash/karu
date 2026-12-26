@@ -1,6 +1,6 @@
 [project]
 name = "karu-content"
-version = "0.0.5"
+version = "0.0.6"
 description = "Multi-type content collections, Page Builder + Markdown authoring, feeds, and newsletter for Karu apps"
 readme = "README.md"
 license = "MIT"
@@ -22,7 +22,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # The release workflow sets this to the version of the release, which is the same for all.
-dependencies = ["karu[db,i18n]==0.0.5", "karu-pages==0.0.5"]
+dependencies = ["karu[db,i18n]==0.0.6", "karu-pages==0.0.6"]
 
 [project.urls]
 Homepage = "https://github.com/antosubash/karu"

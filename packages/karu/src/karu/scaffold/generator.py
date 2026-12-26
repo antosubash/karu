@@ -25,6 +25,7 @@ from karu.scaffold._common import (
 )
 from karu.scaffold._container import container_files
 from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
+from karu.scaffold._teams import add_teams, readme_teams
 from karu.scaffold.source import resolve_karu_source, source_toml
 
 __all__ = [
@@ -37,6 +38,7 @@ __all__ = [
 ]
 
 APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
+_OWN_NAMES = frozenset({"karu", "karu-admin", "karu-pages", "karu-teams"})
 
 # What every kind of app starts with, copied from the full-stack template.
 # The files a coding agent reads; ``agents:update`` refreshes these.
@@ -70,6 +72,8 @@ def _validate_name(name: str) -> str:
             f"Invalid app name {name!r}. Must start with a letter and contain only "
             f"letters, digits, hyphens, or underscores (max 64 chars).{hint}"
         )
+    if re.sub(r"[-_]+", "-", name.lower()) in _OWN_NAMES:
+        raise ValueError(f"The app can't be called {name!r}, like a package that it may install.")
     return name
 
 
@@ -159,6 +163,7 @@ def scaffold_app(
     ssr: bool = False,
     auth: bool = False,
     admin: bool = False,
+    teams: bool = False,
     karu_source: str | None = "auto",
     db: str = "sqlite",
     redis: bool = False,
@@ -167,19 +172,25 @@ def scaffold_app(
 
     ``karu_source`` picks where the app installs karu from (see
     :func:`karu.scaffold.source.resolve_karu_source`); ``auth`` adds sign-up, login, email
-    verification and password reset; ``admin`` the panel of ``karu-admin``;
+    verification and password reset; ``admin`` the panel of ``karu-admin``; ``teams`` the teams,
+    invitations and roles of ``karu-teams`` (it needs ``auth``);
     ``db`` (``sqlite``/``postgres``) and ``redis`` choose the ``karu[...]`` extras and seed
     ``.env``. ``ssr`` is the old name of ``jinja``.
     """
     jinja = jinja or ssr
     if api and jinja:
         raise ValueError("Cannot combine --api and --jinja.")
+    if api and teams:
+        raise ValueError("Cannot combine --api and --teams: invitations need pages to open.")
     if api and auth:
         raise ValueError("Cannot combine --api and --auth: an API app has no login pages.")
+    if teams and not auth:
+        raise ValueError("--teams needs --auth: people sign in to make and join teams.")
     valid_name = _validate_name(name)
     extras = karu_extras(db, redis=redis)
     source = resolve_karu_source(karu_source)
-    packages = ("karu-admin",) if admin else ()
+    chosen = {"karu-admin": admin, "karu-teams": teams}
+    packages = tuple(name for name, wanted in chosen.items() if wanted)
     parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
     target = (parent / valid_name).resolve()
     if target.parent != parent:
@@ -219,6 +230,8 @@ def scaffold_app(
         if not has_users:
             _copy_paths(template_root, target, replacements, USER_FILES_FROM_REACT)
         add_admin(target, has_users=has_users, api=api)
+    if teams:
+        add_teams(target, react=not jinja, admin=admin)
     _write_template_files(target, container_files(frontend=not (api or jinja)), replacements)
     pyproject = render_pyproject(description, extras=extras, packages=packages, sources=sources)
     _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
@@ -237,6 +250,8 @@ def scaffold_app(
     with (target / "README.md").open("a", encoding="utf-8") as readme:
         if auth:
             readme.write(readme_accounts())
+        if teams:
+            readme.write(readme_teams(admin=admin))
         if admin:
             readme.write(readme_admin())
         readme.write(readme_services(valid_name, db=db, redis=redis))

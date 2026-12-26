@@ -16,12 +16,11 @@ from karu_pages.sync import (
     BundleError,
     import_bundle,
 )
-from karu_pages.urls import address
+from karu_pages.urls import address, admin_path
 
 
 async def create(request: Request) -> Response:
     """Show the Dev-to-Prod Sync & Import page."""
-    del request
     return view(
         "pages::import",
         {
@@ -31,6 +30,7 @@ async def create(request: Request) -> Response:
             "bundle_text": "",
             "report": None,
             "errors": (),
+            "admin_path": admin_path(request),
         },
     )
 
@@ -61,6 +61,7 @@ async def store(request: Request) -> Response:
                 "bundle_text": raw_text,
                 "report": None,
                 "errors": (read_error,),
+                "admin_path": admin_path(request),
             },
             status=422,
         )
@@ -86,6 +87,7 @@ async def store(request: Request) -> Response:
                 "bundle_text": raw_text,
                 "report": None,
                 "errors": exc.errors,
+                "admin_path": admin_path(request),
             },
             status=422,
         )
@@ -100,6 +102,7 @@ async def store(request: Request) -> Response:
                 "bundle_text": raw_text,
                 "report": report,
                 "errors": (),
+                "admin_path": admin_path(request),
             },
         )
 

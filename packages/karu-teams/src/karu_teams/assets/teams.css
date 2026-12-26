@@ -1,0 +1,185 @@
+/* The pages where members use their teams, in light and dark mode, without scripts.
+   Colors, corners and fonts come from the app's brand (/_karu/theme.css). Everything is a class
+   that starts with "teams-", so that it changes nothing else in a layout of the app. */
+.teams-body {
+  margin: 0;
+  min-height: 100dvh;
+  font: 1rem/1.5 var(--karu-font-sans);
+  background: var(--karu-bg);
+  color: var(--karu-ink);
+}
+.teams-body *, .teams-page, .teams-page * { box-sizing: border-box; }
+.teams-body :focus-visible, .teams-page :focus-visible {
+  outline: 3px solid var(--karu-focus);
+  outline-offset: 2px;
+}
+.teams-skip { position: absolute; inset-block-start: -4rem; inset-inline-start: 1rem; z-index: 1; }
+.teams-skip:focus {
+  inset-block-start: .5rem;
+  padding: .6rem 1rem;
+  background: var(--karu-surface);
+  border-radius: var(--karu-radius);
+}
+
+.teams-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  min-height: 3.75rem;
+  background: var(--karu-surface);
+  border-block-end: 1px solid var(--karu-border);
+}
+.teams-body > .teams-top, .teams-body > .teams-page {
+  padding-inline: max(1rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+}
+.teams-body > .teams-page { max-width: 44rem; margin-inline: auto; padding-block: 1.5rem 3rem; }
+.teams-brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  min-width: 0;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.teams-brand img { display: block; height: 1.75rem; width: auto; max-width: 10rem; object-fit: contain; }
+
+.teams-page { overflow-wrap: anywhere; }
+.teams-page h1 { margin: 0 0 .75rem; font-size: clamp(1.4rem, 1.2rem + 1vw, 1.75rem); line-height: 1.25; }
+.teams-page h2 { margin: 0; font-size: 1.125rem; line-height: 1.3; }
+.teams-page p { margin: 0 0 1rem; }
+.teams-page a:not(.teams-button, .teams-row), .teams-link { color: var(--karu-accent); }
+.teams-link, .teams-back a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.teams-page .teams-back { margin: 0; }
+.teams-soft { color: var(--karu-ink-muted); font-weight: 400; }
+.teams-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-block-end: .75rem;
+}
+.teams-page h2[id="invitations"] { margin-block: 2rem .75rem; }
+
+.teams-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  margin-block-end: 1.5rem;
+  border-block-end: 1px solid var(--karu-border);
+}
+.teams-page .teams-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: .85rem;
+  color: var(--karu-ink-muted);
+  font-weight: 550;
+  text-decoration: none;
+  border-block-end: 3px solid transparent;
+}
+.teams-page .teams-tabs a:hover { color: var(--karu-ink); }
+.teams-page .teams-tabs a[aria-current] { color: var(--karu-accent); border-color: var(--karu-accent); }
+
+.teams-list {
+  margin: 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+  background: var(--karu-surface);
+  border: 1px solid var(--karu-border);
+  border-radius: calc(var(--karu-radius) * 1.5);
+}
+.teams-list > li + li { border-block-start: 1px solid var(--karu-border); }
+.teams-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  min-height: 3.5rem;
+  padding: .75rem 1rem;
+  color: inherit;
+  text-decoration: none;
+}
+a.teams-row { justify-content: space-between; border-radius: inherit; }
+a.teams-row:hover .teams-name { color: var(--karu-accent); text-decoration: underline; }
+.teams-who { display: flex; flex: 1 1 14rem; flex-direction: column; min-width: 0; }
+.teams-who .teams-soft { font-size: .9375rem; }
+.teams-name { min-width: 0; font-weight: 600; }
+.teams-badge {
+  padding: .15rem .65rem;
+  font-size: .875rem;
+  background: var(--karu-surface-subtle);
+  border: 1px solid var(--karu-border);
+  border-radius: 999px;
+}
+.teams-pager { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+
+.teams-card {
+  margin-block-end: 1.25rem;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  background: var(--karu-surface);
+  border: 1px solid var(--karu-border);
+  border-radius: calc(var(--karu-radius) * 1.5);
+}
+.teams-card h2 { margin-block-end: .5rem; }
+.teams-card label { display: block; margin-block: 1rem .35rem; font-weight: 550; }
+.teams-card label:first-of-type { margin-block-start: 0; }
+.teams-card :is(input:not([type="hidden"]), select) {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .6rem .75rem;
+  font: inherit;
+  font-size: max(1rem, 16px);
+  color: inherit;
+  background: var(--karu-surface);
+  border: 1px solid var(--karu-field-border);
+  border-radius: var(--karu-radius);
+}
+.teams-card [aria-invalid="true"] { border-color: var(--karu-danger); }
+.teams-card :is(input:not([type="hidden"]), select) + p { margin-block: .35rem 0; }
+.teams-page .teams-wrong { color: var(--karu-danger); font-weight: 500; }
+
+.teams-page .teams-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: .55rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  color: var(--karu-on-accent);
+  background: var(--karu-accent);
+  border: 1px solid transparent;
+  border-radius: var(--karu-radius);
+  cursor: pointer;
+}
+.teams-page .teams-button:hover { background: var(--karu-accent-hover); }
+.teams-page .teams-quiet {
+  color: var(--karu-ink);
+  background: var(--karu-surface);
+  border-color: var(--karu-field-border);
+}
+.teams-page .teams-quiet:hover { background: var(--karu-surface-subtle); }
+.teams-page .teams-danger, .teams-page .teams-danger:hover {
+  color: var(--karu-on-danger);
+  background: var(--karu-danger);
+}
+.teams-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; margin-block-start: 1.25rem; }
+.teams-row form { margin: 0; }
+
+.teams-page :is(.teams-notice, .teams-problem) {
+  padding: .75rem 1rem;
+  font-weight: 500;
+  border: 1px solid;
+  border-radius: var(--karu-radius);
+}
+.teams-notice { color: var(--karu-success); background: var(--karu-success-surface); }
+.teams-problem { color: var(--karu-danger); background: var(--karu-danger-surface); }

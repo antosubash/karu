@@ -55,6 +55,7 @@ Key `Options` fields (`karu.options.Options`):
 | `app/routes/` | `web.py`, `api.py` and `channels.py`, each with a `register` function |
 | `app/handlers/` | One module per resource, with `index`, `create`, `store`, `show`, `edit`, `update` and `destroy` |
 | `app/models/` | Models, with their policies |
+| `app/roles.py` | In an app with [teams](validation-and-security.md#teams-karu-teams): its roles and what they allow |
 | `app/services.py` | The app's own clients, built once at startup by `Services.build(env)` and read with `services()` |
 | `app/commands/` | Console commands, listed in `COMMANDS`, and the schedule in `schedule.py` |
 | `app/jobs/`, `app/events/`, `app/listeners/` | Queued jobs (`JOBS`), events, and listeners (`LISTENERS`) |
@@ -247,7 +248,7 @@ plaintext = crypt.decrypt_string(ciphertext)
 
 - Key generation: `generate_key() -> str` (256-bit base64).
 - Operations: `encrypt`, `decrypt`, `encrypt_string`, `decrypt_string`, `current()`, `Encrypter`.
-- Wrappers: `Encrypted` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden` (redacted in logs/repr; omitted across JSON containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and `null` at top level).
+- Wrappers: `Encrypted[T]` (redacted in logs/repr; raises `TypeError` in JSON) and `Hidden[T]` (redacted in logs/repr; omitted across JSON containers — dicts, lists, tuples, sets, dataclasses, and Pydantic models — refused as dict keys, and `null` at top level). Unwrap either wrapper with `.value` (unlike `SecretStr`, which unwraps with `.get_secret_value()`).
 - Errors: `CryptError`, `DecryptError`, `InvalidPayloadError`, `MissingKeyError`.
 
 ## Utility Modules

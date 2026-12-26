@@ -1,0 +1,45 @@
+{% extends "admin::layout" %}
+{% from "teams::admin/_pages" import links with context %}
+{% block title %}{{ team.name }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ route_path('admin.teams.index') }}">{{ _("Teams") }}</a></p>
+<h1>{{ team.name }}</h1>
+{% endblock %}
+{% block content %}
+<dl class="record">
+  <div><dt>{{ _("Slug") }}</dt><dd>{{ team.slug }}</dd></div>
+  <div><dt>{{ _("Created") }}</dt><dd>{{ created }}</dd></div>
+  <div><dt>{{ _("Members") }}</dt><dd>{{ size }}</dd></div>
+</dl>
+<p><a class="button" href="{{ route_path('admin.teams.edit', team.slug) }}">{{ _("Rename") }}</a></p>
+<h2>{{ _("Members") }}</h2>
+<p><a class="button" href="{{ route_path('admin.teams.members.create', team.slug) }}">{{ _("Add a member") }}</a></p>
+{% if members %}
+<div class="scroll" role="region" aria-label="{{ _('Members') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col"><span class="unseen">{{ _("Change") }}</span></th>
+        <th scope="col">{{ _("Email address") }}</th>
+        <th scope="col">{{ _("Role") }}</th>
+        <th scope="col">{{ _("Since") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for member in members %}
+      <tr>
+        <td class="open"><a href="{{ route_path('admin.teams.members.edit', team.slug, user=member.row.user_id) }}" aria-label="{{ _('Change {name}', name=member.name) }}">{{ _("Change") }}</a></td>
+        <td class="text" data-label="{{ _('Email address') }}">{{ member.name }}</td>
+        <td data-label="{{ _('Role') }}">{{ member.role }}</td>
+        <td data-label="{{ _('Since') }}">{{ member.joined }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">{{ _("There is nobody here.") }}</p>
+{% endif %}
+{{ links(pages, "admin.teams.show", (team.slug,)) }}
+<p class="actions"><a class="danger" href="{{ route_path('admin.teams.deletions.create', team.slug) }}">{{ _("Delete the team") }}</a></p>
+{% endblock %}

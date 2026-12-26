@@ -1,0 +1,15 @@
+{# What is at the top of every page of a team: its name, and the links to its other pages. #}
+{% macro team_heading(team, home, here) %}
+<h1>{{ team.name }}</h1>
+<nav class="teams-tabs" aria-label="{{ _('Team') }}">
+  {% if home %}<a href="{{ home }}">{{ _("Open") }}</a>{% endif %}
+  <a href="{{ route_path('teams.members.index', team.slug) }}"{% if here == "members" %} aria-current="page"{% endif %}>{{ _("Members") }}</a>
+  <a href="{{ route_path('teams.settings.edit', team.slug) }}"{% if here == "settings" %} aria-current="page"{% endif %}>{{ _("Settings") }}</a>
+</nav>
+{% endmacro %}
+
+{# The link back, and what the page asks. #}
+{% macro page_heading(title, back, name) %}
+<p class="teams-back"><a href="{{ back }}">{{ name }}</a></p>
+<h1>{{ title }}</h1>
+{% endmacro %}

@@ -25,6 +25,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - `packages/karu-admin/` — The `karu-admin` package, an optional admin panel. It has the version of Karu, its changes go in the main `CHANGELOG.md`, it requires exactly that version (`==`), and every release publishes it. It has its own tests, follows the `building-packages` skill, and uses only Karu's public API.
 - `packages/karu-content/` — The `karu-content` package, an optional multi-collection content, Page Builder/Markdown authoring, feeds, and newsletter package. It has the version of Karu, its changes go in the main `CHANGELOG.md`, it requires exactly that version (`==`), and every release publishes it. It has its own tests, follows the `building-packages` skill, and builds on Karu and `karu-pages`.
 - `packages/karu-pages/` — The `karu-pages` package, an optional drag-and-drop page builder. It has the version of Karu, its changes go in the main `CHANGELOG.md`, it requires exactly that version (`==`), and every release publishes it. It has its own tests, follows the `building-packages` skill, and uses only Karu's public API.
+- `packages/karu-teams/` — The `karu-teams` package, optional teams, roles and permissions. It has the version of Karu, its changes go in the main `CHANGELOG.md`, it requires exactly that version (`==`), and every release publishes it. It has its own tests, follows the `building-packages` skill, and uses only Karu's public API.
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
 - `benchmarks/` — Scripts that measure Karu's speed. CI only checks that they run.
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
@@ -37,7 +38,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - CLI version check: `uv run karu --version`
 - Lint: `uv run ruff check .`
 - Format check / fix: `uv run ruff format --check .` / `uv run ruff format .`
-- Type check: `uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages tests starter`
+- Type check: `uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages packages/karu-teams tests starter`
 - Run all tests: `uv run pytest -n 4` (build the starter frontend first, see below)
 - Build the starter frontend: `pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build`
 - Run the starter app: copy `starter/.env.example` to `starter/.env` and run `uv run karu key:generate --env-file starter/.env` once. Then `uv run python starter/main.py migrate` and `uv run python starter/main.py serve`

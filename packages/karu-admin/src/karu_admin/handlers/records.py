@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from karu import db, orm, services_of
 from karu.auth import allows
 from karu.errors import NotFoundError
+from karu.i18n import gettext as _
 from karu.web import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Bundle
@@ -21,6 +22,7 @@ from karu_admin.lookup import among, find_record, find_section
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.tenants import across
 from karu_admin.titles import named_target, referring_to, titles_of
 from karu_admin.urls import address
 
@@ -40,12 +42,15 @@ async def index(request: Request) -> Response:
     deleted = bool(request.query_params.get("deleted"))
     query = among(_select(section, section.listed), section, deleted=deleted)
     query = query.order_by(*map(direction, order))
+    of_tenants = section.reads_tenants
     if term:
-        query = query.where(await _matches(section, term, deleted=deleted))
+        matches, looks_at_tenants = await _matches(section, term, deleted=deleted)
+        query, of_tenants = query.where(matches), of_tenants or looks_at_tenants
     async with db.session(read_only=True) as session:
-        found = await orm.paginate(
-            session, query, page=request.query_int("page", 1), per_page=_PER_PAGE
-        )
+        with across(of_tenants):
+            found = await orm.paginate(
+                session, query, page=request.query_int("page", 1), per_page=_PER_PAGE
+            )
     links = await _targets(section.listed)
     names = await _names(section.listed, [record[1:] for record in found.items])
     return await page(
@@ -72,7 +77,8 @@ async def show(request: Request) -> Response:
     state = section.model.deleted_at.is_not(None) if section.restores else sa.false()
     query = among(_select(section, section.fields, state), section, deleted=None)
     async with db.session(read_only=True) as session:
-        key, *values, deleted = await orm.from_key(session, query, text, by=section.key)
+        with across(section.reads_tenants):
+            key, *values, deleted = await orm.from_key(session, query, text, by=section.key)
         actions = await _actions(session, section, request, deleted=deleted)
     links = await _targets(section.fields)
     names = await _names(section.fields, [values])
@@ -98,7 +104,8 @@ async def _find_key(section: Section, text: str, *, deleted: bool) -> Any:  # no
     query = among(_select(section, ()), section, deleted=deleted)
     try:
         async with db.session(read_only=True) as session:
-            return (await orm.from_key(session, query, text, by=section.key))[0]
+            with across(section.reads_tenants):
+                return (await orm.from_key(session, query, text, by=section.key))[0]
     except NotFoundError:
         return None
 
@@ -149,11 +156,15 @@ def _list_address(section: Section, **query: object) -> str:
     return address("records.index", section.name, **given)
 
 
-async def _matches(section: Section, term: str, *, deleted: bool) -> sa.ColumnElement[bool]:
+async def _matches(
+    section: Section, term: str, *, deleted: bool
+) -> tuple[sa.ColumnElement[bool], bool]:
+    """Return the condition of a search, and whether it reads the rows of tenants."""
     parts = [column.icontains(term, autoescape=True) for column in section.search]
     if (key := await _find_key(section, term, deleted=deleted)) is not None:
         parts.append(section.key == key)
-    return sa.or_(sa.false(), *parts, *await referring_to(section, term))
+    references, of_tenants = await referring_to(section, term)
+    return sa.or_(sa.false(), *parts, *references), of_tenants
 
 
 async def _targets(fields: Iterable[Field]) -> set[str]:
@@ -213,4 +224,8 @@ def _cell(
         url = address("records.show", field.points_to, key_text(value))
     # Only a reference has names, and only its value is sure to be hashable.
     name = names[field.name].get(value) if field.name in names else None
+    if name is None and field.choices:
+        label = field.choice_label(value)
+        if label is not None:
+            name = _(label)
     return {"label": field.label, "text": name or text_of(value), "url": url}

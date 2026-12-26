@@ -1,24 +1,16 @@
-{% extends "pages::page" %}
+{% extends "pages::dashboard" %}
+{% set active_nav = "chrome" %}
 {% block title %}{{ _("Headers & Footers") }}{% endblock %}
-{% block body %}
-<header class="kp-topbar">
-  <div class="kp-topbar-left">
-    <a class="kp-brand" href="{{ route_path('pages.index') }}">{{ _("Page Builder") }}</a>
-  </div>
-  <div class="kp-topbar-right">
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Pages") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.menus.index') }}">{{ _("Menus") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.synced_blocks.index') }}">{{ _("Synced sections") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.create') }}?kind=footer">+ {{ _("New footer") }}</a>
-    <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.chrome.create') }}?kind=header">+ {{ _("New header") }}</a>
-  </div>
-</header>
-
+{% block content %}
 <main id="content" class="kp-dashboard">
   <div class="kp-dash-header">
     <div>
       <h1>{{ _("Headers & Footers") }}</h1>
       <p class="kp-muted">{{ _("Build reusable site headers and footers visually. Each page can inherit the default, pick a variant, or hide them.") }}</p>
+    </div>
+    <div class="kp-header-actions">
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.chrome.create') }}?kind=footer">+ {{ _("New footer") }}</a>
+      <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.chrome.create') }}?kind=header">+ {{ _("New header") }}</a>
     </div>
   </div>
 

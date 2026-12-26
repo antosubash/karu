@@ -21,6 +21,7 @@ VERSIONED = (
     "packages/karu-admin/pyproject.toml",
     "packages/karu-content/pyproject.toml",
     "packages/karu-pages/pyproject.toml",
+    "packages/karu-teams/pyproject.toml",
     "starter/pyproject.toml",
     "packages/karu/src/karu/__init__.py",
 )
@@ -82,11 +83,8 @@ def test_bump_skips_published_numbers(
     assert f"version={released}\n" in (tmp_path / "output").read_text("utf-8")
     for rel in VERSIONED:
         assert released in (tmp_path / rel).read_text("utf-8"), rel
-    for rel in (
-        "packages/karu-admin/pyproject.toml",
-        "packages/karu-content/pyproject.toml",
-        "packages/karu-pages/pyproject.toml",
-    ):
+    for package in ("karu-admin", "karu-content", "karu-pages", "karu-teams"):
+        rel = f"packages/{package}/pyproject.toml"
         manifest = (tmp_path / rel).read_text("utf-8")
         assert f'"karu[db,i18n]=={released}"' in manifest, rel
     content_manifest = (tmp_path / "packages/karu-content/pyproject.toml").read_text("utf-8")
@@ -108,7 +106,7 @@ def test_a_version_that_cannot_be_published_stops_the_release(
 def test_karu_is_published_after_its_add_ons_and_a_dry_run_publishes_nothing() -> None:
     workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     jobs = yaml.safe_load(workflow)["jobs"]
-    add_ons = {"publish-admin", "publish-content", "publish-pages"}
+    add_ons = {"publish-admin", "publish-content", "publish-pages", "publish-teams"}
 
     assert add_ons < set(jobs["publish-pypi"]["needs"])
     for name in (*add_ons, "publish-pypi"):

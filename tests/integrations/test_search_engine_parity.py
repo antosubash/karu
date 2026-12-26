@@ -450,3 +450,34 @@ async def test_pgvector_pages_of_equal_distances_do_not_overlap(pg_schema_url: s
         assert "embedding" not in hit.document
     finally:
         await db.close()
+
+
+async def test_sqlite_search_handles_many_words_and_pagination_totals(tmp_path: Path) -> None:
+    db = _open(f"sqlite+aiosqlite:///{tmp_path / 'search_perf.db'}")
+    try:
+        await create_search_documents_table(Schema(db))
+        engine = DatabaseSearchEngine(db)
+        many_words = " ".join(f"word{i}" for i in range(20))
+        await engine.upsert(
+            "items",
+            [
+                {"id": "1", "title": f"Alpha {many_words}", "status": "published"},
+                {"id": "2", "title": f"Beta {many_words}", "status": "published"},
+                {"id": "3", "title": f"Gamma {many_words}", "status": "draft"},
+            ],
+        )
+        # >16 words falls back to json_each cleanly while keeping exact totals across pages
+        page1 = await engine.search(
+            SearchQuery("items", query=many_words, filters={"status": "published"}, limit=1, page=1)
+        )
+        assert [h.id for h in page1.hits] == ["1"]
+        assert page1.total == 2
+
+        # Out-of-range page returns empty hits with exact total
+        page5 = await engine.search(
+            SearchQuery("items", query=many_words, filters={"status": "published"}, limit=1, page=5)
+        )
+        assert page5.hits == ()
+        assert page5.total == 2
+    finally:
+        await db.close()

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from karu import dates
 from karu._internal.json import decode_json
+from karu._internal.scope import require_app
 from karu._internal.strings import validate_sql_identifier
 from karu.search.engines_memory import count_facet
 from karu.search.types import (
@@ -21,6 +22,8 @@ from karu.search.types import (
 )
 
 if TYPE_CHECKING:
+    from karu.app import App
+    from karu.db.connection import DB
     from karu.db.types import RawExpr
 
 __all__ = [
@@ -102,7 +105,12 @@ class SqlSearchEngine:
     """Everything but ranking, for the engines that keep documents in a table."""
 
     def __init__(
-        self, db_or_app: Any, *, table: str, language: str, vector_field: str = "embedding"
+        self,
+        db_or_app: App | DB | None = None,
+        *,
+        table: str,
+        language: str,
+        vector_field: str = "embedding",
     ) -> None:
         self._db_or_app = db_or_app
         self._table = validate_sql_identifier(table, label="search table identifier")
@@ -110,6 +118,8 @@ class SqlSearchEngine:
         self._vector_field = vector_field
 
     def _db(self) -> Any:
+        if self._db_or_app is None:
+            return require_app(f"karu.search.{type(self).__name__}").db
         return getattr(self._db_or_app, "db", self._db_or_app)
 
     def _documents(self, index: str) -> Any:
@@ -167,7 +177,7 @@ class SqlSearchEngine:
         ``score`` selects the ``score`` column, and ``rank`` orders the best matches first unless
         the query has its own ``order_by``.
         """
-        from karu.db.types import JSON
+        from karu.db.types import JSON, raw
         from karu.search import _sql
 
         dialect = self._db().dialect.name
@@ -184,7 +194,7 @@ class SqlSearchEngine:
                 if row["value"] is not None
             )
 
-        page = matches.select("doc_id", "payload_json", score)
+        page = matches.select("doc_id", "payload_json", score, raw("count(*) OVER () AS _total"))
         if not query.order_by:
             page = rank(page)
         for position, (name, direction) in enumerate(query.order_by):
@@ -192,8 +202,12 @@ class SqlSearchEngine:
                 page = page.order_by(expression, way)
         offset = (query.page - 1) * query.limit
         rows = await page.order_by("doc_id").limit(query.limit).offset(offset).get()
-        # A page that isn't full is the last one, and shows the total by itself.
-        is_last_page = len(rows) < query.limit and (rows or offset == 0)
+        if rows:
+            total = int(rows[0]["_total"])
+        elif offset == 0:
+            total = 0
+        else:
+            total = await matches.count()
         return SearchResult(
             hits=tuple(
                 SearchHit(
@@ -203,7 +217,7 @@ class SqlSearchEngine:
                 )
                 for row in rows
             ),
-            total=offset + len(rows) if is_last_page else await matches.count(),
+            total=total,
             page=query.page,
             per_page=query.limit,
             facets=facets,
@@ -224,7 +238,7 @@ class DatabaseSearchEngine(SqlSearchEngine):
 
     def __init__(
         self,
-        db_or_app: Any,
+        db_or_app: App | DB | None = None,
         *,
         table: str = "search_documents",
         language: str = "english",

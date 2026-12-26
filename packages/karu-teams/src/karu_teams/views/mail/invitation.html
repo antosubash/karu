@@ -1,0 +1,25 @@
+{# The mail of an invitation. It has no colors, so that it is readable in light and dark. #}
+<!doctype html>
+<html lang="{{ locale() }}" dir="{{ text_direction() }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+</head>
+<body style="margin:0;padding:24px 16px;font-family:system-ui,sans-serif;font-size:16px;line-height:1.5;">
+  <div dir="{{ text_direction() }}" style="max-width:560px;margin:0 auto;">
+    <p style="font-weight:700;">{{ app }}</p>
+    <p>{{ _("You are invited to the team “{team}” on {app}.", team=team, app=app) }}</p>
+    <p style="margin:24px 0;">
+      <a href="{{ url }}" style="display:inline-block;padding:12px 22px;border:1px solid;border-radius:8px;font-weight:600;text-decoration:none;">{{ _("See the invitation") }}</a>
+    </p>
+    <p style="font-size:14px;">
+      {{ _("If the button doesn't work, open this address:") }}<br>
+      <a href="{{ url }}" dir="ltr" style="word-break:break-all;">{{ url }}</a>
+    </p>
+    <p style="font-size:14px;">
+      {{ _("The link works for {days} days, and only for an account with the address {email}.", days=days, email=email) }}
+      {{ _("If you didn't expect this, ignore this mail.") }}
+    </p>
+  </div>
+</body>
+</html>

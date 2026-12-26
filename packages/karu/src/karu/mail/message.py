@@ -30,6 +30,7 @@ __all__ = [
 _FORBIDDEN_HEADER_CHARS = ("\r", "\n", "\x00")
 _HEADER_NAME_RE = re.compile(r"[!-9;-~]+")  # RFC 5322 field name: printable ASCII except ":"
 _ADDRESS_SPECIALS_RE = re.compile(r'[\s()<>\[\]:;,\\"]')
+_ENCODED_WORD_RE = re.compile(r"=(?=\?[^?]*\?[bq]\?)", re.IGNORECASE)
 _BUILT_HEADERS = frozenset({"from", "to", "cc", "bcc", "reply-to", "subject", "mime-version"})
 
 
@@ -45,6 +46,16 @@ def guard_header(value: str, field_name: str = "header") -> str:
         if ch in value:
             raise ValueError(f"Mail {field_name} contains forbidden control character {ch!r}.")
     return value
+
+
+def _as_typed(text: str) -> str:
+    """Return text that nobody decodes, for a header.
+
+    ``=?utf-8?q?=E2=80=AE?=`` is how a header writes other characters (RFC 2047), so Python and mail
+    apps would show those instead of what someone typed. An invisible space after the ``=`` stops
+    it.
+    """
+    return _ENCODED_WORD_RE.sub("=\u200b", text)
 
 
 def guard_custom_header(name: str, value: str) -> tuple[str, str]:
@@ -78,7 +89,7 @@ class Address:
         object.__setattr__(self, "name", raw_name.strip())
 
     def format(self) -> str:
-        return f'"{quote(self.name)}" <{self.email}>' if self.name else self.email
+        return f'"{quote(_as_typed(self.name))}" <{self.email}>' if self.name else self.email
 
 
 def coerce_address(value: Address | str, name: str = "") -> Address:
@@ -122,7 +133,7 @@ class Attachment:
             "maintype": maintype,
             "subtype": subtype,
             "params": params,
-            "filename": self.filename,
+            "filename": _as_typed(self.filename),
             "disposition": "inline" if self.inline else "attachment",
             "cid": _format_cid(self.content_id) if self.inline and self.content_id else None,
         }
@@ -185,7 +196,7 @@ class Message:
             msg["Cc"] = ", ".join(a.format() for a in self.cc)
         if self.reply_to is not None:
             msg["Reply-To"] = self.reply_to.format()
-        msg["Subject"] = self.subject
+        msg["Subject"] = _as_typed(self.subject)
         for name, value in self.headers.items():
             msg[name] = value
         if "Date" not in msg:

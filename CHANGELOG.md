@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Karu** are documented in this file. That includes the `karu-admin` and `karu-pages` packages, which share the same version.
+All notable changes to **Karu** are documented in this file. That includes the `karu-admin`, `karu-pages` and `karu-teams` packages, which share the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -10,6 +10,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Content & newsletter (`karu-content`):** new optional package providing typed multi-collection content (`Collection`, `Field`, `ContentEntry`, `ContentTag`) for articles, news, assets, forms, and custom types; dual authoring with Markdown (in `/content-studio` or synced from `.md` files with YAML/TOML frontmatter via `content:sync`) or inline `karu-pages` visual Page Builder blocks (including live `form` blocks with shared `karu-pages` submission handling); automatic and manual snapshots with preview, single-entry restore, and atomic batch rollback (`/content-studio/snapshots`, Page Builder History tab, `content:snapshots`, `content:snapshot`, `content:rollback`); public SSR & feed caching (`cache_ttl`, weak `ETag`/`304`, O(1) generation invalidation); RSS 2.0 and Atom 1.0 feeds; scheduled publishing; `content-feed` and `newsletter-signup` Page Builder components; and a self-hosted newsletter with double opt-in, RFC 8058 one-click unsubscribe, and idempotent queued delivery (`content.send_newsletter_issue`).
+
+## [0.0.6] - 2026-12-26
+
+### Added
+
+- **Migrations:** `karu.queue.queue_migration()` and `karu.cache.cache_migration()` factories drop straight into `MIGRATIONS`, matching `workflows_migration()`, `features_migration()`, `notifications_migration()`, and `search_documents_migration()`.
+- **Testing:** `TestResponse.assert_unprocessable()` asserts HTTP `422`, and `QueueFake.assert_pushed_on(queue, job_cls, predicate=...)` accepts an optional predicate.
+- **Validation:** `FileRule` exposes read-only `mimes`, `extensions`, and `accept` properties (and `ImageRule` exposes `DEFAULT_MIMES`).
+- **Admin:** `Resource(choices=...)` renders constrained columns and `Enum` values as `<select>` dropdowns in forms, validates submissions, and displays human labels in list and detail views. The `/admin` overview also includes a `Resources` quick-links section, and both the admin shell and login page link back to `/`.
+- **Page builder:** the Studio desktop toolbar has `Components` and `Inspector` collapse toggles so multi-column desktop layouts can be previewed at full width.
+- **Models:** `orm.TenantOwned` keeps the rows of companies, teams or other tenants apart. The queries, relations and bulk statements of a session reach only the current tenant's rows, new rows get the tenant, and what can't be limited raises an `orm.TenantError`. `Unique` and `Exists` follow it, `orm.all_tenants()` turns it off for a block, and `contract_tenant_owned` checks it in tests. See "Rows of separate tenants" in the models guide.
+- **Roles and permissions (`karu-teams`):** a new optional package. Define roles in code with `TeamsPackage(roles=(Role("staff", "app:operate"),))`, give them with `teams:grant <email> <role>` or `grant_role()`, and ask with `can("app:operate")` in `authorize()`, `AdminPackage(can_operate=...)` or `PagesPackage(can_edit=...)`. Run `karu migrate` for the tables of the package.
+- **Teams (`karu-teams`):** groups of users with records of their own. Give a model the mixin `TeamOwned` and a route `InTeam()`, and its queries only find the records of the team in the address. `team_can("projects:edit")` asks for the role in that team, `as_team()` names the team in jobs, and `create_team()`, `add_member()`, `change_role()`, `remove_member()` and others manage teams. Check your models with `contract_team_models()` from `karu_teams.testing`.
+- **Invitations (`karu-teams`):** `invite(team, email, role, by=user)` mails a link that works once and for 7 days, only for an account with that address. When a member leaves, is removed or gets another role, the open invitations that they sent and may not send any more are deleted, and `teams:prune-invitations` deletes those that expired more than 30 days ago.
+- **Team pages (`karu-teams`):** at `/teams`, members see and make teams, invite people, give them other roles or remove them, and rename, leave or delete a team, each as far as their role allows. `/join` answers an invitation. The pages work without JavaScript, in Jinja and in React apps, with the app's brand and in English and Spanish. `TeamsPackage` takes `pages`, `home`, `can_create`, `session` and `invitation_url`.
+- **Teams in the admin panel (`karu-teams`):** `AdminPackage(pages=teams_pages())`, with `teams_pages` from `karu_teams.admin`, adds **Teams**, to find, rename and delete teams and manage their members, and **People and roles**, to give and take away roles in the whole app. Only operators see them, and each change is in the panel's history. `karu-teams` works without `karu-admin` too.
+- **CLI:** `karu new <name> --auth --teams` makes an app where people make teams and invite each other. The roles are in `app/roles.py`, which `contract_app_structure` accepts, and with `--admin` the panel gets the pages for teams and roles.
+- **Admin:** other packages and apps can add their own pages to the panel with `AdminPackage(pages=(AdminPages(...),))`. They run behind the panel's sign-in, CSRF check and content policy, and only operators see them unless `can_view` says otherwise. `karu_admin.page()` renders inside the panel, and `karu_admin.record_change()` writes to its history.
+- **Admin:** a `Resource` of a model with `orm.TenantOwned` shows and changes the records of all tenants. It needs an explicit `can_view`, or the app doesn't start. A new record asks for its tenant, a saved one keeps it, and what it refers to must belong to the same tenant, unless `across_tenants=` names the field. Wrap `Unique` and `Exists` in its `rules` with the new `in_tenant()`. See "Rows of separate tenants" in the README of `karu-admin`.
+
+### Fixed
+
+- **Page builder:** `/builder` search wraps cleanly on narrow mobile viewports with 44px hit targets, all management views share one consistent top navigation bar, and built-in form confirmation banners (`#kp-sent-*`) are exposed to screen readers (`role="status" aria-live="polite"`).
+- **Admin:** mobile header no longer wraps `Sign out` or leaves it visible beside the open menu drawer; 5-column desktop tables fit at `1280px`; textareas, non-nullable boolean defaults, resolved FK labels, and `accept` attributes on file uploads are improved; active nav/tabs and sorted headers expose `aria-current`/`aria-sort`; create labels read `New {singular}`.
+- **Errors:** built-in `419` HTML error pages keep `<title>` and `<h1>` concise (`Page Expired`), place debug hints in a secondary paragraph, and wrap long tokens cleanly inside the error card.
+- **Auth:** `auth.require_user(User)` raises `ForbiddenError` (403) instead of `TypeError` (500) when called with a program `ApiToken` that has no user.
+- **Head:** `Head.title()` no longer duplicates `site_name` when the page title equals `site_name`.
+- **Search:** `DatabaseSearchEngine` (and `PgVectorSearchEngine`) accepts `db_or_app=None` and resolves the bound app's database lazily so `Options(search_engine=DatabaseSearchEngine(...))` works as documented.
+- **Testing:** `HttpFake.fake()` rejects `HttpFake` instances and other invalid responders immediately with `TypeError` instead of silently letting nested `http.sequence(...)` calls register a `"*"` wildcard.
+- **Scaffolds:** Jinja2 `partials/field.html` uses `old(name, value)` so edit forms preserve submitted input on validation errors; `layouts/base.html` renders `flash("status")` and a default inline SVG favicon fallback; React `FlashBanner` renders `flash.status`, adds a dismiss button, and sits at `bottom-4` so it never occludes top navigation; `DateTime.tsx` exports both named and default `DateTime`; `--api` `AGENTS.md` omits `web.py`; Jinja2 `--auth` `dashboard.py` docstring matches Jinja2.
+- **Schedule:** `schedule:list` uses a consistent `—` placeholder across all empty columns.
+- **Scaffolds:** in an app made with `karu new --auth`, the link that verifies an address leads to the page that the visitor wanted before signing up, and no longer always to the dashboard. In an app you already have, use `redirect_intended(request, "/dashboard")` in `app/handlers/email_verifications.py`.
+- **Scaffolds:** `karu new` refuses the names of Karu's own packages, such as `karu-admin`, because such an app can't install the package.
+- **Admin:** a checkbox keeps its size beside a long label.
+- **Background tasks:** `app.wait_background()` without a timeout no longer hangs with a busy CPU when a task has just finished. If the waiting is cancelled, the background tasks go on, as they already did with a timeout.
+- **Mail:** a subject, the name of a sender or recipient and the name of an attachment arrive as they were typed. Text in the form of an encoded word, such as `=?utf-8?q?=41?=`, was shown decoded. Karu now puts an invisible space into it.
+
+### Changed
+
+- **Search (`DatabaseSearchEngine`):** faster SQLite filtering and full-text search using native `json_type()`/`json_extract()` for simple filter keys and unrolled `lower()`/`instr()` for ASCII queries (keeping `karu_lower()` for Unicode queries and `json_each()` for complex keys or queries with over 16 words), and single-query pagination totals via `count(*) OVER ()` on both SQLite and PostgreSQL.
+- **OpenAPI:** `generate_openapi()` caches parsed handler AST and closure lookups within a single generation pass instead of re-parsing shared helpers for every route.
 
 ## [0.0.5] - 2026-12-25
 
@@ -220,6 +261,7 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.6]: https://github.com/antosubash/karu/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/antosubash/karu/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/antosubash/karu/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3

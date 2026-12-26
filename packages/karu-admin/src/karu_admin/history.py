@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
-from karu import db, require_app
+from karu import db, require_app, services_of
 from karu.auth import ModelUsers, user
 from karu.dates import now
 from sqlalchemy import delete
@@ -14,10 +14,42 @@ from sqlalchemy import delete
 from karu_admin.display import key_text
 from karu_admin.models import AdminChange
 from karu_admin.resources import Section
+from karu_admin.settings import Settings
 
-__all__ = ["forget_before", "of_record", "of_setup", "remember"]
+__all__ = ["PAGES_SECTION", "forget_before", "of_record", "of_setup", "record_change", "remember"]
+
+PAGES_SECTION = "pages/"
+"""Before the name of added pages in ``section``. A model's name can't have a slash."""
 
 _TARGET_LENGTH = 500  # it is in an index, which can't have very long texts
+_ACTION_LENGTH = 255  # the room in the column
+
+
+async def record_change(
+    pages: str, action: str, target: str, *, fields: Iterable[str] = ()
+) -> None:
+    """Write to the panel's history what someone did on added pages.
+
+    ``pages`` is the name of the ``AdminPages``, ``action`` what was done, such as
+    ``gettext_noop("Added a team")``, and ``target`` the name of what it was done to. ``fields``
+    are the names of what changed. Never pass their values: the history outlives the record.
+
+    Call it in the transaction of the change, so that both are saved or neither is.
+    """
+    if pages not in services_of(Settings).pages:
+        raise ValueError(f"AdminPackage(pages=...) has no AdminPages called {pages!r}.")
+    if not action or len(action) > _ACTION_LENGTH:
+        raise ValueError(f"record_change() needs an action of up to {_ACTION_LENGTH} characters.")
+    if isinstance(fields, str):
+        raise TypeError(f"record_change(fields=...) takes several names, not the text {fields!r}.")
+    entry = _by_user(
+        action,
+        target=target[:_TARGET_LENGTH],
+        section=f"{PAGES_SECTION}{pages}",
+        fields=", ".join(filter(None, fields)) or None,
+    )
+    async with db.session() as session:
+        session.add(entry)
 
 
 def of_setup(user_id: str, email: str) -> AdminChange:

@@ -22,7 +22,9 @@ class Author(orm.Timestamps, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     name: Mapped[str]
-    posts: Mapped[list["Post"]] = relationship(init=False, back_populates="author")
+    posts: Mapped[list["Post"]] = relationship(
+        init=False, back_populates="author", passive_deletes="all"
+    )
 
 
 class Post(orm.Uuid7Key, orm.SoftDeletes, orm.Timestamps, Base):
@@ -44,16 +46,20 @@ from sqlalchemy.orm import selectinload
 from karu import db
 
 async with db.session() as session:
-    session.add(Post(title="Hello", author_id=1))
+    post = Post(title="Hello", author_id=1)
+    session.add(post)
+    await session.flush()  # populates DB-generated defaults/IDs inside the transaction
 
 async with db.session(read_only=True) as session:
     query = select(Post).options(selectinload(Post.author)).order_by(Post.created_at.desc())
     posts = (await session.scalars(query)).all()
 ```
 
+> **Transactions and `flush()`:** `db.session()` opens a transaction and automatically commits when the `async with` block exits (or rolls back on error). Do not call `await session.commit()` inside the block; call `await session.flush()` when you need a database-generated ID or constraint check before the block finishes.
+
 - **Keys:** `orm.Uuid7Key` and `orm.UlidKey` add an `id` that is known as soon as the object exists. For a number that the database counts up, use `mapped_column(primary_key=True, init=False)`.
 - **Timestamps:** `orm.Timestamps` fills `created_at` and `updated_at`.
-- **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so.
+- **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so. On a one-to-many `relationship()` whose foreign key uses a database-level `on_delete` rule (`"restrict"`, `"cascade"`, or `"set null"`), pass `passive_deletes="all"` so `await session.delete(parent)` lets the database enforce the constraint (raising `ForeignKeyViolationError` → `409` on `restrict`) instead of SQLAlchemy trying `UPDATE ... SET fk = NULL` (which fails with a `500` on `NOT NULL` columns).
 - **Soft deletes:** with `orm.SoftDeletes`, `await session.delete(post)` sets `deleted_at`, and doesn't cascade to related rows. Queries, relations and `update()` leave deleted rows out. A relation with `cascade="all, delete"` or `delete-orphan` raises an error instead of removing rows of such a model, unless you use `orm.force_delete()`. Deleting a parent for good doesn't see its already deleted children, so give the foreign key `on_delete="cascade"` or `on_delete="set null"` in the migration. Add `.execution_options(with_trashed=True)` to include them, and set `deleted_at = None` to restore one. `await orm.force_delete(session, post)` removes the row. A `delete(Post)` statement raises an error unless it has `.execution_options(force_delete=True)`. In the session that deleted a post, `session.get()` still returns it. `session.merge()` doesn't find deleted rows, also not for the relations that an object has loaded: use `session.add()`. Bulk updates with a list of rows and `insert().from_select()` can't leave deleted rows out, so they raise an error without `with_trashed=True`.
 - **Deleted parents:** a relation to a soft-deleted row is `None`, also if its annotation is `Mapped[Author]`. If the parent's model has `orm.SoftDeletes`, write `Mapped[Author | None]`, so that a type checker reminds you. To load deleted parents too, add `.execution_options(with_trashed=True)` to the query. It then also returns the deleted rows of the query itself, unless you add `.where(Post.deleted_at.is_(None))`.
 - **Pages:** `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate(...)` without a count, and `orm.cursor_paginate(session, query, order_by=Post.created_at, direction="desc", cursor=...)` return the [paginators](#pagination-karupagination) for a `select()`. A cursor page sorts by `order_by`, then by the primary key, and ignores the query's own order. Load lists with `selectinload()`: a page refuses `joinedload()` for them.
@@ -108,6 +114,54 @@ async with db.session() as session:
 Put `init=False` on relations, so that creating a model doesn't replace what isn't loaded. SQLAlchemy finds a class by its name in quotes once all models are imported, which `app/models/__init__.py` does. There is no relation to several kinds of model at once. Use one nullable foreign key, or one link table, for each kind.
 
 [SQLAlchemy's guide](https://docs.sqlalchemy.org/en/21/orm/) covers the rest: joins, aggregates, inheritance and bulk statements.
+
+### Rows of separate tenants
+
+In an app for several companies or teams, a query that forgets to filter shows one customer the data of another. `orm.TenantOwned` adds the filter for you, and raises an error where it can't. Make one mixin that knows who the current tenant is:
+
+```python
+from karu import auth, orm
+from sqlalchemy.orm import Mapped, mapped_column
+
+
+class CompanyOwned(orm.TenantOwned, kw_only=True, eq=False, repr=False):
+    __tenant_column__ = "company_id"
+    company_id: Mapped[int] = mapped_column(init=False)
+
+    @classmethod
+    def current_tenant(cls) -> int:
+        user = auth.user(User)
+        if user is None:
+            raise orm.TenantError("Nobody is signed in, so there is no company.")
+        return user.company_id
+
+
+class Invoice(CompanyOwned, Base):
+    __tablename__ = "invoices"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    total: Mapped[Decimal]
+```
+
+In every `db.session()`:
+
+- **Queries** of `Invoice` find only the invoices of the current company. So do relations, joins, subqueries, `session.get()`, and `update()` and `delete()` statements.
+- **New rows** get the current company. A row of another company can't be saved or deleted, also not by a relation's cascade, and a saved row can't move to another company.
+- **Without a company** they raise the `TenantError` of `current_tenant()`. This also happens in jobs and commands, so decide there which company they work for.
+- **Statements that can't be filtered** raise a `TenantError` that says what to write instead. Karu checks the finished SQL, so this includes what a relation or a `column_property()` adds. You meet it with `insert()`, `Invoice.__table__`, `sqlalchemy.orm.join()`, a `secondary=` table of a tenant, a full join, a `select()` as the value of an attribute, other models in the `where()` of an `update()` or `delete()` unless they are in a subquery, an `update()` with a list of rows, and an `update()` or `delete()` of a child model with a table of its own.
+- [`Unique` and `Exists`](validation-and-security.md#validation-karuvalidation) look only at the rows of the company. Check every id that a form sends with `Exists(Invoice, "id")`: a foreign key alone accepts the rows of another company.
+
+To reach the rows of all companies, such as for a report, say so:
+
+```python
+with orm.all_tenants():
+    async with db.session(read_only=True) as session:
+        total = await session.scalar(select(func.sum(Invoice.total)))
+```
+
+Jobs, background work and callbacks that the block starts don't inherit this. Search indexes are filled from the rows of all tenants.
+
+**What isn't filtered:** raw SQL, `db.table("invoices")`, names in quotes such as `Exists("invoices", "id")`, search results, files, cache entries and broadcast channels. Put the company's id in their conditions, paths, keys and names yourself. A model without the mixin isn't filtered either, so give it to every table with a tenant's data, also to one that only belongs to an invoice. Objects that you loaded before the tenant changed stay readable. `contract_tenant_owned` from `karu.testing.contracts` checks a mixin in your tests.
 
 ## Pagination (`karu.pagination`)
 

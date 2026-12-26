@@ -1,0 +1,7 @@
+{% extends "teams::layout" %}
+{% block title %}{{ _("This invitation doesn't work") }}{% endblock %}
+{% block page %}
+<h1>{{ _("This invitation doesn't work") }}</h1>
+<p>{{ _("It was answered or cancelled, or it has expired. A link works only once and for 7 days. Ask for a new invitation if you still want to join.") }}</p>
+<p><a class="teams-button" href="{{ route_path('teams.index') }}">{{ _("Your teams") }}</a></p>
+{% endblock %}

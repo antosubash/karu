@@ -4,7 +4,7 @@
   <label for="{{ name }}">{{ label }}</label>
   <input id="{{ name }}" name="{{ name }}" type="{{ type }}"
     {%- if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
-    {%- if type != "password" %} value="{{ value or old(name) }}"{% endif %}
+    {%- if type != "password" %} value="{{ old(name, value) }}"{% endif %}
     {%- if readonly %} readonly{% endif %}
     {%- if problem %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
   {% if problem %}<p class="field-error" id="{{ name }}-error" role="alert">{{ problem }}</p>{% endif %}

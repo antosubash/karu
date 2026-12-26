@@ -1,0 +1,12 @@
+{% extends "admin::layout" %}
+{% from "teams::admin/_give" import form with context %}
+{% set back = route_path("admin.teams-roles.index") %}
+{% block title %}{{ _("Give someone a role") }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ _("People and roles") }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<p>{{ _("The role counts in the whole app, from now on. Give it only to people you trust with it.") }}</p>
+{{ form(route_path("admin.teams-roles.store"), back, roles, _("Give the role")) }}
+{% endblock %}

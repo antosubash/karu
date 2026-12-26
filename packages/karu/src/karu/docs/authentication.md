@@ -54,7 +54,7 @@ The group has two middleware. `Authenticate()` sends a guest to `/login`, and `R
 
 **Log out.** The route is a `DELETE`, so that no link or image on another site can log a user out. Keep it that way.
 
-**Verify the address.** The link only verifies the account that is signed in. Someone who opens it in another browser is asked to log in, and then arrives back at the link. A changed or expired link is a 403.
+**Verify the address.** The link only verifies the account that is signed in. It leads to the page that the visitor wanted before they signed up, or else to the dashboard. Someone who opens it in another browser is asked to log in, and then arrives back at the link. A changed or expired link is a 403.
 
 **Reset the password.** The page answers the same for an address without an account. Sending the mail takes time, which would tell the two apart, so use a queue driver other than `sync` in production. A few milliseconds of difference remain, and the sign-up form says when an address is taken, as most do. A link works once, for an hour, and a new one replaces it. An address gets at most one a minute, whoever asks. A changed password ends every login of the account. A user who is still logged in goes to the dashboard instead of the form, so they log out first.
 

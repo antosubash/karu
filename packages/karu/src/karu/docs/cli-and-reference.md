@@ -20,7 +20,7 @@ Every command supports:
 
 | Command | Arguments / Flags | Description |
 | --- | --- | --- |
-| `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--admin] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
+| `new` | `<name> [--dir=<path>] [--force] [--api \| --jinja] [--auth] [--admin] [--teams] [--db=sqlite\|postgres] [--redis] [--no-git] [--karu-source=<src>]` | Scaffold a new Karu application |
 | `docs:search` | `<query...> [--limit=10]` | Search bundled version-matched Markdown documentation |
 | `key:generate` | `[--show] [--env-file=<path>] [--force]` | Generate a 256-bit base64 `APP_KEY` |
 | `agents:update` | `[--force]` | Update an app's `AGENTS.md` and agent skills after an [upgrade](getting-started.md#upgrading) |
@@ -261,6 +261,10 @@ uv run python main.py admin:setup
   - `admin:check [--mail=<addr>]` — check for failed jobs, pending migrations, late tasks, or failed workflows (exits `1` if issues exist; schedule with `--mail=` for alerting)
   - `admin:prune-history --days=365` — prune old audit history entries
 
+Your app, or another package, can add pages of its own with `AdminPackage(pages=(AdminPages(name=..., label=..., routes=...),))`. They are under `/admin/<name>`, behind the sign-in and the CSRF check of the panel, and only whom `can_view` lets in (by default whom `can_operate` does) may use them.
+
+The panel shows the records of all tenants of a model with `orm.TenantOwned`, so its `Resource` needs a `can_view` that only lets in the people who run the app.
+
 See `packages/karu-admin/README.md` for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
 
 ## Page Builder (`karu-pages`)
@@ -301,3 +305,9 @@ uv run python main.py migrate
 - **Page Builder CLI commands:** `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import [--dry-run] [--as-draft]`, `pages:snapshots`, `pages:snapshot`, `pages:rollback <id>`, `pages:schedule-run`.
 
 See `packages/karu-pages/README.md` for full options, custom components, client-rendered widgets, and lifecycle events.
+
+## Teams and Roles (`karu-teams`)
+
+`karu-teams` is a companion package (versioned alongside Karu) that adds roles for the whole app, teams whose records other teams don't see, invitations by mail, and pages for members at `/teams`. `karu new --auth --teams` makes an app that has it. [Teams](validation-and-security.md#teams-karu-teams) says how to use it, and [its README](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md) has every option.
+
+Commands: `teams:grant <email> <role>`, `teams:revoke <email> <role>`, `teams:roles`, and `teams:prune-invitations [--days=<n>]`, which belongs on the schedule.

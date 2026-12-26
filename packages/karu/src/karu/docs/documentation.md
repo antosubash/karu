@@ -96,6 +96,7 @@ Companion packages:
 
 - `karu-admin` adds a server-rendered `/admin` panel for models, operational monitoring ("needs attention", `admin:check`), failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
 - `karu-pages` adds a drag-and-drop visual page builder and CMS at `/builder` with automatic snapshots and environment sync (see [CLI and Reference](cli-and-reference.md#page-builder-karu-pages)).
+- `karu-teams` adds roles, teams whose records stay apart, invitations by mail and pages for members at `/teams` (see [Teams](validation-and-security.md#teams-karu-teams)).
 
 ## Quickstart
 
@@ -154,7 +155,7 @@ karu docs:search workflow
 | --- | --- | --- |
 | Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `openapi`, `Routes` (`/up`, `/ready`), `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `metrics`, `tracing`, `crypt`, utilities | `karu[otel]`, `karu-admin` |
 | Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events), `pagination`, `factory`, `seed` | `karu[sqlite]`, `karu[postgres]`, `karu[db]` |
-| Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | `karu[redis]`, `karu[bcrypt]`, `karu[social]` |
+| Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | `karu[redis]`, `karu[bcrypt]`, `karu[social]`, `karu-teams` |
 | Frontend & i18n | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), `i18n`, ASGI WebSockets, `karu.reverb` hub (`reverb:start`) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | `karu[i18n]`, `karu-pages` |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | `karu[schedule]`, `karu[redis]` |
 | Integrations & AI | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, rollouts, overrides), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | `karu[storage]`, `karu[mail]`, `karu[webhooks]`, `karu[ai]` |

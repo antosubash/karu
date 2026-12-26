@@ -35,24 +35,59 @@ function useUnreachable(): boolean {
   return unreachable;
 }
 
-/** Default layout that shows flashed errors and a visit that could not reach the server. */
+/** Default layout that shows flashed messages and a visit that could not reach the server. */
 export function FlashBanner({ children }: FlashBannerProps) {
   const { _ } = useI18n();
   const { flash } = usePage();
-  const message = useUnreachable()
+  const unreachable = useUnreachable();
+  const [dismissed, setDismissed] = useState<{ flash: typeof flash; unreachable: boolean } | null>(
+    null,
+  );
+  const isDismissed =
+    dismissed !== null && dismissed.flash === flash && dismissed.unreachable === unreachable;
+
+  const errorMessage = unreachable
     ? _("The server could not be reached. Please try again.")
     : flash.error;
+  const statusMessage = flash.status;
+  const dismiss = () => setDismissed({ flash, unreachable });
 
   return (
     <>
-      {message ? (
-        <div
-          role="alert"
-          className="fixed inset-x-0 top-4 z-50 mx-auto max-w-xl px-4"
-        >
-          <div className="rounded-lg border bg-danger-surface px-4 py-3 text-sm font-medium text-danger shadow-lg">
-            {message}
-          </div>
+      {!isDismissed && (errorMessage || statusMessage) ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-danger-surface px-4 py-3 text-sm font-medium text-danger shadow-lg"
+            >
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                onClick={dismiss}
+                aria-label={_("Dismiss")}
+                className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          ) : null}
+          {statusMessage ? (
+            <div
+              role="status"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-success-surface px-4 py-3 text-sm font-medium text-success shadow-lg"
+            >
+              <span>{statusMessage}</span>
+              <button
+                type="button"
+                onClick={dismiss}
+                aria-label={_("Dismiss")}
+                className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {children}

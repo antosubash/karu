@@ -272,8 +272,8 @@ msgid "Never"
 msgstr "Nunca"
 
 #: views/records/form.html views/records/index.html
-msgid "New: {name}"
-msgstr "Nuevo: {name}"
+msgid "New {name}"
+msgstr "Nuevo {name}"
 
 #: views/history/index.html views/records/index.html views/workflows/index.html
 msgid "Next"
@@ -990,3 +990,14 @@ msgstr "{email} ya tiene una cuenta. Inicia sesión con su contraseña para conv
 #, python-brace-format
 msgid "{field} is required."
 msgstr "{field} es obligatorio."
+msgid "Back to site"
+msgstr "Volver al sitio"
+
+msgid "Resources"
+msgstr "Recursos"
+
+msgid "More"
+msgstr "Más"
+
+msgid "First say whose record it is. The choices in the rest of the form depend on it."
+msgstr "Primero indica de quién es el registro. Las opciones del resto del formulario dependen de ello."

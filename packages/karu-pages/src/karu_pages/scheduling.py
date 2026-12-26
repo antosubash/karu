@@ -10,7 +10,6 @@ import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.console import ConsoleContext
 
-from karu_pages.caching import forget_page_cache
 from karu_pages.events import PagePublished, PageUnpublished, emit
 from karu_pages.models import Page
 from karu_pages.settings import Settings
@@ -133,8 +132,6 @@ async def run_scheduled_publications() -> ScheduleReport:
         if snapshotted_ids and cap > 0:
             await prune_snapshots_for_pages(session, snapshotted_ids, keep=cap)
 
-    for slug, loc in cache_targets:
-        await forget_page_cache(slug, loc)
     if cache_targets:
         from karu_pages.chrome_cache import bump_chrome_cache_generation
 

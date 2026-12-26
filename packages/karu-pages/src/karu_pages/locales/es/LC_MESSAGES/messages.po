@@ -1333,6 +1333,9 @@ msgstr "Esta sección sincronizada se actualizó en otra sesión. Recarga antes 
 msgid "This was saved again after those changes were made. Restoring them and saving replaces the newer version."
 msgstr "Se volvió a guardar después de esos cambios. Si los recuperas y guardas, reemplazarás la versión más reciente."
 
+msgid "Too many or too large blocks: the rest is left out."
+msgstr "Hay demasiados bloques o son demasiado grandes: se omite el resto."
+
 msgid "Try again"
 msgstr "Reintentar"
 

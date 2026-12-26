@@ -11,7 +11,6 @@ from karu.db import NotFoundError
 from karu.i18n import gettext as _
 from karu.web import Request, Response, json_response, redirect
 
-from karu_pages.caching import forget_page_cache
 from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import PagePublished, PageUnpublished, emit
 from karu_pages.models import Page
@@ -49,7 +48,6 @@ async def store(request: Request) -> Response:
         page.version = (page.version or 1) + 1
         await session.flush()
 
-    await forget_page_cache(page.slug, page.locale)
     await bump_chrome_cache_generation()
     await emit(PagePublished(page.id, page.slug, page.locale, actor_id=actor_id))
 
@@ -86,7 +84,6 @@ async def destroy(request: Request) -> Response:
         page.version = (page.version or 1) + 1
         await session.flush()
 
-    await forget_page_cache(page.slug, page.locale)
     await bump_chrome_cache_generation()
     await emit(PageUnpublished(page.id, page.slug, page.locale, actor_id=actor_id))
 

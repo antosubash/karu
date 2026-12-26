@@ -96,7 +96,7 @@ async def test_sitemap_and_redirect_are_cached_and_invalidated(tmp_path: Path) -
     """Sitemap XML and slug redirects hit karu.cache on repeat requests and invalidate on change."""
     from sqlalchemy import event
 
-    from karu_pages.caching import forget_page_cache
+    from karu_pages.caching import bump_page_cache_generation
     from karu_pages.models import PageRedirect
 
     env = read_testing_env({"DB_URL": f"sqlite:///{tmp_path / 'cache_test.db'}"})
@@ -145,7 +145,7 @@ async def test_sitemap_and_redirect_are_cached_and_invalidated(tmp_path: Path) -
         assert second_redir.status == 301
         assert executed == 0
 
-        # Adding a non-default locale page and calling forget_page_cache invalidates sitemap
+        # Adding a non-default locale page and bumping the generation invalidates sitemap
         async with app.scope():
             async with db.session() as session:
                 session.add(
@@ -158,7 +158,7 @@ async def test_sitemap_and_redirect_are_cached_and_invalidated(tmp_path: Path) -
                         blocks=[],
                     )
                 )
-            await forget_page_cache("beta", "es")
+            await bump_page_cache_generation()
 
         refreshed = await call_asgi(app, "GET", "/pages/sitemap.xml")
         assert refreshed.status == 200
@@ -208,3 +208,13 @@ async def test_cached_redirects_invalidate_on_draft_claim_and_chain_flatten() ->
             res = await client.get("/pages/a?locale=es")
             res.assert_status(301)
             assert res.headers["location"] == "/pages/c?locale=es"
+
+            # 3. So does a copy of a page whose slug was a redirect
+            async with db.session() as session:
+                about = Page(title="About", slug="about", description="", blocks=[])
+                session.add_all(
+                    [about, PageRedirect(locale="en", from_slug="about-copy", to_slug="sale")]
+                )
+            (await client.get("/pages/about-copy")).assert_status(301)
+            (await client.post(f"/builder/{about.id}/duplicate")).assert_status(303)
+            (await client.get("/pages/about-copy")).assert_status(404)

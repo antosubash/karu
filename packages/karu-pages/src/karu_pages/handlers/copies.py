@@ -18,6 +18,7 @@ from karu_pages.blocks import (
     normalize_slug,
     validate_blocks,
 )
+from karu_pages.caching import bump_page_cache_generation
 from karu_pages.events import PageSaved, emit
 from karu_pages.models import Page
 from karu_pages.redirects import clear_redirect_for_slug
@@ -85,6 +86,7 @@ async def store(request: Request) -> Response:
         request.session.flash("pages_error", msg)
         return redirect(address("index"), status=303)
 
+    await bump_page_cache_generation()  # its slug may have been a redirect until now
     await emit(
         PageSaved(
             page_id=copy_page.id,

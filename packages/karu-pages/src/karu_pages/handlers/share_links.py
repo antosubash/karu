@@ -13,6 +13,7 @@ from karu.web import Request, Response, json_response
 
 from karu_pages.models import Page
 from karu_pages.settings import Settings
+from karu_pages.urls import preview_mark
 
 _MAX_HOURS = 24 * 30
 
@@ -52,5 +53,6 @@ async def store(request: Request) -> Response:
         "pages.public.preview.show",
         timedelta(hours=hours),
         page.id,
+        made=preview_mark(page),
     )
     return json_response({"url": signed_url, "expires_in_hours": hours}, status=201)

@@ -8,15 +8,14 @@ import sqlalchemy as sa
 from karu import db
 from karu.web import Request, Response
 
-from karu_pages.caching import get_cached_sitemap, put_cached_sitemap
+from karu_pages.caching import current_generation, get_cached_sitemap, put_cached_sitemap
 from karu_pages.models import Page
-from karu_pages.urls import page_url_path
+from karu_pages.urls import on_app_url, page_url_path
 
 
 async def show(request: Request) -> Response:
     """Return an XML sitemap of every published page with ``noindex=False``."""
-    origin = request.root.rstrip("/")
-    cached = await get_cached_sitemap(origin)
+    cached = await get_cached_sitemap()
     if cached is not None:
         resp = Response(
             body=cached.encode("utf-8"),
@@ -26,6 +25,7 @@ async def show(request: Request) -> Response:
         resp.headers["Cache-Control"] = "public, max-age=300"
         return resp
 
+    generation = await current_generation()
     stmt = (
         sa.select(Page.slug, Page.locale, Page.is_homepage, Page.updated_at)
         .where(Page.status == "published", Page.noindex.is_(False))
@@ -36,10 +36,10 @@ async def show(request: Request) -> Response:
 
     entries: list[str] = []
     for slug, locale, is_homepage, updated_at in rows:
-        path = page_url_path(slug, locale=locale, is_homepage=bool(is_homepage)) or ""
-        if not path:
+        address = on_app_url(page_url_path(slug, locale=locale, is_homepage=bool(is_homepage)))
+        if not address:
             continue
-        loc = xml_escape(f"{origin}{path}")
+        loc = xml_escape(address)
         lastmod = ""
         if updated_at is not None:
             lastmod = f"<lastmod>{updated_at.strftime('%Y-%m-%dT%H:%M:%SZ')}</lastmod>"
@@ -52,7 +52,7 @@ async def show(request: Request) -> Response:
         + ("\n" if entries else "")
         + "</urlset>\n"
     )
-    await put_cached_sitemap(origin, body)
+    await put_cached_sitemap(body, generation=generation)
     resp = Response(
         body=body.encode("utf-8"),
         status=200,

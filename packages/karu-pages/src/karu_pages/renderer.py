@@ -27,6 +27,7 @@ from karu_pages.blocks import (
 from karu_pages.caching import (
     apply_public_cache_headers,
     compute_etag,
+    current_generation,
     get_cached_page,
     matches_etag,
     not_modified_response,
@@ -35,11 +36,12 @@ from karu_pages.caching import (
 from karu_pages.chrome import render_public_view, resolve_page_chrome
 from karu_pages.components import BlockContext, Component, ComponentRegistry
 from karu_pages.forms import form_state, in_language
+from karu_pages.limits import render_budget
 from karu_pages.models import Page, PageRedirect, PageSnapshot
 from karu_pages.mounts import client_mount
 from karu_pages.richtext import render_richtext
 from karu_pages.settings import Settings
-from karu_pages.urls import address, page_public_url, public_address
+from karu_pages.urls import address, full_address, page_public_url, public_address
 
 _CURRENT_PAGE_SLUG: ContextVar[str] = ContextVar("karu_pages_current_slug", default="")
 _CURRENT_PAGE_LOCALE: ContextVar[str] = ContextVar("karu_pages_current_locale", default="")
@@ -176,7 +178,7 @@ async def render_blocks(
     app = require_app("karu_pages")
     form_token = _CURRENT_FORM_ACTION.set(form_action) if form_action is not None else None
     try:
-        with _telling_the_locale(locale):
+        with _telling_the_locale(locale), render_budget():
             parts = [
                 await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
                 for block in blocks
@@ -198,7 +200,7 @@ async def render_single_block(
     """Render a single block dict (including any nested slots) into HTML."""
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    with _telling_the_locale(locale):
+    with _telling_the_locale(locale), render_budget():
         return await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
 
 
@@ -265,7 +267,7 @@ async def _render_page_with_types(
             page_description=page.description if preview else page.live_description,
             page_og_image=page.og_image if preview else page.live_og_image,
             page_noindex=bool(page.noindex),
-            canonical_url=page.canonical_url or _canonical_for(page, request),
+            canonical_url=page.canonical_url or ("" if request is None else full_address(page)),
             rendered_types=rendered_types,
         )
     return resp, rendered_types
@@ -364,6 +366,7 @@ async def render_page(
         if hit is not None:
             return hit
 
+    generation = await current_generation()
     async with db.session(read_only=True) as session:
         page = await _find_page_in_session(
             session, slug, include_drafts=False, locale=locale, target_locale=target_locale
@@ -383,12 +386,18 @@ async def render_page(
                         slug,
                         target_locale,
                         {"redirect_to": dest, "status_code": redir.status_code},
+                        generation=generation,
                     )
                 return redirect(dest, status=redir.status_code)
         raise NotFoundError(f"Page {slug!r} was not found.")
 
     return await _serve_public_page(
-        page, cache_slug=slug, cache_locale=target_locale, template=template, request=request
+        page,
+        cache_slug=slug,
+        cache_locale=target_locale,
+        generation=generation,
+        template=template,
+        request=request,
     )
 
 
@@ -406,6 +415,7 @@ async def render_homepage(
         if hit is not None:
             return hit
 
+    generation = await current_generation()
     page = await find_homepage(locale=locale)
     if page is None:
         raise NotFoundError("Homepage was not found.")
@@ -414,6 +424,7 @@ async def render_homepage(
         page,
         cache_slug="__homepage__",
         cache_locale=target_locale,
+        generation=generation,
         template=template,
         request=request,
     )
@@ -424,6 +435,7 @@ async def _serve_public_page(
     *,
     cache_slug: str,
     cache_locale: str,
+    generation: int,
     template: str | None,
     request: Request | None,
 ) -> Response:
@@ -444,6 +456,7 @@ async def _serve_public_page(
             cache_slug,
             cache_locale,
             {"html": html, "etag": etag, "last_modified": last_mod},
+            generation=generation,
         )
     if matches_etag(request, etag):
         return not_modified_response(etag=etag, cache_ttl=cache_ttl, last_modified=last_mod)
@@ -465,16 +478,6 @@ async def _find_redirect_in_session(
     rows = list((await session.scalars(stmt)).all())
     by_loc = {r.locale: r for r in rows}
     return by_loc.get(target_locale) or by_loc.get(default_locale)
-
-
-def _canonical_for(page: Page, request: Request | None) -> str:
-    if request is None:
-        return ""
-    path = page_public_url(page) or ""
-    if not path:
-        return ""
-    origin = request.root.rstrip("/")
-    return f"{origin}{path}" if origin else path
 
 
 async def _render_block_node(
@@ -500,6 +503,33 @@ async def _render_block_node(
             )
         return Markup("")
 
+    with render_budget() as budget:
+        if not budget.start_block():
+            return (
+                Markup('<div class="kp-synced-placeholder">{}</div>').format(
+                    _("Too many or too large blocks: the rest is left out.")
+                )
+                if editing
+                else Markup("")
+            )
+        room = budget.chars
+        html = await _render_known_block(
+            component, raw_block, registry, app=app, editing=editing, depth=depth
+        )
+        # What the block shows of others is part of it, so it is counted once.
+        budget.chars = room - len(html)
+    return html
+
+
+async def _render_known_block(
+    component: Component,
+    raw_block: Mapping[str, Any],
+    registry: ComponentRegistry,
+    *,
+    app: Any,  # noqa: ANN401 - Karu App
+    editing: bool,
+    depth: int,
+) -> Markup:
     tracked = _RENDERED_TYPES.get()
     if tracked is not None:
         tracked.add(component.type)

@@ -259,6 +259,8 @@ Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()`
 
 **SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables made before Karu 0.0.1 have no such rules: see [below](#correcting-values-stored-on-sqlite).
 
+**The id of a deleted row isn't given again.** `t.id()` counts on, also after the newest row was deleted, so a link, a job or a stored id never points to a later row. PostgreSQL always does this. On SQLite, some tables give the id of a deleted last row to the next one: those made before Karu 0.0.8, also when they come from a dump of that time, and those whose integer key was made without `t.id()` or is also a foreign key. An upgrade doesn't change them. Declare the id again in a migration to change that from then on: `await s.alter("posts", lambda t: t.id().change())`.
+
 Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. A SQLite dump holds everything in the database. A PostgreSQL dump holds tables and indexes, but not views, triggers or functions; use `pg_dump` for those. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
 
 ## Forward-Only Migrations (`karu.migrate`)

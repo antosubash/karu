@@ -13,7 +13,8 @@
   </div>
   {% endif %}
   <p class="kc-back"><a href="{{ collection_url }}">&larr; {{ collection.label }}</a></p>
-  <h1>{{ entry.title }}</h1>
+  {# An entry has its own language, which the rest of the page doesn't follow. #}
+  <h1 lang="{{ entry.locale }}" dir="{{ text_direction(entry.locale) }}">{{ entry.title }}</h1>
   <div class="kc-meta">
     {% if entry.author_name %}{{ entry.author_name }} · {% endif %}
     {% if entry.published_at %}{{ entry.published_at.strftime('%b %d, %Y') }} · {% endif %}
@@ -38,7 +39,7 @@
       {% for f in custom_fields %}
         <div>
           <div class="kc-field-label">{{ f.label }}</div>
-          <div class="kc-field-value">
+          <div class="kc-field-value" lang="{{ entry.locale }}" dir="{{ text_direction(entry.locale) }}">
             {% if f.kind == "url" %}
               <a href="{{ f.value }}" target="_blank" rel="noopener noreferrer">{{ f.display }}</a>
             {% else %}
@@ -50,7 +51,7 @@
     </div>
   {% endif %}
 
-  <div class="kc-prose">
+  <div class="kc-prose" lang="{{ entry.locale }}" dir="{{ text_direction(entry.locale) }}">
     {{ body_html }}
   </div>
 

@@ -239,7 +239,11 @@ def create_table_sync(sync_conn: Any, bp: Blueprint, dialect_name: str) -> None:
         )
     for chk in (*bp.checks, *(type_checks(bp.columns) if dialect_name == "sqlite" else ())):
         items.append(sa.CheckConstraint(sql_text(chk.sql), name=check_name(bp.table, chk)))
-    ops.create_table(bp.table, *items)
+    # Or SQLite gives the id of a deleted row to the next one.
+    ids = any(
+        col.is_autoincrement and tuple(bp.primary_keys) in ((), (col.name,)) for col in bp.columns
+    )
+    ops.create_table(bp.table, *items, sqlite_autoincrement=ids)
     create_indexes(ops, bp, dialect_name)
 
 

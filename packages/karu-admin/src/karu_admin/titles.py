@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from karu import db, services_of
 from karu.auth import allows
+from karu.orm import SoftDeletes
 
 from karu_admin.display import shortened, text_of
 from karu_admin.fields import Field
@@ -76,6 +77,10 @@ async def referring_to(section: Section, term: str) -> tuple[list[sa.ColumnEleme
         if target and target.title:
             matching = sa.select(target.key)
             matching = matching.where(target.title.column.icontains(term, autoescape=True))
+            shows_deleted = isinstance(target, Section) and target.restores
+            if not shows_deleted and issubclass(target.key.class_, SoftDeletes):
+                # Also in the list of deleted records, whose query takes deleted rows along.
+                matching = matching.where(target.key.class_.deleted_at.is_(None))
             parts.append(field.column.in_(matching))
             reads_tenants |= target.reads_tenants
     return parts, reads_tenants

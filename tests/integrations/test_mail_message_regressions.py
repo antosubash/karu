@@ -203,3 +203,23 @@ def test_a_header_shows_what_someone_typed_and_decodes_nothing(word: str) -> Non
 def test_a_question_in_a_subject_stays_as_it_is() -> None:
     message = Message(from_address=SENDER, to=(SENDER,), subject="Is 1+1=? or 3?", text="Hi")
     assert message.to_email_message()["Subject"] == "Is 1+1=? or 3?"
+
+
+@pytest.mark.parametrize("name", ["List-Unsubscribe", "list-help"])
+def test_a_long_link_in_a_header_stays_a_link(name: str) -> None:
+    links = f"<https://example.test/{'a' * 300}>, <mailto:leave@example.test>"
+    message = Message(from_address=SENDER, subject="Hi", text="x", headers={name: links})
+
+    raw = message.to_email_message().as_bytes()
+
+    unfolded = raw.replace(b"\n ", b" ")
+    assert f"\n{name}: {links}\n".encode() in unfolded
+
+
+def test_a_header_with_many_links_breaks_between_them() -> None:
+    links = [f"<https://example.test/{'a' * 60}/{number}>" for number in range(16)]
+    message = Message(SENDER, text="Hi", headers={"List-Unsubscribe": ", ".join(links)})
+    raw = message.to_email_message().as_bytes().decode()
+    header = raw[raw.index("List-Unsubscribe:") :].split("\nMIME", 1)[0]
+    assert all(link in header for link in links)
+    assert max(map(len, raw.splitlines())) < 120

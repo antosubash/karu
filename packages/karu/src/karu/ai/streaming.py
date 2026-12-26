@@ -150,8 +150,9 @@ def _text_length(item: Any) -> int:
     if isinstance(item, TextContent):
         return len(item.content)
     if isinstance(item, BinaryContent):
-        media = item.media_type
-        textual = media.startswith("text/") or media.endswith(("json", "xml"))
+        # Pydantic AI puts these types into the prompt as text.
+        media = item.media_type.partition(";")[0].strip().lower()
+        textual = media.startswith("text/") or media.endswith(("json", "xml", "yaml", "toml"))
         return len(item.data.decode(errors="replace")) if textual else 0
     # Tool results and retry feedback can be any JSON; an image's address costs next to nothing.
     return len(encode_json_str(item)) if isinstance(item, dict | list) else 0

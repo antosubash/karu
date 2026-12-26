@@ -122,7 +122,9 @@ Exports:
 
 - Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
 - Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `public_only`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
-- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx2 behaviour). For URLs that users supply, use `public_only()` as below.
+- URL parameters: `with_url_parameters(id=value)` fills in `/users/{id}`, percent-encoded. A value that makes a whole path segment empty, `.` or `..` raises `ValueError`, because it would address another path.
+- Response size: `max_response_bytes(limit)` raises `HttpClientError` for a longer response, counted after decompression. The bodies of redirects that are followed count one by one.
+- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Redirects to another host drop the `Authorization` and `Cookie` headers (httpx2 behaviour), but send other headers on, such as an `X-Api-Key`. For URLs that users supply, use `public_only()` as below.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
@@ -155,19 +157,25 @@ async def proxy_events(request: Request) -> Response:
 When users register the URL, such as a webhook address, it can point at your own network: at `localhost`, a database, or your cloud provider's metadata service. `public_only()` returns a client that refuses every connection to an address that is not on the public internet:
 
 ```python
+import asyncio
+
 from karu import httpclient
 
 hooks = httpclient.public_only().timeout(10.0).max_response_bytes(64_000)
 try:
-    await hooks.post(url, json=payload)
+    async with asyncio.timeout(20):
+        await hooks.post(url, json=payload)
 except httpclient.BlockedAddressError:
     ...  # permanent: disable the webhook rather than retry it
+except TimeoutError:
+    ...
 ```
 
 The check is made as each connection is opened, on the addresses that are then dialled. So it holds for redirects and for a name whose DNS answer changes, and one private address among a name's answers refuses the name. In local development, allow your own receiver with `public_only(allow=["127.0.0.0/8"])`, taken from a setting that production doesn't have.
 
 Know its limits:
 
+- `timeout()` limits each wait for the server, not the whole request, so a server that sends a little at a time can keep it open for long. Put `asyncio.timeout()` around it, as above. A client opens at most 100 connections, and later requests wait for a free one until their `timeout()`.
 - Your own public addresses are still reachable, on any port. Keep firewall rules on outgoing traffic as a second layer.
 - It connects directly and ignores `HTTP_PROXY`. Where all traffic has to go through a proxy, make the proxy enforce the rule.
 - It works on this client only, not on your own `httpx2` clients, and can't be combined with `with_transport()`.

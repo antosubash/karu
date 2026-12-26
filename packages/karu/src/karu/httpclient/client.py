@@ -15,6 +15,8 @@ import httpx2
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.protocols import NoOpTracer
 from karu.httpclient._helpers import (
+    REDIRECT_LIMIT,
+    limit_redirect_body,
     max_retries_for,
     merge_headers,
     prepare_request_kwargs,
@@ -189,6 +191,7 @@ class Client:
             follow_redirects=False,
             transport=transport,
             cookies=http.cookiejar.CookieJar(policy=_NoCookies()),
+            event_hooks={"response": [limit_redirect_body]},
         )
 
     def _acquire_client(self) -> tuple[httpx2.AsyncClient, bool]:
@@ -209,6 +212,9 @@ class Client:
         )
         prepared["timeout"] = httpx2.Timeout(self._timeout, connect=self._connect_timeout)
         prepared["follow_redirects"] = self._follow_redirects
+        if self._follow_redirects and self._max_response_bytes:
+            # With the request, because clones with other limits share the connection pool.
+            prepared["extensions"] = {REDIRECT_LIMIT: self._max_response_bytes}
         return target, prepared
 
     def _inject_traceparent(self, kwargs: dict[str, Any]) -> None:

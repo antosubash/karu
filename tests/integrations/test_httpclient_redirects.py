@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
-from karu import Options, process
-from karu.httpclient import Client
+import gzip
+
+import httpx2
+import pytest
+
+from karu import Options, httpclient, process
+from karu.httpclient import Client, HttpClientError
 from karu.testing import HttpFake, ProcessFake, TestClient
 
 
@@ -49,3 +54,36 @@ async def test_process_fake_accepts_single_argument_predicates() -> None:
         fake.assert_ran(lambda cmd: cmd.startswith("git"))
         fake.assert_ran_times(lambda cmd: "status" in cmd, 1)
         fake.assert_ran(lambda cmd, result: result.stdout == "ok")
+
+
+def _redirect_with_body(request: httpx2.Request) -> httpx2.Response:
+    if request.url.path == "/end":
+        return httpx2.Response(200, text="end")
+    body = gzip.compress(b"x" * int(request.url.path[1:]))
+    headers = {"location": "/end", "content-encoding": "gzip"}
+    return httpx2.Response(302, headers=headers, stream=httpx2.ByteStream(body))
+
+
+async def test_followed_redirects_are_held_to_max_response_bytes() -> None:
+    client = (
+        httpclient.with_transport(httpx2.MockTransport(_redirect_with_body))
+        .with_follow_redirects()
+        .max_response_bytes(1_000)
+    )
+    async with client:
+        assert (await client.get("https://example.com/1000")).text == "end"
+        with pytest.raises(HttpClientError, match="max_response_bytes"):
+            await client.get("https://example.com/1001")
+        with pytest.raises(HttpClientError, match="max_response_bytes"):
+            async with client.stream("GET", "https://example.com/1001"):
+                pass
+
+
+async def test_clones_of_one_client_keep_their_own_redirect_limit() -> None:
+    client = httpclient.with_transport(httpx2.MockTransport(_redirect_with_body))
+    client = client.with_follow_redirects()
+    async with client:
+        assert (await client.get("https://example.com/5000")).text == "end"
+        with pytest.raises(HttpClientError, match="max_response_bytes"):
+            await client.max_response_bytes(1_000).get("https://example.com/5000")
+        assert (await client.max_response_bytes(9_000).get("https://example.com/5000")).ok

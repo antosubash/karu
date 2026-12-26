@@ -19,6 +19,7 @@ from karu_pages.forms import (
     FormState,
     comes_from_this_site,
     find_form_block,
+    in_language,
     showing,
     submit_form_block,
 )
@@ -94,15 +95,18 @@ async def store(request: Request, *, collection_slug: str) -> Response:
     async def render_again(state: FormState, status: int) -> Response:
         return await _show_again(request, collection, entry, tags, state, status=status)
 
-    return await submit_form_block(
-        request,
-        block=block,
-        form_id=form_id,
-        source_slug=f"{entry.collection_slug}/{entry.slug}",
-        page_id=None,
-        render_again=render_again,
-        on_sent=lambda: _sent(collection, entry, form_id),
-    )
+    visitor_locale = current_locale()
+    # The errors are in the language of the page that holds the form.
+    with in_language(entry.locale):
+        return await submit_form_block(
+            request,
+            block=block,
+            form_id=form_id,
+            source_slug=f"{entry.collection_slug}/{entry.slug}",
+            page_id=None,
+            render_again=render_again,
+            on_sent=lambda: _sent(collection, entry, form_id, visitor_locale),
+        )
 
 
 async def _find_in_chrome(form_id: str, locale: str) -> Mapping[str, Any] | None:
@@ -132,15 +136,16 @@ async def _store_from_list(
             url = f"{url}?{urlencode({'locale': asked})}"
         return redirect(f"{url}#kp-sent-{quote(form_id, safe='')}", status=303)
 
-    return await submit_form_block(
-        request,
-        block=block,
-        form_id=form_id,
-        source_slug=collection.slug,
-        page_id=None,
-        render_again=render_again,
-        on_sent=on_sent,
-    )
+    with in_language(locale):
+        return await submit_form_block(
+            request,
+            block=block,
+            form_id=form_id,
+            source_slug=collection.slug,
+            page_id=None,
+            render_again=render_again,
+            on_sent=on_sent,
+        )
 
 
 async def _show_again(
@@ -157,8 +162,10 @@ async def _show_again(
     return resp.with_status(status).with_header("Cache-Control", "private, no-store")
 
 
-def _sent(collection: Collection, entry: ContentEntry, form_id: str) -> Response:
+def _sent(
+    collection: Collection, entry: ContentEntry, form_id: str, visitor_locale: str
+) -> Response:
     url = entry_public_url(entry, collection) or "/"
-    if "?" not in url and current_locale() != entry.locale:
+    if "?" not in url and visitor_locale != entry.locale:
         url = f"{url}?{urlencode({'locale': entry.locale})}"
     return redirect(f"{url}#kp-sent-{quote(form_id, safe='')}", status=303)

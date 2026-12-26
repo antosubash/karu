@@ -30,14 +30,22 @@ __all__ = [
 class Role:
     """A named set of permissions: ``Role("staff", "app:operate", label="Staff")``.
 
-    ``"*"`` gives every permission. ``label`` is what people read instead of the name.
+    ``"*"`` gives every permission. ``label`` is what people read instead of the name, and
+    ``description`` is what they read about the role where one is chosen.
     """
 
     name: str
     permissions: tuple[str, ...]
     label: str | None
+    description: str | None
 
-    def __init__(self, name: str, *permissions: str, label: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        *permissions: str,
+        label: str | None = None,
+        description: str | None = None,
+    ) -> None:
         given = (
             EVERY_PERMISSION if p == EVERY_PERMISSION else checked_name(p, "permission")
             for p in permissions
@@ -46,6 +54,7 @@ class Role:
         object.__setattr__(self, "name", checked_name(name, "role"))
         object.__setattr__(self, "permissions", tuple(dict.fromkeys(given)))
         object.__setattr__(self, "label", label)
+        object.__setattr__(self, "description", description)
 
     def allows(self, permission: str) -> bool:
         """Return whether the role has this permission."""

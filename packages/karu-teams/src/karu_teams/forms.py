@@ -76,19 +76,31 @@ def label_of(role: Role | None, name: str) -> str:
 
 
 def choices_of(roles: Iterable[Role]) -> list[dict[str, str]]:
-    """Return the roles for a ``<select>``."""
-    return [{"name": role.name, "label": label_of(role, role.name)} for role in roles]
+    """Return the roles for a ``<select>``, each with what the app says about it, if it does."""
+    return [
+        {"name": role.name, "label": label_of(role, role.name), "about": _description(role)}
+        for role in roles
+    ]
 
 
 def team_role_choices(roles: Iterable[Role]) -> list[dict[str, str]]:
     """Return the roles inside a team for a ``<select>``, each with what it lets people do."""
     roles = tuple(roles)
     pairs = zip(roles, choices_of(roles), strict=True)
-    return [{**choice, "about": _about(role)} for role, choice in pairs]
+    # The app's words come last: they need not end like a sentence.
+    return [
+        {**choice, "about": f"{_about(role)} {choice['about']}".strip()} for role, choice in pairs
+    ]
+
+
+def _description(role: Role) -> str:
+    """Return the app's description, translated as its label is, or nothing."""
+    # An empty msgid stands for the header of a catalog, so it is never translated.
+    return _(role.description) if role.description else ""
 
 
 def _about(role: Role) -> str:
-    """Say in words what the package knows about a role. The app's own permissions have none."""
+    """Say in words what the package knows about a role: nothing of the app's own permissions."""
     if role is OWNER:
         return _("Everything, also rename and delete the team.")
     if role.allows(MANAGE_MEMBERS):

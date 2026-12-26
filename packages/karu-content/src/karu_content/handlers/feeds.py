@@ -6,6 +6,7 @@ from karu import dates, db, services_of
 from karu.db import NotFoundError
 from karu.i18n import gettext as _
 from karu.web import Request, Response
+from sqlalchemy.orm import defer
 
 from karu_content.caching import (
     apply_public_cache_headers,
@@ -27,6 +28,7 @@ async def _recent_entries(collection_slug: str, limit: int) -> list[tuple[Conten
             (
                 await session.scalars(
                     ContentEntry.published(collection_slug=collection_slug)
+                    .options(defer(ContentEntry.blocks), defer(ContentEntry.fields))
                     .order_by(ContentEntry.published_at.desc(), ContentEntry.id.desc())
                     .limit(limit)
                 )

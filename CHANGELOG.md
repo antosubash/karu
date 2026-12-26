@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Teams (`karu-teams`):** `members_of()` and `invitations_of()` now batch user lookups via `ModelUsers.find_by_ids()` instead of issuing per-row `N+1` queries.
 - **Routing:** `validate_routes()` and `CompiledRouter.match()` now use segment tries instead of `O(N^2)` pairwise conflict scans and `O(N)` linear dynamic route scans.
 - **Page builder (`karu-pages`):** `sitemap.xml` now projects only URL metadata columns and caches the rendered XML with generation-based invalidation; `render_page()` shares a single read-only session across page and redirect lookups and caches resolved redirects.
-- **Content (`karu-content`):** public collection index queries defer `body_markdown` and `blocks` columns.
+- **Content (`karu-content`):** public collection index, RSS/Atom feeds, and `content-feed` block queries defer unused large columns (`body_markdown`, `blocks`, `fields`).
 - **Core:** `karu.__init__` lazily loads submodules and top-level re-exports via PEP 562 `__getattr__`, avoiding eager imports of `karu.testing` and `karu.openapi` on production startup.
 
 ## [0.0.7] - 2026-12-26

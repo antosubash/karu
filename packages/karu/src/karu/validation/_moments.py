@@ -18,6 +18,7 @@ from annotated_types import Timezone
 from pydantic import AwareDatetime, FutureDatetime, PastDatetime, RootModel, TypeAdapter
 
 from karu._internal.annotations import (
+    InputKeys,
     annotation_of,
     config_owner,
     expand_alias,
@@ -26,6 +27,7 @@ from karu._internal.annotations import (
     union_choices,
     unwrap,
 )
+from karu._internal.hashable import hashable_key
 from karu.dates.calendar import from_wall_time
 
 __all__ = ["Problem", "read_moments"]
@@ -63,13 +65,14 @@ def _declared(tp: Any) -> Any:
             return tp
 
 
-def _has_moments(tp: Any, seen: set[int]) -> bool:
+def _has_moments(tp: Any, seen: set[Any]) -> bool:
     tp = _declared(tp)
     if _is_moment(tp):
         return True
-    if tp is None or id(tp) in seen:
+    # By value, because an alias such as ``list[int]`` is a new object each time it is expanded.
+    if tp is None or (key := hashable_key(tp)) in seen:
         return False
-    seen.add(id(tp))
+    seen.add(key)
     if isinstance(tp, type) and issubclass(tp, RootModel):
         return _has_moments(field_infos(tp)["root"].annotation, seen)
     if infos := field_infos(tp):
@@ -104,12 +107,18 @@ class _Reader:
                 kind = kind or "skipped_time"
                 aware = parsed.replace(tzinfo=self.zone)
         try:
-            aware.astimezone(UTC)
+            utc = aware.astimezone(UTC)
         except OverflowError:  # it could be stored, but never read again
-            kind = "datetime_out_of_range"
+            utc, kind = None, "datetime_out_of_range"
         if kind:
             self.problems.append(Problem(".".join(path) or "__root__", kind, parsed))
-        return aware.isoformat() if parsed.tzinfo is None else value
+        if parsed.tzinfo is not None:
+            return value
+        # Before standard time an offset has seconds, which Pydantic can't read.
+        offset = aware.utcoffset()
+        if utc is not None and offset is not None and offset.total_seconds() % 60:
+            return utc.isoformat()
+        return aware.isoformat()
 
     def read(self, tp: Any, value: Any, path: tuple[str, ...], outer: Any = None) -> Any:
         """Return ``value`` with its moments completed; the same object if nothing changed."""
@@ -151,18 +160,38 @@ class _Reader:
         path: tuple[str, ...],
         outer: Any,
     ) -> Any:
-        changed: dict[Any, Any] = {}
+        result = value
         for name, info in infos.items():
             for keys in input_keys(tp, name, info, outer):
-                if keys[0] not in value:
+                found, old = _lookup(value, keys)
+                if not found:
                     continue
-                if len(keys) == 1:  # an alias that is a path into the input stays as it is
-                    old = value[keys[0]]
-                    new = self.read(annotation_of(info), old, (*path, str(keys[0])), outer)
-                    if new is not old:
-                        changed[keys[0]] = new
+                at = (*path, *map(str, keys))
+                new = self.read(annotation_of(info), old, at, outer)
+                if new is not old:
+                    result = _put(result, keys, new)
                 break
-        return {**value, **changed} if changed else value
+        return result
+
+
+def _lookup(node: Any, keys: InputKeys) -> tuple[bool, Any]:
+    """Follow the keys of a field's name or alias into the input."""
+    for key in keys:
+        if (isinstance(node, Mapping) and key in node) or (
+            isinstance(node, list) and isinstance(key, int) and -len(node) <= key < len(node)
+        ):
+            node = node[key]
+        else:
+            return False, None
+    return True, node
+
+
+def _put(node: Any, keys: InputKeys, value: Any) -> Any:
+    """Return a copy of ``node`` with ``value`` at ``keys``."""
+    copy: Any = list(node) if isinstance(node, list) else dict(node)
+    key: Any = keys[0]
+    copy[key] = value if len(keys) == 1 else _put(copy[key], keys[1:], value)
+    return copy
 
 
 def read_moments(

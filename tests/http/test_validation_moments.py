@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from pydantic import AwareDatetime, BaseModel, NaiveDatetime, model_validator
+from pydantic import (
+    AliasPath,
+    AwareDatetime,
+    BaseModel,
+    Field,
+    NaiveDatetime,
+    model_validator,
+)
 
 from karu import Options, Routes
 from karu.config.models import AppConfig, Config
 from karu.dates import from_wall_time, to_datetime_local
 from karu.testing import TestClient
 from karu.validation import Custom, field, validate_request
+from karu.validation._moments import read_moments
+from karu.view import ViewEngine
+from karu.view._ssr_helpers import register_ssr_helpers
 from karu.web import Request, Response, json_response
 
 _ZONE = "Europe/Vienna"
+_OLD = "1890-01-01T10:00"
 
 
 class _Item(BaseModel):
@@ -142,6 +155,64 @@ async def test_a_moment_that_utc_cannot_hold_is_refused() -> None:
         )
         assert response.status_code == 422, value
         assert "The due at field is out of range." in response.json()["errors"]["due_at"]
+
+
+async def test_a_time_before_standard_time_is_accepted() -> None:
+    response = await _send("/visits", data={"due_at": "2001-01-02T10:00", "seen_at": _OLD})
+    assert response.json()["seen_at"] == "1890-01-01T08:54:39+00:00"
+
+
+type _List[T] = list[T]
+type _Nest[T] = list[_Nest[T]]
+
+
+class _Aliased(BaseModel):
+    numbers: _List[int] = []
+    times: _List[datetime] = []
+    tree: _Nest[int] = []
+
+
+class _Path(BaseModel):
+    at: datetime = Field(validation_alias=AliasPath("meta", "at"))
+
+
+async def test_generic_aliases_and_alias_paths_are_followed() -> None:
+    zone = ZoneInfo(_ZONE)
+    read, problems = read_moments(
+        _Aliased, {"times": ["2026-07-01T10:00"], "tree": [[]]}, zone, strict=False
+    )
+    assert read["times"] == ["2026-07-01T10:00:00+02:00"]
+    assert not problems
+    read, problems = read_moments(_Path, {"meta": {"at": "2026-07-01T10:00"}}, zone, strict=True)
+    assert read == {"meta": {"at": "2026-07-01T10:00:00+02:00"}}
+    assert [problem.path for problem in problems] == ["meta.at"]
+
+
+async def _search(request: Request) -> Response:
+    found = await request.validate_query(_Item)
+    return json_response({"at": found.at.astimezone(UTC).isoformat()})
+
+
+async def test_a_query_string_and_a_precognition_request_come_from_a_page() -> None:
+    def register(r: Any) -> None:
+        r.get("/search", _search)
+        r.post("/check", _store).precognitive()
+
+    options = replace(_options(), routes=Routes(web=register))
+    async with TestClient(options) as client:
+        found = await client.get("/search?at=2026-07-01T10:00")
+        assert found.json() == {"at": "2026-07-01T08:00:00+00:00"}
+        checked = await client.without_csrf().post(
+            "/check", json={"due_at": "2026-07-01T10:00"}, headers={"Precognition": "true"}
+        )
+        assert checked.status_code == 204
+
+
+def test_the_template_filter_fills_a_datetime_local_input() -> None:
+    engine = ViewEngine(".")
+    register_ssr_helpers(engine)
+    template = engine.env.from_string("{{ at|datetime_local }}")
+    assert template.render(at=datetime(2026, 7, 1, 8, 30, tzinfo=UTC)) == "2026-07-01T08:30"
 
 
 def test_wall_time_helpers() -> None:

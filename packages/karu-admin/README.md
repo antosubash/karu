@@ -374,6 +374,8 @@ AdminPackage(can_enter=lambda user: user.is_staff)
 
 The list of members then only counts if your function asks for it with `await is_member(user)`. The commands tell you when your function decides otherwise.
 
+`is_member` also works as the rule of other packages. With `PagesPackage(can_edit=is_member)` or `ContentPackage(can_edit=is_member)`, whoever `admin:grant` let in may use the page builder or the content studio too.
+
 ## What it brings
 
 - **Option `resources`:** the models to show.

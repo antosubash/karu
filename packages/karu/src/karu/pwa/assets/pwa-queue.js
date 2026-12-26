@@ -70,6 +70,7 @@
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
     sent = failed = false; // that was somebody else's
+    pwa.update({ correcting: null });
     await wake();
   }
 
@@ -173,27 +174,52 @@
     return { type: "application/x-www-form-urlencoded", body: fields.toString() };
   }
 
+  /** What a correction was for has been sent or deleted meanwhile, so nobody knows if it is
+   *  still wanted. */
+  class SettledError extends Error {
+    name = "SettledError";
+  }
+
   async function keep(
-    { url, method = "POST", data = {}, label = "", id = crypto.randomUUID() },
+    {
+      url,
+      method = "POST",
+      data = {},
+      label = "",
+      id = crypto.randomUUID(),
+      page,
+      about,
+      corrects,
+    },
     fields,
   ) {
+    const opens = page && new URL(page, document.baseURI);
+    if (opens && opens.origin !== location.origin) {
+      throw new TypeError("The page of a form must be of this site.");
+    }
     const target = new URL(url, document.baseURI);
     const verb = method.toUpperCase();
     if (target.origin !== location.origin) throw new TypeError("Only forms of this site can wait.");
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
-    const form = { id, url: target.href, method: verb, label, fields, ...encode(data) };
+    const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
+    Object.assign(form, encode(data));
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
-    if (!(await ask("add", { form: { ...form, owner: mark, session: owner.session } }))) {
-      throw new Error("There is no room for another form.");
-    }
+    const own = { ...form, owner: mark, session: owner.session };
+    const added = await ask("add", { form: own, corrects });
+    if (!added) throw new Error("There is no room for another form.");
+    if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
   }
 
-  async function queue(form, fields) {
-    failed = false;
+  function setFailed(value) {
+    failed = value;
     pwa.update({ queue: Object.freeze({ ...pwa.state.queue, failed }) });
+  }
+
+  async function queue(form, fields) {
+    setFailed(false);
     try {
       await soon();
       return await keep(form, fields);
@@ -203,7 +229,7 @@
     } finally {
       // A form that is stored stays stored, also when the page can't count the forms now.
       if (registration) await refresh().catch((error) => console.debug("Karu PWA:", error));
-      else pwa.update({ queue: Object.freeze({ ...pwa.state.queue, failed }) });
+      else setFailed(failed);
     }
   }
 
@@ -211,8 +237,20 @@
     /** Keep a form and send it as soon as the server answers. Resolves to its id.
      *
      * If you have tried to send it yourself, with an `X-Karu-Submission` header, give that `id`:
-     * then `OncePerSubmission()` knows a form whose answer got lost on the way. */
+     * then `OncePerSubmission()` knows a form whose answer got lost on the way.
+     *
+     * With `corrects`, the id of a refused form, this one takes its place. If that one was sent or
+     * deleted meanwhile, the error's `name` is "SettledError". */
     queue: (form) => queue(form),
+
+    /** For Karu's own scripts: what a form of the page is about, such as a line of a table. */
+    aboutOf: (form) =>
+      JSON.stringify(
+        Array.from(form.elements)
+          .filter(({ type, name }) => type === "hidden" && name && name !== "_token")
+          .map(({ name, value }) => [name, value])
+          .sort(),
+      ),
 
     /** The forms of the signed-in user that are waiting or were refused, oldest first.
      *
@@ -371,16 +409,40 @@
     const target = setting(form, button, "action") || location.href;
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
+    const page = location.href;
+    const about = pwa.aboutOf(form);
+    // A message about an earlier correction would hide what comes of this form.
+    if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
+    const { pwaCorrects: corrects } = form.dataset;
+    if (corrects) {
+      // Always through the worker, which puts it in the place of the refused one at once.
+      let state = null;
+      try {
+        const id = await queue({ corrects, url, data, label, page, about }, fields);
+        leave(form, { id, url, data });
+      } catch (error) {
+        if (error.name !== "SettledError") throw error;
+        setFailed(false); // the person decides whether to send it as a new one
+        state = "settled";
+      }
+      delete form.dataset.pwaCorrects;
+      return pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
+    }
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
     const connected = await pwa.connected();
     if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
     let id;
     try {
-      id = await queue({ url, data, label }, fields);
+      id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
       if (connected) return pass(form, button); // there is no room to queue behind the others
       throw error;
     }
+    leave(form, { id, url, data });
+  }
+
+  /** Empty a form that is kept, or remember what it shows. */
+  function leave(form, { id, url, data }) {
     const options = { bubbles: true, cancelable: true, detail: { id } };
     if (!form.dispatchEvent(new CustomEvent("karu:queued", options))) return;
     if (!form.matches("[data-pwa-keep]") && isBlankAfterReset(form)) {

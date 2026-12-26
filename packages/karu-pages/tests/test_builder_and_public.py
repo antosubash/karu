@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import re
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 
 from karu import Options, Routes
 from karu.routing import Router
 from karu.web import Request, Response
+from karu_admin import AdminPackage, is_member
 from pages_app import (
     Browser,
     User,
@@ -33,6 +35,19 @@ async def test_access_is_fail_closed_by_default() -> None:
         await sign_in(client, email="ada@example.com")
         (await client.get("/builder")).assert_forbidden()
         (await client.get("/builder/new")).assert_forbidden()
+
+
+async def test_is_member_of_the_admin_panel_works_as_can_edit() -> None:
+    options = app_options(PagesPackage(can_edit=is_member))
+    app = replace(options, packages=(*options.packages, AdminPackage()))
+    async with Browser(app) as client, client.refresh_database():
+        await create_user(client, is_editor=False)
+        await sign_in(client)
+        (await client.get("/builder")).assert_forbidden()
+
+        (await client.command().run("admin:grant", "ada@example.com")).assert_success()
+
+        (await client.get("/builder")).assert_ok()
 
 
 async def test_one_network_cannot_try_account_after_account() -> None:

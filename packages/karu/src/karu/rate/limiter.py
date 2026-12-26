@@ -217,6 +217,20 @@ class RateLimiter:
             limit=max_attempts,
         )
 
+    async def first_refusal(self, key: str, retry_after: float) -> bool:
+        """Return True for one caller only until ``retry_after`` seconds have passed.
+
+        For what must happen once when a key is refused, such as writing a log line, however many
+        requests follow and whichever process gets them.
+        """
+        try:
+            return bool(
+                await self._store.add(f"karu:refused:{key}", 1, ttl=clamp_decay(retry_after))
+            )
+        except Exception as exc:  # a line that is missing must not change the answer
+            _logger.debug("Could not mark the refusal of a rate limit key: %s", exc)
+            return False
+
     async def clear(self, key: str) -> None:
         """Reset all attempts for key."""
         await self._store.forget(key)

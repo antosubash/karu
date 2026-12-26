@@ -82,6 +82,14 @@ async def test_guessing_is_throttled(client: Browser) -> None:
     (await client.get("/admin")).assert_redirect("/admin/login")
 
 
+async def test_one_network_cannot_try_account_after_account(client: Browser) -> None:
+    await _user(client, admin=True)
+    for number in range(20):
+        (await _sign_in(client, f"user{number}@example.com")).assert_redirect("/admin/login")
+    (await _sign_in(client, "ada@example.com")).assert_status(429)
+    (await client.get("/admin")).assert_redirect("/admin/login")
+
+
 async def test_a_form_from_another_site_is_refused(client: Browser) -> None:
     await _user(client, admin=True)
     form = {"email": "ada@example.com", "password": PASSWORD}

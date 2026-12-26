@@ -143,6 +143,45 @@ Karu automatically redacts values whose key matches or ends with any name in `ka
 - A row that a PostgreSQL error quotes (`Failing row contains (...)`) is redacted, and so are the values of `Key (api_token)=(...)` when a column has a secret name.
 - Use `log.with_hidden(key=val)` for scope-bound attributes that should not appear on normal log lines.
 
+### Security Events
+
+Karu writes these warnings without any setup:
+
+| Line | When |
+| --- | --- |
+| `auth.login.failed` | A `SessionGuard` refused a password, in your app, the admin panel or the page builder. `user_id` and `user_type` are there if the account exists. |
+| `auth.login.throttled` | `attempt_throttled()` refused to check, because of too many tries. |
+| `http.request.throttled` | `Throttle` answered `429`, with its `limit`, and the `user` if someone is signed in. |
+
+Each has the `client` address, the `route`, `request_id`, `method` and `path`. The two lines about a limit are written once per window and key, not for every request. None has the password or the address that was typed, because people type passwords into that field too. Behind a proxy, set `TRUSTED_PROXIES`, or `client` is the proxy.
+
+To be told at once, listen to the [login events](validation-and-security.md), `LoginFailed` and `LoginThrottled`. A listener runs for every refused try, so limit how often it sends, and don't pass on `event.email`:
+
+```python
+from karu import current_app
+from karu.auth import LoginThrottled
+from karu.mail import Email
+from karu.package import Registrar
+
+
+async def alert_on_refused_logins(event: LoginThrottled) -> None:
+    app = current_app()
+    if app is None or not await app.cache.add("alert:logins", True, ttl=3600):
+        return  # sent within the last hour
+    await app.mail.queue(
+        Email()
+        .to("ops@example.com")
+        .subject("Logins are being refused")
+        .text("Search the log for auth.login.throttled.")
+    )
+
+
+def register(registrar: Registrar) -> None:
+    registrar.listen(LoginThrottled, alert_on_refused_logins)
+```
+
+For anything else, such as a rise in `401` or `403` answers, set up alerts in the system that collects your log.
+
 ### Standard Library `logging` Bridge
 
 When running via `karu.run()` or an ASGI server, Python's `logging` module forwards records into the app logger with a `logger` field unless you configured the root logger beforehand or supplied `Options(logger=...)`. `karu` and `app` follow `LOG_LEVEL`; third-party loggers stay at `WARNING` by default so libraries do not log full URLs at `INFO`.

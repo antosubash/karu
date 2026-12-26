@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from functools import partial
+from operator import attrgetter
 
 from karu.auth import Authenticate, via
 from karu.brand import ThemeStylesheet
@@ -97,12 +98,16 @@ def routes_at(
 
 def _pages(router: Router, *, path: str, added: Sequence[AdminPages]) -> None:
     router.get("/login", sessions.create).name("login")
-    router.post("/login", sessions.store).name("login.store")
+    # attempt_throttled() counts one address of an account, this one network's tries of all, also
+    # those of someone who is signed in.
+    router.post("/login", sessions.store).middleware(
+        Throttle(20, 60, prefix="admin_login", key_fn=attrgetter("ip_network"))
+    ).name("login.store")
     router.post("/logout", sessions.destroy).name("logout")
     router.get("/setup", setups.create).name("setup")
-    router.post("/setup", setups.store).middleware(Throttle(20, 60, prefix="admin_setup")).name(
-        "setup.store"
-    )
+    router.post("/setup", setups.store).middleware(
+        Throttle(20, 60, prefix="admin_setup", key_fn=attrgetter("ip_network"))
+    ).name("setup.store")
     router.middleware(Authenticate(redirect_to=login_address), RequireAccess()).group(
         partial(_private_pages, path=path, added=added)
     )

@@ -50,6 +50,7 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
 
 ## The editor
 
+- **Limited sign-ins:** One network gets 20 attempts to sign in a minute, and 5 for one account. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one network.
 - **Unsaved work stays.** Changes are also kept in the browser's local storage until the server has them, apart for each signed-in person, and offered back after a reload. If the session ends, the editor asks you to sign in in a new tab and then retries.
 - **Refused values** are shown on their block and field. A custom `Component` needs nothing for this: `min_value`, `max_value`, `required` and the other `Prop` rules are enough.
 - **Synced sections** open in the same editor. They have no drafts: saving one changes every page that uses it. A section can show others, up to 20 levels deep. The content of a page renders at most 2,000 blocks and about 5 MB of HTML, and so do its header and its footer; what is beyond that is left out, with a warning in the log.

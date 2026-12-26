@@ -13,8 +13,8 @@ msgstr "Página Acerca de"
 msgid "Actions"
 msgstr "Acciones"
 
-msgid "Add an image URL in the inspector"
-msgstr "Añade una URL de imagen en el inspector"
+msgid "Add an image URL in the settings panel"
+msgstr "Añade una URL de imagen en el panel de ajustes"
 
 msgid "Add item"
 msgstr "Añadir elemento"
@@ -117,9 +117,6 @@ msgstr "Encabezado, párrafos de historia y estadísticas clave."
 
 msgid "Hero banner, feature cards, and call to action."
 msgstr "Banner principal, tarjetas de características y llamada a la acción."
-
-msgid "Inspector"
-msgstr "Inspector"
 
 msgid "Item"
 msgstr "Elemento"
@@ -1102,11 +1099,11 @@ msgstr "Contorno"
 msgid "Pagination"
 msgstr "Paginación"
 
-msgid "Paste a YouTube, Vimeo, Loom, or MP4/WebM video URL in the Inspector"
-msgstr "Pega una URL de YouTube, Vimeo, Loom o MP4/WebM en el inspector"
+msgid "Paste a YouTube, Vimeo, Loom, or MP4/WebM video URL in the settings panel"
+msgstr "Pega una URL de YouTube, Vimeo, Loom o MP4/WebM en el panel de ajustes"
 
-msgid "Pick a synced section slug in the Inspector to embed reusable blocks here."
-msgstr "Elige un slug de sección sincronizada en el inspector para incrustar bloques aquí."
+msgid "Pick a synced section in the settings panel to show its blocks here."
+msgstr "Elige una sección sincronizada en el panel de ajustes para mostrar sus bloques aquí."
 
 msgid "Preview link copied to clipboard"
 msgstr "Enlace de vista previa copiado"
@@ -1465,8 +1462,8 @@ msgstr "Un menú desplegable puede tener como máximo {limit} enlaces."
 msgid "A menu can hold at most {limit} top-level items."
 msgstr "Un menú puede tener como máximo {limit} elementos principales."
 
-msgid "Add footer menu columns in the Inspector."
-msgstr "Añade columnas de menú del pie en el inspector."
+msgid "Add footer menu columns in the settings panel."
+msgstr "Añade columnas de menú del pie en el panel de ajustes."
 
 msgid "Add link"
 msgstr "Añadir enlace"
@@ -1699,8 +1696,8 @@ msgstr "Ninguno (ocultar encabezado)"
 msgid "Open in new tab"
 msgstr "Abrir en pestaña nueva"
 
-msgid "Pick a menu slug in the Inspector to show links."
-msgstr "Elige un slug de menú en el inspector para mostrar enlaces."
+msgid "Pick a menu in the settings panel to show links."
+msgstr "Elige un menú en el panel de ajustes para mostrar enlaces."
 
 msgid "Pick a valid page slug for this menu item."
 msgstr "Elige un slug de página válido para este elemento."
@@ -1788,8 +1785,8 @@ msgstr "Paneles"
 msgid "Toggle components panel"
 msgstr "Mostrar u ocultar el panel de componentes"
 
-msgid "Toggle inspector panel"
-msgstr "Mostrar u ocultar el panel del inspector"
+msgid "Toggle settings panel"
+msgstr "Mostrar u ocultar el panel de ajustes"
 
 msgid "An export of this site would have problems:"
 msgstr "Una exportación de este sitio tendría problemas:"

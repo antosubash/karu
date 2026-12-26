@@ -126,14 +126,14 @@ body.kp-editor-body {
 
 /* Pills & Alerts */
 .kp-pill {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
   padding: 0.16rem 0.58rem;
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 600;
-  text-transform: capitalize;
 }
+/* One capital at the start, so that "published" reads "Published" and a sentence stays one. */
+.kp-pill::first-letter { text-transform: uppercase; }
 .kp-pill-published { background: var(--ui-ok-bg); color: var(--ui-ok); }
 .kp-pill-draft { background: var(--ui-warn-bg); color: var(--ui-warn); }
 
@@ -355,13 +355,15 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
 }
 
 .kp-toolbar {
-  height: 54px;
+  min-height: 54px;
   flex-shrink: 0;
   display: flex;
+  /* A second row when the status, schedule and buttons don't fit: none may leave the screen. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0 0.9rem;
+  gap: 0.45rem 0.75rem;
+  padding: 0.45rem 0.9rem;
   background: var(--ui-panel);
   border-bottom: 1px solid var(--ui-line);
 }
@@ -371,6 +373,10 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   gap: 0.45rem;
   min-width: 0;
 }
+/* The title and its status take the room that is left, and shrink before the buttons move. */
+.kp-toolbar-group:first-child { flex: 1 1 18rem; }
+.kp-toolbar-group:first-child > a { flex-shrink: 0; }
+.kp-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .kp-page-meta {
   display: flex;
   align-items: baseline;
@@ -383,16 +389,22 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 14rem;
+  min-width: 6rem;
 }
 .kp-toolbar-slug {
   font-family: var(--ui-mono);
   font-size: 0.78rem;
   color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .kp-save-state {
   font-size: 0.8rem;
   color: var(--ui-muted);
   padding-inline: 0.35rem;
+  white-space: nowrap;
 }
 .kp-save-state.is-dirty { color: var(--ui-warn); font-weight: 600; }
 .kp-save-state.is-error { color: var(--ui-danger); font-weight: 600; }
@@ -1071,8 +1083,6 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
 }
 
 @media (max-width: 64rem) {
-  .kp-toolbar { height: auto; flex-wrap: wrap; padding-block: 0.45rem; }
-  .kp-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
   .kp-viewport-group,
   .kp-panel-toggles { display: none; }
   .kp-drawer-toggles { display: flex; }
@@ -1111,9 +1121,15 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
 
 @media (max-width: 48rem) {
   .kp-sync-grid { grid-template-columns: minmax(0, 1fr); }
-  .kp-toolbar-slug,
-  #kp-preview-link { display: none; }
+  .kp-toolbar-slug { display: none; }
   .kp-toolbar-title { max-width: 9rem; }
+  .kp-toolbar { padding-inline: 0.6rem; gap: 0.4rem; justify-content: flex-start; }
+  .kp-toolbar-group { gap: 0.3rem; }
+  .kp-toolbar-group:first-child { flex-basis: 100%; flex-wrap: wrap; }
+  /* The drawer and action buttons flow as one, so that they take two rows rather than three. */
+  .kp-drawer-toggles,
+  .kp-toolbar-actions { display: contents; }
+  .kp-save-state { margin-inline-start: auto; }
   .kp-topbar { padding-inline: 0.75rem; }
   /* Lists become cards, so no action is off screen. */
   .kp-table-wrap { border: 0; background: transparent; overflow: visible; }

@@ -771,6 +771,10 @@
       } else {
         publishBtn.textContent = labels.publish || "Publish";
       }
+      // Taking a page offline is never the button an editor reaches for by habit.
+      const offline = state.page.is_published && !state.page.has_unpublished_changes;
+      publishBtn.classList.toggle("kp-ui-btn-primary", !offline);
+      publishBtn.classList.toggle("kp-ui-btn-ghost", offline);
     }
     if (unpublishBtn) {
       unpublishBtn.classList.toggle("kp-hidden", !state.page.is_published);

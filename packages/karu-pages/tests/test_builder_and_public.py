@@ -389,6 +389,28 @@ async def test_a_new_page_needs_only_a_title() -> None:
         assert created.headers["location"].endswith("/edit")
 
 
+async def test_taking_a_page_offline_is_not_the_main_button() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+        token = _extract_hidden_token((await client.get("/builder/new")).text)
+        created = await client.post("/builder/new", data={"_token": token, "title": "Launch"})
+        editor = created.headers["location"]
+        button = 'id="kp-publish-btn" class="kp-ui-btn kp-ui-btn-{} kp-ui-btn-sm"'
+        assert button.format("primary") in (await client.get(editor)).text
+
+        published = await client.post(
+            editor.removesuffix("/edit") + "/publish",
+            json={},
+            headers={"X-CSRF-Token": token, "Accept": "application/json"},
+        )
+        published.assert_ok()
+        assert button.format("ghost") in (await client.get(editor)).text
+
+
 async def test_builder_management_views_share_consistent_navigation_and_studio_panel_toggles() -> (
     None
 ):

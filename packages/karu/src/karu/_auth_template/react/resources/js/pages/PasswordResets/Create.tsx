@@ -19,6 +19,7 @@ export default function Create() {
         }}
       >
         <TextField
+          name="email"
           label={_("Email")}
           type="email"
           autoComplete="username"

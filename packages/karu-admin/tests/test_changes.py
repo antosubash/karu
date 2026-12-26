@@ -865,3 +865,12 @@ def test_custom_type_decorators_over_other_impls_build_forms() -> None:
     dumped = validated.model_dump()
     assert dumped["raw_text"] == "longer than four bytes"
     assert dumped["approx"] == Decimal("12345.6789")
+
+
+async def test_a_time_that_the_clocks_skip_is_refused() -> None:
+    """In Vienna the clocks go from 2:00 to 3:00 on this day."""
+    url, events = "sqlite+aiosqlite:///:memory:", Resource(Event, **OPEN)
+    async with _open(url, events, APP_TIMEZONE="Europe/Vienna") as client:
+        sent = {**MINIMAL, "starts_at": "2026-03-29T02:30"}
+        page = (await client.post(NEW, data=sent)).assert_status(422)
+        page.assert_see_text("can't be read").assert_see("2026-03-29T02:30")

@@ -74,7 +74,7 @@ class Post(orm.Timestamps, orm.SoftDeletes, Base):
 - Hidden from output: `mapped_column(info=orm.HIDDEN)`. Encrypted: `orm.EncryptedText`. JSON: `orm.Json`. Dates: `orm.UtcDateTime`. Time of day: `orm.TimeOfDay`. Decimals: `orm.Numeric(10, 2)`.
 - Soft-deleted rows are left out; add `.execution_options(with_trashed=True)` to see them. `session.delete()` soft deletes, and `await orm.force_delete(session, post)` removes the row.
 - Events: listen for `Creating`, `Created`, `Updating`, ... in `karu.orm`, or define `before_create`, `after_save`, ... on the model. `orm.muted()` turns them off.
-- Lists: `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate`, `orm.cursor_paginate`. Route binding: `await orm.from_route(session, Post, request)`.
+- Lists: `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate`, `orm.cursor_paginate(session, query, cursor=request.query_params.get("cursor"))` (without `cursor=`, the request's `?cursor=` is ignored and every call returns the first page). Route binding: `await orm.from_route(session, Post, request)`.
 - There is no relation to several kinds of model at once. Use one foreign key or link table per kind.
 
 ## Pagination, Factories, Seeders & `RefreshDatabase`

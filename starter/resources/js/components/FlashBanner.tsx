@@ -57,54 +57,55 @@ export function FlashBanner({ children }: FlashBannerProps) {
 
   return (
     <>
-      {/* Always in the page, because a screen reader only reads what changes inside it. */}
-      <p
-        aria-live="polite"
-        className={
-          online
-            ? "sr-only"
-            : "pointer-events-none fixed inset-x-4 top-[max(1rem,env(safe-area-inset-top))] z-50 mx-auto max-w-xl rounded-lg border bg-warning-surface px-4 py-3 text-center text-sm font-medium text-warning shadow-lg"
-        }
-      >
-        {online ? "" : _("You are offline.")}
-      </p>
-      {!isDismissed && (errorMessage || statusMessage) ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
-          {errorMessage ? (
-            <div
-              role="alert"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-danger-surface px-4 py-3 text-sm font-medium text-danger shadow-lg"
+      {/* At the end of the screen, above Karu's own notice, so it never covers the header. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+var(--karu-pwa-notice,0px))] z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
+        {/* Always in the page, because a screen reader only reads what changes inside it. */}
+        <p
+          aria-live="polite"
+          className={
+            online
+              ? "sr-only"
+              : "rounded-lg border bg-warning-surface px-4 py-3 text-center text-sm font-medium text-warning shadow-lg"
+          }
+        >
+          {online ? "" : _("You are offline.")}
+        </p>
+        {!isDismissed && errorMessage ? (
+          <div
+            role="alert"
+            className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-danger-surface px-4 py-3 text-sm font-medium text-danger shadow-lg"
+          >
+            <span className="min-w-0 wrap-anywhere">{errorMessage}</span>
+            <button
+              type="button"
+              onClick={dismiss}
+              aria-label={_("Dismiss")}
+              className="-my-3 -me-3 inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
             >
-              <span className="min-w-0 wrap-anywhere">{errorMessage}</span>
-              <button
-                type="button"
-                onClick={dismiss}
-                aria-label={_("Dismiss")}
-                className="-my-3 -me-3 inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
-              >
-                <span aria-hidden="true">×</span>
-              </button>
-            </div>
-          ) : null}
-          {statusMessage ? (
-            <div
-              role="status"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-success-surface px-4 py-3 text-sm font-medium text-success shadow-lg"
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        ) : null}
+        {!isDismissed && statusMessage ? (
+          <div
+            role="status"
+            className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-success-surface px-4 py-3 text-sm font-medium text-success shadow-lg"
+          >
+            <span className="min-w-0 wrap-anywhere">{statusMessage}</span>
+            <button
+              type="button"
+              onClick={dismiss}
+              aria-label={_("Dismiss")}
+              className="-my-3 -me-3 inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
             >
-              <span className="min-w-0 wrap-anywhere">{statusMessage}</span>
-              <button
-                type="button"
-                onClick={dismiss}
-                aria-label={_("Dismiss")}
-                className="-my-3 -me-3 inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
-              >
-                <span aria-hidden="true">×</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
       {children}
+      {/* Room to scroll the end of the page clear of it. */}
+      {online ? null : <div aria-hidden="true" className="h-20" />}
     </>
   );
 }

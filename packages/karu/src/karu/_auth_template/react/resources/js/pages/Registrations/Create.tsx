@@ -18,6 +18,7 @@ export default function Create() {
         }}
       >
         <TextField
+          name="name"
           label={_("Name")}
           autoComplete="name"
           value={form.data.name}
@@ -25,6 +26,7 @@ export default function Create() {
           errors={form.errors.name}
         />
         <TextField
+          name="email"
           label={_("Email")}
           type="email"
           autoComplete="username"
@@ -33,6 +35,7 @@ export default function Create() {
           errors={form.errors.email}
         />
         <TextField
+          name="password"
           label={_("Password")}
           type="password"
           autoComplete="new-password"
@@ -41,6 +44,7 @@ export default function Create() {
           errors={form.errors.password}
         />
         <TextField
+          name="password_confirmation"
           label={_("Password again")}
           type="password"
           autoComplete="new-password"

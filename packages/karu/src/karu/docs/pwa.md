@@ -80,20 +80,23 @@ Mark elements with these attributes. Give them `hidden`: Karu shows them when th
 
 ```html
 <button type="button" data-pwa-install hidden>Install the app</button>
-<p data-pwa-install-help hidden>Open the share menu and choose "Add to Home Screen".</p>
+<p data-pwa-install-help hidden>
+  Open the share menu and choose "Add to Home Screen".
+  <button type="button" data-pwa-install-dismiss>Dismiss</button>
+</p>
 <button type="button" data-pwa-share hidden>Share</button>
 <p role="status" data-pwa-offline hidden>You are offline.</p>
 ```
 
-Put them where nothing moves when they appear, such as the end of the page, or `position: fixed`. A class that sets `display` shows an element although it is `hidden`, so add `[hidden] { display: none; }` to your CSS. Tailwind has that rule.
+Put them where nothing moves when they appear, such as the end of the page, or `position: fixed`. Don't let them cover the header, where people log out. New apps have the offline notice after the content (server-rendered) or at the end of the screen (React), and always above [Karu's own notice](#what-people-see). A class that sets `display` shows an element although it is `hidden`, so add `[hidden] { display: none; }` to your CSS. Tailwind has that rule.
 
-`data-pwa-install-help` is for iPhones and iPads, where only people can install an app. `data-pwa-share` shares the page, or what `data-url`, `data-title` and `data-text` say.
+`data-pwa-install-help` is for iPhones and iPads, where only people can install an app. A button with `data-pwa-install-dismiss` in it hides it for good on this device. `data-pwa-share` shares the page, or what `data-url`, `data-title` and `data-text` say.
 
-In your own scripts, use `window.karuPwa`. It has a `state` (`installed`, `canInstall`, `installByHand`, `canShare`, `online`), a `change` event, and the methods `install()` and `share()`, which you call from a click. Call `offerInstall()` once if you show an install button of your own. The script of `pwa_head()` can run after your bundle, so don't read `window.karuPwa` when a module loads.
+In your own scripts, use `window.karuPwa`. It has a `state` (`installed`, `canInstall`, `installByHand`, `canShare`, `online`), a `change` event, and the methods `install()` and `share()`, which you call from a click, and `dismissInstall()`, after which `installByHand` is `false`. Call `offerInstall()` once if you show an install button of your own. The script of `pwa_head()` can run after your bundle, so don't read `window.karuPwa` when a module loads.
 
 ### In React
 
-A new React app has `usePwa()` in `resources/js/hooks/usePwa.ts`. It returns the `state` and `install()`, and works while the server renders the page. `components/InstallApp.tsx` is the install button, and `components/FlashBanner.tsx` shows the offline notice.
+A new React app has `usePwa()` in `resources/js/hooks/usePwa.ts`. It returns the `state`, `install()` and `dismissInstall()`, and works while the server renders the page. `components/InstallApp.tsx` is the install button, and `components/FlashBanner.tsx` shows the offline notice.
 
 ```tsx
 const { online, canInstall, install } = usePwa();
@@ -130,14 +133,16 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 ### What People See
 
-`pwa_head()` also brings a small notice at the end of the screen, on every page that knows its user. (The offline page and [`shareable()`](http-and-routing.md) pages are the same for everyone, so they can't tell.) The notice says that a form is saved on the device, that the session has expired and people have to log in again, that everything is sent, or that something was not accepted. Its button opens a list of the forms that wait or were refused, with what was typed, the reason of a refusal, and buttons to try again and to delete. You add nothing for this. The notice has the colors and font of your `Brand`, and its texts are in the `karu` domain of your [translations](localization.md).
+`pwa_head()` also brings a small notice at the end of the screen, on every page that knows its user. (The offline page and [`shareable()`](http-and-routing.md) pages are the same for everyone, so they can't tell.) The notice says that a form is saved on the device, that the session has expired and people have to log in again, that everything is sent, or that something was not accepted. Its button opens a list of the forms that wait or were refused, with what was typed, the reason of a refusal, and buttons to correct, to try again and to delete. You add nothing for this. The notice has the colors and font of your `Brand`, and its texts are in the `karu` domain of your [translations](localization.md).
 
 - `<button type="button" data-pwa-queue-open hidden>Waiting forms</button>` opens the list from your own menu. It shows while there is something in the list. Scripts call `karuPwa.showQueue()`.
 - To show a message in your page and not in the notice, add an element with `hidden` and `data-pwa-queue-status`, which is `waiting`, `expired`, `sent`, `refused` or `failed` (the form could not be saved). The notice still shows for a refused form and an expired session, because people have to do something then.
-- While the notice shows, the CSS property `--karu-pwa-notice` on `<html>` is its height. Use it to keep what you have at the end of the screen clear of it, such as `bottom: calc(1rem + var(--karu-pwa-notice, 0px))`.
+- While the notice shows, the CSS property `--karu-pwa-notice` on `<html>` is its height, with a small gap. Use it to keep what you have at the end of the screen clear of it, such as `bottom: calc(1rem + var(--karu-pwa-notice, 0px))`.
 - `PWA(form_notice=False)` leaves out the notice and the list. Then show both yourself, with [`karuPwa.queued()`](#from-your-own-scripts), or people take a form for lost and type it again.
 
 All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.
+
+"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
 
 ### What Stays in the Form
 
@@ -185,7 +190,7 @@ if (await karuPwa.connected()) form.post("/orders");
 else await karuPwa.queue({ url: "/orders", data: form.data, label: "New order" });
 ```
 
-`queue()` takes `url`, `method` (`"POST"`), `data` (an object, which is sent as JSON, or a `FormData`) and `label`. It resolves to the id of the form, and throws an error if the form can't be stored. Don't give it passwords: it can't tell.
+`queue()` takes `url`, `method` (`"POST"`), `data` (an object, which is sent as JSON, or a `FormData`), `label` and `page`. It resolves to the id of the form, and throws an error if the form can't be stored. Don't give it passwords: it can't tell.
 
 You can also send first, and queue when that fails. The server may have handled the form by then, so send an id of your own and give it to `queue()` too. `OncePerSubmission()` then handles the form once:
 
@@ -201,7 +206,8 @@ form.post("/orders", {
 ```
 
 - `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. One from a form in a page also has `fields`, pairs of a label and a text as the person saw them. When its `isOfThisVisit` is false, another guest may have typed it, so don't show its `data`. A refused one also has `status`, `message` and `errors`.
-- `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is. To correct one, fill a form with its `data` and discard it.
+- `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is.
+- To let people correct a refused form, give `queue()` the `page` that has your form, such as `"/orders/new"`. The button "Correct" in Karu's list then opens it. Your page asks `await karuPwa.toCorrect()` for the refused form, or `null`, and fills in its `data`. Ask each time the page opens, and give its `id` to `queue()` as `corrects`: the correction then takes its place. When the refused form was sent or deleted meanwhile, `queue()` throws an error with the `name` `"SettledError"` and stores nothing.
 - `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`), whether all have been sent (`sent`), and whether the last one could not be stored (`failed`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
 - To do something else with a form of the page once it is stored, listen to its `karu:queued` event and call `preventDefault()`. Then it isn't emptied.
 

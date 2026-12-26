@@ -30,6 +30,7 @@ export interface QueuedForm {
   data: Record<string, unknown>;
   /** What the person saw in a form with `data-pwa-queue`: pairs of a label and a text. */
   fields?: [label: string, text: string][];
+  page?: string;
   created: number;
   /** False for a form that another guest of this device may have typed: don't show its `data`. */
   isOfThisVisit: boolean;
@@ -46,6 +47,8 @@ export interface KaruPwa extends EventTarget {
   offerInstall(): void;
   /** Ask to install. Call it from a click. */
   install(): Promise<boolean>;
+  /** Stop telling how to install the app by hand, on this device. */
+  dismissInstall(): void;
   /** Open the device's share menu. Call it from a click. */
   share(data?: ShareData): Promise<boolean>;
   /** Whether the server answers. */
@@ -56,6 +59,10 @@ export interface KaruPwa extends EventTarget {
     method?: string;
     data?: Record<string, unknown> | FormData;
     label?: string;
+    /** Where to correct it, if it is refused. That page asks `toCorrect()`. */
+    page?: string;
+    /** The id of a refused form, whose place this one takes. */
+    corrects?: string;
     /** What you sent as `X-Karu-Submission`, if you have tried it yourself. */
     id?: string;
   }): Promise<string>;
@@ -63,6 +70,8 @@ export interface KaruPwa extends EventTarget {
   queued(): Promise<QueuedForm[]>;
   discard(id: string): Promise<void>;
   retry(id: string): Promise<void>;
+  /** The refused form that this page was opened for, to fill it in. */
+  toCorrect(): Promise<QueuedForm | null>;
   /** Open Karu's list of these forms. Missing with `PWA(form_notice=False)`. */
   showQueue?(): Promise<void>;
 }

@@ -54,13 +54,19 @@ def entry_public_url(entry: ContentEntry, collection: Collection | None = None) 
     return path
 
 
-def entry_absolute_url(entry: ContentEntry, collection: Collection | None = None) -> str | None:
-    """Return the full public URL for ``entry``, including host."""
+def entry_absolute_url(
+    entry: ContentEntry, collection: Collection | None = None, *, locale: str = ""
+) -> str | None:
+    """Return the full public URL for ``entry``, including host.
+
+    ``locale`` names a translation of the entry instead of the entry itself.
+    """
     settings = services_of(Settings)
     col = collection or settings.collection(entry.collection_slug)
     if col is None:
         return None
     url = absolute_url(f"public.{col.slug}.show", entry.slug)
-    if entry.locale and entry.locale != settings.default_locale:
-        return f"{url}?{urlencode({'locale': entry.locale})}"
+    locale = locale or entry.locale
+    if locale and locale != settings.default_locale:
+        return f"{url}?{urlencode({'locale': locale})}"
     return url

@@ -376,10 +376,12 @@ async def validate[T](
     given = _Input.of(data)
     from_json = given.from_json or isinstance(given.content, bytes)
     used, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
+    rules = [*model_rules(cls), *inline_rules]
+    if failure is None and not rules and not precognitive:
+        return validated
     data = used.content
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
-    rules = [*model_rules(cls), *inline_rules]
     submitted = data
     if isinstance(data, bytes):
         submitted = _decode_or_none(data) if rules or errors else None
@@ -431,6 +433,9 @@ async def validate[T](
     return validated
 
 
+_DEFAULT_MAX_JSON_VALUES = Limits().max_values
+
+
 async def validate_request[T](
     request: Any,
     cls: type[T],
@@ -445,8 +450,9 @@ async def validate_request[T](
             "validate_request expects (request, model_cls), not (model_cls, request). "
             "Swap the arguments or call `await request.validate(ModelCls)`."
         )
-    with _running_hook():
-        await run_phase_0(cls, request)
+    if callable(getattr(cls, "authorize", None)):
+        with _running_hook():
+            await run_phase_0(cls, request)
 
     if bag == "default":
         bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
@@ -473,7 +479,10 @@ async def validate_request[T](
     elif is_json:
         raw = await request.body()
         # The raw bytes may go to Pydantic as they are, which json() never sees.
-        check_json_values(raw, (getattr(request, "limits", None) or Limits()).max_values)
+        limits = getattr(request, "limits", None)
+        check_json_values(
+            raw, limits.max_values if limits is not None else _DEFAULT_MAX_JSON_VALUES
+        )
         raw_query = getattr(request, "raw_query", None)
         has_query = bool(raw_query) if isinstance(raw_query, bytes) else bool(request.query_params)
         if not raw:

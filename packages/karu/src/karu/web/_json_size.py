@@ -22,7 +22,7 @@ def check_json_values(raw: bytes, max_values: int) -> None:
     Each value but the first follows a ``,``, ``[`` or ``{``, so one more than those outside
     strings is the count. An empty list or object adds one of its own.
     """
-    if _separators(raw, 0, len(raw)) < max_values:  # also with those inside strings
+    if len(raw) < max_values or _separators(raw, 0, len(raw)) < max_values:
         return
     count, end = 1, 0
     for number, string in enumerate(_STRING_RE.finditer(raw)):

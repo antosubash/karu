@@ -279,7 +279,7 @@ def _validate_meta(name: str, slug: str, loc: str) -> str:
     if not name or len(name) > 160:
         return _("Name must be between 1 and 160 characters.")
     if not is_valid_slug(slug) or "/" in slug:
-        return _("Use lowercase letters, numbers, and hyphens for the menu slug.")
+        return _("Use letters, numbers, and hyphens for the menu slug.")
     if not is_valid_locale(loc):
         return _("Enter a valid locale tag like 'en' or 'es'.")
     return ""

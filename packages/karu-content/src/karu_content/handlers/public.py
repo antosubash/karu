@@ -32,7 +32,13 @@ from karu_content.collections import Collection
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
-from karu_content.urls import address, collection_index_url, entry_absolute_url, entry_public_url
+from karu_content.urls import (
+    address,
+    collection_index_url,
+    entry_absolute_url,
+    entry_public_url,
+    lookup_slug,
+)
 
 _MAX_SEARCH_LEN = 200
 
@@ -66,7 +72,7 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     """Render a paginated public collection index with optional tag and search filters."""
     settings = services_of(Settings)
     collection = _collection_from_route(request, collection_slug)
-    tag_slug = request.query_params.get("tag", "").strip()
+    tag_slug = lookup_slug(request.query_params.get("tag", ""))
     # No database column holds a NUL, and SQLite refuses very long patterns.
     q = request.query_params.get("q", "").replace("\x00", "").strip()[:_MAX_SEARCH_LEN]
     try:
@@ -196,7 +202,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     """Render a published entry (Page Builder blocks or Markdown) with custom fields and tags."""
     settings = services_of(Settings)
     collection = _collection_from_route(request, collection_slug)
-    slug = request.path_value("slug").strip()
+    slug = lookup_slug(request.path_value("slug"))
     requested_locale = request.query_params.get("locale", "").strip().lower()
     target_locale = requested_locale or settings.default_locale
     ui_locale = (current_locale() or settings.default_locale).strip().lower()

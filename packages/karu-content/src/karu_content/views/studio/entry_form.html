@@ -62,6 +62,7 @@
   <div class="kc-form-group">
     <label for="tags">{{ _("Tags (comma-separated)") }}</label>
     <input id="tags" type="text" name="tags" value="{{ tags_csv if tags_csv is defined else '' }}" placeholder="{{ _('python, release, guide') }}" class="kc-input">
+    {% if errors.get('tags') %}<div class="kc-error">{{ errors['tags'] }}</div>{% endif %}
   </div>
 
   <div class="kc-form-group">

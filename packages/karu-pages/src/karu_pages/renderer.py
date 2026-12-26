@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import unicodedata
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -385,6 +386,7 @@ async def render_page(
     locale: str | None = None,
 ) -> Response:
     """Look up a published page by ``slug`` and render it with caching, ETag, and redirects."""
+    slug = unicodedata.normalize("NFC", slug)  # how slugs are stored
     settings = services_of(Settings)
     target_locale = _resolve_locale(locale)
     if template is None and settings.cache_ttl > 0:

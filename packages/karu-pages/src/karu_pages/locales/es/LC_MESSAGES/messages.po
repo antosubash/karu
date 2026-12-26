@@ -292,11 +292,11 @@ msgstr "Despublicar"
 msgid "Unsaved changes"
 msgstr "Cambios sin guardar"
 
-msgid "Use lowercase letters, numbers, and hyphens for the page slug."
-msgstr "Usa letras minúsculas, números y guiones para el slug de la página."
+msgid "Use letters, numbers, and hyphens for the page slug."
+msgstr "Usa letras, números y guiones para el slug de la página."
 
-msgid "Use lowercase letters, numbers, and hyphens for the slug."
-msgstr "Usa letras minúsculas, números y guiones para el slug."
+msgid "Use letters, numbers, and hyphens for the slug."
+msgstr "Usa letras, números y guiones para el slug."
 
 msgid "View live"
 msgstr "Ver publicada"
@@ -1264,7 +1264,7 @@ msgstr "Subir imagen"
 msgid "Uploading…"
 msgstr "Subiendo…"
 
-msgid "Use lowercase letters, numbers, and hyphens for the synced section slug."
+msgid "Use letters, numbers, and hyphens for the synced section slug."
 msgstr "Usa minúsculas, números y guiones para el slug de la sección sincronizada."
 
 msgid "Video"
@@ -1771,7 +1771,7 @@ msgstr "Abrir o cerrar el menú de navegación"
 msgid "URL"
 msgstr "URL"
 
-msgid "Use lowercase letters, numbers, and hyphens for the menu slug."
+msgid "Use letters, numbers, and hyphens for the menu slug."
 msgstr "Usa minúsculas, números y guiones para el slug del menú."
 
 msgid "Uses menu name by default"

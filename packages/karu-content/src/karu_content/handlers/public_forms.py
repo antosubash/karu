@@ -24,7 +24,7 @@ from karu_content.collections import Collection
 from karu_content.handlers.public import _render_entry_response
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
-from karu_content.urls import entry_public_url
+from karu_content.urls import entry_public_url, lookup_slug
 
 
 async def store(request: Request, *, collection_slug: str) -> Response:
@@ -37,7 +37,7 @@ async def store(request: Request, *, collection_slug: str) -> Response:
     if collection is None:
         raise NotFoundError(_("Collection not found."))
 
-    slug = request.path_value("slug").strip()
+    slug = lookup_slug(request.path_value("slug"))
     form_id = request.path_value("form_id").strip()
     raw_locale = request.query_params.get("locale", "").strip()
     target_locale = settings.default_locale

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.db import UniqueViolationError
-from karu.strings import slug as slugify
+from karu.strings import slug as ascii_slug
 from karu_pages import normalize_locale, normalize_slug
 
 from karu_content.caching import bump_content_cache_generation
@@ -23,6 +24,7 @@ from karu_content.events import EntriesSynced, EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
+from karu_content.urls import clean_slug
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +207,34 @@ def _parse_datetime(raw: object) -> datetime | None:
         return None
 
 
+_COMMAS_RE = re.compile("[,\u060c\u3001\uff0c]")  # Latin, Arabic and East Asian commas
+
+
+def split_tags(raw: str) -> list[str]:
+    """Split what was typed into a tags field, at commas of any script."""
+    return [name.strip() for name in _COMMAS_RE.split(raw) if name.strip()]
+
+
+def unusable_tags(names: list[str]) -> list[str]:
+    """Return the names that no address can be made of, such as ``!!``."""
+    return [name for name in names if not clean_slug(name, 100)]
+
+
+async def find_tag(
+    session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
+    name: str,
+) -> ContentTag | None:
+    """Return the tag that ``name`` means, or ``None``."""
+    wanted = clean_slug(name, 100)
+    tag = (await session.scalars(sa.select(ContentTag).where(ContentTag.slug == wanted))).first()
+    old = ascii_slug(name)[:100]
+    if tag is not None or old in ("", wanted):
+        return tag
+    # Tags of 0.0.8 and earlier kept only the Latin part of a name in their slug.
+    stmt = sa.select(ContentTag).where(ContentTag.slug == old, ContentTag.name == name[:80])
+    return (await session.scalars(stmt)).first()
+
+
 async def sync_entry_tags(
     session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
     entry_id: int,
@@ -212,18 +242,15 @@ async def sync_entry_tags(
 ) -> None:
     """Replace the tag associations of ``entry_id`` with ``tag_names``, creating tags as needed."""
     await session.execute(sa.delete(ContentEntryTag).where(ContentEntryTag.entry_id == entry_id))
-    seen_slugs: set[str] = set()
+    seen: set[int] = set()
     for raw_name in tag_names:
         name = str(raw_name).strip()
         if not name:
             continue
-        tag_slug = slugify(name)[:100]
-        if not tag_slug or tag_slug in seen_slugs:
+        tag_slug = clean_slug(name, 100)
+        if not tag_slug:
             continue
-        seen_slugs.add(tag_slug)
-        tag = (
-            await session.scalars(sa.select(ContentTag).where(ContentTag.slug == tag_slug))
-        ).first()
+        tag = await find_tag(session, name)
         if tag is None:
             try:
                 async with session.begin_nested():
@@ -231,11 +258,12 @@ async def sync_entry_tags(
                     session.add(tag)
                     await session.flush()
             except UniqueViolationError:
-                tag = (
-                    await session.scalars(sa.select(ContentTag).where(ContentTag.slug == tag_slug))
-                ).first()
+                tag = await find_tag(session, name)
                 if tag is None:
                     continue
+        if tag.id in seen:
+            continue
+        seen.add(tag.id)
         session.add(ContentEntryTag(entry_id=entry_id, tag_id=tag.id))
 
 
@@ -389,8 +417,10 @@ async def _upsert_markdown_entry(
 ) -> str | None:
     title = str(meta.get("title") or stem.replace("-", " ").title()).strip()[:255]
     raw_slug = str(meta.get("slug") or stem).strip()
-    clean_slug = (normalize_slug(raw_slug) or normalize_slug(stem))[:180]
-    if not clean_slug:
+    new_slug = (normalize_slug(raw_slug) or normalize_slug(stem))[:180].rstrip("-/")
+    if existing is not None and existing.slug == (ascii_slug(raw_slug) or ascii_slug(stem))[:180]:
+        new_slug = existing.slug  # synced before other scripts were kept: the address stays
+    if not new_slug:
         errors.append(f"{rel_path}: invalid slug")
         return None
     locale = normalize_locale(str(meta.get("locale") or default_locale), default=default_locale)
@@ -424,7 +454,7 @@ async def _upsert_markdown_entry(
                 sa.select(ContentEntry).where(
                     ContentEntry.collection_slug == collection.slug,
                     ContentEntry.locale == locale,
-                    ContentEntry.slug == clean_slug,
+                    ContentEntry.slug == new_slug,
                 )
             )
         ).first()
@@ -438,7 +468,7 @@ async def _upsert_markdown_entry(
         entry = ContentEntry(
             collection_slug=collection.slug,
             title=title,
-            slug=clean_slug,
+            slug=new_slug,
             locale=locale,
             summary=summary,
             body_format="markdown",
@@ -461,12 +491,12 @@ async def _upsert_markdown_entry(
                 await sync_entry_tags(session, entry.id, tag_list)
         except UniqueViolationError:
             errors.append(
-                f"{rel_path}: slug {clean_slug!r} ({locale}) collides with "
+                f"{rel_path}: slug {new_slug!r} ({locale}) collides with "
                 f"an existing entry in {collection.slug!r}"
             )
             return None
         if status == "published":
-            newly_published.append(EntryPublished(entry.id, collection.slug, clean_slug, title))
+            newly_published.append(EntryPublished(entry.id, collection.slug, new_slug, title))
         return "created"
 
     from karu_content.snapshots import record_snapshot
@@ -484,7 +514,7 @@ async def _upsert_markdown_entry(
             )
             existing.collection_slug = collection.slug
             existing.title = title
-            existing.slug = clean_slug
+            existing.slug = new_slug
             existing.locale = locale
             existing.summary = summary
             existing.body_format = "markdown"
@@ -503,10 +533,10 @@ async def _upsert_markdown_entry(
     except UniqueViolationError:
         session.expire(existing)
         errors.append(
-            f"{rel_path}: slug {clean_slug!r} ({locale}) collides with "
+            f"{rel_path}: slug {new_slug!r} ({locale}) collides with "
             f"an existing entry in {collection.slug!r}"
         )
         return None
     if status == "published" and not was_published:
-        newly_published.append(EntryPublished(existing.id, collection.slug, clean_slug, title))
+        newly_published.append(EntryPublished(existing.id, collection.slug, new_slug, title))
     return "updated"

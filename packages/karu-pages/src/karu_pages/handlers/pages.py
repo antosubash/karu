@@ -132,7 +132,7 @@ async def store(request: Request) -> Response:
     slug = normalize_slug(form.slug or form.title)
     if not is_valid_slug(slug):
         raise ValidationError(
-            {"slug": [_("Use lowercase letters, numbers, and hyphens for the page slug.")]},
+            {"slug": [_("Use letters, numbers, and hyphens for the page slug.")]},
             old_input={"title": form.title, "slug": form.slug, "description": form.description},
         )
     loc = normalize_locale(form.locale, default=settings.default_locale)
@@ -442,13 +442,13 @@ def _parse_update_fields(
         raw = payload["slug"]
         if not isinstance(raw, str):
             return {}, {
-                "error": _("Use lowercase letters, numbers, and hyphens for the slug."),
+                "error": _("Use letters, numbers, and hyphens for the slug."),
                 "field": "slug",
             }
         slug = normalize_slug(raw)
         if not is_valid_slug(slug):
             return {}, {
-                "error": _("Use lowercase letters, numbers, and hyphens for the slug."),
+                "error": _("Use letters, numbers, and hyphens for the slug."),
                 "field": "slug",
             }
         result["slug"] = slug
@@ -501,7 +501,7 @@ def _parse_update_fields(
                 result[chrome_field] = parse_chrome_ref(payload[chrome_field])
             except ValueError:
                 return {}, {
-                    "error": _("Use lowercase letters, numbers, and hyphens for the slug."),
+                    "error": _("Use letters, numbers, and hyphens for the slug."),
                     "field": chrome_field,
                 }
 

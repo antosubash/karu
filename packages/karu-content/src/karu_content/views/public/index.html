@@ -18,7 +18,7 @@
   <div class="kc-pills">
     <a class="kc-pill{% if not active_tag %} is-active{% endif %}" href="{{ collection_url }}">{{ _("All") }}</a>
     {% for tag in tags %}
-      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}">#{{ tag.name }}</a>
     {% endfor %}
   </div>
   {% endif %}
@@ -47,7 +47,7 @@
         {% if item.tags %}
           <div class="kc-pills">
             {% for tag in item.tags %}
-              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}">#{{ tag.name }}</a>
             {% endfor %}
           </div>
         {% endif %}

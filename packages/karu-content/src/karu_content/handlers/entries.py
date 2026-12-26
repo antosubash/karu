@@ -12,7 +12,6 @@ from karu.auth import user
 from karu.dates import app_timezone
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
-from karu.strings import slug as slugify
 from karu.view import view
 from karu.web import Request, Response, redirect
 
@@ -26,8 +25,8 @@ from karu_content.newsletter import create_issue_from_entry
 from karu_content.publishing import publish_entry, unpublish_entry
 from karu_content.settings import Settings
 from karu_content.snapshots import create_snapshot, detach_entry_snapshots, record_snapshot
-from karu_content.sync_markdown import sync_entry_tags
-from karu_content.urls import address, entry_public_url, parse_positive_int64
+from karu_content.sync_markdown import split_tags, sync_entry_tags, unusable_tags
+from karu_content.urls import address, clean_slug, entry_public_url, parse_positive_int64
 
 
 def _studio_nav(request: Request, active: str) -> dict[str, Any]:
@@ -79,6 +78,13 @@ def _read_cover_image(raw: str, errors: dict[str, str]) -> str:
             "Enter an address that starts with https://, http:// or /, at most 500 characters."
         )
     return cleaned
+
+
+def _check_tags(names: list[str], errors: dict[str, str]) -> None:
+    if unusable := unusable_tags(names):
+        errors["tags"] = _("A tag needs at least one letter or number: {tags}").format(
+            tags=", ".join(unusable)[:80]
+        )
 
 
 def _actor_info() -> tuple[str | None, str]:
@@ -183,7 +189,7 @@ async def store(request: Request) -> Response:
     collection = settings.collection(col_slug) or settings.collections[0]
     title = str(form.get("title") or "").strip()
     raw_slug = str(form.get("slug") or "").strip() or title
-    clean_slug = slugify(raw_slug)[:180]
+    new_slug = clean_slug(raw_slug)
     summary = str(form.get("summary") or "").strip()
     body_format = str(form.get("body_format") or collection.default_format).strip()
     if body_format not in ("markdown", "blocks"):
@@ -193,20 +199,21 @@ async def store(request: Request) -> Response:
     publish_now = str(form.get("action") or "").strip() == "publish"
     publish_at_raw = str(form.get("publish_at") or "").strip()
     raw_tags = str(form.get("tags") or "")
-    tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
+    tag_names = split_tags(raw_tags)
 
     raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
     cleaned_fields, errors = validate_custom_fields(collection, raw_custom)
     if not title:
         errors["title"] = _("Title is required.")
-    if not clean_slug:
+    if not new_slug:
         errors["slug"] = _("A valid URL slug is required.")
     cover_image = _read_cover_image(cover_raw, errors)
     publish_at = _read_publish_at(publish_at_raw, errors)
+    _check_tags(tag_names, errors)
 
     submitted = {
         "title": title,
-        "slug": clean_slug,
+        "slug": new_slug,
         "summary": summary,
         "body_format": body_format,
         "body_markdown": body_markdown,
@@ -234,7 +241,7 @@ async def store(request: Request) -> Response:
                     sa.select(ContentEntry).where(
                         ContentEntry.collection_slug == collection.slug,
                         ContentEntry.locale == settings.default_locale,
-                        ContentEntry.slug == clean_slug,
+                        ContentEntry.slug == new_slug,
                     )
                 )
             ).first()
@@ -253,7 +260,7 @@ async def store(request: Request) -> Response:
             entry = ContentEntry(
                 collection_slug=collection.slug,
                 title=title[:255],
-                slug=clean_slug,
+                slug=new_slug,
                 locale=settings.default_locale,
                 summary=summary,
                 body_format=body_format,
@@ -288,7 +295,7 @@ async def store(request: Request) -> Response:
     mark_saved(request, f"entry:new:{collection.slug}")
     if publish_now:
         await bump_content_cache_generation()
-        await emit(EntryPublished(entry_id, collection.slug, clean_slug, title))
+        await emit(EntryPublished(entry_id, collection.slug, new_slug, title))
     if body_format == "blocks":
         return redirect(address("entries.blocks.edit", entry_id), status=303)
     return redirect(address("entries.edit", entry_id), status=303)
@@ -349,7 +356,7 @@ async def update(request: Request) -> Response:
 
             title = str(form.get("title") or "").strip()
             raw_slug = str(form.get("slug") or "").strip() or title
-            clean_slug = slugify(raw_slug)[:180]
+            new_slug = clean_slug(raw_slug)
             summary = str(form.get("summary") or "").strip()
             body_format = str(form.get("body_format") or entry.body_format).strip()
             if body_format not in ("markdown", "blocks"):
@@ -358,28 +365,29 @@ async def update(request: Request) -> Response:
             cover_raw = str(form.get("cover_image") or "").strip()
             publish_at_raw = str(form.get("publish_at") or "").strip()
             raw_tags = str(form.get("tags") or "")
-            tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
+            tag_names = split_tags(raw_tags)
 
             raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
             cleaned_fields, errors = validate_custom_fields(collection, raw_custom)
             if not title:
                 errors["title"] = _("Title is required.")
-            if not clean_slug:
+            if not new_slug:
                 errors["slug"] = _("A valid URL slug is required.")
             cover_image = _read_cover_image(cover_raw, errors)
+            _check_tags(tag_names, errors)
             # An untouched field keeps the stored moment, with its seconds.
             if publish_at_raw and publish_at_raw == _schedule_input_value(entry.publish_at):
                 publish_at = entry.publish_at
             else:
                 publish_at = _read_publish_at(publish_at_raw, errors)
 
-            if not errors and clean_slug != entry.slug:
+            if not errors and new_slug != entry.slug:
                 conflict = (
                     await session.scalars(
                         sa.select(ContentEntry).where(
                             ContentEntry.collection_slug == entry.collection_slug,
                             ContentEntry.locale == entry.locale,
-                            ContentEntry.slug == clean_slug,
+                            ContentEntry.slug == new_slug,
                             ContentEntry.id != entry.id,
                         )
                     )
@@ -389,7 +397,7 @@ async def update(request: Request) -> Response:
 
             submitted = {
                 "title": title,
-                "slug": clean_slug,
+                "slug": new_slug,
                 "summary": summary,
                 "body_format": body_format,
                 "body_markdown": body_markdown,
@@ -419,7 +427,7 @@ async def update(request: Request) -> Response:
                 max_snapshots=settings.max_snapshots_per_entry,
             )
             entry.title = title[:255]
-            entry.slug = clean_slug
+            entry.slug = new_slug
             entry.summary = summary
             entry.body_format = body_format
             entry.body_markdown = body_markdown
@@ -443,7 +451,7 @@ async def update(request: Request) -> Response:
             form_action=address("entries.update", entry_id),
             submitted={
                 "title": str(form.get("title") or "").strip(),
-                "slug": slugify(str(form.get("slug") or "").strip())[:180],
+                "slug": clean_slug(str(form.get("slug") or "")),
                 "summary": str(form.get("summary") or "").strip(),
                 "body_format": str(form.get("body_format") or "markdown").strip(),
                 "body_markdown": str(form.get("body_markdown") or ""),

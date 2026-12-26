@@ -18,7 +18,6 @@ MAX_NESTING_DEPTH = 5
 MAX_ITEMS_PER_PROP = 50
 MAX_SLUG_SEGMENTS = 6
 
-_SLUG_SEGMENT = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _RESERVED_SLUG_PREFIXES = frozenset({"_media", "_preview", "_forms", "sitemap.xml"})
 _LOCALE_VALID = re.compile(r"^[a-z]{2,8}(?:-[a-z0-9]{2,8})*$")
 _HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -52,18 +51,21 @@ def new_block_id() -> str:
     return f"blk_{secrets.token_hex(6)}"
 
 
+def _segment_slug(raw: str) -> str:
+    return strings.slug(raw.replace("_", "-"), allow_unicode=True)
+
+
 def normalize_slug(raw: str) -> str:
-    """Turn arbitrary text into a clean lowercase ASCII slug (preserving nested path segments)."""
+    """Turn arbitrary text into a clean lowercase slug (preserving nested path segments).
+
+    Letters of every script are kept, see ``karu.strings.slug(allow_unicode=True)``.
+    """
     trimmed = raw.strip()
     if "/" in trimmed and " /" not in trimmed and "/ " not in trimmed:
-        segments = [
-            strings.slug(part.replace("_", "-")).strip("-")
-            for part in trimmed.split("/")
-            if part.strip()
-        ]
+        segments = [_segment_slug(part).strip("-") for part in trimmed.split("/") if part.strip()]
         cleaned = "/".join(seg for seg in segments if seg)
         return cleaned[:160].strip("-/")
-    return strings.slug(raw.replace("_", "-"))[:160].strip("-")
+    return _segment_slug(raw)[:160].strip("-")
 
 
 def is_valid_slug(slug: str) -> bool:
@@ -75,7 +77,7 @@ def is_valid_slug(slug: str) -> bool:
         return False
     if segments[0] in _RESERVED_SLUG_PREFIXES:
         return False
-    return all(bool(_SLUG_SEGMENT.fullmatch(seg)) for seg in segments)
+    return all(seg and seg == strings.slug(seg, allow_unicode=True) for seg in segments)
 
 
 def normalize_locale(raw: str | None, *, default: str = "en") -> str:

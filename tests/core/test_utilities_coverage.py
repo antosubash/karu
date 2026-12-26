@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -39,6 +40,18 @@ def test_str_case_slug_mask_limit_and_wildcards() -> None:
     assert kstr.studly("api_token_v2") == "ApiTokenV2"
 
     assert kstr.slug("Café & Crème Brûlée!!") == "cafe-creme-brulee"
+    for text, expected in (
+        ("Café au lait", "cafe-au-lait"),
+        ("من نحن", "من-نحن"),
+        ("नमस्ते दुनिया", "नमस्ते-दुनिया"),
+        ("Über 東京 guide", "uber-東京-guide"),
+        ("أَهْلًا، بكم", "أَهْلًا-بكم"),
+        ("cafe\u0301 \u200f\uff21\uff22\uff23 x_y!!", "cafe-abc-x-y"),
+        ("!!", ""),
+    ):
+        made = kstr.slug(text, allow_unicode=True)
+        assert made == unicodedata.normalize("NFC", expected), text
+        assert kstr.slug(made, allow_unicode=True) == made
     assert kstr.slug("Hello World", separator="_") == "hello_world"
     assert kstr.squish("  hello\t\n  karu   world  ") == "hello karu world"
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import unicodedata
 from urllib.parse import urlencode
 
 from karu import require_app, services_of
+from karu.strings import slug
 from karu_pages.urls import parse_positive_int64
 
 from karu_content.collections import Collection
@@ -14,12 +16,24 @@ from karu_content.settings import Settings
 __all__ = [
     "absolute_url",
     "address",
+    "clean_slug",
     "collection_index_url",
     "entry_absolute_url",
     "entry_public_url",
     "login_address",
+    "lookup_slug",
     "parse_positive_int64",
 ]
+
+
+def clean_slug(raw: str, limit: int = 180) -> str:
+    """Return ``raw`` as the slug of an entry or a tag: any script, at most ``limit`` characters."""
+    return slug(raw, allow_unicode=True)[:limit].rstrip("-")
+
+
+def lookup_slug(raw: str) -> str:
+    """Return the slug in a request in the form it is stored in (Unicode NFC)."""
+    return unicodedata.normalize("NFC", raw.strip())
 
 
 def address(route: str, *params: object, **named: object) -> str:

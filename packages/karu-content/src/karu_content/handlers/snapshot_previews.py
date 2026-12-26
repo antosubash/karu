@@ -5,7 +5,6 @@ from __future__ import annotations
 from karu import db, services_of
 from karu.db import NotFoundError
 from karu.i18n import gettext as _
-from karu.strings import slug as slugify
 from karu.view import view
 from karu.web import Request, Response
 from karu_pages import render_blocks
@@ -16,7 +15,7 @@ from karu_content.markdown import render_markdown
 from karu_content.models import ContentSnapshot
 from karu_content.settings import Settings
 from karu_content.snapshots import SNAPSHOT_REASON_LABELS
-from karu_content.urls import address, parse_positive_int64
+from karu_content.urls import address, clean_slug, parse_positive_int64
 
 
 async def show(request: Request) -> Response:
@@ -46,7 +45,7 @@ async def show(request: Request) -> Response:
             **_public_chrome(request, collection),
             "entry": snapshot,
             "body_html": body_html,
-            "tags": [{"name": t, "slug": slugify(t)} for t in (snapshot.tags or [])],
+            "tags": [{"name": t, "slug": clean_slug(t, 100)} for t in (snapshot.tags or [])],
             "custom_fields": _visible_fields(collection, snapshot.fields or {}, card_only=False),
             "canonical_url": "",
             "enable_newsletter": False,

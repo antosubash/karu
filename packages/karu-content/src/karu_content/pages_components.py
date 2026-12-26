@@ -93,14 +93,13 @@ def _render_newsletter_signup(ctx: BlockContext) -> Markup:
     button_label = str(ctx.props.get("button_label") or _("Subscribe")).strip()
     action = address("public.newsletter.subscribe")
     # The classes of the builder's contact form, which hide the spam trap in every direction.
-    hp_id = f"kc-hp-{ctx.block_id}"
     return Markup(
         '<section class="kp-form-block kc-block-newsletter">'
         '<h2 class="kp-form-heading">{heading}</h2>'
         '<p class="kp-form-desc">{description}</p>'
         '<form class="kp-public-form" method="post" action="{action}">'
         '<div class="kp-hp-field" aria-hidden="true">'
-        '<input id="{hp_id}" type="text" name="website" tabindex="-1" autocomplete="off">'
+        '<input type="text" name="website" tabindex="-1" autocomplete="off">'
         "</div>"
         '<div class="kp-form-field">'
         '<input type="email" name="email" required autocomplete="email" '
@@ -117,7 +116,6 @@ def _render_newsletter_signup(ctx: BlockContext) -> Markup:
         heading=heading,
         description=description,
         action=action,
-        hp_id=hp_id,
         email_hint=_("you@example.com"),
         email_label=_("Email address"),
         name_hint=_("Name (optional)"),

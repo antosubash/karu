@@ -6,7 +6,11 @@ import asyncio
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from karu._internal.errors import ClientDisconnectedError, ServiceUnavailableError
+from karu._internal.errors import (
+    BadRequestError,
+    ClientDisconnectedError,
+    ServiceUnavailableError,
+)
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import (
@@ -19,6 +23,7 @@ from karu.middleware.base import Middleware, Next
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
     ensure_security_headers,
+    has_nul,
     keep_cookies_private,
     keep_private_page_unstored,
     run_hook,
@@ -92,6 +97,11 @@ def compile_global_pipeline(dispatch: Next, middleware: Sequence[Middleware]) ->
     return pipeline
 
 
+async def _refuse_nul(request: Request) -> Response:
+    error = BadRequestError("The address holds a NUL character.")
+    return await _resolve_exchange(request)._to_outer_response(request, error)
+
+
 def _cut_off_by_shutdown(exc: asyncio.CancelledError) -> bool:
     """Whether Uvicorn cancelled the request because ``--timeout-graceful-shutdown`` passed."""
     return any("timeout graceful shutdown" in str(arg) for arg in exc.args)
@@ -161,6 +171,9 @@ class HttpExchange:
             pipeline if pipeline is not None else compile_global_pipeline(dispatch, middleware)
         )
         self._request._exchange = self
+        if has_nul(self._request.path, self._request.raw_query):
+            # No global middleware or handler may see it: a query of theirs would fail.
+            compiled = _refuse_nul
         try:
             resp = await compiled(self._request)
             self._answered = True

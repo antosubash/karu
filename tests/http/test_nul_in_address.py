@@ -8,12 +8,17 @@ import pytest
 
 from karu import Options, Routes
 from karu.config.env import read_testing_env
+from karu.middleware.base import Middleware, MiddlewareStacks, Next
 from karu.routing import Router
 from karu.testing import TestClient, WebSocketClosed
 from karu.web import Errors, Request, Response, text
 
 
-def _options(reached: list[str], reported: list[BaseException] | None = None) -> Options:
+def _options(
+    reached: list[str],
+    reported: list[BaseException] | None = None,
+    global_middleware: Middleware | None = None,
+) -> Options:
     async def show(request: Request) -> Response:
         reached.append(request.path)
         return text("ok")
@@ -31,8 +36,13 @@ def _options(reached: list[str], reported: list[BaseException] | None = None) ->
         if reported is not None:
             reported.append(exc)
 
+    def stacks(m: MiddlewareStacks) -> None:
+        if global_middleware is not None:
+            m.global_.append(global_middleware)
+
     errors = Errors(report=report)
-    return Options(env=read_testing_env({}), routes=Routes(web=routes), errors=errors)
+    env = read_testing_env({})
+    return Options(env=env, routes=Routes(web=routes), middleware=stacks, errors=errors)
 
 
 @pytest.mark.parametrize(
@@ -48,6 +58,24 @@ async def test_a_nul_in_the_address_is_a_bad_request(url: str, accept: str) -> N
     assert response.headers["x-content-type-options"] == "nosniff"
     assert reached == []
     assert reported == []
+
+
+@pytest.mark.parametrize("url", ["/items/a%00b", "/items?q=a%00b"])
+async def test_global_middleware_never_sees_a_nul(url: str) -> None:
+    seen: list[str] = []
+
+    class ReadsTheAddress(Middleware):
+        async def handle(self, request: Request, next: Next) -> Response:
+            seen.append(request.path + request.query_params.get("q", ""))
+            return await next(request)
+
+    options = _options([], global_middleware=ReadsTheAddress())
+    async with TestClient(options) as client:
+        (await client.get("/items?q=ab")).assert_status(200)
+        response = await client.get(url)
+    response.assert_status(400)
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert seen == ["/itemsab"]
 
 
 async def test_an_encoded_percent_sign_is_not_a_nul() -> None:

@@ -144,9 +144,11 @@ async def test_the_address_chooses_the_team(app: Browser) -> None:
     app.acting_as(ada)
     page = await app.get(f"/teams/{one.slug}/projects")
     assert page.assert_ok().json() == {"team": "One", "projects": ["a"]}
-    for slug in (two.slug, "%00", "nobody-12345678", one.id, one.slug.upper()):
+    for slug in (two.slug, "nobody-12345678", one.id, one.slug.upper()):
         (await app.get(f"/teams/{slug}/projects")).assert_not_found()
         (await app.post(f"/teams/{slug}/projects")).assert_not_found()
+    (await app.get("/teams/%00/projects")).assert_status(400)
+    (await app.post("/teams/%00/projects")).assert_status(400)
     assert await names_in(two) == ["b"]
 
 

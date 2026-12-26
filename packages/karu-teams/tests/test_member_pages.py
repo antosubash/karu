@@ -139,8 +139,9 @@ async def test_ids_of_another_team_do_nothing(client: Browser) -> None:
     sent = await invite(other, GUEST, "member", by=otto)
     base = f"/teams/{team.slug}"
     with client.acting_as(users["olga"]):
-        for user_id in (zoe.id, "nobody", "\x00", ""):
+        for user_id in (zoe.id, "nobody", ""):
             (await client.get(f"{base}/members/edit", params={"user": user_id})).assert_not_found()
+        (await client.get(f"{base}/members/edit", params={"user": "\x00"})).assert_status(400)
         for action in ("edit", "remove"):
             answer = await send(
                 client, f"{base}/members/edit?user=1", f"{base}/members/{action}",
@@ -148,10 +149,12 @@ async def test_ids_of_another_team_do_nothing(client: Browser) -> None:
             )  # fmt: skip
             answer.assert_ok().assert_see_text("This person isn't in the team any more.")
         for action in ("resend", "cancel"):
-            for sent_id in (sent.id, "%00", "nothing"):
+            for sent_id in (sent.id, "nothing"):
                 path = f"{base}/invitations/{sent_id}/{action}"
                 answer = await send(client, f"{base}/invitations/new", path)
                 answer.assert_ok().assert_see_text("answered or cancelled meanwhile")
+            path = f"{base}/invitations/%00/{action}"
+            (await send(client, f"{base}/invitations/new", path)).assert_status(400)
     assert await role_in(other, zoe) == "member"
     assert [one.id for one in await invitations_of(other)] == [sent.id]
 

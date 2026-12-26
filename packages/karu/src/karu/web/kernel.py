@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from karu._internal.errors import (
-    BadRequestError,
     MethodNotAllowedError,
     NotFoundError,
     RequestTimeoutError,
@@ -28,7 +27,6 @@ from karu.web._shareable import hide_visitor
 from karu.web.asgi import (
     extract_http_headers,
     handle_lifespan,
-    has_nul,
     log_access,
     resolve_proxy_context,
     resolve_reporter,
@@ -162,8 +160,6 @@ class Kernel:
             # The router's own name for WebSocket routes. An HTTP client that sends it as its method
             # would reach their handlers without the checks of a WebSocket.
             raise NotFoundError()
-        if has_nul(request.path, request.raw_query):
-            raise BadRequestError("The address holds a NUL character.")
         match = self._router.match(request.method, request.path, request.hostname)
         if request.path == THEME_CSS_PATH and request.method in ("GET", "HEAD"):
             exact = (

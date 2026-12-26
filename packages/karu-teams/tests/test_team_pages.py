@@ -155,13 +155,13 @@ async def test_guests_log_in_and_outsiders_find_nothing(client: Browser) -> None
         for path in FORMS_OF_A_TEAM:
             (await client.post(f"/teams/{team.slug}/{path}", data={})).assert_redirect("/login")
         with client.acting_as(otto):
-            for slug in (team.slug, "nothing-12345678", "%00"):
+            for slug, status in ((team.slug, 404), ("nothing-12345678", 404), ("%00", 400)):
                 for path in PAGES_OF_A_TEAM:
-                    (await client.get(f"/teams/{slug}/{path}")).assert_not_found()
+                    (await client.get(f"/teams/{slug}/{path}")).assert_status(status)
                 for path in FORMS_OF_A_TEAM:
                     sent = {"user": "1", "role": "owner", "name": "x", "email": "o@example.com"}
                     answer = await client.post(f"/teams/{slug}/{path}", data=sent)
-                    answer.assert_not_found()
+                    answer.assert_status(status)
     assert [m.role for m in await members_of(team)] == [m.role for m in before]
 
 

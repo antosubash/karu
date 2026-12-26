@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from functools import partial
+from functools import lru_cache, partial
 from typing import Any, ClassVar, NoReturn
 from uuid import UUID
 
@@ -101,6 +101,77 @@ def dropped_fields() -> Generator[list[type[Any]]]:
         _dropped.reset(token)
 
 
+_NESTED_MODEL_SCHEMA_TYPES = frozenset(
+    {"model", "definition-ref", "any", "dataclass", "typed-dict"}
+)
+
+
+def _schema_disallows_fast_dump(schema: Any, *, in_field: bool = False) -> bool:
+    """Return True if a pydantic_core schema cannot be dumped by reading ``obj.__dict__``."""
+    if isinstance(schema, dict):
+        if "serialization" in schema or schema.get("serialization_exclude"):
+            return True
+        if schema.get("serialization_exclude_if") is not None:
+            return True
+        schema_type = schema.get("type")
+        if in_field and schema_type in _NESTED_MODEL_SCHEMA_TYPES:
+            return True
+        next_in_field = in_field or schema_type == "model-field"
+        return any(_schema_disallows_fast_dump(v, in_field=next_in_field) for v in schema.values())
+    if isinstance(schema, (list, tuple)):
+        return any(_schema_disallows_fast_dump(v, in_field=in_field) for v in schema)
+    return False
+
+
+@lru_cache(maxsize=256)
+def _is_fast_model_class_cached(cls: type[Any]) -> bool:
+    """Cached check for complete BaseModel classes whose ``model_dump(mode='python')`` is plain."""
+    if not issubclass(cls, pydantic.BaseModel) or issubclass(cls, pydantic.RootModel):
+        return False
+    if cls.model_dump is not pydantic.BaseModel.model_dump:
+        return False
+    if bool(cls.model_config.get("serialize_by_alias")):
+        return False
+    if getattr(cls, "__karu_json__", None) is not None:
+        return False
+    decorators = getattr(cls, "__pydantic_decorators__", None)
+    if decorators is not None and (
+        decorators.field_serializers or decorators.model_serializers or decorators.computed_fields
+    ):
+        return False
+    schema = getattr(cls, "__pydantic_core_schema__", None)
+    if not isinstance(schema, dict):
+        return False
+    return not _schema_disallows_fast_dump(schema)
+
+
+def _is_fast_model_class(cls: type[Any]) -> bool:
+    """Return True if ``cls.model_dump(mode='python')`` equals a plain copy of ``obj.__dict__``."""
+    if not getattr(cls, "__pydantic_complete__", False):
+        return False
+    return _is_fast_model_class_cached(cls)
+
+
+def _prepare_dict_items(items: Any) -> dict[str, Any]:
+    """Fast-path dict/model field preparation when ``convert is None`` and keys are strings."""
+    out: dict[str, Any] = {}
+    for k, v in items:
+        vtp = type(v)
+        if vtp in _PLAIN_TYPES:
+            out[k] = v
+            continue
+        if vtp is datetime or vtp is date:
+            out[k] = v.isoformat()
+            continue
+        if vtp is UUID:
+            out[k] = str(v)
+            continue
+        prepared = prepare_for_json(v)
+        if prepared is not MISSING:
+            out[k] = prepared
+    return out
+
+
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
     tp = type(obj)
@@ -172,6 +243,13 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         prepared_fields = {name: prepare(value) for name, value in visible_fields(obj).items()}
         return {name: val for name, val in prepared_fields.items() if val is not MISSING}
+    if (
+        convert is None
+        and _is_fast_model_class(tp)
+        and not obj.model_extra
+        and _dropped.get() is None
+    ):
+        return _prepare_dict_items(obj.__dict__.items())
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare(obj.model_dump(mode="python"))
     if isinstance(obj, Enum):

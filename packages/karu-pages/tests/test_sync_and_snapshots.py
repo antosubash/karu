@@ -559,11 +559,15 @@ async def test_cli_export_import_snapshot_and_rollback_commands(tmp_path: Path) 
 async def test_restoring_a_snapshot_does_not_publish_unpublished_edits(deleted: bool) -> None:
     async with Browser(app_options()) as client, client.refresh_database(), client.app.scope():
         async with db.session() as session:
-            page = Page(title="Draft title", slug="about", status="published", blocks=[])
+            draft, live = (
+                [{"id": text, "type": "heading", "props": {"text": text, "level": "h1"}}]
+                for text in ("draft", "live")
+            )
+            page = Page(title="Draft title", slug="about", status="published", blocks=draft)
             page.published_title = "Live title"
             page.published_description = "Live description"
             page.published_og_image = ""
-            page.published_blocks = []
+            page.published_blocks = live
             session.add(page)
         snapshot = await create_snapshot(page.id)
         async with db.session() as session:
@@ -578,4 +582,6 @@ async def test_restoring_a_snapshot_does_not_publish_unpublished_edits(deleted: 
         assert restored.title == "Draft title"
         assert restored.live_title == "Live title"
         assert restored.live_description == "Live description"
+        assert restored.blocks[0]["props"]["text"] == "draft"
+        assert restored.live_blocks[0]["props"]["text"] == "live"
         assert restored.has_unpublished_changes

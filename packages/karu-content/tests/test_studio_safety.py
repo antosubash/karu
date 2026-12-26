@@ -261,6 +261,8 @@ async def test_a_button_beside_an_entry_saves_the_form_first(action: str) -> Non
         form = {"_token": token, "title": "New title", "action": action}
         done = await client.post(f"/content-studio/entries/{entry_id}", data=form)
         assert done.status_code == 303
+        if action == "snapshot":
+            assert "Snapshot saved." in (await client.get(done.headers["location"])).text
         async with client.app.scope(), db.session(read_only=True) as session:
             entry = await session.get_one(ContentEntry, entry_id)
             assert entry.title == "New title"
@@ -278,6 +280,7 @@ async def test_unpublishing_works_when_the_form_cannot_be_saved() -> None:
         form = {"_token": token, "title": "", "action": "unpublish"}
         refused = await client.post(f"/content-studio/entries/{entry_id}", data=form)
         refused.assert_unprocessable()
+        assert "The entry is now a draft." in refused.text
         async with client.app.scope(), db.session(read_only=True) as session:
             assert not (await session.get_one(ContentEntry, entry_id)).is_published
 

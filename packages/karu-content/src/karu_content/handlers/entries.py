@@ -394,6 +394,8 @@ async def update(request: Request) -> Response:
                 "publish_at": publish_at_raw,
             }
             if errors:
+                if action == "unpublish":
+                    errors["notice"] = _("The entry is now a draft.")
                 return await _render_form_error(
                     request,
                     collection=collection,

@@ -34,7 +34,7 @@ from karu_content.languages import asked_locale, listing_locale
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
-from karu_content.site_chrome import brand_of, builder_assets, forms_of, site_chrome
+from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import address, collection_index_url, entry_absolute_url, entry_public_url
 
 _MAX_SEARCH_LEN = 200
@@ -52,7 +52,7 @@ def _public_chrome(request: Request, collection: Collection, locale: str = "") -
     """Return what every public page shows. ``locale`` is the language its feeds are in."""
     settings = services_of(Settings)
     return {
-        "brand": brand_of(request),
+        "brand": services_of(Settings).brand_of(request.app),
         "collections": settings.collections,
         "collection": collection,
         "enable_newsletter": settings.enable_newsletter,

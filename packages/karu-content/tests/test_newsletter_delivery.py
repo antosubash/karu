@@ -231,3 +231,15 @@ async def test_a_job_finds_the_issue_that_a_replica_does_not_have_yet(tmp_path: 
             await _work(client)
 
         assert len(mails.sent_messages()) == 2
+
+
+async def test_an_issue_is_mailed_in_the_sites_brand_and_language(client: Browser) -> None:
+    issue_id = await _add_issue(client, 1)
+    with MailFake(client.app.mail) as mails:
+        await _dispatch(client, issue_id)
+        await _work(client)
+        (message,) = mails.sent_messages()
+    html = message.html or ""
+    assert '<html lang="en" dir="ltr">' in html
+    assert ">Karu Test</p>" in html  # the name of the brand, over the card
+    assert "Text" in html and "/unsubscribe/" in html

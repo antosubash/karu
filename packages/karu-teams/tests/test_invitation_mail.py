@@ -56,6 +56,7 @@ async def test_the_mail_says_who_asks_and_links_to_the_app() -> None:
     assert 'href="https://shop.example/app/join?token=' in message.html
     assert "on Shop &amp; Co." in message.html
     assert "olga" not in message.text + message.html
+    assert "Shop &amp; Co</p>" in message.html  # the name above the card of branded mails
 
 
 async def test_the_mail_is_in_the_language_of_who_invites(tmp_path: Path) -> None:

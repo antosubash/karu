@@ -372,6 +372,8 @@ async def _write_site(
                         snapshot.description = existing.live_description
                         snapshot.og_image = existing.live_og_image
                         snapshot.blocks = copy.deepcopy(existing.live_blocks)
+                        snapshot.published_title = snapshot.published_blocks = None
+                        snapshot.published_description = snapshot.published_og_image = None
                     snapshots_created += 1
                     snapshotted_page_ids.append(existing.id)
                 page = existing or Page(

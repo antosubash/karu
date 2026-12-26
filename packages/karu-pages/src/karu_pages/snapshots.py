@@ -32,6 +32,10 @@ SNAPSHOT_REASON_LABELS: dict[str, str] = {
 }
 
 
+#: The draft blocks of a snapshot, and its published blocks where those differ.
+type _ValidatedBlocks = tuple[list[dict[str, Any]], list[dict[str, Any]] | None]
+
+
 class SnapshotRestoreError(ValueError):
     """Raised when restoring a snapshot cannot be applied cleanly."""
 
@@ -97,6 +101,11 @@ async def record_snapshot(
         published_at=page.published_at,
         author_id=author_id,
     )
+    if page.has_unpublished_changes:
+        snap.published_title = page.live_title
+        snap.published_description = page.live_description
+        snap.published_og_image = page.live_og_image
+        snap.published_blocks = copy.deepcopy(page.live_blocks)
     session.add(snap)
     if flush:
         await session.flush()
@@ -304,7 +313,7 @@ async def restore_batch(
                 raise NotFoundError(f"No snapshots were found for batch {clean_batch!r}.")
 
             snapshots = _deduplicate_batch_snapshots(raw_snapshots)
-            validated_by_id: dict[int, list[dict[str, Any]]] = {}
+            validated_by_id: dict[int, _ValidatedBlocks] = {}
             target_keys: set[tuple[str, str]] = set()
             for snapshot in snapshots:
                 key = (snapshot.locale, snapshot.slug)
@@ -369,16 +378,16 @@ async def restore_batch(
 
             restored_slugs: list[str] = []
             for snapshot, page in resolved:
-                validated_blocks = validated_by_id[snapshot.id]
+                validated = validated_by_id[snapshot.id]
                 if page is not None:
-                    _apply_fields_from_snapshot(page, snapshot, validated_blocks)
+                    _apply_fields_from_snapshot(page, snapshot, validated)
                     await clear_redirect_for_slug(session, locale=page.locale, slug=page.slug)
                     restored_slugs.append(page.slug)
                 else:
                     recreated = await _recreate_page_from_snapshot(
                         session,
                         snapshot,
-                        validated_blocks=validated_blocks,
+                        validated=validated,
                         actor_id=actor_id,
                     )
                     restored_slugs.append(recreated.slug)
@@ -428,12 +437,35 @@ def serialize_snapshot(snap: PageSnapshot) -> dict[str, Any]:
     }
 
 
+def _published_copy(
+    snapshot: PageSnapshot, blocks: list[dict[str, Any]], published: list[dict[str, Any]] | None
+) -> dict[str, Any]:
+    """Return the ``Page.published_*`` values that a restore of ``snapshot`` gives back."""
+    if snapshot.status != "published":
+        return dict.fromkeys(
+            ("published_title", "published_description", "published_og_image", "published_blocks")
+        )
+    if published is None:  # the draft was what visitors saw
+        return {
+            "published_title": snapshot.title,
+            "published_description": snapshot.description,
+            "published_og_image": snapshot.og_image,
+            "published_blocks": copy.deepcopy(blocks),
+        }
+    return {
+        "published_title": snapshot.published_title,
+        "published_description": snapshot.published_description,
+        "published_og_image": snapshot.published_og_image,
+        "published_blocks": published,
+    }
+
+
 def _apply_fields_from_snapshot(
     page: Page,
     snapshot: PageSnapshot,
-    validated_blocks: list[dict[str, Any]],
+    validated: _ValidatedBlocks,
 ) -> None:
-    is_pub = snapshot.status == "published"
+    blocks, published = validated
     page.title, page.slug, page.locale = snapshot.title, snapshot.slug, snapshot.locale
     page.description, page.og_image, page.noindex = (
         snapshot.description,
@@ -443,13 +475,11 @@ def _apply_fields_from_snapshot(
     page.header_slug, page.footer_slug = snapshot.header_slug, snapshot.footer_slug
     page.status, page.blocks, page.published_at = (
         snapshot.status,
-        validated_blocks,
+        blocks,
         snapshot.published_at,
     )
-    page.published_title = snapshot.title if is_pub else None
-    page.published_description = snapshot.description if is_pub else None
-    page.published_og_image = snapshot.og_image if is_pub else None
-    page.published_blocks = copy.deepcopy(validated_blocks) if is_pub else None
+    for name, value in _published_copy(snapshot, blocks, published).items():
+        setattr(page, name, value)
     page.version = (page.version or 1) + 1
 
 
@@ -464,9 +494,13 @@ def _deduplicate_batch_snapshots(snapshots: list[PageSnapshot]) -> list[PageSnap
     return list(by_key.values())
 
 
-def _validate_snapshot_blocks(snapshot: PageSnapshot, settings: Settings) -> list[dict[str, Any]]:
+def _validate_snapshot_blocks(snapshot: PageSnapshot, settings: Settings) -> _ValidatedBlocks:
     try:
-        return validate_blocks(snapshot.blocks or [], settings.registry)
+        published = snapshot.published_blocks
+        return (
+            validate_blocks(snapshot.blocks or [], settings.registry),
+            None if published is None else validate_blocks(published, settings.registry),
+        )
     except BlockValidationError as exc:
         raise SnapshotRestoreError(
             f"Snapshot #{snapshot.id} ({snapshot.slug}) cannot be restored: {exc}"
@@ -505,10 +539,10 @@ async def _recreate_page_from_snapshot(
     session: AsyncSession,
     snapshot: PageSnapshot,
     *,
-    validated_blocks: list[dict[str, Any]],
+    validated: _ValidatedBlocks,
     actor_id: str | None,
 ) -> Page:
-    is_pub = snapshot.status == "published"
+    blocks, published = validated
     page = Page(
         title=snapshot.title,
         slug=snapshot.slug,
@@ -519,11 +553,8 @@ async def _recreate_page_from_snapshot(
         header_slug=snapshot.header_slug,
         footer_slug=snapshot.footer_slug,
         status=snapshot.status,
-        blocks=validated_blocks,
-        published_title=snapshot.title if is_pub else None,
-        published_description=snapshot.description if is_pub else None,
-        published_og_image=snapshot.og_image if is_pub else None,
-        published_blocks=copy.deepcopy(validated_blocks) if is_pub else None,
+        blocks=blocks,
+        **_published_copy(snapshot, blocks, published),
         published_at=snapshot.published_at,
         author_id=actor_id or snapshot.author_id,
     )
@@ -563,7 +594,7 @@ async def _apply_snapshot_in_session(
     actor_id: str | None,
     safety_batch_id: str | None,
 ) -> tuple[Page, PageSnapshot | None]:
-    validated_blocks = _validate_snapshot_blocks(snapshot, settings)
+    validated = _validate_snapshot_blocks(snapshot, settings)
     page = await _find_target_page(session, snapshot)
 
     if page is not None:
@@ -578,14 +609,14 @@ async def _apply_snapshot_in_session(
             author_id=actor_id,
             max_snapshots=settings.max_snapshots_per_page,
         )
-        _apply_fields_from_snapshot(page, snapshot, validated_blocks)
+        _apply_fields_from_snapshot(page, snapshot, validated)
         await clear_redirect_for_slug(session, locale=page.locale, slug=page.slug)
         await session.flush()
         return page, safety
 
     await _assert_no_slug_clash(session, snapshot.locale, snapshot.slug)
     recreated = await _recreate_page_from_snapshot(
-        session, snapshot, validated_blocks=validated_blocks, actor_id=actor_id
+        session, snapshot, validated=validated, actor_id=actor_id
     )
     await session.flush()
     return recreated, None

@@ -162,3 +162,20 @@ def test_a_number_field_takes_only_numbers(number: str) -> None:
 
     assert set(validate_custom_fields(collection, {"price": number})[1]) == {"field_price"}
     assert validate_custom_fields(collection, {"price": "1.5"}) == ({"price": 1.5}, {})
+
+
+async def test_content_blocks_use_the_builders_styles_and_hide_the_spam_trap() -> None:
+    blocks = [
+        {"id": "f", "type": "content-feed", "props": {"collection": "articles"}},
+        {"id": "n", "type": "newsletter-signup", "props": {}},
+    ]
+    async with Browser(app_options()) as client, client.refresh_database():
+        await _add(client, _entry("e", body_format="blocks", blocks=blocks))
+        page = (await client.get("/articles/e")).assert_ok()
+        styles = (await client.get("/_karu/vendor/content/content.css")).text
+
+    # The rules of pages.css, which every builder page loads, and no rules of this package.
+    for used in ("kp-card ", "kp-form-block", "kp-btn-primary", 'class="kp-hp-field"'):
+        assert used in page.text
+    # Off to the left, the trap let a right-to-left page scroll thousands of pixels sideways.
+    assert "-9999px" not in styles

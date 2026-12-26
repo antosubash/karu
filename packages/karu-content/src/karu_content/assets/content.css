@@ -202,7 +202,9 @@ input, select, textarea { font: inherit; }
   color: var(--kc-text);
   font: inherit;
 }
-.kc-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+/* The spam trap, out of sight without moving off the page: far to the left, a right-to-left page
+   could be scrolled to it. */
+.kc-hp { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .kc-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
 
 /* A wide table scrolls by itself, and the page doesn't. */

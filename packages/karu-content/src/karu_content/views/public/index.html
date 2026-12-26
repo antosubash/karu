@@ -82,7 +82,7 @@
     <form method="post" action="{{ newsletter_action }}" class="kc-newsletter-form">
       <input type="email" name="email" required placeholder="{{ _('you@example.com') }}" aria-label="{{ _('Email address') }}">
       <input type="text" name="name" placeholder="{{ _('Name (optional)') }}" aria-label="{{ _('Name') }}">
-      <input type="text" name="website" tabindex="-1" autocomplete="off" class="kc-hp" aria-hidden="true">
+      <div class="kc-hp" aria-hidden="true"><input type="text" name="website" tabindex="-1" autocomplete="off"></div>
       <button type="submit" class="kc-btn kc-btn-primary">{{ _("Subscribe") }}</button>
     </form>
   </section>

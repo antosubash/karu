@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scaffolds:** `karu new` refuses the names of Karu's own packages, such as `karu-admin`, because such an app can't install the package.
 - **Admin:** a checkbox keeps its size beside a long label.
 - **Background tasks:** `app.wait_background()` without a timeout no longer hangs with a busy CPU when a task has just finished. If the waiting is cancelled, the background tasks go on, as they already did with a timeout.
+- **Mail:** a subject, the name of a sender or recipient and the name of an attachment arrive as they were typed. Text in the form of an encoded word, such as `=?utf-8?q?=41?=`, was shown decoded. Karu now puts an invisible space into it.
 
 ### Changed
 

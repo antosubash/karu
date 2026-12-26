@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from email import message_from_bytes, policy
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, cast
@@ -175,3 +176,30 @@ async def test_retried_database_notification_is_stored_once(tmp_path: Path) -> N
         await channel.send_queued(payload)
         await channel.send_queued(payload)
         assert await app.db.table("notifications").count() == 1
+
+
+@pytest.mark.parametrize("word", ["=?utf-8?b?4oCu?=", "=?UTF-8?Q?evil=2Eexample?="])
+def test_a_header_shows_what_someone_typed_and_decodes_nothing(word: str) -> None:
+    """Python reads such words as other characters, here one that turns the text around."""
+    message = Message(
+        from_address=Address("noreply@example.test", f"{word} at Karu"),
+        to=(Address("bob@example.test", word),),
+        subject=f"Hello {word} {word}",
+        text="Hi",
+        attachments=(Attachment(word, b"1"),),
+    )
+    sent = message_from_bytes(message.to_email_message().as_bytes(), policy=policy.default)
+    (attached,) = sent.iter_attachments()
+    shown = [str(sent["From"]), str(sent["To"]), str(sent["Subject"]), attached.get_filename()]
+    typed = [
+        f"{word} at Karu <noreply@example.test>",
+        f"{word} <bob@example.test>",
+        f"Hello {word} {word}",
+        word,
+    ]
+    assert [(text or "").replace("\u200b", "") for text in shown] == typed
+
+
+def test_a_question_in_a_subject_stays_as_it_is() -> None:
+    message = Message(from_address=SENDER, to=(SENDER,), subject="Is 1+1=? or 3?", text="Hi")
+    assert message.to_email_message()["Subject"] == "Is 1+1=? or 3?"

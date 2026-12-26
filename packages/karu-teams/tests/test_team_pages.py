@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 
 import pytest
+from karu import db
 from member_app import PAGES, filled_team, open_pages, outsider, send
 from teams_app import Browser, add_user
-from teams_models import TEAM_ROLES, add_project
+from teams_models import TEAM_ROLES, add_project, delete_user, forget_created_at
 
 from karu_teams import (
     TeamsPackage,
@@ -19,6 +20,7 @@ from karu_teams import (
     team_role,
     teams_of,
 )
+from karu_teams.package import _checked_home
 
 
 @pytest.fixture
@@ -47,7 +49,7 @@ async def test_who_makes_a_team_owns_it(client: Browser) -> None:
     assert (mine.team.name, mine.role and mine.role.name) == ("Blue Sky", "owner")
 
 
-@pytest.mark.parametrize("name", ["", "   ", "\x00", "\x1c", "x" * 101])
+@pytest.mark.parametrize("name", ["", "   ", "\x00", "\x1c", "\u200b\u202e", "\u200d", "x" * 101])
 async def test_a_wrong_name_is_told_in_the_form(client: Browser, name: str) -> None:
     team, users = await filled_team()
     with client.acting_as(users["olga"]):
@@ -84,6 +86,28 @@ async def test_an_app_can_let_nobody_make_teams(database: str) -> None:
             (await client.get("/teams")).assert_ok().assert_dont_see("/teams/new")
             (await client.post("/teams/new", data={"name": "Mine"})).assert_forbidden()
         assert await teams_of(user) == ()
+
+
+async def test_an_account_that_cannot_own_a_team_is_told(client: Browser) -> None:
+    user = await add_user()
+    await forget_created_at(user)
+    with client.acting_as(user):
+        answer = await send(client, "/teams/new", "/teams/new", name="Blue")
+    answer.assert_ok().assert_see_text("Your account can't join or own a team yet")
+    assert await db.table("teams").count() == 0
+
+
+async def test_an_account_that_is_deleted_meanwhile_makes_no_team(client: Browser) -> None:
+    user = await add_user()
+    with client.acting_as(user), client.without_csrf():
+        await delete_user(user)
+        (await client.post("/teams/new", data={"name": "Blue"})).assert_redirect()
+    assert await db.table("teams").count() == 0
+
+
+@pytest.mark.parametrize("home", ["/{team}", "/{team}/projects", "/teams/{team}/projects", "/"])
+def test_a_home_can_begin_with_the_team(home: str) -> None:
+    assert _checked_home(home) == home
 
 
 async def test_the_app_says_where_people_go(database: str) -> None:

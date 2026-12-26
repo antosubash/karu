@@ -7,7 +7,7 @@ from collections.abc import Callable
 from karu.auth import Authenticate, via
 from karu.brand import ThemePreference
 from karu.i18n import SetLocale
-from karu.middleware import CacheHeaders, SecurityHeaders
+from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
 from karu.routing import RouteGroup, Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
@@ -59,6 +59,7 @@ def _signed_in(group: RouteGroup, session: StartSession) -> RouteGroup:
         CacheHeaders(cache_control="no-store"),
         EncryptCookies(),
         session,
+        PreventStaleDatabaseReads(),  # who just verified an address may not be in a replica yet
         ThemePreference(),
         via(lambda request: request.app.session_guard.authenticate_request(request)).optional(),
         SetLocale(),  # after the user, who can have a preferred language

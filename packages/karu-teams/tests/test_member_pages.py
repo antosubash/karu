@@ -19,6 +19,8 @@ from karu_teams import (
     add_member,
     change_role,
     create_team,
+    delete_team,
+    invitations,
     invitations_of,
     invite,
     is_member,
@@ -317,3 +319,18 @@ async def test_a_form_about_an_account_that_is_gone_changes_nobody(
         role = await team_role(team, mia)
         assert role is not None
         assert role.name == "member"
+
+
+async def test_a_team_that_is_deleted_during_an_invitation_is_not_found(
+    client: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team, users = await filled_team()
+    count_mail = invitations._count_mail
+
+    async def count_and_delete(*args: Any) -> None:
+        await count_mail(*args)
+        await delete_team(team)
+
+    monkeypatch.setattr(invitations, "_count_mail", count_and_delete)
+    path = f"/teams/{team.slug}/invitations/new"
+    assert await post(client, users["olga"], path, email=GUEST, role="member") == 404

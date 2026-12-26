@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from karu_teams.accounts import account_of, stored_account_of
 from karu_teams.models import Team, TeamInvitation, TeamMember, reading
+from karu_teams.names import checked_team_name
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
 from karu_teams.rows import (
     covers,
@@ -51,7 +52,6 @@ __all__ = [
     "teams_of",
 ]
 
-MAX_TEAM_NAME = 100
 _NOT_ASKED: Any = object()
 """The default of ``by=``. None can't be it: that is a guest, who may do nothing."""
 
@@ -93,7 +93,7 @@ class Membership:
 async def create_team(user: Any, name: str) -> Team:  # noqa: ANN401 - a user of the app
     """Save a new team, and make this user its owner."""
     account = await stored_account_of(user)
-    team = Team(name=_checked_team_name(name), slug=_new_slug(name))
+    team = Team(name=checked_team_name(name), slug=_new_slug(name))
     async with db.session() as session:
         session.add(team)
         await session.flush()
@@ -107,7 +107,7 @@ async def rename_team(team: Team, name: str, *, by: Any = _NOT_ASKED) -> bool:  
     Its address stays the same, so that links keep working. With ``by``, raise a
     ``ForbiddenError`` unless this user is an owner.
     """
-    checked = _checked_team_name(name)
+    checked = checked_team_name(name)
     async with db.session() as session:
         await lock(session, team)
         if by is not _NOT_ASKED:
@@ -280,13 +280,6 @@ async def _require_another_owner(session: AsyncSession, team: Team, leaving: Tea
 
 def _role_of(row: TeamMember) -> Role | None:
     return current_settings().team_roles.get(row.role)
-
-
-def _checked_team_name(name: str) -> str:
-    checked = " ".join(name.split())
-    if not 0 < len(checked) <= MAX_TEAM_NAME:
-        raise ValueError(f"The name of a team has 1 to {MAX_TEAM_NAME} characters.")
-    return checked
 
 
 def _new_slug(name: str) -> str:

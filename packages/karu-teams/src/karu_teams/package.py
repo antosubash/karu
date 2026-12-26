@@ -84,7 +84,7 @@ def _ability(rule: Rule) -> Ability[Any]:
 
 def _checked_home(home: str) -> str:
     """Return the address to go to, or raise if it isn't one of this app."""
-    if not re.fullmatch(r"/(?![/\\])[^\s\\{}]*", home.replace("{team}", "")):
+    if not re.fullmatch(r"/(?![/\\])[^\s\\{}]*", home.replace("{team}", "x")):
         raise ValueError(
             f"TeamsPackage(home={home!r}) must be a path of the app that begins with '/', such as "
             "'/teams/{team}/projects'."

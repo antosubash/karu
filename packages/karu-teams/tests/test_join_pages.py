@@ -13,7 +13,7 @@ from karu.testing import MailFake
 from karu.testing.web import TestResponse
 from member_app import filled_team, open_pages, send, token_in
 from teams_app import Browser, add_user
-from teams_models import TEAM_ROLES, new_team
+from teams_models import TEAM_ROLES, forget_created_at, new_team
 
 from karu_teams import (
     TeamsPackage,
@@ -243,3 +243,17 @@ async def test_a_home_outside_the_app_stops_it(home: str) -> None:
     with pytest.raises(StartupError, match="home="):
         async with open_pages("sqlite+aiosqlite:///:memory:", package):
             pass
+
+
+@pytest.mark.parametrize("action", ["/join", "/join/decline"])
+async def test_an_account_that_cannot_be_a_member_is_told(client: Browser, action: str) -> None:
+    team, users = await new_team()
+    guest = await add_user(GUEST)
+    with client.fake_mail() as mail:
+        await invite(team, GUEST, "member", by=users["olga"])
+        link = await link_to(client, mail)
+    await forget_created_at(guest)
+    with client.acting_as(guest):
+        told = await answer(client, link, action)
+    told.assert_ok().assert_see_text("Your account can't join or own a team yet")
+    assert len(await invitations_of(team)) == 1

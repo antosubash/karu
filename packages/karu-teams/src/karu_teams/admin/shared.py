@@ -10,7 +10,7 @@ from karu.i18n import gettext as _
 from karu.web import NotFoundError, Request, Response, redirect
 from pydantic import BaseModel, StringConstraints
 
-from karu_teams.accounts import account_of, is_unproven, user_with_address
+from karu_teams.accounts import AccountError, account_of, is_unproven, user_with_address
 from karu_teams.current import find_team
 from karu_teams.forms import (
     PER_PAGE,
@@ -93,7 +93,7 @@ def refuse_if_gone(form: GiveForm) -> Generator[None]:
     """Say in the form if the account was deleted while the request ran."""
     try:
         yield
-    except ValueError as exc:
+    except AccountError as exc:
         raise refused(form, "email", _("No user has this email address.")) from exc
 
 

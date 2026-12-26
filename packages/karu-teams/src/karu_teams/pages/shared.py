@@ -30,6 +30,7 @@ __all__ = [
     "team_page",
     "tell",
     "to",
+    "unusable_account_text",
     "verification_address",
 ]
 
@@ -104,6 +105,11 @@ def verification_address() -> str | None:
     urls = require_app("karu_teams").urls
     name = "verification.notice"
     return urls.route_path(name) if urls.has(name) else None
+
+
+def unusable_account_text() -> str:
+    """Say why nothing can be stored for this account. Only who runs the app can change it."""
+    return _("Your account can't join or own a team yet. Ask the people who run this app.")
 
 
 def tell(request: Request, key: str, message: str) -> None:

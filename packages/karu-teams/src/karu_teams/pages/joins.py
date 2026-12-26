@@ -6,7 +6,7 @@ from karu.auth import user as signed_in
 from karu.i18n import gettext as _
 from karu.web import ForbiddenError, Request, Response, redirect
 
-from karu_teams.accounts import address_key, address_of, is_unproven
+from karu_teams.accounts import AccountError, address_key, address_of, is_unproven
 from karu_teams.invitations import (
     Invitation,
     InvitationError,
@@ -21,6 +21,7 @@ from karu_teams.pages.shared import (
     role_text,
     tell,
     to,
+    unusable_account_text,
     verification_address,
 )
 
@@ -48,6 +49,8 @@ async def store(request: Request) -> Response:
         team = await accept_invitation(token, signed_in())
     except (InvitationError, ForbiddenError):
         return back_to(request, token)  # which says why
+    except AccountError:
+        return _tell_unusable(request, token)
     tell(request, "status", _("You are in the team {name} now.", name=team.name))
     return redirect(home_of(team), status=303)
 
@@ -59,6 +62,8 @@ async def destroy(request: Request) -> Response:
         await decline_invitation(token, signed_in())
     except (InvitationError, ForbiddenError):
         return back_to(request, token)
+    except AccountError:
+        return _tell_unusable(request, token)
     tell(request, "status", _("You declined the invitation."))
     return to(request, "index")
 
@@ -71,6 +76,11 @@ async def token_of(request: Request) -> str:
 
 def back_to(request: Request, token: str) -> Response:
     return to(request, "join.show", token=token)
+
+
+def _tell_unusable(request: Request, token: str) -> Response:
+    tell(request, "error", unusable_account_text())
+    return back_to(request, token)
 
 
 async def _ask_to_verify(request: Request, invitation: Invitation) -> Response:

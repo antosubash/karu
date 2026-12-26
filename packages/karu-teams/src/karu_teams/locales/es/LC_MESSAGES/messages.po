@@ -7,6 +7,10 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: pages/shared.py
+msgid "Your account can't join or own a team yet. Ask the people who run this app."
+msgstr "Tu cuenta aún no puede unirse a un equipo ni tener uno. Pregunta a quienes administran esta aplicación."
+
 #: views/members/index.html
 msgid "(you)"
 msgstr "(tú)"

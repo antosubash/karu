@@ -11,7 +11,7 @@ from karu.web import Request
 from pydantic import BaseModel, StringConstraints
 
 from karu_teams.accounts import Account
-from karu_teams.members import MAX_TEAM_NAME
+from karu_teams.names import MAX_TEAM_NAME
 from karu_teams.roles import Role
 
 __all__ = [

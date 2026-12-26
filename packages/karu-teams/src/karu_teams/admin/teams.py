@@ -22,8 +22,9 @@ from karu_teams.admin.shared import (
     without_nul,
 )
 from karu_teams.forms import TeamForm
-from karu_teams.members import MAX_TEAM_NAME, rename_team
+from karu_teams.members import rename_team
 from karu_teams.models import Team, TeamMember
+from karu_teams.names import MAX_TEAM_NAME
 
 _MAX_SEARCH = 200
 _MOST = 1000

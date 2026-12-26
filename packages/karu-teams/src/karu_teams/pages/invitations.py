@@ -9,7 +9,7 @@ from karu.auth import user as signed_in
 from karu.i18n import gettext as _
 from karu.i18n import ngettext
 from karu.validation import Email, field
-from karu.web import ForbiddenError, Request, Response, TooManyAttemptsError
+from karu.web import ForbiddenError, NotFoundError, Request, Response, TooManyAttemptsError
 from pydantic import BaseModel, StringConstraints
 
 from karu_teams.accounts import is_unproven
@@ -69,6 +69,8 @@ async def store(request: Request) -> Response:
         raise refused(form, "email", _("This person is in the team already.")) from exc
     except TooManyAttemptsError as exc:
         raise refused(form, "email", _too_many_text(exc)) from exc
+    except LookupError as exc:  # the team was deleted while this ran
+        raise NotFoundError() from exc
     except ValueError as exc:
         raise refused(form, "email", _("Enter a valid email address.")) from exc
     tell(request, "status", _("We sent an invitation to {email}.", email=sent.email))

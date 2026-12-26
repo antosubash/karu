@@ -8,7 +8,8 @@ from karu.web import NotFoundError, Request, Response
 
 from karu_teams.current import current_team
 from karu_teams.forms import TeamForm
-from karu_teams.members import MAX_TEAM_NAME, rename_team
+from karu_teams.members import rename_team
+from karu_teams.names import MAX_TEAM_NAME
 from karu_teams.pages.shared import own_rights, team_page, tell, to
 from karu_teams.pages.teams import named
 

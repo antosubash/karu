@@ -200,7 +200,15 @@ async def decline_invitation(token: str, user: Any) -> None:  # noqa: ANN401 - a
 
 async def forget_expired_before(moment: datetime) -> int:
     """Delete the invitations that expired before a time. Return how many that were."""
+    expired = sa.select(TeamInvitation.team_id).where(TeamInvitation.expires_at < moment)
     async with db.session() as session:
+        # As lock() does it: someone may send one of them again right now.
+        await session.execute(
+            sa.update(Team)
+            .where(Team.id.in_(expired))
+            .values(id=Team.id)
+            .execution_options(synchronize_session=False)
+        )
         gone = await session.scalars(
             sa.delete(TeamInvitation)
             .where(TeamInvitation.expires_at < moment)

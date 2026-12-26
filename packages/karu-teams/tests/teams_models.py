@@ -131,3 +131,9 @@ async def names_in(team: Team) -> list[str]:
 async def delete_user(user: User) -> None:
     async with db.session() as session:
         await session.execute(sa.delete(User).where(User.id == user.id))
+
+
+async def forget_created_at(user: User) -> None:
+    """Leave the time of an account empty, as in one that was imported."""
+    async with db.session() as session:
+        await session.execute(sa.update(User).where(User.id == user.id).values(created_at=None))

@@ -342,6 +342,7 @@ Link to them with a plain `<a href>`, also in React. An Inertia `<Link>` works t
 
 ```python
 TeamsPackage(
+    roles=(Role("staff", "teams:create"),),
     team_roles=(...),
     home="/teams/{team}/projects",
     can_create=can("teams:create"),
@@ -370,7 +371,7 @@ A guest who opens an invitation goes to the route with the name `login`, or to `
 
 If the account has another address than the invited one, the page says which address the invitation is for, and offers to sign out and come back.
 
-The page is never cached and sends no `Referer`, so the token reaches no other site. Until the login is done, the session of the visitor holds the address with the token.
+The page is never cached and sends no `Referer`, so the token reaches no other site. The session of the visitor holds the address with the token until they are logged in, have verified their address, and open another page.
 
 ### Show the current team in your layout
 

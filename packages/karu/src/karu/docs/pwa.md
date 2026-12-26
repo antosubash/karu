@@ -132,13 +132,13 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 ### What Stays in the Form
 
-Once it is kept, a form is emptied for the next entry. A form that has text in its fields when the page opens, such as one that edits a record, keeps what was typed, because emptying it would bring the old values back. Give a form that starts blank but isn't for several entries, such as an answer to one question, `data-pwa-keep`:
+Once it is kept, a form is emptied for the next entry. A form that has text or another choice than the first of a list in its fields when the page opens, such as one that edits a record, keeps what was typed, because emptying it would bring the old values back. Give a form that starts blank but isn't for several entries, such as an answer to one question, `data-pwa-keep`:
 
 ```html
 <form method="post" action="/checks/7/answer" data-pwa-queue="Brakes" data-pwa-keep>
 ```
 
-When someone sends such a form again without a change, while it waits, there is no second one. Forms for the same address are sent in the order in which they were filled in, also when the last one is sent with a connection.
+When someone sends such a form again without a change, while it waits, there is no second one. Forms with `data-pwa-queue` for the same address are sent in the order in which they were filled in, also when the last one is sent with a connection.
 
 ### What Happens to a Form
 
@@ -146,7 +146,8 @@ When someone sends such a form again without a change, while it waits, there is 
 | --- | --- |
 | Success or a redirect | Is sent, and deleted from the device |
 | 422 and other 4xx | Stays in the list with the message, until the person corrects or deletes it |
-| No answer, 429 or 5xx | Waits for the next attempt |
+| No answer, 429 or 5xx | Waits for the next attempt, and the later ones for the same address wait behind it |
+| 500 for the fifth time | Is refused, because the app itself fails with it |
 
 Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
 

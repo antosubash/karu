@@ -46,11 +46,14 @@ class _Orders:
     got: list[tuple[str, str, str]] = field(default_factory=list)
     lose_answers: int = 0
     busy: bool = False
+    broken: str = ""
 
     async def store(self, request: Request) -> Response:
         data = await request.form()
         item = str(data["item"])
         assert not request.expects_json() or "_token" not in data
+        if item == self.broken:
+            raise RuntimeError("The app fails with this one.")
         if item == "bad":
             raise ValidationError({"item": ["We don't have it."]})
         session = request.session
@@ -619,12 +622,15 @@ async def test_the_page_says_when_a_login_is_needed(
         await page.wait_for_function("karuPwa.state.queue.expired")
         assert len(await page.evaluate("karuPwa.queued()")) == 1  # it is still ada's page
         await page.evaluate("fetch('/login/bob')")
-        await page.evaluate("dispatchEvent(new Event('online'))")
+        assert await page.evaluate("karuPwa.queued()") == []  # and now it isn't, right away
+        # An Inertia app stays on the same page when ada signs in again.
+        await page.evaluate("fetch('/login/ada')")
+        await page.evaluate("document.dispatchEvent(new Event('inertia:navigate'))")
         await page.wait_for_function("karuPwa.state.queue.waiting === 0")
-        assert await page.evaluate("karuPwa.queued()") == []
-        await page.goto(f"{server.url}/login/ada")
         await _worker_is_idle(page)
         assert orders.got == [("ada", "tea", "plain")]
+        await _order_offline(page, "milk")
+        assert not await page.evaluate("karuPwa.state.queue.expired")
 
 
 async def test_a_page_asks_again_when_only_the_server_was_away(
@@ -643,3 +649,52 @@ async def test_a_page_asks_again_when_only_the_server_was_away(
         await page.clock.fast_forward(60_000)
         await page.wait_for_function("karuPwa.state.queue.waiting === 0")
         assert [item for _, item, _ in orders.got] == ["tea"]
+
+
+async def test_two_equal_orders_are_two(tmp_path: Path, browser_page: BrowserPage) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Orders()) as server:
+        await _worker_is_idle(page)
+        for number in (1, 2):
+            await _order_offline(page, "tea")
+            await page.wait_for_function(f"karuPwa.state.queue.waiting === {number}")
+        await page.context.set_offline(False)
+        await page.goto(f"{server.url}/form?keep=1")
+        await _worker_is_idle(page)
+        for number in (1, 2):
+            await _order_offline(page, "tea")
+            await page.wait_for_function(f"karuPwa.state.queue.waiting === {number}")
+            await page.evaluate("document.querySelector('form').reset()")
+
+
+async def test_a_form_that_the_app_fails_with_does_not_hold_up_others(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders(broken="tea")
+    async with _site(tmp_path, page, orders):
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        await _order_offline(page, "milk")
+        await page.context.set_offline(False)
+        for _ in range(5):
+            await page.evaluate("dispatchEvent(new Event('online'))")
+            await _worker_is_idle(page)
+        await page.wait_for_function("karuPwa.state.queue.refused === 1")
+        await _worker_is_idle(page)
+        assert [item for _, item, _ in orders.got] == ["milk"]
+        [form] = await page.evaluate("karuPwa.queued()")
+        assert (form["data"]["item"], form["status"]) == ("tea", 500)
+
+
+async def test_an_online_form_with_a_file_of_a_script_still_goes_out(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    orders = _Orders()
+    async with _site(tmp_path, page, orders):
+        await _worker_is_idle(page)
+        await page.evaluate("""() => document.addEventListener("formdata", ({ formData }) =>
+          formData.append("drawing", new File(["x"], "drawing.txt")))""")
+        await _order(page, "tea")
+        await page.get_by_text("Saved tea").wait_for()

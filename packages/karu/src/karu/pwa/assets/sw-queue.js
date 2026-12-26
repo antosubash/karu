@@ -11,6 +11,7 @@
   const MAX_AGE = 7 * 86_400_000; // the same as KEEP_FORMS_FOR in owner.py
   const MAX_FORMS = 50; // for each user
   const MAX_SIZE = 1_000_000; // bytes of one form
+  const MAX_ERRORS = 5; // of the app itself. One form that it can't handle must not hold up others
 
   /** All forms, oldest first, without those that are too old by now. */
   async function currentForms() {
@@ -74,7 +75,11 @@
       await settle(form.id, null);
       return "sent";
     }
-    if (mayPass(answer)) return "waiting";
+    const serverErrors = (form.serverErrors ?? 0) + (answer.status === 500 ? 1 : 0);
+    if (mayPass(answer) && serverErrors < MAX_ERRORS) {
+      if (answer.status === 500) await settle(form.id, { serverErrors });
+      return "waiting";
+    }
     const told = await answer.json().catch(() => null);
     await settle(form.id, {
       state: "refused",
@@ -90,9 +95,8 @@
     for (const page of pages) page.postMessage({ type: "karu:queue", ...detail });
   }
 
-  /** Say why forms wait: their user's session has expired, or somebody else has signed in. */
-  const tellNotSignedIn = (owner, { owners }) =>
-    tell({ owner, expired: !owners.length || owners.includes("") });
+  /** Whether nobody is signed in, so that the session of a form's user must have expired. */
+  const isNobody = ({ owners }) => !owners.length || owners.includes("");
 
   /** Send what may be sent now. Returns false if some of it has to be tried again later. */
   async function sendForms() {
@@ -101,15 +105,21 @@
     if (!waiting.length) return true;
     let who = await askWho();
     let all = who !== null;
-    const behind = new Set(); // addresses with an older form that still waits
+    const behind = new Set(); // addresses with an older form that still waits, for each user
+    const away = new Set(); // users whose forms wait for a login
     for (const { id, owner, url } of waiting) {
       if (!who) return false;
+      // Two changes of the same thing must not arrive the other way round.
+      const place = `${owner} ${url}`;
+      if (behind.has(place)) continue;
       if (!who.owners.includes(owner)) {
-        await tellNotSignedIn(owner, who);
+        behind.add(place);
+        if (owner && isNobody(who) && !away.has(owner)) {
+          await tell({ owner, expired: true, session: who.session });
+        }
+        away.add(owner);
         continue;
       }
-      // Two changes of the same thing must not arrive the other way round.
-      if (behind.has(url)) continue;
       const form = await inStore("forms", "readonly", (store) => settled(store.get(id)));
       if (form?.state !== "waiting") continue; // deleted while the others were sent
       let answer = await post(form, who.token);
@@ -117,7 +127,7 @@
         who = await askWho();
         if (!who) return false;
         if (!who.owners.includes(owner)) {
-          await tellNotSignedIn(owner, who);
+          behind.add(place);
           continue;
         }
         answer = await post(form, who.token);
@@ -127,7 +137,7 @@
       await tell({ id, owner, state });
       if (state === "waiting") {
         all = false;
-        behind.add(url);
+        behind.add(place);
       }
       if (answer.status === 429) return false;
     }
@@ -172,7 +182,13 @@
       await tell({ id, owner, state: "discarded" });
     },
     async retry({ id, owner }) {
-      await settle(id, { state: "waiting", status: null, message: "", errors: {} });
+      await settle(id, {
+        state: "waiting",
+        status: null,
+        message: "",
+        errors: {},
+        serverErrors: 0,
+      });
       await tell({ id, owner, state: "waiting" });
     },
     /** Send now. The answer comes when that is done, whatever came of it. */

@@ -48,16 +48,16 @@
     return Array.from(digest.subarray(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
-  /** Whether nobody signed in or out since this page was made. Each of them changes the cookie. */
-  async function isSameLogin() {
+  /** Whether nobody signed in or out since the session `print`. Each of them changes the cookie. */
+  async function isStill(print) {
     const token = cookies().find(([name]) => name === "XSRF-TOKEN")?.[1];
     // The cookie of an expired session is gone. The page still belongs to the same user.
-    return !token || (await printOf(token)) === owner.session;
+    return !token || (await printOf(token)) === print;
   }
 
   /** The mark for what this page keeps, or null when it can't be told whose it would be. */
   async function currentMark() {
-    return owner && (await isSameLogin()) ? owner.mark : null;
+    return owner && (await isStill(owner.session)) ? owner.mark : null;
   }
 
   /** In an Inertia app, people sign in and out without a new page. */
@@ -68,6 +68,7 @@
     const who = await ask("who");
     if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
+    guestSession = null;
     await wake();
   }
 
@@ -81,10 +82,13 @@
 
   let sent = false;
   let failed = false;
-  let expired = false; // the session of this page's user, and nobody else has signed in
+  // When the session of this page's user has expired: the one that the browser has got since. The
+  // page still is that user's, but only until somebody signs in.
+  let guestSession = null;
+  const isExpired = async () => guestSession !== null && isStill(guestSession);
 
   async function forms() {
-    const mark = (await currentMark()) ?? (expired ? owner.mark : null);
+    const mark = (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
     return mark === null ? [] : ask("list", { owner: mark });
   }
 
@@ -101,7 +105,7 @@
     const all = await forms();
     const count = (state) => all.filter((form) => form.state === state).length;
     const waiting = count("waiting");
-    const queue = { waiting, refused: count("refused"), expired: expired && waiting > 0 };
+    const queue = { waiting, refused: count("refused"), expired: waiting > 0 && (await isExpired()) };
     if (waiting !== pwa.state.queue.waiting) wait = SOON;
     pwa.update({ queue: Object.freeze(queue) });
     later();
@@ -281,13 +285,23 @@
   const isBlankAfterReset = (form) =>
     ![...form.elements].some(
       (field) =>
-        field.matches("input, textarea") &&
-        !NO_TEXT.includes(field.type) &&
-        field.defaultValue.trim() !== "",
+        (field.matches("input, textarea") &&
+          !NO_TEXT.includes(field.type) &&
+          field.defaultValue.trim() !== "") ||
+        field.querySelector("option[selected]:not(:first-child)") !== null,
     );
 
-  /** What each form of this page has kept last. */
+  /** What a form of this page has kept last, if it still shows that. */
   const kept = new WeakMap();
+  document.addEventListener("reset", ({ target }) => kept.delete(target));
+
+  /** Whether nothing was changed since the form was kept, so it is the same one and not another. */
+  async function isTheSame(form, { url, data }) {
+    const last = kept.get(form);
+    if (!last || last.url !== url || last.body !== encode(data).body) return false;
+    const same = (await forms()).find(({ id }) => id === last.id);
+    return same?.state === "waiting";
+  }
 
   /** Whether an older form for this address still waits, after another attempt to send it. */
   async function isBehind(url) {
@@ -302,21 +316,23 @@
     const data = new FormData(form, button);
     const target = setting(form, button, "action") || location.href;
     const url = new URL(target, document.baseURI).href;
-    const { body } = encode(data);
-    const last = kept.get(form);
-    if (last?.body === body && last.url === url) {
-      // Nothing was changed since, so it is the same form and not another one.
-      const same = (await forms()).find(({ id }) => id === last.id);
-      if (same?.state === "waiting") return look();
-    }
-    if ((await pwa.connected()) && !(await isBehind(url))) return pass(form, button);
     const label = form.dataset.pwaQueue || document.title;
-    const id = await pwa.queue({ url, data, label });
-    kept.set(form, { id, url, body });
+    if (await isTheSame(form, { url, data }).catch(() => false)) return look();
+    const connected = await pwa.connected();
+    if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
+    let id;
+    try {
+      id = await pwa.queue({ url, data, label });
+    } catch (error) {
+      if (connected) return pass(form, button); // there is no room to queue behind the others
+      throw error;
+    }
     const options = { bubbles: true, cancelable: true, detail: { id } };
-    const mayEmpty = form.dispatchEvent(new CustomEvent("karu:queued", options));
-    if (mayEmpty && !form.matches("[data-pwa-keep]") && isBlankAfterReset(form)) {
+    if (!form.dispatchEvent(new CustomEvent("karu:queued", options))) return;
+    if (!form.matches("[data-pwa-keep]") && isBlankAfterReset(form)) {
       HTMLFormElement.prototype.reset.call(form);
+    } else {
+      kept.set(form, { id, url, body: encode(data).body });
     }
   }
 
@@ -345,7 +361,8 @@
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {
     if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;
     if ("expired" in data) {
-      expired = data.expired;
+      // Without a session, the server can't read the one of this page.
+      guestSession = data.session ?? owner.session;
       return quietly(refresh)();
     }
     if (data.state === "sent") sent = true;

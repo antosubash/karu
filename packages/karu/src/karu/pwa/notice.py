@@ -1,0 +1,41 @@
+"""The texts of the notice about forms that wait. Its page side is ``assets/pwa-notice.js``."""
+
+from __future__ import annotations
+
+from html import escape
+
+from karu._internal.json import encode_client_json
+from karu.i18n._translate import tr
+
+__all__ = ["notice_script"]
+
+
+def _texts() -> dict[str, str]:
+    return {
+        "waiting": tr("Saved on this device. It is sent when you are online again."),
+        "expired": tr("Saved on this device. Log in again to send it."),
+        "sent": tr("What you saved offline is sent."),
+        "refused": tr("Something you saved offline was not accepted."),
+        "failed": tr("There is no connection, and this form could not be saved. Try again later."),
+        "show": tr("Show"),
+        "reload": tr("Reload the page"),
+        "dismiss": tr("Dismiss"),
+        "title": tr("Saved on this device"),
+        "empty": tr("Nothing is waiting."),
+        "close": tr("Close"),
+        "isWaiting": tr("Waiting for a connection"),
+        "isRefused": tr("Not accepted"),
+        "typed": tr("What you typed"),
+        "again": tr("Try again"),
+        "delete": tr("Delete"),
+        "sure": tr("Delete it for good?"),
+    }
+
+
+def notice_script(source: str, styles: str) -> str:
+    """The tag that loads the notice, with its texts in the language of the page."""
+    texts = escape(encode_client_json(_texts()).decode())
+    return (
+        f'<script src="{escape(source)}" data-styles="{escape(styles)}" '
+        f'data-texts="{texts}" defer></script>'
+    )

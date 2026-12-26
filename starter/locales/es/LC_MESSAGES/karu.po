@@ -46,6 +46,9 @@ msgstr "Los mensajes del chat deben enviarse como application/json."
 msgid "Choose a new password"
 msgstr "Elegir una contraseña nueva"
 
+msgid "Close"
+msgstr "Cerrar"
+
 msgid "Confirm that this email address is yours."
 msgstr "Confirma que esta dirección de correo es tuya."
 
@@ -112,6 +115,15 @@ msgid_plural "Decimal input should have no more than {whole_digits} digits befor
 msgstr[0] "El valor no debe tener más de {whole_digits} dígito antes del separador decimal"
 msgstr[1] "El valor no debe tener más de {whole_digits} dígitos antes del separador decimal"
 msgstr[2] "El valor no debe tener más de {whole_digits} dígitos antes del separador decimal"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Delete it for good?"
+msgstr "¿Eliminar para siempre?"
+
+msgid "Dismiss"
+msgstr "Descartar"
 
 msgid "Duplicate expires parameter."
 msgstr "El parámetro expires está repetido."
@@ -433,6 +445,12 @@ msgstr "No hay un generador de URL configurado para verificar la firma."
 msgid "Not Found"
 msgstr "No encontrado"
 
+msgid "Not accepted"
+msgstr "No aceptado"
+
+msgid "Nothing is waiting."
+msgstr "No hay nada pendiente."
+
 msgid "OAuth authentication failed."
 msgstr "No se pudo iniciar sesión con OAuth."
 
@@ -525,6 +543,9 @@ msgstr "Los canales de presencia necesitan un miembro autenticado."
 msgid "Query returned no rows."
 msgstr "La consulta no devolvió resultados."
 
+msgid "Reload the page"
+msgstr "Recargar la página"
+
 msgid "Request Timeout"
 msgstr "Tiempo de espera agotado"
 
@@ -553,11 +574,23 @@ msgstr "Restablecer contraseña"
 msgid "SQLite has no columns for a time interval."
 msgstr "SQLite no tiene columnas para un intervalo de tiempo."
 
+msgid "Saved on this device"
+msgstr "Guardado en este dispositivo"
+
+msgid "Saved on this device. It is sent when you are online again."
+msgstr "Guardado en este dispositivo. Se envía cuando vuelvas a tener conexión."
+
+msgid "Saved on this device. Log in again to send it."
+msgstr "Guardado en este dispositivo. Inicia sesión de nuevo para enviarlo."
+
 msgid "Service Unavailable"
 msgstr "Servicio no disponible"
 
 msgid "Set items should be hashable"
 msgstr "Los elementos del conjunto no son válidos"
+
+msgid "Show"
+msgstr "Mostrar"
 
 msgid "Signature has expired."
 msgstr "La firma ha caducado."
@@ -570,6 +603,9 @@ msgstr "Alguien ha pedido una contraseña nueva para tu cuenta."
 
 msgid "Something went wrong while answering. Please try again."
 msgstr "Algo ha ido mal al responder. Vuelve a intentarlo."
+
+msgid "Something you saved offline was not accepted."
+msgstr "Algo que guardaste sin conexión no fue aceptado."
 
 msgid "Storage URL signature has expired."
 msgstr "La firma de la URL del archivo ha caducado."
@@ -749,6 +785,9 @@ msgstr "{field} no debe tener más de {max} elementos."
 msgid "The {name} parameter must be a whole number."
 msgstr "El parámetro {name} debe ser un número entero."
 
+msgid "There is no connection, and this form could not be saved. Try again later."
+msgstr "No hay conexión y este formulario no se pudo guardar. Inténtalo más tarde."
+
 msgid "This action is unauthorized."
 msgstr "No tienes permiso para realizar esta acción."
 
@@ -865,8 +904,17 @@ msgstr ""
 "Verifica tu correo electrónico en este enlace:\n"
 "{url}"
 
+msgid "Waiting for a connection"
+msgstr "Esperando conexión"
+
 msgid "WebSocket handshake rejected."
 msgstr "Conexión WebSocket rechazada."
+
+msgid "What you saved offline is sent."
+msgstr "Lo que guardaste sin conexión se ha enviado."
+
+msgid "What you typed"
+msgstr "Lo que escribiste"
 
 msgid "You are offline"
 msgstr "No tienes conexión"

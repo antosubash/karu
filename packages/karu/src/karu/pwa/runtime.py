@@ -21,6 +21,7 @@ from karu.i18n._translate import current_locale, tr, use_locale
 from karu.pwa.config import PWA
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
 from karu.pwa.manifest import SHARE_PATH, app_names, build_manifest
+from karu.pwa.notice import notice_script
 from karu.pwa.owner import logout_cookies, owner_marks, session_print, signed_in_key
 from karu.pwa.session import SESSION_PATH, MountedPwa, PageSession
 from karu.session._encrypt import queue_readable_cookie
@@ -57,6 +58,7 @@ WORKER_PATH: Final = "/sw.js"  # at the root, because a worker only sees what is
 OFFLINE_PATH: Final = "/offline"
 ICON_PATH: Final = "/_karu/icons"
 CLIENT_FILES: Final = ("pwa.js", "pwa-queue.js")
+NOTICE_FILES: Final = ("pwa-notice.js", "pwa-notice.css")
 SHARE_FILE: Final = "pwa-share.js"  # only for an app that takes files
 WORKER_FILES: Final = ("sw.js", "sw-store.js", "sw-queue.js")
 _FOREVER: Final = "public, max-age=31536000, immutable"
@@ -167,6 +169,7 @@ class PwaRuntime:
         with use_locale(language) if language else nullcontext():
             _, short_name = app_names(self.pwa, self._app.brand)
             lang = current_locale()
+            notice = notice_script(*map(self.asset_url, NOTICE_FILES))
         tags = [
             f'<link rel="manifest" href="{MANIFEST_PATH}?lang={escape(lang)}">',
             f'<meta name="apple-mobile-web-app-title" content="{escape(short_name)}">',
@@ -187,6 +190,8 @@ class PwaRuntime:
             tags.append(f'<meta name="theme-color" content="{escape(color.color)}"{media}>')
         tags.append(self._owner_tag())
         tags.append(self.script())
+        if self.pwa.form_notice:
+            tags.append(notice)
         return tags
 
     def _owner_tag(self) -> str:
@@ -253,6 +258,7 @@ class PwaRuntime:
             "shell": [
                 self._app.theme_stylesheet.url,
                 *(self.asset_url(name) for name in self._client_files()),
+                *(self.asset_url(name) for name in NOTICE_FILES if self.pwa.form_notice),
                 self.icon_url(f"icon-{ICON_SIZES[0]}"),
             ],
             "precache": list(self.pwa.precache),

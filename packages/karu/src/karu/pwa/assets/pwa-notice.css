@@ -1,0 +1,66 @@
+/* The notice and the list of pwa-notice.js, in a shadow tree. The colors are the brand's.
+   Those behind the commas are the system's, for a page without the theme. */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:host {
+  font: 1rem/1.5 var(--karu-font-sans, system-ui, sans-serif);
+  color: var(--karu-ink, CanvasText);
+}
+.notice {
+  position: fixed; z-index: 1000; inset-inline: 1rem;
+  inset-block-end: max(1rem, env(safe-area-inset-bottom, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem;
+  max-width: 36rem; margin-inline: auto; padding-block: .5rem;
+  padding-inline: 1rem 3.5rem;
+  background: var(--karu-surface, Canvas);
+  border: 1px solid var(--karu-field-border, GrayText);
+  border-inline-start: .3rem solid var(--karu-warning, currentColor);
+  border-radius: var(--karu-radius, .625rem);
+  box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / .18);
+}
+.notice[data-kind="sent"] { border-inline-start-color: var(--karu-success, currentColor); }
+:is(.notice[data-kind="refused"], .notice[data-kind="failed"]) {
+  border-inline-start-color: var(--karu-danger, currentColor);
+}
+.notice p { flex: 1 1 9rem; margin: 0; padding-block: .35rem; overflow-wrap: anywhere; }
+button {
+  min-height: 2.75rem; padding: .5rem 1rem;
+  font: inherit; font-weight: 600; cursor: pointer;
+  color: var(--karu-ink, ButtonText); background: var(--karu-surface, ButtonFace);
+  border: 1px solid var(--karu-field-border, ButtonBorder);
+  border-radius: var(--karu-radius, .625rem);
+}
+button:hover { background: var(--karu-surface-subtle, ButtonFace); }
+.main, .main:hover {
+  color: var(--karu-on-accent, ButtonText); background: var(--karu-accent, ButtonFace);
+}
+.close {
+  position: absolute; inset-block-start: .5rem; inset-inline-end: .5rem; min-width: 2.75rem; padding: 0; font-size: 1.25rem; border-color: transparent;
+}
+:focus-visible { outline: 3px solid var(--karu-focus, Highlight); outline-offset: 2px; }
+
+dialog {
+  width: min(36rem, 100vw - 2rem); max-height: calc(100dvh - 2rem); padding: 1.25rem;
+  overflow-y: auto; color: inherit; background: var(--karu-bg, Canvas);
+  border: 1px solid var(--karu-border, GrayText);
+  border-radius: calc(var(--karu-radius, .625rem) * 1.5);
+}
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+h2 { margin: 0 0 1rem; font-size: 1.25rem; outline: none; }
+h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+ul { display: grid; gap: .75rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+dialog > ul > li {
+  min-width: 0; padding: 1rem; background: var(--karu-surface, Canvas);
+  border: 1px solid var(--karu-border, GrayText); border-radius: var(--karu-radius, .625rem);
+}
+li p { margin: 0; }
+.waiting { color: var(--karu-warning, inherit); font-weight: 600; }
+.refused, .reasons { color: var(--karu-danger, inherit); font-weight: 600; }
+.reasons { gap: .25rem; margin-block: .5rem; font-weight: 400; overflow-wrap: anywhere; }
+.when { color: var(--karu-ink-muted, inherit); font-size: .875rem; }
+summary { min-height: 2.75rem; padding-block: .6rem; cursor: pointer; }
+dl { margin: 0; overflow-wrap: anywhere; }
+dt { color: var(--karu-ink-muted, inherit); font-size: .875rem; }
+dd { margin: 0 0 .5rem; white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
+@media print { :host { display: none; } }

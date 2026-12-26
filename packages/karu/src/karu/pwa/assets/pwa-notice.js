@@ -1,0 +1,184 @@
+/* Tells about forms that wait for a connection, with a list of them. It is loaded after
+ * pwa-queue.js, unless the app has PWA(form_notice=False).
+ *
+ *   <button data-pwa-queue-open hidden>       opens the list; shows while there is something in it
+ *   <p data-pwa-queue-status="waiting" hidden> replaces the notice for this state, see pwa-queue.js
+ *
+ * It is a shadow tree, so the styles of the page and these leave each other alone. While the notice
+ * shows, `--karu-pwa-notice` on <html> is its height, for what else is at the end of the screen. */
+
+(() => {
+  const pwa = window.karuPwa;
+  const { dataset } = document.currentScript;
+  const texts = JSON.parse(dataset.texts);
+  const CLOSED = "karu-pwa-notice-closed";
+
+  /** Make an element. Everything that people typed goes in as text and never as HTML. */
+  function make(name, properties = {}, ...children) {
+    const element = Object.assign(document.createElement(name), properties);
+    element.append(...children);
+    return element;
+  }
+  const button = (text, onclick, className = "") =>
+    make("button", { type: "button", onclick, className }, text);
+
+  const quietly = (work) => work().catch((error) => console.debug("Karu PWA:", error));
+
+  // The notice
+
+  const message = make("p", { role: "status" });
+  const show = button(texts.show, () => pwa.showQueue(), "main");
+  const reload = button(texts.reload, () => location.reload(), "main");
+  const close = button("×", () => dismiss(), "close");
+  close.setAttribute("aria-label", texts.dismiss);
+  const notice = make("div", { className: "notice", hidden: true }, message, show, reload, close);
+
+  // The list
+
+  const title = make("h2", { id: "title", tabIndex: -1 }, texts.title);
+  const items = make("ul");
+  const nothing = make("p", { hidden: true }, texts.empty);
+  const done = button(texts.close, () => dialog.close());
+  const dialog = make("dialog", {}, title, nothing, items, done);
+  dialog.setAttribute("aria-labelledby", "title");
+
+  const host = make("div");
+  host.dataset.karuPwaNotice = "";
+  host.hidden = true; // until its styles are there
+  const styles = make("link", { rel: "stylesheet", href: dataset.styles });
+  styles.addEventListener("load", () => (host.hidden = false));
+  host.attachShadow({ mode: "open" }).append(styles, notice, dialog);
+
+  // What to say
+
+  let shown = null;
+  let closed = null; // the notice that the person has closed, on this page only
+
+  /** Whether the page says this itself. */
+  const isSaid = (name) => document.querySelector(`[data-pwa-queue-status="${name}"]`) !== null;
+
+  function current({ waiting, refused, expired, sent, failed }) {
+    if (failed && !isSaid("failed")) return "failed";
+    if (refused) return "refused"; // also when the page says it: only the list has a way out
+    if (expired) return "expired";
+    if (waiting) return isSaid("waiting") ? null : "waiting";
+    return sent && !isSaid("sent") ? "sent" : null;
+  }
+
+  function dismiss() {
+    closed = shown;
+    // Forms can wait for days, so the next page doesn't start again with it.
+    if (!/^(sent|failed)/.test(shown)) sessionStorage.setItem(CLOSED, shown);
+    render();
+  }
+
+  function render() {
+    if (!host.isConnected) document.body.append(host);
+    const { queue } = pwa.state;
+    const name = current(queue);
+    shown = name && `${name}:${queue.waiting}:${queue.refused}`;
+    if (closed !== shown) closed = null;
+    const isClosed = shown !== null && [closed, sessionStorage.getItem(CLOSED)].includes(shown);
+    if (shown && !isClosed) sessionStorage.removeItem(CLOSED);
+    const visible = shown !== null && !isClosed;
+    notice.hidden = !visible;
+    notice.dataset.kind = name ?? "";
+    // A screen reader reads what changes in here.
+    const text = visible ? texts[name] : "";
+    if (message.textContent !== text) message.textContent = text;
+    show.hidden = name === "sent" || !(queue.waiting || queue.refused);
+    reload.hidden = !["sent", "expired"].includes(name);
+    for (const element of document.querySelectorAll("[data-pwa-queue-open]")) {
+      element.hidden = !(queue.waiting || queue.refused);
+    }
+    if (dialog.open) quietly(fill);
+  }
+
+  new ResizeObserver(() => {
+    const { style } = document.documentElement;
+    if (notice.offsetHeight) style.setProperty("--karu-pwa-notice", `${notice.offsetHeight}px`);
+    else style.removeProperty("--karu-pwa-notice");
+  }).observe(notice);
+
+  // What is in the list
+
+  const asText = (value) => (typeof value === "object" ? JSON.stringify(value) : String(value));
+
+  /** What the person typed. A form of a script has no labels, so its names must do. */
+  function valuesOf({ fields, data }) {
+    const pairs = fields ?? Object.entries(data).map(([name, value]) => [name, asText(value)]);
+    const filled = pairs.filter(([, value]) => value !== "");
+    return filled.flatMap(([name, value]) => [make("dt", {}, name), make("dd", {}, value)]);
+  }
+
+  /** A button that asks once more, because a deleted form is gone. */
+  function deleteButton(id) {
+    const remove = button(texts.delete, () => {
+      if (remove.dataset.sure) return quietly(() => pwa.discard(id));
+      remove.dataset.sure = "yes";
+      remove.textContent = texts.sure;
+    });
+    remove.addEventListener("blur", () => {
+      delete remove.dataset.sure;
+      remove.textContent = texts.delete;
+    });
+    return remove;
+  }
+
+  function itemOf(form) {
+    const language = document.documentElement.lang || undefined;
+    const when = new Date(form.created).toLocaleString(language, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    const refused = form.state === "refused";
+    const state = make("p", { className: refused ? "refused" : "waiting" });
+    state.append(refused ? texts.isRefused : texts.isWaiting);
+    const item = make("li", {}, make("h3", {}, form.label || form.url), state);
+    item.append(make("p", { className: "when" }, when));
+    // On a shared device, the next guest must not read what the last one has typed.
+    if (form.isOfThisVisit) {
+      const reasons = Object.values(form.errors ?? {}).flat();
+      if (!reasons.length && form.message) reasons.push(form.message);
+      if (reasons.length) {
+        const lines = reasons.map((reason) => make("li", {}, asText(reason)));
+        item.append(make("ul", { className: "reasons" }, ...lines));
+      }
+      const values = valuesOf(form);
+      if (values.length) {
+        const typed = make("summary", {}, texts.typed);
+        item.append(make("details", {}, typed, make("dl", {}, ...values)));
+      }
+    }
+    const again = button(texts.again, () => quietly(() => pwa.retry(form.id)));
+    item.append(make("div", { className: "actions" }, again, deleteButton(form.id)));
+    return item;
+  }
+
+  let listed = "";
+  async function fill() {
+    const forms = await pwa.queued();
+    const now = JSON.stringify(forms);
+    if (now === listed) return; // what is open or has the focus stays so
+    const hadFocus = items.contains(host.shadowRoot.activeElement);
+    listed = now;
+    items.replaceChildren(...forms.map(itemOf));
+    nothing.hidden = forms.length > 0;
+    if (hadFocus) title.focus();
+  }
+
+  /** Open the list of the forms that wait or were refused. */
+  pwa.showQueue = async () => {
+    listed = "";
+    await fill();
+    if (!dialog.open) dialog.showModal();
+  };
+
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("[data-pwa-queue-open]")) quietly(pwa.showQueue);
+  });
+  pwa.addEventListener("change", render);
+  document.addEventListener("inertia:navigate", render);
+  render();
+})();

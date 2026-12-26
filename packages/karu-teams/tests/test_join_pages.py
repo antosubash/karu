@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import re
+import shutil
 from collections.abc import AsyncGenerator
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from karu import StartupError
+import sqlalchemy as sa
+from karu import StartupError, db
 from karu.testing import MailFake
 from karu.testing.web import TestResponse
-from member_app import filled_team, open_pages, send, token_in
-from teams_app import Browser, add_user
-from teams_models import TEAM_ROLES, forget_created_at, new_team
+from member_app import PAGES, filled_team, open_pages, send, token_in
+from teams_app import Browser, User, add_user
+from teams_models import TEAM_ROLES, forget_created_at, new_team, team_options
 
 from karu_teams import (
     TeamsPackage,
@@ -83,6 +86,31 @@ async def test_the_way_from_the_mail_through_a_sign_up(client: Browser) -> None:
         verified = await client.get(await link_to(client, mail))
         assert verified.headers["location"].endswith(link)
         (await answer(client, link)).assert_ok().assert_see_text("You are in the team One now.")
+
+
+async def test_who_just_verified_an_address_can_join(tmp_path: Path) -> None:
+    """A replica of the database may still have the account as it was before."""
+    main, replica = tmp_path / "app.db", tmp_path / "old.db"
+    urls = {
+        "DB_URL": f"sqlite+aiosqlite:///{main}",
+        "DB_READ_URLS": f"sqlite+aiosqlite:///{replica}",
+    }
+    async with Browser(team_options(PAGES, DB_URL=urls["DB_URL"])) as client:
+        (await client.command().run("migrate")).assert_success()
+        async with client.app.scope():
+            guest = await add_user(GUEST, is_verified=False)
+    shutil.copy(main, replica)
+    async with Browser(team_options(PAGES, **urls)) as client:
+        with client.fake_mail() as mail:
+            async with client.app.scope():
+                team, users = await new_team()
+                await invite(team, GUEST, "member", by=users["olga"])
+            link = await link_to(client, mail)
+        with client.acting_as(guest):
+            (await client.get(link)).assert_ok().assert_dont_see_text("Your role there")
+            async with client.app.scope(), db.session() as session:
+                await session.execute(sa.update(User).values(is_verified=True))
+            (await client.get(link)).assert_ok().assert_see_text("Your role there")
 
 
 async def test_an_unverified_account_does_not_join(client: Browser) -> None:

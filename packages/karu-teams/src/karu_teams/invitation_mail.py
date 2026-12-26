@@ -9,7 +9,7 @@ from karu import require_app
 from karu.i18n import gettext as _
 from karu.mail import Address, Email
 
-from karu_teams.names import plain
+from karu_teams.names import readable
 from karu_teams.settings import current_settings
 
 __all__ = ["LIFETIME_DAYS", "InvitationMail", "checked_invitation_url", "send_invitation"]
@@ -31,7 +31,7 @@ class InvitationMail:
 
     def build(self) -> Email:
         app = require_app("karu_teams")
-        name = plain(self.team)
+        name = readable(self.team)
         values = {
             "app": app.brand.name or app.config.app.name,
             "team": _without_links(name),

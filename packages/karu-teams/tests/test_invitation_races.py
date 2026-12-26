@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -177,16 +178,22 @@ async def test_forgetting_and_leaving_several_teams_do_not_wait_for_each_other(r
     for team in teams:
         await add_member(team, ann, "admin")
 
-    async def leave_all(order: int) -> None:
+    async def leave_all(order: int, holds: asyncio.Event) -> None:
         async with db.transaction():
             for team in teams[::order]:
                 await leave_team(team, ann)
+                if not holds.is_set():
+                    holds.set()
+                    await asyncio.sleep(0.1)
+
+    async def forget(holds: asyncio.Event) -> int:
+        await holds.wait()
+        return await forget_expired_before(later)
 
     for order in (1, -1):
         for team in teams:
             await add_member(team, ann, "admin")
             await invite(team, GUEST, "member", by=olga)
-        done = await race.run(
-            lambda order=order: leave_all(order), lambda: forget_expired_before(later)
-        )
+        holds = asyncio.Event()
+        done = await race.run(partial(leave_all, order, holds), partial(forget, holds))
         assert done == [None, len(teams)]

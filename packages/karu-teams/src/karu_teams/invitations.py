@@ -206,7 +206,7 @@ async def forget_expired_before(moment: datetime) -> int:
     count = 0
     # One transaction for each team: whoever locks several at once can wait for one who does the
     # same in another order.
-    for team_id in set(teams):
+    for team_id in sorted(set(teams)):
         async with db.session() as session:
             # As lock() does it, because someone may send one of them again right now.
             hold = sa.update(Team).where(Team.id == team_id).values(id=Team.id)

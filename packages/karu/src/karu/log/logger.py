@@ -67,6 +67,17 @@ class _DiscardSink:
     debug = info = warn = warning = err = error = fatal = exception = critical = msg
 
 
+class _StreamSink(structlog.PrintLogger):
+    """Print each line to a stream, and go on without the log when it can't be written."""
+
+    def msg(self, message: str) -> None:
+        with contextlib.suppress(OSError):  # a full disk or a reader that is gone
+            super().msg(message)
+
+    log = debug = info = warn = warning = err = error = msg
+    fatal = failure = exception = critical = msg
+
+
 class _DailyFileSink:
     """Append each line to ``<name>-YYYY-MM-DD<suffix>`` (UTC) and keep ``days`` of them.
 
@@ -185,12 +196,37 @@ def _build_sink(
         if not log_path.is_absolute() and root is not None:
             log_path = root / log_path
         return _DailyFileSink(log_path, days=config.days)
-    return structlog.PrintLogger(file=stream if stream is not None else sys.stderr)
+    return _StreamSink(file=stream if stream is not None else sys.stderr)
 
 
 def level_number(name: str) -> int:
     """The stdlib number for a ``LOG_LEVEL`` name; ``INFO`` when it is unknown."""
     return _LEVEL_MAP.get(name.strip().upper(), logging.INFO)
+
+
+# Characters that could rewrite what a terminal shows, such as the start of an escape sequence.
+_CONTROL_CHARACTERS = {
+    code: repr(chr(code))[1:-1]
+    for code in (*range(0x20), *range(0x7F, 0xA0))
+    if chr(code) not in "\n\t"
+}
+
+
+def _show_control_characters(
+    _logger: Any, _method: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Write control characters as ``\\x1b``, where the console renderer prints text as it is.
+
+    The next lines of a message are indented, so they don't look like entries of their own.
+    """
+    shown: dict[str, Any] = {}
+    for key, value in event_dict.items():
+        if isinstance(value, str):
+            value = value.translate(_CONTROL_CHARACTERS)
+            if key == "event":
+                value = value.replace("\n", "\n    ")
+        shown[key.translate(_CONTROL_CHARACTERS).replace("\n", "\\n")] = value
+    return shown
 
 
 def create_logger(
@@ -206,10 +242,10 @@ def create_logger(
     """Create an isolated per-App logger via structlog.wrap_logger (no global config)."""
     cfg = LogConfig() if config is None else config
     min_level = level_number(cfg.level)
-    renderer: structlog.typing.Processor = (
-        structlog.processors.JSONRenderer()
+    renderers: tuple[structlog.typing.Processor, ...] = (
+        (structlog.processors.JSONRenderer(),)
         if _writes_json(cfg, env)
-        else structlog.dev.ConsoleRenderer(colors=False)
+        else (_show_control_characters, structlog.dev.ConsoleRenderer(colors=False))
     )
     processors: list[structlog.typing.Processor] = [
         _inject_scope_attrs,
@@ -219,7 +255,7 @@ def create_logger(
         structlog.processors.format_exc_info,
         make_scrub_processor(extra_secret_keys),
         *extra_processors,
-        renderer,
+        *renderers,
     ]
     sink = _build_sink(cfg, stream=stream, root=root)
     wrapped: Any = structlog.wrap_logger(

@@ -144,6 +144,19 @@ _ERROR_KEY_RE = re.compile(
 _KEYS_BESIDE_INPUT = {"input": {"loc", "msg"}, "tag": {"discriminator"}}
 _NOT_INPUT = {""}
 
+# --- Rows in PostgreSQL's errors -------------------------------------------------------------
+# "Failing row contains (1, ada@example.com, $argon2id$..., null)." has every column of the row and
+# no names. A value can have a ")." in it, so it ends at the last one before the next such row.
+_ROW = r"Failing row contains \("
+_IN_ROW = rf"(?s:(?:(?!{_ROW}).)*)"
+_FAILING_ROW_RE = re.compile(rf"{_ROW}({_IN_ROW}(?=\)\.(?:\s|\\|['\"]|\Z))|{_IN_ROW})")
+# "Key (user_id, api_token)=(1, x) already exists.", which can be ``lower(api_token)`` too.
+_KEY_RE = re.compile(
+    r"\b[Kk]ey \(([^\n=]{1,1000})\)=\("
+    r"((?s:.*?)(?:(?=\)(?:\.| (?:already|is|conflicts)\b))|\Z))"
+)
+_COLUMN_RE = re.compile(r"\w+")
+
 # --- Names and their values ------------------------------------------------------------------
 # The last group that takes part in a match of these is the name.
 
@@ -243,6 +256,10 @@ def redact_text(text: str, extra_keys: frozenset[str], also: Collection[str] = (
     for pattern in (_QUERY_NAME_RE, _ENCODED_NAME_RE):
         spans += _limit(_find_query_values(text, extra_keys, pattern), text)
     spans += _find_rejected_details(text)
+    spans += [found.span(1) for found in _FAILING_ROW_RE.finditer(text)]
+    for key in _KEY_RE.finditer(text):
+        if any(names_secret(name, extra_keys) for name in _COLUMN_RE.findall(key[1])):
+            spans.append(key.span(2))
     if "://" in text:
         for pattern in (_URL_USERINFO_RE, _URL_TOKEN_RE, _DATABASE_USERINFO_RE):
             spans += [found.span(1) for found in pattern.finditer(text)]

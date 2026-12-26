@@ -131,6 +131,8 @@ log.info("invoice.sent", invoice_id=99, amount_cents=4900)
 | `LOG_FORMAT` | `""` | `"json"` (default everywhere but `local`) or `"console"` (default locally) |
 | `LOG_ACCESS_LEVEL` | `""` | Per-request access log level: `"info"` (default), `"debug"`, or `"off"` |
 
+A log that can't be written, for example because the disk is full, never fails the request or job that logs. With `daily` the lines go to stderr then; what can't be written there is lost, so watch the free space of the disk that holds the logs.
+
 ### Automatic Secret Scrubbing
 
 Karu automatically redacts values whose key matches or ends with any name in `karu.log.SECRET_KEYS` (such as `password`, `token`, `secret`, `api_key`, `authorization`, `cookie`, `db_password`), inside dicts, dataclasses, Pydantic models, and formatted text (`api_key=x`, `password: x`, JSON strings, query strings, `--password x`).
@@ -138,6 +140,7 @@ Karu automatically redacts values whose key matches or ends with any name in `ka
 - Add application-specific sensitive keys with `Options(log_secret_keys=("pin_code", "ssn"))` — these also redact longer suffixes (`user_pin_code`) and debug error pages.
 - Pass passphrases with spaces as structured fields (`log.info("auth", passphrase=val)`), never interpolated into a message string.
 - What a Pydantic `ValidationError` quotes of the rejected input is redacted. The field, the reason and the type of the input stay.
+- A row that a PostgreSQL error quotes (`Failing row contains (...)`) is redacted, and so are the values of `Key (api_token)=(...)` when a column has a secret name.
 - Use `log.with_hidden(key=val)` for scope-bound attributes that should not appear on normal log lines.
 
 ### Standard Library `logging` Bridge

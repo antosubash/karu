@@ -70,11 +70,14 @@ class Client:
     _follow_redirects: bool = False
     _transport: httpx2.AsyncBaseTransport | None = None
     _public_only: tuple[IPNetwork, ...] | None = None
+    _hide_urls: bool = False
     _pool: ClientPool = field(default_factory=ClientPool, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self._public_only is not None and self._transport is not None:
             raise ValueError("public_only() can't check the connections of a with_transport().")
+        if self._hide_urls and self._follow_redirects:
+            raise ValueError("A client that hides URLs can't follow redirects.")
 
     @property
     def _client(self) -> httpx2.AsyncClient | None:
@@ -170,15 +173,22 @@ class Client:
     def with_follow_redirects(self, flag: bool = True) -> Self:
         return self._clone(_follow_redirects=flag)
 
-    def public_only(self, *, allow: Iterable[str | IPNetwork] = ()) -> Self:
+    def public_only(
+        self, *, allow: Iterable[str | IPNetwork] = (), hide_urls: bool = False
+    ) -> Self:
         """Refuse to connect to anything but public addresses, for URLs that users supply.
 
         A request to a loopback, private, link-local or other special address raises
         :class:`BlockedAddressError`, redirects included, and environment proxies are not used.
         ``allow`` lists networks to accept too, such as ``"127.0.0.0/8"`` in development.
+
+        ``hide_urls`` is for addresses that are secrets themselves, as those of many webhooks are:
+        ``httpx2`` logs each address at INFO, and then without its path and query.
         """
         # A pool of its own, so that close() leaves the connections of this client alone.
-        return self._clone(_public_only=allowed_networks(allow), _pool=ClientPool())
+        return self._clone(
+            _public_only=allowed_networks(allow), _hide_urls=hide_urls, _pool=ClientPool()
+        )
 
     def with_transport(self, transport: httpx2.AsyncBaseTransport | None) -> Self:
         return self._clone(_transport=transport, _pool=ClientPool())
@@ -186,7 +196,7 @@ class Client:
     def _build_client(self, transport: httpx2.AsyncBaseTransport | None) -> httpx2.AsyncClient:
         # The test fake passes its own transport here, and it connects to nothing.
         if transport is None and self._public_only is not None:
-            transport = PublicOnlyTransport(self._public_only)
+            transport = PublicOnlyTransport(self._public_only, hide_urls=self._hide_urls)
         return httpx2.AsyncClient(
             follow_redirects=False,
             transport=transport,

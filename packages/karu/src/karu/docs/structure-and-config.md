@@ -153,7 +153,7 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
 - Runtime observability attributes: `app.metrics` (`MetricsRegistry | None`, set when `Options(metrics=MetricsConfig(...))` is enabled), `app.tracer` (`TelemetryTracer`).
-- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.notifications`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
+- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.notifications`, `app.push`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
 ## JSON encoding (`karu.jsonlib`)

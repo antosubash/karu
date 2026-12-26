@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from karu._internal.errors import KaruError
+
+if TYPE_CHECKING:
+    from karu.notification.push.message import PushMessage
 
 __all__ = [
     "Notifiable",
@@ -83,6 +86,9 @@ class Notification:
 
     def to_broadcast(self, notifiable: Any) -> dict[str, Any]:
         raise NotImplementedError(f"{type(self).__qualname__} does not implement to_broadcast().")
+
+    def to_push(self, notifiable: Any) -> PushMessage:
+        raise NotImplementedError(f"{type(self).__qualname__} does not implement to_push().")
 
     def broadcast_as(self) -> str:
         """Return the broadcast event name for this notification."""

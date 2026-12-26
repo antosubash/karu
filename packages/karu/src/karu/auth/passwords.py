@@ -31,6 +31,7 @@ from karu.db.errors import DBError
 from karu.db.query import Query
 from karu.event.dispatcher import Dispatcher
 from karu.hash.hasher import Hasher
+from karu.pwa.push_devices import forget_devices
 from karu.reverb.access import user_key
 from karu.schema.blueprint import Blueprint
 from karu.schema.runner import Schema
@@ -211,6 +212,7 @@ class PasswordBroker[U]:
             await self._users.update_password(found, hashed_pw)
             await self._users.update_remember_token(found, secrets.token_urlsafe(32))
         await disconnect_after_login_ends(user_key(found))
+        await forget_devices(user_key(found))
         if self._events is not None:
             await self._events.dispatch(PasswordReset(user=found))
         return True

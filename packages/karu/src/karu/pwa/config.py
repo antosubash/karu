@@ -125,6 +125,8 @@ class PWA:
     ``precache`` lists files to keep on the device from the first visit, which everyone may see.
     ``share_target`` lets other apps share with this one.
 
+    ``push`` is the path of the route that stores who gets push notifications. It turns them on.
+
     ``enabled=False`` takes the service worker off the browsers that have it. Leave it for a few
     weeks before you remove ``Options.pwa``, because it works at a visitor's next visit.
     """
@@ -142,12 +144,15 @@ class PWA:
     share_target: ShareTarget | None = None
     offline_view: str | None = None
     precache: tuple[str, ...] = ()
+    push: str | None = field(default=None, kw_only=True)
     enabled: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:
         for text in (self.name, self.short_name, self.description):
             guard_text(text)
         local_path(self.start_url, "start_url")
+        if self.push is not None:
+            local_path(self.push, "push")
         for path in self.precache:
             local_path(path, "precache")
         if self.display not in _DISPLAYS:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from functools import cached_property
 from html import escape
@@ -16,6 +16,7 @@ from karu._internal.errors import ForbiddenError, NotFoundError
 from karu._internal.json import encode_client_json
 from karu._internal.response_hooks import add_response_hook
 from karu._internal.scope import current_unit
+from karu.config.env import is_production_env
 from karu.i18n._translate import current_locale, tr, use_locale
 from karu.pwa.config import PWA
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
@@ -39,7 +40,15 @@ if TYPE_CHECKING:
     from karu.brand.models import Brand
     from karu.routing.router import Router
 
-__all__ = ["ASSETS_DIR", "ASSET_NAMESPACE", "PwaRuntime", "mount_pwa_routes", "resolve_pwa"]
+__all__ = [
+    "ASSETS_DIR",
+    "ASSET_NAMESPACE",
+    "PwaRuntime",
+    "check_push_key",
+    "check_push_route",
+    "mount_pwa_routes",
+    "resolve_pwa",
+]
 
 ASSETS_DIR: Final = Path(__file__).parent / "assets"
 ASSET_NAMESPACE: Final = "karu-pwa"
@@ -74,6 +83,30 @@ def resolve_pwa(options: Any, config: Any) -> PWA | None:
     return chosen
 
 
+def check_push_key(config: Any) -> list[Exception]:
+    """``PWA(push=...)`` signs and encrypts with ``APP_KEY``, already in the ``<head>`` of pages.
+
+    In production only the server and workers need it, which check that themselves.
+    """
+    if config.app.key.get_secret_value().strip() or is_production_env(config.app.env):
+        return []
+    return [ValueError("PWA(push=...) needs APP_KEY, which is not set. Run `karu key:generate`.")]
+
+
+def check_push_route(path: str, routes: Sequence[Any]) -> list[Exception]:
+    """``PWA(push=path)`` needs the two routes that the script in the page calls."""
+    found = {m for route in routes if route.pattern.raw == path for m in route.methods}
+    if found >= {"POST", "DELETE"}:
+        return []
+    return [
+        ValueError(
+            f"PWA(push={path!r}) needs routes for POST and DELETE at that path. Add router."
+            "singleton('push-subscriptions', push_subscriptions, only=('store', 'destroy')) with "
+            "karu.pwa.push_subscriptions, behind Authenticate()."
+        )
+    ]
+
+
 class PwaRuntime:
     """An app's ``PWA`` with the parts that are made from the brand."""
 
@@ -89,6 +122,10 @@ class PwaRuntime:
     @cached_property
     def _icon_digest(self) -> str:
         return self.icons.digest
+
+    @property
+    def _push(self) -> str | None:
+        return self.pwa.push if self.pwa.enabled else None
 
     def icon_url(self, name: str) -> str:
         return f"{ICON_PATH}/{name}.png?v={self._icon_digest}"
@@ -113,6 +150,19 @@ class PwaRuntime:
         ``private``. On a ``shareable()`` page, and on one without a session, they are the same
         for everyone.
         """
+        tags = self._tags(brand, language)
+        if self._push:
+            source = escape(self.asset_url("pwa-push.js"))
+            session = self._app.config.session
+            domain = f"; Domain={session.domain}" if session.domain else ""
+            tags.append(
+                f'<script src="{source}" data-push-url="{escape(self._push)}" '
+                f'data-push-key="{escape(self._app.push.public_key)}" '
+                f'data-push-cookie="Path={escape(str(session.path) + domain)}" defer></script>'
+            )
+        return Markup("\n".join(filter(None, tags)))  # noqa: S704
+
+    def _tags(self, brand: Brand | None = None, language: str | None = None) -> list[str]:
         shown = brand or self._app.brand
         with use_locale(language) if language else nullcontext():
             _, short_name = app_names(self.pwa, self._app.brand)
@@ -137,7 +187,7 @@ class PwaRuntime:
             tags.append(f'<meta name="theme-color" content="{escape(color.color)}"{media}>')
         tags.append(self._owner_tag())
         tags.append(self.script())
-        return Markup("\n".join(filter(None, tags)))  # noqa: S704
+        return tags
 
     def _owner_tag(self) -> str:
         """Say whose page this is, for the forms it keeps. A page for everyone doesn't say it.
@@ -209,6 +259,14 @@ class PwaRuntime:
         }
         if self._takes_files and self.pwa.share_target is not None:
             settings["share"] = {"at": SHARE_PATH, "opens": self.pwa.share_target.action}
+        if self._push:
+            script += "\n" + (ASSETS_DIR / "sw-push.js").read_text(encoding="utf-8")
+            settings["shell"].append(self.asset_url("pwa-push.js"))
+            settings["push"] = {
+                "name": self.pwa.name or self._app.brand.name,
+                "icon": self.icon_url(f"icon-{ICON_SIZES[0]}"),
+                "badge": self.icon_url(f"mono-{ICON_SIZES[0]}"),
+            }
         digest = hashlib.sha256(encode_client_json(settings) + script.encode())
         for locale in self._app.translations.locales:
             with use_locale(locale):
@@ -227,7 +285,8 @@ class PwaRuntime:
             # Karu's worker shows this page at the address that was asked for.
             f'<nav data-pwa-retry><a href="">{escape(tr("Try again"))}</a></nav>',
             app=self._app,
-            head=self.head(),
+            # Without the push script: the key in a kept page can be an old one.
+            head=Markup("\n".join(filter(None, self._tags()))),  # noqa: S704
         )
 
 

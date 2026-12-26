@@ -51,7 +51,8 @@ Let apps use the package's own API. Do not wrap it only to rename it. Record eac
 | --- | --- | --- |
 | `httpx2` | Core, in place of `httpx` | The maintained successor of `httpx`, from the Pydantic team, with the same API |
 | `authlib` | Extra `karu[social]` | The OAuth and OpenID Connect protocol for social login. It replaces our own login exchange, and it checks id_tokens, which we could not do |
-| `joserfc` | Extra `karu[social]` | Authlib's own package for signed tokens. Karu calls it directly to check their signatures |
+| `joserfc` | Extras `karu[social]` and `karu[push]` | Authlib's own package for signed tokens. Karu calls it directly to check their signatures, and to sign the tokens that push services ask for |
+| `http-ece` | Extra `karu[push]` | The encryption of push messages (RFC 8188 and 8291), by the author of the RFCs. It needs only `cryptography`. `pywebpush`, which builds on it, brings `aiohttp` and `requests`, and Karu has an HTTP client |
 | `standardwebhooks` | Extra `karu[webhooks]` | Signing and checking webhooks as [Standard Webhooks](https://www.standardwebhooks.com/) describes, which receivers can check with any such library. It brings no packages of its own. Apps call it directly, so Karu has no code for it |
 
 ## Application conventions

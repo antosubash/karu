@@ -166,8 +166,10 @@ class PublicOnlyTransport(httpx2.AsyncBaseTransport):
         self,
         allow: tuple[IPNetwork, ...] = (),
         *,
+        hide_urls: bool = False,
         backend: httpcore2.AsyncNetworkBackend | None = None,
     ) -> None:
+        self._hide_urls = hide_urls
         self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=httpx2.create_ssl_context(),
             max_connections=100,
@@ -191,6 +193,8 @@ class PublicOnlyTransport(httpx2.AsyncBaseTransport):
             content=request.stream,
             extensions=request.extensions,
         )
+        if self._hide_urls:  # httpx2 logs the address of the request once it has the answer
+            request.url = request.url.copy_with(raw_path=b"/")
         with _as_httpx_errors():
             response = await self._pool.handle_async_request(outgoing)
         return httpx2.Response(

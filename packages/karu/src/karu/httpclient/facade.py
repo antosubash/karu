@@ -119,8 +119,8 @@ def retry(
     )
 
 
-def public_only(*, allow: Iterable[str | IPNetwork] = ()) -> Client:
-    return Client().public_only(allow=allow)
+def public_only(*, allow: Iterable[str | IPNetwork] = (), hide_urls: bool = False) -> Client:
+    return Client().public_only(allow=allow, hide_urls=hide_urls)
 
 
 def with_follow_redirects(flag: bool = True) -> Client:

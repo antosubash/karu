@@ -62,10 +62,14 @@ def _is_missing_browser_error(exc: Exception) -> bool:
     )
 
 
-async def launch_chromium(pw: Any) -> Any:
-    """Launch headless Chromium, falling back to system Chrome or skipping locally if absent."""
+async def launch_chromium(pw: Any, *, channel: str | None = None) -> Any:
+    """Launch headless Chromium, falling back to system Chrome or skipping locally if absent.
+
+    The default is Playwright's small headless shell. It denies every permission for
+    notifications, so their tests need ``channel="chromium"``, the whole browser.
+    """
     try:
-        return await pw.chromium.launch(headless=True)
+        return await pw.chromium.launch(headless=True, channel=channel)
     except Exception as bundled_err:
         try:
             return await pw.chromium.launch(headless=True, channel="chrome")

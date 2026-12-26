@@ -1,6 +1,6 @@
 ---
 name: testing-karu-apps
-description: Test Karu apps across 3 HTTP tiers, assert Inertia pages, isolate DB tests with RefreshDatabase, use all 12 fakes, and run contract suites.
+description: Test Karu apps across 3 HTTP tiers, assert Inertia pages, isolate DB tests with RefreshDatabase, use all 13 fakes, and run contract suites.
 ---
 
 # Testing Karu Apps
@@ -67,11 +67,12 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to`; read mails back with `sent(Cls)` / `queued(Cls)` |
 | `FeatureFake` | `with client.features() as fake:` (or `client.fake_features()`) | `define`, `activate`, `activate_for_everyone`, `override`, `clear_override`, `deactivate`, `set_value`, `forget`, `assert_checked`, `assert_not_checked`, `assert_active`, `assert_inactive` |
 | `NotificationFake` | `with client.fake_notifications() as fake:` | `sent(Cls=None)`, `assert_sent_to`, `assert_not_sent_to`, `assert_nothing_sent`, `assert_count` |
+| `PushFake` | `with client.fake_push() as fake:` | `pushed(user=None)`, `assert_pushed_to`, `assert_not_pushed_to`, `assert_nothing_pushed`, `assert_count` |
 | `SearchFake` | `with client.fake_search() as fake:` | `indexed`, `deleted`, `flushed`, `searched`, `assert_indexed`, `assert_deleted`, `assert_flushed`, `assert_searched` |
 | `AIFake` | `with client.fake_ai("answer") as fake:` | `prompts`, `assert_prompted`, `assert_not_prompted`, `assert_nothing_prompted` |
 | `WorkflowFake` | `with client.fake_workflows() as fake:` | `started`, `signaled`, `cancelled`, `assert_started`, `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, `fake_disk()` and `fake_workflows()` take effect only inside `with` (the client fails the next request otherwise); drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_push()`, `fake_search()`, `fake_ai()`, `fake_disk()` and `fake_workflows()` take effect only inside `with` (the client fails the next request otherwise); drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

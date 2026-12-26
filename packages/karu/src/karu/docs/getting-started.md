@@ -56,6 +56,7 @@ uv add "karu[postgres]"     # PostgreSQL async driver + SQLAlchemy + Alembic
 uv add "karu[redis]"        # Redis cache, sessions, queues, and broadcast pub/sub
 uv add "karu[storage]"      # S3 / R2 / MinIO object storage via obstore
 uv add "karu[mail]"         # SMTP email transport via aiosmtplib
+uv add "karu[push]"         # Push notifications in browsers and installed apps
 uv add "karu[social]"       # OAuth2 / OIDC social login (GitHub, Google, Microsoft)
 uv add "karu[i18n]"         # Gettext .po translations and Babel locale formatting
 uv add "karu[ai]"           # Pydantic AI agent integration + streaming chat

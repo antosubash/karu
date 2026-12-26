@@ -17,7 +17,7 @@ members = [
 
 [dependency-groups]
 dev = [
-    "karu[postgres,sqlite,redis,bcrypt,schedule,storage,mail,otel,social,ai,i18n,testing,webhooks]",
+    "karu[postgres,sqlite,redis,bcrypt,schedule,storage,mail,otel,social,push,ai,i18n,testing,webhooks]",
     "karu-admin",
     "karu-content",
     "karu-pages",

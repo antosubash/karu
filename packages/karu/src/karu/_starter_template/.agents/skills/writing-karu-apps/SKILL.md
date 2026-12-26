@@ -28,7 +28,7 @@ Key guides in `karu.docs`: `documentation.md`, `getting-started.md`, `structure-
 | WebSockets, Reverb channels, presence, broadcasting | `realtime-and-broadcasting` | `realtime.md` |
 | Events, tasks/ticks, queues, workflows, scheduler, storage, HTTP, mail, notifications, flags, search | `queues-and-integrations` | `async-and-operations.md`, `workflows.md`, `integrations-and-io.md` |
 | Pydantic AI agents, streaming chat, saved conversations | `ai-agents` | `ai.md` |
-| Tests, `TestClient`, `RefreshDatabase`, 12 fakes, contracts | `testing-karu-apps` | `testing.md` |
+| Tests, `TestClient`, `RefreshDatabase`, 13 fakes, contracts | `testing-karu-apps` | `testing.md` |
 | Reusable `karu-<name>` package | `building-packages` (`example.md`) | `structure-and-config.md` |
 | Production deploy, probes, logs, metrics, tracing, CLI/env, `karu-admin` | `writing-karu-apps` | `deployment-and-observability.md`, `cli-and-reference.md` |
 

@@ -25,7 +25,7 @@
   border-inline-start-color: var(--karu-danger, currentColor);
 }
 .notice .reasons { flex-basis: 100%; margin: 0; }
-.notice p { flex: 1 1 9rem; margin: 0; padding-block: .35rem; overflow-wrap: anywhere; }
+.notice p { flex: 1 1 15rem; margin: 0; padding-block: .35rem; overflow-wrap: anywhere; }
 button {
   min-height: 2.75rem; padding: .5rem 1rem;
   font: inherit; font-weight: 600; cursor: pointer;

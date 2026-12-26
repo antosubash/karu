@@ -47,7 +47,6 @@ input, select, textarea { font: inherit; }
   /* Clear of the notch, on either side and in either direction of text. */
   padding: 0 max(1.25rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
-.kc-narrow .kp-container { padding-inline: 0; } /* blocks inside are clear of it already */
 .kc-container { max-width: 960px; }
 .kc-narrow { max-width: 740px; }
 

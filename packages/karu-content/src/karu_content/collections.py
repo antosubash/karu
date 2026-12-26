@@ -76,9 +76,8 @@ class Collection:
 
     @property
     def singular_label(self) -> str:
-        if self.singular:
-            return self.singular
-        return self.label[:-1] if self.label.endswith("s") and len(self.label) > 1 else self.label
+        """What one item is called, as in “New Article”: ``singular``, or ``<label> entry``."""
+        return self.singular or _("{label} entry").format(label=self.label)
 
     def validate_definition(self, problems: list[Exception]) -> None:
         if not _SLUG_RE.fullmatch(self.slug):

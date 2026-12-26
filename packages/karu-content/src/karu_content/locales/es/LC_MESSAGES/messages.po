@@ -717,3 +717,46 @@ msgstr "Mostrar más"
 #: views/studio/media.html
 msgid "Insert picture"
 msgstr "Insertar imagen"
+
+#: handlers/issue_dispatches.py
+#, python-brace-format
+msgid "[Test] {subject}"
+msgstr "[Prueba] {subject}"
+
+#: handlers/issue_dispatches.py
+msgid "Your account has no email address to send a test to."
+msgstr "Tu cuenta no tiene un correo electrónico al que enviar la prueba."
+
+#: handlers/issue_dispatches.py
+msgid "The test could not be sent. Check the mail settings."
+msgstr "No se pudo enviar la prueba. Revisa la configuración del correo."
+
+#: handlers/issue_dispatches.py
+#, python-brace-format
+msgid "A test was sent to {email}."
+msgstr "Se ha enviado una prueba a {email}."
+
+#: handlers/issue_dispatches.py
+msgid "Send me a test"
+msgstr "Enviarme una prueba"
+
+#: handlers/issue_dispatches.py
+msgid "Send"
+msgstr "Enviar"
+
+#: handlers/issue_dispatches.py
+#, python-brace-format
+msgid "Send “{name}”?"
+msgstr "¿Enviar «{name}»?"
+
+#: handlers/issue_dispatches.py
+msgid "A sent mail can't be taken back."
+msgstr "Un correo enviado no se puede recuperar."
+
+#: handlers/issue_dispatches.py
+#, python-brace-format
+msgid "{label} entry"
+msgstr "Entrada de {label}"
+
+msgid "Nobody has confirmed a subscription yet, so there is nobody to send to."
+msgstr "Todavía nadie ha confirmado su suscripción, así que no hay a quién enviar."

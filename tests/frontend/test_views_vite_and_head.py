@@ -686,3 +686,21 @@ class TestHeadAndJsonLd:
         assert ev["@type"] == "Event"
         assert ev["location"] == {"@type": "Place", "name": "Vienna"}
         assert ev["organizer"] == {"@type": "Organization", "name": "Karu Org"}
+
+
+class TestPublicAssetUrls:
+    def test_the_address_changes_with_the_content(self, tmp_path: Path) -> None:
+        css = _write(tmp_path / "css" / "app.css", "body{}")
+        assets = VendorAssets(tmp_path)
+        first = assets.public_url("css/app.css")
+        assert first.startswith("/static/css/app.css?v=")
+        assert assets.public_url("/css/app.css") == first
+        assert assets.public_url("css/app.css", prefix="/assets/").startswith("/assets/css/")
+        _write(css, "body{color:red}")
+        assert assets.public_url("css/app.css") != first
+
+    @pytest.mark.parametrize("path", ["css/missing.css", "../secret.txt", ".env"])
+    def test_only_a_file_of_public_gets_a_hash(self, tmp_path: Path, path: str) -> None:
+        _write(tmp_path / "public" / ".env", "KEY=1")
+        _write(tmp_path / "secret.txt", "no")
+        assert "?v=" not in VendorAssets(tmp_path / "public").public_url(path)

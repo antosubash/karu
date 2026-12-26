@@ -252,7 +252,7 @@
 /* Coordinates and credits read left to right in every language. */
 .kp-map-coords,
 .kp-map-popup-coord,
-.kp-map-attribution {
+.kp-map-attr {
   direction: ltr;
   unicode-bidi: isolate;
 }

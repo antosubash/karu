@@ -48,6 +48,8 @@ Options(
 )
 ```
 
+`can_edit` says who may write. With karu-admin, `can_edit=karu_admin.is_member` lets in whoever `admin:grant` let in, so you need no column of your own.
+
 Run migrations to create the tables:
 
 ```bash

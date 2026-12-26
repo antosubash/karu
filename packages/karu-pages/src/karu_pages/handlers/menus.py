@@ -48,7 +48,8 @@ async def index(request: Request) -> Response:
                         "item_count": len(item.items or ()),
                     }
                     for item in paged.items
-                ]
+                ],
+                "last_page": paged.last_page,
             }
         )
     return view(

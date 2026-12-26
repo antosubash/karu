@@ -17,6 +17,14 @@ MAX_SECTION_LEVELS = 20
 """How deep synced sections can show each other."""
 
 
+def _warn(event: str, detail: str) -> None:
+    logger = require_app("karu_pages").logger
+    try:
+        logger.warning(event, detail=detail)
+    except TypeError:  # a standard-library logger takes no keyword fields
+        logger.warning("%s: %s", event, detail)
+
+
 @dataclass(slots=True)
 class RenderBudget:
     """What is left for the blocks of one page, header or footer."""
@@ -34,10 +42,10 @@ class RenderBudget:
             return True
         if not self.reported:
             self.reported = True
-            require_app("karu_pages").logger.warning(
+            _warn(
                 "pages.too_much_to_render",
-                detail="Some blocks of a page are left out: it shows too many of them, or they "
-                "are too large. Look for synced sections that show other sections many times.",
+                "Some blocks of a page are left out: it shows too many of them, or they are "
+                "too large. Look for synced sections that show other sections many times.",
             )
         return False
 

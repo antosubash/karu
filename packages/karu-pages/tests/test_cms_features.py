@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import zlib
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from karu import Options, Registrar, dates, db
@@ -36,6 +37,7 @@ from karu_pages import (
     run_scheduled_publications,
 )
 from karu_pages.blocks import is_valid_slug, video_source_info
+from karu_pages.csp import page_csp
 from karu_pages.settings import DEFAULT_ALLOWED_EMBED_HOSTS
 
 
@@ -639,3 +641,15 @@ async def test_scheduling_multilocale_nested_slugs_pagination_and_events() -> No
         assert "PagesImported" in events_seen
         assert "SnapshotRestored" in events_seen
         assert len(builtin_components()) == 21
+
+
+def test_a_short_video_host_allows_the_frame_of_its_player() -> None:
+    hosts = ("youtu.be", "vimeo.com", "loom.com")
+
+    policy = page_csp(hosts)
+
+    for link in ("https://youtu.be/dQw4w9WgXcQ", "https://vimeo.com/123456789"):
+        video = video_source_info(link, hosts)
+        assert video is not None
+        assert f"https://{urlsplit(video['src']).hostname}" in policy.split("frame-src ")[1]
+    assert "https://www.loom.com" in policy

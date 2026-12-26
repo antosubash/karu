@@ -21,6 +21,7 @@ from karu_pages import (
     PageMenu,
     PagesPackage,
     SiteChrome,
+    SyncedBlock,
     anyone,
     export_bundle,
     get_header,
@@ -1432,3 +1433,24 @@ async def test_post_rebase_review_regressions() -> None:
             status_policy="draft",
         )
         assert await get_menu("draft-only-menu") is None
+
+
+async def test_menu_and_section_lists_say_how_many_pages_there_are() -> None:
+    """The editor's pickers read every page, so that nothing is left out of them."""
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone, per_page=1))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+        async with db.session() as session:
+            for name in ("one", "two"):
+                session.add(PageMenu(name=name, slug=name))
+                session.add(SyncedBlock(name=name, slug=name))
+
+        for url in ("/builder/menus", "/builder/synced-blocks"):
+            accept = {"Accept": "application/json"}
+            first = (await client.get(url, headers=accept)).json()
+            assert (first["last_page"], len(first["items"])) == (2, 1)
+            second = (await client.get(f"{url}?page=2", headers=accept)).json()
+            assert [item["slug"] for item in second["items"]] != [first["items"][0]["slug"]]

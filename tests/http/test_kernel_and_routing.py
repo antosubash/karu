@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from starlette.datastructures import Headers, MutableHeaders
@@ -522,13 +523,19 @@ async def test_trust_hosts_security_headers_and_cache_headers() -> None:
             ]
         )
     )
-    kernel_prod = web.Kernel(FakeApp(), compiled, stacks_prod)
+    log = Mock()
+    kernel_prod = web.Kernel(
+        FakeApp(logger=log),
+        compiled,
+        stacks_prod,
+    )
 
     # Untrusted host rejected with 400
     status, _, _, _ = await _run_asgi(
         kernel_prod, _make_scope("GET", "/page", headers=[(b"host", b"evil.com")])
     )
     assert status == 400
+    assert log.warning.call_args.args == ("http.untrusted_host",)
 
     # Subdomain allowed; pre-existing X-Frame-Options preserved; ETag generated
     status, headers, body, _ = await _run_asgi(

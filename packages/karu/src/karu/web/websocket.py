@@ -100,9 +100,9 @@ async def _close_quietly(
         await send({"type": "websocket.close", "code": code})
 
 
-def check_websocket_hosts(items: Any, hostname: str) -> bool:
+def check_websocket_hosts(items: Any, hostname: str, logger: Any) -> bool:
     """Return False when any ``TrustHosts`` middleware in ``items`` rejects ``hostname``."""
-    return all(not (isinstance(mw, TrustHosts) and not mw.allows_host(hostname)) for mw in items)
+    return all(not isinstance(mw, TrustHosts) or mw.admit(hostname, logger) for mw in items)
 
 
 def resolve_websocket_proxy_context(
@@ -179,7 +179,7 @@ async def handle_websocket(
 ) -> None:
     """Resolve proxies, enforce host/timeout guards, enter UnitScope, and invoke handler."""
     headers, ip, is_secure, host, hostname = resolve_websocket_proxy_context(kernel._proxies, scope)
-    if not check_websocket_hosts(kernel._middleware.global_.items(), hostname):
+    if not check_websocket_hosts(kernel._middleware.global_.items(), hostname, kernel._app.logger):
         await send({"type": "websocket.close", "code": 1008})
         return
     path = normalize_uri(str(scope.get("path", "/")))
@@ -189,7 +189,7 @@ async def handle_websocket(
         return
     scope = {**scope, WS_ROUTE_SCOPE_KEY: match.route}
     route_stack = kernel._stack_for(match.route)
-    if not check_websocket_hosts(route_stack, hostname):
+    if not check_websocket_hosts(route_stack, hostname, kernel._app.logger):
         await send({"type": "websocket.close", "code": 1008})
         return
     debug, env = kernel._limits_and_env()[3:5]

@@ -16,7 +16,7 @@ from karu.errors import ValidationError
 from karu.testing.contracts import contract_tenant_owned
 from karu.validation import Exists, Unique, field, validate
 from pydantic import BaseModel
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from teams_app import ROLES, Base, Browser, OtherUsers, add_user
 from teams_models import (
     TEAM_ROLES,
@@ -312,7 +312,6 @@ def test_the_check_of_an_apps_models() -> None:
     class Card(TeamOwned, Other):
         __tablename__ = "cards"
         id: Mapped[int] = mapped_column(primary_key=True, init=False)
-        lines: Mapped[list[Line]] = relationship(init=False)
 
     class Line(Other):
         __tablename__ = "lines"

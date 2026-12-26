@@ -176,7 +176,7 @@ async def test_an_offline_form_is_sent_when_the_connection_is_back(
         assert orders.got == [("ada", "tea\u00e9 & milk", "fast")]
         assert await _stored(page) == []
         await page.reload()
-        await page.get_by_text("Saved tea\u00e9 & milk").wait_for()  # its message is still there
+        assert await page.locator("[data-saved]").inner_text() == ""  # nor its message
         await _worker_is_idle(page)
         assert len(orders.got) == 1
     assert page_errors == []

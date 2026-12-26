@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, get_args
 
 from pydantic import ValidationError as PydanticValidationError
@@ -22,6 +23,7 @@ __all__ = [
     "is_blank_error",
     "model_labels",
     "model_rules",
+    "moment_message",
     "path_has_failed",
     "run_phase_0",
 ]
@@ -81,6 +83,30 @@ def is_blank_error(err_type: str, value: Any) -> bool:
     if err_type == "missing":
         return True
     return value is None and (err_type.endswith("_type") or err_type in _REFUSE_NONE)
+
+
+def moment_message(cls: Any, path: str, kind: str, value: datetime) -> str:
+    """Return the message for a date and time that can't be used."""
+    labels = model_labels(cls)
+    raw = call_hook(cls, "messages")
+    messages = raw if isinstance(raw, Mapping) else {}
+    named = labels.get(path) or field_name(path)
+    for key in (f"{path}.{kind}", path, kind):
+        if key in messages:
+            return messages[key].replace(":attribute", named)
+    if kind == "timezone_aware":
+        return tr(
+            "The {field} field must include a time zone, such as 2026-05-01T09:00:00Z.",
+            field=named,
+        )
+    if kind == "skipped_time":
+        return tr(
+            "The {field} field: {time} does not exist on {date}, because the clocks go forward.",
+            field=named,
+            time=f"{value:%H:%M}",
+            date=value.date().isoformat(),
+        )
+    return tr("The {field} field is out of range.", field=named)
 
 
 def _apply_overrides(

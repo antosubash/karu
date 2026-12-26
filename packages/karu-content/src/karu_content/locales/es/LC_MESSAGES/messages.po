@@ -623,3 +623,6 @@ msgstr "No se ha guardado. Revise los campos marcados abajo."
 
 msgid "Skip to content"
 msgstr "Saltar al contenido"
+
+msgid "The entry is now a draft."
+msgstr "La entrada es ahora un borrador."

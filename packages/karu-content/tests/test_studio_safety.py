@@ -243,3 +243,57 @@ async def test_saving_an_entry_keeps_the_schedule_nobody_touched(stored: datetim
         assert saved.status_code == 303
         async with client.app.scope(), db.session(read_only=True) as session:
             assert (await session.get_one(ContentEntry, entry_id)).publish_at == stored
+
+
+@pytest.mark.parametrize("action", ["publish", "snapshot", "newsletter", "visual", "unpublish"])
+async def test_a_button_beside_an_entry_saves_the_form_first(action: str) -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        live = action == "unpublish"
+        entry_id = await create_entry_via_studio(client, token, publish=live)
+
+        page = (await client.get(f"/content-studio/entries/{entry_id}/edit")).text
+        first = re.search(r'<button type="submit" form="entry-form"[^>]*>', page)
+        assert first is not None and 'value="save"' in first[0]
+        assert f'name="action" value="{action}"' in page
+
+        form = {"_token": token, "title": "New title", "action": action}
+        done = await client.post(f"/content-studio/entries/{entry_id}", data=form)
+        assert done.status_code == 303
+        if action == "snapshot":
+            assert "Snapshot saved." in (await client.get(done.headers["location"])).text
+        async with client.app.scope(), db.session(read_only=True) as session:
+            entry = await session.get_one(ContentEntry, entry_id)
+            assert entry.title == "New title"
+            assert entry.is_published is (action == "publish")
+            if action == "newsletter":
+                issue = (await session.scalars(sa.select(NewsletterIssue))).one()
+                assert issue.subject == "New title"
+
+
+async def test_unpublishing_works_when_the_form_cannot_be_saved() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token)
+        form = {"_token": token, "title": "", "action": "unpublish"}
+        refused = await client.post(f"/content-studio/entries/{entry_id}", data=form)
+        refused.assert_unprocessable()
+        assert "The entry is now a draft." in refused.text
+        async with client.app.scope(), db.session(read_only=True) as session:
+            assert not (await session.get_one(ContentEntry, entry_id)).is_published
+
+
+async def test_preview_and_send_saves_the_issue_first() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        async with client.app.scope(), db.session() as session:
+            issue = NewsletterIssue(subject="Old subject", body_markdown="Text")
+            session.add(issue)
+            await session.flush()
+        form = {"_token": token, "subject": "New subject", "action": "preview"}
+        saved = await client.post(f"/content-studio/issues/{issue.id}", data=form)
+        saved.assert_redirect(f"/content-studio/issues/{issue.id}")
+        assert "New subject" in (await client.get(f"/content-studio/issues/{issue.id}")).text

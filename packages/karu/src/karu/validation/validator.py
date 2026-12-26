@@ -7,6 +7,7 @@ import re
 from collections.abc import Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import tzinfo
 from types import NoneType
 from typing import Any
 
@@ -19,15 +20,18 @@ from karu._internal.errors import BadRequestError, HttpError
 from karu._internal.json import decode_json
 from karu._internal.password_fields import spelling
 from karu._internal.scope import current_unit, get_attr_without_masking
+from karu.dates._tz import app_timezone
 from karu.middleware.input import EmptyToNone, TrimStrings
 from karu.validation._blank import Keys, replaced, with_defaults
 from karu.validation._format import (
     extract_pydantic_errors,
     model_rules,
+    moment_message,
     path_has_failed,
     run_phase_0,
 )
 from karu.validation._items import ReceivedItems, may_change_input, too_many_items
+from karu.validation._moments import Problem, read_moments
 from karu.validation._typed import (
     UNRESOLVED,
     FieldTarget,
@@ -222,6 +226,10 @@ class _Input:
     """The blank paths that hold ``""`` again, because it is the default."""
     dropped: Sequence[Keys] = ()
     """Where blank fields were left out of the content, so that defaults apply."""
+    zone: tzinfo | None = None
+    """The zone of dates and times that name none; ``None`` leaves them as they are."""
+    zone_required: bool = False
+    """Whether the client has to name the zone, as an API client does."""
 
     @classmethod
     def of(cls, data: Any) -> _Input:
@@ -231,12 +239,23 @@ class _Input:
             data = bytes(data)
         return data if isinstance(data, _Input) else cls(data)
 
-    def validated_by(self, adapter: TypeAdapter[Any]) -> Any:
-        if isinstance(self.content, bytes):
-            return adapter.validate_json(self.content)
-        if self.from_json:  # strict models accept more from JSON than from Python objects
-            return adapter.validate_json(to_json(self.content, inf_nan_mode="constants"))
-        return adapter.validate_python(self.content)
+    def moments(self, cls: Any) -> tuple[Any, list[Problem]]:
+        """Return the content as Pydantic reads it, and the moments that can't be used."""
+        content = self.content
+        if self.zone is None:
+            return content, []
+        decoded = _decode_or_none(content) if isinstance(content, bytes) else content
+        read, problems = read_moments(cls, decoded, self.zone, strict=self.zone_required)
+        return (content if read is decoded else read), problems
+
+    def validated_by(self, cls: Any, adapter: TypeAdapter[Any]) -> Any:
+        content, _ = self.moments(cls)
+        if isinstance(content, bytes):
+            return adapter.validate_json(content)
+        if self.from_json or isinstance(self.content, bytes):
+            # Strict models accept more from JSON than from Python objects.
+            return adapter.validate_json(to_json(content, inf_nan_mode="constants"))
+        return adapter.validate_python(content)
 
     def with_lists(self, exc: PydanticValidationError) -> _Input | None:
         """Put a list around each plain value that Pydantic wanted a list for.
@@ -261,7 +280,7 @@ def _run_phase_1(
 ) -> tuple[_Input, Any, PydanticValidationError | None]:
     """Return the input as Pydantic read it, and the validated model or the error."""
     try:
-        return data, data.validated_by(adapter), None
+        return data, data.validated_by(cls, adapter), None
     except PydanticValidationError as exc:
         if (with_lists := data.with_lists(exc)) is not None:
             # A validator that expects text may fail in any way on a list.
@@ -377,10 +396,13 @@ async def validate[T](
     from_json = given.from_json or isinstance(given.content, bytes)
     used, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
     rules = [*model_rules(cls), *inline_rules]
-    if failure is None and not rules and not precognitive:
+    _, unusable = used.moments(cls)
+    if failure is None and not rules and not precognitive and not unusable:
         return validated
     data = used.content
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
+    for problem in unusable:
+        errors[problem.path] = [moment_message(cls, problem.path, problem.kind, problem.value)]
 
     submitted = data
     if isinstance(data, bytes):
@@ -407,7 +429,9 @@ async def validate[T](
             data=_rule_data(cls, submitted, validated),
             validated=validated,
             submitted=(
-                submitted if isinstance(submitted, Source) else Source(submitted, from_json)
+                submitted
+                if isinstance(submitted, Source)
+                else Source(submitted, from_json, zone=used.zone)
             ),
         )
         # The handler goes on with this model after ``final=False``, so then all of it is checked.
@@ -506,6 +530,13 @@ async def validate_request[T](
         payload = await request.all_input()
         repeatable = payload.keys()
 
+    # A page's form leaves out the time zone of a date and time; an API client may not.
+    from_page = not getattr(request, "_json_only", False) and (
+        not is_json
+        or bool(getattr(request, "is_inertia", False))
+        or is_precognition_request(request)
+    )
+
     try:
         return await validate(
             cls,
@@ -514,6 +545,8 @@ async def validate_request[T](
                 is_json and not _has_custom_transform(request),
                 repeatable,
                 _blank_paths(request),
+                zone=app_timezone(),
+                zone_required=not from_page,
             ),
             *inline_rules,
             bag=bag,

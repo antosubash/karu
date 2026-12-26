@@ -14,6 +14,7 @@ from karu._internal.errors import KaruError, ScopeError
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
 from karu.dates._tz import to_show
+from karu.dates.calendar import to_datetime_local
 from karu.i18n import (
     current_locale,
     format_currency,
@@ -149,6 +150,11 @@ def _strftime(value: date | time, format: str) -> str:
     return moment.strftime(format)
 
 
+def _datetime_local(value: str | datetime | None) -> str:
+    """``value="{{ old('starts_at', booking.starts_at)|datetime_local }}"``."""
+    return to_datetime_local(value)
+
+
 def register_ssr_helpers(engine: ViewEngine) -> None:
     """Register request-scoped classic SSR globals backed by active UnitScope ContextVars.
 
@@ -175,6 +181,7 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("text_direction", text_direction)
     engine.register_filter("json", _json_filter)
     engine.register_filter("strftime", _formatter(_strftime))
+    engine.register_filter("datetime_local", _formatter(_datetime_local))
     engine.register_filter("dateformat", _formatter(format_date))
     engine.register_filter("datetimeformat", _formatter(format_datetime))
     engine.register_filter("timeformat", _formatter(format_time))

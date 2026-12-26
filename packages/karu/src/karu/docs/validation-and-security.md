@@ -82,7 +82,17 @@ A field that is missing, or empty where a value is needed, says `The {field} fie
 
 **Blank fields.** A browser sends every field of a form, so one that was not filled in arrives as `""`, which `ConvertEmptyStrings` turns into `None`. A field that accepts `None`, such as `str | None = None`, gets `None`. In `request.validate()`, a field that refuses `None` and has a default gets the default: `slug: str = ""` receives `""`, and counts as sent, while `count: int = 1` is read as left out and becomes `1`. A field without a default, or one that defaults to `MISSING`, is required. So is a blank field of a model that is one of several in a union, such as `Cat | Dog`; declare it `str | None = None` there. A `null` that a JSON client sends is not a blank field.
 
+**Dates and times.** `<input type="datetime-local">` sends the time that a clock shows, such as `2026-05-01T09:00`, without a time zone. In `request.validate()` and `validate_query()`, a form, a query string, an Inertia visit and a Precognition request are read in `APP_TIMEZONE`, so a `datetime` field arrives with a zone and can be saved. On an API route, and for JSON that is none of those, such as your own `fetch()`, the client has to name the zone (`2026-05-01T09:00:00Z`), or the field gets a `422`. A value that already has a zone keeps it. This covers fields declared as `datetime`, `AwareDatetime`, `PastDatetime` or `FutureDatetime`, also inside lists and nested models, but not inside a union of several types. For a column without a time zone that holds what a clock shows, declare the field as Pydantic's `NaiveDatetime`: it stays as sent. Plain `validate()` leaves every value as it is.
+
+- When the clocks go forward, some times don't exist, and the field is refused. When they go back, a time happens twice, and Karu takes the first one. A form that shows the second one and is saved unchanged therefore moves it to the first.
+- A moment that falls outside the years 1 to 9999 in UTC is refused too.
+- The `messages()` keys are `timezone_aware`, `skipped_time` and `datetime_out_of_range`.
+
+To fill the input again, write the stored moment as the input wants it, in `APP_TIMEZONE` and to the minute. A template has the `datetime_local` filter, which leaves old input as it is: `value="{{ old('starts_at', booking.starts_at)|datetime_local }}"`. For a React page, pass `karu.dates.to_datetime_local(booking.starts_at)` as the prop. To read such a value yourself, `karu.dates.from_wall_time(value)` gives a naive `datetime` the app's zone, and raises a `ValueError` for a time that the clocks skip.
+
 `request.validate()` on a `POST`, `PUT`, `PATCH` or `DELETE` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`. When the query of a `GET` fails and there is no page to go back to (an address that was typed or linked to), the answer is a `422` page instead of a redirect.
+
+**Column limits.** Validation knows the types of your model, not those of your table. Give a field the limits of its column, such as `Field(max_length=255)` for `string()` and `Field(ge=-(2**31), le=2**31 - 1)` for `integer()`. Without them PostgreSQL refuses a longer text or a larger number when it is saved, which is a `500`.
 
 ### Writing rules
 

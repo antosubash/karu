@@ -1,0 +1,7 @@
+{# The state of an issue in the editor's words. #}
+<span class="kc-badge">
+  {%- if issue.status == 'draft' %}{{ _("Draft") }}
+  {%- elif issue.status == 'sending' %}{{ _("Sending") }}
+  {%- elif issue.failed_count and not issue.sent_count %}{{ _("Failed") }}
+  {%- else %}{{ _("Sent") }}{% endif -%}
+</span>

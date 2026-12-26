@@ -377,6 +377,71 @@ async def test_a_schedule_at_a_time_the_clocks_skip_is_refused() -> None:
         assert "is not a date and time in Europe/Vienna." in refused.text
 
 
+async def test_long_lists_come_in_pages_and_say_what_was_done() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        async with client.app.scope(), db.session() as session:
+            for number in range(60):
+                session.add(Subscriber(email=f"reader{number:02}@example.com", status="confirmed"))
+
+        first = (await client.get("/content-studio/subscribers")).assert_ok()
+        first.assert_see("60 subscriber(s)")
+        first.assert_see("Page 1 of 2")
+        first.assert_dont_see("reader00@example.com")
+        second = await client.get("/content-studio/subscribers?status=confirmed&page=2")
+        second.assert_see("reader00@example.com")
+        past = await client.get("/content-studio/subscribers?page=9")
+        past.assert_see("Page 2 of 2")
+        none = await client.get("/content-studio/subscribers?q=nobody")
+        none.assert_see("No subscribers match.")
+
+        added = await client.post(
+            "/content-studio/subscribers", data={"_token": token, "email": "new@example.com"}
+        )
+        assert added.status_code == 303
+        (await client.get("/content-studio/subscribers")).assert_see(
+            "new@example.com is subscribed."
+        )
+        for _attempt in range(2):
+            await client.post("/content-studio/tags", data={"_token": token, "name": "Food"})
+        (await client.get("/content-studio/tags")).assert_see(
+            "A tag with the same address already exists: Food"
+        )
+
+
+async def test_saving_an_entry_says_that_it_is_saved() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(
+            client, token, collection_slug="articles", title="Kept", publish=False
+        )
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_see("Saved.")
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_dont_see("Saved.")
+
+
+async def test_the_entry_list_keeps_its_filters_across_pages_and_says_what_was_deleted() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        async with client.app.scope(), db.session() as session:
+            for number in range(60):
+                session.add(
+                    ContentEntry(
+                        collection_slug="articles", title=f"Story {number:02}", slug=f"s-{number}"
+                    )
+                )
+
+        first = await client.get("/content-studio?collection=articles&status=draft&q=Story")
+        first.assert_see("collection=articles&amp;status=draft&amp;q=Story&amp;page=2")
+        entry_id = await create_entry_via_studio(
+            client, token, collection_slug="articles", title="Gone", publish=False
+        )
+        await client.post(f"/content-studio/entries/{entry_id}/delete", data={"_token": token})
+        (await client.get("/content-studio")).assert_see("Entry deleted.")
+
+
 async def test_the_studio_links_back_to_the_admin_panel() -> None:
     async def nothing(_request: Request) -> Response:
         return html("")

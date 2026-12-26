@@ -6,7 +6,7 @@ import copy
 from typing import Any
 
 import sqlalchemy as sa
-from karu import dates, db, services_of
+from karu import dates, db, orm, services_of
 from karu.auth import user
 from karu.dates import to_datetime_local
 from karu.db import NotFoundError, UniqueViolationError
@@ -44,6 +44,8 @@ from karu_content.snapshots import (
 )
 from karu_content.sync_markdown import split_tags, sync_entry_tags
 from karu_content.urls import address, entry_public_url, parse_positive_int64
+
+_PER_PAGE = 50
 
 
 def _studio_nav(request: Request, active: str) -> dict[str, Any]:
@@ -103,7 +105,11 @@ async def index(request: Request) -> Response:
         stmt = stmt.where(sa.or_(ContentEntry.title.ilike(like), ContentEntry.slug.ilike(like)))
 
     async with db.session(read_only=True) as session:
-        entries = list((await session.scalars(stmt.order_by(ContentEntry.updated_at.desc()))).all())
+        ordered = stmt.order_by(ContentEntry.updated_at.desc(), ContentEntry.id.desc())
+        page = max(1, request.query_int("page", 1))
+        paged = await orm.paginate(session, ordered, page=page, per_page=_PER_PAGE)
+        if page > paged.last_page:  # the last row of the last page is gone
+            paged = await orm.paginate(session, ordered, page=paged.last_page, per_page=_PER_PAGE)
         counts_rows = (
             await session.execute(
                 sa.select(ContentEntry.collection_slug, sa.func.count(ContentEntry.id)).group_by(
@@ -120,13 +126,14 @@ async def index(request: Request) -> Response:
             "collection": settings.collection(entry.collection_slug),
             "public_url": entry_public_url(entry),
         }
-        for entry in entries
+        for entry in paged.items
     ]
     return view(
         "content::studio/entries_index",
         {
             **_studio_nav(request, "entries"),
             "rows": rows,
+            "paginator": paged,
             "col_filter": col_filter,
             "status_filter": status_filter,
             "q": q,
@@ -534,7 +541,7 @@ async def destroy(request: Request) -> Response:
         await session.flush()
     await bump_content_cache_generation()
     request.session.flash(
-        "content_status",
+        "studio_notice",
         _("Entry deleted. A backup snapshot was saved in Snapshots."),
     )
     return redirect(address("index"), status=303)

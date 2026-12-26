@@ -13,7 +13,7 @@
   </div>
   {% if entry %}
   <div class="kc-actions">
-    <button type="submit" form="entry-form" name="action" value="visual" class="kc-btn kc-btn-primary">{{ _("Open Visual Page Builder") }}</button>
+    <button type="submit" form="entry-form" name="action" value="visual" class="kc-btn{% if entry.is_visual %} kc-btn-primary{% endif %}">{{ _("Open Visual Page Builder") }}</button>
     {% if entry.is_published %}
       {% if public_url %}<a class="kc-btn" href="{{ public_url }}">{{ _("View live") }}</a>{% endif %}
       <button type="submit" form="entry-form" name="action" value="unpublish" formnovalidate class="kc-btn">{{ _("Unpublish") }}</button>
@@ -53,6 +53,7 @@
     <label for="locale">{{ _("Language") }}</label>
     <input id="locale" type="text" name="locale" value="{{ sub.get('locale', entry.locale if entry else default_locale) }}" list="kc-locales" maxlength="16" required class="kc-input">
     <datalist id="kc-locales">{% for code in locales %}<option value="{{ code }}">{% endfor %}</datalist>
+    <p class="kc-meta">{{ _("A language code, such as en, es or ar.") }}</p>
     {% if errors.get('locale') %}<div class="kc-error">{{ errors['locale'] }}</div>{% endif %}
     {% if source %}<p class="kc-meta">{{ _("This translates “{title}” ({language}). Keep the slug, which links the two.").format(title=source.title, language=source.locale) }}</p>{% endif %}
     {% if entry %}
@@ -92,7 +93,7 @@
   {% if collection.fields %}
     <h3>{{ _("Collection fields") }}</h3>
     {% for f in collection.fields %}
-      <div class="kc-form-group">
+      <div class="kc-form-group{% if f.kind == 'checkbox' %} kc-check{% endif %}">
         <label for="field_{{ f.name }}">{{ f.label }}{% if f.required %} *{% endif %}</label>
         {% set fval = field_values.get(f.name, f.default) %}
         {% if f.kind == "textarea" %}

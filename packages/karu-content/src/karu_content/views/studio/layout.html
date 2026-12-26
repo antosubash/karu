@@ -11,6 +11,7 @@
   {{ pwa_head(brand=brand) }}
 </head>
 <body{% if saved_drafts %} data-kc-saved="{% for name in saved_drafts %}kc-draft:{{ editor_id }}:{{ name }} {% endfor %}"{% endif %}>
+  <a class="kc-skip" href="#kc-main">{{ _("Skip to content") }}</a>
   <header class="kc-header">
     <div class="kc-container kc-header-inner">
       <div class="kc-actions">
@@ -35,8 +36,12 @@
       </div>
     </div>
   </header>
-  <main class="kc-main">
+  <main id="kc-main" class="kc-main">
     <div class="kc-container">
+      {# A form was just saved, and the page says nothing else about it. #}
+      {% if saved_drafts and not flash("content_status") %}<div class="kc-alert kc-alert-ok" role="status">{{ _("Saved.") }}</div>{% endif %}
+      {% if flash("studio_notice") %}<div class="kc-alert kc-alert-ok" role="status">{{ flash("studio_notice") }}</div>{% endif %}
+      {% if flash("studio_error") %}<div class="kc-alert kc-alert-error" role="alert">{{ flash("studio_error") }}</div>{% endif %}
       {% block content %}{% endblock %}
     </div>
   </main>

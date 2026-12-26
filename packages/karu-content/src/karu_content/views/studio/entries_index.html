@@ -24,16 +24,16 @@
     <a class="kc-pill{% if status_filter == 'scheduled' %} is-active{% endif %}" href="{{ route('content.index') }}?status=scheduled{% if col_filter %}&amp;collection={{ col_filter }}{% endif %}">{{ _("Scheduled") }}</a>
     <a class="kc-pill{% if status_filter == 'draft' %} is-active{% endif %}" href="{{ route('content.index') }}?status=draft{% if col_filter %}&amp;collection={{ col_filter }}{% endif %}">{{ _("Draft") }}</a>
   </div>
-  <form method="get" action="{{ route('content.index') }}" class="kc-actions">
+  <form method="get" action="{{ route('content.index') }}" class="kc-search">
     {% if col_filter %}<input type="hidden" name="collection" value="{{ col_filter }}">{% endif %}
     {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
-    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search entries...') }}" class="kc-input">
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search entries...') }}" aria-label="{{ _('Search entries...') }}" class="kc-input">
     <button type="submit" class="kc-btn">{{ _("Filter") }}</button>
   </form>
 </div>
 
 {% if rows %}
-<table class="kc-table">
+<table class="kc-table kc-stack">
   <thead>
     <tr>
       <th>{{ _("Title") }}</th>
@@ -50,16 +50,16 @@
           <strong><a href="{{ route('content.entries.edit', row.entry.id) }}">{{ row.entry.title }}</a></strong>
           <div class="kc-meta">/{{ row.entry.collection_slug }}/{{ row.entry.slug }}{% if row.entry.locale != default_locale %} · {{ row.entry.locale }}{% endif %}{% if row.entry.source_path %} · {{ _("synced") }}{% endif %}</div>
         </td>
-        <td>{{ row.collection.label if row.collection else row.entry.collection_slug }}</td>
-        <td><span class="kc-badge">{{ _("Blocks") if row.entry.is_visual else _("Markdown") }}</span></td>
-        <td>
+        <td data-label="{{ _('Collection') }}">{{ row.collection.label if row.collection else row.entry.collection_slug }}</td>
+        <td data-label="{{ _('Format') }}"><span class="kc-badge">{{ _("Blocks") if row.entry.is_visual else _("Markdown") }}</span></td>
+        <td data-label="{{ _('Status') }}">
           {% if not row.entry.is_published and row.entry.publish_at %}
             <span class="kc-badge">{{ _("Scheduled for {when}").format(when=row.entry.publish_at|strftime("%Y-%m-%d %H:%M %Z")) }}</span>
           {% else %}
-            <span class="kc-badge kc-badge-{{ row.entry.status }}">{{ row.entry.status }}</span>
+            <span class="kc-badge kc-badge-{{ row.entry.status }}">{{ _("Published") if row.entry.is_published else _("Draft") }}</span>
           {% endif %}
         </td>
-        <td class="kc-actions">
+        <td><div class="kc-actions">
           <a class="kc-btn" href="{{ route('content.entries.edit', row.entry.id) }}">{{ _("Edit") }}</a>
           <a class="kc-btn" href="{{ route('content.entries.blocks.edit', row.entry.id) }}">{{ _("Visual") }}</a>
           {% if enable_newsletter %}
@@ -71,14 +71,22 @@
           {% if row.entry.is_published and row.public_url %}
             <a class="kc-btn" href="{{ row.public_url }}">{{ _("View") }}</a>
           {% endif %}
-        </td>
+        </div></td>
       </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
 <div class="kc-card">
-  <p class="kc-meta">{{ _("No entries yet.") }}</p>
+  {% if q or status_filter or col_filter %}
+    <p>{{ _("No entries match.") }}</p>
+    <p><a class="kc-btn" href="{{ route('content.index') }}">{{ _("Show all") }}</a></p>
+  {% else %}
+    <p class="kc-meta">{{ _("No entries yet.") }}</p>
+  {% endif %}
 </div>
 {% endif %}
+{% set pager_url = route('content.index') %}
+{% set pager_query = {'collection': col_filter, 'status': status_filter, 'q': q} %}
+{% include "content::studio/pager" %}
 {% endblock %}

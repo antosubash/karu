@@ -10,7 +10,7 @@
 </div>
 
 {% if issues %}
-<table class="kc-table">
+<table class="kc-table kc-stack">
   <thead>
     <tr>
       <th>{{ _("Subject") }}</th>
@@ -23,14 +23,16 @@
     {% for issue in issues %}
       <tr>
         <td><strong><a href="{{ route('content.issues.show', issue.id) }}">{{ issue.subject }}</a></strong></td>
-        <td><span class="kc-badge">{{ issue.status }}</span></td>
-        <td>{{ issue.sent_count }} / {{ issue.recipient_count }}</td>
-        <td class="kc-actions">
+        <td data-label="{{ _('Status') }}">{% include "content::studio/issue_status" %}</td>
+        <td data-label="{{ _('Delivered') }}">
+          {%- if issue.status != 'draft' %}{{ _("{sent} of {total}").format(sent=issue.sent_count, total=issue.recipient_count) }}{% if issue.failed_count %} <span class="kc-error">{{ _("{n} failed").format(n=issue.failed_count) }}</span>{% endif %}{% endif -%}
+        </td>
+        <td><div class="kc-actions">
           <a class="kc-btn" href="{{ route('content.issues.show', issue.id) }}">{{ _("Preview") }}</a>
           {% if issue.status == 'draft' %}
             <a class="kc-btn" href="{{ route('content.issues.edit', issue.id) }}">{{ _("Edit") }}</a>
           {% endif %}
-        </td>
+        </div></td>
       </tr>
     {% endfor %}
   </tbody>

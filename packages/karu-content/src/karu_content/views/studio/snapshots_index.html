@@ -1,14 +1,14 @@
 {% extends "content::studio/layout" %}
 {% block title %}{{ _("Snapshots") }} · {{ _("Content Studio") }}{% endblock %}
 {% block content %}
-<div class="kc-page-head">
+<div class="kc-toolbar">
   <div>
     <h1>{{ _("Snapshots & Rollback") }}</h1>
     <p class="kc-muted">{{ _("Automatic point-in-time backups taken before edits, publishes, deletes, syncs, and restores. Restoring always takes a safety snapshot first.") }}</p>
   </div>
-  <form class="kc-inline-form" method="post" action="{{ route('content.snapshots.store_all') }}">
+  <form class="kc-search" method="post" action="{{ route('content.snapshots.store_all') }}">
     <input type="hidden" name="_token" value="{{ csrf_token() }}">
-    <input type="text" name="note" maxlength="255" placeholder="{{ _('Optional backup note…') }}">
+    <input class="kc-input" aria-label="{{ _('Optional backup note…') }}" type="text" name="note" maxlength="255" placeholder="{{ _('Optional backup note…') }}">
     <button type="submit" class="kc-btn kc-btn-primary">{{ _("Snapshot all entries") }}</button>
   </form>
 </div>
@@ -20,14 +20,14 @@
 <div class="kc-alert kc-alert-error" role="alert">{{ flash("content_error") }}</div>
 {% endif %}
 
-<form class="kc-toolbar" method="get" action="{{ route('content.snapshots.index') }}">
-  <select name="collection">
+<form class="kc-filters" method="get" action="{{ route('content.snapshots.index') }}">
+  <select name="collection" class="kc-select" aria-label="{{ _('Collection') }}">
     <option value="">{{ _("All collections") }}</option>
     {% for col in collections %}
       <option value="{{ col.slug }}"{% if collection_filter == col.slug %} selected{% endif %}>{{ col.label }}</option>
     {% endfor %}
   </select>
-  <input type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">
+  <input class="kc-input" aria-label="{{ _('Filter by slug…') }}" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">
   {% if batch_filter %}<input type="hidden" name="batch" value="{{ batch_filter }}">{% endif %}
   <button type="submit" class="kc-btn">{{ _("Filter") }}</button>
   {% if collection_filter or slug_filter or batch_filter or entry_id_filter %}
@@ -61,7 +61,7 @@
 {% endif %}
 
 {% if rows %}
-<table class="kc-table">
+<table class="kc-table kc-stack">
   <thead>
     <tr>
       <th>{{ _("Snapshot") }}</th>
@@ -85,18 +85,18 @@
         <div><strong>{{ row.snapshot.title }}</strong></div>
         <div class="kc-muted">{{ row.snapshot.collection_slug }}/{{ row.snapshot.slug }} ({{ row.snapshot.locale }})</div>
       </td>
-      <td class="kc-muted">
+      <td class="kc-muted" data-label="{{ _('Format') }}">
         {% if row.snapshot.body_format == "blocks" %}
           {{ _("Visual blocks") }} ({{ row.block_count }})
         {% else %}
           {{ _("Markdown") }}
         {% endif %}
       </td>
-      <td>
+      <td data-label="{{ _('Reason') }}">
         <span class="kc-pill">{{ row.reason_label }}</span>
         {% if row.snapshot.note %}<div class="kc-muted">{{ row.snapshot.note }}</div>{% endif %}
       </td>
-      <td><span class="kc-pill kc-pill-{{ row.snapshot.status }}">{{ row.snapshot.status }}</span></td>
+      <td data-label="{{ _('Status') }}"><span class="kc-pill kc-pill-{{ row.snapshot.status }}">{{ _("Published") if row.snapshot.status == "published" else _("Draft") }}</span></td>
       <td>
         <div class="kc-actions">
           <a class="kc-btn" href="{{ row.preview_url }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
@@ -110,20 +110,12 @@
     {% endfor %}
   </tbody>
 </table>
-{% if paginator and paginator.last_page > 1 %}
-<nav class="kc-toolbar" aria-label="{{ _('Pagination') }}">
-  {% if paginator.has_previous_page %}
-    <a class="kc-btn" href="{{ route('content.snapshots.index') }}?page={{ paginator.previous_page }}{% if collection_filter %}&collection={{ collection_filter | urlencode }}{% endif %}{% if slug_filter %}&slug={{ slug_filter | urlencode }}{% endif %}{% if batch_filter %}&batch={{ batch_filter | urlencode }}{% endif %}{% if entry_id_filter %}&entry_id={{ entry_id_filter | urlencode }}{% endif %}">&larr; {{ _("Previous") }}</a>
-  {% endif %}
-  <span class="kc-muted">{{ paginator.current_page }} / {{ paginator.last_page }}</span>
-  {% if paginator.has_more_pages %}
-    <a class="kc-btn" href="{{ route('content.snapshots.index') }}?page={{ paginator.next_page }}{% if collection_filter %}&collection={{ collection_filter | urlencode }}{% endif %}{% if slug_filter %}&slug={{ slug_filter | urlencode }}{% endif %}{% if batch_filter %}&batch={{ batch_filter | urlencode }}{% endif %}{% if entry_id_filter %}&entry_id={{ entry_id_filter | urlencode }}{% endif %}">{{ _("Next") }} &rarr;</a>
-  {% endif %}
-</nav>
-{% endif %}
+{% set pager_url = route('content.snapshots.index') %}
+{% set pager_query = {'collection': collection_filter, 'slug': slug_filter, 'batch': batch_filter, 'entry_id': entry_id_filter} %}
+{% include "content::studio/pager" %}
 {% else %}
-<div class="kc-empty">
-  <p>{{ _("No snapshots yet.") }}</p>
+<div class="kc-card">
+  <p class="kc-meta">{{ _("No snapshots yet.") }}</p>
 </div>
 {% endif %}
 {% endblock %}

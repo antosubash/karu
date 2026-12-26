@@ -755,6 +755,12 @@ msgstr "Todavía nadie ha confirmado su suscripción, así que no hay a quién e
 msgid "Nothing matches “{query}”."
 msgstr "Nada coincide con “{query}”."
 
+msgid "{n} subscriber(s)"
+msgstr "{n} suscriptor(es)"
+
+msgid "No subscribers match."
+msgstr "Ningún suscriptor coincide."
+
 msgid "Show all"
 msgstr "Mostrar todo"
 
@@ -781,3 +787,48 @@ msgstr "Esto traduce «{title}» ({language}). Conserva el slug, que une las dos
 
 msgid "Translations:"
 msgstr "Traducciones:"
+
+msgid "{email} is subscribed."
+msgstr "{email} está suscrito."
+
+msgid "Subscriber removed."
+msgstr "Suscriptor eliminado."
+
+msgid "Tag added."
+msgstr "Etiqueta añadida."
+
+msgid "A tag with the same address already exists: {tag}"
+msgstr "Ya existe una etiqueta con la misma dirección: {tag}"
+
+msgid "Tag deleted."
+msgstr "Etiqueta eliminada."
+
+msgid "Issue deleted."
+msgstr "Boletín eliminado."
+
+msgid "Sending"
+msgstr "Enviando"
+
+msgid "Failed"
+msgstr "Fallido"
+
+msgid "Sent"
+msgstr "Enviado"
+
+msgid "{sent} of {total}"
+msgstr "{sent} de {total}"
+
+msgid "{n} failed"
+msgstr "{n} fallidos"
+
+msgid "Saved."
+msgstr "Guardado."
+
+msgid "No entries match."
+msgstr "Ninguna entrada coincide."
+
+msgid "A language code, such as en, es or ar."
+msgstr "Un código de idioma, como en, es o ar."
+
+msgid "Sending: {sent} of {total} so far. Reload the page to see more."
+msgstr "Enviando: {sent} de {total} por ahora. Recarga la página para ver más."

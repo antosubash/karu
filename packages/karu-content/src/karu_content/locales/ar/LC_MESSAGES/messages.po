@@ -172,7 +172,7 @@ msgid "New Issue"
 msgstr "عدد جديد"
 
 msgid "New {name}"
-msgstr "{name} جديد"
+msgstr "إضافة {name}"
 
 msgid "Newer"
 msgstr "الأحدث"
@@ -433,22 +433,22 @@ msgid "you@example.com"
 msgstr "you@example.com"
 
 msgid "{label} has an invalid choice."
-msgstr "في {label} اختيار غير صالح."
+msgstr "في حقل «{label}» اختيار غير صالح."
 
 msgid "{label} is required."
-msgstr "{label} مطلوب."
+msgstr "حقل «{label}» مطلوب."
 
 msgid "{label} must be a number."
-msgstr "يجب أن يكون {label} رقمًا."
+msgstr "يجب أن تكون قيمة «{label}» رقمًا."
 
 msgid "{label} must be a valid URL."
-msgstr "يجب أن يكون {label} رابطًا صالحًا."
+msgstr "يجب أن تكون قيمة «{label}» رابطًا صالحًا."
 
 msgid "{n} confirmed subscriber(s)"
 msgstr "المشتركون المؤكدون: {n}"
 
 msgid "{n} min read"
-msgstr "{n} دقيقة قراءة"
+msgstr "مدة القراءة بالدقائق: {n}"
 
 msgid "Request body must be valid JSON."
 msgstr "يجب أن يكون متن الطلب JSON صالحًا."
@@ -505,7 +505,7 @@ msgid "Grouped Backup & Sync Batches"
 msgstr "دفعات النسخ والمزامنة"
 
 msgid "entry(s)"
-msgstr "محتوى"
+msgstr "من المحتويات"
 
 msgid "Inspect"
 msgstr "فحص"
@@ -553,7 +553,7 @@ msgid "Saved {count} snapshot(s) under batch {batch}."
 msgstr "حُفظت {count} من اللقطات ضمن الدفعة {batch}."
 
 msgid "Restored '{title}' from snapshot #{id}."
-msgstr "استُعيد '{title}' من اللقطة #{id}."
+msgstr "استُعيد «{title}» من اللقطة #{id}."
 
 msgid "Rolled back {count} entry(s) from batch {batch}."
 msgstr "استُعيدت محتويات عددها {count} من الدفعة {batch}."
@@ -574,10 +574,10 @@ msgid "Form block not found."
 msgstr "كتلة النموذج غير موجودة."
 
 msgid "Too many attempts were made. Please wait a few minutes and try again."
-msgstr "محاولات كثيرة. يرجى الانتظار بضع دقائق ثم المحاولة مرة أخرى."
+msgstr "أُجريت محاولات كثيرة. يُرجى الانتظار بضع دقائق ثم المحاولة مرة أخرى."
 
 msgid "Thanks! Your message has been received."
-msgstr "شكرًا! وصلت رسالتك."
+msgstr "شكرًا! وصلتنا رسالتك."
 
 msgid "is too long."
 msgstr "أطول من المسموح."
@@ -601,7 +601,7 @@ msgid "Not saved. Check the fields marked below."
 msgstr "لم يُحفظ. راجع الحقول المعلَّمة أدناه."
 
 msgid "Skip to content"
-msgstr "انتقل إلى المحتوى"
+msgstr "تخطَّ إلى المحتوى"
 
 msgid "The entry is now a draft."
 msgstr "صار المحتوى الآن مسودة."

@@ -117,10 +117,11 @@ async def test_the_notice_tells_and_the_list_shows_what_waits(
         await _order_offline(page, "<b>milk</b>")
         notice = page.get_by_text("Saved on this device. It is sent when you are online again.")
         await notice.wait_for()
-        height = await page.evaluate(
-            "getComputedStyle(document.documentElement).getPropertyValue('--karu-pwa-notice')"
+        # The browser sets it before it paints the notice, but a test can look in between.
+        await page.wait_for_function(
+            "getComputedStyle(document.documentElement)"
+            ".getPropertyValue('--karu-pwa-notice').endsWith('px')"
         )
-        assert height.endswith("px")
 
         await page.get_by_role("button", name="Show").click()
         listed = page.get_by_role("dialog", name="Saved on this device")

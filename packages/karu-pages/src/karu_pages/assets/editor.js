@@ -635,11 +635,15 @@
   }
 
   async function togglePublish() {
-    if (state.dirty) {
+    // Decided before the save: the server does not count every edit (a setting, say) as an
+    // unpublished change, and a click on "Publish changes" must never take the page offline.
+    const edited = state.dirty;
+    if (edited) {
       const ok = await savePage();
       if (!ok) return;
     }
-    const shouldPublish = !state.page.is_published || state.page.has_unpublished_changes;
+    const shouldPublish =
+      !state.page.is_published || state.page.has_unpublished_changes || edited;
     const targetUrl = shouldPublish ? urls.publish : urls.unpublish;
     try {
       const payload = await apiJson(targetUrl, "POST", {});

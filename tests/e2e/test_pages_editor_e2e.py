@@ -130,6 +130,14 @@ async def test_editor_keeps_work_through_refused_values_sign_out_and_reload(tmp_
         await page.click("[data-palette-type=divider]")
         await expect(publish).to_have_text("Publish changes")
         await page.keyboard.press("Control+z")
+        # A setting is no "unpublished change" to the server: the click must still publish.
+        await page.click("[data-tab=page]")
+        await page.check("#kp-page-noindex")
+        await expect(publish).to_have_text("Publish changes")
+        await publish.click()
+        await expect(publish).to_have_text("Unpublish")
+        await expect(page.locator("#kp-status-pill")).to_have_text("Published")
+        await page.click("[data-tab=block]")
 
         # On a phone every control stays on screen.
         await page.set_viewport_size({"width": 390, "height": 800})

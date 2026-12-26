@@ -310,7 +310,7 @@ class Request(RequestExtMixin):
 
     async def json(self) -> Any:
         if not self._json_loaded:
-            self._json_value = await decode_request_json(self.body, self._transforms)
+            self._json_value = await decode_request_json(self.body, self._transforms, self._limits)
             self._json_loaded = True
         return self._json_value
 

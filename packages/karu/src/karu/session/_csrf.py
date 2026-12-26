@@ -6,9 +6,10 @@ import hmac
 from collections.abc import Sequence
 from urllib.parse import unquote
 
-from karu._internal.errors import CSRFTokenMismatchError
+from karu._internal.errors import CSRFTokenMismatchError, PayloadTooLargeError
 from karu._internal.json import decode_json
 from karu.middleware.base import Next
+from karu.web._json_size import check_json_values
 from karu.web.form import match_path_patterns
 from karu.web.request import Request
 from karu.web.response import Response
@@ -41,7 +42,10 @@ class ValidateCSRFToken:
             # Not request.json(): it runs the input transforms on every value of the body.
             try:
                 body = await request.body()
+                check_json_values(body, request.limits.max_values)
                 payload = decode_json(body) if body else None
+            except PayloadTooLargeError:
+                raise
             except Exception:
                 return None
             if isinstance(payload, dict):

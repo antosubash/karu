@@ -16,6 +16,7 @@ __all__ = [
     "InputTransform",
     "apply_transforms",
     "build_full_url_with_query",
+    "changes_edges_only",
     "expects_json_request",
     "extract_bearer_token",
     "format_full_url",
@@ -74,6 +75,15 @@ def wants_json_accept(accept: str) -> bool:
     return "+json" in lowered or "application/json" in lowered
 
 
+def changes_edges_only[F: Callable[..., Any]](transform: F) -> F:
+    """Mark a transform that changes nothing but empty strings and outer whitespace.
+
+    ``apply_transforms()`` then skips every other value, when all transforms are such.
+    """
+    setattr(transform, "karu_edges_only", True)  # noqa: B010 - functions declare no attributes
+    return transform
+
+
 def apply_transforms(
     value: Any,
     transforms: Sequence[InputTransform],
@@ -82,22 +92,39 @@ def apply_transforms(
     """Recursively apply registered (dot_path, value) transforms to JSON-like structures."""
     if not transforms:
         return value
+    edges_only = all(getattr(fn, "karu_edges_only", False) for fn in transforms)
+    return _apply(value, transforms, prefix, edges_only)
+
+
+def _keeps(value: Any) -> bool:
+    """Whether a transform that only changes empty strings and outer whitespace leaves ``value``."""
+    kind = type(value)
+    if kind is str:
+        return value != "" and not value[0].isspace() and not value[-1].isspace()
+    return kind is int or kind is bool or kind is float or value is None
+
+
+def _apply(value: Any, transforms: Sequence[InputTransform], path: str, edges_only: bool) -> Any:
+    # A large body has many values, so those that stay as they are get no call and no path.
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
             key = str(k)
-            path = f"{prefix}.{key}" if prefix else key
-            out[key] = apply_transforms(v, transforms, path)
+            if edges_only and _keeps(v):
+                out[key] = v
+            else:
+                out[key] = _apply(v, transforms, f"{path}.{key}" if path else key, edges_only)
         return out
     if isinstance(value, list):
         return [
-            apply_transforms(item, transforms, f"{prefix}.{idx}" if prefix else str(idx))
+            item
+            if edges_only and _keeps(item)
+            else _apply(item, transforms, f"{path}.{idx}" if path else str(idx), edges_only)
             for idx, item in enumerate(value)
         ]
-    current = value
     for fn in transforms:
-        current = fn(prefix, current)
-    return current
+        value = fn(path, value)
+    return value
 
 
 def parse_accept(header: str) -> list[tuple[str, float]]:

@@ -8,6 +8,7 @@ from typing import Any
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.password_fields import PASSWORD_FIELDS, spelling
 from karu.middleware.base import Next
+from karu.web.input import changes_edges_only
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -33,6 +34,7 @@ class TrimStrings:
     def __init__(self, *, except_: Sequence[str] = ()) -> None:
         self._except: tuple[str, ...] = tuple(except_)
 
+    @changes_edges_only
     def _transform(self, path: str, value: Any) -> Any:
         if not isinstance(value, str):
             return value
@@ -55,6 +57,7 @@ class EmptyToNone:
         self.paths: set[str] = set()
         """Dotted paths of the fields that the client left blank."""
 
+    @changes_edges_only
     def transform(self, path: str, value: Any) -> Any:
         if not isinstance(value, str) or value != "" or _is_excepted(path, self._except):
             return value

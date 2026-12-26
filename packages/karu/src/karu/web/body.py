@@ -29,6 +29,8 @@ class Limits:
     uploads: int | None = None
     max_files: int = 1000
     max_fields: int = 1000
+    max_values: int = 200_000
+    """How many values a JSON body may have, counting those inside lists and objects."""
     max_depth: int = 10
     """How deep ``name[a][b]`` keys may nest."""
 

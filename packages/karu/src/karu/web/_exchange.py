@@ -77,6 +77,24 @@ def _cut_off_by_shutdown(exc: asyncio.CancelledError) -> bool:
 class HttpExchange:
     """Run the global middleware for one request and send what it returns."""
 
+    __slots__ = (
+        "_answered",
+        "_bounded",
+        "_errors",
+        "_needs_security_headers",
+        "_raw_send",
+        "_receive",
+        "_reporter",
+        "_request",
+        "_response_started",
+        "_settings",
+        "_span",
+        "_stop_event",
+        "_unit",
+        "broken_off",
+        "error_recorded",
+    )
+
     def __init__(
         self,
         request: Request,

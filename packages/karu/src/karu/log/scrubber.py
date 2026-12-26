@@ -252,6 +252,9 @@ def make_scrub_processor(
 ) -> Callable[[Any, str, MutableMapping[str, Any]], MutableMapping[str, Any]]:
     """Build a structlog processor scrubbing default and extra secret keys without global state."""
     scrubber = _Scrubber(extra_secret_keys)
+    extra = scrubber._extra_keys
+    scrub = scrubber.scrub
+    scrub_key = scrubber.scrub_key
 
     def _processor(
         logger: Any,
@@ -259,15 +262,38 @@ def make_scrub_processor(
         event_dict: MutableMapping[str, Any],
     ) -> MutableMapping[str, Any]:
         del logger, method_name
-        repeats: Counter[str] = Counter()
-        for key in list(event_dict):
-            value = scrubber.scrub(event_dict[key], key=str(key))
-            shown = scrubber.scrub_key(key)
+        renames: list[tuple[Any, Any, Any]] | None = None
+        for key, raw_value in event_dict.items():
+            if type(key) is str:
+                key_str = key
+                shown: Any = key if key.isidentifier() else scrub_key(key)
+            else:
+                key_str = str(key)
+                shown = scrub_key(key)
+            if names_secret(key_str, extra):
+                value: Any = REDACTED
+            else:
+                vtp = type(raw_value)
+                if vtp is str:
+                    value = redact_text(raw_value, extra)
+                elif vtp in _EXACT_PLAIN:
+                    value = raw_value
+                else:
+                    value = scrub(raw_value)
             if shown != key:
+                if renames is None:
+                    renames = [(key, shown, value)]
+                else:
+                    renames.append((key, shown, value))
+            elif value is not raw_value:
+                event_dict[key] = value
+        if renames is not None:
+            repeats: Counter[str] = Counter()
+            for key, shown, value in renames:
                 del event_dict[key]
                 if shown in event_dict:
                     shown = _next_free_key(shown, event_dict, repeats)
-            event_dict[shown] = value
+                event_dict[shown] = value
         return event_dict
 
     return _processor

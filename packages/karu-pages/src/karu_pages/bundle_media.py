@@ -112,16 +112,8 @@ def _references(content: Any) -> dict[int, set[str]]:  # noqa: ANN401 - JSON
     return found
 
 
-async def export_media(
-    content: Any,  # noqa: ANN401
-    *,
-    read: bool = True,
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Return the images ``content`` uses, and the addresses whose image is gone.
-
-    With ``read=False`` no file is read: an entry has an empty ``data``, and the ``size`` in
-    bytes that the file should have.
-    """
+async def export_media(content: Any) -> tuple[list[dict[str, Any]], list[str]]:  # noqa: ANN401
+    """Return the images ``content`` uses, and the addresses whose image is gone."""
     references = _references(content)
     if not references:
         return [], []
@@ -134,9 +126,7 @@ async def export_media(
         urls = sorted(references[asset_id])
         asset = assets.get(asset_id)
         data = None
-        if asset is not None and not read:
-            data = b"" if await media_disk().exists(asset.storage_path) else None
-        elif asset is not None:
+        if asset is not None:
             with contextlib.suppress(FileNotFoundOnDiskError):
                 data = await media_disk().get(asset.storage_path)
         if asset is None or data is None:
@@ -148,7 +138,6 @@ async def export_media(
                 "filename": asset.filename,
                 "alt": asset.alt,
                 "data": base64.b64encode(data).decode("ascii"),
-                **({} if read else {"size": asset.size_bytes}),
             }
         )
     return exported, missing

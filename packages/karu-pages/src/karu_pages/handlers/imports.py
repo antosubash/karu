@@ -21,7 +21,8 @@ from karu_pages.urls import address, admin_path
 
 
 async def create(request: Request) -> Response:
-    """Show the Dev-to-Prod Sync & Import page."""
+    """Show the Dev-to-Prod Sync & Import page, and with ``?check=1`` what an export lacks."""
+    check = request.query_params.get("check") == "1"
     return view(
         "pages::import",
         {
@@ -32,7 +33,7 @@ async def create(request: Request) -> Response:
             "report": None,
             "errors": (),
             "admin_path": admin_path(request),
-            "export_problems": await export_problems(),
+            "export_problems": await export_problems() if check else None,
         },
     )
 

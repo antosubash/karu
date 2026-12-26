@@ -26,15 +26,19 @@ async def test_the_page_names_what_an_export_would_leave_out(
         page = await client.get("/builder/import")
         page.assert_ok()
         assert "An export of this site" not in page.text
+        page = await client.get("/builder/import?check=1")
+        assert (
+            "No images are missing, and the export is within the limits of an import." in page.text
+        )
 
         async with client.app.scope():
             await media_disk().delete(gone.storage_path)
-        page = await client.get("/builder/import")
+        page = await client.get("/builder/import?check=1")
         assert urls[1] in page.text
         assert urls[0] not in page.text
 
         monkeypatch.setattr(export_check, "MAX_IMPORT_BYTES", 10)
         monkeypatch.setattr(export_check, "over_import_limits", lambda _: [("pages", 2, 1)])
-        page = await client.get("/builder/import")
+        page = await client.get("/builder/import?check=1")
         assert "2 pages, but an import takes at most 1." in page.text
         assert "The bundle is larger than" in page.text

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from karu.i18n import gettext as _
@@ -20,18 +21,19 @@ _TOO_MANY = {
 
 
 async def export_problems() -> list[str]:
-    """Say what the two exports of the site leave out, and what an import would refuse.
+    """Say what the two exports of the site leave out, and what of them is over an import's limits.
 
-    No image file is read, so a page can ask on each visit.
+    This builds both exports, images included, so it runs only when someone asks.
     """
     problems: list[str] = []
     for published_only in (False, True):
-        bundle = await export_bundle(published_only=published_only, read_images=False)
-        problems += _problems_of(bundle)
+        bundle = await export_bundle(published_only=published_only)
+        size = len((await asyncio.to_thread(dumps_bundle, bundle)).encode("utf-8"))
+        problems += _problems_of(bundle, size)
     return list(dict.fromkeys(problems))
 
 
-def _problems_of(bundle: dict[str, Any]) -> list[str]:
+def _problems_of(bundle: dict[str, Any], size: int) -> list[str]:
     problems = [
         _("An image whose file is gone is left out: {url}", url=url)
         for url in bundle.get("missing_media", ())
@@ -40,9 +42,7 @@ def _problems_of(bundle: dict[str, Any]) -> list[str]:
         _(_TOO_MANY[key], count=count, limit=limit)
         for key, count, limit in over_import_limits(bundle)
     ]
-    # An image takes four characters of the file for each three of its bytes.
-    images = sum(4 * ((item.pop("size") + 2) // 3) for item in bundle["media"])
-    if images + len(dumps_bundle(bundle).encode("utf-8")) > MAX_IMPORT_BYTES:
+    if size > MAX_IMPORT_BYTES:
         cap = MAX_IMPORT_BYTES // (1024 * 1024)
         problems.append(_("The bundle is larger than the {cap} MB that an import takes.", cap=cap))
     return problems

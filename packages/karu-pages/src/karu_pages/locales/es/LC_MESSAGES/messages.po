@@ -1814,3 +1814,9 @@ msgstr "{count} cabeceras y pies, pero una importación admite como máximo {lim
 
 msgid "The bundle is larger than the {cap} MB that an import takes."
 msgstr "El paquete supera los {cap} MB que admite una importación."
+
+msgid "Check export"
+msgstr "Comprobar exportación"
+
+msgid "No images are missing, and the export is within the limits of an import."
+msgstr "No faltan imágenes y la exportación está dentro de los límites de una importación."

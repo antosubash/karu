@@ -8,7 +8,9 @@ from pathlib import Path
 import sqlalchemy as sa
 from content_app import Browser, app_options, create_user, sign_in
 from karu import db
+from karu.db import UniqueViolationError
 from karu.testing import MailFake
+from pytest import MonkeyPatch
 
 from karu_content import (
     ContentEntry,
@@ -17,6 +19,7 @@ from karu_content import (
     Subscriber,
     anyone,
 )
+from karu_content.handlers import entries
 
 
 async def test_an_entry_gets_a_translation_under_the_same_address() -> None:
@@ -101,6 +104,25 @@ async def test_a_translation_of_a_builder_page_starts_with_its_blocks() -> None:
         saved.assert_status(303)
         async with client.app.scope(), db.session() as session:
             assert (await session.get_one(ContentEntry, made.id)).slug == "guides/intro"
+
+
+async def test_a_clash_at_the_last_moment_keeps_the_address(monkeypatch: MonkeyPatch) -> None:
+    async def clash(*_: object) -> None:  # another request took the address meanwhile
+        raise UniqueViolationError("taken")
+
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        async with client.app.scope(), db.session() as session:
+            entry = ContentEntry(collection_slug="articles", title="Intro", slug="guides/intro")
+            session.add(entry)
+            await session.flush()
+            entry_id = entry.id
+
+        monkeypatch.setattr(entries, "sync_entry_tags", clash)
+        form = {"_token": token, "title": "Intro", "slug": "guides/intro", "locale": "es"}
+        refused = await client.post(f"/content-studio/entries/{entry_id}", data=form)
+        refused.assert_status(422).assert_see('value="guides/intro"')
 
 
 async def test_an_issue_is_mailed_in_the_language_of_its_entry(tmp_path: Path) -> None:

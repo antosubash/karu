@@ -11,6 +11,7 @@ from karu.i18n import gettext as _
 from karu_content.collections import Collection, cover_image_url
 from karu_content.models import ContentEntry
 from karu_content.sync_markdown import unusable_tags
+from karu_content.urls import clean_slug
 
 __all__ = [
     "check_locale",
@@ -20,6 +21,7 @@ __all__ = [
     "read_publish_at",
     "source_of_translation",
     "taken_slug",
+    "typed_slug",
 ]
 
 
@@ -75,3 +77,11 @@ async def source_of_translation(
     if not (raw_id.isascii() and raw_id.isdigit() and len(raw_id) < 19):
         return None
     return await session.get(ContentEntry, int(raw_id))
+
+
+def typed_slug(raw: str, *, keep: ContentEntry | None) -> str:
+    """Return the slug for what was typed, leaving the address of ``keep`` as it is.
+
+    A synced address can hold a ``/``, and one address is what links translations.
+    """
+    return keep.slug if keep is not None and raw == keep.slug else clean_slug(raw)

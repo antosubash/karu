@@ -25,6 +25,7 @@ from karu_content.entry_fields import (
     read_publish_at,
     source_of_translation,
     taken_slug,
+    typed_slug,
 )
 from karu_content.events import EntryPublished, emit
 from karu_content.languages import read_locale, translations_of, used_locales
@@ -41,7 +42,7 @@ from karu_content.snapshots import (
     record_snapshot,
 )
 from karu_content.sync_markdown import split_tags, sync_entry_tags
-from karu_content.urls import address, clean_slug, entry_public_url, parse_positive_int64
+from karu_content.urls import address, entry_public_url, parse_positive_int64
 
 
 def _studio_nav(request: Request, active: str) -> dict[str, Any]:
@@ -197,8 +198,7 @@ async def store(request: Request) -> Response:
     draft_key = new_draft_key(collection, source)
     title = str(form.get("title") or "").strip()
     raw_slug = str(form.get("slug") or "").strip() or title
-    # The same address is what links a translation, also a synced one with a ``/`` in it.
-    new_slug = source.slug if source and raw_slug == source.slug else clean_slug(raw_slug)
+    new_slug = typed_slug(raw_slug, keep=source)
     summary = str(form.get("summary") or "").strip()
     body_format = str(form.get("body_format") or collection.default_format).strip()
     if body_format not in ("markdown", "blocks"):
@@ -375,7 +375,7 @@ async def update(request: Request) -> Response:
 
             title = str(form.get("title") or "").strip()
             raw_slug = str(form.get("slug") or "").strip() or title
-            new_slug = entry.slug if raw_slug == entry.slug else clean_slug(raw_slug)
+            new_slug = typed_slug(raw_slug, keep=entry)
             summary = str(form.get("summary") or "").strip()
             raw_locale = str(form.get("locale") or "").strip()
             # A language stored before it was checked doesn't stop a save.
@@ -478,7 +478,7 @@ async def update(request: Request) -> Response:
             form_action=address("entries.update", entry_id),
             submitted={
                 "title": str(form.get("title") or "").strip(),
-                "slug": clean_slug(str(form.get("slug") or "")),
+                "slug": typed_slug(str(form.get("slug") or "").strip(), keep=entry),
                 "locale": str(form.get("locale") or "").strip(),
                 "summary": str(form.get("summary") or "").strip(),
                 "body_format": str(form.get("body_format") or "markdown").strip(),

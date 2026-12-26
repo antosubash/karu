@@ -244,8 +244,50 @@ class RouteGroup:
     def group(self, fn: Callable[..., Any]) -> Router:
         return self._router._run_group(self._scope, fn)
 
-    def _register(self, fn: Callable[[Router], Route]) -> Route:
-        created: list[Route] = []
+    def resource(
+        self,
+        name: str,
+        target: Any,
+        *,
+        only: Sequence[str] | None = None,
+        except_: Sequence[str] | None = None,
+        middleware: Sequence[Any] | Mapping[str, Any] | None = None,
+        parameter: str | Mapping[str, str] | None = None,
+    ) -> list[Route]:
+        return self._register(
+            lambda r: r.resource(
+                name,
+                target,
+                only=only,
+                except_=except_,
+                middleware=middleware,
+                parameter=parameter,
+            )
+        )
+
+    def singleton(
+        self,
+        name: str,
+        target: Any,
+        *,
+        only: Sequence[str] | None = None,
+        except_: Sequence[str] | None = None,
+        middleware: Sequence[Any] | Mapping[str, Any] | None = None,
+        parameter: str | Mapping[str, str] | None = None,
+    ) -> list[Route]:
+        return self._register(
+            lambda r: r.singleton(
+                name,
+                target,
+                only=only,
+                except_=except_,
+                middleware=middleware,
+                parameter=parameter,
+            )
+        )
+
+    def _register[T](self, fn: Callable[[Router], T]) -> T:
+        created: list[T] = []
         self._router._run_group(self._scope, lambda r: created.append(fn(r)))
         return created[0]
 

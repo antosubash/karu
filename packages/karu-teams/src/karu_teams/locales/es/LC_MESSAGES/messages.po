@@ -723,5 +723,5 @@ msgid "You are the only owner, so you can't leave. Make someone else an owner fi
 msgstr "Eres la única persona propietaria, así que no puedes salir. Antes, haz propietaria a otra persona o elimina el equipo."
 
 #: views/settings/delete.html
-msgid "A team that still has records in the app can't be deleted. Delete those records first."
-msgstr "No se puede eliminar un equipo que aún tiene registros en la aplicación. Elimina primero esos registros."
+msgid "The team's records in the app are deleted with it, or keep it from being deleted."
+msgstr "Los registros del equipo en la aplicación se eliminan con él, o impiden que se elimine."

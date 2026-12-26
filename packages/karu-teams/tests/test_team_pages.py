@@ -303,4 +303,4 @@ async def test_who_deletes_a_team_reads_what_can_stop_it(client: Browser) -> Non
     team, users = await filled_team()
     with client.acting_as(users["olga"]):
         page = await client.get(f"/teams/{team.slug}/settings/delete")
-    page.assert_see_text("still has records in the app")
+    page.assert_see_text("keep it from being deleted")

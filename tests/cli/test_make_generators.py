@@ -638,6 +638,7 @@ def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
         ("make:model", "TicketType", "-m", "-f"),
         ("make:migration", "add_user_id_and_shop_id_to_ticket_types"),
         ("make:model", "Order", "-m", "-f", "ticket_type_id", "shop_id"),
+        ("make:model", "Device", "-m", "-f", "device_id"),
     ):
         done = cli(target, *step)
         assert done.returncode == 0, done.stdout + done.stderr
@@ -649,6 +650,9 @@ def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
     assert 'ForeignKey("ticket_types.id")' in order
     assert "ticket_type: Mapped[TicketType]" in order
     assert "shop_id: Mapped[int]" in order
+    # A required key to its own table would leave no way to save the first row.
+    device = (target / "app" / "models" / "device.py").read_text(encoding="utf-8")
+    assert "ForeignKey" not in device
     # A ticket type's name is no person's.
     factory = target / "app" / "database" / "factories" / "ticket_type_factory.py"
     assert "fake.name()" not in factory.read_text(encoding="utf-8")

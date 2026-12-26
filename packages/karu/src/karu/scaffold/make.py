@@ -200,7 +200,7 @@ class MakeModelCommand:
 
         try:
             default = [] if name == "User" else ["name"]
-            fields = parse_fields(c.params["fields"] or default, find, taken=MODEL_NAMES)
+            fields = parse_fields(c.params["fields"] or default, find, taken=MODEL_NAMES, own=name)
             if name == "User":
                 fields = user_fields(fields)
         except ValueError as exc:

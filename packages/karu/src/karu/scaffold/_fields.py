@@ -82,7 +82,18 @@ FIELD_HELP = (
 )
 _FAKE_BY_NAME = {"email": "fake.email()", "slug": "fake.slug()"}
 # Models whose ``name`` is a person's. Another model's is a word or two, such as a ticket type's.
-_PEOPLE = ("User", "Customer", "Person", "Author", "Member", "Contact", "Employee")
+_PEOPLE = (
+    "User",
+    "Customer",
+    "Person",
+    "Author",
+    "Member",
+    "Contact",
+    "Employee",
+    "Client",
+    "Student",
+    "Patient",
+)
 
 
 def _is_hidden_field(name: str) -> bool:
@@ -243,11 +254,16 @@ def _wrapped(line: str) -> str:
 
 
 def parse_fields(
-    raw: Iterable[str], find: Callable[[str], Target], *, taken: Container[str] = ()
+    raw: Iterable[str],
+    find: Callable[[str], Target],
+    *,
+    taken: Container[str] = (),
+    own: str = "",
 ) -> list[Field]:
     """The fields of a command line. Raises ``ValueError`` that says which one is wrong.
 
-    ``find`` looks up the model of a relation. ``taken`` has names that are used already.
+    ``find`` looks up the model of a relation. ``taken`` has names that are used already. ``own``
+    is the model being made: its ``<own>_id`` is no relation, as no first row could be saved.
     """
     fields: list[Field] = []
     for text in raw:
@@ -256,7 +272,8 @@ def parse_fields(
             raise ValueError(f"Invalid field {text!r}: write name:type, e.g. title:string.")
         name, kind, optional = match[1], match[2] or _guess(match[1]), match[3] is not None
         if match[2] is None:
-            kind = _model_of(name, find) or kind
+            model = _model_of(name, find, taken)
+            kind = model if model and model != own else kind
         relation = name.removesuffix("_id") if kind[0].isupper() else None
         if relation is None and kind not in _KINDS:
             raise ValueError(f"Unknown type {kind!r} of {name}: use {', '.join(_KINDS)}.")
@@ -284,9 +301,9 @@ def guess_fields(names: Iterable[str], find: Callable[[str], Target] | None = No
     return list(fields.values())
 
 
-def _model_of(name: str, find: Callable[[str], Target]) -> str | None:
+def _model_of(name: str, find: Callable[[str], Target], taken: Container[str] = ()) -> str | None:
     """The model that a column such as ``user_id`` points to, if the app has it."""
-    if not name.endswith("_id"):
+    if not name.endswith("_id") or name.removesuffix("_id") in taken:
         return None
     model = "".join(part.capitalize() for part in name.removesuffix("_id").split("_"))
     try:

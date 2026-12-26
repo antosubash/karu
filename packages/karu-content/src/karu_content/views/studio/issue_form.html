@@ -15,7 +15,8 @@
   {% endif %}
 </div>
 
-<form id="issue-form" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
+{% include "content::studio/safety" %}
+<form id="issue-form" data-kc-draft="kc-draft:{{ editor_id }}:issue:{{ issue.id if issue else 'new' }}" data-kc-version="{{ issue.updated_at.isoformat() if issue else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   {% set sub = submitted if submitted is defined else {} %}
   <div class="kc-form-group">

@@ -50,8 +50,11 @@
     return { send, renew };
   }
 
-  // Unsaved work, kept in this browser until the server has it.
-  function draft(key, snapshot) {
+  const isPageDraft = (found) => Array.isArray(found.blocks) && Boolean(found.page);
+
+  // Unsaved work, kept in this browser until the server has it. `isDraft` tells whether what
+  // was read back has the shape that `snapshot` writes.
+  function draft(key, snapshot, isDraft = isPageDraft) {
     let timer = null;
 
     function cancel() {
@@ -87,7 +90,7 @@
       read() {
         try {
           const found = JSON.parse(window.localStorage.getItem(key) || "null");
-          return found && Array.isArray(found.blocks) && found.page ? found : null;
+          return found && isDraft(found) ? found : null;
         } catch (_err) {
           return null;
         }

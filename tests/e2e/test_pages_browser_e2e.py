@@ -463,4 +463,26 @@ async def test_the_studio_warns_before_unsaved_changes_are_left(
         await page.get_by_role("button", name="Unpublish").wait_for()
         assert await page.input_value("#title") == "Rye bread"
         assert asked == ["beforeunload"]
+
+        # Signed out meanwhile: the form stays, and saves after a new sign-in.
+        await page.fill("#title", "Sourdough")
+        cookies = await page.context.cookies()
+        await page.context.clear_cookies()
+        await page.get_by_role("button", name="Save", exact=True).click()
+        await page.locator("[data-kc-signed-out]").wait_for()
+        assert await page.input_value("#title") == "Sourdough"
+        await page.context.add_cookies(cookies)
+        await page.get_by_role("button", name="Save", exact=True).click()
+        await page.get_by_role("heading", name="Sourdough").wait_for()
+
+        # A form left behind is offered again.
+        page.remove_listener("dialog", stay)
+        page.on("dialog", lambda dialog: dialog.accept())
+        edit = page.url
+        await page.fill("#title", "Baguette")
+        await page.get_by_role("link", name="All entries").click()
+        await page.wait_for_url(f"{server.url}/content-studio")
+        await page.goto(edit)
+        await page.get_by_role("button", name="Restore my changes").click()
+        assert await page.input_value("#title") == "Baguette"
     assert not page_errors

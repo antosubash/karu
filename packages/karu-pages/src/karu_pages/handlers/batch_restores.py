@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from karu.auth import user
-from karu.i18n import gettext as _
+from karu.i18n import ngettext
 from karu.web import Request, Response, json_response, redirect
 
 from karu_pages.snapshots import SnapshotRestoreError, restore_batch
@@ -34,10 +34,6 @@ async def store(request: Request) -> Response:
 
     request.session.flash(
         "pages_status",
-        _(
-            "Rolled back {count} page(s) from batch {batch}.",
-            count=len(report.restored),
-            batch=report.batch_id,
-        ),
+        ngettext("Restored {n} page.", "Restored {n} pages.", len(report.restored)),
     )
     return redirect(address("snapshots.index"), status=303)

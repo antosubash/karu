@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from karu import db, orm, services_of
 from karu.auth import user
 from karu.i18n import gettext as _
+from karu.i18n import ngettext
 from karu.view import view
 from karu.web import Request, Response, json_response, redirect
 
@@ -129,11 +130,7 @@ async def store(request: Request) -> Response:
     else:
         request.session.flash(
             "pages_status",
-            _(
-                "Saved {count} snapshot(s) under batch {batch}.",
-                count=len(snaps),
-                batch=batch_id,
-            ),
+            ngettext("Saved a snapshot of {n} page.", "Saved snapshots of {n} pages.", len(snaps)),
         )
     return redirect(address("snapshots.index"), status=303)
 

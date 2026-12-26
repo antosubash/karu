@@ -16,6 +16,7 @@ async def store(request: Request) -> Response:
     """Mail the issue to the signed-in editor alone."""
     issue_id = parse_positive_int64(request, "issue", _("Newsletter issue not found."))
     issue = await find_issue(issue_id)
+    outcome = "studio_error"
     try:
         to = clean_address(str(getattr(user(), "email", "") or ""))
     except ValueError:
@@ -27,6 +28,7 @@ async def store(request: Request) -> Response:
             log.exception("content.newsletter_test_failed", issue_id=issue.id)
             message = _("The test could not be sent. Check the mail settings.")
         else:
+            outcome = "studio_notice"
             message = _("A test was sent to {email}.").format(email=to)
-    request.session.flash("content_status", message)
+    request.session.flash(outcome, message)
     return redirect(address("issues.show", issue.id), status=303)

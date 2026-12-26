@@ -41,6 +41,7 @@
       {# A form was just saved, and the page says nothing else about it. #}
       {% if saved_drafts and not flash("content_status") %}<div class="kc-alert kc-alert-ok" role="status">{{ _("Saved.") }}</div>{% endif %}
       {% if flash("studio_notice") %}<div class="kc-alert kc-alert-ok" role="status">{{ flash("studio_notice") }}</div>{% endif %}
+      {% if flash("studio_error") %}<div class="kc-alert kc-alert-error" role="alert">{{ flash("studio_error") }}</div>{% endif %}
       {% block content %}{% endblock %}
     </div>
   </main>

@@ -60,6 +60,14 @@ msgid "Asked to continue a workflow run"
 msgstr "Pidió continuar una ejecución de un flujo de trabajo"
 
 #: views/errors/4xx.html
+msgid "Try again"
+msgstr "Intentar de nuevo"
+
+#: views/records/delete.html
+msgid "If other records still need this one, it isn't deleted."
+msgstr "Si otros registros todavía necesitan este, no se eliminará."
+
+#: views/errors/4xx.html
 msgid "Back to the overview"
 msgstr "Volver al resumen"
 

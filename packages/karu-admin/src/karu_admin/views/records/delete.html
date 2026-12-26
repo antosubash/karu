@@ -12,6 +12,7 @@
   {% for one in also %}<li>{{ _(one.label) }}: {{ one.rows }}</li>{% endfor %}
 </ul>
 {% endif %}
+{% if not section.restores %}<p>{{ _("If other records still need this one, it isn't deleted.") }}</p>{% endif %}
 <form class="actions" method="post" action="{{ send_to }}">
   {{ csrf_field() }}
   <button class="danger" type="submit">{{ _("Delete this record") }}</button>

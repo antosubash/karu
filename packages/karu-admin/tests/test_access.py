@@ -96,6 +96,14 @@ async def test_a_form_from_another_site_is_refused(client: Browser) -> None:
     (await client.post("/admin/login", data=form)).assert_status(419)
 
 
+async def test_an_expired_form_leads_back_to_it(client: Browser) -> None:
+    form = {"email": "ada@example.com", "password": PASSWORD}
+    came_from = {"referer": "http://localhost/admin/login"}
+    page = await client.post("/admin/login", data=form, headers=came_from)
+    page.assert_status(419).assert_see_text("Try again")
+    page.assert_see('href="http://localhost/admin/login"')
+
+
 async def test_other_users_get_no_further_than_the_door(client: Browser) -> None:
     await _user(client, "owner@example.com", admin=True)
     await _user(client)

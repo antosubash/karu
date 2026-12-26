@@ -4,6 +4,7 @@
 <main id="content" class="card">
   <p class="status">{{ status }}</p>
   <h1>{{ message }}</h1>
+  {% if retry_url %}<p><a href="{{ retry_url }}">{{ _("Try again") }}</a></p>{% endif %}
   <p><a href="{{ route_path('admin.dashboard') }}">{{ _("Back to the overview") }}</a></p>
 </main>
 {% endblock %}

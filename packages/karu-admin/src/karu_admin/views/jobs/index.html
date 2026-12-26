@@ -1,6 +1,7 @@
 {% extends "admin::layout" %}
 {% block title %}{{ _("Failed jobs") }}{% endblock %}
 {% block content %}
+<p class="hint">{{ _("Background work that failed for good. Open a job to see why, and to run it again or delete it.") }}</p>
 {% if forgets %}
 <p>{{ _("The {name} queue connection doesn't keep the jobs that fail. Use the database or Redis to see them here.", name=forgets) }}</p>
 {% endif %}

@@ -1,6 +1,7 @@
 {% extends "admin::layout" %}
 {% block title %}{{ _("History") }}{% if only %}: {{ only }}{% endif %}{% endblock %}
 {% block content %}
+<p class="hint">{{ _("Who changed what in this panel.") }}</p>
 {% if only %}<p><a href="{{ route_path('admin.history.index') }}">{{ _("Show every change") }}</a></p>{% endif %}
 {% if rows %}
 <div class="scroll" role="region" aria-label="{{ _('History') }}" tabindex="0">

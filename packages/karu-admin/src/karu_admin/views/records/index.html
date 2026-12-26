@@ -46,7 +46,15 @@
   </table>
 </div>
 {% endif %}
-{% if records.last_page > 1 %}
+{% if not records.items %}
+<p class="empty">
+  {%- if records.total %}{{ _("There is nothing on this page.") }} <a href="{{ link(sort=sort) }}">{{ _("Go to the first page") }}</a>
+  {%- elif term %}{{ _("Nothing matches “{term}”.", term=term) }} <a href="{{ link(q='', sort=sort) }}">{{ _("Show all") }}</a>
+  {%- elif deleted %}{{ _("No deleted records.") }}
+  {%- else %}{{ _("No records yet.") }}
+  {%- endif %}</p>
+{% endif %}
+{% if records.items and records.last_page > 1 %}
 <nav class="pages" aria-label="{{ _('Pages') }}">
   {% if records.previous_page %}<a rel="prev" href="{{ link(sort=sort, page=records.previous_page) }}">{{ _("Previous") }}</a>{% endif %}
   <span>{{ _("Page {page} of {last}", page=records.current_page, last=records.last_page) }}</span>

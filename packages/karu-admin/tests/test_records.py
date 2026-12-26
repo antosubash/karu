@@ -414,3 +414,20 @@ async def test_a_mistake_stops_the_start(resources: Any, problem: str) -> None:
     with pytest.raises(Exception, match=problem):
         async with Browser(app_options(_panel(*resources), POSTS)):
             pass
+
+
+async def test_an_empty_list_says_why_and_what_to_do(client: Browser) -> None:
+    base = "/admin/data/blog-posts"
+    (await client.get(base)).assert_see_text("No records yet.")
+    await _save(Post(title="Banana"))
+    page = await client.get(f"{base}?q=zzz")
+    page.assert_see_text("Nothing matches “zzz”.").assert_see(f'href="{base}">Show all</a>')
+    page = await client.get(f"{base}?page=9")
+    page.assert_see_text("There is nothing on this page.").assert_see("Go to the first page")
+    page.assert_dont_see("Page 9 of")
+    (await client.get(f"{base}?deleted=1")).assert_see_text("No deleted records.")
+
+
+async def test_a_missing_page_says_what_may_have_happened(client: Browser) -> None:
+    page = (await client.get("/admin/data/blog-posts/show/999")).assert_not_found()
+    page.assert_see_text("It may have been deleted, or the address is wrong.")

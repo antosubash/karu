@@ -19,6 +19,7 @@
 <form class="actions" method="post" action="{{ retry_url }}">
   {{ csrf_field() }}
   <button type="submit">{{ _("Continue") }}</button>
+  <p class="hint">{{ _("Queues the run again, from the step where it stopped. Use it if the run failed, was cancelled or got stuck.") }}</p>
 </form>
 {% endif %}
 {% if cancel_url %}
@@ -38,7 +39,7 @@
     <thead><tr><th scope="col">{{ _("What") }}</th><th scope="col">{{ _("Name") }}</th><th scope="col">{{ _("When") }}</th></tr></thead>
     <tbody>
       {% for event in events %}
-      <tr><td class="code" data-label="{{ _('What') }}">{{ event.kind }}</td><td data-label="{{ _('Name') }}">{{ event.key }}</td><td data-label="{{ _('When') }}">{{ event.at }}</td></tr>
+      <tr><td data-label="{{ _('What') }}">{{ event.kind }}</td><td data-label="{{ _('Name') }}">{{ event.key }}</td><td data-label="{{ _('When') }}">{{ event.at }}</td></tr>
       {% endfor %}
     </tbody>
   </table>

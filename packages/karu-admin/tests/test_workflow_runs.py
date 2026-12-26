@@ -92,6 +92,7 @@ async def test_a_run_is_shown_from_start_to_end(database: str) -> None:
         (await client.get(PAGE)).assert_see("Waiting · packed")
         page = (await client.get(f"{PAGE}/{run}")).assert_ok().assert_see("Dune")
         page.assert_see("charge").assert_dont_see("st3p-result").assert_dont_see("t0ps3cret")
+        page.assert_see("Step done").assert_see_text("Queues the run again")
         page.assert_see("Cancel this run").assert_see("Continue")
 
         await workflow.signal(run, "packed")

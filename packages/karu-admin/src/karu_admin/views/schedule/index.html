@@ -1,6 +1,7 @@
 {% extends "admin::layout" %}
 {% block title %}{{ _("Schedule") }}{% endblock %}
 {% block content %}
+<p class="hint">{{ _("Tasks that run on their own at set times.") }}</p>
 {% for problem in problems %}
 <p class="problem" role="alert">{{ problem }}</p>
 {% endfor %}

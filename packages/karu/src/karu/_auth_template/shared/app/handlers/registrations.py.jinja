@@ -53,7 +53,9 @@ class RegistrationForm(BaseModel):
 async def create(request: Request) -> Response:
     """Show the sign-up form."""
 {% if react %}
-    return await inertia.render("Registrations/Create", {}, request=request)
+    # Who comes from an invitation has the address already.
+    props = {"email": request.session.old("email", "")}
+    return await inertia.render("Registrations/Create", props, request=request)
 {% else %}
     return view("pages/registrations/create")
 {% endif %}

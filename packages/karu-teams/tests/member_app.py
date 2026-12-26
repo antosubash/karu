@@ -38,7 +38,9 @@ def _form(title: str) -> Response:
     session = current_session()
     assert session is not None
     status, token = session.get("status", ""), session.token()
-    return html(f'<h1>{title}</h1><p>{status}</p><input name="_token" value="{token}">')
+    email = session.old("email", "")
+    fields = f'<input name="_token" value="{token}"><input name="email" value="{email}">'
+    return html(f"<h1>{title}</h1><p>{status}</p>{fields}")
 
 
 async def _login(_request: Request) -> Response:
@@ -87,6 +89,7 @@ async def _log_out(request: Request) -> Response:
 def _login_routes(router: Router) -> None:
     guests = router.middleware(RedirectIfAuthenticated(redirect_to="/dashboard"))
     guests.get("/login", _login).name("login")
+    guests.get("/register", _login).name("register")
     guests.post("/login", _log_in)
     guests.post("/register", _register)
     members = router.middleware(Authenticate())

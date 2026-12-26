@@ -266,6 +266,8 @@ from karu_teams import invite
 await invite(team, "sam@example.com", "member", by=user)
 ```
 
+Someone who isn't signed in sees which team invites them and which address to use, with buttons to log in or sign up. These lead to your app's `login` and `register` routes and flash the address as old input, so that a form that reads `old("email")` has it already. A React page gets it as a prop from your handler: `request.session.old("email", "")`.
+
 | Function | What it does |
 | --- | --- |
 | `invite(team, email, role, by=)` | Mails a link that works for 7 days. An earlier invitation of this address to the team is replaced, and its link stops working |

@@ -1,0 +1,14 @@
+{% extends "teams::layout" %}
+{% block title %}{{ _("Join {name}", name=team.name) }}{% endblock %}
+{% block page %}
+<h1>{{ _("Join {name}", name=team.name) }}</h1>
+<form class="teams-card" method="post" action="{{ route_path('teams.join.continue') }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="token" value="{{ token }}">
+  <p>{{ _("You are invited to this team. To join, use an account with the address {email}.", email=email) }}</p>
+  <div class="teams-buttons">
+    <button class="teams-button" name="to" value="login">{{ _("Log in") }}</button>
+    {% if can_sign_up %}<button class="teams-button teams-quiet" name="to" value="register">{{ _("Sign up") }}</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

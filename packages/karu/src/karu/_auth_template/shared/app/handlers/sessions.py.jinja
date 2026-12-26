@@ -28,7 +28,9 @@ class SessionForm(BaseModel):
 async def create(request: Request) -> Response:
     """Show the login form."""
 {% if react %}
-    return await inertia.render("Sessions/Create", {}, request=request)
+    # Who comes from an invitation has the address already.
+    props = {"email": request.session.old("email", "")}
+    return await inertia.render("Sessions/Create", props, request=request)
 {% else %}
     return view("pages/sessions/create")
 {% endif %}

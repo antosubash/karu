@@ -7,7 +7,8 @@ from karu.auth import user
 from karu.i18n import gettext as _
 from karu.web import Request, Response, redirect
 
-from karu_content.newsletter import clean_address, find_issue, send_test_issue
+from karu_content.issue_mail import send_test_issue
+from karu_content.newsletter import clean_address, find_issue
 from karu_content.urls import address, parse_positive_int64
 
 

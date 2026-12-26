@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import sqlalchemy as sa
@@ -17,7 +18,7 @@ from karu.strings import slug as slugify
 from karu_pages import normalize_locale, normalize_slug
 
 from karu_content.caching import bump_content_cache_generation
-from karu_content.collections import Collection, safe_url, validate_custom_fields
+from karu_content.collections import Collection, cover_image_url, validate_custom_fields
 from karu_content.events import EntriesSynced, EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
@@ -45,18 +46,36 @@ class _ScannedFile:
     digest: str
 
 
-def _scan_markdown_files(root: Path, collection_slugs: tuple[str, ...]) -> list[_ScannedFile]:
-    """Read Markdown files from disk synchronously (run via ``asyncio.to_thread``)."""
-    if not root.exists():
-        return []
+def _scan_markdown_files(
+    root: Path, collection_slugs: tuple[str, ...]
+) -> tuple[list[_ScannedFile], dict[str, str]]:
+    """Read Markdown files from disk synchronously (run via ``asyncio.to_thread``).
+
+    Also returns what is wrong with the files and directories that aren't read, by their path. It is
+    empty for a link to a directory, which may have nothing to sync, such as one of images.
+    """
     scanned: list[_ScannedFile] = []
+    refused: dict[str, str] = {}
+    if not root.is_dir():
+        return [], {".": f"{root} is not a directory"}
+    real_root = root.resolve()
     for col_slug in collection_slugs:
-        col_dir = root / col_slug
-        if not col_dir.is_dir():
-            continue
-        for md_file in sorted(col_dir.rglob("*.md")):
+        for md_file in _markdown_files(root, root / col_slug, refused):
             rel_path = md_file.relative_to(root).as_posix()
-            raw = md_file.read_text(encoding="utf-8")
+            try:
+                if not md_file.resolve(strict=True).is_relative_to(real_root):
+                    refused[rel_path] = "links to a file outside the content directory"
+                    continue
+                raw = md_file.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                refused[rel_path] = "is not UTF-8"
+                continue
+            except OSError as exc:
+                refused[rel_path] = f"can't be read ({exc.strerror})"
+                continue
+            except RuntimeError:  # Python 3.12, for a link that leads back to itself
+                refused[rel_path] = "can't be read (a link to itself)"
+                continue
             digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
             scanned.append(
                 _ScannedFile(
@@ -67,12 +86,41 @@ def _scan_markdown_files(root: Path, collection_slugs: tuple[str, ...]) -> list[
                     digest=digest,
                 )
             )
-    return scanned
+    return scanned, refused
+
+
+def _markdown_files(root: Path, directory: Path, refused: dict[str, str]) -> list[Path]:
+    """Return the ``*.md`` files below ``directory``, and add to ``refused`` what isn't searched."""
+
+    def cannot_read(exc: OSError) -> None:
+        path = Path(exc.filename)
+        if not isinstance(exc, FileNotFoundError) or path.is_symlink():
+            refused[path.relative_to(root).as_posix()] = f"can't be read ({exc.strerror})"
+
+    found: list[Path] = []
+    for parent, _, names in directory.walk(on_error=cannot_read):
+        for path in (parent / name for name in names):
+            # Unlike the methods of Path, these never raise.
+            if os.path.islink(path) and not os.path.isfile(path):
+                problem = "is a link that leads to no file" if path.suffix == ".md" else ""
+                refused[path.relative_to(root).as_posix()] = problem
+            elif path.suffix == ".md":
+                found.append(path)
+    return sorted(found)
+
+
+def _without_nul(value: Any) -> Any:  # noqa: ANN401 - any TOML value
+    """Return ``value`` without NUL characters, which TOML can escape and PostgreSQL refuses."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_without_nul(key): _without_nul(item) for key, item in value.items()}
+    return [_without_nul(item) for item in value] if isinstance(value, list) else value
 
 
 def parse_frontmatter(raw: str) -> tuple[dict[str, Any], str]:
     """Parse ``---`` (YAML subset) or ``+++`` (TOML) frontmatter from a Markdown document."""
-    text = raw.replace("\r\n", "\n")
+    text = raw.replace("\r\n", "\n").replace("\x00", "")
     for delim, is_toml in (("+++", True), ("---", False)):
         prefix = f"{delim}\n"
         if not text.startswith(prefix):
@@ -84,7 +132,7 @@ def parse_frontmatter(raw: str) -> tuple[dict[str, Any], str]:
             block, rest = text[len(prefix) : -len(delim) - 1], ""
         else:
             continue
-        meta = dict(tomllib.loads(block)) if is_toml else _parse_simple_yaml(block)
+        meta = _without_nul(tomllib.loads(block)) if is_toml else _parse_simple_yaml(block)
         return meta, rest
     return {}, text
 
@@ -145,18 +193,16 @@ def _parse_simple_yaml(block: str) -> dict[str, Any]:
 
 
 def _parse_datetime(raw: object) -> datetime | None:
-    if isinstance(raw, datetime):
-        return raw.astimezone(UTC) if raw.tzinfo else raw.replace(tzinfo=UTC)
     if not raw:
         return None
     text = str(raw).strip()
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(text)
-    except ValueError:
+        dt = raw if isinstance(raw, datetime) else datetime.fromisoformat(text)
+        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):
         return None
-    return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 async def sync_entry_tags(
@@ -209,16 +255,22 @@ async def sync_markdown_dir(
         return SyncReport()
 
     col_slugs = tuple(c.slug for c in settings.collections)
-    scanned = await asyncio.to_thread(_scan_markdown_files, root, col_slugs)
+    scanned, refused = await asyncio.to_thread(_scan_markdown_files, root, col_slugs)
+    errors = [f"{rel_path}: {problem}" for rel_path, problem in refused.items() if problem]
     if not scanned and not prune:
-        return SyncReport()
+        return SyncReport(errors=tuple(errors))
 
     created = 0
     updated = 0
     skipped = 0
     pruned = 0
-    errors: list[str] = []
-    seen_paths: set[str] = {item.rel_path for item in scanned}
+    seen_paths = {item.rel_path for item in scanned} | refused.keys()
+
+    def may_still_exist(source_path: str) -> bool:
+        # Nobody knows what is in a directory that wasn't read.
+        parents = (parent.as_posix() for parent in PurePosixPath(source_path).parents)
+        return source_path in seen_paths or any(parent in refused for parent in parents)
+
     newly_published: list[EntryPublished] = []
     now = dates.now()
 
@@ -243,8 +295,11 @@ async def sync_markdown_dir(
 
             try:
                 meta, body = parse_frontmatter(item.raw)
-            except tomllib.TOMLDecodeError as exc:
+            except ValueError as exc:  # also a number that is too long
                 errors.append(f"{item.rel_path}: invalid TOML frontmatter ({exc})")
+                continue
+            except RecursionError:
+                errors.append(f"{item.rel_path}: lists in the frontmatter are nested too deeply")
                 continue
 
             res = await _upsert_markdown_entry(
@@ -270,15 +325,20 @@ async def sync_markdown_dir(
                 snapshotted_any = True
 
         if prune:
-            synced_rows = list(
-                (
-                    await session.scalars(
-                        sa.select(ContentEntry).where(ContentEntry.source_path.is_not(None))
-                    )
-                ).all()
+            synced = await session.execute(
+                sa.select(ContentEntry.id, ContentEntry.source_path)
+                .where(ContentEntry.source_path.is_not(None))
+                .order_by(ContentEntry.id)
             )
-            for row in synced_rows:
-                if row.source_path not in seen_paths:
+            gone = [
+                entry_id for entry_id, path in synced.all() if path and not may_still_exist(path)
+            ]
+            for entry_id in gone:
+                # Locked and read again, so that the snapshot has an edit made just now.
+                row = await session.get(
+                    ContentEntry, entry_id, with_for_update=True, populate_existing=True
+                )
+                if row is not None:
                     await detach_entry_snapshots(session, row.id)
                     await record_snapshot(
                         session,
@@ -335,11 +395,11 @@ async def _upsert_markdown_entry(
         return None
     locale = normalize_locale(str(meta.get("locale") or default_locale), default=default_locale)
     summary = str(meta.get("summary") or meta.get("description") or "").strip()
-    cover_image = safe_url(str(meta.get("cover_image") or "")) or ""
+    cover_image = cover_image_url(meta.get("cover_image"))
     author_name = str(meta.get("author") or meta.get("author_name") or "").strip()[:160]
     status = "published" if str(meta.get("status") or "draft").lower() == "published" else "draft"
     published_at = _parse_datetime(meta.get("published_at"))
-    publish_at = _parse_datetime(meta.get("publish_at"))
+    publish_at = None if status == "published" else _parse_datetime(meta.get("publish_at"))
     if status == "published" and published_at is None:
         published_at = now
 
@@ -368,6 +428,11 @@ async def _upsert_markdown_entry(
                 )
             )
         ).first()
+    if existing is not None:
+        # The snapshot below must hold what the studio saved until now.
+        existing = await session.get(
+            ContentEntry, existing.id, with_for_update=True, populate_existing=True
+        )
 
     if existing is None:
         entry = ContentEntry(

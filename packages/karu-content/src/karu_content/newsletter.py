@@ -447,7 +447,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
             return
         subject = " ".join(issue.subject.split())  # a header holds one line
         preview_text = issue.preview_text
-        body_html = render_markdown(issue.body_markdown)
+        body_html = render_markdown(issue.body_markdown, absolute=True)
         body_plain = strip_markdown(issue.body_markdown)
     site_name = settings.site_name(app)
 

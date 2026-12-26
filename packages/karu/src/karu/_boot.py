@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from karu._internal.callables import call_with_accepted
 from karu._internal.routepattern import WEBSOCKET_METHOD
+from karu.broadcast.auth import authorize_channel
 from karu.config.models import Config, CORSConfig
 from karu.log.logger import LogHandler
 from karu.middleware.base import MiddlewareStack, MiddlewareStacks
@@ -218,7 +219,10 @@ def register_and_validate_routes(
             errors.append(exc)
 
     pwa = _mount_pwa(router, options, cfg, registrar, errors, stacks, own_routes)
-    if any(WEBSOCKET_METHOD in route.methods for route in router.routes):
+    if any(
+        WEBSOCKET_METHOD in route.methods or route.handler is authorize_channel
+        for route in router.routes
+    ):
         registrar.vendor_assets("karu-live", _LIVE_ASSETS)  # the client for its channels
     if registrar.vendor_asset_dirs:
 

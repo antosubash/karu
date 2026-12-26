@@ -137,7 +137,7 @@ Other ways to broadcast:
 
 ## JavaScript Client
 
-A page without a build step, as in a `--jinja` app, uses the same client as plain JavaScript. Karu serves it in every app that has a WebSocket route:
+A page without a build step, as in a `--jinja` app, uses the same client as plain JavaScript. Karu serves it in every app that has a WebSocket route or `broadcast.routes()`, so also next to a `reverb:start` of its own:
 
 ```jinja
 <script src="{{ vendor_asset('karu-live', 'channels.js') }}" defer></script>

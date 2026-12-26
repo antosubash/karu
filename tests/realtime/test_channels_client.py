@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karu import App, Options, Routes
+from karu import App, Options, Routes, broadcast
 from karu.config import Env
 from karu.routing import Router
 from karu.testing import TestClient
@@ -29,6 +29,12 @@ async def test_an_app_with_a_websocket_route_serves_the_client() -> None:
     assert served.headers["content-type"].startswith("text/javascript")
 
 
-async def test_an_app_without_one_does_not() -> None:
+async def test_an_app_with_only_the_auth_route_serves_it_too() -> None:
+    """Its socket is another process, ``reverb:start``."""
+    async with TestClient(_app(Routes(web=broadcast.routes))) as client:
+        (await client.get(_ADDRESS)).assert_ok()
+
+
+async def test_an_app_without_either_does_not() -> None:
     async with TestClient(_app(Routes())) as client:
         (await client.get(_ADDRESS)).assert_not_found()

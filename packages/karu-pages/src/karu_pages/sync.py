@@ -355,7 +355,7 @@ async def _write_site(
                 existing = existing_by_key.get(key)
                 target_status = _effective_status(entry["status"], status_policy)
                 if existing is not None:
-                    snapshot = await record_snapshot(
+                    await record_snapshot(
                         session,
                         existing,
                         reason="before_import",

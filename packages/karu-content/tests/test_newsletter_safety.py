@@ -33,6 +33,21 @@ async def test_send_asks_first_and_a_test_goes_to_the_editor_alone() -> None:
             assert (stored.status, stored.recipient_count) == ("draft", 0)
 
 
+async def test_an_issue_without_readers_cannot_be_sent_from_the_page() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        await sign_in(client)
+        async with client.app.scope(), db.session() as session:
+            issue = NewsletterIssue(subject="June", body_markdown="Hello")
+            session.add(issue)
+            await session.flush()
+            issue_id = issue.id
+
+        page = (await client.get(f"/content-studio/issues/{issue_id}/send")).assert_ok()
+        page.assert_see("nobody to send to")
+        assert "Send now" not in page.text
+
+
 def test_a_label_is_never_cut() -> None:
     assert Collection(slug="news", label="News").singular_label == "News entry"
     assert Collection(slug="news", label="News", singular="Story").singular_label == "Story"

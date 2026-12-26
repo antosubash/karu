@@ -14,7 +14,8 @@ from karu_content.drafts import mark_saved
 from karu_content.handlers.entries import _studio_nav
 from karu_content.markdown import render_markdown
 from karu_content.media import media_context
-from karu_content.models import NewsletterIssue, Subscriber
+from karu_content.models import NewsletterIssue
+from karu_content.newsletter import count_confirmed
 from karu_content.urls import address, parse_positive_int64
 
 
@@ -28,14 +29,7 @@ async def index(request: Request) -> Response:
                 )
             ).all()
         )
-        confirmed_count = int(
-            (
-                await session.scalar(
-                    sa.select(sa.func.count(Subscriber.id)).where(Subscriber.status == "confirmed")
-                )
-            )
-            or 0
-        )
+        confirmed_count = await count_confirmed()
     return view(
         "content::studio/issues_index",
         {
@@ -108,14 +102,7 @@ async def show(request: Request) -> Response:
         issue = await session.get(NewsletterIssue, issue_id)
         if issue is None:
             raise NotFoundError(_("Newsletter issue not found."))
-        confirmed_count = int(
-            (
-                await session.scalar(
-                    sa.select(sa.func.count(Subscriber.id)).where(Subscriber.status == "confirmed")
-                )
-            )
-            or 0
-        )
+        confirmed_count = await count_confirmed()
     return view(
         "content::studio/issue_preview",
         {
@@ -134,14 +121,7 @@ async def edit(request: Request) -> Response:
         issue = await session.get(NewsletterIssue, issue_id)
         if issue is None:
             raise NotFoundError(_("Newsletter issue not found."))
-        confirmed_count = int(
-            (
-                await session.scalar(
-                    sa.select(sa.func.count(Subscriber.id)).where(Subscriber.status == "confirmed")
-                )
-            )
-            or 0
-        )
+        confirmed_count = await count_confirmed()
     return view(
         "content::studio/issue_form",
         {

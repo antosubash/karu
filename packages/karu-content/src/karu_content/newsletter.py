@@ -45,6 +45,7 @@ __all__ = [
     "comes_from_this_site",
     "confirm_subscriber",
     "confirmation_url",
+    "count_confirmed",
     "create_issue_from_entry",
     "dispatch_issue",
     "hash_token",
@@ -274,6 +275,15 @@ async def unsubscribe_subscriber(subscriber_id: int, raw_token: str) -> Subscrib
     if emitted is not None:
         await emit(emitted)
     return sub
+
+
+async def count_confirmed() -> int:
+    """Return how many subscribers an issue sent now would go to."""
+    async with db.session(read_only=True) as session:
+        count = await session.scalar(
+            sa.select(sa.func.count(Subscriber.id)).where(Subscriber.status == "confirmed")
+        )
+    return int(count or 0)
 
 
 async def create_issue_from_entry(

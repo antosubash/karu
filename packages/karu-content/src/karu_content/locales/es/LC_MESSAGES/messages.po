@@ -757,3 +757,6 @@ msgstr "Un correo enviado no se puede recuperar."
 #, python-brace-format
 msgid "{label} entry"
 msgstr "Entrada de {label}"
+
+msgid "Nobody has confirmed a subscription yet, so there is nobody to send to."
+msgstr "Todavía nadie ha confirmado su suscripción, así que no hay a quién enviar."

@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Scaffolds:** in an app made with `karu new --auth`, the link that verifies an address leads to the page that the visitor wanted before signing up, and no longer always to the dashboard. In an app you already have, use `redirect_intended(request, "/dashboard")` in `app/handlers/email_verifications.py`.
 - **Scaffolds:** `karu new` refuses the names of Karu's own packages, such as `karu-admin`, because such an app can't install the package.
 - **Admin:** a checkbox keeps its size beside a long label.
+- **Background tasks:** `app.wait_background()` without a timeout no longer hangs with a busy CPU when a task has just finished. If the waiting is cancelled, the background tasks go on, as they already did with a timeout.
 
 ### Changed
 

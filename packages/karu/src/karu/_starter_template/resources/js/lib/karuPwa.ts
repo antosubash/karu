@@ -10,8 +10,9 @@ export interface PwaState {
   installByHand: boolean;
   canShare: boolean;
   online: boolean;
-  /** How many forms of this person wait for a connection, or were not accepted. */
-  queue?: Readonly<{ waiting: number; refused: number }>;
+  /** How many forms of this person wait for a connection, or were not accepted. When their
+   * session has `expired`, the forms wait until they have logged in again. */
+  queue?: Readonly<{ waiting: number; refused: number; expired: boolean }>;
 }
 
 export interface QueuedForm {

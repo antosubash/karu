@@ -2,26 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass, field, replace
 from enum import Enum
-from itertools import combinations
 from typing import Any
 
 import sqlalchemy as sa
 from karu.auth import Ability
-from karu.log import is_secret_key
 from karu.orm import SoftDeletes, hidden_fields
 from karu.storage import StorageError, normalize_storage_path
 from karu.strings import snake
 from karu.validation import Exists, FieldRule, Unique
 from sqlalchemy.exc import NoReferencedTableError
-from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
+from sqlalchemy.orm import InstrumentedAttribute, Mapper
 
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
 from karu_admin.inheritance import KeysOfParents
 from karu_admin.rules import Rule, ability, anyone, no_one
+from karu_admin.sensitive import is_secret, is_text
+from karu_admin.tenant_names import TenantName, tenant_name_of
 from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of, why_unchecked
 from karu_admin.uploads import Upload
 
@@ -33,30 +33,6 @@ _LIST_LENGTH = 6
 _TITLES = ("name", "title", "label")
 _FILE_NAME = 40
 """The room that the name of a stored file can take: random letters and an extension."""
-# Besides the names that Karu's log leaves out: they stand for a secret in another form.
-_SECRET_WORDS = frozenset(
-    {
-        "digest",
-        "hash",
-        "jwt",
-        "mnemonic",
-        "otp",
-        "passcode",
-        "pin",
-        "pwd",
-        "recovery",
-        "salt",
-        "totp",
-    }
-)
-# A "key" or "code" alone says nothing, as in ``postal_code``, so these count as a whole.
-_SECRET_NAMES = (
-    *("encryption_key", "master_key", "signing_key"),
-    *("auth_code", "backup_code", "login_code", "mfa_code", "reset_code", "security_code"),
-    *("two_factor_code", "two_factor_key", "two_factor_seed", "verification_code"),
-    "seed_phrase",
-)
-_SECRET_PARTS = ("passphrase", "passwd", "password", "secret")
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +161,9 @@ class Section:
         return next((f for f in self.listed if f.name == name and f.sortable), None)
 
 
-def sections_of(resources: Iterable[Resource[Any]]) -> dict[str, Section]:
+def sections_of(
+    resources: Iterable[Resource[Any]], tenant_names: Mapping[type[Any], TenantName] | None = None
+) -> dict[str, Section]:
     """Check the resources and return them by name. A mistake raises a ``ValueError``."""
     named: dict[str, Resource[Any]] = {}
     for resource in resources:
@@ -200,7 +178,10 @@ def sections_of(resources: Iterable[Resource[Any]]) -> dict[str, Section]:
         for name, resource in reversed(named.items())
         if not sa.inspect(resource.model).single
     }
-    return {name: _section(name, resource, by_table) for name, resource in named.items()}
+    return {
+        name: _section(name, resource, by_table, tenant_names or {})
+        for name, resource in named.items()
+    }
 
 
 def _table(model: type[Any]) -> sa.Table:
@@ -210,7 +191,12 @@ def _table(model: type[Any]) -> sa.Table:
     return mapper.local_table
 
 
-def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) -> Section:
+def _section(
+    name: str,
+    resource: Resource[Any],
+    by_table: dict[sa.Table, str],
+    tenant_names: Mapping[type[Any], TenantName],
+) -> Section:
     model, mapper = resource.model, sa.inspect(resource.model)
     hidden, tenant, of_tenants = hidden_fields(model), tenant_of(model), reads_tenants(model)
     if of_tenants and resource.can_view is None:
@@ -224,7 +210,7 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     if key in hidden:
         raise ValueError(f"The panel can't show {model.__name__}: its key is hidden.")
     chosen = {column.key for column in resource.columns}
-    if _is_secret(mapper.column_attrs[key]) and key not in chosen:
+    if is_secret(mapper.column_attrs[key]) and key not in chosen:
         raise ValueError(
             f"{model.__name__}.{key} sounds secret, but is the key that addresses show. If it "
             "isn't secret, list it in columns=."
@@ -234,8 +220,12 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
     fields = {
         attr.key: _field(getattr(model, attr.key), resource.labels, by_table, choices)
         for attr in mapper.column_attrs
-        if attr.key not in hidden and (attr.key in listed or not _is_secret(attr))
+        if attr.key not in hidden and (attr.key in listed or not is_secret(attr))
     }
+    named = tenant_name_of(model, tenant_names)
+    field = fields.get(tenant or "")
+    if named is not None and field and field.points_to is None and not field.choices:
+        fields[field.name] = _tenant_field(field, named, resource.labels, by_table)
     if unknown := sorted(resource.labels.keys() - fields.keys()):
         raise ValueError(f"labels= names {unknown[0]!r}, which {model.__name__} doesn't show.")
     if unknown_choices := sorted(choices.keys() - fields.keys()):
@@ -243,17 +233,17 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
             f"choices= names {unknown_choices[0]!r}, which {model.__name__} doesn't show."
         )
     if resource.search is None:
-        search = [f.column for f in fields.values() if _is_text(f.column)]
+        search = [f.column for f in fields.values() if is_text(f.column)]
     else:
         search = [getattr(model, _checked(resource, a, hidden)) for a in resource.search]
-        if wrong := [column.key for column in search if not _is_text(column)]:
+        if wrong := [column.key for column in search if not is_text(column)]:
             raise ValueError(f"A search can't look in {model.__name__}.{wrong[0]}: it isn't text.")
     if resource.title is None:
         named = (fields[name] for name in _TITLES if name in fields)
-        title = next((f for f in named if _is_text(f.column)), None)
+        title = next((f for f in named if is_text(f.column)), None)
     else:
         title = fields.get(_checked(resource, resource.title, hidden))
-        if title is None or not _is_text(title.column):
+        if title is None or not is_text(title.column):
             raise ValueError(
                 f"title= needs a text column of {model.__name__} that the panel shows, "
                 f"not {resource.title.key!r}."
@@ -439,7 +429,7 @@ def _uploads(
         key = _checked(resource, attribute, hidden)
         name = f"{resource.model.__name__}.{key}"
         shown = fields.get(key)
-        if shown is None or not _is_text(shown.column) or shown.column.foreign_keys:
+        if shown is None or not is_text(shown.column) or shown.column.foreign_keys:
             raise ValueError(f"uploads= needs a text column that the panel shows, not {name}.")
         if isinstance(upload.rule, InTenant):
             raise ValueError(
@@ -503,7 +493,7 @@ def _field(
     points_to = _points_to(column, by_table)
     return Field(
         name=column.key,
-        label=labels.get(column.key) or _field_label(column.key, points_to=points_to),
+        label=labels.get(column.key) or _field_label(column.key, refers=points_to is not None),
         column=column,
         sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
         points_to=points_to,
@@ -511,8 +501,18 @@ def _field(
     )
 
 
-def _field_label(name: str, *, points_to: str | None) -> str:
-    if points_to is not None and name.endswith("_id") and len(name) > 3:
+def _tenant_field(
+    field: Field, named: TenantName, labels: Mapping[str, str], by_table: dict[sa.Table, str]
+) -> Field:
+    """Return the tenant's field as a reference to what names the tenants."""
+    label = labels.get(field.name) or _field_label(field.name, refers=True)
+    if section := by_table.get(_table(named.model)):
+        return replace(field, label=label, points_to=section)
+    return replace(field, label=label, named_by=named)
+
+
+def _field_label(name: str, *, refers: bool) -> str:
+    if refers and name.endswith("_id") and len(name) > 3:
         name = name.removesuffix("_id")
     return _label(name)
 
@@ -527,37 +527,6 @@ def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]
         if target.primary_key and target.table in by_table and not keys.are_one(key.parent, target):
             return by_table[target.table]
     return None
-
-
-def _is_secret(attr: ColumnProperty[Any]) -> bool:
-    """Return whether a field or its column has a name that stands for a secret."""
-    return any(names_secret(str(name)) for name in (attr.key, *(c.key for c in attr.columns)))
-
-
-def names_secret(name: str) -> bool:
-    """Return whether any part of a name stands for a secret, such as in ``password_hash``."""
-    given = snake(name).split("_")
-    single = [word.removesuffix("s") for word in given]
-    return (
-        any(part in "".join(given) for part in _SECRET_PARTS)
-        or not _SECRET_WORDS.isdisjoint(single)
-        or any(
-            is_secret_key(run, extra_secret_keys=_SECRET_NAMES)
-            for words in (given, single)
-            for run in _runs(words)
-        )
-    )
-
-
-def _runs(words: list[str]) -> Iterator[str]:
-    """Return every part of a name: ``a_b_c`` has ``a``, ``a_b``, ``a_b_c``, ``b`` and so on."""
-    for start, end in combinations(range(len(words) + 1), 2):
-        yield "_".join(words[start:end])
-
-
-def _is_text(column: InstrumentedAttribute[Any]) -> bool:
-    # An enum is stored as text too, but compares with its members only.
-    return isinstance(column.type, sa.String) and not isinstance(column.type, sa.Enum)
 
 
 def _label(name: str) -> str:

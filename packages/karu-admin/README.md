@@ -173,7 +173,7 @@ AdminPackage(
 
 **Never let a customer pass such a `can_view`:** it gives all tenants or none. `can_view=anyone` is everyone who may use the panel. The same goes for a model without a tenant that has a `column_property()` which reads the rows of tenants.
 
-- **The list** shows the tenant's column, unless `columns` leaves it out. List the tenant's own model too, such as `Company`, to see names instead of keys.
+- **The list** shows the tenant's column, unless `columns` leaves it out. List the tenant's own model too, such as `Company`, to see names instead of keys and to choose one from a list. The panel knows it by the `ForeignKey` of the tenant's column. Pages that are added to the panel can name tenants instead, with [`tenant_names=`](#add-your-own-pages), as those of `karu-teams` do.
 - **A new record** needs its tenant, so the form always asks for it, also if `fields` leaves it out. If the form can offer records of the same tenant by name, it asks for the tenant first.
 - **A saved record** keeps its tenant. The form shows it and can't change it, because the records that belong to this one would stay behind. Move them together in your app.
 - **A reference** to a record that has a tenant too must stay in the same tenant. The form offers only those, and refuses the key of another one, also for a model that the panel doesn't list. The app doesn't start if a form has a reference that the panel can't check like this: a column that refers to two such models, or only a part of a key with several columns, unless the other one is the tenant. The error says what to do. If your app has two kinds of tenants, such as companies and offices, the panel can't know that a desk of an office may name a customer of a company. It refuses that one, unless the two happen to have the same key, or doesn't start if the keys have different types. Say so with `across_tenants=(Desk.customer_id,)`. Such a field takes a record of any tenant, so use it only for this, and for the parent of a model that is a tenant itself. The panel knows a reference by its `ForeignKey` or by a `relationship()`. It can't check a plain column that has a foreign key only in the database, or a model without the mixin.
@@ -333,6 +333,21 @@ async with db.session() as session:
     session.add(team)
     await record_change("teams", gettext_noop("Added a team"), team.name)
 ```
+
+### Name the tenants of records
+
+Pages for a kind of tenant can say what names one. Records of a `Resource` with that mixin then show the name, a search finds them by it, and forms offer a list of the tenants:
+
+```python
+AdminPages(
+    name="companies",
+    label="Companies",
+    routes=company_routes,
+    tenant_names={CompanyOwned: Company.name},
+)
+```
+
+The mixin is a subclass of `orm.TenantOwned`, and the value is a text column of the model of the tenant. Only those who may use these pages see the names. Everyone else sees the keys, as before. A `Resource(Company)` wins over this, with its own `can_view`. With more than 200 tenants the form takes the key in a text box.
 
 ## Who may use it
 

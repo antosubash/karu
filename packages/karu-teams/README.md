@@ -443,6 +443,8 @@ An app that uses only one of the two leaves the other out: `teams_pages(teams=Fa
 
 If your user model is a `MustVerifyEmail` and the address of an account was never verified, the pages ask you to confirm it, as `teams:grant` does. [Otherwise](#whose-role-it-is) check yourself who made the account. Before you take away a role of your own, the page warns you that it may shut you out. It doesn't refuse, so make sure that someone else can operate the panel, or that you can run `teams:grant`.
 
+**Records of teams.** List a `TeamOwned` model with `Resource(Project, can_view=...)` and the panel shows the name of each record's team, finds records by it, and offers a list of teams in the form. That is for those who see the pages about teams. With `teams_pages(teams=False)`, or for someone whom `can_operate` refuses, the column shows the id. With more than 200 teams the form takes the id in a text box, and the page of a team shows it. If you also list `Resource(Team)`, its `can_view` decides instead of all this, and by default it lets in everyone in the panel.
+
 Each change is saved together with an entry in the panel's **History**. For members and roles, the entry has the email address of the person. If the account is gone or has nothing in `created_at`, it has the id of the member, or the address that is stored with the role. It stays there until you run `admin:prune-history`.
 
 ## What it brings

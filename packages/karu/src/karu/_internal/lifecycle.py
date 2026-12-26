@@ -145,11 +145,20 @@ class Finisher:
     def __init__(self) -> None:
         self._state: int = _FINISH_EMPTY
         # In registration order; registering a key again replaces its entry in place.
-        self._entries: dict[Any, _FinishEntry] = {}
+        self._entries: dict[Any, _FinishEntry] | None = None
 
     @property
     def is_closed(self) -> bool:
         return self._state == _FINISH_CLOSED
+
+    def close_if_empty(self) -> bool:
+        """Close synchronously when no callbacks were registered; return True if now closed."""
+        if self._state == _FINISH_CLOSED:
+            return True
+        if self._state == _FINISH_EMPTY:
+            self._state = _FINISH_CLOSED
+            return True
+        return False
 
     def register(
         self,
@@ -176,6 +185,8 @@ class Finisher:
             raise RuntimeError(
                 "Cannot register finish callback after unit of work has already finished."
             )
+        if self._entries is None:
+            self._entries = {}
         self._entries[key] = _FinishEntry(values_ctx=values_ctx, fn=fn)
         self._state = _FINISH_ACTIVE
 
@@ -193,7 +204,7 @@ class Finisher:
     ) -> None:
         if close_after and self._state == _FINISH_CLOSED:
             return
-        if self._state == _FINISH_EMPTY:
+        if self._state == _FINISH_EMPTY or not self._entries:
             if close_after:
                 self._state = _FINISH_CLOSED
             return

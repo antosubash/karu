@@ -126,11 +126,15 @@ class Response:
 
     def with_vary(self, value: str) -> Response:
         """Add names to ``Vary``, separated by commas. Those it already has are left out."""
+        if "," not in value:
+            raw = self.headers.raw
+            if not any(k == b"vary" for k, _ in raw):
+                if name := value.strip():
+                    return self._clone(
+                        headers=MutableHeaders(raw=[*raw, (b"vary", name.encode("latin-1"))])
+                    )
+                return self._clone()
         updated = self.headers.mutablecopy()
-        if "," not in value and "vary" not in updated:
-            if name := value.strip():
-                updated.append("vary", name)
-            return self._clone(headers=updated)
         seen: set[str] = set()
         tokens: list[str] = []
         for raw in (*updated.getlist("vary"), value):

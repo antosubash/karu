@@ -37,16 +37,22 @@ def build_raw_headers(
     default_media_type: str | None = None,
     body_len: int | None = None,
     include_content_length: bool = True,
+    request_id: str | None = None,
 ) -> list[tuple[bytes, bytes]]:
     """Convert response headers and cookies into ASGI raw header tuples."""
     raw = list(headers.raw)
     has_ct = False
     has_cl = False
+    has_rid = request_id is None
     for name, _ in raw:
         if name == b"content-type":
             has_ct = True
         elif name == b"content-length":
             has_cl = True
+        elif not has_rid and name == b"x-request-id":
+            has_rid = True
+    if not has_rid and request_id is not None:
+        raw.append((b"x-request-id", request_id.encode("latin-1")))
     if default_media_type and not has_ct:
         raw.append((b"content-type", default_media_type.encode("latin-1")))
     if include_content_length and body_len is not None and not has_cl:
@@ -61,6 +67,7 @@ async def send_buffered(
     resp: Response,
     *,
     head_request: bool,
+    request_id: str | None = None,
 ) -> int:
     """Send a buffered HTTP response, stripping body on HEAD while keeping Content-Length."""
     has_no_body_status = resp.status in (204, 304) or (100 <= resp.status < 200)
@@ -73,6 +80,7 @@ async def send_buffered(
         default_media_type=resp.media_type if not has_no_body_status else None,
         body_len=body_len,
         include_content_length=include_cl,
+        request_id=request_id,
     )
     await send({"type": "http.response.start", "status": resp.status, "headers": raw_headers})
     await send({"type": "http.response.body", "body": body, "more_body": False})

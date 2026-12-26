@@ -216,10 +216,9 @@ class HttpExchange:
             resp = resp.with_vary(", ".join(request.vary))
         resp = keep_private_page_unstored(request, apply_response_hooks(self._unit, resp))
         resp = keep_cookies_private(resp)
-        if "x-request-id" not in resp.headers:
-            resp = resp.with_header("X-Request-Id", request.request_id)
-
         if resp.stream_factory is not None:
+            if "x-request-id" not in resp.headers:
+                resp = resp.with_header("X-Request-Id", request.request_id)
             try:
                 status = await send_stream(
                     self._send,
@@ -229,10 +228,16 @@ class HttpExchange:
                     stop_event=self._stop_event,
                 )
             finally:
-                await self._close_finisher()
+                finisher = self._unit.finisher
+                if finisher is not None and not finisher.close_if_empty():
+                    await finisher.close(self._reporter)
         else:
-            await self._close_finisher()
+            finisher = self._unit.finisher
+            if finisher is not None and not finisher.close_if_empty():
+                await finisher.close(self._reporter)
             if resp.file_path is not None:
+                if "x-request-id" not in resp.headers:
+                    resp = resp.with_header("X-Request-Id", request.request_id)
                 status = await send_file(
                     dict(request.scope),
                     self._receive,
@@ -242,13 +247,12 @@ class HttpExchange:
                 )
             else:
                 status = await send_buffered(
-                    self._send, resp, head_request=request.method == "HEAD"
+                    self._send,
+                    resp,
+                    head_request=request.method == "HEAD",
+                    request_id=request.request_id,
                 )
         return 499 if self._bounded.disconnected.is_set() else status
-
-    async def _close_finisher(self) -> None:
-        if self._unit.finisher is not None:
-            await self._unit.finisher.close(self._reporter)
 
     async def _send(self, message: dict[str, Any]) -> None:
         try:

@@ -443,7 +443,7 @@ async def enter_unit(
         yield unit
     finally:
         try:
-            if finisher is not None:
+            if finisher is not None and not finisher.close_if_empty():
                 resolved_reporter = reporter if reporter is not None else _find_reporter(app)
                 await finisher.close(resolved_reporter)
         finally:

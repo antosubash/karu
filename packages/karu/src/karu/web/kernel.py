@@ -12,13 +12,9 @@ from karu._internal.errors import (
     NotFoundError,
     RequestTimeoutError,
 )
+from karu._internal.protocols import NoOpTracer
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_path, normalize_uri
-from karu._internal.scope import (
-    enter_unit,
-    get_log_attrs,
-    merge_cow_attrs,
-    set_log_attrs,
-)
+from karu._internal.scope import enter_unit, set_log_attrs
 from karu.brand.css import THEME_CSS_PATH
 from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import Middleware, MiddlewareStacks, Next, as_middleware, chain
@@ -289,14 +285,10 @@ class Kernel:
                 if incoming_trace is not None:
                     set_trace_context(incoming_trace)
                 set_log_attrs(
-                    merge_cow_attrs(
-                        get_log_attrs(),
-                        {"request_id": request_id, "method": req.method, "path": req.path},
-                    )
+                    (("request_id", request_id), ("method", req.method), ("path", req.path))
                 )
-                async with tracer.start_span(
-                    "http.request", {"http.request.method": req.method}
-                ) as span:
+                stop_event = getattr(self._app, "stop_event", None)
+                if type(tracer) is NoOpTracer:
                     exchange = HttpExchange(
                         req,
                         receive,
@@ -305,21 +297,44 @@ class Kernel:
                         settings=settings,
                         errors=self._errors,
                         unit=unit,
-                        span=span,
+                        span=NoOpTracer._SPAN,
                         reporter=reporter,
-                        stop_event=getattr(self._app, "stop_event", None),
+                        stop_event=stop_event,
                     )
                     status = await exchange.run(
                         self._dispatch_route, self._middleware.global_.items()
                     )
-                    span.set_attribute("http.route", req.route_pattern or "unmatched")
-                    span.set_attribute("http.response.status_code", status)
-                    if status >= 500 and not exchange.error_recorded:
-                        set_error = getattr(span, "set_error", None)
-                        if callable(set_error):
-                            set_error(f"HTTP {status}")
                     duration_ms = _finish_metrics() * 1000.0
-                    await exchange.run_hooks()
+                    if req._after_response or req._background_tasks:
+                        await exchange.run_hooks()
+                else:
+                    async with tracer.start_span(
+                        "http.request", {"http.request.method": req.method}
+                    ) as span:
+                        exchange = HttpExchange(
+                            req,
+                            receive,
+                            send,
+                            bounded,
+                            settings=settings,
+                            errors=self._errors,
+                            unit=unit,
+                            span=span,
+                            reporter=reporter,
+                            stop_event=stop_event,
+                        )
+                        status = await exchange.run(
+                            self._dispatch_route, self._middleware.global_.items()
+                        )
+                        span.set_attribute("http.route", req.route_pattern or "unmatched")
+                        span.set_attribute("http.response.status_code", status)
+                        if status >= 500 and not exchange.error_recorded:
+                            set_error = getattr(span, "set_error", None)
+                            if callable(set_error):
+                                set_error(f"HTTP {status}")
+                        duration_ms = _finish_metrics() * 1000.0
+                        if req._after_response or req._background_tasks:
+                            await exchange.run_hooks()
                 log_access(
                     self._app, req, status, duration_ms, request_id,
                     access_level=settings.access_level,
@@ -328,4 +343,5 @@ class Kernel:
                 raise exchange.broken_off  # the server then closes the unfinished response
         finally:
             _finish_metrics()
-            await req.close()
+            if req._form_data is not None:
+                await req.close()

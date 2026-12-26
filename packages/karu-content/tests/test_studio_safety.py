@@ -401,3 +401,14 @@ async def test_long_lists_come_in_pages_and_say_what_was_done() -> None:
         for _attempt in range(2):
             await client.post("/content-studio/tags", data={"_token": token, "name": "Food"})
         (await client.get("/content-studio/tags")).assert_see("That tag already exists.")
+
+
+async def test_saving_an_entry_says_that_it_is_saved() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(
+            client, token, collection_slug="articles", title="Kept", publish=False
+        )
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_see("Saved.")
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_dont_see("Saved.")

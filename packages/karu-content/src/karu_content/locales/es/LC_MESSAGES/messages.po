@@ -820,3 +820,6 @@ msgstr "{sent} de {total}"
 
 msgid "{n} failed"
 msgstr "{n} fallidos"
+
+msgid "Saved."
+msgstr "Guardado."

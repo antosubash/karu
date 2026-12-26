@@ -48,7 +48,7 @@ In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/ma
   - **Content:** `heading`, `text`, `richtext` (Markdown subset), `quote`, `faq` (zero-JS `<details>` accordion)
   - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
   - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (rate-limited submissions + honeypot, see [Contact form](#contact-form))
-- **Live studio controls:** Desktop / Tablet / Mobile viewport switcher, Undo / Redo (`Ctrl/Cmd+Z`), Layers hierarchy tree, dynamic property inspector (including repeatable item lists), and draft Preview.
+- **Live studio controls:** Desktop / Tablet / Mobile viewport switcher, Undo / Redo (`Ctrl/Cmd+Z`), Layers hierarchy tree, settings panel for each block (including repeatable item lists), and draft Preview.
 - **Draft & published lifecycle:** Draft pages stay private behind authentication; published pages render clean, light/dark-aware semantic HTML with SEO `<title>`, `<meta name="description">`, and OpenGraph tags. The canonical address, `og:url` and the sitemap use `APP_URL`, whichever host a visitor used.
 - **Safe by design:** Strict Content Security Policy (no inline scripts), CSRF-protected editor endpoints, server-side block schema validation, URL scheme allowlisting (`http`, `https`, `mailto`, relative paths only), and Jinja2 autoescaping.
 
@@ -63,7 +63,7 @@ In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/ma
 
 ## Add custom components
 
-Register your own components with typed properties and either a Jinja2 template or a Python renderer. They appear automatically in the drag-and-drop palette, get an auto-generated property inspector, and render live in the canvas:
+Register your own components with typed properties and either a Jinja2 template or a Python renderer. They appear automatically in the drag-and-drop palette, get their settings fields generated, and render live in the canvas:
 
 ```python
 from karu_pages import BlockContext, Component, PagesPackage, Prop

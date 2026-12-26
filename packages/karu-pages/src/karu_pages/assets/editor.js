@@ -307,6 +307,7 @@
     state.dirty = isDirty;
     if (isDirty) draft.schedule();
     else draft.clear();
+    syncPublishButton();
     if (!saveStateEl) return;
     saveStateEl.classList.remove("is-dirty", "is-error");
     if (state.saving) {
@@ -715,6 +716,20 @@
     pill.textContent = parts.join(" · ");
   }
 
+  // The button says what a click does: unsaved edits are saved first, and then published.
+  function syncPublishButton() {
+    if (!publishBtn) return;
+    const published = state.page.is_published;
+    const changes = published && (state.page.has_unpublished_changes || state.dirty);
+    if (changes) publishBtn.textContent = labels.publish_changes || "Publish changes";
+    else if (published) publishBtn.textContent = labels.unpublish || "Unpublish";
+    else publishBtn.textContent = labels.publish || "Publish";
+    // Taking a page offline is never the button an editor reaches for by habit.
+    const offline = published && !changes;
+    publishBtn.classList.toggle("kp-ui-btn-primary", !offline);
+    publishBtn.classList.toggle("kp-ui-btn-ghost", offline);
+  }
+
   function syncPageMetaUI() {
     if (toolbarTitleEl) toolbarTitleEl.textContent = state.page.title;
     if (toolbarSlugEl) toolbarSlugEl.textContent = "/" + state.page.slug;
@@ -763,19 +778,7 @@
     if (stagedPillEl) {
       stagedPillEl.classList.toggle("kp-hidden", !state.page.has_unpublished_changes);
     }
-    if (publishBtn) {
-      if (state.page.has_unpublished_changes) {
-        publishBtn.textContent = labels.publish_changes || "Publish changes";
-      } else if (state.page.is_published) {
-        publishBtn.textContent = labels.unpublish || "Unpublish";
-      } else {
-        publishBtn.textContent = labels.publish || "Publish";
-      }
-      // Taking a page offline is never the button an editor reaches for by habit.
-      const offline = state.page.is_published && !state.page.has_unpublished_changes;
-      publishBtn.classList.toggle("kp-ui-btn-primary", !offline);
-      publishBtn.classList.toggle("kp-ui-btn-ghost", offline);
-    }
+    syncPublishButton();
     if (unpublishBtn) {
       unpublishBtn.classList.toggle("kp-hidden", !state.page.is_published);
     }

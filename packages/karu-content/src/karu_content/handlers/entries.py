@@ -42,13 +42,15 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
     }
 
 
-_LOCAL_INPUT = "%Y-%m-%dT%H:%M"
-"""What an ``<input type="datetime-local">`` shows and sends."""
-
-
-def _schedule_input_value(moment: datetime) -> str:
-    """Return ``moment`` as the schedule field shows it, in ``APP_TIMEZONE``."""
-    return moment.astimezone(app_timezone()).strftime(_LOCAL_INPUT)
+def _schedule_input_value(moment: datetime | None) -> str:
+    """Return ``moment`` as ``<input type="datetime-local">`` takes it, in ``APP_TIMEZONE``."""
+    if moment is None:
+        return ""
+    try:
+        moment = moment.astimezone(app_timezone())
+    except OverflowError:  # the last hours of year 9999, ahead of UTC: left as stored
+        pass
+    return moment.replace(tzinfo=None).isoformat(timespec="minutes")
 
 
 def _read_publish_at(raw: str, errors: dict[str, str]) -> datetime | None:
@@ -315,6 +317,7 @@ async def edit(request: Request) -> Response:
             "selected_tags": set(selected_names),
             "tags_csv": ", ".join(selected_names),
             "field_values": entry.fields or {},
+            "schedule_value": _schedule_input_value(entry.publish_at),
             "public_url": entry_public_url(entry, collection),
             "errors": {},
             "form_action": address("entries.update", entry.id),
@@ -356,9 +359,8 @@ async def update(request: Request) -> Response:
                 errors["slug"] = _("A valid URL slug is required.")
             cover_image = _read_cover_image(cover_raw, errors)
             # An untouched field keeps the stored moment, with its seconds.
-            planned = entry.publish_at
-            if planned is not None and publish_at_raw == _schedule_input_value(planned):
-                publish_at = planned
+            if publish_at_raw and publish_at_raw == _schedule_input_value(entry.publish_at):
+                publish_at = entry.publish_at
             else:
                 publish_at = _read_publish_at(publish_at_raw, errors)
 

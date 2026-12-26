@@ -62,7 +62,7 @@ One network gets 20 attempts to sign in to the studio a minute, and 5 for one ac
 
 ## Scheduling
 
-A draft with a **Schedule publish** date and time is published at that moment, read in `APP_TIMEZONE`. The studio shows it as "Scheduled for ...". The studio refuses a date or a cover address that it can't read, and says so at the field. Scheduled entries need `schedule:work` (or `content:schedule-run`) to run.
+A draft with a **Schedule publish** date and time is published at that moment, read in `APP_TIMEZONE`. The studio shows it as "Scheduled for ...". The studio refuses a date or a cover address that it can't read, and says so at the field. To publish them, run `schedule:work` with `karu[schedule]` installed, or run `content:schedule-run` every minute from your own scheduler. In a `.md` file, a `publish_at` without an offset is UTC.
 
 ## Authoring modes
 

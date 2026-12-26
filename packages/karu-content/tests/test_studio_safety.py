@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -219,3 +220,26 @@ async def test_a_schedule_is_read_and_shown_in_the_app_timezone() -> None:
         refused.assert_unprocessable()
         assert "“next week” is not a date and time." in refused.text
         assert await stored() == datetime(9000, 1, 1, 4, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [datetime(9000, 1, 1, 4, 0, 42, tzinfo=UTC), datetime(9999, 12, 31, 23, 59, tzinfo=UTC)],
+)
+async def test_saving_an_entry_keeps_the_schedule_nobody_touched(stored: datetime) -> None:
+    app = app_options(extra_env={"APP_TIMEZONE": "Asia/Kolkata"})
+    async with Browser(app) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token, publish=False)
+        async with client.app.scope(), db.session() as session:
+            (await session.get_one(ContentEntry, entry_id)).publish_at = stored
+
+        edit = await client.get(f"/content-studio/entries/{entry_id}/edit")
+        shown = re.search(r'name="publish_at" value="([^"]*)"', edit.text)
+        assert shown is not None
+        form = {"_token": token, "title": "Hello Karu", "publish_at": shown[1]}
+        saved = await client.post(f"/content-studio/entries/{entry_id}", data=form)
+        assert saved.status_code == 303
+        async with client.app.scope(), db.session(read_only=True) as session:
+            assert (await session.get_one(ContentEntry, entry_id)).publish_at == stored

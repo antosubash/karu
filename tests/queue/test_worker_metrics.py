@@ -65,8 +65,11 @@ async def test_a_worker_serves_the_results_of_its_jobs() -> None:
         assert url.startswith("http://127.0.0.1:")
         assert url.endswith("/metrics")
         async with httpx2.AsyncClient(headers={"Authorization": "Bearer scrape"}) as http:
+            # A scrape reads the stored failures and the counters at two moments: wait for one
+            # that has both.
+            done = ('status="failed"', 'karu_queue_failed_jobs{connection="memory"} 1')
             async with asyncio.timeout(5):
-                while 'status="failed"' not in (body := (await http.get(url)).text):
+                while not all(line in (body := (await http.get(url)).text) for line in done):
                     await asyncio.sleep(0.01)
             assert 'karu_queue_jobs_total{queue="default",status="processed"} 1' in body
             assert 'karu_queue_jobs_total{queue="default",status="failed"} 1' in body

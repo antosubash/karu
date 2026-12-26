@@ -424,7 +424,7 @@ async def test_web_ui_export_import_dry_run_and_snapshots_pages() -> None:
 
         # Dry-run preview via Web UI
         import_page = await client.get("/builder/import")
-        import_page.assert_ok().assert_see("Sync &amp; Import Pages")
+        import_page.assert_ok().assert_see("Import and export pages")
         csrf = _csrf(import_page.text)
 
         preview_resp = await client.post(
@@ -438,7 +438,21 @@ async def test_web_ui_export_import_dry_run_and_snapshots_pages() -> None:
                 "bundle_json": json.dumps(exported),
             },
         )
-        preview_resp.assert_ok().assert_see("Dry-run preview").assert_see("new-campaign")
+        preview_resp.assert_ok().assert_see("Preview of the import").assert_see("new-campaign")
+
+        # A field left empty stays empty; it is not the text "None".
+        empty = await client.post(
+            "/builder/import",
+            data={"_token": csrf, "intent": "preview", "note": "", "bundle_json": ""},
+        )
+        empty.assert_status(422).assert_see("Choose an exported file first.")
+        assert 'value="None"' not in empty.text
+        # An empty intent only previews.
+        unsure = await client.post(
+            "/builder/import",
+            data={"_token": csrf, "intent": "", "bundle_json": json.dumps(exported)},
+        )
+        unsure.assert_ok().assert_see("Preview of the import")
 
         # Apply import via Web UI -> redirects to Snapshots filtered by backup batch
         apply_resp = await client.post(
@@ -458,7 +472,7 @@ async def test_web_ui_export_import_dry_run_and_snapshots_pages() -> None:
         batch_id = snaps_location.split("batch=")[-1]
 
         snaps_page = await client.get(snaps_location)
-        snaps_page.assert_ok().assert_see(batch_id).assert_see("Roll back batch")
+        snaps_page.assert_ok().assert_see(batch_id).assert_see("Restore all")
 
         # Roll back the entire batch via Web UI
         rb_resp = await client.post(

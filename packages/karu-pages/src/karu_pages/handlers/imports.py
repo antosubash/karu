@@ -21,7 +21,7 @@ from karu_pages.urls import address, admin_path
 
 
 async def create(request: Request) -> Response:
-    """Show the Dev-to-Prod Sync & Import page, and with ``?check=1`` what an export lacks."""
+    """Show the Import & export page, and with ``?check=1`` what an export lacks."""
     check = request.query_params.get("check") == "1"
     return view(
         "pages::import",
@@ -50,8 +50,8 @@ async def store(request: Request) -> Response:
     status_policy = str(form.get("status_policy", "preserve")).strip()
     if status_policy not in STATUS_POLICIES:
         status_policy = "preserve"
-    note = str(form.get("note", "")).strip()[:255]
-    dry_run = str(form.get("intent", "preview")).strip() == "preview"
+    note = str(form.get("note") or "").strip()[:255]
+    dry_run = str(form.get("intent") or "preview").strip() == "preview"
 
     raw_text, read_error = await _read_bundle_from_form(request, form)
     if read_error is not None:
@@ -134,9 +134,8 @@ async def store(request: Request) -> Response:
         )
     if report.batch_id:
         summary += " " + _(
-            "{count} automatic backup snapshot(s) saved under batch {batch}.",
+            "Snapshots of the replaced pages: {count}.",
             count=report.snapshots_created,
-            batch=report.batch_id,
         )
         request.session.flash("pages_status", summary)
         return redirect(f"{address('snapshots.index')}?batch={report.batch_id}", status=303)
@@ -203,15 +202,15 @@ async def _read_bundle_from_form(request: Request, form: Any) -> tuple[str, str 
         raw_bytes = await upload.read(MAX_IMPORT_BYTES + 1)
         if len(raw_bytes) > MAX_IMPORT_BYTES:
             return "", _(
-                "Uploaded bundle exceeds the {limit} MB limit.",
+                "The file is larger than {limit} MB.",
                 limit=MAX_IMPORT_BYTES // (1024 * 1024),
             )
         try:
             return raw_bytes.decode("utf-8"), None
         except UnicodeDecodeError:
-            return "", _("Uploaded file must be UTF-8 encoded JSON.")
+            return "", _("This is not an exported file.")
 
-    pasted = str(form.get("bundle_json", "")).strip()
+    pasted = str(form.get("bundle_json") or "").strip()
     if not pasted:
-        return "", _("Upload a JSON export file or paste a JSON bundle to continue.")
+        return "", _("Choose an exported file first.")
     return pasted, None

@@ -5,13 +5,13 @@
 <main id="content" class="kp-dashboard">
   <div class="kp-dash-header">
     <div>
-      <h1>{{ _("Snapshots & Rollback") }}</h1>
-      <p class="kp-muted">{{ _("Automatic point-in-time backups taken before edits, publishes, deletes, imports, and restores. Restoring always takes a safety snapshot first.") }}</p>
+      <h1>{{ _("Snapshots") }}</h1>
+      <p class="kp-muted">{{ _("Saved copies of your pages, made before a page is changed, published, deleted or imported. Restoring one first saves the page as it is now.") }}</p>
     </div>
     <form class="kp-inline-form" method="post" action="{{ route_path('pages.snapshots.store_all') }}">
       {{ csrf_field() }}
       <label class="kp-sr-only" for="kp-all-snap-note">{{ _("Snapshot note") }}</label>
-      <input id="kp-all-snap-note" type="text" name="note" maxlength="255" placeholder="{{ _('Optional backup note…') }}">
+      <input id="kp-all-snap-note" type="text" name="note" maxlength="255" placeholder="{{ _('Note (optional)') }}">
       <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Snapshot all pages") }}</button>
     </form>
   </div>
@@ -25,8 +25,8 @@
 
   <div class="kp-dash-controls">
     <form class="kp-search" method="get" action="{{ route_path('pages.snapshots.index') }}">
-      <label class="kp-sr-only" for="kp-snap-slug">{{ _("Filter by slug") }}</label>
-      <input id="kp-snap-slug" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">
+      <label class="kp-sr-only" for="kp-snap-slug">{{ _("Find by page address") }}</label>
+      <input id="kp-snap-slug" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Page address…') }}">
       {% if batch_filter %}<input type="hidden" name="batch" value="{{ batch_filter }}">{% endif %}
       <button class="kp-ui-btn kp-ui-btn-ghost" type="submit">{{ _("Filter") }}</button>
       {% if slug_filter or batch_filter %}
@@ -36,26 +36,26 @@
   </div>
 
   {% if batches %}
-  <section class="kp-batches-section" aria-label="{{ _('Backup batches') }}">
-    <h2 class="kp-section-subtitle">{{ _("Grouped Backup & Import Batches") }}</h2>
+  <section class="kp-batches-section" aria-label="{{ _('Saved together') }}">
+    <h2 class="kp-section-subtitle">{{ _("Saved together") }}</h2>
     <div class="kp-batch-grid">
       {% for batch in batches %}
       <div class="kp-batch-card">
         <div class="kp-batch-meta">
           <div class="kp-batch-head">
-            <code class="kp-batch-id">{{ batch.batch_id }}</code>
+            <strong><time datetime="{{ batch.created_at.isoformat() }}" data-local>{{ batch.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time></strong>
             <span class="kp-pill kp-pill-draft">{{ batch.reason_label }}</span>
           </div>
           {% if batch.note %}<p class="kp-batch-note">{{ batch.note }}</p>{% endif %}
           <p class="kp-muted kp-batch-slugs">
-            {{ batch.count }} {{ _("page(s)") }}: {{ batch.slugs | join(", ") }}
+            {{ ngettext("{n} page", "{n} pages", batch.count) }}: {{ batch.slugs | join(", ") }}
           </p>
         </div>
         <div class="kp-batch-actions">
-          <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.snapshots.index') }}?batch={{ batch.batch_id | urlencode }}">{{ _("Inspect") }}</a>
+          <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.snapshots.index') }}?batch={{ batch.batch_id | urlencode }}">{{ _("Show these") }}</a>
           <form method="post" action="{{ route_path('pages.batch_restores.store', batch.batch_id) }}">
             {{ csrf_field() }}
-            <button class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" type="submit">{{ _("Roll back batch") }}</button>
+            <button class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" type="submit">{{ _("Restore all") }}</button>
           </form>
         </div>
       </div>
@@ -69,7 +69,7 @@
     <table class="kp-table">
       <thead>
         <tr>
-          <th>{{ _("Snapshot") }}</th>
+          <th>{{ _("Saved") }}</th>
           <th>{{ _("Page") }}</th>
           <th>{{ _("Reason") }}</th>
           <th>{{ _("Status") }}</th>
@@ -81,10 +81,8 @@
         {% for row in rows %}
         <tr>
           <td>
-            <strong>#{{ row.snapshot.id }}</strong>
-            {% if row.snapshot.batch_id %}
-            <div class="kp-row-slug">{{ row.snapshot.batch_id }}</div>
-            {% endif %}
+            <strong><time datetime="{{ row.snapshot.created_at.isoformat() }}" data-local>{{ row.snapshot.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time></strong>
+            <div class="kp-row-slug">#{{ row.snapshot.id }}</div>
           </td>
           <td>
             <div class="kp-row-title">{{ row.snapshot.title }}</div>

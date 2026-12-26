@@ -819,6 +819,8 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   gap: 0.85rem;
   margin-bottom: 0.25rem;
 }
+.kp-paste summary { display: flex; align-items: center; min-height: 2.75rem; cursor: pointer; font-weight: 600; }
+
 .kp-code-area {
   font-family: var(--ui-mono);
   font-size: 0.82rem;
@@ -842,6 +844,8 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   margin: 0 0 0.2rem;
   font-size: 1.15rem;
 }
+.kp-table [class*="kp-pill-diff-"] { white-space: nowrap; }
+
 .kp-pill-diff-create {
   background: var(--ui-ok-bg);
   color: var(--ui-ok);

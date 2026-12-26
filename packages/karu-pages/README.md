@@ -227,9 +227,9 @@ An import only fills in a canonical URL where a page has none. A bundle marks at
 
 Redirects, form messages, snapshots and schedules are not in a bundle. A synced section has no drafts, so before an import replaces one it keeps the old one as a copy, and an import as drafts leaves existing sections, menus, and default live headers/footers alone. It also creates no `site-header` or `site-footer` section, which would show on live pages at once, and the report says which. A rollback brings back page content, not the sections or which page is the homepage. A snapshot holds one copy of a page. For a published page with unpublished edits, that is the draft, so a rollback publishes those edits. If the draft already matched the bundle, it is the live copy, and a rollback brings that back. The web import is held to the app's upload limit (`max_upload_bytes` in the server settings), so import a site with many images with `pages:import`.
 
-An import takes at most 500 pages, 500 synced sections, 1,000 images, 200 menus, 200 headers and footers, and 100 MB. **Check export** on the Sync & Import page lists the images that an export would leave out and what of it is over these limits, and `pages:export` warns about the same.
+An import takes at most 500 pages, 500 synced sections, 1,000 images, 200 menus, 200 headers and footers, and 100 MB. **Check for problems** on the Import & export page lists the images that an export would leave out and what of it is over these limits, and `pages:export` warns about the same.
 
-You can also run the full workflow from the web UI under `/builder/import` (**Sync & Import** with file upload, dry-run diff table, and one-click confirm) and `/builder/snapshots` (**Snapshots & Rollback**), or open the **History** tab inside the visual Studio.
+You can also run the full workflow from the web UI under `/builder/import` (**Import & export**, with file upload, a preview of the changes, and one-click confirm) and `/builder/snapshots` (**Snapshots**), or open the **History** tab inside the visual Studio.
 
 **Automatic content protection:**
 - Every save (`before_update`), publish/unpublish (`before_publish` / `before_unpublish`), deletion (`before_delete`), import overwrite (`before_import`), and rollback (`before_restore`) automatically records a point-in-time snapshot in `pages_snapshots` first.

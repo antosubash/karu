@@ -1,4 +1,4 @@
-"""The Sync & Import page says what is wrong with an export before it is downloaded."""
+"""The Import & export page says what is wrong with an export before it is downloaded."""
 
 from __future__ import annotations
 

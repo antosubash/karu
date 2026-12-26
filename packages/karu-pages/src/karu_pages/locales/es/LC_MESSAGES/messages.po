@@ -655,23 +655,8 @@ msgstr "Zoom"
 msgid "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 msgstr "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
-msgid "{count} automatic backup snapshot(s) saved under batch {batch}."
-msgstr "Se guardaron {count} instantánea(s) de respaldo automático bajo el lote {batch}."
-
-msgid "Action"
-msgstr "Acción"
-
 msgid "All snapshots"
 msgstr "Todas las instantáneas"
-
-msgid "Automatic point-in-time backups taken before edits, publishes, deletes, imports, and restores. Restoring always takes a safety snapshot first."
-msgstr "Respaldos automáticos tomados antes de editar, publicar, eliminar, importar y restaurar. Al restaurar siempre se guarda primero una instantánea de seguridad."
-
-msgid "Backup batches"
-msgstr "Lotes de respaldo"
-
-msgid "Backup snapshot note (optional)"
-msgstr "Nota de la instantánea de respaldo (opcional)"
 
 msgid "Before delete"
 msgstr "Antes de eliminar"
@@ -694,26 +679,8 @@ msgstr "Antes de despublicar"
 msgid "Clear filters"
 msgstr "Limpiar filtros"
 
-msgid "Confirm & import (auto-snapshot)"
-msgstr "Confirmar e importar (respaldo automático)"
-
-msgid "Conflict strategy"
-msgstr "Estrategia de conflictos"
-
-msgid "Create only (never overwrite existing pages)"
-msgstr "Solo crear (nunca sobrescribir páginas existentes)"
-
 msgid "Created:"
 msgstr "Creadas:"
-
-msgid "Current"
-msgstr "Actual"
-
-msgid "Details"
-msgstr "Detalles"
-
-msgid "Dry-run preview"
-msgstr "Vista previa de simulación"
 
 msgid "Export"
 msgstr "Exportar"
@@ -721,14 +688,8 @@ msgstr "Exportar"
 msgid "Export all"
 msgstr "Exportar todo"
 
-msgid "Export all JSON"
-msgstr "Exportar todo en JSON"
-
 msgid "Export page JSON"
 msgstr "Exportar página en JSON"
-
-msgid "Export published only"
-msgstr "Exportar solo publicadas"
 
 msgid "Filter"
 msgstr "Filtrar"
@@ -739,17 +700,8 @@ msgstr "Filtrar por slug"
 msgid "Filter by slug…"
 msgstr "Filtrar por slug…"
 
-msgid "Grouped Backup & Import Batches"
-msgstr "Lotes agrupados de respaldo e importación"
-
 msgid "History"
 msgstr "Historial"
-
-msgid "Import & auto-snapshot"
-msgstr "Importar con respaldo automático"
-
-msgid "Import all as draft for review"
-msgstr "Importar todo como borrador para revisar"
 
 msgid "Import complete: {created} created, {updated} updated, {unchanged} unchanged, {skipped} skipped."
 msgstr "Importación completada: {created} creadas, {updated} actualizadas, {unchanged} sin cambios, {skipped} omitidas."
@@ -757,23 +709,8 @@ msgstr "Importación completada: {created} creadas, {updated} actualizadas, {unc
 msgid "Import preview"
 msgstr "Vista previa de importación"
 
-msgid "Import validation failed:"
-msgstr "Falló la validación de la importación:"
-
-msgid "Incoming"
-msgstr "Entrante"
-
-msgid "Inspect"
-msgstr "Inspeccionar"
-
 msgid "Manual snapshot"
 msgstr "Instantánea manual"
-
-msgid "Move pages safely between local, staging, and production. Every overwritten page is automatically snapshotted first so you can roll back in one click."
-msgstr "Mueve páginas de forma segura entre local, pruebas y producción. Cada página sobrescrita se guarda primero en una instantánea automática para revertir en un clic."
-
-msgid "No changes have been written yet."
-msgstr "Todavía no se ha escrito ningún cambio."
 
 msgid "No snapshots yet"
 msgstr "Todavía no hay instantáneas"
@@ -781,26 +718,11 @@ msgstr "Todavía no hay instantáneas"
 msgid "No snapshots yet. Every save, publish, and import creates one."
 msgstr "Todavía no hay instantáneas. Cada guardado, publicación e importación crea una."
 
-msgid "Optional backup note…"
-msgstr "Nota de respaldo opcional…"
-
 msgid "Optional note…"
 msgstr "Nota opcional…"
 
-msgid "Or paste bundle JSON"
-msgstr "O pega el paquete JSON"
-
 msgid "Page deleted. A backup snapshot was saved in Snapshots."
 msgstr "Página eliminada. Se guardó una instantánea de respaldo en Instantáneas."
-
-msgid "Preserve status from bundle"
-msgstr "Conservar el estado del paquete"
-
-msgid "Preview changes (dry run)"
-msgstr "Previsualizar cambios (simulación)"
-
-msgid "Publish status"
-msgstr "Estado de publicación"
 
 msgid "Reason"
 msgstr "Motivo"
@@ -823,26 +745,14 @@ msgstr "Restaurada desde la instantánea"
 msgid "Restoring…"
 msgstr "Restaurando…"
 
-msgid "Roll back batch"
-msgstr "Revertir lote"
-
-msgid "Rolled back {count} page(s) from batch {batch}."
-msgstr "Se revirtieron {count} página(s) del lote {batch}."
-
 msgid "Save snapshot"
 msgstr "Guardar instantánea"
-
-msgid "Saved {count} snapshot(s) under batch {batch}."
-msgstr "Se guardaron {count} instantánea(s) en el lote {batch}."
 
 msgid "Skipped:"
 msgstr "Omitidas:"
 
 msgid "Slug"
 msgstr "Slug"
-
-msgid "Snapshot"
-msgstr "Instantánea"
 
 msgid "Snapshot all pages"
 msgstr "Crear instantánea de todas las páginas"
@@ -859,17 +769,8 @@ msgstr "Instantánea guardada."
 msgid "Snapshots"
 msgstr "Instantáneas"
 
-msgid "Snapshots & Rollback"
-msgstr "Instantáneas y reversión"
-
 msgid "Snapshots are captured automatically before edits, publishes, deletes, and imports."
 msgstr "Las instantáneas se capturan automáticamente antes de editar, publicar, eliminar e importar."
-
-msgid "Sync & Import"
-msgstr "Sincronizar e importar"
-
-msgid "Sync & Import Pages"
-msgstr "Sincronizar e importar páginas"
 
 msgid "There are no pages to snapshot yet."
 msgstr "Todavía no hay páginas para crear instantáneas."
@@ -877,41 +778,11 @@ msgstr "Todavía no hay páginas para crear instantáneas."
 msgid "Unchanged:"
 msgstr "Sin cambios:"
 
-msgid "Update only (skip slugs missing in this environment)"
-msgstr "Solo actualizar (omitir slugs que no existen en este entorno)"
-
 msgid "Updated:"
 msgstr "Actualizadas:"
 
-msgid "Upload a JSON export file or paste a JSON bundle to continue."
-msgstr "Sube un archivo JSON exportado o pega un paquete JSON para continuar."
-
-msgid "Upload exported JSON file"
-msgstr "Subir archivo JSON exportado"
-
-msgid "Uploaded bundle exceeds the 10 MB limit."
-msgstr "El paquete subido supera el límite de 10 MB."
-
-msgid "Uploaded file must be UTF-8 encoded JSON."
-msgstr "El archivo subido debe ser JSON codificado en UTF-8."
-
-msgid "Upsert (create new + update existing)"
-msgstr "Crear o actualizar (crear nuevas + actualizar existentes)"
-
-msgid "Will auto-snapshot existing page before updating"
-msgstr "Creará una instantánea automática antes de actualizar"
-
-msgid "Will create new page"
-msgstr "Creará una página nueva"
-
 msgid "blocks"
 msgstr "bloques"
-
-msgid "e.g. Pre-launch sync from staging"
-msgstr "p. ej., Sincronización previa al lanzamiento"
-
-msgid "page(s)"
-msgstr "página(s)"
 
 msgid "Backup note must be a string."
 msgstr "La nota de respaldo debe ser texto."
@@ -1369,9 +1240,6 @@ msgstr "Secciones sincronizadas que se crearán o actualizarán:"
 msgid "Synced sections: {written} written. Images: {added} added."
 msgstr "Secciones sincronizadas: {written} escritas. Imágenes: {added} añadidas."
 
-msgid "Uploaded bundle exceeds the {limit} MB limit."
-msgstr "El paquete subido supera el límite de {limit} MB."
-
 msgid "These pages take over as the homepage:"
 msgstr "Estas páginas pasan a ser la página de inicio:"
 
@@ -1782,9 +1650,6 @@ msgstr "{count} cabeceras y pies, pero una importación admite como máximo {lim
 msgid "The bundle is larger than the {cap} MB that an import takes."
 msgstr "El paquete supera los {cap} MB que admite una importación."
 
-msgid "Check export"
-msgstr "Comprobar exportación"
-
 msgid "No images are missing, and the export is within the limits of an import."
 msgstr "No faltan imágenes y la exportación está dentro de los límites de una importación."
 
@@ -1856,3 +1721,165 @@ msgstr "Aún no hay ninguno"
 
 msgid "not found"
 msgstr "no encontrado"
+
+msgid "Saved copies of your pages, made before a page is changed, published, deleted or imported. Restoring one first saves the page as it is now."
+msgstr "Copias guardadas de tus páginas, creadas antes de modificar, publicar, eliminar o importar una página. Al restaurar una, primero se guarda la página tal como está."
+
+msgid "Note (optional)"
+msgstr "Nota (opcional)"
+
+msgid "Find by page address"
+msgstr "Buscar por dirección de página"
+
+msgid "Page address…"
+msgstr "Dirección de página…"
+
+msgid "Saved together"
+msgstr "Guardadas juntas"
+
+msgid "Show these"
+msgstr "Ver estas"
+
+msgid "Restore all"
+msgstr "Restaurar todas"
+
+msgid "Import & export"
+msgstr "Importar y exportar"
+
+msgid "Import and export pages"
+msgstr "Importar y exportar páginas"
+
+msgid "Copy pages from one copy of this site to another. A snapshot is saved before a page is replaced, so you can undo it."
+msgstr "Copia páginas de una copia de este sitio a otra. Antes de reemplazar una página se guarda una instantánea, para poder deshacerlo."
+
+msgid "Export all pages"
+msgstr "Exportar todas las páginas"
+
+msgid "Export published pages"
+msgstr "Exportar las páginas publicadas"
+
+msgid "Check for problems"
+msgstr "Buscar problemas"
+
+msgid "This file can't be imported:"
+msgstr "No se puede importar este archivo:"
+
+msgid "Preview of the import"
+msgstr "Vista previa de la importación"
+
+msgid "Nothing has changed yet."
+msgstr "Todavía no ha cambiado nada."
+
+msgid "Import now"
+msgstr "Importar ahora"
+
+msgid "Page address"
+msgstr "Dirección de la página"
+
+msgid "What happens"
+msgstr "Qué pasará"
+
+msgid "In the file"
+msgstr "En el archivo"
+
+msgid "On this site"
+msgstr "En este sitio"
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Replace"
+msgstr "Reemplazar"
+
+msgid "No change"
+msgstr "Sin cambios"
+
+msgid "Leave out"
+msgstr "Omitir"
+
+msgid "A page with this address is already here"
+msgstr "Ya hay una página con esta dirección"
+
+msgid "The page here is already the same"
+msgstr "La página de aquí ya es igual"
+
+msgid "No page with this address is here"
+msgstr "Aquí no hay ninguna página con esta dirección"
+
+msgid "Pages that are already here"
+msgstr "Páginas que ya están aquí"
+
+msgid "Add new pages and replace the others"
+msgstr "Añadir las nuevas y reemplazar las demás"
+
+msgid "Only add new pages"
+msgstr "Solo añadir páginas nuevas"
+
+msgid "Only replace pages that are already here"
+msgstr "Solo reemplazar las que ya están aquí"
+
+msgid "Published or draft"
+msgstr "Publicada o borrador"
+
+msgid "Keep as in the file"
+msgstr "Como en el archivo"
+
+msgid "Import all as drafts, to check them first"
+msgstr "Importar todo como borradores, para revisarlo antes"
+
+msgid "Note for the snapshots (optional)"
+msgstr "Nota para las instantáneas (opcional)"
+
+msgid "e.g. Before the spring update"
+msgstr "p. ej. Antes de la actualización de primavera"
+
+msgid "Exported file"
+msgstr "Archivo exportado"
+
+msgid "Or paste the contents of the file"
+msgstr "O pega el contenido del archivo"
+
+msgid "Contents of the file"
+msgstr "Contenido del archivo"
+
+msgid "Preview changes"
+msgstr "Previsualizar cambios"
+
+msgid "Import without preview"
+msgstr "Importar sin vista previa"
+
+msgid "Snapshots of the replaced pages: {count}."
+msgstr "Instantáneas de las páginas reemplazadas: {count}."
+
+msgid "Choose an exported file first."
+msgstr "Elige primero un archivo exportado."
+
+msgid "This is not an exported file."
+msgstr "Esto no es un archivo exportado."
+
+msgid "The file is larger than {limit} MB."
+msgstr "El archivo supera los {limit} MB."
+
+msgid "{n} page"
+msgid_plural "{n} pages"
+msgstr[0] "{n} página"
+msgstr[1] "{n} páginas"
+msgstr[2] "{n} páginas"
+
+msgid "{n} block"
+msgid_plural "{n} blocks"
+msgstr[0] "{n} bloque"
+msgstr[1] "{n} bloques"
+msgstr[2] "{n} bloques"
+
+msgid "Saved a snapshot of {n} page."
+msgid_plural "Saved snapshots of {n} pages."
+msgstr[0] "Se guardó una instantánea de {n} página."
+msgstr[1] "Se guardaron instantáneas de {n} páginas."
+msgstr[2] "Se guardaron instantáneas de {n} páginas."
+
+msgid "Restored {n} page."
+msgid_plural "Restored {n} pages."
+msgstr[0] "Se restauró {n} página."
+msgstr[1] "Se restauraron {n} páginas."
+msgstr[2] "Se restauraron {n} páginas."

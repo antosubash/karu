@@ -15,7 +15,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from karu import dates, db, require_app, services_of
-from karu.db import UniqueViolationError
+from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.mail import Address, Email, branded_html
 from karu.queue import job
@@ -458,6 +458,15 @@ def _issue_mails(issue: NewsletterIssue) -> Callable[[str], Email]:
     return build_mail
 
 
+async def find_issue(issue_id: int) -> NewsletterIssue:
+    """Return the issue, or raise ``NotFoundError``."""
+    async with db.session(read_only=True) as session:
+        issue = await session.get(NewsletterIssue, issue_id)
+    if issue is None:
+        raise NotFoundError(_("Newsletter issue not found."))
+    return issue
+
+
 async def send_test_issue(issue: NewsletterIssue, to: str) -> None:
     """Mail ``issue`` as readers will get it to one address, without counting it as sent."""
     app = require_app("karu_content")
@@ -485,7 +494,6 @@ async def send_newsletter_issue(issue_id: int) -> None:
     jobs may run at once or again: each delivery is claimed by one of them, and never sent twice.
     """
     app = require_app("karu_content")
-    settings = services_of(Settings)
     inline = app.queue.runs_inline()
     stop_at = None if inline else time.monotonic() + _RUN_SECONDS
 

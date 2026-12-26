@@ -21,7 +21,7 @@ async def test_send_asks_first_and_a_test_goes_to_the_editor_alone() -> None:
             issue_id = issue.id
         address = f"/content-studio/issues/{issue_id}"
 
-        with MailFake(client.app) as mail:
+        with MailFake(client.app.mail) as mail:
             (await client.get(f"{address}/send")).assert_ok().assert_see("1 confirmed")
             tried = await client.post(f"{address}/test", data={"_token": token})
             tried.assert_redirect(address)

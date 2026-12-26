@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.auth import user
+from karu.dates import app_timezone
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.strings import slug as slugify
@@ -30,6 +31,7 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
     settings = services_of(Settings)
     return {
         "active_nav": active,
+        "timezone": str(app.config.app.timezone),
         "collections": settings.collections,
         "enable_newsletter": settings.enable_newsletter,
         "has_admin": app.urls.has("admin.index"),
@@ -40,17 +42,37 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
     }
 
 
-def _parse_publish_at(raw: str) -> datetime | None:
+_LOCAL_INPUT = "%Y-%m-%dT%H:%M"
+"""What an ``<input type="datetime-local">`` shows and sends."""
+
+
+def _schedule_input_value(moment: datetime) -> str:
+    """Return ``moment`` as the schedule field shows it, in ``APP_TIMEZONE``."""
+    return moment.astimezone(app_timezone()).strftime(_LOCAL_INPUT)
+
+
+def _read_publish_at(raw: str, errors: dict[str, str]) -> datetime | None:
+    """Read the schedule field. A time without a zone is in ``APP_TIMEZONE``."""
     text = raw.strip()
     if not text:
         return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(text)
-        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+        moment = datetime.fromisoformat(text)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=app_timezone())
+        return moment.astimezone(UTC)
     except (ValueError, OverflowError):
+        errors["publish_at"] = _("“{value}” is not a date and time.").format(value=text[:40])
         return None
+
+
+def _read_cover_image(raw: str, errors: dict[str, str]) -> str:
+    cleaned = cover_image_url(raw)
+    if raw and not cleaned:
+        errors["cover_image"] = _(
+            "Enter an address that starts with https://, http:// or /, at most 500 characters."
+        )
+    return cleaned
 
 
 def _actor_info() -> tuple[str | None, str]:
@@ -161,10 +183,9 @@ async def store(request: Request) -> Response:
     if body_format not in ("markdown", "blocks"):
         body_format = collection.default_format
     body_markdown = str(form.get("body_markdown") or "")
-    cover_image = cover_image_url(form.get("cover_image"))
+    cover_raw = str(form.get("cover_image") or "").strip()
     publish_now = str(form.get("action") or "").strip() == "publish"
-    publish_at_raw = str(form.get("publish_at") or "")
-    publish_at = _parse_publish_at(publish_at_raw)
+    publish_at_raw = str(form.get("publish_at") or "").strip()
     raw_tags = str(form.get("tags") or "")
     tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
 
@@ -174,6 +195,8 @@ async def store(request: Request) -> Response:
         errors["title"] = _("Title is required.")
     if not clean_slug:
         errors["slug"] = _("A valid URL slug is required.")
+    cover_image = _read_cover_image(cover_raw, errors)
+    publish_at = _read_publish_at(publish_at_raw, errors)
 
     submitted = {
         "title": title,
@@ -181,7 +204,7 @@ async def store(request: Request) -> Response:
         "summary": summary,
         "body_format": body_format,
         "body_markdown": body_markdown,
-        "cover_image": cover_image,
+        "cover_image": cover_raw,
         "tags_csv": raw_tags,
         "publish_at": publish_at_raw,
     }
@@ -320,8 +343,8 @@ async def update(request: Request) -> Response:
             if body_format not in ("markdown", "blocks"):
                 body_format = entry.body_format
             body_markdown = str(form.get("body_markdown") or "")
-            cover_image = cover_image_url(form.get("cover_image"))
-            publish_at = _parse_publish_at(str(form.get("publish_at") or ""))
+            cover_raw = str(form.get("cover_image") or "").strip()
+            publish_at_raw = str(form.get("publish_at") or "").strip()
             raw_tags = str(form.get("tags") or "")
             tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
 
@@ -331,6 +354,13 @@ async def update(request: Request) -> Response:
                 errors["title"] = _("Title is required.")
             if not clean_slug:
                 errors["slug"] = _("A valid URL slug is required.")
+            cover_image = _read_cover_image(cover_raw, errors)
+            # An untouched field keeps the stored moment, with its seconds.
+            planned = entry.publish_at
+            if planned is not None and publish_at_raw == _schedule_input_value(planned):
+                publish_at = planned
+            else:
+                publish_at = _read_publish_at(publish_at_raw, errors)
 
             if not errors and clean_slug != entry.slug:
                 conflict = (
@@ -352,9 +382,9 @@ async def update(request: Request) -> Response:
                 "summary": summary,
                 "body_format": body_format,
                 "body_markdown": body_markdown,
-                "cover_image": cover_image,
+                "cover_image": cover_raw,
                 "tags_csv": raw_tags,
-                "publish_at": str(form.get("publish_at") or "").strip(),
+                "publish_at": publish_at_raw,
             }
             if errors:
                 return await _render_form_error(
@@ -404,7 +434,7 @@ async def update(request: Request) -> Response:
                 "summary": str(form.get("summary") or "").strip(),
                 "body_format": str(form.get("body_format") or "markdown").strip(),
                 "body_markdown": str(form.get("body_markdown") or ""),
-                "cover_image": cover_image_url(form.get("cover_image")),
+                "cover_image": str(form.get("cover_image") or "").strip(),
                 "tags_csv": str(form.get("tags") or ""),
                 "publish_at": str(form.get("publish_at") or "").strip(),
             },

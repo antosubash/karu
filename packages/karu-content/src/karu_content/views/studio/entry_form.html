@@ -4,7 +4,7 @@
 <div class="kc-toolbar">
   <div>
     <p class="kc-back"><a href="{{ route('content.index') }}">&larr; {{ _("All entries") }}</a></p>
-    <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ collection.label }}</span></h1>
+    <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ collection.label }}</span>{% if entry and not entry.is_published and entry.publish_at %} <span class="kc-badge">{{ _("Scheduled for {when}").format(when=entry.publish_at|strftime("%Y-%m-%d %H:%M %Z")) }}</span>{% endif %}</h1>
   </div>
   {% if entry %}
   <div class="kc-actions">
@@ -41,6 +41,7 @@
   <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
 
   {% set sub = submitted if submitted is defined else {} %}
+  {% if errors %}<p class="kc-error" role="alert">{{ _("Not saved. Check the fields marked below.") }}</p>{% endif %}
   <div class="kc-form-group">
     <label for="title">{{ _("Title") }}</label>
     <input id="title" type="text" name="title" value="{{ sub.get('title', entry.title if entry else '') }}" required class="kc-input">
@@ -61,6 +62,7 @@
   <div class="kc-form-group">
     <label for="cover_image">{{ _("Cover image URL") }}</label>
     <input id="cover_image" type="text" name="cover_image" value="{{ sub.get('cover_image', entry.cover_image if entry else '') }}" class="kc-input">
+    {% if errors.get('cover_image') %}<div class="kc-error">{{ errors['cover_image'] }}</div>{% endif %}
   </div>
 
   <div class="kc-form-group">
@@ -107,10 +109,13 @@
     <textarea id="body_markdown" name="body_markdown" rows="12" class="kc-textarea">{{ sub.get('body_markdown', entry.body_markdown if entry else '') }}</textarea>
   </div>
 
+  {% if not entry or not entry.is_published %}
   <div class="kc-form-group">
-    <label for="publish_at">{{ _("Schedule publish (ISO-8601 UTC, optional)") }}</label>
-    <input id="publish_at" type="text" name="publish_at" value="{{ sub.get('publish_at', entry.publish_at.isoformat() if entry and entry.publish_at else '') }}" placeholder="2027-01-01T09:00:00Z" class="kc-input">
+    <label for="publish_at">{{ _("Schedule publish ({zone} time, optional)").format(zone=timezone) }}</label>
+    <input id="publish_at" type="datetime-local" name="publish_at" value="{{ sub.get('publish_at', entry.publish_at|strftime('%Y-%m-%dT%H:%M') if entry and entry.publish_at else '') }}" class="kc-input">
+    {% if errors.get('publish_at') %}<div class="kc-error">{{ errors['publish_at'] }}</div>{% endif %}
   </div>
+  {% endif %}
 
   <div class="kc-actions">
     <button type="submit" name="action" value="save" class="kc-btn kc-btn-primary">{{ _("Save") }}</button>

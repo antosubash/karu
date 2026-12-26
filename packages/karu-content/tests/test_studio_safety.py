@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -167,9 +168,17 @@ async def test_the_studio_takes_or_refuses_unusual_values() -> None:
         for field in ({"field_stars": "nan"}, {"field_stars": "1e999"}, {"field_more": "http://["}):
             refused = await client.post("/content-studio/entries", data=form | field)
             refused.assert_unprocessable()
-        plan = {"publish_at": "0001-01-01T00:00:00+14:00", "cover_image": "http://["}
+        for name, value in (
+            ("publish_at", "0001-01-01T00:00:00+14:00"),
+            ("publish_at", "tomorrow 9am"),
+            ("cover_image", "http://["),
+            ("cover_image", "my photo.jpg"),
+        ):
+            refused = await client.post("/content-studio/entries", data=form | {name: value})
+            refused.assert_unprocessable()
+            assert 'class="kc-error"' in refused.text
         text = {"body_markdown": "[a](http://[)"}
-        saved = await client.post("/content-studio/entries", data=form | plan | text)
+        saved = await client.post("/content-studio/entries", data=form | text)
         assert saved.status_code == 303
         (await client.get("/ratings/one")).assert_ok()
 
@@ -184,3 +193,29 @@ async def test_an_issue_with_a_subject_on_two_lines_is_sent() -> None:
         with MailFake(client.app.mail) as mails:
             await dispatch_issue(issue.id)
         assert [mail.subject for mail in mails.sent_messages()] == ["Two lines"]
+
+
+async def test_a_schedule_is_read_and_shown_in_the_app_timezone() -> None:
+    app = app_options(extra_env={"APP_TIMEZONE": "Asia/Kolkata"})
+    async with Browser(app) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        planned = {"publish_at": "9000-01-01T09:30"}
+        entry_id = await create_entry_via_studio(client, token, publish=False, extra=planned)
+
+        async def stored() -> datetime | None:
+            async with client.app.scope(), db.session(read_only=True) as session:
+                entry = await session.get_one(ContentEntry, entry_id)
+                return entry.publish_at
+
+        assert await stored() == datetime(9000, 1, 1, 4, 0, tzinfo=UTC)
+        edit = await client.get(f"/content-studio/entries/{entry_id}/edit")
+        assert 'type="datetime-local" name="publish_at" value="9000-01-01T09:30"' in edit.text
+        assert "Scheduled for 9000-01-01 09:30 IST" in edit.text
+        assert "Scheduled for 9000-01-01 09:30 IST" in (await client.get("/content-studio")).text
+
+        form = {"_token": token, "title": "Hello Karu", "publish_at": "next week"}
+        refused = await client.post(f"/content-studio/entries/{entry_id}", data=form)
+        refused.assert_unprocessable()
+        assert "“next week” is not a date and time." in refused.text
+        assert await stored() == datetime(9000, 1, 1, 4, 0, tzinfo=UTC)

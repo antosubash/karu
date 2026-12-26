@@ -60,6 +60,10 @@ In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/ma
 
 One network gets 20 attempts to sign in to the studio a minute, and 5 for one account. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one network.
 
+## Scheduling
+
+A draft with a **Schedule publish** date and time is published at that moment, read in `APP_TIMEZONE`. The studio shows it as "Scheduled for ...". The studio refuses a date or a cover address that it can't read, and says so at the field. Scheduled entries need `schedule:work` (or `content:schedule-run`) to run.
+
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.

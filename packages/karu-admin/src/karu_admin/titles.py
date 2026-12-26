@@ -10,8 +10,10 @@ from karu import db, services_of
 from karu.auth import allows
 
 from karu_admin.display import shortened, text_of
+from karu_admin.fields import Field
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.tenant_names import TenantName
 from karu_admin.tenants import across
 
 __all__ = ["MOST_CHOICES", "choices_of", "named_target", "referring_to", "titles_of"]
@@ -20,15 +22,17 @@ MOST_CHOICES = 200
 """A record is chosen from a list if there are at most this many."""
 
 
-async def named_target(points_to: str | None) -> Section | None:
-    """Return the section that a field refers to, if its records have titles the user may see."""
-    if points_to is None:
+async def named_target(field: Field) -> Section | TenantName | None:
+    """Return what a field refers to, if its records have titles the user may see."""
+    target = field.named_by
+    if field.points_to is not None:
+        target = services_of(Settings).sections[field.points_to]
+    if target is None or not target.title:
         return None
-    section = services_of(Settings).sections[points_to]
-    return section if section.title and await allows(section.can_view) else None
+    return target if await allows(target.can_view) else None
 
 
-async def titles_of(section: Section, keys: Iterable[Any]) -> dict[Any, str]:
+async def titles_of(section: Section | TenantName, keys: Iterable[Any]) -> dict[Any, str]:
     """Return the titles of the records with these keys, those of them that have one."""
     wanted = {key for key in keys if key is not None}
     if section.title is None or not wanted:
@@ -41,7 +45,7 @@ async def titles_of(section: Section, keys: Iterable[Any]) -> dict[Any, str]:
 
 
 async def choices_of(
-    section: Section, *where: sa.ColumnElement[bool]
+    section: Section | TenantName, *where: sa.ColumnElement[bool]
 ) -> list[tuple[Any, str]] | None:
     """Return the key and name of every record, or None if there are too many to list.
 
@@ -66,7 +70,7 @@ async def referring_to(section: Section, term: str) -> tuple[list[sa.ColumnEleme
     parts: list[sa.ColumnElement[bool]] = []
     reads_tenants = False
     for field in section.fields if section.search_references else ():
-        target = await named_target(field.points_to)
+        target = await named_target(field)
         if target and target.title:
             matching = sa.select(target.key)
             matching = matching.where(target.title.column.icontains(term, autoescape=True))

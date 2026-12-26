@@ -18,6 +18,7 @@ from karu.web import Request, Response, redirect
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, cover_image_url, validate_custom_fields
+from karu_content.drafts import mark_saved, take_saved
 from karu_content.events import EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
@@ -34,6 +35,8 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
     settings = services_of(Settings)
     return {
         "active_nav": active,
+        "editor_id": _actor_info()[0],
+        "saved_drafts": take_saved(request),
         "timezone": str(app.config.app.timezone),
         "collections": settings.collections,
         "enable_newsletter": settings.enable_newsletter,
@@ -282,6 +285,7 @@ async def store(request: Request) -> Response:
             submitted=submitted,
         )
 
+    mark_saved(request, f"entry:new:{collection.slug}")
     if publish_now:
         await bump_content_cache_generation()
         await emit(EntryPublished(entry_id, collection.slug, clean_slug, title))
@@ -449,6 +453,7 @@ async def update(request: Request) -> Response:
             },
         )
 
+    mark_saved(request, f"entry:{entry_id}")
     await bump_content_cache_generation()
     return await _after_saving(request, entry_id, action)
 

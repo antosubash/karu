@@ -626,3 +626,57 @@ msgstr "Saltar al contenido"
 
 msgid "The entry is now a draft."
 msgstr "La entrada es ahora un borrador."
+
+msgid "You are signed out. Your changes are kept in this browser."
+msgstr "Se ha cerrado su sesión. Sus cambios se conservan en este navegador."
+
+msgid "Sign in again in a new tab"
+msgstr "Vuelva a iniciar sesión en una pestaña nueva"
+
+msgid "then press the button again."
+msgstr "y pulse el botón otra vez."
+
+msgid "Could not reach the server. Your changes are kept in this browser."
+msgstr "No se pudo conectar con el servidor. Sus cambios se conservan en este navegador."
+
+msgid "This browser has changes that were not saved, from"
+msgstr "Este navegador tiene cambios sin guardar, del"
+
+msgid "It was saved since then, and restoring replaces that."
+msgstr "Se ha guardado desde entonces, y al restaurar se sustituye."
+
+msgid "Restore my changes"
+msgstr "Restaurar mis cambios"
+
+msgid "Discard them"
+msgstr "Descartarlos"
+
+msgid "Not found."
+msgstr "No encontrado."
+
+msgid "Delete “{name}”?"
+msgstr "¿Eliminar “{name}”?"
+
+msgid "It goes offline. A snapshot is kept, so you can restore it."
+msgstr "Dejará de publicarse. Se guarda una copia, así que puede restaurarla."
+
+msgid "Delete the issue “{name}”?"
+msgstr "¿Eliminar la edición “{name}”?"
+
+msgid "This can't be undone."
+msgstr "Esto no se puede deshacer."
+
+msgid "Delete the tag “{name}”?"
+msgstr "¿Eliminar la etiqueta “{name}”?"
+
+msgid "Entries lose this tag. This can't be undone."
+msgstr "Las entradas pierden esta etiqueta. Esto no se puede deshacer."
+
+msgid "Remove {name}?"
+msgstr "¿Quitar a {name}?"
+
+msgid "They get no more issues. This can't be undone."
+msgstr "No recibirá más ediciones. Esto no se puede deshacer."
+
+msgid "Cancel"
+msgstr "Cancelar"

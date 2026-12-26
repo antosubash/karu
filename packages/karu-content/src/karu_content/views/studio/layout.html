@@ -6,10 +6,11 @@
   <title>{% block title %}{{ _("Content Studio") }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ vendor_asset('content', 'content.css') }}">
+  <script src="{{ vendor_asset('pages', 'editor_safety.js') }}" defer></script>
   <script src="{{ vendor_asset('content', 'studio.js') }}" defer></script>
   {{ pwa_head(brand=brand) }}
 </head>
-<body>
+<body{% if saved_drafts %} data-kc-saved="{% for name in saved_drafts %}kc-draft:{{ editor_id }}:{{ name }} {% endfor %}"{% endif %}>
   <header class="kc-header">
     <div class="kc-container kc-header-inner">
       <div class="kc-actions">

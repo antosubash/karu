@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from karu_admin.access import add_member
 from karu_admin.history import of_setup
 from karu_admin.models import AdminMember, AdminSetup
-from karu_admin.resources import names_secret
+from karu_admin.sensitive import names_secret
 from karu_admin.settings import Settings
 
 __all__ = [

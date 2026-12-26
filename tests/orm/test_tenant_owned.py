@@ -515,9 +515,17 @@ async def test_a_statement_on_the_connection_is_checked_too(db: DB) -> None:
 
 
 def test_a_mapping_that_cannot_be_limited_is_refused() -> None:
+    class Apart(orm.Model, DeclarativeBase):
+        """A registry of its own: the class that is refused stays half mapped in it."""
+
+    class Shared(Apart):
+        __tablename__ = "shared"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+
     with pytest.raises(orm.TenantError, match="also finds the rows of Secret"):
 
-        class Secret(CompanyOwned, Owner):
+        class Secret(CompanyOwned, Shared):
             """It would be in the table of its parent, whose queries have no filter."""
 
 

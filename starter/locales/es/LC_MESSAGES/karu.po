@@ -605,6 +605,15 @@ msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
 msgid "The conversation id is invalid."
 msgstr "El identificador de la conversación no es válido."
 
+msgid "Use one of {values}."
+msgstr "Usa uno de estos valores: {values}."
+
+msgid "Send a type, such as text, and the fields of that type."
+msgstr "Envía un tipo, como text, y los campos de ese tipo."
+
+msgid "This kind of part has no such state."
+msgstr "Este tipo de parte no tiene ese estado."
+
 msgid "The cursor doesn't fit this list's sort column and tie-breaker."
 msgstr "El cursor no corresponde al orden de esta lista."
 

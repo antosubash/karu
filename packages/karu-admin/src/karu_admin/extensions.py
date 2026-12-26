@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from karu.auth import Ability
 from karu.routing import Router, compile_router
 from karu.web import Response
+from sqlalchemy.orm import InstrumentedAttribute
 
 from karu_admin.pages import render
 from karu_admin.rules import Rule, ability
 from karu_admin.settings import AddedPages
+from karu_admin.tenant_names import TenantName, tenant_names_of
 
-__all__ = ["AdminPages", "checked_pages", "page", "page_routes"]
+__all__ = ["AdminPages", "checked_pages", "names_from", "page", "page_routes"]
 
 # What the panel's own pages have in their addresses or route names.
 _TAKEN = frozenset(
@@ -63,6 +65,17 @@ class AdminPages:
     """Who may use them, out of those who may use the panel. By default whom ``can_operate``
     lets in. It is asked on every request."""
 
+    tenant_names: Mapping[type[Any], InstrumentedAttribute[Any]] = field(
+        default_factory=dict[type[Any], InstrumentedAttribute[Any]]
+    )
+    """What names the tenants of a kind: ``{TeamOwned: Team.name}``.
+
+    Keys are subclasses of ``orm.TenantOwned``, and a value is a text column of the model of the
+    tenant, whose key the tenant's column holds. The panel then shows the name where records of a
+    ``Resource`` have that key, and offers a list of them in forms, to those who may use these
+    pages. A ``Resource`` for the model of the tenant wins over this.
+    """
+
 
 def checked_pages(
     pages: Iterable[AdminPages], can_operate: Ability[Any]
@@ -85,6 +98,16 @@ def checked_pages(
         rule = can_operate if one.can_view is None else ability(one.can_view)
         found[one.name] = AddedPages(one.label, rule)
     return found
+
+
+def names_from(
+    pages: Iterable[AdminPages], added: Mapping[str, AddedPages]
+) -> Mapping[type[Any], TenantName]:
+    """Return how to name tenants, as the checked pages say."""
+    return tenant_names_of(
+        (one.tenant_names, added[one.name].can_view, f"AdminPages(name={one.name!r})")
+        for one in pages
+    )
 
 
 def page_routes(router: Router, pages: AdminPages, guard: object, address: str) -> None:

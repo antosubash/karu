@@ -179,7 +179,7 @@ async def _refers_by_name(section: Section) -> bool:
     if not section.search_references:
         return False
     for field in section.fields:
-        if await named_target(field.points_to):
+        if await named_target(field):
             return True
     return False
 
@@ -190,7 +190,7 @@ async def _names(
     """Return the titles of what these rows refer to, by field name."""
     names = {}
     for at, field in enumerate(fields):
-        if target := await named_target(field.points_to):
+        if target := await named_target(field):
             names[field.name] = await titles_of(target, (row[at] for row in rows))
     return names
 

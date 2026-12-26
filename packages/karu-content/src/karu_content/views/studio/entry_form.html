@@ -29,7 +29,8 @@
   {% endif %}
 </div>
 
-<form id="entry-form" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
+{% include "content::studio/safety" %}
+<form id="entry-form" data-kc-draft="kc-draft:{{ editor_id }}:entry:{{ entry.id if entry else 'new:' ~ collection.slug }}" data-kc-version="{{ entry.updated_at.isoformat() if entry else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
 
@@ -119,9 +120,6 @@
 </form>
 
 {% if entry %}
-<form method="post" action="{{ route('content.entries.destroy', entry.id) }}">
-  <input type="hidden" name="_token" value="{{ csrf_token() }}">
-  <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete entry") }}</button>
-</form>
+<p><a class="kc-btn kc-btn-danger" href="{{ route('content.entries.delete', entry.id) }}">{{ _("Delete entry") }}</a></p>
 {% endif %}
 {% endblock %}

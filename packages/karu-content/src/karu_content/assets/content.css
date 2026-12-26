@@ -63,6 +63,7 @@ input, select, textarea { font: inherit; }
 
 .kc-skip { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .kc-skip:focus { clip-path: none; width: auto; height: auto; z-index: 60; padding: 0.5rem 1rem; background: var(--kc-surface); }
+.kc-alert[hidden] { display: none; }
 
 /* Reached by the Enter key alone. */
 .kc-default-submit { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }

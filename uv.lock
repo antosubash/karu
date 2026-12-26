@@ -1253,6 +1253,7 @@ source = { editable = "packages/karu-content" }
 dependencies = [
     { name = "karu", extra = ["db", "i18n"] },
     { name = "karu-pages" },
+    { name = "markdown-it-py" },
 ]
 
 [package.dev-dependencies]
@@ -1268,6 +1269,7 @@ dev = [
 requires-dist = [
     { name = "karu", extras = ["db", "i18n"], editable = "packages/karu" },
     { name = "karu-pages", editable = "packages/karu-pages" },
+    { name = "markdown-it-py", specifier = ">=4,<5" },
 ]
 
 [package.metadata.requires-dev]

@@ -31,7 +31,7 @@ def _entry_summary(entry: ContentEntry) -> str:
     if entry.summary.strip():
         return entry.summary.strip()
     if entry.body_markdown.strip():
-        plain = strip_markdown(entry.body_markdown)
+        plain = strip_markdown(entry.body_markdown[:4000])  # 280 characters are used
         return plain[:280] + ("…" if len(plain) > 280 else "")
     return entry.title
 

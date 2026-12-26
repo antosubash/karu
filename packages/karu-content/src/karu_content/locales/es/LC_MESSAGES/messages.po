@@ -685,3 +685,35 @@ msgstr "Cancelar"
 #, python-brace-format
 msgid "A tag needs at least one letter or number: {tags}"
 msgstr "Una etiqueta necesita al menos una letra o un número: {tags}"
+
+#: views/studio/media.html
+msgid "Could not reach the server."
+msgstr "No se pudo conectar con el servidor."
+
+#: views/studio/media.html
+msgid "You are signed out. Sign in in another tab, then try again."
+msgstr "Se ha cerrado la sesión. Inicia sesión en otra pestaña y vuelve a intentarlo."
+
+#: views/studio/media.html
+msgid "Pictures"
+msgstr "Imágenes"
+
+#: views/studio/media.html
+msgid "Close"
+msgstr "Cerrar"
+
+#: views/studio/media.html
+msgid "Upload a picture"
+msgstr "Subir una imagen"
+
+#: views/studio/media.html
+msgid "No pictures yet."
+msgstr "Todavía no hay imágenes."
+
+#: views/studio/media.html
+msgid "Show more"
+msgstr "Mostrar más"
+
+#: views/studio/media.html
+msgid "Insert picture"
+msgstr "Insertar imagen"

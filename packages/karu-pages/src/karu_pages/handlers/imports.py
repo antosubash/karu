@@ -9,6 +9,7 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, json_response, redirect
 
+from karu_pages.export_check import export_problems
 from karu_pages.sync import (
     IMPORT_MODES,
     MAX_IMPORT_BYTES,
@@ -31,6 +32,7 @@ async def create(request: Request) -> Response:
             "report": None,
             "errors": (),
             "admin_path": admin_path(request),
+            "export_problems": await export_problems(),
         },
     )
 

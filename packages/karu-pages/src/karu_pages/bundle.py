@@ -315,19 +315,31 @@ def _parse_media(raw: Any, errors: list[str]) -> list[BundleMedia]:  # noqa: ANN
     return parsed
 
 
+def over_import_limits(bundle: Mapping[str, Any]) -> list[tuple[str, int, int]]:
+    """Return the lists of ``bundle`` that are longer than an import takes.
+
+    Each is given as its key, its length and the limit.
+    """
+    limits = (
+        ("pages", MAX_IMPORT_PAGES),
+        ("synced_blocks", MAX_IMPORT_SYNCED),
+        ("media", MAX_IMPORT_MEDIA),
+        ("menus", MAX_IMPORT_MENUS),
+        ("chrome", MAX_IMPORT_CHROME),
+    )
+    return [(key, len(bundle[key]), limit) for key, limit in limits if len(bundle[key]) > limit]
+
+
 def import_limit_warnings(bundle: Mapping[str, Any], *, size: int) -> list[str]:
     """Say what of an exported ``bundle`` of ``size`` bytes is more than an import takes."""
-    limits = (
-        ("pages", "pages", MAX_IMPORT_PAGES),
-        ("synced_blocks", "synced sections", MAX_IMPORT_SYNCED),
-        ("media", "images", MAX_IMPORT_MEDIA),
-        ("menus", "menus", MAX_IMPORT_MENUS),
-        ("chrome", "headers and footers", MAX_IMPORT_CHROME),
-    )
+    labels = {
+        "synced_blocks": "synced sections",
+        "media": "images",
+        "chrome": "headers and footers",
+    }
     warnings = [
-        f"Too large to import: {len(bundle[key])} {label}, but an import takes at most {limit}."
-        for key, label, limit in limits
-        if len(bundle[key]) > limit
+        f"Too large to import: {count} {labels.get(key, key)}, but an import takes at most {limit}."
+        for key, count, limit in over_import_limits(bundle)
     ]
     if size > MAX_IMPORT_BYTES:
         cap = MAX_IMPORT_BYTES // (1024 * 1024)

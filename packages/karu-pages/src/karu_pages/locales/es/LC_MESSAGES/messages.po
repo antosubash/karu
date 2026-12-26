@@ -1790,3 +1790,27 @@ msgstr "Mostrar u ocultar el panel de componentes"
 
 msgid "Toggle inspector panel"
 msgstr "Mostrar u ocultar el panel del inspector"
+
+msgid "An export of this site would have problems:"
+msgstr "Una exportación de este sitio tendría problemas:"
+
+msgid "An image whose file is gone is left out: {url}"
+msgstr "Se omite una imagen cuyo archivo ya no existe: {url}"
+
+msgid "{count} pages, but an import takes at most {limit}."
+msgstr "{count} páginas, pero una importación admite como máximo {limit}."
+
+msgid "{count} synced sections, but an import takes at most {limit}."
+msgstr "{count} secciones sincronizadas, pero una importación admite como máximo {limit}."
+
+msgid "{count} images, but an import takes at most {limit}."
+msgstr "{count} imágenes, pero una importación admite como máximo {limit}."
+
+msgid "{count} menus, but an import takes at most {limit}."
+msgstr "{count} menús, pero una importación admite como máximo {limit}."
+
+msgid "{count} headers and footers, but an import takes at most {limit}."
+msgstr "{count} cabeceras y pies, pero una importación admite como máximo {limit}."
+
+msgid "The bundle is larger than the {cap} MB that an import takes."
+msgstr "El paquete supera los {cap} MB que admite una importación."

@@ -14,6 +14,17 @@
     </div>
   </div>
 
+  {% if export_problems is defined and export_problems %}
+  <div class="kp-alert kp-alert-error" role="status">
+    <strong>{{ _("An export of this site would have problems:") }}</strong>
+    <ul class="kp-error-list">
+      {% for problem in export_problems %}
+      <li>{{ problem }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   {% if errors %}
   <div class="kp-alert kp-alert-error" role="alert">
     <strong>{{ _("Import validation failed:") }}</strong>

@@ -98,12 +98,14 @@ async def export_bundle(
     slugs: Sequence[str] | None = None,
     page_id: int | None = None,
     published_only: bool = False,
+    read_images: bool = True,
 ) -> dict[str, Any]:
     """Export selected (or all) pages into a deterministic bundle, with what they show.
 
     Their images, menus, headers/footers, and synced sections are included. Without a selection,
     everything is exported. Redirects, form messages, snapshots and schedules stay behind.
-    ``missing_media`` lists addresses whose image is gone.
+    ``missing_media`` lists addresses whose image is gone. ``read_images`` is that of
+    ``export_media``.
     """
     stmt = sa.select(Page).order_by(Page.locale.asc(), Page.slug.asc(), Page.id.asc())
     if page_id is not None:
@@ -155,7 +157,7 @@ async def export_bundle(
             locales=page_locales,
             default_locale=default_locale,
         )
-    media, missing = await export_media([pages, synced, chrome])
+    media, missing = await export_media([pages, synced, chrome], read=read_images)
     bundle = wrap_bundle(pages, synced, media, menus=menus, chrome=chrome)
     if missing:
         bundle["missing_media"] = missing

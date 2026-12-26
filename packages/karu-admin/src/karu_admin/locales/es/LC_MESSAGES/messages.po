@@ -1015,3 +1015,78 @@ msgstr "Ordenar por"
 
 msgid "This record is deleted."
 msgstr "Este registro está eliminado."
+
+msgid "There is nothing on this page."
+msgstr "No hay nada en esta página."
+
+msgid "Go to the first page"
+msgstr "Ir a la primera página"
+
+msgid "Nothing matches “{term}”."
+msgstr "No hay resultados para «{term}»."
+
+msgid "Show all"
+msgstr "Ver todo"
+
+msgid "No deleted records."
+msgstr "No hay registros eliminados."
+
+msgid "No records yet."
+msgstr "Todavía no hay registros."
+
+msgid "It may have been deleted, or the address is wrong."
+msgstr "Puede que se haya eliminado o que la dirección sea incorrecta."
+
+msgid "Something went wrong on the server. Try again in a moment. If it keeps happening, tell whoever runs the app."
+msgstr "Algo ha fallado en el servidor. Inténtalo de nuevo en un momento. Si sigue ocurriendo, avisa a quien gestiona la aplicación."
+
+msgid "Background work that failed for good. Open a job to see why, and to run it again or delete it."
+msgstr "Tareas en segundo plano que fallaron definitivamente. Abre una para ver por qué, y para repetirla o eliminarla."
+
+msgid "Tasks that run on their own at set times."
+msgstr "Tareas que se ejecutan solas a horas fijas."
+
+msgid "Saved results that make the app faster. You rarely need to clear them."
+msgstr "Resultados guardados que hacen la aplicación más rápida. Rara vez hay que vaciarlos."
+
+msgid "Work that runs in several steps. Open a run to see how far it got, to continue it or to cancel it."
+msgstr "Trabajos que se ejecutan en varios pasos. Abre una ejecución para ver hasta dónde llegó, continuarla o cancelarla."
+
+msgid "Switch features on or off for everyone, without a new release."
+msgstr "Activa o desactiva funciones para todos, sin publicar una versión nueva."
+
+msgid "Who changed what in this panel."
+msgstr "Quién cambió qué en este panel."
+
+msgid "Too many to choose from. Type the key that the list of {label} shows."
+msgstr "Hay demasiados para elegir. Escribe la clave que muestra la lista de {label}."
+
+msgid "Step done"
+msgstr "Paso hecho"
+
+msgid "Step failed"
+msgstr "Paso fallido"
+
+msgid "Waited"
+msgstr "Esperó"
+
+msgid "Signal received"
+msgstr "Señal recibida"
+
+msgid "Waiting for a signal"
+msgstr "Esperando una señal"
+
+msgid "No signal in time"
+msgstr "La señal no llegó a tiempo"
+
+msgid "Run started"
+msgstr "Ejecución iniciada"
+
+msgid "Started run failed"
+msgstr "La ejecución iniciada falló"
+
+msgid "Continued"
+msgstr "Reanudada"
+
+msgid "Queues the run again, from the step where it stopped. Use it if the run failed, was cancelled or got stuck."
+msgstr "Vuelve a poner la ejecución en la cola, desde el paso donde se detuvo. Úsalo si falló, se canceló o se quedó atascada."

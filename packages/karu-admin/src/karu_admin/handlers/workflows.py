@@ -68,7 +68,7 @@ async def show(request: Request) -> Response:
             "parent_url": _run_address("show", run.parent_run_id) if run.parent_run_id else "",
             "events": [
                 {
-                    "kind": event.kind,
+                    "kind": _event_text(event.kind),
                     "key": without_secrets(event.key),
                     "at": text_of(event.created_at),
                 }
@@ -122,6 +122,22 @@ async def _report_queue(request: Request, exc: Exception, problem: str) -> None:
     """Report an error that came after the change was saved, and tell the admin what is left."""
     await require_app("karu_admin").error_reporter.report(exc, phase="admin.workflows")
     request.session.flash("admin_problem", problem)
+
+
+def _event_text(kind: str) -> str:
+    """Say what a step of the history was. One that is only for developers keeps its name."""
+    texts = {
+        "step": _("Step done"),
+        "step_failed": _("Step failed"),
+        "sleep": _("Waited"),
+        "signal": _("Signal received"),
+        "signal_deadline": _("Waiting for a signal"),
+        "signal_timeout": _("No signal in time"),
+        "child": _("Run started"),
+        "child_failed": _("Started run failed"),
+        "retried": _("Continued"),
+    }
+    return texts.get(kind, kind)
 
 
 def _row(run: WorkflowRun) -> dict[str, str]:

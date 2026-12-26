@@ -391,6 +391,7 @@ def _described(
         "choices": names,
         "long": len(text) > 80 or "\n" in text or item.kind == "json",
         "value": text,
+        "hint": "",
         "problems": problems,
     }
 
@@ -420,6 +421,11 @@ async def _offer(
             return
         where.append(getattr(target.model, target.tenant) == tenant)
     if (choices := await choices_of(target, *where)) is None:
+        if isinstance(target, Section):
+            shown["hint"] = _(
+                "Too many to choose from. Type the key that the list of {label} shows.",
+                label=_(target.label),
+            )
         return
     names = {item.text(key): name for key, name in choices}  # as the form reads it back
     if (value := shown["value"]) and value not in names:  # one that is gone, or not one at all

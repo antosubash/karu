@@ -40,6 +40,7 @@
   {% else %}
   <input {{ common }} type="{{ item.kind }}"{% if item.kind != "date" %} step="1"{% endif %} value="{{ item.value }}">
   {% endif %}
+  {% if item.hint %}<p class="hint">{{ item.hint }}</p>{% endif %}
   {% if item.problems %}<p class="wrong" id="{{ id }}-problem">{{ item.problems | join(" ") }}</p>{% endif %}
   {% endfor %}
   <p class="buttons"><button type="submit">{{ _("Continue") if asks_tenant else _("Save") }}</button> <a href="{{ back }}">{{ _("Cancel") }}</a></p>

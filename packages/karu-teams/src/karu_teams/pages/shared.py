@@ -1,0 +1,120 @@
+"""What several of the pages need."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from karu import require_app
+from karu.auth import user as signed_in
+from karu.i18n import gettext as _
+from karu.view import view
+from karu.web import Request, Response, redirect
+
+from karu_teams.accounts import Account, account_of, address_of
+from karu_teams.current import current_team
+from karu_teams.forms import label_of
+from karu_teams.members import team_role, teams_of
+from karu_teams.models import Team
+from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
+from karu_teams.settings import current_settings
+
+__all__ = [
+    "Rights",
+    "home_of",
+    "name_of",
+    "own_rights",
+    "page",
+    "role_text",
+    "team_page",
+    "tell",
+    "to",
+    "verification_address",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Rights:
+    """What the signed-in member may do in the current team."""
+
+    role: Role | None
+    account: Account | None
+
+    @property
+    def label(self) -> str:
+        return role_text(self.role)
+
+    @property
+    def can_manage(self) -> bool:
+        """Whether they may invite people, and change and remove members."""
+        return self.role is not None and self.role.allows(MANAGE_MEMBERS)
+
+    @property
+    def is_owner(self) -> bool:
+        """Whether they may rename and delete the team."""
+        return self.role is OWNER
+
+
+async def own_rights() -> Rights:
+    user = signed_in()
+    return Rights(await team_role(current_team(), user), await account_of(user))
+
+
+def role_text(role: Role | None) -> str:
+    """Return what people read for a role whose stored name isn't known here."""
+    return _("No role") if role is None else label_of(role, role.name)
+
+
+async def page(name: str, data: dict[str, Any] | None = None, *, status: int = 200) -> Response:
+    """Render a page. A layout of the app gets ``my_teams`` too, to show and switch the team."""
+    return view(name, {"my_teams": await teams_of(signed_in()), **(data or {})}, status=status)
+
+
+async def team_page(name: str, rights: Rights, data: dict[str, Any] | None = None) -> Response:
+    """Render a page of the current team."""
+    team = current_team()
+    shared = {"team": team, "rights": rights, "home": _own_home(team)}
+    return await page(name, {**shared, **(data or {})})
+
+
+def home_of(team: Team) -> str:
+    """Return where people go who made, chose or joined a team."""
+    address = require_app("karu_teams").urls.to(
+        current_settings().home.replace("{team}", team.slug)
+    )
+    # Without the host: the browser stays on the one it is on, also when that isn't APP_URL.
+    return urlunsplit(urlsplit(address)._replace(scheme="", netloc=""))
+
+
+def _own_home(team: Team) -> str:
+    """Return the home of a team if that is a page of the app, and not one of these."""
+    home = home_of(team)
+    members = require_app("karu_teams").urls.route_path("teams.members.index", team.slug)
+    return "" if home == members else home
+
+
+def name_of(user: Any) -> str:  # noqa: ANN401 - a user of the app
+    """Return what other members read for a user: the address, or else the id."""
+    return address_of(user) or f"#{user.auth_id()}"
+
+
+def verification_address() -> str | None:
+    """Return the app's page that asks someone to verify their address, if it has one."""
+    urls = require_app("karu_teams").urls
+    name = "verification.notice"
+    return urls.route_path(name) if urls.has(name) else None
+
+
+def tell(request: Request, key: str, message: str) -> None:
+    """Show a message on the next page: ``status`` for good news, and ``error``.
+
+    That can be a page of the app, and React pages find it in another place than templates.
+    """
+    request.session.flash(key, message)
+    request.app.inertia.flash(key, message, request=request)
+
+
+def to(request: Request, route: str, *params: object, **query: object) -> Response:
+    """Send the browser to ``teams.<route>`` after a form."""
+    return redirect(request.app.urls.route_path(f"teams.{route}", *params, **query), status=303)

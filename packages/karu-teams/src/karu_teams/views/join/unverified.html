@@ -1,0 +1,6 @@
+{% extends "teams::layout" %}
+{% block title %}{{ _("Join {name}", name=team.name) }}{% endblock %}
+{% block page %}
+<h1>{{ _("Join {name}", name=team.name) }}</h1>
+<p>{{ _("Verify your email address first. Then open the link in the invitation again.") }}</p>
+{% endblock %}

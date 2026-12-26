@@ -101,29 +101,36 @@ async def create_team(user: Any, name: str) -> Team:  # noqa: ANN401 - a user of
     return team
 
 
-async def rename_team(team: Team, name: str) -> bool:
+async def rename_team(team: Team, name: str, *, by: Any = _NOT_ASKED) -> bool:  # noqa: ANN401 - a user
     """Give a team another name, and return False if it had that one already.
 
-    Its address stays the same, so that links keep working.
+    Its address stays the same, so that links keep working. With ``by``, raise a
+    ``ForbiddenError`` unless this user is an owner.
     """
     checked = _checked_team_name(name)
     async with db.session() as session:
         await lock(session, team)
+        if by is not _NOT_ASKED:
+            await require_right(session, team, by, OWNER)
         other = sa.and_(Team.id == team.id, Team.name != checked)
         changed: Any = await session.execute(sa.update(Team).where(other).values(name=checked))
     team.name = checked
     return bool(changed.rowcount)
 
 
-async def delete_team(team: Team) -> None:
+async def delete_team(team: Team, *, by: Any = _NOT_ASKED) -> None:  # noqa: ANN401 - a user
     """Delete a team, its members and its invitations, and close the live connections.
 
     What your app's foreign keys to it cascade to goes too. Other rows that belong to it raise a
     ``TeamInUseError``, and nothing is deleted.
+
+    With ``by``, raise a ``ForbiddenError`` unless this user is an owner.
     """
     try:
         async with db.session() as session:
             await lock(session, team)
+            if by is not _NOT_ASKED:
+                await require_right(session, team, by, OWNER)
             members = await living(await rows_of(session, team))
             for kind in (TeamInvitation, TeamMember):
                 await session.execute(sa.delete(kind).where(kind.team_id == team.id))

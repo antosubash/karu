@@ -1,0 +1,23 @@
+{% extends "teams::layout" %}
+{% from "teams::_team" import page_heading with context %}
+{% from "teams::_fields" import role_field with context %}
+{% set back = route_path("teams.members.index", team.slug) %}
+{% set problem = error("email") %}
+{% block title %}{{ _("Invite someone") }} · {{ team.name }}{% endblock %}
+{% block page %}
+{{ page_heading(_("Invite someone"), back, team.name) }}
+{% if is_unproven %}
+<p>{{ _("Verify your own email address before you invite people.") }}{% if verify_at %} <a href="{{ verify_at }}">{{ _("Verify it") }}</a>{% endif %}</p>
+{% else %}
+<form class="teams-card" method="post" action="{{ route_path('teams.invitations.store', team.slug) }}">
+  {{ csrf_field() }}
+  <label for="email">{{ _("Email address") }}</label>
+  <input id="email" name="email" type="email" inputmode="email" autocomplete="off" maxlength="{{ longest }}" required value="{{ old('email') }}"
+    {%- if problem %} aria-invalid="true" aria-describedby="email-problem"{% else %} aria-describedby="email-hint"{% endif %}>
+  {% if problem %}<p class="teams-wrong" id="email-problem">{{ problem }}</p>
+  {% else %}<p class="teams-soft" id="email-hint">{{ _("We mail a link that works for 7 days, and only for an account with this address.") }}</p>{% endif %}
+  {{ role_field(roles) }}
+  <div class="teams-buttons"><button class="teams-button">{{ _("Send the invitation") }}</button> <a class="teams-link" href="{{ back }}">{{ _("Cancel") }}</a></div>
+</form>
+{% endif %}
+{% endblock %}

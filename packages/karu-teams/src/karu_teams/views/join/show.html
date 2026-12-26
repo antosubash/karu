@@ -1,0 +1,27 @@
+{% extends "teams::layout" %}
+{% block title %}{{ _("Join {name}", name=team.name) }}{% endblock %}
+{% block page %}
+<h1>{{ _("Join {name}", name=team.name) }}</h1>
+<div class="teams-card">
+  {% if is_member %}
+  <p>{{ _("You are in this team already.") }}</p>
+  {% else %}
+  <p>{{ _("You are invited to this team. Your role there will be: {role}.", role=role) }}</p>
+  {% endif %}
+  <p class="teams-soft">{{ _("You are signed in as {email}. The other members can see this address.", email=address) }}</p>
+  <div class="teams-buttons">
+    <form method="post" action="{{ route_path('teams.join.store') }}">
+      {{ csrf_field() }}
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="teams-button">{{ _("Open the team") if is_member else _("Join the team") }}</button>
+    </form>
+    {% if not is_member %}
+    <form method="post" action="{{ route_path('teams.join.destroy') }}">
+      {{ csrf_field() }}
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="teams-button teams-quiet">{{ _("Decline") }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

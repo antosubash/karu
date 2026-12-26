@@ -77,7 +77,7 @@ async def store(request: Request) -> Response:
     return json_response({}, status=201)
 
 
-def _routes(router: Router) -> None:
+def routes(router: Router) -> None:
     team = router.prefix("/teams/{team}").middleware(Authenticate(), InTeam())
     team.get("/projects", projects)
     team.post("/projects", store)
@@ -96,7 +96,7 @@ def team_options(package: TeamsPackage | None = None, **settings: str) -> Option
     return replace(
         options,
         migrations=(*options.migrations, projects_table),
-        routes=Routes(web=_routes),
+        routes=Routes(web=routes),
         middleware=middleware,
     )
 

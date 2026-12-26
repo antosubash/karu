@@ -1,0 +1,88 @@
+"""What the pages for members and those in the admin panel both need for their forms."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Annotated
+
+from karu.i18n import gettext as _
+from karu.validation import ValidationError
+from karu.web import Request
+from pydantic import BaseModel, StringConstraints
+
+from karu_teams.accounts import Account
+from karu_teams.members import MAX_TEAM_NAME
+from karu_teams.roles import Role
+
+__all__ = [
+    "PER_PAGE",
+    "AccountForm",
+    "TeamForm",
+    "checked_role",
+    "choices_of",
+    "label_of",
+    "page_number",
+    "refused",
+    "without_nul",
+]
+
+PER_PAGE = 25
+_LAST_PAGE = 10_000
+
+
+class AccountForm(BaseModel):
+    """The account that a page showed, which a form is about.
+
+    The id alone isn't enough: SQLite can give that of a deleted account to the next one, between
+    the page and the click.
+    """
+
+    user: str
+    """The id of the user."""
+
+    since: str = ""
+    """When the account was made, as it is stored beside the id, or nothing."""
+
+    def is_about(self, stored: Account) -> bool:
+        return self.since == (stored.created_at or "")
+
+
+class TeamForm(BaseModel):
+    """The name of a team."""
+
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEAM_NAME)
+    ]
+
+
+def checked_role(form: BaseModel, name: str, roles: Iterable[str]) -> str:
+    """Return the name of a role that was chosen, or say in the form that there is no such role."""
+    if name not in roles:
+        raise refused(form, "role", _("Choose a role from the list."))
+    return name
+
+
+def refused(form: BaseModel, field: str, problem: str) -> ValidationError:
+    """Return the error that shows the form again with a problem at one of its fields."""
+    return ValidationError({field: [problem]}, old_input=form.model_dump())
+
+
+def label_of(role: Role | None, name: str) -> str:
+    """Return what people read for a role: its label or, if the app dropped it, its name."""
+    if role is None:
+        return _("{role} (the app has no such role)", role=name)
+    return role.name if role.label is None else _(role.label)
+
+
+def choices_of(roles: Iterable[Role]) -> list[dict[str, str]]:
+    """Return the roles for a ``<select>``."""
+    return [{"name": role.name, "label": label_of(role, role.name)} for role in roles]
+
+
+def page_number(request: Request) -> int:
+    return min(max(request.query_int("page", 1), 1), _LAST_PAGE)
+
+
+def without_nul(text: str) -> str:
+    """PostgreSQL refuses this character, so nothing that is stored has it."""
+    return text.replace("\x00", "")

@@ -1,0 +1,13 @@
+{% extends "teams::layout" %}
+{% block title %}{{ _("Another account is invited") }}{% endblock %}
+{% block page %}
+<h1>{{ _("Another account is invited") }}</h1>
+<form class="teams-card" method="post" action="{{ route_path('teams.join.sign_out') }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="token" value="{{ token }}">
+  <p>{{ _("This invitation to the team {name} is for {email}.", name=team.name, email=invitation.email) }}
+    {% if address %}{{ _("You are signed in as {email}.", email=address) }}{% endif %}</p>
+  <p class="teams-soft">{{ _("Sign out, and then sign in or sign up with the invited address. Or ask for an invitation to the address of this account.") }}</p>
+  <div class="teams-buttons"><button class="teams-button">{{ _("Sign out") }}</button> <a class="teams-link" href="{{ route_path('teams.index') }}">{{ _("Your teams") }}</a></div>
+</form>
+{% endblock %}

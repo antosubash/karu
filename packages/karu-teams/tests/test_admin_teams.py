@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from karu import db
-from panel_app import about, history, open_panel, panel_options
-from teams_app import Browser, User, add_user
+from panel_app import history, open_panel, panel_options
+from teams_app import Browser, User, about, add_user
 from teams_models import add_project, delete_user
 
 from karu_teams import (

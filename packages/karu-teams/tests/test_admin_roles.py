@@ -13,8 +13,8 @@ from karu.auth import allows
 from karu.config import read_testing_env
 from karu.testing import assert_translations_complete
 from karu_admin import AdminPackage, anyone
-from panel_app import about, history, open_panel
-from teams_app import EDITOR, ROLES, STAFF, Browser, add_user
+from panel_app import history, open_panel
+from teams_app import EDITOR, ROLES, STAFF, Browser, about, add_user
 from teams_models import TEAM_ROLES, delete_user
 
 import karu_teams

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from karu import require_app
+from karu import db, require_app
 from karu.auth import signed_verification_url
 from karu.testing import TestClient
+from sqlalchemy import select
 
 from app.database.factories.user_factory import UserFactory
+from app.models import User
 
 
 async def test_the_dashboard_opens_after_the_link(client: TestClient) -> None:
@@ -17,6 +19,24 @@ async def test_the_dashboard_opens_after_the_link(client: TestClient) -> None:
             (await client.get(link)).assert_redirect("/dashboard")
             (await client.get("/dashboard")).assert_ok()
             (await client.get("/verify-email")).assert_redirect("/dashboard")
+
+
+async def test_the_link_leads_where_the_visitor_was_heading(client: TestClient) -> None:
+    async with client.refresh_database():
+        with client.as_browser(), client.fake_mail(), client.without_csrf():
+            (await client.get("/dashboard?from=link")).assert_redirect("/login")
+            form = {
+                "name": "Ada",
+                "email": "ada@example.com",
+                "password": "a long password",
+                "password_confirmation": "a long password",
+            }
+            (await client.post("/register", data=form)).assert_redirect("/verify-email")
+            async with db.session() as session:
+                user = (await session.scalars(select(User))).one()
+            link = signed_verification_url(require_app(), user, "verification.verify")
+            opened = await client.get(link)
+        assert opened.headers["location"].endswith("/dashboard?from=link")
 
 
 async def test_a_changed_link_is_refused(client: TestClient) -> None:

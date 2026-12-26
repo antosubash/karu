@@ -28,7 +28,9 @@ main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
 [hidden] { display: none; }
 h1, h2, h3 { line-height: 1.25; letter-spacing: -.015em; margin-block: 0 .5rem; }
 h1 { font-size: clamp(1.6rem, 1.3rem + 1.5vw, 2.1rem); }
-p { margin-block: 0 1rem; }
+p, ul, ol { margin-block: 0 1rem; }
+h2 { margin-block-start: 1.5rem; }
+h3 { margin-block-start: 1.25rem; }
 :where(a) { color: var(--karu-accent); text-underline-offset: .2em; }
 img { max-width: 100%; height: auto; }
 :focus-visible { outline: 3px solid var(--karu-focus); outline-offset: 2px; }
@@ -80,6 +82,12 @@ img { max-width: 100%; height: auto; }
 :where([type="checkbox"] + label, [type="radio"] + label) {
   display: inline-block; margin: 0; margin-inline-start: .4rem; font-weight: 400;
 }
+:where([type="file"]) { display: block; width: 100%; font: inherit; }
+::file-selector-button {
+  min-height: 2.75rem; margin-inline-end: .75rem; padding-inline: 1rem;
+  font: inherit; font-weight: 600; color: var(--karu-ink); background: var(--karu-surface);
+  border: 1px solid var(--karu-field-border); border-radius: var(--karu-radius); cursor: pointer;
+}
 [aria-invalid="true"] { border-color: var(--karu-danger); }
 .field-error { margin-block: .35rem 0; color: var(--karu-danger); font-weight: 500; }
 
@@ -93,10 +101,10 @@ img { max-width: 100%; height: auto; }
 }
 :where(button:hover, [type="submit"]:hover, .button:hover) { background: var(--karu-accent-hover); }
 :where(button:disabled, [type="submit"]:disabled) { opacity: .6; cursor: not-allowed; }
-.quiet {
+.quiet, .secondary {
   color: var(--karu-ink); background: var(--karu-surface); border-color: var(--karu-field-border);
 }
-.quiet:hover { background: var(--karu-surface-subtle); }
+.quiet:hover, .secondary:hover { background: var(--karu-surface-subtle); }
 .danger, .danger:hover { color: var(--karu-on-danger); background: var(--karu-danger); }
 form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 
@@ -107,6 +115,8 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
   border-radius: calc(var(--karu-radius) * 1.5);
 }
 .card > :first-child, .card > form > label:first-of-type { margin-block-start: 0; }
+.card > :last-child { margin-block-end: 0; }
+.card + .card { margin-block-start: 1rem; }
 .muted { color: var(--karu-ink-muted); }
 .notice, .warning, .problem {
   padding: .75rem 1rem; font-weight: 500; border: 1px solid; border-radius: var(--karu-radius);

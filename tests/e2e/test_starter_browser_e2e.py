@@ -292,6 +292,27 @@ async def test_a_form_says_when_the_server_cannot_be_reached(
 
 
 @pytest.mark.e2e
+async def test_the_install_tip_of_an_iphone_can_be_closed(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await page.add_init_script(
+        "Object.defineProperty(Navigator.prototype, 'standalone', {get: () => false})"
+    )
+    await page.goto(base_url)
+    tip = page.get_by_text("open the share menu")
+    await tip.wait_for()
+    await page.get_by_role("button", name="Dismiss").click()
+    await tip.wait_for(state="detached")
+    await page.reload()
+    await page.wait_for_function("window.karuPwa?.state.installByHand === false")
+    assert await tip.count() == 0
+    assert not page_errors
+
+
+@pytest.mark.e2e
 async def test_a_note_waits_for_a_connection(
     starter_server: tuple[str, App],
     browser_page: tuple[Any, list[str], list[str]],

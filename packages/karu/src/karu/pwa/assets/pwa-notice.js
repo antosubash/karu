@@ -5,12 +5,13 @@
  *   <p data-pwa-queue-status="waiting" hidden> replaces the notice for this state, see pwa-queue.js
  *
  * It is a shadow tree, so the styles of the page and these leave each other alone. While the notice
- * shows, `--karu-pwa-notice` on <html> is its height, for what else is at the end of the screen. */
+ * shows, `--karu-pwa-notice` on <html> is the room it takes at the end of the screen. */
 
 (() => {
   const pwa = window.karuPwa;
   const { dataset } = document.currentScript;
   const texts = JSON.parse(dataset.texts);
+  const GAP = 8; // to what is above the notice
   const CLOSED = "karu-pwa-notice-closed";
 
   /** Make an element. Everything that people typed goes in as text and never as HTML. */
@@ -99,7 +100,8 @@
 
   new ResizeObserver(() => {
     const { style } = document.documentElement;
-    if (notice.offsetHeight) style.setProperty("--karu-pwa-notice", `${notice.offsetHeight}px`);
+    const height = notice.offsetHeight;
+    if (height) style.setProperty("--karu-pwa-notice", `${height + GAP}px`);
     else style.removeProperty("--karu-pwa-notice");
   }).observe(notice);
 

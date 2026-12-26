@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence, Set
 from email.utils import format_datetime
 from typing import Any
+from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from karu import db, services_of
@@ -29,6 +30,7 @@ from karu_content.caching import (
     put_cached_payload,
 )
 from karu_content.collections import Collection
+from karu_content.languages import asked_locale, listing_locale
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
@@ -46,7 +48,8 @@ def _collection_from_route(request: Request, collection_slug: str) -> Collection
     return col
 
 
-def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
+def _public_chrome(request: Request, collection: Collection, locale: str = "") -> dict[str, Any]:
+    """Return what every public page shows. ``locale`` is the language its feeds are in."""
     settings = services_of(Settings)
     return {
         "brand": brand_of(request),
@@ -56,10 +59,19 @@ def _public_chrome(request: Request, collection: Collection) -> dict[str, Any]:
         "newsletter_action": (
             address("public.newsletter.subscribe") if settings.enable_newsletter else None
         ),
-        "rss_url": address(f"public.{collection.slug}.rss") if collection.feeds else None,
-        "atom_url": address(f"public.{collection.slug}.atom") if collection.feeds else None,
+        "rss_url": _feed_address(collection, "rss", locale),
+        "atom_url": _feed_address(collection, "atom", locale),
         "collection_url": collection_index_url(collection),
     }
+
+
+def _feed_address(collection: Collection, kind: str, locale: str) -> str | None:
+    if not collection.feeds:
+        return None
+    path = address(f"public.{collection.slug}.{kind}")
+    if locale and locale != services_of(Settings).default_locale:
+        return f"{path}?{urlencode({'locale': locale})}"
+    return path
 
 
 async def index(request: Request, *, collection_slug: str, fresh: bool = False) -> Response:
@@ -77,7 +89,10 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
 
     ui_locale = (current_locale() or settings.default_locale).strip().lower()
     # ``fresh`` is a page shown again with what a visitor typed, which is theirs alone.
+    asked = asked_locale(request)
     cache_key = None if q or fresh else f"index:{collection.slug}:{ui_locale}:{tag_slug}:{page}"
+    if cache_key is not None and asked:
+        cache_key = f"{cache_key}:{asked}"
     if cache_key is not None:
         cached = await cached_or_not_modified(request, cache_key)
         if cached is not None:
@@ -89,6 +104,9 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
     active_tag: ContentTag | None = None
 
     async with db.session(read_only=True) as session:
+        language = asked or await listing_locale(session, collection.slug, ui_locale)
+        if language is not None:
+            stmt = stmt.where(ContentEntry.locale == language)
         if tag_slug:
             active_tag = (
                 await session.scalars(sa.select(ContentTag).where(ContentTag.slug == tag_slug))
@@ -136,6 +154,7 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
                     .where(
                         ContentEntry.collection_slug == collection.slug,
                         ContentEntry.status == "published",
+                        sa.true() if language is None else ContentEntry.locale == language,
                     )
                     .distinct()
                     .order_by(ContentTag.name)
@@ -166,13 +185,15 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         for entry in entries
     ]
     chrome, types = await site_chrome(
-        request, locale=ui_locale, form_action=forms_of(collection, locale=ui_locale)
+        request, locale=ui_locale, form_action=forms_of(collection, lang=ui_locale, locale=asked)
     )
     cacheable = _cacheable(types)
     resp = view(
         "content::public/index",
         {
-            **_public_chrome(request, collection),
+            **_public_chrome(request, collection, language or ""),
+            "asked_locale": asked,
+            "list_locale": asked,
             **chrome,
             **builder_assets(types),
             "items": items,
@@ -188,9 +209,9 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         html = resp.body.decode("utf-8")
         etag = compute_etag(html)
         ttl = settings.cache_ttl if cacheable else 0
-        if (
-            cacheable and page == requested_page
-        ):  # a page past the last one shows that one: keep no copy
+        # No copy of a page past the last one, which shows that one, or of the empty list of a
+        # made-up language: any can be asked for.
+        if cacheable and page == requested_page and (total or not asked):
             await put_cached_payload(
                 cache_key,
                 {"body": html, "etag": etag, "content_type": "text/html; charset=utf-8"},
@@ -292,8 +313,23 @@ async def _render_entry_response(
     The whole page is in the language of the entry, as a builder page is in its own. Also returns
     the types of the builder blocks on it, the site header and footer included.
     """
+    async with db.session(read_only=True) as session:
+        translations = list(
+            await session.scalars(
+                ContentEntry.published(collection_slug=collection.slug)
+                .where(ContentEntry.slug == entry.slug)
+                .with_only_columns(ContentEntry.locale)
+                .order_by(ContentEntry.locale)
+            )
+        )
+    alternates = [
+        (locale, entry_absolute_url(entry, collection, locale=locale))
+        for locale in translations
+        if len(translations) > 1
+    ]
+
     with in_language(entry.locale):
-        form_action = forms_of(collection, entry.slug, entry.locale)
+        form_action = forms_of(collection, entry.slug, locale=entry.locale)
         types: set[str] = set()
         if entry.is_visual:
             pages_settings = services_of(PagesSettings)
@@ -316,7 +352,10 @@ async def _render_entry_response(
         response = view(
             "content::public/show",
             {
-                **_public_chrome(request, collection),
+                **_public_chrome(request, collection, entry.locale),
+                "alternates": alternates,
+                # The lists this page links show its language, so that they have this entry.
+                "list_locale": entry.locale,
                 **chrome,
                 **assets,
                 "builder_styles": assets["builder_styles"] or entry.is_visual,

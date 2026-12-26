@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Set
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlencode
 
 from karu import services_of
 from karu.web import Request
@@ -17,16 +18,15 @@ from karu_content.settings import Settings
 from karu_content.urls import address
 
 
-def forms_of(
-    collection: Collection, slug: str | None = None, locale: str | None = None
-) -> Callable[[str], str]:
+def forms_of(collection: Collection, slug: str | None = None, **query: str) -> Callable[[str], str]:
     """Return where the forms of a public page post to: an entry's, or else its collection's."""
 
     def action(form_id: str) -> str:
         route = f"public.{collection.slug}.forms." + ("store" if slug else "index")
         named = {"form_id": form_id, **({"slug": slug} if slug else {})}
         path = address(route, **named)
-        return f"{path}?locale={locale}" if locale else path
+        asked = {name: value for name, value in query.items() if value}
+        return f"{path}?{urlencode(asked)}" if asked else path
 
     return action
 

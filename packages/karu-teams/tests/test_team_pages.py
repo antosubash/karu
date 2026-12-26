@@ -49,7 +49,9 @@ async def test_who_makes_a_team_owns_it(client: Browser) -> None:
     assert (mine.team.name, mine.role and mine.role.name) == ("Blue Sky", "owner")
 
 
-@pytest.mark.parametrize("name", ["", "   ", "\x00", "\x1c", "\u200b\u202e", "\u200d", "x" * 101])
+@pytest.mark.parametrize(
+    "name", ["", "   ", "\x00", "\x1c", "\u200b\u202e", "\u200d", "\u3164\ufe0f", "x" * 101]
+)
 async def test_a_wrong_name_is_told_in_the_form(client: Browser, name: str) -> None:
     team, users = await filled_team()
     with client.acting_as(users["olga"]):

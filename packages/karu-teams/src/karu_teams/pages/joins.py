@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from karu.auth import require_user
 from karu.auth import user as signed_in
 from karu.i18n import gettext as _
 from karu.web import ForbiddenError, Request, Response, redirect
 
-from karu_teams.accounts import AccountError, address_key, address_of, is_unproven
+from karu_teams.accounts import AccountError, address_key, address_of, is_unproven, user_with_id
 from karu_teams.invitations import (
     Invitation,
     InvitationError,
@@ -31,12 +32,13 @@ async def show(request: Request) -> Response:
     token = request.query_params.get("token", "")
     if (invitation := await find_invitation(token)) is None:
         return await page("teams::join/gone", status=404)
-    user = signed_in()
+    user = require_user()
     address = address_of(user)
     data = {"invitation": invitation, "team": invitation.team, "token": token, "address": address}
     if address is None or address_key(address) != invitation.email:
         return await page("teams::join/other_account", data)
-    if is_unproven(user):
+    # A replica may not know yet that someone just verified their address.
+    if is_unproven(user) and is_unproven(await user_with_id(user.auth_id())):
         return await _ask_to_verify(request, invitation)
     data["is_member"] = await is_member(invitation.team, user)
     return await page("teams::join/show", {**data, "role": role_text(invitation.role)})

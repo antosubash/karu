@@ -25,11 +25,14 @@ from karu_teams import (
     InvitationError,
     Team,
     accept_invitation,
+    add_member,
     cancel_invitation,
     change_role,
+    create_team,
     delete_team,
     invitations_of,
     invite,
+    leave_team,
     members_of,
     remove_member,
     resend_invitation,
@@ -165,3 +168,25 @@ async def test_an_invitation_that_is_sent_again_right_now_is_not_forgotten(race:
 
     assert await race.run(send_again, forget) == [None, 0]
     assert len(await invitations_of(race.team)) == 1
+
+
+async def test_forgetting_and_leaving_several_teams_do_not_wait_for_each_other(race: Race) -> None:
+    olga, ann = race.users["olga"], race.users["ann"]
+    teams = [race.team] + [await create_team(olga, f"Team {number}") for number in range(5)]
+    later = now() + timedelta(days=38)
+    for team in teams:
+        await add_member(team, ann, "admin")
+
+    async def leave_all(order: int) -> None:
+        async with db.transaction():
+            for team in teams[::order]:
+                await leave_team(team, ann)
+
+    for order in (1, -1):
+        for team in teams:
+            await add_member(team, ann, "admin")
+            await invite(team, GUEST, "member", by=olga)
+        done = await race.run(
+            lambda order=order: leave_all(order), lambda: forget_expired_before(later)
+        )
+        assert done == [None, len(teams)]

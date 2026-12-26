@@ -231,8 +231,10 @@ async def find_tag(
     if tag is not None or old in ("", wanted):
         return tag
     # Tags of 0.0.8 and earlier kept only the Latin part of a name in their slug.
-    stmt = sa.select(ContentTag).where(ContentTag.slug == old, ContentTag.name == name[:80])
-    return (await session.scalars(stmt)).first()
+    older = (await session.scalars(sa.select(ContentTag).where(ContentTag.slug == old))).first()
+    if older is not None and older.name.casefold() == name[:80].casefold():
+        return older
+    return None
 
 
 async def sync_entry_tags(
@@ -398,6 +400,12 @@ async def sync_markdown_dir(
     )
 
 
+def _old_slug(raw: str) -> str:
+    """Return the slug that a sync of 0.0.8 and earlier made: the Latin part of each segment."""
+    parts = (ascii_slug(part.replace("_", "-")) for part in raw.split("/"))
+    return "/".join(part for part in parts if part)[:160].strip("-/")
+
+
 async def _upsert_markdown_entry(
     session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
     *,
@@ -418,7 +426,7 @@ async def _upsert_markdown_entry(
     title = str(meta.get("title") or stem.replace("-", " ").title()).strip()[:255]
     raw_slug = str(meta.get("slug") or stem).strip()
     new_slug = (normalize_slug(raw_slug) or normalize_slug(stem))[:180].rstrip("-/")
-    if existing is not None and existing.slug == (ascii_slug(raw_slug) or ascii_slug(stem))[:180]:
+    if existing is not None and existing.slug == (_old_slug(raw_slug) or _old_slug(stem)):
         new_slug = existing.slug  # synced before other scripts were kept: the address stays
     if not new_slug:
         errors.append(f"{rel_path}: invalid slug")

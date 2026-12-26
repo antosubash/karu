@@ -48,6 +48,8 @@ def test_str_case_slug_mask_limit_and_wildcards() -> None:
         ("أَهْلًا، بكم", "أَهْلًا-بكم"),
         ("cafe\u0301 \u200f\uff21\uff22\uff23 x_y!!", "cafe-abc-x-y"),
         ("!!", ""),
+        ("\u0627\u219a", "\u0627"),
+        ("二〇二四", "二〇二四"),
     ):
         made = kstr.slug(text, allow_unicode=True)
         assert made == unicodedata.normalize("NFC", expected), text

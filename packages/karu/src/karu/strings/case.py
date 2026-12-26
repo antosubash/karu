@@ -84,13 +84,14 @@ def _unicode_slug(value: str, separator: str) -> str:
         if char.isascii():
             native = False
             kept.append(char if char.isalnum() else " ")
-        elif category == "Nd" or (category[0] == "L" and _is_other_script(char)):
+        elif category in ("Nd", "Nl") or (category[0] == "L" and _is_other_script(char)):
             native = True
             kept.append(char)
         elif category in ("Mn", "Mc"):
             if native:  # vowel signs belong to their letter, Latin accents are dropped
                 kept.append(char)
         elif native and category[0] in "PSZ":
+            native = False  # a mark after this would belong to no letter
             kept.append(" ")
     return unicodedata.normalize("NFC", separator.join("".join(kept).split()))
 

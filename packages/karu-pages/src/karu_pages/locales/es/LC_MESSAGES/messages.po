@@ -1265,7 +1265,7 @@ msgid "Uploading…"
 msgstr "Subiendo…"
 
 msgid "Use letters, numbers, and hyphens for the synced section slug."
-msgstr "Usa minúsculas, números y guiones para el slug de la sección sincronizada."
+msgstr "Usa letras, números y guiones para el slug de la sección sincronizada."
 
 msgid "Video"
 msgstr "Vídeo"
@@ -1772,7 +1772,7 @@ msgid "URL"
 msgstr "URL"
 
 msgid "Use letters, numbers, and hyphens for the menu slug."
-msgstr "Usa minúsculas, números y guiones para el slug del menú."
+msgstr "Usa letras, números y guiones para el slug del menú."
 
 msgid "Uses menu name by default"
 msgstr "Usa el nombre del menú por defecto"

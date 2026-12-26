@@ -106,7 +106,7 @@
   {% if not entry or not entry.is_published %}
   <div class="kc-form-group">
     <label for="publish_at">{{ _("Schedule publish ({zone} time, optional)").format(zone=timezone) }}</label>
-    <input id="publish_at" type="datetime-local" name="publish_at" value="{{ sub.get('publish_at', schedule_value) }}" class="kc-input">
+    <input id="publish_at" type="datetime-local" name="publish_at" value="{{ sub.get('publish_at', (entry.publish_at if entry else none)|datetime_local) }}" class="kc-input">
     {% if errors.get('publish_at') %}<div class="kc-error">{{ errors['publish_at'] }}</div>{% endif %}
   </div>
   {% endif %}

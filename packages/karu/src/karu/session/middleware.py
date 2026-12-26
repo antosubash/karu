@@ -32,6 +32,7 @@ from karu.web.request import Request
 from karu.web.response import Response
 
 __all__ = [
+    "QUEUED_HEADER",
     "SESSION_MIDDLEWARE_KEY",
     "EncryptCookies",
     "StartSession",
@@ -42,6 +43,8 @@ __all__ = [
 
 SESSION_MIDDLEWARE_KEY = "karu.session_middleware"
 _LEAVE_ALONE_KEY = "karu.session_left_alone"
+QUEUED_HEADER = "X-Karu-Queued"
+"""Sent by Karu's service worker with a form that has waited for a connection."""
 
 
 def has_unread_session(request: Request) -> bool:
@@ -230,6 +233,8 @@ class StartSession:
         acting_as = (
             request.scope.get(SESSION_ACT_AS_SCOPE_KEY) if isinstance(request.scope, dict) else None
         )
+        queued = QUEUED_HEADER in request.headers
+        flashed, session_id = (sess.flashed() if queued else {}), sess.id
         original_uid = sess.user_id
         seeded = isinstance(acting_as, (str, int)) and not isinstance(acting_as, bool)
         if seeded:
@@ -259,6 +264,8 @@ class StartSession:
             and (request.is_inertia or not request.expects_json())
         ):  # fmt: skip
             sess.set_previous_url(request.full_url)
+        if queued:  # nobody sees this answer, so messages wait for a page, and its own are dropped
+            sess.flash_only(flashed if sess.id == session_id else {})
         xsrf_token = sess.token()
         cookie = await self._persist_session(request, store, sess, settings)
         sink = request.scope.get(SESSION_SNAPSHOT_SCOPE_KEY)

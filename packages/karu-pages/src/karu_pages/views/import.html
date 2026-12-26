@@ -11,8 +11,22 @@
     <div class="kp-header-actions">
       <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}">{{ _("Export all JSON") }}</a>
       <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.exports.index') }}?published_only=1">{{ _("Export published only") }}</a>
+      <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.imports.create') }}?check=1">{{ _("Check export") }}</a>
     </div>
   </div>
+
+  {% if export_problems is defined and export_problems == [] %}
+  <p class="kp-muted" role="status">{{ _("No images are missing, and the export is within the limits of an import.") }}</p>
+  {% elif export_problems is defined and export_problems %}
+  <div class="kp-alert kp-alert-error" role="status">
+    <strong>{{ _("An export of this site would have problems:") }}</strong>
+    <ul class="kp-error-list">
+      {% for problem in export_problems %}
+      <li>{{ problem }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
 
   {% if errors %}
   <div class="kp-alert kp-alert-error" role="alert">

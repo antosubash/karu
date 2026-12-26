@@ -294,3 +294,33 @@ async def test_a_snapshot_of_builder_blocks_is_previewed_with_their_styles() -> 
 
     page.assert_see("Built")
     assert "/vendor/pages/pages.css" in page.text
+
+
+async def test_lists_and_feeds_show_one_language() -> None:
+    blocks = [{"id": "f", "type": "content-feed", "props": {"collection": "news"}}]
+    async with Browser(app_options()) as client, client.refresh_database():
+        news = ContentEntry(
+            collection_slug="news",
+            slug="n",
+            title="Only in English",
+            status="published",
+            published_at=dates.now(),
+        )
+        await _add(
+            client,
+            _entry("e", title="English piece"),
+            _entry("e", locale="ar", title="Arabic piece"),
+            _entry("page", body_format="blocks", blocks=blocks, locale="ar"),
+            news,
+        )
+        for address in ("/articles", "/articles/rss.xml", "/articles/atom.xml"):
+            english = (await client.get(address)).assert_ok()
+            english.assert_see("English piece").assert_dont_see("Arabic piece")
+            arabic = (await client.get(f"{address}?locale=ar")).assert_ok()
+            arabic.assert_see("Arabic piece").assert_dont_see("English piece")
+        # A language with nothing in it gets the default one, and the block does the same.
+        (await client.get("/articles/page?locale=ar")).assert_see("Only in English")
+        entry = (await client.get("/articles/e")).assert_ok()
+
+    assert 'hreflang="ar" href="http://testserver/articles/e?locale=ar"' in entry.text
+    assert 'hreflang="en" href="http://testserver/articles/e"' in entry.text

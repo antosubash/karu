@@ -260,6 +260,8 @@ plaintext = crypt.decrypt_string(ciphertext)
 | `karu.number` | `format`, `currency`, `cents`, `percentage`, `abbreviate`, `file_size`, `ordinal`, `clamp` |
 | `karu.numeric` | `Decimal`, `from_db`, `from_int`, `parse`, `quantize`, `to_json_str`, `zero` |
 
+`karu.strings.slug("Café au lait")` is `cafe-au-lait`, and by default a slug is ASCII, so text in Arabic or Hindi gives an empty one. `slug(text, allow_unicode=True)` keeps the letters and digits of every script (`من نحن` becomes `من-نحن`) and returns them in Unicode form NFC. Latin text gives the same slug either way.
+
 ## Per-Unit Helpers: `once`, `background`, and `on_finish`
 
 Available from top-level `karu`:

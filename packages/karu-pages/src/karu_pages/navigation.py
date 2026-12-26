@@ -5,8 +5,10 @@ from __future__ import annotations
 import html as html_lib
 import re
 import secrets
+import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
+from urllib.parse import unquote
 
 import sqlalchemy as sa
 from karu import db
@@ -330,7 +332,8 @@ def _normalize_nav_target(raw: str | None) -> tuple[str, str]:
         path_part, query_part = no_frag.split("?", 1)
     else:
         path_part, query_part = no_frag, ""
-    path_part = path_part.strip()
+    # A link's address is percent-encoded and the request's path is not.
+    path_part = unicodedata.normalize("NFC", unquote(path_part.strip()))
     if path_part and path_part != "/":
         path_part = path_part.rstrip("/")
     return path_part, query_part.strip()

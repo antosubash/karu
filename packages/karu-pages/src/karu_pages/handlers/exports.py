@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karu.db import NotFoundError
+from karu.storage import safe_content_disposition
 from karu.web import Request, Response
 
 from karu_pages.blocks import normalize_slug
@@ -35,4 +36,4 @@ def _json_download(bundle: dict[str, object], filename: str) -> Response:
         status=200,
         body=dumps_bundle(bundle).encode("utf-8"),
         media_type="application/json; charset=utf-8",
-    ).with_header("Content-Disposition", f'attachment; filename="{filename}"')
+    ).with_header("Content-Disposition", safe_content_disposition(filename))

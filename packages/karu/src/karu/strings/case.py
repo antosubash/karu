@@ -9,6 +9,12 @@ from karu._internal.hostpattern import matches_wildcard
 
 _WORD_BOUNDARY_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\d|[^A-Za-z0-9]|$)|[A-Z]?[a-z]+|\d+")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+# Characters that show as nothing: soft hyphen, joiners, direction marks, variation selectors
+# and fillers. In an address they would make two that look the same differ.
+_INVISIBLE_RE = re.compile(
+    "[\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]"
+)
 
 __all__ = [
     "camel",
@@ -54,12 +60,45 @@ def studly(value: str) -> str:
     return "".join(w.capitalize() for w in _words(value))
 
 
-def slug(value: str, separator: str = "-") -> str:
-    """Convert value to an ASCII URL-safe slug."""
+def slug(value: str, separator: str = "-", *, allow_unicode: bool = False) -> str:
+    """Convert value to a URL-safe slug, ASCII unless ``allow_unicode``.
+
+    With ``allow_unicode``, letters and digits of other scripts are kept, such as Arabic, Hindi
+    or Japanese. Latin text gives the same slug either way, so ``Café`` stays ``cafe``. The result
+    is in Unicode normal form NFC.
+    """
+    if allow_unicode:
+        return _unicode_slug(value, separator)
     normalized = unicodedata.normalize("NFKD", value)
     ascii_only = normalized.encode("ascii", "ignore").decode("ascii").lower()
     collapsed = _NON_ALNUM_RE.sub(separator, ascii_only)
     return collapsed.strip(separator)
+
+
+def _unicode_slug(value: str, separator: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value)
+    kept: list[str] = []
+    native = False  # whether the last letter or digit kept is of a script other than Latin
+    for char in _INVISIBLE_RE.sub("", decomposed).lower():
+        category = unicodedata.category(char)
+        if char.isascii():
+            native = False
+            kept.append(char if char.isalnum() else " ")
+        elif category in ("Nd", "Nl") or (category[0] == "L" and _is_other_script(char)):
+            native = True
+            kept.append(char)
+        elif category in ("Mn", "Mc"):
+            if native:  # vowel signs belong to their letter, Latin accents are dropped
+                kept.append(char)
+        elif native and category[0] in "PSZ":
+            native = False  # a mark after this would belong to no letter
+            kept.append(" ")
+    return unicodedata.normalize("NFC", separator.join("".join(kept).split()))
+
+
+def _is_other_script(char: str) -> bool:
+    modifier = "\u02b0" <= char <= "\u02ff"
+    return not modifier and "LATIN" not in unicodedata.name(char, "")
 
 
 def squish(value: str) -> str:

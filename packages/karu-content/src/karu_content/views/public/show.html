@@ -28,7 +28,7 @@
   {% if tags %}
     <div class="kc-pills">
       {% for tag in tags %}
-        <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug }}{% if list_locale %}&amp;locale={{ list_locale | urlencode }}{% endif %}">#{{ tag.name }}</a>
+        <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}{% if list_locale %}&amp;locale={{ list_locale | urlencode }}{% endif %}">#{{ tag.name }}</a>
       {% endfor %}
     </div>
   {% endif %}

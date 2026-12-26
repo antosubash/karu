@@ -278,3 +278,8 @@ async def test_the_app_says_what_its_roles_may_do(database: str) -> None:
     async with open_panel(database, TeamsPackage(roles=(described, EDITOR))) as (client, _):
         page = (await client.get(f"{PAGE}/new")).assert_ok()
     page.assert_see_text("staff: Refunds orders.").assert_dont_see("editor:</strong>")
+
+
+async def test_roles_without_a_description_have_no_lines(client: Browser) -> None:
+    page = (await client.get(f"{PAGE}/new")).assert_ok()
+    page.assert_dont_see("role-about")

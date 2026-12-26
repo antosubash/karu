@@ -146,9 +146,10 @@ async def test_whoever_takes_their_own_role_is_warned(database: str) -> None:
 async def test_what_is_not_there_is_not_found(client: Browser) -> None:
     ada = await add_user()
     await grant_role(ada, "editor")
-    asked = (f"?user={ada.id}&role=staff", "?user=999&role=editor", "", "?user=%00&role=%00")
+    asked = (f"?user={ada.id}&role=staff", "?user=999&role=editor", "")
     for query in asked:
         (await client.get(f"{PAGE}/show{query}")).assert_not_found()
+    (await client.get(f"{PAGE}/show?user=%00&role=%00")).assert_status(400)
     sent = await about(ada, role="staff")
     (await client.post(f"{PAGE}/remove", data=sent)).assert_not_found()
     assert len(await grants()) == 2

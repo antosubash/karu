@@ -21,7 +21,7 @@ from karu.reverb.handshake import (
     HandshakeRejectedError,
 )
 from karu.web._ws_origin import WS_ORIGIN_REASON, ws_origin_allowed
-from karu.web.asgi import resolve_proxy_context, resolve_reporter
+from karu.web.asgi import has_nul, resolve_proxy_context, resolve_reporter
 from karu.web.body import ASGIReceive
 from karu.web.form import extract_hostname
 from karu.web.reasons import diagnostics_enabled
@@ -240,6 +240,9 @@ async def run_websocket(
     phase: str = "websocket",
 ) -> None:
     """Run ``handler`` in a UnitScope, report its errors, and close the socket when it ends."""
+    if has_nul(str(scope.get("path", "")), scope.get("query_string", b"")):
+        await send({"type": "websocket.close", "code": 1008})
+        return
     closed = False
 
     async def _tracked_send(message: dict[str, Any]) -> None:

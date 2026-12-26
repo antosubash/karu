@@ -104,8 +104,8 @@ async def test_search_takes_the_words_as_they_are() -> None:
 
         found = await client.get("/articles", params={"q": "100%"})
         found.assert_ok().assert_see("100% wool").assert_dont_see("100 sheep")
-        for words in ("x" * 60_000, "\x00"):
-            (await client.get("/articles", params={"q": words})).assert_ok()
+        (await client.get("/articles", params={"q": "x" * 60_000})).assert_ok()
+        (await client.get("/articles", params={"q": "\x00"})).assert_status(400)
 
 
 async def test_nested_sections_are_each_read_once() -> None:

@@ -232,7 +232,9 @@ async def test_a_search_looks_in_text_and_finds_ids(client: Browser) -> None:
     assert await found("0% j") == ["100% juice"]
     assert await found("3") == ["100 juices"]
     assert await found("needle") == []
-    assert await found("x\x00' OR 1=1 --") == []
+    assert await found("x' OR 1=1 --") == []
+    nul = await client.get("/admin/data/blog-posts", params={"q": "x\x00' OR 1=1 --"})
+    nul.assert_status(400).assert_dont_see("Apple")
     assert await found("9" * 30) == []
 
 

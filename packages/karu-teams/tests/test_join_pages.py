@@ -188,7 +188,7 @@ async def test_who_is_in_the_team_already_opens_it(client: Browser) -> None:
     assert role is not None and role.name == "admin"
 
 
-@pytest.mark.parametrize("query", ["", "?token=", "?token=wrong", "?token=%00%ff", "?other=1"])
+@pytest.mark.parametrize("query", ["", "?token=", "?token=wrong", "?token=%ff", "?other=1"])
 async def test_a_link_that_is_no_good(client: Browser, query: str) -> None:
     user = await add_user()
     with client.acting_as(user), client.without_csrf():
@@ -199,6 +199,11 @@ async def test_a_link_that_is_no_good(client: Browser, query: str) -> None:
             sent.assert_status(303)
             (await client.get(sent.headers["location"])).assert_not_found()
             (await client.post(path)).assert_status(303)
+
+
+async def test_a_link_with_a_nul_is_a_bad_request(client: Browser) -> None:
+    with client.acting_as(await add_user()):
+        (await client.get("/join?token=%00%ff")).assert_status(400)
 
 
 async def test_an_expired_link(client: Browser) -> None:

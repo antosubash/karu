@@ -59,8 +59,9 @@ async def test_the_list_finds_teams_by_name_and_slug(client: Browser) -> None:
     for term, found in (("acm", True), (acme.slug[-8:], True), ("_", False), ("%25", False)):
         page = (await client.get(f"/admin/teams?q={term}")).assert_ok()
         assert (acme.slug in page.text) is found, term
-    nothing = await client.get("/admin/teams?q=%00zzz")
+    nothing = await client.get("/admin/teams?q=zzz")
     nothing.assert_ok().assert_see_text("No team has this in its name or slug")
+    (await client.get("/admin/teams?q=%00zzz")).assert_status(400).assert_dont_see(acme.slug)
 
 
 async def test_the_list_has_pages_and_keeps_the_search(client: Browser) -> None:
@@ -384,14 +385,16 @@ async def test_what_is_not_there_or_in_another_team_is_not_found(client: Browser
     team, olga = await _team()
     _, stranger = await _team("Bolt")
     base = f"/admin/teams/{team.slug}/members"
-    for user_id in (str(stranger.id), "999", "", "a%00b", "%27"):
+    for user_id in (str(stranger.id), "999", "", "%27"):
         (await client.get(f"{base}/edit?user={user_id}")).assert_not_found()
+    (await client.get(f"{base}/edit?user=a%00b")).assert_status(400)
     sent = await about(stranger, role="member")
     for action in ("edit", "remove"):
         (await client.post(f"{base}/{action}", data=sent)).assert_not_found()
     for path in ("", "/edit", "/delete", "/members/new", f"/members/edit?user={olga.id}"):
-        for slug in ("nothing", team.id, "a%00b"):
+        for slug in ("nothing", team.id):
             (await client.get(f"/admin/teams/{slug}{path}")).assert_not_found()
+        (await client.get(f"/admin/teams/a%00b{path}")).assert_status(400)
     (await client.post("/admin/teams/nothing/delete")).assert_not_found()
     assert await history() == []
 

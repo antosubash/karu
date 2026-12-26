@@ -157,9 +157,9 @@ async def test_build_asset_handler_serves_and_blocks_escapes(tmp_path: Path) -> 
             "/build/assets/escape.js",
             "/build/assets/missing.js",
             "/build/assets\\app.js",
-            "/build/assets/app.js%00.png",
         ):
             (await client.get(bad)).assert_status(404)
+        (await client.get("/build/assets/app.js%00.png")).assert_status(400)
 
 
 def test_vite_returns_empty_markup_when_unbuilt_in_local_and_testing(

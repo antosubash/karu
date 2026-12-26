@@ -140,9 +140,9 @@ async def test_the_form_first_asks_for_the_tenant(database: str) -> None:
         page = await client.get("/admin/data/invoices/new?company_id=2")
         assert offered(page.text, "customer_id") == ["Bolt&#39;s customer"]
         page.assert_see('<option value="2" selected>Bolt</option>')
-        for wrong in ("x", "99999999999999999999", "%00"):
+        for wrong, status in (("x", 422), ("99999999999999999999", 422), ("%00", 400)):
             page = await client.get(f"/admin/data/invoices/new?company_id={wrong}")
-            page.assert_status(422).assert_dont_see("field-number")
+            page.assert_status(status).assert_dont_see("field-number")
 
 
 async def test_a_new_record_refers_to_its_own_tenant(database: str) -> None:

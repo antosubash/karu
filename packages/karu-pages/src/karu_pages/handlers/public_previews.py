@@ -9,6 +9,7 @@ from karu.web import Request, Response
 
 from karu_pages.models import Page
 from karu_pages.renderer import render_page_response
+from karu_pages.urls import preview_mark
 
 
 async def show(request: Request) -> Response:
@@ -22,7 +23,7 @@ async def show(request: Request) -> Response:
 
     async with db.session(read_only=True) as session:
         page = await session.get(Page, page_id)
-    if page is None:
+    if page is None or request.query_params.get("made") != preview_mark(page):
         raise NotFoundError("Page was not found.")
 
     resp = await render_page_response(

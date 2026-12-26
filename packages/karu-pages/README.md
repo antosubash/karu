@@ -45,14 +45,14 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
   - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
   - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (rate-limited submissions + honeypot, see [Contact form](#contact-form))
 - **Live studio controls:** Desktop / Tablet / Mobile viewport switcher, Undo / Redo (`Ctrl/Cmd+Z`), Layers hierarchy tree, dynamic property inspector (including repeatable item lists), and draft Preview.
-- **Draft & published lifecycle:** Draft pages stay private behind authentication; published pages render clean, light/dark-aware semantic HTML with SEO `<title>`, `<meta name="description">`, and OpenGraph tags.
+- **Draft & published lifecycle:** Draft pages stay private behind authentication; published pages render clean, light/dark-aware semantic HTML with SEO `<title>`, `<meta name="description">`, and OpenGraph tags. The canonical address, `og:url` and the sitemap use `APP_URL`, whichever host a visitor used.
 - **Safe by design:** Strict Content Security Policy (no inline scripts), CSRF-protected editor endpoints, server-side block schema validation, URL scheme allowlisting (`http`, `https`, `mailto`, relative paths only), and Jinja2 autoescaping.
 
 ## The editor
 
 - **Unsaved work stays.** Changes are also kept in the browser's local storage until the server has them, apart for each signed-in person, and offered back after a reload. If the session ends, the editor asks you to sign in in a new tab and then retries.
 - **Refused values** are shown on their block and field. A custom `Component` needs nothing for this: `min_value`, `max_value`, `required` and the other `Prop` rules are enough.
-- **Synced sections** open in the same editor. They have no drafts: saving one changes every page that uses it.
+- **Synced sections** open in the same editor. They have no drafts: saving one changes every page that uses it. A section can show others, up to 20 levels deep. The content of a page renders at most 2,000 blocks and about 5 MB of HTML, and so do its header and its footer; what is beyond that is left out, with a warning in the log.
 - **Admin panel:** when the app also adds `AdminPackage`, the builder's header links to it. Both use the app's session, so one sign-in covers both.
 - **Small screens and keyboards:** on phones and tablets the components and settings open as sheets. Tab moves between blocks, Enter selects one, and Delete removes it.
 

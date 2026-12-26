@@ -27,7 +27,7 @@ from karu_pages.blocks import (
     safe_url,
     validate_blocks,
 )
-from karu_pages.caching import forget_page_cache
+from karu_pages.caching import bump_page_cache_generation
 from karu_pages.chrome import list_chrome_options
 from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import PageDeleted, PageSaved, emit
@@ -169,7 +169,7 @@ async def store(request: Request) -> Response:
             old_input={"title": form.title, "slug": slug, "description": form.description},
         ) from exc
 
-    await forget_page_cache(slug, loc)
+    await bump_page_cache_generation()
     await emit(
         PageSaved(
             page_id=page.id,
@@ -331,8 +331,7 @@ async def update(request: Request) -> Response:
             status=422,
         )
 
-    await forget_page_cache(old_slug, old_locale)
-    await forget_page_cache(page.slug, page.locale)
+    await bump_page_cache_generation()
     if nav_routing_changed:
         await bump_chrome_cache_generation()
     await emit(
@@ -396,7 +395,7 @@ async def destroy(request: Request) -> Response:
         )
         await session.delete(page)
 
-    await forget_page_cache(deleted_slug, deleted_locale)
+    await bump_page_cache_generation()
     if was_published:
         await bump_chrome_cache_generation()
     await emit(PageDeleted(page_id, deleted_slug, deleted_locale, actor_id=actor_id))

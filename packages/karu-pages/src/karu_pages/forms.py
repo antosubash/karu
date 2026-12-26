@@ -118,17 +118,20 @@ async def find_form_block(
     form_id: str,
     *,
     _depth: int = 0,
-    _visited_synced: frozenset[str] = frozenset(),
+    _searched: set[str] | None = None,
+    _level: int = 0,
 ) -> Mapping[str, Any] | None:
-    """Locate a ``form`` block by ``form_id`` across nested slots and synced blocks."""
+    """Locate a ``form`` block by ``form_id``, looking once into each synced section."""
     import sqlalchemy as sa
     from karu import db
 
     from karu_pages.blocks import normalize_slug
+    from karu_pages.limits import MAX_SECTION_LEVELS
     from karu_pages.models import SyncedBlock
 
     if _depth > 6:
         return None
+    searched = _searched if _searched is not None else set()
     for block in blocks:
         if not isinstance(block, Mapping):
             continue
@@ -139,7 +142,8 @@ async def find_form_block(
             raw_props = block.get("props")
             props: Mapping[str, Any] = raw_props if isinstance(raw_props, Mapping) else {}
             synced_slug = normalize_slug(str(props.get("synced_slug") or ""))
-            if synced_slug and synced_slug not in _visited_synced:
+            if synced_slug and synced_slug not in searched and _level < MAX_SECTION_LEVELS:
+                searched.add(synced_slug)
                 async with db.session(read_only=True) as session:
                     synced = (
                         await session.scalars(
@@ -147,11 +151,9 @@ async def find_form_block(
                         )
                     ).first()
                 if synced is not None:
+                    # Its blocks are nested from the start again, as when it is rendered.
                     found = await find_form_block(
-                        synced.blocks or [],
-                        form_id,
-                        _depth=_depth + 1,
-                        _visited_synced=_visited_synced | {synced_slug},
+                        synced.blocks or [], form_id, _searched=searched, _level=_level + 1
                     )
                     if found is not None:
                         return found
@@ -163,7 +165,8 @@ async def find_form_block(
                         children,
                         form_id,
                         _depth=_depth + 1,
-                        _visited_synced=_visited_synced,
+                        _searched=searched,
+                        _level=_level,
                     )
                     if found is not None:
                         return found

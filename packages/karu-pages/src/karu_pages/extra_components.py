@@ -12,6 +12,7 @@ from markupsafe import Markup
 
 from karu_pages.blocks import normalize_slug
 from karu_pages.components import BlockContext, Component, Prop
+from karu_pages.limits import MAX_SECTION_LEVELS, render_budget
 from karu_pages.models import SyncedBlock
 
 _ACTIVE_SYNCED_SLUGS: ContextVar[frozenset[str]] = ContextVar(
@@ -39,10 +40,16 @@ async def _render_synced_block(ctx: BlockContext) -> Markup:
             )
         return Markup("")
 
-    async with db.session(read_only=True) as session:
-        synced = (
-            await session.scalars(sa.select(SyncedBlock).where(SyncedBlock.slug == slug))
-        ).first()
+    if len(active) >= MAX_SECTION_LEVELS:
+        return Markup("")
+
+    with render_budget() as budget:
+        if slug not in budget.sections:
+            async with db.session(read_only=True) as session:
+                budget.sections[slug] = (
+                    await session.scalars(sa.select(SyncedBlock).where(SyncedBlock.slug == slug))
+                ).first()
+        synced = budget.sections[slug]
 
     if synced is None:
         if ctx.editing:

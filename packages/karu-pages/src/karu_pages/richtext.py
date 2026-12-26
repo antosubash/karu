@@ -29,6 +29,8 @@ _EMPTY_MARKUP = Markup("")
 
 def _render_inline(raw: str) -> Markup:
     """Escape ``raw`` and convert safe inline Markdown (code, links, bold, italic)."""
+    raw = raw.replace("\x00", "")
+
     # Extract inline code spans first so markers inside backticks stay literal.
     code_placeholders: list[Markup] = []
 

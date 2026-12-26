@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from karu import require_app, services_of
 from karu.db import NotFoundError
@@ -48,6 +48,29 @@ def page_url_path(slug: str, *, locale: str | None = None, is_homepage: bool = F
 def page_public_url(page: Page) -> str | None:
     """Return the public URL for ``page``, accounting for homepage mounting and locale."""
     return page_url_path(page.slug, locale=page.locale, is_homepage=bool(page.is_homepage))
+
+
+def full_address(page: Page) -> str:
+    """Return the public URL of ``page`` on the host of ``APP_URL``, or ``""`` without one.
+
+    Not on the host of the request: caches and search engines keep the address for everyone.
+    """
+    return on_app_url(page_public_url(page))
+
+
+def on_app_url(path: str | None) -> str:
+    """Return the URL of a page's public ``path`` on the host of ``APP_URL``."""
+    if not path:
+        return ""
+    root = require_app("karu_pages").urls.root
+    base = urlsplit(root).path
+    # A route's path starts with the one of APP_URL already, but the homepage's "/" doesn't.
+    return f"{root}{path.removeprefix(base) if path.startswith(f'{base}/') else path}"
+
+
+def preview_mark(page: Page) -> str:
+    """Return what a preview link names ``page`` with, besides its id."""
+    return page.created_at.isoformat() if page.created_at else ""
 
 
 def admin_path(request: Request) -> str:

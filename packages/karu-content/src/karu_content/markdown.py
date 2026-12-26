@@ -49,7 +49,14 @@ def _keep_bold(state: StateCore) -> None:
     """
     for token in state.tokens:
         if token.type == "inline" and token.children:
-            token.children = [part for child in token.children for part in _bold_parts(child)]
+            children: list[Token] = []
+            autolink = False
+            for child in token.children:
+                if child.type in ("link_open", "link_close"):
+                    # The text of <http://…> is the address itself.
+                    autolink = child.type == "link_open" and child.markup == "autolink"
+                children += [child] if autolink else _bold_parts(child)
+            token.children = children
 
 
 def _bold_parts(token: Token) -> list[Token]:

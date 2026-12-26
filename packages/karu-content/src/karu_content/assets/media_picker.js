@@ -31,7 +31,7 @@
   }
 
   function insert(item) {
-    const alt = (item.alt || "").replace(/[\\`*_[\]<&]/g, "\\$&").replace(/\s+/g, " ");
+    const alt = (item.alt || "").replace(/[\\`*_[\]<&|]/g, "\\$&").replace(/\s+/g, " ");
     body.setRangeText(`![${alt}](${item.url})`, body.selectionStart, body.selectionEnd, "end");
     // Kept in the browser's draft like typed text.
     body.dispatchEvent(new Event("input", { bubbles: true }));

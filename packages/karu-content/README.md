@@ -84,7 +84,7 @@ A page of an entry names the editor who wrote it. For a collection with a byline
 
 ## Authoring modes
 
-1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, pictures, tables, and emphasis (CommonMark with tables, without indented code blocks and underlined headings). HTML in the text is shown as text, and addresses of links and pictures are checked. **Insert picture** picks or uploads a picture of the page builder's media library. It is there when pages have a `public_path` and the editor may use the builder. Deleting a picture in the builder breaks the articles that show it.
+1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, pictures, tables, and emphasis (CommonMark with tables, without indented code blocks, underlined headings and `[name]: address` references). All the tables of one text can have 5,000 cells together; past that, a table is shown as text. HTML in the text is shown as text, and addresses of links and pictures are checked. **Insert picture** picks or uploads a picture of the page builder's media library. It is there when pages have a `public_path` and the editor may use the builder. Deleting a picture in the builder breaks the articles that show it.
 2. **Visual Page Builder & Forms:** Click **Open Visual Page Builder** on any entry to edit its `blocks` inline using `karu-pages`'s drag-and-drop studio — including live `form` blocks (standalone `forms` collections or embedded forms in any entry) whose submissions flow into Page Builder's Submissions dashboard.
 3. **Markdown files (`.md`):** Place files under `content/<collection>/<slug>.md` with YAML (`---`) or TOML (`+++`) frontmatter and run:
 

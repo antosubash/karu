@@ -93,3 +93,7 @@ def test_escaped_stars_stay_stars() -> None:
 
 def test_a_picture_description_is_plain_text() -> None:
     assert strip_markdown(r"![map \[1\]](/a.png)") == "map [1]"
+
+
+def test_the_stars_of_a_shown_address_stay() -> None:
+    assert ">http://a.com/**x**</a>" in render_markdown("<http://a.com/**x**>")

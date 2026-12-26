@@ -14,6 +14,10 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
+#: resources/js/pages/Notes.tsx
+msgid "A note from when you were offline was not accepted."
+msgstr "Una nota que guardaste sin conexión no fue aceptada."
+
 #: resources/js/pages/Welcome.tsx
 msgid "An async-first, batteries-included Python web framework powered by Inertia v3, React, TypeScript, Tailwind CSS, and Vite."
 msgstr "Un framework web de Python asíncrono y con todo incluido, basado en Inertia v3, React, TypeScript, Tailwind CSS y Vite."
@@ -37,6 +41,10 @@ msgstr "Contenido"
 #: resources/js/pages/Chat.tsx resources/js/pages/Welcome.tsx
 msgid "Chat"
 msgstr "Chat"
+
+#: resources/js/pages/Notes.tsx
+msgid "Correct it"
+msgstr "Corregirla"
 
 #: resources/js/pages/Notes.tsx
 msgid "Create a note"
@@ -87,6 +95,10 @@ msgid "Save note"
 msgstr "Guardar nota"
 
 #: resources/js/pages/Notes.tsx
+msgid "Saved on this device. It is sent when you are online."
+msgstr "Guardada en este dispositivo. Se enviará cuando haya conexión."
+
+#: resources/js/pages/Notes.tsx
 msgid "Saving..."
 msgstr "Guardando..."
 
@@ -127,6 +139,7 @@ msgid "The requested page could not be rendered."
 msgstr "No se ha podido mostrar la página solicitada."
 
 #: resources/js/components/FlashBanner.tsx resources/js/hooks/useChat.ts
+#: resources/js/pages/Notes.tsx
 msgid "The server could not be reached. Please try again."
 msgstr "No se pudo conectar con el servidor. Vuelve a intentarlo."
 

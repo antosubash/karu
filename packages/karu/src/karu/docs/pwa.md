@@ -23,7 +23,7 @@ Then add `pwa_head()` to the `<head>` of your layout, after the tags of `head()`
 
 It writes nothing when the app has no `pwa`, so layouts can always call it. It works beside `head()` and `{{ inertia_head }}`, which write your brand's icons: `pwa_head()` adds only the icons that the brand and `HeadConfig` don't have.
 
-A layout without icon tags of its own, such as a package's, calls `pwa_head(brand=brand)`. It writes that brand's icons too, also when the app has no `pwa`. On a page written in another language than the visitor's, add `language=`, such as `pwa_head(brand=brand, language=page_locale)`. The tags never depend on who asks, so a cached page stays the same for everyone. The layouts of `karu-admin`, `karu-teams`, `karu-pages` and `karu-content` call it already, so their pages need nothing.
+A layout without icon tags of its own, such as a package's, calls `pwa_head(brand=brand)`. It writes that brand's icons too, also when the app has no `pwa`. On a page written in another language than the visitor's, add `language=`, such as `pwa_head(brand=brand, language=page_locale)`. On a [`shareable()`](http-and-routing.md) page, and on one without a session, the tags are the same for everyone, so a cache can keep the page. On a page with a session they also say whose page it is, for the [forms that wait](#forms-that-wait-for-a-connection), and make the response `private`. The layouts of `karu-admin`, `karu-teams`, `karu-pages` and `karu-content` call it already, so their pages need nothing.
 
 Then add the parts people see, if you want them: the buttons and the notice below.
 
@@ -101,6 +101,112 @@ const { online, canInstall, install } = usePwa();
 
 For an app you have, copy those files and `resources/js/lib/karuPwa.ts` from a new app. Don't put `data-pwa-install` on a React button that calls `install()` itself: Karu would ask twice.
 
+## Forms That Wait for a Connection
+
+Mark a form with `data-pwa-queue`, and it is kept on the device when the server can't be reached. It is sent when the connection is back:
+
+```html
+<form method="post" action="/orders" data-pwa-queue="New order">
+  {{ csrf_field() }}
+  <input name="item" required>
+  <button>Order</button>
+</form>
+<p role="status" data-pwa-queue-status="waiting" hidden>Saved on this device. It is sent when you are online.</p>
+<p role="status" data-pwa-queue-status="sent" hidden>Everything is sent.</p>
+<p role="alert" data-pwa-queue-status="refused" hidden>One of your forms was not accepted.</p>
+<p role="alert" data-pwa-queue-status="failed" hidden>You are offline, and this form could not be saved.</p>
+```
+
+With a connection, nothing changes: the browser submits the form itself, with your redirect and messages. Karu only asks first whether the server answers.
+
+New apps have `OncePerSubmission()` in the middleware of their pages. In an app you have, add it to the routes of your forms, after the session and the CSRF check:
+
+```python
+from karu.pwa import OncePerSubmission
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+
+web = (EncryptCookies(), StartSession(), ValidateCSRFToken(), OncePerSubmission())
+```
+
+It is for the case that the connection breaks before the answer arrives. The browser then sends the form again with the same id, and the middleware answers without running your handler a second time. A handler that failed can run again. The ids are in the [cache](integrations-and-io.md), so with more than one process use a cache store that they share.
+
+### What Happens to a Form
+
+| Answer | The form |
+| --- | --- |
+| Success or a redirect | Is sent, and deleted from the device |
+| 422 and other 4xx | Stays in the list with the message, until the person corrects or deletes it |
+| No answer, 429 or 5xx | Waits for the next attempt |
+
+Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
+
+Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again.
+
+A person has room for 50 forms of up to 1 MB each. After 7 days, a form is deleted, sent or not. So show the ones that wait, and don't use this for what must not get lost.
+
+### Whose Form It Is
+
+- Each form belongs to the user who was signed in on its page, or to guests. It is sent only while that same user is signed in.
+- When a session expires, its forms wait for the next login of the same user. When a user **logs out, their forms are deleted**.
+- The worker asks at `/_karu/pwa/session` who is signed in, below `SESSION_PATH` if you set one. This address uses the `EncryptCookies()` and `StartSession()` of your global middleware or of the first page in `Routes(web=...)` that has a session. While it can't read the visitor's session, forms wait. A page whose `StartSession()` has another store or other settings keeps no forms.
+- A visitor whose session has expired, but who has a remember cookie, may be a user. On a page that doesn't check it, a form is not kept but stays filled in, and `failed` shows. Add `via(lambda r: r.app.session_guard.authenticate_request(r)).optional()` to such pages, as `karu new --auth` does.
+- Every form is sent with a fresh CSRF token, which belongs to one login. So keep `ValidateCSRFToken()` on these routes, without exceptions.
+- This works with logins in the session, from `SessionGuard`. A [`shareable()`](http-and-routing.md) page doesn't know its user, so it keeps no forms.
+- The forms are not encrypted on the device. Someone who can use the browser's developer tools there can read them.
+
+A form with a password, a file, or a field for a card number or a one-time code is **never stored**, also when a "show password" button has made a text field of the password. It is submitted as usual, and without a connection the browser shows its own error. Mark other fields that must not stay on the device with `data-pwa-private`, or the whole form.
+
+### From Your Own Scripts
+
+An Inertia app has forms of its own, so it asks and then queues:
+
+```js
+if (await karuPwa.connected()) form.post("/orders");
+else await karuPwa.queue({ url: "/orders", data: form.data, label: "New order" });
+```
+
+`queue()` takes `url`, `method` (`"POST"`), `data` (an object, which is sent as JSON, or a `FormData`) and `label`. It resolves to the id of the form, and throws an error if the form can't be stored. Don't give it passwords: it can't tell.
+
+You can also send first, and queue when that fails. The server may have handled the form by then, so send an id of your own and give it to `queue()` too. `OncePerSubmission()` then handles the form once:
+
+```js
+const id = crypto.randomUUID();
+form.post("/orders", {
+  headers: { "X-Karu-Submission": id },
+  onNetworkError: () => {
+    void karuPwa.queue({ id, url: "/orders", data: form.data, label: "New order" });
+    return false; // no "networkError" event
+  },
+});
+```
+
+- `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. A refused one also has `status`, `message` and `errors`.
+- `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is. To correct one, fill a form with its `data` and discard it.
+- `karuPwa.state.queue` has the numbers `waiting` and `refused`. The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
+- A stored form of the page is emptied. To do something else, listen to its `karu:queued` event and call `preventDefault()`.
+
+## Sharing Into the App
+
+An installed app can be in the share menu of the device. This works in Chromium browsers, such as Chrome on Android:
+
+```python
+from karu.pwa import PWA, ShareTarget
+
+pwa = PWA(share_target=ShareTarget("/share", files=("image/*", ".pdf")))
+```
+
+Add a `GET` route for `/share`. It gets `title`, `text` and `url` in the query, and any of them can be missing. Android often puts a link in `text`. Show a form with these values and store nothing yet: every website can link to this address, so the person must confirm.
+
+Leave out `files` if you only want text and links. With `files`, the page takes what was shared from an input of its form:
+
+```html
+<input type="file" name="photos" accept="image/*,.pdf" multiple data-pwa-shared-files>
+```
+
+In your own scripts, and in an Inertia app, `await karuPwa.sharedFiles()` returns the `File` objects, or an empty list.
+
+The files don't go to your server by themselves. The device sends them to `/_karu/pwa/share`, which only the service worker answers, so your own forms can post to `/share`. The worker keeps the files on the device and opens the page, and your form then uploads them with its CSRF token. They are deleted from the device once the page has them, when somebody logs out, and after an hour, at the next visit. A page that is loaded again doesn't get them a second time. There is room for 50 MB: newer files take the place of older ones that no page has taken, and when more is shared at once, the page opens without files. Check the type and size on the server as for every [upload](validation-and-security.md): what is in `files` is only a request to the device.
+
 ## Content Security Policy
 
 Karu's default policy needs no change. If you set a stricter one, allow the app itself:
@@ -111,4 +217,4 @@ script-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'
 
 ## Turn It Off
 
-A service worker stays in the browsers of people who visited. To take it away, set `PWA(enabled=False)`: at their next visit it deletes what it stored and removes itself. Remove `pwa=` some weeks later.
+A service worker stays in the browsers of people who visited. To take it away, set `PWA(enabled=False)`: at their next visit it deletes what it stored, also forms that were not sent yet, and removes itself. Remove `pwa=` some weeks later.

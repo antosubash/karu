@@ -12,15 +12,27 @@ from typing import TYPE_CHECKING, Any, Final
 
 from markupsafe import Markup
 
-from karu._internal.errors import NotFoundError
+from karu._internal.errors import ForbiddenError, NotFoundError
 from karu._internal.json import encode_client_json
+from karu._internal.response_hooks import add_response_hook
+from karu._internal.scope import current_unit
 from karu.i18n._translate import current_locale, tr, use_locale
 from karu.pwa.config import PWA
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
-from karu.pwa.manifest import app_names, build_manifest
+from karu.pwa.manifest import SHARE_PATH, app_names, build_manifest
+from karu.pwa.owner import logout_cookies, owner_marks, session_print, signed_in_key
+from karu.pwa.session import SESSION_PATH, MountedPwa, PageSession
+from karu.session._encrypt import queue_readable_cookie
+from karu.session.middleware import (
+    EncryptCookies,
+    StartSession,
+    has_unread_session,
+    leave_session_alone,
+)
 from karu.web._page import built_in_page
+from karu.web.asgi import mark_private
 from karu.web.request import Request
-from karu.web.response import Response, html
+from karu.web.response import Response, html, json_response
 
 if TYPE_CHECKING:
     from karu.app import App
@@ -35,6 +47,9 @@ MANIFEST_PATH: Final = "/manifest.webmanifest"
 WORKER_PATH: Final = "/sw.js"  # at the root, because a worker only sees what is below it
 OFFLINE_PATH: Final = "/offline"
 ICON_PATH: Final = "/_karu/icons"
+CLIENT_FILES: Final = ("pwa.js", "pwa-queue.js")
+SHARE_FILE: Final = "pwa-share.js"  # only for an app that takes files
+WORKER_FILES: Final = ("sw.js", "sw-store.js", "sw-queue.js")
 _FOREVER: Final = "public, max-age=31536000, immutable"
 
 
@@ -62,9 +77,10 @@ def resolve_pwa(options: Any, config: Any) -> PWA | None:
 class PwaRuntime:
     """An app's ``PWA`` with the parts that are made from the brand."""
 
-    def __init__(self, app: App, pwa: PWA) -> None:
+    def __init__(self, app: App, mounted: MountedPwa) -> None:
         self._app = app
-        self.pwa = pwa
+        self.pwa = mounted.pwa
+        self._session = mounted.session
 
     @cached_property
     def icons(self) -> DrawnIcons:
@@ -91,8 +107,11 @@ class PwaRuntime:
         """The tags for ``<head>``. Without them, pages work as before but can't be installed.
 
         ``brand`` is for a layout without icon tags of its own, such as a package's: its icons
-        are written here. ``language`` is the page's, when it isn't the visitor's. Nothing here
-        depends on who asks, so a cached page stays the same for everyone.
+        are written here. ``language`` is the page's, when it isn't the visitor's.
+
+        On a page with a session, the tags also say whose page it is, and the response becomes
+        ``private``. On a ``shareable()`` page, and on one without a session, they are the same
+        for everyone.
         """
         shown = brand or self._app.brand
         with use_locale(language) if language else nullcontext():
@@ -116,12 +135,46 @@ class PwaRuntime:
         for color in shown.theme_colors():
             media = f' media="{escape(color.media)}"' if color.media else ""
             tags.append(f'<meta name="theme-color" content="{escape(color.color)}"{media}>')
+        tags.append(self._owner_tag())
         tags.append(self.script())
-        return Markup("\n".join(tags))  # noqa: S704
+        return Markup("\n".join(filter(None, tags)))  # noqa: S704
+
+    def _owner_tag(self) -> str:
+        """Say whose page this is, for the forms it keeps. A page for everyone doesn't say it.
+
+        Without ``content``, it can't be told, or the worker would ask about another session. A
+        form of such a page is not kept, but stays filled in.
+        """
+        unit = current_unit()
+        request = unit.request if unit is not None else None
+        if unit is None or request is None or request.session is None or request.is_shareable:
+            return ""
+        add_response_hook(unit, mark_private)
+        known = self._session is not None and self._session.is_of_this_request()
+        key = signed_in_key(request) if known else None
+        content = "" if key is None else f' content="{owner_marks(self._app, key)[0]}"'
+        login = session_print(request.session)
+        return f'<meta name="karu-user"{content} data-session="{login}">'
+
+    def forget_forms(self, user_key: str) -> None:
+        """Have the browser delete what it keeps for this user, who has just logged out."""
+        if self.pwa.enabled:
+            for cookie in logout_cookies(self._app, user_key):
+                queue_readable_cookie(cookie)
+
+    @property
+    def _takes_files(self) -> bool:
+        return self.pwa.share_target is not None and bool(self.pwa.share_target.files)
+
+    def _client_files(self) -> tuple[str, ...]:
+        return (*CLIENT_FILES, SHARE_FILE) if self._takes_files else CLIENT_FILES
 
     def script(self) -> str:
-        source = escape(self.asset_url("pwa.js"))
-        return f'<script src="{source}" data-worker="{WORKER_PATH}" defer></script>'
+        return "\n".join(
+            f'<script src="{escape(self.asset_url(name))}" data-worker="{WORKER_PATH}" defer>'
+            "</script>"
+            for name in self._client_files()
+        )
 
     def manifest(self) -> bytes:
         return encode_client_json(build_manifest(self.pwa, self._app.brand, icon_url=self.icon_url))
@@ -142,16 +195,20 @@ class PwaRuntime:
     def _make_worker(self) -> str:
         if not self.pwa.enabled:
             return (ASSETS_DIR / "sw-remove.js").read_text(encoding="utf-8")
-        script = (ASSETS_DIR / "sw.js").read_text(encoding="utf-8")
-        settings = {
+        names = (*WORKER_FILES, "sw-share.js") if self._takes_files else WORKER_FILES
+        script = "\n".join((ASSETS_DIR / name).read_text("utf-8") for name in names)
+        settings: dict[str, Any] = {
             "offline": OFFLINE_PATH,
+            "session": self._session.path if self._session is not None else SESSION_PATH,
             "shell": [
                 self._app.theme_stylesheet.url,
-                self.asset_url("pwa.js"),
+                *(self.asset_url(name) for name in self._client_files()),
                 self.icon_url(f"icon-{ICON_SIZES[0]}"),
             ],
             "precache": list(self.pwa.precache),
         }
+        if self._takes_files and self.pwa.share_target is not None:
+            settings["share"] = {"at": SHARE_PATH, "opens": self.pwa.share_target.action}
         digest = hashlib.sha256(encode_client_json(settings) + script.encode())
         for locale in self._app.translations.locales:
             with use_locale(locale):
@@ -221,7 +278,56 @@ async def _icon(request: Request) -> Response:
     )
 
 
-def mount_pwa_routes(router: Router, pwa: PWA) -> None:
+async def _session(request: Request) -> Response:
+    """Tell the worker who is signed in and with which CSRF token.
+
+    A login and a logout replace the token. So a form sent with this one is refused if somebody
+    else has signed in meanwhile.
+
+    The browser may be on a page with another session, and both sessions put their token in the
+    ``XSRF-TOKEN`` cookie. So cookies are only sent when this request has changed the session.
+    """
+    if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        raise ForbiddenError
+    app, session = request.app, request.session
+    if session is None or has_unread_session(request):
+        return _unknown()
+    if app.users is not None:
+        await _check_login(app.session_guard, request)
+    if (key := signed_in_key(request)) is None:
+        return _unknown()
+    answer = {
+        "owners": owner_marks(app, key),
+        "token": session.token(),
+        "session": session_print(session),
+    }
+    if session.is_stored and not session.is_dirty:
+        leave_session_alone()
+    session.reflash()  # messages are for the next page
+    return json_response(answer).with_header("Cache-Control", "no-store")
+
+
+async def _check_login(guard: Any, request: Request) -> None:
+    """Drop a login that a new password has ended, and use the remember cookie if there is none.
+
+    A login of another guard stays: the remember cookie of this one must not take its place.
+    """
+    await guard._session_user(request)
+    if guard._session_user_key(request) is None:
+        await guard.authenticate_request(request)
+
+
+def _unknown() -> Response:
+    """Say that it can't be told who asks, which is not the same as a guest.
+
+    The next page that the visitor opens gives them a new session, if theirs is really over.
+    """
+    leave_session_alone()
+    answer = json_response({"message": "Your session could not be read."}, status=409)
+    return answer.with_header("Cache-Control", "no-store")
+
+
+def mount_pwa_routes(router: Router, pwa: PWA, session: PageSession | None) -> None:
     """Add the addresses that browsers ask for. A turned off ``pwa`` keeps only the worker."""
     routes: dict[str, Any] = {WORKER_PATH: _worker}
     if pwa.enabled:
@@ -236,3 +342,9 @@ def mount_pwa_routes(router: Router, pwa: PWA) -> None:
             bare.get(path, handler).openapi(include_in_schema=False)
 
     router.stack("bare").group(register)
+    if pwa.enabled and session is not None:
+        path = session.path
+        bare = router.stack("bare").without(EncryptCookies, StartSession)
+        bare.middleware(*session.middleware).group(
+            lambda group: group.get(path, _session).openapi(include_in_schema=False)
+        )

@@ -1,6 +1,9 @@
 import type { FormEvent } from "react";
-import { Head, Link, useForm } from "@inertiajs/react";
+import { useEffect, useState } from "react";
+import { HttpNetworkError } from "@inertiajs/core";
+import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useI18n } from "../hooks/useI18n";
+import { usePwa, whenPwaReady } from "../hooks/usePwa";
 
 type NoteItem = {
   id: number;
@@ -18,13 +21,53 @@ export default function Notes({ notes }: NotesProps) {
   const form = useForm({ title: "", body: "" });
   const titleError = form.errors.title?.[0];
   const bodyError = form.errors.body?.[0];
+  const { queue } = usePwa();
+  const [notKept, setNotKept] = useState(false);
+
+  // Show a note that waited for a connection once it is sent.
+  useEffect(
+    () =>
+      whenPwaReady((pwa) => {
+        const onQueue = (event: Event) => {
+          if ((event as CustomEvent<{ state: string }>).detail.state === "sent") router.reload();
+        };
+        pwa.addEventListener("queue", onQueue);
+        return () => pwa.removeEventListener("queue", onQueue);
+      }),
+    [],
+  );
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setNotKept(false);
+    // The connection can break after the note has arrived. With the same id for the second
+    // attempt, OncePerSubmission() doesn't save it twice. Plain http has no randomUUID().
+    const id = window.isSecureContext ? crypto.randomUUID() : undefined;
     form.post("/notes", {
       preserveScroll: true,
+      headers: id ? { "X-Karu-Submission": id } : {},
       onSuccess: () => form.reset(),
+      onNetworkError: (error) => {
+        const pwa = window.karuPwa;
+        if (!id || !pwa || !(error instanceof HttpNetworkError)) return; // the banner says it
+        pwa.queue({ id, url: "/notes", data: form.data, label: _("Notes") }).then(
+          () => form.reset(),
+          () => setNotKept(true),
+        );
+        return false;
+      },
     });
+  }
+
+  /** Put a note that the server refused later back into the form. */
+  async function correct() {
+    const pwa = window.karuPwa;
+    const refused = (await pwa?.queued())?.find((note) => note.state === "refused");
+    if (!pwa || !refused) return;
+    const { title, body } = refused.data;
+    form.setData({ title: String(title ?? ""), body: String(body ?? "") });
+    form.setError(refused.errors ?? {});
+    await pwa.discard(refused.id);
   }
 
   return (
@@ -99,6 +142,22 @@ export default function Notes({ notes }: NotesProps) {
             <button type="submit" disabled={form.processing}>
               {form.processing ? _("Saving...") : _("Save note")}
             </button>
+            {notKept ? (
+              <p role="alert">{_("The server could not be reached. Please try again.")}</p>
+            ) : null}
+            {queue?.waiting ? (
+              <p role="status" className="mt-3 text-sm text-ink-muted">
+                {_("Saved on this device. It is sent when you are online.")}
+              </p>
+            ) : null}
+            {queue?.refused ? (
+              <p role="alert">
+                {_("A note from when you were offline was not accepted.")}{" "}
+                <button type="button" onClick={() => void correct()}>
+                  {_("Correct it")}
+                </button>
+              </p>
+            ) : null}
           </form>
         </section>
 

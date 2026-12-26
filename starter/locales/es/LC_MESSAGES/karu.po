@@ -761,6 +761,9 @@ msgstr "Esta conversación no está actualizada. Recárgala y vuelve a intentarl
 msgid "This endpoint requires a user, not a program API token."
 msgstr "Esta dirección necesita un usuario, no el token de API de un programa."
 
+msgid "This form is still being handled."
+msgstr "Este formulario todavía se está procesando."
+
 msgid "This is the code to choose a new password:"
 msgstr "Este es el código para elegir una contraseña nueva:"
 

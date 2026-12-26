@@ -163,6 +163,8 @@ class SessionGuard[U: Authenticatable]:
         self._remember_for = max(60, int(remember_for))
         self._cookie_name = cookie_name
         self._queued_key = f"karu_auth_remember_cookie:{cookie_name}"
+        # Of this guard alone, because the guards of other users can have the same cookie name.
+        self._refused_key = f"karu_auth_remember_refused:{id(self)}"
 
     def _get_hasher(self) -> Hasher:
         return self._hasher if self._hasher is not None else require_app("SessionGuard").hasher
@@ -274,6 +276,16 @@ class SessionGuard[U: Authenticatable]:
             return None
         return sent
 
+    def may_be_remembered(self, request: Request) -> bool:
+        """Return True if the request has a remember cookie that this guard hasn't checked yet.
+
+        ``authenticate_request()`` checks it, and then either logs its user in or ignores it.
+        """
+        unit = current_unit()
+        if unit is not None and unit.get_extra(self._refused_key):
+            return False
+        return self._read_remember_cookie(request) is not None
+
     def _is_remembered(self, request: Request, u: Authenticatable) -> bool:
         """Return True if the request's remember cookie was issued to ``u`` and still counts."""
         sent = self._read_remember_cookie(request)
@@ -328,6 +340,8 @@ class SessionGuard[U: Authenticatable]:
         with reading_from_primary():  # a replica may not know yet that a logout cancelled it
             found = await self._load_user(sent["id"])
         if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
+            if (unit := current_unit()) is not None:
+                unit.set_extra(self._refused_key, True)
             return None
         await self._start_session(request, found)
         set_current_user(found, remember=True)
@@ -482,6 +496,8 @@ class SessionGuard[U: Authenticatable]:
         forget = self._queue_forget_cookie(request)
         for key in {former, user_key(current) if current is not None else None} - {None}:
             await disconnect_after_login_ends(str(key))
+            if (pwa := getattr(request.app, "pwa", None)) is not None:
+                pwa.forget_forms(str(key))
         try:
             await self._dispatch(request, LoggedOut(user=current))
         except Exception as exc:  # raising here would keep the old session cookie in the browser

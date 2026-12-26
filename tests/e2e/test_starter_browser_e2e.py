@@ -268,6 +268,7 @@ async def test_a_form_says_when_the_server_cannot_be_reached(
     page, _console_errors, _page_errors = browser_page
     await page.goto(f"{base_url}/notes", wait_until="networkidle")
     alert = page.get_by_role("alert").get_by_text("The server could not be reached.")
+    await page.evaluate("window.karuPwa = undefined")  # as in an app without a service worker
     await page.locator("#note-title").fill("Typed while offline")
     await page.context.set_offline(True)
     await page.get_by_role("button", name="Save note").click()
@@ -288,6 +289,63 @@ async def test_a_form_says_when_the_server_cannot_be_reached(
         "document.dispatchEvent(new CustomEvent('inertia:success', { detail: {} }))"
     )
     await alert.wait_for(state="detached")
+
+
+@pytest.mark.e2e
+async def test_a_note_waits_for_a_connection(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await page.goto(f"{base_url}/notes", wait_until="networkidle")
+    await page.wait_for_function("navigator.serviceWorker.controller !== null")
+    save = page.get_by_role("button", name="Save note")
+    waiting = page.get_by_text("Saved on this device.")
+
+    # The note arrives, but its answer doesn't. It is sent again, and saved once.
+    await page.evaluate("""() => {
+      const send = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.send = function (body) {
+        XMLHttpRequest.prototype.send = send;
+        const { onerror } = this;
+        this.onload = () => onerror.call(this);
+        return send.call(this, body);
+      };
+    }""")
+    await page.locator("#note-title").fill("Arrived")
+    await save.click()
+    await page.get_by_role("heading", name="Arrived").wait_for()
+    await waiting.wait_for(state="detached")
+    assert await page.locator("#note-title").input_value() == ""
+
+    await page.context.set_offline(True)
+    await page.locator("#note-title").fill("Typed while offline")
+    await save.click()
+    await waiting.wait_for()
+    assert await page.locator("#note-title").input_value() == ""
+    assert await page.get_by_text("The server could not be reached.").count() == 0
+    await page.context.set_offline(False)
+    await page.get_by_role("heading", name="Typed while offline").wait_for()
+    await waiting.wait_for(state="detached")
+
+    await page.context.set_offline(True)
+    await page.locator("#note-title").fill(" ")
+    await page.locator("#note-body").fill("Without a title")
+    await save.click()
+    await waiting.wait_for()
+    await page.context.set_offline(False)
+    await page.get_by_role("button", name="Correct it").click()
+    await page.get_by_text("Title is required.").wait_for()
+    assert await page.locator("#note-body").input_value() == "Without a title"
+    await page.locator("#note-title").fill("Corrected")
+    await save.click()
+    await page.get_by_role("heading", name="Corrected").wait_for()
+
+    async with app.db.session(read_only=True) as session:
+        titles = (await session.scalars(sa.select(Note.title).order_by(Note.id))).all()
+    assert list(titles) == ["Arrived", "Typed while offline", "Corrected"]
+    assert page_errors == []
 
 
 @pytest.mark.e2e

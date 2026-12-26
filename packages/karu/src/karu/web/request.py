@@ -165,8 +165,12 @@ class Request(RequestExtMixin):
     @property
     def cookies(self) -> dict[str, str]:
         if self._cookies is None:
-            self._cookies = cookie_parser("; ".join(self._headers.getlist("cookie")))
+            self._cookies = self.sent_cookies()
         return self._cookies
+
+    def sent_cookies(self) -> dict[str, str]:
+        """The cookies as the browser sent them, also those ``EncryptCookies`` can't decrypt."""
+        return cookie_parser("; ".join(self._headers.getlist("cookie")))
 
     @property
     def query_params(self) -> QueryParams:

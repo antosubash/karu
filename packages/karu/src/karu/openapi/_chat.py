@@ -29,7 +29,7 @@ class ChatRequest(TypedDict):
     trigger: Literal["submit-message", "regenerate-message"]
     id: str
     messages: list[ChatMessage]
-    messageId: NotRequired[str]
+    messageId: NotRequired[str | None]
 
 
 def is_chat(func: ast.expr, resolve: Callable[[ast.AST], Any]) -> bool:

@@ -27,6 +27,7 @@ __all__ = [
     "ensure_security_headers",
     "extract_http_headers",
     "handle_lifespan",
+    "has_nul",
     "is_api_path",
     "keep_cookies_private",
     "keep_private_page_unstored",
@@ -72,6 +73,11 @@ def is_api_path(path: str, api_prefix: str | None) -> bool:
     if norm == "/":
         return False
     return path == norm or path.startswith(f"{norm}/")
+
+
+def has_nul(path: str, query_string: bytes) -> bool:
+    """Whether a path or query holds a NUL character, which PostgreSQL text can't store."""
+    return "\x00" in path or b"%00" in query_string or b"\x00" in query_string
 
 
 def ensure_security_headers(resp: Response) -> Response:

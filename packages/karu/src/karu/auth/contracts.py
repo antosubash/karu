@@ -107,6 +107,10 @@ class Users[U](Protocol):
 class EmailVerifier[U](Protocol):
     """Optional ``Users`` capability that ``verify_email_request`` stores verifications with."""
 
-    async def mark_email_as_verified(self, user: U) -> None:
-        """Mark ``user``'s email as verified and persist it."""
+    async def mark_email_as_verified(self, user: U) -> bool | None:
+        """Mark ``user``'s email as verified and persist it.
+
+        Return ``False`` and store nothing if another address than ``user``'s is stored, because
+        it was changed meanwhile. Check it in the same transaction as the write.
+        """
         ...

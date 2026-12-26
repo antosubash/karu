@@ -6,9 +6,10 @@ import hashlib
 import math
 import secrets
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
-from karu._internal.clock import clock_timestamp
+from karu._internal.clock import clock_timestamp, ensure_utc
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.json import decode_json, encode_json, encode_json_str
 from karu._internal.scope import current_unit, reading_from_primary, require_app
@@ -90,6 +91,9 @@ def _login_message(u: Authenticatable, purpose: str) -> bytes:
     """What a login proof covers. It holds the password hash, so a new password ends every login,
     and the user type, so user 1 of one table is never taken for user 1 of another."""
     parts = [purpose, user_type_name(u), str(u.auth_id()), u.auth_password()]
+    if not u.auth_password() and isinstance(made := getattr(u, "created_at", None), datetime):
+        # Without a hash, only this tells the account from a later one that got the same id.
+        parts.append(ensure_utc(made).isoformat())
     if purpose == _REMEMBER:
         parts.append(u.remember_token() or "")  # so that logout() can cancel the cookies
     return encode_json(parts)

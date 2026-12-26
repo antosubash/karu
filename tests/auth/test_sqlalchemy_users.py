@@ -158,7 +158,14 @@ def _member_users(db: DB, model_cls: type[Any] = Member) -> ModelUsers[Any]:
 async def test_users_contract(handle: DB, model_cls: type[Member]) -> None:
     ada = await _add(handle, model_cls(email="ada@x.test", pw_hash="$first"))
     users = _member_users(handle)
-    await contract_users_provider(users, existing_user=ada, existing_email="ada@x.test")
+
+    async def change_email(user: Any, email: str) -> None:
+        async with handle.session() as session:
+            (await session.get_one(Member, user.id)).email = email
+
+    await contract_users_provider(
+        users, existing_user=ada, existing_email="ada@x.test", change_email=change_email
+    )
     assert type(await users.find_by_id(ada.id)) is model_cls
 
 
@@ -193,6 +200,8 @@ async def test_users_of_subclasses_have_all_their_columns(handle: DB) -> None:
     assert isinstance(stored, Owner) and stored.share == 50
     assert await users.update_password(owner, "$2")
     assert (await _stored(users, owner)).auth_password() == "$2"
+    assert await users.mark_email_as_verified(owner)
+    assert (await _stored(users, owner)).has_verified_email()
 
 
 async def test_deleted_users_are_not_found(handle: DB) -> None:
@@ -219,6 +228,18 @@ async def test_saving_a_user_later_does_not_bring_back_an_old_password(handle: D
         ada.name = "Ada"
     stored = await _stored(users, ada)
     assert (stored.name, stored.pw_hash) == ("Ada", "$third")
+
+
+async def test_an_address_that_was_changed_meanwhile_is_not_verified(handle: DB) -> None:
+    ada = await _add(handle, Member(email="ada@x.test", pw_hash="$first"))
+    users = _member_users(handle)
+    await handle.table("sa_members").update({"mail_addr": "new@x.test"})
+    assert await users.mark_email_as_verified(ada) is False
+    assert not ada.has_verified_email()
+    stored = await _stored(users, ada)
+    assert stored.email == "new@x.test" and not stored.has_verified_email()
+    assert await users.mark_email_as_verified(stored) is True
+    assert (await _stored(users, ada)).has_verified_email()
 
 
 async def test_only_the_changed_column_is_written(handle: DB) -> None:

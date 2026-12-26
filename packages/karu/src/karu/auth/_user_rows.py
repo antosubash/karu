@@ -108,8 +108,13 @@ class UserRows:
 
         return loaded_columns(user)
 
-    async def save(self, db: Any, user: Any, changes: Mapping[str, Any]) -> None:
-        """Write fields that already have their new value on ``user``."""
+    async def save(
+        self, db: Any, user: Any, changes: Mapping[str, Any], *, unless_changed: str
+    ) -> bool:
+        """Write fields that already have their new value on ``user``.
+
+        Return ``False`` if the row has another value than ``user`` in ``unless_changed``.
+        """
         from karu.orm._records import save_changes
 
-        await save_changes(db, user, changes)
+        return await save_changes(db, user, changes, unless_changed=unless_changed)

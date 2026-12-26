@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.callables import call_with_accepted
+from karu._internal.routepattern import WEBSOCKET_METHOD
 from karu.config.models import Config, CORSConfig
 from karu.log.logger import LogHandler
 from karu.middleware.base import MiddlewareStack, MiddlewareStacks
@@ -23,6 +25,8 @@ from karu.web.errors import Errors, combine_error_renderers, combine_error_repor
 if TYPE_CHECKING:
     from karu.pwa.session import MountedPwa
     from karu.routing.group import Route
+
+_LIVE_ASSETS = Path(__file__).parent / "broadcast" / "assets"
 
 __all__ = [
     "build_middleware_stacks",
@@ -214,6 +218,8 @@ def register_and_validate_routes(
             errors.append(exc)
 
     pwa = _mount_pwa(router, options, cfg, registrar, errors, stacks, own_routes)
+    if any(WEBSOCKET_METHOD in route.methods for route in router.routes):
+        registrar.vendor_assets("karu-live", _LIVE_ASSETS)  # the client for its channels
     if registrar.vendor_asset_dirs:
 
         async def _serve_vendor_asset(request: Any) -> Any:

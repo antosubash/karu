@@ -137,6 +137,23 @@ Other ways to broadcast:
 
 ## JavaScript Client
 
+A page without a build step, as in a `--jinja` app, uses the same client as plain JavaScript. Karu serves it in every app that has a WebSocket route:
+
+```jinja
+<script src="{{ vendor_asset('karu-live', 'channels.js') }}" defer></script>
+<script src="{{ asset('js/board.js') }}" defer></script>
+```
+
+```javascript
+// public/js/board.js
+const board = karuChannels().private("board.1"); // or karuChannels({ url: "wss://ws.example.com/ws" })
+board.listen("card.moved", (card) => {
+  document.querySelector(`[data-card="${card.id}"]`)?.classList.add("moved");
+});
+```
+
+It has `channel()`, `private()`, `presence()` with `onMembers()`, `notifications()` and `socketId()`, authorizes and reconnects as the one below does, and sends the token from the `XSRF-TOKEN` cookie.
+
 A React app from `karu new` has a small typed client in `resources/js/lib/karuChannels.ts`. It connects to `/ws`, authorizes `private-` and `presence-` channels at `/broadcasting/auth`, reconnects with a growing delay, and shares its socket with [live props](frontend-and-inertia.md#realtime-live-props-karuinertialive).
 
 ```tsx

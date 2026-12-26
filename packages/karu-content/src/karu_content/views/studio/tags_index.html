@@ -29,10 +29,7 @@
         <td>{{ tag.slug }}</td>
         <td>{{ tag.description }}</td>
         <td>
-          <form method="post" action="{{ route('content.tags.destroy', tag.id) }}" class="kc-inline-form">
-            <input type="hidden" name="_token" value="{{ csrf_token() }}">
-            <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete") }}</button>
-          </form>
+          <a class="kc-btn kc-btn-danger" href="{{ route('content.tags.delete', tag.id) }}">{{ _("Delete") }}</a>
         </td>
       </tr>
     {% endfor %}

@@ -1,0 +1,13 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ question }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-card">
+  <h1>{{ question }}</h1>
+  <p>{{ warning }}</p>
+  <form method="post" action="{{ action }}" class="kc-actions">
+    <input type="hidden" name="_token" value="{{ csrf_token() }}">
+    <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete") }}</button>
+    <a class="kc-btn" href="{{ back }}">{{ _("Cancel") }}</a>
+  </form>
+</div>
+{% endblock %}

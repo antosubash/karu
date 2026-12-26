@@ -36,9 +36,6 @@
 </form>
 
 {% if issue %}
-<form method="post" action="{{ route('content.issues.destroy', issue.id) }}">
-  <input type="hidden" name="_token" value="{{ csrf_token() }}">
-  <button type="submit" class="kc-btn kc-btn-danger">{{ _("Delete issue") }}</button>
-</form>
+<p><a class="kc-btn kc-btn-danger" href="{{ route('content.issues.delete', issue.id) }}">{{ _("Delete issue") }}</a></p>
 {% endif %}
 {% endblock %}

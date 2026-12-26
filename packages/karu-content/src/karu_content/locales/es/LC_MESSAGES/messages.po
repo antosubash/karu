@@ -647,3 +647,33 @@ msgstr "Restaurar mis cambios"
 
 msgid "Discard them"
 msgstr "Descartarlos"
+
+msgid "Not found."
+msgstr "No encontrado."
+
+msgid "Delete “{name}”?"
+msgstr "¿Eliminar “{name}”?"
+
+msgid "It goes offline. A snapshot is kept, so you can restore it."
+msgstr "Dejará de publicarse. Se guarda una copia, así que puede restaurarla."
+
+msgid "Delete the issue “{name}”?"
+msgstr "¿Eliminar la edición “{name}”?"
+
+msgid "This can't be undone."
+msgstr "Esto no se puede deshacer."
+
+msgid "Delete the tag “{name}”?"
+msgstr "¿Eliminar la etiqueta “{name}”?"
+
+msgid "Entries lose this tag. This can't be undone."
+msgstr "Las entradas pierden esta etiqueta. Esto no se puede deshacer."
+
+msgid "Remove {name}?"
+msgstr "¿Quitar a {name}?"
+
+msgid "They get no more issues. This can't be undone."
+msgstr "No recibirá más ediciones. Esto no se puede deshacer."
+
+msgid "Cancel"
+msgstr "Cancelar"

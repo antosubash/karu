@@ -47,10 +47,7 @@
         <td>{{ sub.name }}</td>
         <td><span class="kc-badge">{{ sub.status }}</span></td>
         <td>
-          <form method="post" action="{{ route('content.subscribers.destroy', sub.id) }}" class="kc-inline-form">
-            <input type="hidden" name="_token" value="{{ csrf_token() }}">
-            <button type="submit" class="kc-btn kc-btn-danger">{{ _("Remove") }}</button>
-          </form>
+          <a class="kc-btn kc-btn-danger" href="{{ route('content.subscribers.delete', sub.id) }}">{{ _("Remove") }}</a>
         </td>
       </tr>
     {% endfor %}

@@ -27,6 +27,7 @@ from karu_content import (
     ContentEntry,
     ContentPackage,
     ContentSnapshot,
+    ContentTag,
     Field,
     NewsletterIssue,
     Subscriber,
@@ -325,3 +326,32 @@ async def test_a_saved_form_tells_the_next_page_to_drop_its_draft_once() -> None
         assert (
             f'data-kc-saved="kc-draft:{user.id}:entry:{entry_id} ' in (await client.get(url)).text
         )
+
+
+async def test_deleting_asks_first() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token, tags="bread")
+        async with client.app.scope(), db.session() as session:
+            issue = NewsletterIssue(subject="Weekly", body_markdown="Text")
+            reader = Subscriber(email="reader@example.com", status="confirmed")
+            session.add_all([issue, reader])
+            await session.flush()
+            tag_id = (await session.scalars(sa.select(ContentTag.id))).one()
+
+        for listing, path, record_id in (
+            (f"entries/{entry_id}/edit", "entries", entry_id),
+            (f"issues/{issue.id}/edit", "issues", issue.id),
+            ("tags", "tags", tag_id),
+            ("subscribers", "subscribers", reader.id),
+        ):
+            url = f"/content-studio/{path}/{record_id}/delete"
+            listed = (await client.get(f"/content-studio/{listing}")).text
+            assert f'{url}">' in listed and f'action="http://testserver{url}"' not in listed
+            asked = await client.get(url)
+            asked.assert_ok()
+            assert f'{url}"' in asked.text and 'method="post"' in asked.text
+            (await client.get(url)).assert_ok()  # still there
+            (await client.post(url, data={"_token": token})).assert_redirect()
+            (await client.get(url)).assert_not_found()

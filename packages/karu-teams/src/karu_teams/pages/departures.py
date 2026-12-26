@@ -8,12 +8,14 @@ from karu.web import NotFoundError, Request, Response
 
 from karu_teams.current import current_team
 from karu_teams.members import LastOwnerError, leave_team
-from karu_teams.pages.shared import own_rights, team_page, tell, to
+from karu_teams.pages.shared import is_only_owner, own_rights, team_page, tell, to
 
 
 async def create(_request: Request) -> Response:
-    """Ask before someone leaves."""
-    return await team_page("teams::settings/leave", await own_rights())
+    """Ask before someone leaves, or say why the only owner can't."""
+    rights = await own_rights()
+    data = {"is_only_owner": await is_only_owner(rights)}
+    return await team_page("teams::settings/leave", rights, data)
 
 
 async def store(request: Request) -> Response:

@@ -50,6 +50,7 @@ EXPECTED_DOCS = (
     "integrations-and-io.md",
     "localization.md",
     "models-and-factories.md",
+    "pwa.md",
     "realtime.md",
     "structure-and-config.md",
     "testing.md",

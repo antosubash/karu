@@ -92,6 +92,7 @@ The guides ship inside the package, so they match the version you have installed
 - [Build login](packages/karu/src/karu/docs/authentication.md)
 - [Frontend and Inertia](packages/karu/src/karu/docs/frontend-and-inertia.md)
 - [Brand and theme](packages/karu/src/karu/docs/theming.md)
+- [Installable apps](packages/karu/src/karu/docs/pwa.md)
 - [Localization](packages/karu/src/karu/docs/localization.md)
 - [Queues, events, scheduling and console](packages/karu/src/karu/docs/async-and-operations.md)
 - [Durable workflows](packages/karu/src/karu/docs/workflows.md)

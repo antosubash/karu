@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from karu.metrics.config import MetricsConfig
     from karu.notification.types import NotificationChannel
     from karu.openapi.config import OpenAPIConfig
+    from karu.pwa.config import PWA
     from karu.search.types import SearchEngine
     from karu.tracing.otel import OTelConfig
     from karu.view.engine import ViewEngine
@@ -112,6 +113,7 @@ class Options:
     )
     password_rule: Any = None
     brand: Brand | Callable[[Config], Brand] | None = None
+    pwa: PWA | Callable[[Config], PWA | None] | None = None
     head: Any = None
     inertia_version: Any = None
     inertia_ssr: Any = None

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from karu.brand.models import ColorValue, ThemeTokens
 
-__all__ = ["contrast_problems", "contrast_ratio"]
+__all__ = ["contrast_problems", "contrast_ratio", "hex_color"]
 
 _HEX_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 
@@ -55,7 +55,7 @@ def contrast_ratio(first: str, second: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def _shown(value: ColorValue | None, mode: str) -> str | None:
+def hex_color(value: ColorValue | None, mode: str) -> str | None:
     """The hex color of ``value`` in ``mode``, or ``None`` if only a browser can work it out."""
     color = value if value is None or isinstance(value, str) else getattr(value, mode)
     return color if color is not None and _HEX_RE.fullmatch(color) else None
@@ -70,8 +70,8 @@ def contrast_problems(tokens: ThemeTokens) -> list[str]:
     problems: list[str] = []
     for mode in tokens.color_scheme.split():
         for front, back, lowest in _PAIRS:
-            first = _shown(getattr(tokens, front), mode)
-            second = _shown(getattr(tokens, back), mode)
+            first = hex_color(getattr(tokens, front), mode)
+            second = hex_color(getattr(tokens, back), mode)
             if first is None or second is None:
                 continue
             ratio = contrast_ratio(first, second)

@@ -6,11 +6,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from markupsafe import Markup
+
+from karu._internal.errors import StartupError
 from karu._internal.fs import resolve_app_dir
 
 __all__ = [
     "FrontendAppMixin",
     "build_brand",
+    "build_pwa",
     "build_translations",
     "init_frontend_state",
     "reset_frontend_state",
@@ -44,6 +48,28 @@ def build_brand(app: Any) -> Any:
             f"got {type(resolved).__name__}."
         )
     return resolved.with_default_name(app.config.app.name)
+
+
+def build_pwa(app: Any, pwa: Any) -> Any:
+    """Return what serves ``Options.pwa``, or ``None`` without it."""
+    if pwa is None:
+        return None
+    from karu.pwa.runtime import PwaRuntime
+
+    return PwaRuntime(app, pwa)
+
+
+def check_offline_view(app: Any) -> None:
+    """Stop the start when ``PWA.offline_view`` names no view, or no browser gets the worker."""
+    view = app.pwa.pwa.offline_view if app.pwa is not None and app.pwa.pwa.enabled else None
+    if view is not None and not app.views.exists(view):
+        raise StartupError([ValueError(f"PWA offline_view {view!r} was not found in the views.")])
+
+
+def _pwa_head(app: Any) -> Markup:
+    """The ``pwa_head()`` of templates, which may call it in every app."""
+    runtime = app.pwa
+    return runtime.head() if runtime is not None and runtime.pwa.enabled else Markup()
 
 
 def warn_weak_colors(app: Any) -> None:
@@ -128,6 +154,7 @@ def _build_views(app: Any) -> Any:
     engine.register_function("vendor_asset", app.vendor_assets.asset_url)
     engine.register_function("theme_stylesheet", lambda: app.theme_stylesheet.url)
     engine.register_function("theme_mode", theme_mode)
+    engine.register_function("pwa_head", lambda: _pwa_head(app))
     engine.share("brand", app.brand)
     if app.options.configure_views is not None:
         app.options.configure_views(engine)

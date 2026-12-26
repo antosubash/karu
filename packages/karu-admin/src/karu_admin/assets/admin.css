@@ -402,7 +402,7 @@ tbody td button { white-space: nowrap; }
   .sortable thead { position: static; display: block; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
   .sortable thead tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; }
   .sortable thead tr::before { content: attr(data-label); color: var(--soft); font-size: .875rem; }
-  .sortable th:not(:has(a)) { display: none; }
+  .sortable th:not(:has(a)), .sortable thead tr:not(:has(a)) { display: none; }
 }
 
 .pages { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-block-start: 1rem; }

@@ -141,3 +141,13 @@ async def test_setup_wizard_creates_first_admin_and_signs_in(
 
         response = await page.goto(f"{server.url}/admin/setup")
         assert response is not None and response.status == 404
+
+
+async def test_links_on_a_phone_are_easy_to_hit(panel: tuple[str, Any]) -> None:
+    url, page = panel
+    await page.set_viewport_size({"width": 390, "height": 844})
+    await page.goto(f"{url}/data/notes")
+    await page.locator("tbody a").first.click()
+    crumb = page.locator(".crumb a")
+    await crumb.wait_for()
+    assert (await crumb.bounding_box())["height"] >= 44

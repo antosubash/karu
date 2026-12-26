@@ -62,7 +62,7 @@ a { color: var(--main); }
   font-weight: 600;
   color: inherit;
   text-decoration: none;
-  min-width: 0;
+  min-width: 2.75rem;
 }
 .brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand-badge {
@@ -151,6 +151,15 @@ a { color: var(--main); }
   border-block-start: 1px solid var(--line);
 }
 .menu-foot a { color: var(--soft); }
+
+/* A link that stands on its own is as easy to hit as a button. */
+.crumb a, .card-foot a, th a, td.open a, td.row-buttons a, .content > p:not([class]) > a:only-child, a.danger {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+.card > p:not([class]) > a:only-child { display: inline-flex; align-items: center; min-height: 2.75rem; }
 
 /* Auth & error cards */
 .card {

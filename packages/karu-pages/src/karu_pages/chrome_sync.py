@@ -333,6 +333,23 @@ async def _menus_here(session: AsyncSession) -> dict[tuple[str, str], PageMenu]:
     return {(m.locale, m.slug): m for m in (await session.scalars(sa.select(PageMenu))).all()}
 
 
+def _menus_to_write(
+    menus: Sequence[dict[str, Any]],
+    existing: Mapping[tuple[str, str], PageMenu],
+    *,
+    mode: str,
+    status_policy: str,
+) -> list[dict[str, Any]]:
+    # A menu has no draft, so an import as drafts leaves them all alone.
+    if status_policy == "draft":
+        return []
+    return [
+        entry
+        for entry in menus
+        if _writes_menu(entry, existing.get((entry["locale"], entry["slug"])), mode=mode)
+    ]
+
+
 async def menus_to_write(
     session: AsyncSession,
     menus: Sequence[dict[str, Any]],
@@ -341,15 +358,10 @@ async def menus_to_write(
     status_policy: str,
 ) -> list[dict[str, Any]]:
     """Return the menus that an import would write, without writing them."""
-    # A menu has no draft, so an import as drafts leaves them all alone.
-    if not menus or status_policy == "draft":
+    if not menus:
         return []
     existing = await _menus_here(session)
-    return [
-        entry
-        for entry in menus
-        if _writes_menu(entry, existing.get((entry["locale"], entry["slug"])), mode=mode)
-    ]
+    return _menus_to_write(menus, existing, mode=mode, status_policy=status_policy)
 
 
 async def chrome_to_write(
@@ -393,7 +405,7 @@ async def apply_bundle_chrome(
     with what happened to it.
     """
     existing_menus = await _menus_here(session) if menus else {}
-    for entry in await menus_to_write(session, menus, mode=mode, status_policy=status_policy):
+    for entry in _menus_to_write(menus, existing_menus, mode=mode, status_policy=status_policy):
         written.append(entry)
         menu = existing_menus.get((entry["locale"], entry["slug"]))
         if menu is None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from karu.search.manager import SearchManager
 from karu.search.types import SearchEngine, SearchQuery, SearchResult
 from karu.testing.contracts._helpers import require_capability as check
 
@@ -76,6 +77,20 @@ async def contract_search_engine(
         filtered.facets.get("category", {}).get("python") == 2,
         f"expected category facet count 2, got {filtered.facets!r}",
     )
+
+    # A second condition on a field never replaces the first
+    builder = SearchManager(engine=engine).query(index)
+    if probe is not None:
+        builder = builder.vector(probe)
+    builder = builder.where("category", "python")
+    again = await builder.where("category", "python").get()
+    check({h.id for h in again.hits} == {"1", "2"}, "the same where() twice must change nothing")
+    try:
+        builder.where("category", "rust")
+    except ValueError:
+        pass
+    else:
+        check(False, "where() must refuse another value for a field that it filters by")
 
     # Sorting & pagination
     sorted_page = await engine.search(

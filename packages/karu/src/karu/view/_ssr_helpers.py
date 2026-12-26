@@ -13,7 +13,7 @@ from markupsafe import Markup
 from karu._internal.errors import KaruError, ScopeError
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
-from karu.dates import local
+from karu.dates._tz import to_show
 from karu.i18n import (
     current_locale,
     format_currency,
@@ -145,7 +145,7 @@ def _strftime(value: date | time, format: str) -> str:
     """
     if not isinstance(value, (date, time)):
         raise TypeError(f"strftime can't format {value!r}; check for a missing value first.")
-    moment = local(value) if isinstance(value, datetime) else value
+    moment = to_show(value) if isinstance(value, datetime) else value
     return moment.strftime(format)
 
 

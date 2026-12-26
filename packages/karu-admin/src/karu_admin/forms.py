@@ -88,7 +88,11 @@ class Input:
             )
         match value:
             case datetime():
-                return local(value).replace(tzinfo=None).isoformat(timespec="seconds")
+                try:
+                    moment = local(value)
+                except OverflowError:  # not in the years 1 to 9999 there
+                    return ""
+                return moment.replace(tzinfo=None).isoformat(timespec="seconds")
             case time():
                 return value.isoformat(timespec="seconds")
             case float() | Decimal() if not isfinite(value):

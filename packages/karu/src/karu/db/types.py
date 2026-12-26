@@ -200,11 +200,17 @@ class BaseTransactionObserver:
 
 
 def to_db_value(val: Any) -> Any:
-    """Encode ``JSON`` and ``Vector`` wrappers as the text the database reads."""
+    """Encode ``JSON`` and ``Vector`` wrappers as the text the database reads.
+
+    A moment becomes UTC. One outside the years 1 to 9999 there raises an ``OverflowError``:
+    PostgreSQL would store it, but Python could never read the row again.
+    """
     if isinstance(val, JSON):
         return val.to_db_value()
     if isinstance(val, Vector):
         return val.to_pg_literal()
+    if isinstance(val, datetime) and val.tzinfo is not None:
+        return val.astimezone(UTC)
     return val
 
 

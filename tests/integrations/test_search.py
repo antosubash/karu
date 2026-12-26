@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -20,6 +23,7 @@ from karu.search import (
     MemorySearchEngine,
     NullSearchEngine,
     PgVectorSearchEngine,
+    SearchManager,
     SearchQuery,
     create_pgvector_documents_table,
     create_search_documents_table,
@@ -269,3 +273,39 @@ async def test_memory_search_unicode_punctuation_and_heterogeneous_sort() -> Non
 def test_search_query_validation_boundaries(kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         SearchQuery(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("acme", "globex"), (1, True), (None, "acme"), ("acme", None), (["a"], ["a", "b"])],
+)
+@pytest.mark.parametrize("fake", [False, True], ids=["engine", "fake"])
+async def test_a_second_condition_does_not_replace_the_first(
+    first: Any, second: Any, fake: bool
+) -> None:
+    async with (
+        TestClient(Options(search_engine=MemorySearchEngine())) as client,
+        client.fake_search() if fake else contextlib.nullcontext(),
+    ):
+        query = client.app.search.query("docs").where("company", first)
+        with pytest.raises(ValueError, match="another value of 'company'"):
+            query.where("company", second)
+        if second is not None:
+            with pytest.raises(ValueError, match="another value of 'company'"):
+                query.where_eq_if("company", second)
+        assert query.where("company", first).to_query() == query.to_query()
+        assert query.where("year", second).to_query().filters["company"] == first
+
+
+@pytest.mark.parametrize(
+    ("first", "again"),
+    [
+        (1, 1.0),
+        (Decimal("2.50"), 2.5),
+        (UUID(int=1), str(UUID(int=1))),
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
+    ],
+)
+def test_the_same_condition_again_changes_nothing(first: Any, again: Any) -> None:
+    query = SearchManager(engine=MemorySearchEngine()).query("docs").where("field", first)
+    assert query.where("field", again).to_query() == query.to_query()

@@ -7,9 +7,8 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from karu._internal.clock import ensure_utc
 from karu._internal.errors import KaruError
-from karu.dates import app_timezone
+from karu.dates._tz import to_show
 from karu.i18n._translate import current_locale
 from karu.i18n.catalog import parents
 
@@ -68,7 +67,7 @@ def format_date(value: date, format: str = "medium") -> str:
     from babel import dates
 
     if isinstance(value, datetime):
-        value = ensure_utc(value).astimezone(app_timezone()).date()
+        value = to_show(value).date()
     return dates.format_date(value, format, locale=locale)
 
 
@@ -78,10 +77,8 @@ def format_datetime(value: datetime, format: str = "medium") -> str:
     locale = _babel_locale()
     from babel import dates
 
-    zone = app_timezone()
-    return dates.format_datetime(
-        ensure_utc(value).astimezone(zone), format, tzinfo=zone, locale=locale
-    )
+    moment = to_show(value)
+    return dates.format_datetime(moment, format, tzinfo=moment.tzinfo, locale=locale)
 
 
 def format_time(value: time | datetime, format: str = "medium") -> str:
@@ -98,10 +95,8 @@ def format_time(value: time | datetime, format: str = "medium") -> str:
     from babel import dates
 
     if isinstance(value, datetime):
-        zone = app_timezone()
-        return dates.format_time(
-            ensure_utc(value).astimezone(zone), format, tzinfo=zone, locale=locale
-        )
+        moment = to_show(value)
+        return dates.format_time(moment, format, tzinfo=moment.tzinfo, locale=locale)
     return dates.format_time(value, format, locale=locale)
 
 

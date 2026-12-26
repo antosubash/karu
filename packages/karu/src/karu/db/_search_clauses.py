@@ -9,6 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
+from karu._internal.json import encode_json_str
 from karu.db.dialect import Dialect, VectorType, validate_identifier
 from karu.db.errors import DialectCapabilityError, InvalidIdentifierError
 from karu.db.registry import TableRegistry
@@ -25,6 +26,8 @@ __all__ = [
 ]
 
 _FTS_LANGUAGE_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+_LIKE_SPECIAL_RE = re.compile(r"[%_/]")
 
 VECTOR_METRIC_OPS: dict[str, str] = {
     "cosine": "<=>",
@@ -96,16 +99,23 @@ def compile_full_text_clause(
             sa.func.plainto_tsquery(lang_lit, q_param)
         )
 
-    tokens = [tok for tok in query.split() if tok]
-    if not tokens:
+    words = [_LIKE_SPECIAL_RE.sub(r"/\g<0>", word) for word in dict.fromkeys(query.split())]
+    if not words:
         return sa.false()
-    token_preds: list[ColumnElement[bool]] = []
-    for tok in tokens:
-        col_preds = [
-            col_ref_fn(registry, table_name, col).icontains(tok, autoescape=True) for col in columns
-        ]
-        token_preds.append(sa.or_(*col_preds) if len(col_preds) > 1 else col_preds[0])
-    return sa.and_(*token_preds) if len(token_preds) > 1 else token_preds[0]
+    # A condition for each word would take long to build, and SQLite limits how many it accepts.
+    param = sa.bindparam(
+        "karu_fts_words", value=encode_json_str(words), type_=sa.Text(), unique=True
+    )
+    word = sa.func.json_each(param).table_valued("value").alias()
+    found = sa.or_(
+        *(
+            sa.func.coalesce(col_ref_fn(registry, table_name, col), "").icontains(
+                word.c.value, escape="/"
+            )
+            for col in columns
+        )
+    )
+    return ~sa.exists().select_from(word).where(~found)
 
 
 def compile_vector_order(

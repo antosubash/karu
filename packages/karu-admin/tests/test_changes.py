@@ -677,6 +677,22 @@ async def test_what_a_browser_cannot_show_stays(database: str) -> None:
         assert (event.seats, event.ratio) == (2, float("inf"))
 
 
+async def test_a_moment_that_stands_for_never_is_shown_and_stays(database: str) -> None:
+    never = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+    async with _open(
+        database,
+        Resource(Event, columns=(Event.title, Event.starts_at), **OPEN),
+        APP_TIMEZONE="Europe/Vienna",
+    ) as client:
+        async with db.session() as session:
+            session.add(Event(title="Odd", seats=1, level=Level.LOW, room="big", starts_at=never))
+        for page in ("/admin/data/events", EDIT.replace("edit", "show")):
+            (await client.get(page)).assert_ok().assert_see_text("Dec 31, 9999")
+        (await _save(client, EDIT, seats="2")).assert_redirect()
+        event = await _event()
+        assert (event.seats, event.starts_at) == (2, never)
+
+
 async def test_the_page_after_a_save_reads_from_the_primary(database: str) -> None:
     async with _with_a_box(database) as (client, _read):
         done = await _save(client, BOX, size="6")

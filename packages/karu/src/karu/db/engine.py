@@ -47,23 +47,40 @@ __all__ = [
 type PasswordProvider = Callable[[], Awaitable[str] | str]
 
 
-def _build_psycopg_async_creator(
-    sa_url: str,
-    password_provider: PasswordProvider,
-) -> Callable[[], Awaitable[Any]]:
-    url = sa.make_url(sa_url)
-    _, base_kwargs = url.get_dialect(_is_async=True)().create_connect_args(url)
+def _postgres_connector(
+    password_provider: PasswordProvider | None,
+) -> Callable[..., Awaitable[Any]]:
+    """Return what opens the connections of a pool, each in the session time zone UTC.
 
-    async def _async_creator() -> Any:
+    psycopg gives moments in the zone of the session. In another one than UTC, those at the
+    ends of the calendar can be stored, but not read again.
+    """
+
+    async def connect(*args: Any, **kwargs: Any) -> Any:
         import psycopg
 
-        pw = password_provider()
-        if inspect.isawaitable(pw):
-            pw = await pw
-        kwargs: dict[str, Any] = {**base_kwargs, "password": pw}
-        return await psycopg.AsyncConnection.connect(**kwargs)
+        if password_provider is not None:
+            password = password_provider()
+            kwargs["password"] = await password if inspect.isawaitable(password) else password
+        conn = await psycopg.AsyncConnection.connect(*args, **kwargs)
+        if conn.info.parameter_status("TimeZone") in _UTC_NAMES:
+            return conn
+        try:
+            # Not a start-up parameter: older versions of PgBouncer refuse those in ``options``.
+            # After SET, it keeps the zone of each client itself, also between transactions.
+            autocommit = conn.autocommit
+            await conn.set_autocommit(True)
+            await conn.execute("SET TIME ZONE 'UTC'")
+            await conn.set_autocommit(autocommit)
+        except BaseException:
+            await conn.close()
+            raise
+        return conn
 
-    return _async_creator
+    return connect
+
+
+_UTC_NAMES = frozenset({"UTC", "Etc/UTC"})
 
 
 IDLE_PRE_PING_SECONDS = 10.0
@@ -139,14 +156,13 @@ def create_async_db_engine(
             )
         configure_sqlite_events(engine, memory=memory)
     else:
-        kwargs: dict[str, Any] = {
-            "hide_parameters": True,
-            "pool_size": pool_size,
-            "max_overflow": max_overflow,
-        }
-        if password_provider is not None:
-            kwargs["async_creator"] = _build_psycopg_async_creator(sa_url, password_provider)
-        engine = create_async_engine(sa_url, **kwargs)
+        engine = create_async_engine(
+            sa_url,
+            hide_parameters=True,
+            pool_size=pool_size,
+            max_overflow=max_overflow,
+            connect_args={"async_creator_fn": _postgres_connector(password_provider)},
+        )
         _configure_idle_pre_ping(engine)
         dialect: Any = engine.dialect
         dialect.ischema_names = {**dialect.ischema_names, "vector": VectorType}

@@ -23,6 +23,7 @@ from karu.cli import main as cli_main
 from karu.config import Env
 from karu.console import Console
 from karu.console.builtin import standalone_commands
+from karu.pwa import PWA
 from karu.scaffold import scaffold_app
 from karu.scaffold.source import detect_karu_project, resolve_karu_source
 
@@ -578,27 +579,20 @@ async def test_ssr_base_layout_renders_flash_status_and_error_once(
             assert 'role="alert"' in rendered.text
 
 
-async def test_ssr_base_layout_renders_default_svg_favicon_only_without_brand_favicon(
-    tmp_path: Path,
-) -> None:
+async def test_the_ssr_layout_has_one_favicon_with_or_without_a_brands(tmp_path: Path) -> None:
     target = _scaffold("ssr", tmp_path)
     views = str(target / "resources" / "views")
 
-    default_app = App(Options(env=Env({"APP_ENV": "testing"}), views_path=views))
-    async with default_app.scope():
-        default_page = default_app.views.render("layouts/base", {})
-    assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in default_page
-
-    custom_app = App(
-        Options(
-            env=Env({"APP_ENV": "testing"}),
-            views_path=views,
-            brand=Brand(name="Acme", favicon="/custom.ico"),
-        )
-    )
-    async with custom_app.scope():
-        custom_page = custom_app.views.render("layouts/base", {})
-    assert "data:image/svg+xml," not in custom_page
+    for brand, expected in (
+        (None, 'href="/_karu/icons/icon-'),
+        (Brand(name="Acme", favicon="/custom.ico"), 'href="/custom.ico"'),
+    ):
+        env = Env({"APP_ENV": "testing"})
+        app = App(Options(env=env, views_path=views, brand=brand, pwa=PWA()))
+        async with app.scope():
+            page = app.views.render("layouts/base", {})
+        assert page.count('rel="icon"') == 1
+        assert expected in page
 
 
 def test_ssr_auth_dashboard_handler_docstring_mentions_auth_user(tmp_path: Path) -> None:
@@ -657,3 +651,42 @@ def test_react_flash_banner_and_datetime_stay_in_sync_with_starter() -> None:
     assert dt_template == dt_starter
     assert "export function DateTime(" in dt_template
     assert "export default DateTime;" in dt_template
+
+
+@pytest.mark.parametrize(
+    ("kind", "admin", "teams"),
+    [
+        ("inertia", False, False),
+        ("ssr", False, False),
+        ("inertia-auth", True, True),
+        ("ssr-auth", True, True),
+        ("api", False, False),
+        ("api", True, False),
+    ],
+)
+def test_apps_with_pages_are_installable(
+    tmp_path: Path, kind: str, admin: bool, teams: bool
+) -> None:
+    base, _, auth = kind.partition("-")
+    target = scaffold_app(
+        "demo",
+        dest_dir=tmp_path,
+        api=base == "api",
+        ssr=base == "ssr",
+        auth=bool(auth),
+        admin=admin,
+        teams=teams,
+    )
+    bootstrap = (target / "app" / "bootstrap.py").read_text(encoding="utf-8")
+    layouts = [target / "resources" / "views" / name for name in ("app.html", "layouts/base.html")]
+    heads = [path.read_text(encoding="utf-8") for path in layouts if path.is_file()]
+    if base == "api":
+        assert "PWA" not in bootstrap
+        assert heads == []
+        return
+    assert "pwa=PWA()" in bootstrap
+    [layout] = heads
+    assert layout.count("{{ pwa_head() }}") == 1
+    assert 'rel="icon"' not in layout  # pwa_head() writes it
+    if base == "inertia":
+        assert (target / "resources" / "js" / "hooks" / "usePwa.ts").is_file()

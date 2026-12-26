@@ -195,7 +195,7 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
 
     app_html = (target / "resources" / "views" / "app.html").read_text(encoding="utf-8")
     assert "has_assets" not in app_html
-    assert 'rel="icon" type="image/svg+xml"' in app_html
+    assert "{{ pwa_head() }}" in app_html  # it writes the icons
 
     web_py = (target / "app" / "routes" / "web.py").read_text(encoding="utf-8")
     assert "build_asset_handler" in web_py

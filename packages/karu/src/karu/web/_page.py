@@ -49,9 +49,12 @@ def built_in_page(
     headers: Mapping[str, str] | None = None,
     body_class: str = "notice",
     style: str = "",
+    head: str = "",
     english: bool = False,
 ) -> Response:
     """Wrap ``content``, which is HTML, in a page with the app's theme. ``title`` is plain text.
+
+    ``head`` is more HTML for ``<head>``.
 
     An ``english`` page isn't translated, whatever the language of the visitor.
     """
@@ -71,7 +74,7 @@ def built_in_page(
         f'<!doctype html><html lang="{escape(lang)}" dir="{direction}"{theme}><head>'
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
-        f"<title>{escape(title)}</title>{links}<style>{_STYLE}{style}</style></head>"
+        f"<title>{escape(title)}</title>{links}{head}<style>{_STYLE}{style}</style></head>"
         f'<body class="{body_class}"><main>{content}</main></body></html>',
         status=status,
         headers=headers,

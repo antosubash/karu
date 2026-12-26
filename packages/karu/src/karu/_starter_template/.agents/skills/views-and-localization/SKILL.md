@@ -37,6 +37,10 @@ Set the brand once with `Options(brand=Brand(name=..., tokens=ThemeTokens(...)))
 - Never show a state by color alone, and never remove the focus outline without a new one of at least 2px.
 - Main controls are at least 44px high, phones get a margin at the edges, and spacing uses logical sides (`margin-inline-start`, `ms-4`) for right-to-left languages.
 
+## Installable App (`karu.pwa`)
+
+`Options(pwa=PWA())` in `app/bootstrap.py` and `{{ pwa_head() }}` in the `<head>` of each layout, after `head()` and in place of your own icon links. A layout without `head()` calls `pwa_head(brand=brand)`, which writes the brand's icons too. Signed-in pages are never stored on the device. Mark elements `hidden` with `data-pwa-install`, `data-pwa-install-help` or `data-pwa-offline`. Read `pwa.md` in `karu.docs`.
+
 ## SEO Head Tags & JSON-LD (`karu.head`)
 
 Build escaped `<head>` metadata with `Head` (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`):

@@ -1,4 +1,5 @@
 import { Head } from "@inertiajs/react";
+import { InstallApp } from "../components/InstallApp";
 import { useI18n } from "../hooks/useI18n";
 
 type WelcomeProps = {
@@ -33,6 +34,7 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
         <p className="mt-8 text-sm text-ink-muted">
           Karu v{version} · {app_env}
         </p>
+        <InstallApp />
       </main>
     </>
   );

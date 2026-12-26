@@ -37,6 +37,8 @@ Open `/builder` to sign in and build pages. Published pages are served at `/page
 
 > **Secure by default:** `can_edit` defaults to `no_one`, so nobody can open the builder until you pass a rule (a function such as `lambda user: user.is_staff`, or a Karu `Ability`). The app must configure `Options(users=ModelUsers(User))`. Install `karu[schedule]` if you want scheduled publish/unpublish timestamps processed automatically by `schedule:work` (otherwise run `pages:schedule-run` on your own cadence).
 
+In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the builder and the published pages are part of the installed app. A device keeps a published page to show without a connection only if its response is `public`.
+
 ## Features
 
 - **Drag-and-drop visual studio:** Drag components from the categorized palette onto the canvas, reorder blocks, and nest blocks inside `Section` and `Columns` slots.

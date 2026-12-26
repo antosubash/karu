@@ -504,6 +504,9 @@ msgstr "La respuesta userinfo de OAuth es de otro usuario."
 msgid "OAuth {endpoint} endpoint returned invalid JSON."
 msgstr "El servicio {endpoint} de OAuth devolvió JSON no válido."
 
+msgid "Page Expired"
+msgstr "Página caducada"
+
 msgid "Payload Too Large"
 msgstr "Contenido demasiado grande"
 
@@ -666,6 +669,9 @@ msgstr "El cuerpo de la petición debe ser JSON o un formulario."
 msgid "The selected {field} is invalid."
 msgstr "El valor elegido en {field} no es válido."
 
+msgid "The server is shutting down."
+msgstr "El servidor se está apagando."
+
 msgid "The session of this OAuth login has ended."
 msgstr "La sesión de este inicio con OAuth ha terminado."
 
@@ -749,6 +755,9 @@ msgstr "No tienes permiso para suscribirte a este canal."
 msgid "This conversation is out of date. Reload it and try again."
 msgstr "Esta conversación no está actualizada. Recárgala y vuelve a intentarlo."
 
+msgid "This endpoint requires a user, not a program API token."
+msgstr "Esta dirección necesita un usuario, no el token de API de un programa."
+
 msgid "This is the code to choose a new password:"
 msgstr "Este es el código para elegir una contraseña nueva:"
 
@@ -760,6 +769,13 @@ msgstr "Este enlace ya no funciona: el proceso ha terminado."
 
 msgid "This page expired. Please try again."
 msgstr "Esta página ha caducado. Vuelve a intentarlo."
+
+msgid "This page needs a connection. It opens by itself when you are back online."
+msgstr "Esta página necesita conexión. Se abrirá sola cuando vuelvas a estar conectado."
+
+#, python-brace-format
+msgid "This token lacks a scope it needs: {scopes}."
+msgstr "A este token le falta un permiso que necesita: {scopes}."
 
 #, python-brace-format
 msgid "Timezone offset of {tz_expected} required, got {tz_actual}"
@@ -845,6 +861,9 @@ msgstr ""
 
 msgid "WebSocket handshake rejected."
 msgstr "Conexión WebSocket rechazada."
+
+msgid "You are offline"
+msgstr "No tienes conexión"
 
 msgid "You don't have access to this page."
 msgstr "No tienes acceso a esta página."

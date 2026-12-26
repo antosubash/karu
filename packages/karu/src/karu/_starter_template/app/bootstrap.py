@@ -9,6 +9,7 @@ from karu.auth import ModelUsers
 from karu.config import Config, Env
 from karu.i18n import SetLocale
 from karu.middleware import MiddlewareStacks
+from karu.pwa import PWA
 
 from app.commands import COMMANDS, schedule
 from app.database.migrations import MIGRATIONS
@@ -52,6 +53,7 @@ def create_options(env: Env | None = None) -> Options:
         users=ModelUsers(User, remember_token_col="remember_token_hash"),  # noqa: S106
         views_path=str(APP_ROOT / "resources" / "views"),
         public_path=str(APP_ROOT / "public"),
+        pwa=PWA(),
         locales_path=str(APP_ROOT / "locales"),
     )
 

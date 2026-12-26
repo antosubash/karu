@@ -46,6 +46,14 @@ msgstr "Crear una nota"
 msgid "Create and browse notes via Inertia forms, CSRF protection, and flash messages."
 msgstr "Crea y consulta notas con formularios de Inertia, protección CSRF y mensajes flash."
 
+#: resources/js/components/FlashBanner.tsx
+msgid "Dismiss"
+msgstr "Cerrar"
+
+#: resources/js/components/InstallApp.tsx
+msgid "Install app"
+msgstr "Instalar la aplicación"
+
 #: resources/js/components/LanguageSwitcher.tsx
 msgid "Language"
 msgstr "Idioma"
@@ -138,6 +146,10 @@ msgstr "Esta página ha caducado. Recárgala y vuelve a intentarlo."
 msgid "Title"
 msgstr "Título"
 
+#: resources/js/components/InstallApp.tsx
+msgid "To install this app, open the share menu and choose \"Add to Home Screen\"."
+msgstr "Para instalar esta aplicación, abre el menú de compartir y elige \"Añadir a pantalla de inicio\"."
+
 #: resources/js/hooks/useChat.ts
 msgid "Too many messages. Wait a minute and try again."
 msgstr "Demasiados mensajes. Espera un minuto y vuelve a intentarlo."
@@ -149,6 +161,10 @@ msgstr "Volver a intentarlo"
 #: resources/js/pages/Chat.tsx
 msgid "Which notes mention shipping?"
 msgstr "¿Qué notas hablan de publicar?"
+
+#: resources/js/components/FlashBanner.tsx
+msgid "You are offline."
+msgstr "Sin conexión."
 
 #: resources/js/hooks/useChat.ts
 msgid "You are signed out. Sign in and try again."
@@ -166,8 +182,4 @@ msgstr[2] "{n} notas"
 #, python-brace-format
 msgid "{status} — Error"
 msgstr "{status} — Error"
-
-#: resources/js/components/FlashBanner.tsx
-msgid "Dismiss"
-msgstr "Cerrar"
 

@@ -74,6 +74,22 @@ async def ssr_app(tmp_path: Path) -> AsyncGenerator[str]:
         yield url
 
 
+_STORED = """async () => {
+  const found = [];
+  for (const name of await caches.keys())
+    for (const request of await (await caches.open(name)).keys())
+      found.push(new URL(request.url).pathname);
+  return found;
+}"""
+
+_OFFER_TO_INSTALL = """() => {
+  const event = new Event("beforeinstallprompt", {cancelable: true});
+  event.prompt = async () => { window.asked = true; };
+  event.userChoice = Promise.resolve({outcome: "accepted"});
+  dispatchEvent(event);
+}"""
+
+
 def _run(target: Path, *command: str) -> None:
     done = subprocess.run(  # noqa: S603
         command, cwd=target, capture_output=True, text=True, timeout=120, check=False
@@ -187,7 +203,8 @@ async def test_a_new_app_fits_a_phone(ssr_app: str, browser_page: BrowserPage) -
         assert control["width"] < 24, selector
         assert control["height"] < 24, selector
         assert label["height"] >= 44, selector
-    assert (await page.locator("button").bounding_box())["height"] >= 44
+    button = page.get_by_role("button", name="Say hello")
+    assert (await button.bounding_box())["height"] >= 44
 
     await under_a_notch(page, top=47)
     assert (await page.locator(".brand").bounding_box())["y"] >= 47
@@ -243,3 +260,110 @@ async def test_the_accent_of_a_brand_reaches_the_button(
     await page.goto(ssr_app)
     button = page.get_by_role("button", name="Say hello")
     assert await button.evaluate(BUTTON_WITH_ANOTHER_ACCENT) == "rgb(153, 0, 0)"
+
+
+async def _installable(page: Any) -> None:
+    """The page's worker is in charge, and the browser would offer to install the app."""
+    await page.evaluate("navigator.serviceWorker.ready")
+    await page.wait_for_function("navigator.serviceWorker.controller !== null")
+    devtools = await page.context.new_cdp_session(page)
+    assert (await devtools.send("Page.getAppManifest"))["errors"] == []
+    problems = (await devtools.send("Page.getInstallabilityErrors"))["installabilityErrors"]
+    assert [p for p in problems if p["errorId"] != "in-incognito"] == []
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
+async def test_a_new_app_is_installable_and_keeps_no_signed_in_page(
+    tmp_path: Path, browser_page: BrowserPage, ssr: bool
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, ssr=ssr, auth=True)
+    if not ssr:
+        await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, console_errors, page_errors = browser_page
+    await page.set_viewport_size({"width": 390, "height": 844})
+    install = page.get_by_role("button", name="Install app")
+    offline = page.get_by_text("You are offline.", exact=True)
+    offline_page = page.get_by_role("heading", name="You are offline", exact=True)
+
+    async def press(button: str) -> None:
+        await page.get_by_role("main").get_by_role("button", name=button, exact=True).click()
+
+    def only_the_network_failed() -> None:
+        """Errors that a lost connection explains, which are then forgotten."""
+        assert all("ERR_INTERNET_DISCONNECTED" in e or "ERR_FAILED" in e for e in console_errors)
+        assert all(e.startswith("Network error") for e in page_errors)
+        console_errors.clear()
+        page_errors.clear()
+
+    async def without_a_connection(path: str) -> None:
+        assert console_errors == page_errors == []
+        await page.context.set_offline(True)
+        await page.goto(url + path)
+        await offline_page.wait_for()
+        await page.context.set_offline(False)
+        only_the_network_failed()
+        await page.goto(url + path)
+
+    async with _served(target) as (url, output):
+        await page.goto(url)
+        await _installable(page)
+        assert await install.count() == 0 or await install.is_hidden()
+        await page.evaluate(_OFFER_TO_INSTALL)
+        await install.click()
+        assert await page.evaluate("window.asked")
+        await install.wait_for(state="hidden")
+
+        await page.get_by_role("link", name="Sign up").click()
+        for label, value in (
+            ("Name", "Ada"),
+            ("Email", "ada@example.com"),
+            ("Password", "correct horse"),
+            ("Password again", "correct horse"),
+        ):
+            await page.get_by_label(label, exact=True).fill(value)
+        await press("Sign up")
+        await page.get_by_role("heading", name="Check your mail").wait_for()
+        await page.goto(await _mailed_link(output, "/verify-email/"))
+        await page.get_by_text("You are logged in as Ada.").wait_for()
+        await page.goto(f"{url}/dashboard")
+        assert "/dashboard" not in await page.evaluate(_STORED)
+        assert await offline.is_hidden()
+
+        if not ssr:  # a visit inside the page gets no answer, and the page stays
+            await page.context.set_offline(True)
+            await offline.wait_for()
+            await page.get_by_role("banner").get_by_role("link").first.click()
+            await page.get_by_text("The server could not be reached.").wait_for()
+            assert await page.get_by_text("You are logged in as Ada.").is_visible()
+            await page.context.set_offline(False)
+            await offline.wait_for(state="hidden")
+            only_the_network_failed()  # Inertia also throws what it could not send
+
+        await without_a_connection("/dashboard")
+        await page.get_by_text("You are logged in as Ada.").wait_for()
+        await page.get_by_role("button", name="Log out").click()
+        await page.get_by_role("link", name="Log in").wait_for()
+        await without_a_connection("/dashboard")
+        stored = await page.evaluate(_STORED)
+        assert any(path.startswith("/build/") for path in stored) is not ssr
+        assert "/dashboard" not in stored
+    assert console_errors == page_errors == []
+
+
+@pytest.mark.e2e
+async def test_an_iphone_is_told_how_to_install_a_new_app(
+    ssr_app: str, browser_page: BrowserPage
+) -> None:
+    page, _, page_errors = browser_page
+    help_text = page.get_by_text("open the share menu")
+    await page.goto(ssr_app)
+    assert await help_text.is_hidden()
+    # Only Safari on iPhone and iPad has this.
+    await page.add_init_script(
+        "Object.defineProperty(Navigator.prototype, 'standalone', {get: () => false})"
+    )
+    await page.reload()
+    await help_text.wait_for()
+    assert not page_errors

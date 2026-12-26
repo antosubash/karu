@@ -26,7 +26,7 @@
   {% if items %}
     {% for item in items %}
       <article class="kc-card">
-        <h2><a href="{{ item.url }}">{{ item.entry.title }}</a></h2>
+        <h2 lang="{{ item.entry.locale }}" dir="{{ text_direction(item.entry.locale) }}"><a href="{{ item.url }}">{{ item.entry.title }}</a></h2>
         <div class="kc-meta">
           {% if item.entry.author_name %}{{ item.entry.author_name }} · {% endif %}
           {% if item.entry.published_at %}{{ item.entry.published_at.strftime('%b %d, %Y') }} · {% endif %}
@@ -36,7 +36,7 @@
             {{ _("{n} min read").format(n=item.entry.reading_minutes) }}
           {% endif %}
         </div>
-        {% if item.entry.summary %}<p>{{ item.entry.summary }}</p>{% endif %}
+        {% if item.entry.summary %}<p lang="{{ item.entry.locale }}" dir="{{ text_direction(item.entry.locale) }}">{{ item.entry.summary }}</p>{% endif %}
         {% if item.card_fields %}
           <div class="kc-pills">
             {% for f in item.card_fields %}

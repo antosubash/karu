@@ -22,6 +22,7 @@ main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
   padding-right: max(1rem, env(safe-area-inset-right, 0px));
 }
+[hidden] { display: none; }
 h1, h2, h3 { line-height: 1.25; letter-spacing: -.015em; margin-block: 0 .5rem; }
 h1 { font-size: clamp(1.6rem, 1.3rem + 1.5vw, 2.1rem); }
 p { margin-block: 0 1rem; }
@@ -110,6 +111,14 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 .notice { color: var(--karu-success); background: var(--karu-success-surface); }
 .warning { color: var(--karu-warning); background: var(--karu-warning-surface); }
 .problem { color: var(--karu-danger); background: var(--karu-danger-surface); }
+
+/* The installed app. Its button is at the end of the page, so nothing moves when it shows. */
+.install { margin-block: 2rem 0; }
+.offline {
+  position: fixed; inset-block-end: max(1rem, env(safe-area-inset-bottom, 0px));
+  inset-inline: 1rem; max-width: 32rem; margin: 0 auto; text-align: center;
+  pointer-events: none;
+}
 """
 
 _BASE_HTML = """\
@@ -121,16 +130,10 @@ _BASE_HTML = """\
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  {% if not brand.favicon %}
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,\
-%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E\
-%3Crect width='32' height='32' rx='8' fill='%230b6072'/%3E\
-%3Cpath d='M10 8v16M22 8l-9 8 9 8' stroke='%23ffffff' stroke-width='3' \
-stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
-  {% endif %}
   {% block head %}{{ head().title(app_name | default('{{app_name}}')).render() }}{% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="/static/css/app.css">
+  {{ pwa_head() }}
 </head>
 <body>
   <a class="skip" href="#content">{{ _("Skip to the content") }}</a>
@@ -154,7 +157,13 @@ stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E">
     {% if flash("error") %}<p class="problem" role="alert">{{ flash("error") }}</p>{% endif %}
     {% if flash("status") %}<p class="notice" role="status">{{ flash("status") }}</p>{% endif %}
     {% block content %}{% endblock %}
+    {# Karu shows these when the browser can do what they are for. #}
+    <p class="install"><button type="button" class="quiet" data-pwa-install hidden>\
+{{ _("Install app") }}</button></p>
+    <p class="install muted" data-pwa-install-help hidden>\
+{{ _('To install this app, open the share menu and choose "Add to Home Screen".') }}</p>
   </main>
+  <p class="offline warning" role="status" data-pwa-offline hidden>{{ _("You are offline.") }}</p>
 </body>
 </html>
 """
@@ -210,7 +219,9 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "uv run python main.py migrate\n"
         "uv run python main.py serve --reload\n"
         "uv run pytest\n"
-        "```\n"
+        "```\n\n"
+        "The app is installable and has a page for when there is no connection: `pwa=PWA()` in\n"
+        "`app/bootstrap.py` and `pwa_head()` in the layout. See the guide `pwa.md`.\n"
     ),
     "main.py": MAIN_PY,
     "app/database/migrations/__init__.py": MIGRATIONS_INIT,
@@ -224,6 +235,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu.head import HeadConfig\n"
         "from karu.i18n import SetLocale\n"
         "from karu.middleware import MiddlewareStacks\n"
+        "from karu.pwa import PWA\n"
         "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
         "from karu.view import ViewEngine\n\n"
         "from app.commands import COMMANDS, schedule\n"
@@ -252,6 +264,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "    return Options(\n"
         "        env=env,\n"
         "        base_path=APP_ROOT,\n"
+        "        pwa=PWA(),\n"
         '        locales_path=str(APP_ROOT / "locales"),\n'
         "        migrations=MIGRATIONS,\n"
         "        seeders=SEEDERS,\n"

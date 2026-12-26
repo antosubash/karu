@@ -9,15 +9,48 @@ import zlib
 from typing import Any
 
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Brand, Options, Routes, StartupError
+from karu import App, Brand, Options, Routes, StartupError, orm
+from karu.auth import ModelUsers
 from karu.brand import ColorPair, ThemeTokens
+from karu.config import Env
+from karu.head import HeadConfig, Icon
 from karu.pwa import PWA, AppIcon, Screenshot, Shortcut
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
 from karu.routing import Router
 from karu.testing import TestClient
 from karu.view import view
 from karu.web import Request, Response, html
+from karu_admin import AdminPackage
+from karu_content import Collection, ContentPackage
+from karu_pages import PagesPackage
+
+
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _Member(_Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    email: Mapped[str]
+    password: Mapped[str]
+    remember_token_hash: Mapped[str | None] = mapped_column(default=None)
+
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_password(self) -> str:
+        return self.password
+
+    def remember_token(self) -> str | None:
+        return self.remember_token_hash
+
+    def set_remember_token(self, token: str | None) -> None:
+        self.remember_token_hash = token
 
 
 def _client(pwa: PWA | None = PWA(), **options: Any) -> TestClient:  # noqa: B008
@@ -128,6 +161,15 @@ def test_drawn_icons_use_the_first_letter_and_fall_back() -> None:
     assert DrawnIcons.of(Brand(tokens=odd), "a").background == "#0b6072"
 
 
+async def test_the_offline_page_has_the_apps_icon_and_theme_color() -> None:
+    async with _client() as client:
+        page = (await client.get("/offline")).text
+    head = page.partition("</head>")[0]
+    for tag in ('rel="icon"', 'name="theme-color"', "/pwa.js?v="):
+        assert tag in head
+    assert page.count("/pwa.js?v=") == 1
+
+
 async def test_the_worker_changes_with_what_it_keeps() -> None:
     async def version(**options: Any) -> str:
         async with _client(**options) as client:
@@ -225,6 +267,67 @@ def test_mistakes_stop_the_app_at_startup() -> None:
 
     with pytest.raises(StartupError, match="/offline"):
         App(Options(pwa=PWA(), routes=Routes(web=web)))
+
+
+def _rendered(source: str, tmp_path: Any, **options: Any) -> str:
+    (tmp_path / "t.html").write_text(source, encoding="utf-8")
+    return _client(views_path=str(tmp_path), **options).app.views.render("t")
+
+
+def test_a_layout_without_icon_tags_gets_the_brands(tmp_path: Any) -> None:
+    brand = Brand(name="Orders", favicon="/a.svg", apple_touch_icon="/a.png")
+    source = "{{ pwa_head(brand=brand) }}"
+    for pwa in (PWA(), None, PWA(enabled=False)):
+        page = _rendered(source, tmp_path, pwa=pwa, brand=brand)
+        assert page.count('rel="icon"') == page.count('rel="apple-touch-icon"') == 1
+        assert '<link rel="icon" href="/a.svg" type="image/svg+xml">' in page
+        assert ('rel="manifest"' in page) == (pwa is not None and pwa.enabled)
+
+
+def test_without_icons_of_its_own_a_brand_gets_drawn_ones(tmp_path: Any) -> None:
+    source = "{{ pwa_head(brand=brand) }}"
+    page = _rendered(source, tmp_path)
+    assert page.count('rel="icon"') == page.count('rel="apple-touch-icon"') == 1
+    assert "/_karu/icons/icon-" in page
+    assert _rendered(source, tmp_path, pwa=None) == ""
+
+
+def test_icons_of_the_head_config_are_not_drawn_over(tmp_path: Any) -> None:
+    head = HeadConfig(default_icons=(Icon(href="/own.ico"),))
+    page = _rendered("{{ pwa_head() }}", tmp_path, head=head)
+    assert 'rel="icon"' not in page
+    assert 'rel="apple-touch-icon"' in page
+
+
+async def test_the_tags_can_have_the_language_of_the_page(tmp_path: Any) -> None:
+    messages = tmp_path / "es" / "LC_MESSAGES"
+    messages.mkdir(parents=True)
+    header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n\n'
+    (messages / "messages.po").write_text(header + 'msgid "Orders"\nmsgstr "Pedidos"\n', "utf-8")
+    (tmp_path / "t.html").write_text('{{ pwa_head(language="es") }}', encoding="utf-8")
+    app = _client(views_path=str(tmp_path), locales_path=str(tmp_path)).app
+    async with app.scope():
+        page = app.views.render("t")
+    assert "/manifest.webmanifest?lang=es" in page
+    assert 'content="Pedidos"' in page
+
+
+@pytest.mark.parametrize("pwa", [PWA(), None])
+async def test_the_packages_pages_are_part_of_the_app(pwa: PWA | None, tmp_path: Any) -> None:
+    packages = (
+        AdminPackage(),
+        PagesPackage(),
+        ContentPackage(collections=(Collection(slug="news", label="News", path="/news"),)),
+    )
+    env = Env({"APP_ENV": "testing", "APP_KEY": "k" * 32, "DB_URL": "sqlite+aiosqlite://"})
+    options = {"packages": packages, "users": ModelUsers(_Member), "env": env}
+    async with _client(pwa, **options) as client, client.refresh_database():
+        for path in ("/admin/setup", "/builder/login", "/content-studio/login", "/news"):
+            page = await client.get(path)
+            page.assert_ok()
+            assert ('rel="manifest"' in page.text) == (pwa is not None), path
+            if path == "/news":
+                assert "private" not in page.headers.get("cache-control", "")
 
 
 def test_a_missing_offline_view_stops_the_start() -> None:

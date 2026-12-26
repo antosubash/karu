@@ -42,6 +42,8 @@ Nobody can use the panel until an admin is added. If there is no account with th
 
 If the app also has the [page builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages), the panel's menu links to it, and the builder links back. You sign in once for both. Each link is shown to everyone who is signed in there; the other side still checks who may use it.
 
+In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the panel is part of the installed app. Its pages are never stored on the device.
+
 ## Show your models
 
 The panel shows the models that you list, and no others:

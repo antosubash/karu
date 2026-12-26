@@ -173,5 +173,5 @@ async def test_cli_publish_supports_locale_option(tmp_path: Path) -> None:
         pub = await client.command().run("content:publish", "news", "launch", "--locale", "fr")
         assert pub.exit_code == 0
         page = (await client.get("/news/launch?locale=fr")).assert_ok().assert_see("Lancement")
-        assert '<html lang="en"' in page.text  # the visitor's language, and the entry has its own
+        assert '<html lang="fr"' in page.text  # the page is in the entry's language
         assert '<h1 lang="fr" dir="ltr">Lancement</h1>' in page.text

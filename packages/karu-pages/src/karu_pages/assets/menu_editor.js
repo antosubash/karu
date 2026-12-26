@@ -313,6 +313,7 @@
 
   async function saveMenu() {
     if (state.saving) return;
+    showError("");
     if (markMissingLabels()) {
       if (saveStateEl) {
         saveStateEl.textContent = labels.save_failed || "Could not save changes";

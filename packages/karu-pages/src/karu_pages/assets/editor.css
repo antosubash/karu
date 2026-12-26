@@ -927,14 +927,13 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
-  align-items: center;
+  align-items: end;
   margin-bottom: 1.25rem;
   padding: 0.9rem 1rem;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius);
   background: var(--ui-panel);
 }
-.kp-upload-bar { align-items: end; }
 .kp-field { flex: 1 1 14rem; margin: 0; }
 .kp-field > span { display: block; margin-bottom: 0.3rem; }
 .kp-field-short { flex: 0 1 8rem; }
@@ -1138,7 +1137,7 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   .kp-save-state { margin-inline-start: auto; }
   .kp-topbar { padding-inline: 0.75rem; row-gap: 0; }
   /* One row that scrolls, so that the page itself starts near the top. */
-  .kp-topnav { order: 1; width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+  .kp-topnav { order: 1; width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-block: 0.3rem; }
   .kp-topnav-link { flex-shrink: 0; }
   /* Lists become cards, so no action is off screen. */
   .kp-table-wrap { border: 0; background: transparent; overflow: visible; }
@@ -1236,7 +1235,7 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   display: grid;
   grid-template-columns: minmax(9rem, 1fr) minmax(8.5rem, 10.5rem) minmax(11rem, 1.35fr);
   gap: 0.65rem;
-  align-items: end;
+  align-items: start;
 }
 .kp-menu-field {
   display: flex;

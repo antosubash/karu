@@ -154,9 +154,6 @@ msgstr "Aún no hay bloques"
 msgid "No matching components"
 msgstr "No hay componentes que coincidan"
 
-msgid "No pages found"
-msgstr "No se encontraron páginas"
-
 msgid "Page"
 msgstr "Página"
 
@@ -937,9 +934,6 @@ msgstr "Añadir redirección"
 msgid "Another synced section already uses this slug."
 msgstr "Otra sección sincronizada ya usa este slug."
 
-msgid "Automatic 301 redirects recorded when published page slugs are renamed."
-msgstr "Redirecciones 301 automáticas registradas al renombrar slugs de páginas publicadas."
-
 msgid "Block copied"
 msgstr "Bloque copiado"
 
@@ -1015,9 +1009,6 @@ msgstr "Contenido con formato"
 msgid "Formatted text with headings, bold, italics, links, lists, and quotes."
 msgstr "Texto con formato: encabezados, negrita, cursiva, enlaces, listas y citas."
 
-msgid "From slug"
-msgstr "Slug de origen"
-
 msgid "Hide from search engines (noindex)"
 msgstr "Ocultar a motores de búsqueda (noindex)"
 
@@ -1081,12 +1072,6 @@ msgstr "Aún no hay envíos"
 msgid "No synced sections yet"
 msgstr "Aún no hay secciones sincronizadas"
 
-msgid "Old slug (e.g. old-promo)"
-msgstr "Slug anterior (p. ej. vieja-promo)"
-
-msgid "Optional alt text"
-msgstr "Texto alternativo opcional"
-
 msgid "Optional note (e.g. Before hero redesign)"
 msgstr "Nota opcional (p. ej. Antes del rediseño)"
 
@@ -1132,9 +1117,6 @@ msgstr "Redirecciones"
 msgid "Redo (Ctrl+Shift+Z)"
 msgstr "Rehacer (Ctrl+Shift+Z)"
 
-msgid "Renaming a published page automatically records a 301 redirect here."
-msgstr "Renombrar una página publicada registra automáticamente una redirección 301 aquí."
-
 msgid "Required"
 msgstr "Obligatorio"
 
@@ -1177,9 +1159,6 @@ msgstr "Los enlaces compartibles requieren tener public_path activado."
 msgid "Shared draft preview"
 msgstr "Vista previa compartida"
 
-msgid "Slug Redirects"
-msgstr "Redirecciones de slug"
-
 msgid "Snapshot preview"
 msgstr "Vista previa de instantánea"
 
@@ -1197,9 +1176,6 @@ msgstr "Envíos"
 
 msgid "Submit label"
 msgstr "Texto del botón de envío"
-
-msgid "Submitted data"
-msgstr "Datos enviados"
 
 msgid "Success message"
 msgstr "Mensaje de éxito"
@@ -1225,17 +1201,11 @@ msgstr "Secciones sincronizadas"
 msgid "Take snapshot now"
 msgstr "Tomar instantánea ahora"
 
-msgid "Target slug (e.g. new-promo)"
-msgstr "Slug destino (p. ej. nueva-promo)"
-
 msgid "Thanks! Your message has been received."
 msgstr "¡Gracias! Hemos recibido tu mensaje."
 
 msgid "This page was updated in another session. Reload before saving to avoid overwriting changes."
 msgstr "Esta página se actualizó en otra sesión. Recarga antes de guardar para no sobrescribir cambios."
-
-msgid "To slug"
-msgstr "Slug de destino"
 
 msgid "Undo (Ctrl+Z)"
 msgstr "Deshacer (Ctrl+Z)"

@@ -100,13 +100,21 @@
     const labelInput = document.createElement("input");
     labelInput.type = "text";
     labelInput.maxLength = 120;
-    labelInput.placeholder = "Pricing";
+    labelInput.placeholder = labels.label_example || "e.g. Pricing";
     labelInput.value = item.label || "";
     labelInput.addEventListener("input", () => {
       item.label = labelInput.value;
+      labelInput.removeAttribute("aria-invalid");
+      labelError.textContent = "";
       setDirty(true);
     });
-    labelWrap.append(lbl, labelInput);
+    const labelError = document.createElement("p");
+    labelError.className = "kp-field-error";
+    labelError.id = `kp-label-error-${item.id}`;
+    labelInput.id = `kp-label-${item.id}`;
+    lbl.htmlFor = labelInput.id;
+    labelInput.setAttribute("aria-describedby", labelError.id);
+    labelWrap.append(lbl, labelInput, labelError);
 
     const kindWrap = document.createElement("div");
     kindWrap.className = "kp-menu-field";
@@ -287,8 +295,32 @@
     });
   }
 
+  // Mark every link without a label where it is, and say whether there was one.
+  function markMissingLabels() {
+    const all = state.items.flatMap((item) => [item, ...(item.children || [])]);
+    const missing = all.filter((item) => !(item.label || "").trim());
+    for (const item of missing) {
+      const input = document.getElementById(`kp-label-${item.id}`);
+      if (!input) continue;
+      input.setAttribute("aria-invalid", "true");
+      document.getElementById(`kp-label-error-${item.id}`).textContent =
+        labels.label_required || "Give this link a label.";
+    }
+    const first = missing.length && document.getElementById(`kp-label-${missing[0].id}`);
+    if (first) first.focus();
+    return missing.length > 0;
+  }
+
   async function saveMenu() {
     if (state.saving) return;
+    showError("");
+    if (markMissingLabels()) {
+      if (saveStateEl) {
+        saveStateEl.textContent = labels.save_failed || "Could not save changes";
+        saveStateEl.classList.add("is-error");
+      }
+      return;
+    }
     state.saving = true;
     setDirty(state.dirty);
     showError("");

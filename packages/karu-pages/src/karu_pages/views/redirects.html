@@ -5,8 +5,8 @@
 <main id="content" class="kp-dashboard">
   <div class="kp-dash-header">
     <div>
-      <h1>{{ _("Slug Redirects") }}</h1>
-      <p class="kp-muted">{{ _("Automatic 301 redirects recorded when published page slugs are renamed.") }}</p>
+      <h1>{{ _("Redirects") }}</h1>
+      <p class="kp-muted">{{ _("Send visitors of an old address to the new one. Renaming a published page adds one for you.") }}</p>
     </div>
   </div>
 
@@ -19,13 +19,25 @@
 
   <form class="kp-upload-bar" method="post" action="{{ route_path('pages.redirects.store') }}">
     {{ csrf_field() }}
-    <input type="text" name="from_slug" required maxlength="160" placeholder="{{ _('Old slug (e.g. old-promo)') }}">
-    <input type="text" name="to_slug" required maxlength="160" placeholder="{{ _('Target slug (e.g. new-promo)') }}">
-    <input type="text" name="locale" maxlength="16" value="{{ default_locale }}" placeholder="en">
-    <select name="status_code">
-      <option value="301">301</option>
-      <option value="302">302</option>
-    </select>
+    <label class="kp-field">
+      <span>{{ _("Old address") }}</span>
+      <input type="text" name="from_slug" required maxlength="160" placeholder="old-promo">
+    </label>
+    <label class="kp-field">
+      <span>{{ _("New address") }}</span>
+      <input type="text" name="to_slug" required maxlength="160" placeholder="new-promo">
+    </label>
+    <label class="kp-field kp-field-short">
+      <span>{{ _("Language") }}</span>
+      <input type="text" name="locale" maxlength="16" value="{{ default_locale }}" placeholder="en">
+    </label>
+    <label class="kp-field">
+      <span>{{ _("Kind") }}</span>
+      <select name="status_code">
+        <option value="301">{{ _("Permanent (301)") }}</option>
+        <option value="302">{{ _("Temporary (302)") }}</option>
+      </select>
+    </label>
     <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Add redirect") }}</button>
   </form>
 
@@ -34,20 +46,20 @@
     <table class="kp-table">
       <thead>
         <tr>
-          <th>{{ _("Locale") }}</th>
-          <th>{{ _("From slug") }}</th>
-          <th>{{ _("To slug") }}</th>
-          <th>{{ _("Status") }}</th>
+          <th>{{ _("Language") }}</th>
+          <th>{{ _("Old address") }}</th>
+          <th>{{ _("New address") }}</th>
+          <th>{{ _("Kind") }}</th>
           <th class="kp-col-actions">{{ _("Actions") }}</th>
         </tr>
       </thead>
       <tbody>
         {% for item in paginator.items %}
         <tr>
-          <td><code>{{ item.locale }}</code></td>
-          <td><code>/{{ item.from_slug }}</code></td>
-          <td><code>/{{ item.to_slug }}</code></td>
-          <td><span class="kp-pill kp-pill-draft">{{ item.status_code }}</span></td>
+          <td data-label="{{ _('Language') }}"><code>{{ item.locale }}</code></td>
+          <td data-label="{{ _('Old address') }}"><code>/{{ item.from_slug }}</code></td>
+          <td data-label="{{ _('New address') }}"><code>/{{ item.to_slug }}</code></td>
+          <td data-label="{{ _('Kind') }}">{{ _("Permanent (301)") if item.status_code == 301 else _("Temporary (302)") }}</td>
           <td class="kp-col-actions">
             <form method="post" action="{{ route_path('pages.redirects.destroy', item.id) }}" data-confirm="{{ _('Delete this redirect?') }}">
               {{ csrf_field() }}
@@ -73,9 +85,8 @@
   {% else %}
   <div class="kp-empty-card">
     <h2>{{ _("No redirects yet") }}</h2>
-    <p class="kp-muted">{{ _("Renaming a published page automatically records a 301 redirect here.") }}</p>
+    <p class="kp-muted">{{ _("Renaming a published page adds one here.") }}</p>
   </div>
   {% endif %}
 </main>
-<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
 {% endblock %}

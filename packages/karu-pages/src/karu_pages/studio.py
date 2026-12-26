@@ -75,7 +75,7 @@ def _labels() -> dict[str, str]:
         "saving": _("Saving…"),
         "publishes": _("Publishes"),
         "unpublishes": _("Unpublishes"),
-        "overdue": _("Overdue: is schedule:work running?"),
+        "overdue": _("Overdue: scheduled tasks are not running"),
         "time_zone": _("Times are in your time zone"),
         "unsaved": _("Unsaved changes"),
         "save_failed": _("Could not save changes"),

@@ -19,8 +19,14 @@
 
   <form class="kp-upload-bar" method="post" action="{{ route_path('pages.media.store') }}" enctype="multipart/form-data">
     {{ csrf_field() }}
-    <input type="file" name="file" accept="image/png,image/jpeg,image/gif,image/webp" required>
-    <input type="text" name="alt" maxlength="255" placeholder="{{ _('Optional alt text') }}">
+    <label class="kp-field">
+      <span>{{ _("Image file") }}</span>
+      <input type="file" name="file" accept="image/png,image/jpeg,image/gif,image/webp" required>
+    </label>
+    <label class="kp-field">
+      <span>{{ _("Description for screen readers") }} <span class="kp-optional">({{ _("optional") }})</span></span>
+      <input type="text" name="alt" maxlength="255">
+    </label>
     <button class="kp-ui-btn kp-ui-btn-primary" type="submit">{{ _("Upload image") }}</button>
   </form>
 
@@ -63,5 +69,4 @@
   </div>
   {% endif %}
 </main>
-<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
 {% endblock %}

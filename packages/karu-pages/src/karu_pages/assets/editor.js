@@ -715,7 +715,7 @@
     );
     // The earliest date is the one a run that stopped would have missed.
     if (planned.length && Date.now() - planned[0][0].getTime() > data.overdue_after_ms) {
-      parts.push(labels.overdue || "Overdue: is schedule:work running?");
+      parts.push(labels.overdue || "Overdue: scheduled tasks are not running");
     }
     pill.textContent = parts.join(" · ");
   }

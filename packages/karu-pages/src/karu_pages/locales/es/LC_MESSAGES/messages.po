@@ -154,9 +154,6 @@ msgstr "Aún no hay bloques"
 msgid "No matching components"
 msgstr "No hay componentes que coincidan"
 
-msgid "No pages found"
-msgstr "No se encontraron páginas"
-
 msgid "Page"
 msgstr "Página"
 
@@ -937,9 +934,6 @@ msgstr "Añadir redirección"
 msgid "Another synced section already uses this slug."
 msgstr "Otra sección sincronizada ya usa este slug."
 
-msgid "Automatic 301 redirects recorded when published page slugs are renamed."
-msgstr "Redirecciones 301 automáticas registradas al renombrar slugs de páginas publicadas."
-
 msgid "Block copied"
 msgstr "Bloque copiado"
 
@@ -1015,9 +1009,6 @@ msgstr "Contenido con formato"
 msgid "Formatted text with headings, bold, italics, links, lists, and quotes."
 msgstr "Texto con formato: encabezados, negrita, cursiva, enlaces, listas y citas."
 
-msgid "From slug"
-msgstr "Slug de origen"
-
 msgid "Hide from search engines (noindex)"
 msgstr "Ocultar a motores de búsqueda (noindex)"
 
@@ -1081,12 +1072,6 @@ msgstr "Aún no hay envíos"
 msgid "No synced sections yet"
 msgstr "Aún no hay secciones sincronizadas"
 
-msgid "Old slug (e.g. old-promo)"
-msgstr "Slug anterior (p. ej. vieja-promo)"
-
-msgid "Optional alt text"
-msgstr "Texto alternativo opcional"
-
 msgid "Optional note (e.g. Before hero redesign)"
 msgstr "Nota opcional (p. ej. Antes del rediseño)"
 
@@ -1132,9 +1117,6 @@ msgstr "Redirecciones"
 msgid "Redo (Ctrl+Shift+Z)"
 msgstr "Rehacer (Ctrl+Shift+Z)"
 
-msgid "Renaming a published page automatically records a 301 redirect here."
-msgstr "Renombrar una página publicada registra automáticamente una redirección 301 aquí."
-
 msgid "Required"
 msgstr "Obligatorio"
 
@@ -1177,9 +1159,6 @@ msgstr "Los enlaces compartibles requieren tener public_path activado."
 msgid "Shared draft preview"
 msgstr "Vista previa compartida"
 
-msgid "Slug Redirects"
-msgstr "Redirecciones de slug"
-
 msgid "Snapshot preview"
 msgstr "Vista previa de instantánea"
 
@@ -1197,9 +1176,6 @@ msgstr "Envíos"
 
 msgid "Submit label"
 msgstr "Texto del botón de envío"
-
-msgid "Submitted data"
-msgstr "Datos enviados"
 
 msgid "Success message"
 msgstr "Mensaje de éxito"
@@ -1225,17 +1201,11 @@ msgstr "Secciones sincronizadas"
 msgid "Take snapshot now"
 msgstr "Tomar instantánea ahora"
 
-msgid "Target slug (e.g. new-promo)"
-msgstr "Slug destino (p. ej. nueva-promo)"
-
 msgid "Thanks! Your message has been received."
 msgstr "¡Gracias! Hemos recibido tu mensaje."
 
 msgid "This page was updated in another session. Reload before saving to avoid overwriting changes."
 msgstr "Esta página se actualizó en otra sesión. Recarga antes de guardar para no sobrescribir cambios."
-
-msgid "To slug"
-msgstr "Slug de destino"
 
 msgid "Undo (Ctrl+Z)"
 msgstr "Deshacer (Ctrl+Z)"
@@ -1357,8 +1327,8 @@ msgstr "Se publica"
 msgid "Unpublishes"
 msgstr "Se despublica"
 
-msgid "Overdue: is schedule:work running?"
-msgstr "Atrasada: ¿está en marcha schedule:work?"
+msgid "Overdue: scheduled tasks are not running"
+msgstr "Atrasada: las tareas programadas no se están ejecutando"
 
 msgid "Times are in your time zone"
 msgstr "Las horas están en tu zona horaria"
@@ -1817,3 +1787,63 @@ msgstr "Comprobar exportación"
 
 msgid "No images are missing, and the export is within the limits of an import."
 msgstr "No faltan imágenes y la exportación está dentro de los límites de una importación."
+
+msgid "Message"
+msgstr "Mensaje"
+
+msgid "No submissions match"
+msgstr "Ningún envío coincide"
+
+msgid "No page with that address has received a message."
+msgstr "Ninguna página con esa dirección ha recibido un mensaje."
+
+msgid "Show all submissions"
+msgstr "Ver todos los envíos"
+
+msgid "No pages yet"
+msgstr "Aún no hay páginas"
+
+msgid "No pages match"
+msgstr "Ninguna página coincide"
+
+msgid "Try another title or address, or show every page."
+msgstr "Prueba con otro título o dirección, o muestra todas las páginas."
+
+msgid "Show all pages"
+msgstr "Ver todas las páginas"
+
+msgid "Send visitors of an old address to the new one. Renaming a published page adds one for you."
+msgstr "Envía a quienes visiten una dirección antigua a la nueva. Al cambiar la dirección de una página publicada se añade una automáticamente."
+
+msgid "Old address"
+msgstr "Dirección antigua"
+
+msgid "New address"
+msgstr "Dirección nueva"
+
+msgid "Address name"
+msgstr "Nombre en la dirección"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Kind"
+msgstr "Tipo"
+
+msgid "Permanent (301)"
+msgstr "Permanente (301)"
+
+msgid "Temporary (302)"
+msgstr "Temporal (302)"
+
+msgid "Renaming a published page adds one here."
+msgstr "Al cambiar la dirección de una página publicada se añade una aquí."
+
+msgid "Image file"
+msgstr "Archivo de imagen"
+
+msgid "Description for screen readers"
+msgstr "Descripción para lectores de pantalla"
+
+msgid "Give this link a label."
+msgstr "Pon un texto a este enlace."

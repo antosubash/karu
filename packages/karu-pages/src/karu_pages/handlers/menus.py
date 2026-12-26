@@ -172,6 +172,8 @@ async def edit(request: Request) -> Response:
             "save_failed": _("Could not save changes"),
             "empty": _("No links yet. Add a top-level link to start building this menu."),
             "label": _("Label"),
+            "label_example": _("e.g. Pricing"),
+            "label_required": _("Give this link a label."),
             "link_type": _("Link target"),
             "type_url": _("Custom URL"),
             "type_page": _("Published page"),

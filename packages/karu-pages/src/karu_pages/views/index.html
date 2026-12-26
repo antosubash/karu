@@ -65,7 +65,7 @@
             {% endif %}
             {% for planned in row.schedule %}
             <div class="kp-muted">{{ planned.label }} <time datetime="{{ planned.instant }}" data-local>{{ planned.text }}</time></div>
-            {% if planned.overdue %}<span class="kp-pill kp-pill-staged">{{ _("Overdue: is schedule:work running?") }}</span>{% endif %}
+            {% if planned.overdue %}<span class="kp-pill kp-pill-staged">{{ _("Overdue: scheduled tasks are not running") }}</span>{% endif %}
             {% endfor %}
           </td>
           <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ row.block_count }}</td>
@@ -103,13 +103,18 @@
     {% endif %}
   </nav>
   {% endif %}
+  {% elif query or status_filter or locale_filter %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No pages match") }}</h2>
+    <p class="kp-muted">{{ _("Try another title or address, or show every page.") }}</p>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.index') }}">{{ _("Show all pages") }}</a>
+  </div>
   {% else %}
   <div class="kp-empty-card">
-    <h2>{{ _("No pages found") }}</h2>
+    <h2>{{ _("No pages yet") }}</h2>
     <p class="kp-muted">{{ _("Start with a blank canvas or pick a starter template.") }}</p>
     <a class="kp-ui-btn kp-ui-btn-primary" href="{{ route_path('pages.create') }}">{{ _("Create your first page") }}</a>
   </div>
   {% endif %}
 </main>
-<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
 {% endblock %}

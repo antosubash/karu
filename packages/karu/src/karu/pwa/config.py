@@ -125,6 +125,9 @@ class PWA:
     ``precache`` lists files to keep on the device from the first visit, which everyone may see.
     ``share_target`` lets other apps share with this one.
 
+    ``form_notice=False`` leaves out the notice about forms that wait for a connection and their
+    list, for an app that shows them in its own way.
+
     ``push`` is the path of the route that stores who gets push notifications. It turns them on.
 
     ``enabled=False`` takes the service worker off the browsers that have it. Leave it for a few
@@ -145,6 +148,7 @@ class PWA:
     offline_view: str | None = None
     precache: tuple[str, ...] = ()
     push: str | None = field(default=None, kw_only=True)
+    form_notice: bool = field(default=True, kw_only=True)
     enabled: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:

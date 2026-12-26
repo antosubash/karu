@@ -301,9 +301,9 @@ def _validate_block_node(
     if raw_props is None:
         raw_props = {}
     if not isinstance(raw_props, Mapping):
-        raise BlockValidationError(f"Props for block {component.type!r} must be an object.")
+        raise BlockValidationError(f"Props for block {component.label!r} must be an object.")
     props = _validate_props(
-        component.props, raw_props, component.type, block_id=block_id, issues=state.issues
+        component.props, raw_props, component.label, block_id=block_id, issues=state.issues
     )
 
     slots: dict[str, list[dict[str, Any]]] = {}
@@ -312,14 +312,14 @@ def _validate_block_node(
         if raw_slots is None:
             raw_slots = {}
         if not isinstance(raw_slots, Mapping):
-            raise BlockValidationError(f"Slots for block {component.type!r} must be an object.")
+            raise BlockValidationError(f"Slots for block {component.label!r} must be an object.")
         for slot in component.slots:
             children = raw_slots.get(slot.name, [])
             if children is None:
                 children = []
             if not isinstance(children, list):
                 raise BlockValidationError(
-                    f"Slot {slot.name!r} on {component.type!r} must be a list of blocks."
+                    f"Slot {slot.label!r} on {component.label!r} must be a list of blocks."
                 )
             slots[slot.name] = [
                 _validate_block_node(child, registry, depth=depth + 1, state=state)

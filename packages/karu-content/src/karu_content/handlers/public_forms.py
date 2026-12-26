@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from types import SimpleNamespace
+from typing import Any
 from urllib.parse import quote, urlencode
 
 import sqlalchemy as sa
@@ -12,6 +14,7 @@ from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.web import ForbiddenError, Request, Response, redirect
 from karu_pages.blocks import is_valid_locale, normalize_locale
+from karu_pages.chrome import resolve_page_chrome_blocks
 from karu_pages.forms import (
     FormState,
     comes_from_this_site,
@@ -21,10 +24,10 @@ from karu_pages.forms import (
 )
 
 from karu_content.collections import Collection
-from karu_content.handlers.public import _render_entry_response
+from karu_content.handlers.public import _render_entry_response, index
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
-from karu_content.urls import entry_public_url, lookup_slug
+from karu_content.urls import collection_index_url, entry_public_url, lookup_slug
 
 
 async def store(request: Request, *, collection_slug: str) -> Response:
@@ -47,6 +50,9 @@ async def store(request: Request, *, collection_slug: str) -> Response:
         if is_valid_locale(cand):
             target_locale = cand
             explicit_locale = True
+
+    if not slug:
+        return await _store_from_list(request, collection, form_id, target_locale)
 
     async with db.session(read_only=True) as session:
         entry = (
@@ -77,10 +83,8 @@ async def store(request: Request, *, collection_slug: str) -> Response:
             ).all()
         )
 
-    if not entry.is_visual:
-        raise NotFoundError(_("Form block not found."))
-
-    block = await find_form_block(entry.blocks or [], form_id)
+    block = await find_form_block(entry.blocks or [], form_id) if entry.is_visual else None
+    block = block or await _find_in_chrome(form_id, entry.locale)
     if block is None:
         raise NotFoundError(_("Form block not found."))
 
@@ -98,6 +102,42 @@ async def store(request: Request, *, collection_slug: str) -> Response:
     )
 
 
+async def _find_in_chrome(form_id: str, locale: str) -> Mapping[str, Any] | None:
+    for blocks in await resolve_page_chrome_blocks(SimpleNamespace(locale=locale)):
+        block = await find_form_block(blocks, form_id)
+        if block is not None:
+            return block
+    return None
+
+
+async def _store_from_list(
+    request: Request, collection: Collection, form_id: str, locale: str
+) -> Response:
+    """Take a form of the site header or footer, sent from a page that is no entry."""
+    block = await _find_in_chrome(form_id, locale)
+    if block is None:
+        raise NotFoundError(_("Form block not found."))
+
+    async def render_again(state: FormState, status: int) -> Response:
+        with showing(state):
+            resp = await index(request, collection_slug=collection.slug, fresh=True)
+        return resp.with_status(status).with_header("Cache-Control", "private, no-store")
+
+    def on_sent() -> Response:
+        url = collection_index_url(collection)
+        return redirect(f"{url}#kp-sent-{quote(form_id, safe='')}", status=303)
+
+    return await submit_form_block(
+        request,
+        block=block,
+        form_id=form_id,
+        source_slug=collection.slug,
+        page_id=None,
+        render_again=render_again,
+        on_sent=on_sent,
+    )
+
+
 async def _show_again(
     request: Request,
     collection: Collection,
@@ -108,7 +148,7 @@ async def _show_again(
     status: int,
 ) -> Response:
     with showing(state):
-        resp = await _render_entry_response(request, collection, entry, tags)
+        resp, _types = await _render_entry_response(request, collection, entry, tags)
     return resp.with_status(status).with_header("Cache-Control", "private, no-store")
 
 

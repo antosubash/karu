@@ -334,3 +334,9 @@ async def test_who_cannot_see_a_model_cannot_change_it(database: str, action: st
     async with _open(database, note) as client:
         (await client.post(f"/admin/data/notes/{action}/1")).assert_forbidden()
         assert await _count(Note) == 1
+
+
+async def test_the_page_says_beforehand_that_the_delete_can_be_refused(database: str) -> None:
+    async with _open(database, Resource(Tag, can_delete=anyone)) as client:
+        page = await client.get("/admin/data/tags/delete/used")
+        page.assert_see_text("If other records still need this one, it isn't deleted.")

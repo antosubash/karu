@@ -66,6 +66,8 @@ class Collection:
     default_format: BodyFormat = "markdown"
     feeds: bool = True
     per_page: int | None = None
+    show_author: bool = True
+    """Name the editor on public pages and feeds. Turn it off when a field holds the byline."""
 
     @property
     def resolved_path(self) -> str:

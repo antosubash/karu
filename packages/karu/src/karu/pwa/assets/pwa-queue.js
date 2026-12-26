@@ -4,8 +4,8 @@
  *   <form method="post" data-pwa-queue="New order"> the same, with a label for your own list
  *   <form method="post" data-pwa-queue data-pwa-keep> is not emptied once it is kept
  *   <input data-pwa-private>                        a form with this is never kept
- *   <p data-pwa-queue-status="waiting" hidden>      shows while forms are waiting; also "sent",
- *                                                   "refused" and "failed"
+ *   <p data-pwa-queue-status="waiting" hidden>      shows while forms are waiting; also "expired",
+ *                                                   "sent", "refused" and "failed"
  *
  * Other scripts use `karuPwa.queue()`, `queued()`, `discard()`, `retry()` and `connected()`. */
 
@@ -69,7 +69,15 @@
     if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
+    sent = failed = false; // that was somebody else's
     await wake();
+  }
+
+  /** Go on when the same user has another session by now, from another tab or a new login. */
+  async function followSession() {
+    if (!owner || (await currentMark()) !== null || (await isExpired())) return;
+    const who = await ask("who");
+    if (who?.owners.includes(owner.mark)) owner.session = who.session;
   }
 
   async function forgetWhoLeft() {
@@ -93,9 +101,8 @@
   }
 
   function render() {
-    const { waiting, refused } = pwa.state.queue;
-    const shown = { waiting: waiting > 0, refused: refused > 0, failed };
-    shown.sent = sent && !waiting && !refused;
+    const { waiting, refused, ...queue } = pwa.state.queue;
+    const shown = { ...queue, waiting: waiting > 0, refused: refused > 0 };
     for (const element of document.querySelectorAll("[data-pwa-queue-status]")) {
       element.hidden = !shown[element.dataset.pwaQueueStatus];
     }
@@ -105,7 +112,15 @@
     const all = await forms();
     const count = (state) => all.filter((form) => form.state === state).length;
     const waiting = count("waiting");
-    const queue = { waiting, refused: count("refused"), expired: waiting > 0 && (await isExpired()) };
+    const refused = count("refused");
+    const queue = {
+      waiting,
+      refused,
+      expired: waiting > 0 && (await isExpired()),
+      sent: sent && !waiting && !refused,
+      failed,
+      ids: Object.freeze(all.map((form) => `${form.id} ${form.state}`)), // for Karu's own notice
+    };
     if (waiting !== pwa.state.queue.waiting) wait = SOON;
     pwa.update({ queue: Object.freeze(queue) });
     later();
@@ -129,6 +144,7 @@
   async function wake() {
     await ready;
     await forgetWhoLeft();
+    await followSession();
     await refresh();
   }
 
@@ -157,19 +173,38 @@
     return { type: "application/x-www-form-urlencoded", body: fields.toString() };
   }
 
-  async function keep({ url, method = "POST", data = {}, label = "", id = crypto.randomUUID() }) {
+  async function keep(
+    { url, method = "POST", data = {}, label = "", id = crypto.randomUUID() },
+    fields,
+  ) {
     const target = new URL(url, document.baseURI);
     const verb = method.toUpperCase();
     if (target.origin !== location.origin) throw new TypeError("Only forms of this site can wait.");
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
-    const form = { id, url: target.href, method: verb, label, ...encode(data) };
+    const form = { id, url: target.href, method: verb, label, fields, ...encode(data) };
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
-    if (!(await ask("add", { form: { ...form, owner: mark } }))) {
+    if (!(await ask("add", { form: { ...form, owner: mark, session: owner.session } }))) {
       throw new Error("There is no room for another form.");
     }
     return id;
+  }
+
+  async function queue(form, fields) {
+    failed = false;
+    pwa.update({ queue: Object.freeze({ ...pwa.state.queue, failed }) });
+    try {
+      await soon();
+      return await keep(form, fields);
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      // A form that is stored stays stored, also when the page can't count the forms now.
+      if (registration) await refresh().catch((error) => console.debug("Karu PWA:", error));
+      else pwa.update({ queue: Object.freeze({ ...pwa.state.queue, failed }) });
+    }
   }
 
   Object.assign(pwa, {
@@ -177,27 +212,18 @@
      *
      * If you have tried to send it yourself, with an `X-Karu-Submission` header, give that `id`:
      * then `OncePerSubmission()` knows a form whose answer got lost on the way. */
-    async queue(form) {
-      failed = false;
-      try {
-        await soon();
-        return await keep(form);
-      } catch (error) {
-        failed = true;
-        throw error;
-      } finally {
-        // A form that is stored stays stored, also when the page can't count the forms now.
-        if (registration) await refresh().catch((error) => console.debug("Karu PWA:", error));
-        else render();
-      }
-    },
+    queue: (form) => queue(form),
 
-    /** The forms of the signed-in user that are waiting or were refused, oldest first. */
+    /** The forms of the signed-in user that are waiting or were refused, oldest first.
+     *
+     * All guests of a device are the same user. `isOfThisVisit` is false for a form that may be
+     * of another guest: don't show what is in it. */
     async queued() {
       await ready;
-      return (await forms()).map(({ owner: _owner, type, body, ...form }) => ({
+      return (await forms()).map(({ owner: mark, session, type, body, ...form }) => ({
         ...form,
         data: dataOf({ type, body }),
+        isOfThisVisit: mark !== "" || session === owner.session,
       }));
     },
 
@@ -286,12 +312,37 @@
   const isBlankAfterReset = (form) =>
     ![...form.elements].some(
       (field) =>
-        (field.matches("input, textarea") &&
+        !field.matches(":disabled") &&
+        ((field.matches("input, textarea") &&
           !NO_TEXT.includes(field.type) &&
           field.defaultValue.trim() !== "") ||
-        (field.matches("select") &&
-          Array.from(field.options).some((option, at) => at > 0 && option.defaultSelected)),
+          (field.matches("select") &&
+            Array.from(field.options).some((option, at) => at > 0 && option.defaultSelected))),
     );
+
+  /** What the person sees in the form, as pairs of a label and a text, for the list. */
+  function visibleFields(form) {
+    const plain = (element) => {
+      const copy = element?.cloneNode(true);
+      for (const control of copy?.querySelectorAll("select, textarea, button") ?? []) control.remove();
+      return copy?.textContent.replace(/\s+/g, " ").trim() || "";
+    };
+    const pairs = [];
+    for (const field of form.elements) {
+      if (!field.name || field.matches(":disabled, button, fieldset, output, object")) continue;
+      if (["hidden", "submit", "button", "reset", "image"].includes(field.type)) continue;
+      const own = field.getAttribute("aria-label") || plain(field.labels?.[0]) || field.name;
+      if (field.type === "checkbox" || field.type === "radio") {
+        if (!field.checked) continue;
+        pairs.push([plain(field.closest("fieldset")?.querySelector("legend")) || field.name, own]);
+      } else if (field.matches("select")) {
+        pairs.push([own, Array.from(field.selectedOptions, plain).join(", ")]);
+      } else {
+        pairs.push([own, field.value]);
+      }
+    }
+    return pairs;
+  }
 
   /** What a form of this page has kept last, if it still shows that. */
   const kept = new WeakMap();
@@ -316,6 +367,7 @@
   async function keepOrPass(form, button) {
     // What is in the form now. While the server is asked, the person may go on typing.
     const data = new FormData(form, button);
+    const fields = visibleFields(form);
     const target = setting(form, button, "action") || location.href;
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
@@ -324,7 +376,7 @@
     if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
     let id;
     try {
-      id = await pwa.queue({ url, data, label });
+      id = await queue({ url, data, label }, fields);
     } catch (error) {
       if (connected) return pass(form, button); // there is no room to queue behind the others
       throw error;
@@ -358,7 +410,8 @@
   const quietly = (work) => () => work().catch((error) => console.debug("Karu PWA:", error));
   const look = quietly(wake);
 
-  pwa.update({ queue: Object.freeze({ waiting: 0, refused: 0, expired: false }) });
+  const nothing = { waiting: 0, refused: 0, expired: false, sent: false, failed: false, ids: [] };
+  pwa.update({ queue: Object.freeze(nothing) });
   pwa.addEventListener("change", render);
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {
     if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;

@@ -63,8 +63,9 @@ async def test_the_list_and_the_record_name_the_team(client: Browser) -> None:
 async def test_a_search_finds_records_by_the_name_of_their_team(client: Browser) -> None:
     await add_project(await _team("Acme"), "Roof")
     await add_project(await _team("Bolt"), "Door")
-    page = (await client.get("/admin/data/projects?q=acm")).assert_ok()
-    page.assert_see_text("Roof").assert_dont_see_text("Door")
+    # The ids of teams are searched as text too. They have no "o" or "l", so none holds this term.
+    page = (await client.get("/admin/data/projects?q=bolt")).assert_ok()
+    page.assert_see_text("Door").assert_dont_see_text("Roof")
 
 
 async def test_a_new_record_takes_its_team_from_a_list(client: Browser) -> None:

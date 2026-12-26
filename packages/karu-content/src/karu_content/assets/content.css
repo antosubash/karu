@@ -1,32 +1,24 @@
-/* karu-content: clean, responsive, zero-JS styles inheriting Karu's --karu-* brand tokens */
+/* karu-content, without scripts. Colors, corners and fonts come from the app's brand
+   (/_karu/theme.css); the values behind the commas are for a layout of your own without it. */
 :root {
-  --kc-bg: var(--karu-bg, #ffffff);
-  --kc-surface: var(--karu-surface, #f8fafc);
-  --kc-text: var(--karu-text, #0f172a);
-  --kc-muted: var(--karu-muted, #475569);
-  --kc-border: var(--karu-border, #e2e8f0);
-  --kc-accent: var(--karu-primary, #2563eb);
-  --kc-accent-contrast: #ffffff;
-  --kc-danger: #dc2626;
-  --kc-success: #15803d;
-  --kc-radius: 10px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --kc-bg: var(--karu-bg, #0b1120);
-    --kc-surface: var(--karu-surface, #111827);
-    --kc-text: var(--karu-text, #f1f5f9);
-    --kc-muted: var(--karu-muted, #94a3b8);
-    --kc-border: var(--karu-border, #1e293b);
-    --kc-accent: var(--karu-primary, #60a5fa);
-  }
+  color-scheme: var(--karu-color-scheme, light dark);
+  --kc-bg: var(--karu-bg, light-dark(#f6f8f8, #0e1517));
+  --kc-surface: var(--karu-surface, light-dark(#ffffff, #162023));
+  --kc-text: var(--karu-ink, light-dark(#10201f, #e9f1f2));
+  --kc-muted: var(--karu-ink-muted, light-dark(#4c5f61, #9fb1b5));
+  --kc-border: var(--karu-border, light-dark(#d5dfe0, #2d3c41));
+  --kc-field-border: var(--karu-field-border, light-dark(#7e8c8d, #788689));
+  --kc-accent: var(--karu-accent, light-dark(#0b6072, #6fc9dc));
+  --kc-accent-contrast: var(--karu-on-accent, light-dark(#ffffff, #06191e));
+  --kc-danger: var(--karu-danger, light-dark(#b3202c, #ff9490));
+  --kc-success: var(--karu-success, light-dark(#1c6b3a, #7fd49b));
+  --kc-radius: var(--karu-radius, 0.625rem);
 }
 
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--karu-font-sans, system-ui, sans-serif);
   background: var(--kc-bg);
   color: var(--kc-text);
   line-height: 1.65;
@@ -65,9 +57,12 @@ input, select, textarea { font: inherit; }
   gap: 0.75rem 1.5rem;
 }
 .kc-brand { font-weight: 700; font-size: 1.05rem; color: var(--kc-text); }
+.kc-brand img { display: block; max-height: 2.5rem; max-width: 12rem; }
 .kc-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem; font-size: 0.95rem; }
 .kc-nav a.is-active { font-weight: 600; color: var(--kc-text); text-decoration: underline; }
 
+.kc-skip { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.kc-skip:focus { clip-path: none; width: auto; height: auto; z-index: 60; padding: 0.5rem 1rem; background: var(--kc-surface); }
 .kc-alert[hidden] { display: none; }
 
 /* Reached by the Enter key alone. */
@@ -127,7 +122,7 @@ input, select, textarea { font: inherit; }
   border: 1px solid var(--kc-border);
   overflow-x: auto;
 }
-.kc-prose code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+.kc-prose code { font-family: var(--karu-font-mono, ui-monospace, monospace); font-size: 0.9em; }
 .kc-prose blockquote {
   margin: 1rem 0;
   padding: 0.25rem 1rem;
@@ -162,13 +157,13 @@ input, select, textarea { font: inherit; }
 .kc-input, .kc-textarea, .kc-select {
   width: 100%;
   padding: 0.55rem 0.75rem;
-  border: 1px solid var(--kc-border);
-  border-radius: 6px;
-  background: var(--kc-bg);
+  border: 1px solid var(--kc-field-border);
+  border-radius: var(--kc-radius);
+  background: var(--kc-surface);
   color: var(--kc-text);
   font: inherit;
 }
-.kc-textarea { min-height: 160px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.kc-textarea { min-height: 160px; font-family: var(--karu-font-mono, ui-monospace, monospace); }
 .kc-error { color: var(--kc-danger); font-size: 0.85rem; margin-top: 0.25rem; }
 
 .kc-btn {
@@ -177,7 +172,7 @@ input, select, textarea { font: inherit; }
   justify-content: center;
   min-height: 2.75rem;
   padding: 0.5rem 0.95rem;
-  border-radius: 6px;
+  border-radius: var(--kc-radius);
   border: 1px solid var(--kc-border);
   background: var(--kc-surface);
   color: var(--kc-text);
@@ -202,9 +197,9 @@ input, select, textarea { font: inherit; }
 .kc-newsletter-form input[type="text"] {
   flex: 1 1 200px;
   padding: 0.55rem 0.75rem;
-  border: 1px solid var(--kc-border);
-  border-radius: 6px;
-  background: var(--kc-bg);
+  border: 1px solid var(--kc-field-border);
+  border-radius: var(--kc-radius);
+  background: var(--kc-surface);
   color: var(--kc-text);
   font: inherit;
 }

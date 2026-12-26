@@ -111,11 +111,9 @@ Mark a form with `data-pwa-queue`, and it is kept on the device when the server 
   <input name="item" required>
   <button>Order</button>
 </form>
-<p role="status" data-pwa-queue-status="waiting" hidden>Saved on this device. It is sent when you are online.</p>
-<p role="status" data-pwa-queue-status="sent" hidden>Everything is sent.</p>
-<p role="alert" data-pwa-queue-status="refused" hidden>One of your forms was not accepted.</p>
-<p role="alert" data-pwa-queue-status="failed" hidden>You are offline, and this form could not be saved.</p>
 ```
+
+Give it a label that people know, here "New order". Without one, the title of the page is used.
 
 With a connection, nothing changes: the browser submits the form itself, with your redirect and messages. Karu only asks first whether the server answers.
 
@@ -129,6 +127,17 @@ web = (EncryptCookies(), StartSession(), ValidateCSRFToken(), OncePerSubmission(
 ```
 
 It is for the case that the connection breaks before the answer arrives. The browser then sends the form again with the same id, and the middleware answers without running your handler a second time. A handler that failed can run again. The ids are in the [cache](integrations-and-io.md), so with more than one process use a cache store that they share.
+
+### What People See
+
+`pwa_head()` also brings a small notice at the end of the screen, on every page that knows its user. (The offline page and [`shareable()`](http-and-routing.md) pages are the same for everyone, so they can't tell.) The notice says that a form is saved on the device, that the session has expired and people have to log in again, that everything is sent, or that something was not accepted. Its button opens a list of the forms that wait or were refused, with what was typed, the reason of a refusal, and buttons to try again and to delete. You add nothing for this. The notice has the colors and font of your `Brand`, and its texts are in the `karu` domain of your [translations](localization.md).
+
+- `<button type="button" data-pwa-queue-open hidden>Waiting forms</button>` opens the list from your own menu. It shows while there is something in the list. Scripts call `karuPwa.showQueue()`.
+- To show a message in your page and not in the notice, add an element with `hidden` and `data-pwa-queue-status`, which is `waiting`, `expired`, `sent`, `refused` or `failed` (the form could not be saved). The notice still shows for a refused form and an expired session, because people have to do something then.
+- While the notice shows, the CSS property `--karu-pwa-notice` on `<html>` is its height. Use it to keep what you have at the end of the screen clear of it, such as `bottom: calc(1rem + var(--karu-pwa-notice, 0px))`.
+- `PWA(form_notice=False)` leaves out the notice and the list. Then show both yourself, with [`karuPwa.queued()`](#from-your-own-scripts), or people take a form for lost and type it again.
+
+All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.
 
 ### What Stays in the Form
 
@@ -153,7 +162,7 @@ Karu sends with `Accept: application/json`, so validation errors and a missing l
 
 Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again. While a page is open and forms wait, it also asks now and then whether the server is back.
 
-A person has room for 50 forms of up to 1 MB each. After 7 days, a form is deleted, sent or not. So show the ones that wait, and don't use this for what must not get lost.
+A person has room for 50 forms of up to 1 MB each. After 7 days, a form is deleted, sent or not. So don't use this for what must not get lost.
 
 ### Whose Form It Is
 
@@ -191,9 +200,9 @@ form.post("/orders", {
 });
 ```
 
-- `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. A refused one also has `status`, `message` and `errors`.
+- `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. One from a form in a page also has `fields`, pairs of a label and a text as the person saw them. When its `isOfThisVisit` is false, another guest may have typed it, so don't show its `data`. A refused one also has `status`, `message` and `errors`.
 - `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is. To correct one, fill a form with its `data` and discard it.
-- `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
+- `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`), whether all have been sent (`sent`), and whether the last one could not be stored (`failed`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
 - To do something else with a form of the page once it is stored, listen to its `karu:queued` event and call `preventDefault()`. Then it isn't emptied.
 
 ## Sharing Into the App

@@ -95,10 +95,6 @@ msgid "Save note"
 msgstr "Guardar nota"
 
 #: resources/js/pages/Notes.tsx
-msgid "Saved on this device. It is sent when you are online."
-msgstr "Guardada en este dispositivo. Se enviará cuando haya conexión."
-
-#: resources/js/pages/Notes.tsx
 msgid "Saving..."
 msgstr "Guardando..."
 

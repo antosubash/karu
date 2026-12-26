@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Content:** search takes `%` and `_` as they are and looks at the first 200 characters.
 - **Content:** newsletter addresses are stored without comments, and ones that are too long are refused.
 - **Content:** feeds leave out characters that XML can't have.
+- **Content:** a newsletter issue reaches all its subscribers, however many there are. `content.send_newsletter_issue` sends for about 30 seconds and queues the next job for the rest, and no longer depends on `QUEUE_TIMEOUT`. A mail that takes over 60 seconds counts as failed, and one that a killed worker left behind no longer keeps the issue in `sending`. An issue that is stuck from before continues when you dispatch `send_newsletter_issue(issue_id)` again.
 - **Mail:** links in `List-Unsubscribe` and the other `List-*` headers stay readable for mail apps when they are long.
 - **AI:** `ai.chat()` runs a tool that needs approval once for each approval, also with several server processes and when the run fails or is stopped. `ai.messages()` shows a call that no longer waits for an answer as interrupted.
 - **Content:** `content:sync` reads only files inside the content directory, also when a link points elsewhere, reports a file it can't read or parse instead of stopping, and keeps the entries of directories that it can't read or that are links.

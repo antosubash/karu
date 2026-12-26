@@ -6,6 +6,9 @@ import asyncio
 import hashlib
 import hmac
 import secrets
+import time
+from collections import Counter
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -55,6 +58,15 @@ CONFIRM_TTL = timedelta(hours=48)
 CONFIRM_MAILS_PER_DAY = 3
 """How many confirmation mails one address gets in a day, however often it is signed up."""
 _MAX_ADDRESS_LEN = 254
+
+_RUN_SECONDS = 30.0
+"""How long a job starts new mails before it leaves the rest to the next one."""
+_MAIL_SECONDS = 60.0
+"""How long one mail may take before it counts as failed."""
+_ABANDONED_AFTER = timedelta(minutes=5)
+"""When a delivery that is still ``sending`` was left behind, well over ``_MAIL_SECONDS``."""
+_JOB_TIMEOUT = timedelta(hours=1)
+"""Only reached on the ``sync`` queue, where one job sends the whole issue."""
 
 
 def normalize_email(raw: str) -> str:
@@ -405,71 +417,40 @@ async def dispatch_issue(issue_id: int) -> int:
     return count
 
 
-@job(name="content.send_newsletter_issue")
+@job(
+    name="content.send_newsletter_issue",
+    tries=5,
+    backoff=(1.0, 5.0, 30.0, 120.0),
+    timeout=_JOB_TIMEOUT.total_seconds(),
+)
 async def send_newsletter_issue(issue_id: int) -> None:
-    """Deliver all queued recipients of ``issue_id`` idempotently across concurrent workers."""
+    """Deliver the queued recipients of ``issue_id``, in as many jobs as that takes.
+
+    A job starts no more mails after ``_RUN_SECONDS`` and queues the next one. The ``sync`` queue
+    would run that one inside this one, so there a single job sends them all. Any number of these
+    jobs may run at once or again: each delivery is claimed by one of them, and never sent twice.
+    """
     app = require_app("karu_content")
     settings = services_of(Settings)
-    site_name = settings.brand.name if settings.brand is not None else app.config.app.name
+    inline = app.queue.runs_inline()
+    stop_at = None if inline else time.monotonic() + _RUN_SECONDS
 
+    db.current().use_writer()  # a replica may not have the issue yet
     async with db.session(read_only=True) as session:
         issue = await session.get(NewsletterIssue, issue_id)
-        if issue is None:
+        if issue is None or issue.status != "sending":
             return
-        issue_status = issue.status
         subject = " ".join(issue.subject.split())  # a header holds one line
         preview_text = issue.preview_text
         body_html = render_markdown(issue.body_markdown)
         body_plain = strip_markdown(issue.body_markdown)
-        queued_ids = list(
-            (
-                await session.scalars(
-                    sa.select(NewsletterDelivery.id)
-                    .where(
-                        NewsletterDelivery.issue_id == issue_id,
-                        NewsletterDelivery.status == "queued",
-                    )
-                    .order_by(NewsletterDelivery.id)
-                )
-            ).all()
-        )
+    site_name = settings.brand.name if settings.brand is not None else app.config.app.name
 
-    processed_any = False
-    for delivery_id in queued_ids:
-        # Atomically claim this delivery row so concurrent workers never send duplicates.
-        async with db.session() as session:
-            claim = await session.execute(
-                sa.update(NewsletterDelivery)
-                .where(
-                    NewsletterDelivery.id == delivery_id,
-                    NewsletterDelivery.status == "queued",
-                )
-                .values(status="sending")
-            )
-            if (getattr(claim, "rowcount", 0) or 0) == 0:
-                continue
-            delivery = await session.get(NewsletterDelivery, delivery_id)
-            if delivery is None:
-                continue
-            sub = await session.get(Subscriber, delivery.subscriber_id)
-            if sub is None or sub.status != "confirmed":
-                delivery.status = "failed"
-                delivery.error = "Subscriber is no longer confirmed."
-                await session.flush()
-                processed_any = True
-                continue
-            recipient_email = delivery.email
-            sub_id = sub.id
-            sub_email = sub.email
-            await session.flush()
-
-        processed_any = True
-        unsub_link = unsubscribe_url(sub_id, sub_email)
-        plain_full = f"{body_plain}\n\n---\n{_('Unsubscribe')}: {unsub_link}\n"
+    def build_mail(unsub_link: str) -> Email:
         mail = (
             Email()
             .subject(subject)
-            .text(plain_full)
+            .text(f"{body_plain}\n\n---\n{_('Unsubscribe')}: {unsub_link}\n")
             .view(
                 "content::mail/issue",
                 {
@@ -483,97 +464,131 @@ async def send_newsletter_issue(issue_id: int) -> None:
             .header("List-Unsubscribe", f"<{unsub_link}>")
             .header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
         )
-        _apply_sender(mail, settings)
+        return _apply_sender(mail, settings)
 
-        try:
-            await app.mail.to(recipient_email).send(mail)
-        except asyncio.CancelledError:
-            async with db.session() as session:
-                row = await session.get(NewsletterDelivery, delivery_id)
-                if row is not None and row.status == "sending":
-                    row.status = "failed"
-                    row.error = "Cancelled during delivery."
-                    await session.flush()
-            raise
-        except Exception as exc:
-            async with db.session() as session:
-                row = await session.get(NewsletterDelivery, delivery_id)
-                if row is not None:
-                    row.status = "failed"
-                    row.error = str(exc)[:500]
-                    await session.flush()
-        else:
-            async with db.session() as session:
-                row = await session.get(NewsletterDelivery, delivery_id)
-                if row is not None:
-                    row.status = "sent"
-                    row.sent_at = dates.now()
-                    await session.flush()
+    await _fail_abandoned(issue_id)
+    await _deliver_queued(issue_id, build_mail, stop_at)
 
-    if not processed_any and issue_status != "sending":
-        return
-
-    finalized = False
-    async with db.session() as session:
-        total_sent = int(
-            (
-                await session.scalar(
-                    sa.select(sa.func.count(NewsletterDelivery.id)).where(
-                        NewsletterDelivery.issue_id == issue_id,
-                        NewsletterDelivery.status == "sent",
-                    )
-                )
-            )
-            or 0
-        )
-        total_failed = int(
-            (
-                await session.scalar(
-                    sa.select(sa.func.count(NewsletterDelivery.id)).where(
-                        NewsletterDelivery.issue_id == issue_id,
-                        NewsletterDelivery.status == "failed",
-                    )
-                )
-            )
-            or 0
-        )
-        remaining = int(
-            (
-                await session.scalar(
-                    sa.select(sa.func.count(NewsletterDelivery.id)).where(
-                        NewsletterDelivery.issue_id == issue_id,
-                        NewsletterDelivery.status.in_(("queued", "sending")),
-                    )
-                )
-            )
-            or 0
-        )
-        if remaining == 0:
-            done = await session.execute(
-                sa.update(NewsletterIssue)
-                .where(NewsletterIssue.id == issue_id, NewsletterIssue.status != "sent")
-                .values(
-                    status="sent",
-                    sent_at=dates.now(),
-                    sent_count=total_sent,
-                    failed_count=total_failed,
-                )
-            )
-            finalized = (getattr(done, "rowcount", 0) or 0) == 1
-        else:
-            await session.execute(
-                sa.update(NewsletterIssue)
-                .where(NewsletterIssue.id == issue_id)
-                .values(sent_count=total_sent, failed_count=total_failed)
-            )
-        await session.flush()
-
-    if finalized:
+    counts = await _update_issue(issue_id)
+    if counts["queued"] or counts["sending"]:
+        if not inline:
+            # What is still being sent belongs to another job, or to one that was killed. Look again
+            # when it can only be the latter.
+            delay = None if counts["queued"] else _ABANDONED_AFTER.total_seconds() + 1
+            await app.queue.dispatch(send_newsletter_issue(issue_id=issue_id), delay=delay)
+    elif counts["finished_now"]:
         await emit(
             NewsletterSent(
                 issue_id=issue_id,
                 subject=subject,
-                sent_count=total_sent,
-                failed_count=total_failed,
+                sent_count=counts["sent"],
+                failed_count=counts["failed"],
             )
         )
+
+
+async def _deliver_queued(
+    issue_id: int, build_mail: Callable[[str], Email], stop_at: float | None
+) -> None:
+    """Send one delivery after the other until none is queued or ``stop_at`` has passed."""
+    batch = (
+        sa.select(NewsletterDelivery.id)
+        .where(NewsletterDelivery.issue_id == issue_id, NewsletterDelivery.status == "queued")
+        .order_by(NewsletterDelivery.id)
+        .limit(100)
+    )
+    while True:
+        async with db.session(read_only=True) as session:
+            ids = list((await session.scalars(batch)).all())
+        if not ids:
+            return
+        for delivery_id in ids:
+            await _deliver(delivery_id, build_mail)
+            if stop_at is not None and time.monotonic() >= stop_at:
+                return
+
+
+async def _deliver(delivery_id: int, build_mail: Callable[[str], Email]) -> None:
+    """Send one delivery, unless another job has claimed it."""
+    async with db.session() as session:
+        claim = await session.execute(
+            sa.update(NewsletterDelivery)
+            .where(NewsletterDelivery.id == delivery_id, NewsletterDelivery.status == "queued")
+            .values(status="sending")
+        )
+        if (getattr(claim, "rowcount", 0) or 0) == 0:
+            return
+        delivery = await session.get(NewsletterDelivery, delivery_id)
+        if delivery is None:
+            return
+        sub = await session.get(Subscriber, delivery.subscriber_id)
+        if sub is None or sub.status != "confirmed":
+            delivery.status = "failed"
+            delivery.error = "Subscriber is no longer confirmed."
+            await session.flush()
+            return
+        recipient_email = delivery.email
+        unsub_link = unsubscribe_url(sub.id, sub.email)
+
+    # A mail that failed may still have arrived, so none of them is sent again.
+    try:
+        async with asyncio.timeout(_MAIL_SECONDS):
+            await require_app("karu_content").mail.to(recipient_email).send(build_mail(unsub_link))
+    except asyncio.CancelledError:
+        await _settle(delivery_id, "failed", error="Cancelled during delivery.")
+        raise
+    except Exception as exc:
+        error = str(exc)[:500] or type(exc).__name__
+        await _settle(delivery_id, "failed", error=error)
+    else:
+        await _settle(delivery_id, "sent")
+
+
+async def _settle(delivery_id: int, status: str, error: str = "") -> None:
+    sent_at = dates.now() if status == "sent" else None
+    async with db.session() as session:
+        await session.execute(
+            sa.update(NewsletterDelivery)
+            .where(NewsletterDelivery.id == delivery_id, NewsletterDelivery.status == "sending")
+            .values(status=status, error=error, sent_at=sent_at)
+        )
+
+
+async def _fail_abandoned(issue_id: int) -> None:
+    """Fail the deliveries that a killed job left behind; their mails may have been sent."""
+    async with db.session() as session:
+        await session.execute(
+            sa.update(NewsletterDelivery)
+            .where(
+                NewsletterDelivery.issue_id == issue_id,
+                NewsletterDelivery.status == "sending",
+                NewsletterDelivery.updated_at <= dates.now() - _ABANDONED_AFTER,
+            )
+            .values(status="failed", error="Interrupted during delivery.")
+        )
+
+
+async def _update_issue(issue_id: int) -> Counter[str]:
+    """Store the progress of an issue, which is ``sent`` once no delivery is left.
+
+    Returns the number of deliveries by status, and ``finished_now`` for the one job that ends it.
+    """
+    async with db.session() as session:
+        rows = await session.execute(
+            sa.select(NewsletterDelivery.status, sa.func.count(NewsletterDelivery.id))
+            .where(NewsletterDelivery.issue_id == issue_id)
+            .group_by(NewsletterDelivery.status)
+        )
+        counts: Counter[str] = Counter({status: int(count) for status, count in rows.all()})
+        values: dict[str, Any] = {"sent_count": counts["sent"], "failed_count": counts["failed"]}
+        done = not (counts["queued"] or counts["sending"])
+        if done:
+            values |= {"status": "sent", "sent_at": dates.now()}
+        updated = await session.execute(
+            sa.update(NewsletterIssue)
+            .where(NewsletterIssue.id == issue_id, NewsletterIssue.status == "sending")
+            .values(**values)
+        )
+        if done:
+            counts["finished_now"] = getattr(updated, "rowcount", 0) or 0
+    return counts

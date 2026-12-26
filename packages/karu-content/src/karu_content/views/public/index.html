@@ -1,6 +1,8 @@
 {% extends "content::public/layout" %}
 {% block title %}{{ collection.label }} — {{ brand.name }}{% endblock %}
 {% block content %}
+{# A language that was asked for by name stays with the reader. #}
+{% set in_locale = '&locale=' ~ (asked_locale | urlencode) if asked_locale else '' %}
 <div class="kc-container">
   <div class="kc-toolbar">
     <div>
@@ -8,6 +10,7 @@
       {% if collection.description %}<p class="kc-meta">{{ collection.description }}</p>{% endif %}
     </div>
     <form method="get" action="{{ collection_url }}" class="kc-actions">
+      {% if asked_locale %}<input type="hidden" name="locale" value="{{ asked_locale }}">{% endif %}
       {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag.slug }}">{% endif %}
       <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search...') }}" class="kc-input" aria-label="{{ _('Search') }}">
       <button type="submit" class="kc-btn">{{ _("Search") }}</button>
@@ -16,9 +19,9 @@
 
   {% if tags %}
   <div class="kc-pills">
-    <a class="kc-pill{% if not active_tag %} is-active{% endif %}" href="{{ collection_url }}">{{ _("All") }}</a>
+    <a class="kc-pill{% if not active_tag %} is-active{% endif %}" href="{{ collection_url }}{% if asked_locale %}?locale={{ asked_locale | urlencode }}{% endif %}">{{ _("All") }}</a>
     {% for tag in tags %}
-      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug }}{{ in_locale }}">#{{ tag.name }}</a>
     {% endfor %}
   </div>
   {% endif %}
@@ -47,7 +50,7 @@
         {% if item.tags %}
           <div class="kc-pills">
             {% for tag in item.tags %}
-              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug }}">#{{ tag.name }}</a>
+              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug }}{{ in_locale }}">#{{ tag.name }}</a>
             {% endfor %}
           </div>
         {% endif %}
@@ -57,13 +60,13 @@
     {% if total_pages > 1 %}
       <nav class="kc-pager" aria-label="{{ _('Pagination') }}">
         {% if page > 1 %}
-          <a class="kc-btn" href="{{ collection_url }}?page={{ page - 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">{{ _("Newer") }}</a>
+          <a class="kc-btn" href="{{ collection_url }}?page={{ page - 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}{{ in_locale }}">{{ _("Newer") }}</a>
         {% else %}
           <span></span>
         {% endif %}
         <span class="kc-meta">{{ _("Page {page} of {total}").format(page=page, total=total_pages) }}</span>
         {% if page < total_pages %}
-          <a class="kc-btn" href="{{ collection_url }}?page={{ page + 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}">{{ _("Older") }}</a>
+          <a class="kc-btn" href="{{ collection_url }}?page={{ page + 1 }}{% if active_tag %}&amp;tag={{ active_tag.slug | urlencode }}{% endif %}{% if q %}&amp;q={{ q | urlencode }}{% endif %}{{ in_locale }}">{{ _("Older") }}</a>
         {% else %}
           <span></span>
         {% endif %}

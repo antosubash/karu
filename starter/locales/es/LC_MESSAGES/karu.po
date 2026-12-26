@@ -931,8 +931,8 @@ msgstr "El campo {field} debe ser una fecha y hora."
 msgid "The {field} field must be a time."
 msgstr "El campo {field} debe ser una hora."
 
-msgid "The request body must be an object."
-msgstr "El cuerpo de la solicitud debe ser un objeto."
+msgid "The input must be an object."
+msgstr "Los datos deben ser un objeto."
 
 msgid "The {field} field must include a time zone, such as 2026-05-01T09:00:00Z."
 msgstr "El campo {field} debe incluir una zona horaria, como 2026-05-01T09:00:00Z."
@@ -942,3 +942,15 @@ msgstr "El campo {field}: las {time} no existen el {date}, porque los relojes se
 
 msgid "The {field} field is out of range."
 msgstr "El campo {field} está fuera de rango."
+
+msgid "The {field} field must be text."
+msgstr "El campo {field} debe ser texto."
+
+msgid "The {field} field must be a list."
+msgstr "El campo {field} debe ser una lista."
+
+msgid "The {field} field must be a UUID."
+msgstr "El campo {field} debe ser un UUID."
+
+msgid "The {field} field must be an object."
+msgstr "El campo {field} debe ser un objeto."

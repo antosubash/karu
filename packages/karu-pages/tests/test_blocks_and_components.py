@@ -129,7 +129,7 @@ def test_validate_blocks_enforces_url_color_depth_and_count_limits() -> None:
     with pytest.raises(BlockValidationError, match="hex color"):
         validate_blocks([{"type": "swatch", "props": {"bg": "red; background:url(x)"}}], registry)
 
-    with pytest.raises(BlockValidationError, match="at most 100"):
+    with pytest.raises(BlockValidationError, match=r"on 'Swatch' must be at most 100"):
         validate_blocks([{"type": "swatch", "props": {"size": 999}}], registry)
 
     with pytest.raises(BlockValidationError, match="at most"):

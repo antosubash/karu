@@ -38,7 +38,7 @@ UploadedFile = Annotated[
 
 def _size(limit: int) -> str:
     """Return a limit in the units that it was written in, so 8_000_000 is "8 MB"."""
-    decimal = limit % 1000 == 0 and limit % 1024 != 0
+    decimal = limit % 1000 == 0 and limit % 1024**2 != 0
     return file_size(limit, max_precision=2, decimal=decimal)
 
 

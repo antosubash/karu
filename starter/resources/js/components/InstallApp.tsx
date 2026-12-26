@@ -21,7 +21,7 @@ export function InstallApp() {
     </button>
   ) : (
     <div className="mt-8 flex items-center gap-1 text-sm text-ink-muted">
-      <p>{_('To install this app, open the share menu and choose "Add to Home Screen".')}</p>
+      <p className="m-0">{_('To install this app, open the share menu and choose "Add to Home Screen".')}</p>
       <button
         type="button"
         onClick={dismissInstall}

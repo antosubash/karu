@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.ext.declarative import ConcreteBase
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -24,6 +25,8 @@ from sqlalchemy.orm import (
     selectinload,
     with_polymorphic,
 )
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import Grouping
 
 from karu import App, Options, orm
 from karu._internal.json import SecretStr
@@ -222,6 +225,31 @@ async def names(db: DB) -> list[tuple[int, str, str]]:
     return [(row["id"], row["company"], row["name"]) for row in rows]
 
 
+class _Anything(sa.ColumnElement[bool]):
+    type = sa.Boolean()
+    inherit_cache = True
+
+
+class _AnyComparison(sa.BinaryExpression[bool]):
+    inherit_cache = True
+
+
+class _AnyNegation(sa.UnaryExpression[bool]):
+    inherit_cache = True
+
+
+class _AnyGrouping(Grouping[bool]):
+    inherit_cache = True
+
+
+@compiles(_Anything)
+@compiles(_AnyComparison)
+@compiles(_AnyNegation)
+@compiles(_AnyGrouping)
+def _write_anything(element: Any, compiler: Any, **kw: Any) -> str:
+    return "1=1 OR 1=2"
+
+
 LIMITED: dict[str, Callable[[], Any]] = {
     "model": lambda: select(Project.id).order_by(Project.name),
     "alias": lambda: select(Other.id),
@@ -243,6 +271,40 @@ LIMITED: dict[str, Callable[[], Any]] = {
     "alias of a child": lambda: select(aliased(Contract).id),
     "child through its parent": lambda: select(with_polymorphic(Document, [Contract]).id),
     "window beside a column": lambda: select(Project.id, func.count().over()),
+    "text": lambda: select(Project.id).where(sa.text("1=1 OR 1=2")),
+    "text after a condition": lambda: select(Project.id).where(
+        Project.id > 0, sa.text("1=1 OR 1=2")
+    ),
+    "text in and_()": lambda: select(Project.id).where(
+        sa.and_(sa.text("1=1 OR 1=2"), Project.id > 0)
+    ),
+    "text with a comment": lambda: select(Project.id).where(sa.text("1=1 -- everything")),
+    "text in a comparison": lambda: select(Project.id).where(
+        Project.id == sa.text("0 OR 1=1 OR 1=2")
+    ),
+    "literal column": lambda: select(Project.id).where(sa.literal_column("1=1 OR 1=2")),
+    "custom operator": lambda: select(Project.id).where(
+        Project.id.op("> 0 OR 1 =", precedence=20)(1)
+    ),
+    "custom operator before a column": lambda: select(Project.id).where(
+        sa.UnaryExpression(Project.id > 0, modifier=operators.custom_op("OR 1 = 1"))
+    ),
+    "element with its own SQL": lambda: select(Project.id).where(_Anything()),
+    "comparison with its own SQL": lambda: select(Project.id).where(
+        _AnyComparison(Project.__table__.c.id, sa.literal(0), operators.gt)
+    ),
+    "negation with its own SQL": lambda: select(Project.id).where(
+        _AnyNegation(Project.id > 0, operator=operators.inv)
+    ),
+    "brackets with their own SQL": lambda: select(Project.id).where(_AnyGrouping(Project.id > 0)),
+    "empty text": lambda: select(Project.id).where(sa.text("")),
+    "empty text in and_()": lambda: select(Project.id).where(sa.and_(Project.id > 0, sa.text(" "))),
+    "text in a join": lambda: (
+        select(Project.id).select_from(Owner).join(Project, sa.text("1=1 OR 1=2"))
+    ),
+    "text in a subquery": lambda: select(
+        select(Project.id).where(sa.text("1=1 OR 1=2")).subquery().c.id
+    ),
 }
 
 
@@ -267,6 +329,17 @@ async def test_relations_load_only_the_rows_of_the_current_tenant(db: DB) -> Non
                     select(Note).options(load(Note.project)).order_by(Note.id)
                 )
                 assert [note.project and note.project.id for note in notes] == [None, 2]
+
+
+async def test_raw_sql_cannot_undo_the_filter_of_a_change(db: DB) -> None:
+    anything = sa.text("1=1 OR 1=2")
+    with company("a"):
+        async with db.session() as session:
+            await session.execute(sa.update(Project).where(anything).values(name="new"))
+        assert await names(db) == [(1, "a", "new"), (2, "b", "of b")]
+        async with db.session() as session:
+            await session.execute(sa.delete(Project).where(anything))
+    assert await names(db) == [(2, "b", "of b")]
 
 
 async def test_a_model_without_a_tenant_needs_none(db: DB) -> None:
@@ -715,6 +788,9 @@ async def test_works_together_with_soft_deletes(db: DB) -> None:
             await session.delete(await session.get_one(Draft, 1))
         async with db.session() as session:
             assert (await session.scalars(select(Draft.id))).all() == []
+            assert (
+                await session.scalars(select(Draft.id).where(sa.text("1=1 OR 1=2")))
+            ).all() == []
             everything = select(Draft.id).execution_options(with_trashed=True)
             assert (await session.scalars(everything)).all() == [1]
 

@@ -145,7 +145,7 @@ class Invoice(CompanyOwned, Base):
 
 In every `db.session()`:
 
-- **Queries** of `Invoice` find only the invoices of the current company. So do relations, joins, subqueries, `session.get()`, and `update()` and `delete()` statements.
+- **Queries** of `Invoice` find only the invoices of the current company. So do relations, joins, subqueries, `session.get()`, and `update()` and `delete()` statements. Raw SQL in a condition, such as `where(text("a = 1 OR b = 2"))`, is put in parentheses, so an `OR` in it can't undo the filter.
 - **New rows** get the current company. A row of another company can't be saved or deleted, also not by a relation's cascade, and a saved row can't move to another company.
 - **Without a company** they raise the `TenantError` of `current_tenant()`. This also happens in jobs and commands, so decide there which company they work for.
 - **Statements that can't be filtered** raise a `TenantError` that says what to write instead. Karu checks the finished SQL, so this includes what a relation or a `column_property()` adds. You meet it with `insert()`, `Invoice.__table__`, `sqlalchemy.orm.join()`, a `secondary=` table of a tenant, a full join, a `select()` as the value of an attribute, other models in the `where()` of an `update()` or `delete()` unless they are in a subquery, an `update()` with a list of rows, and an `update()` or `delete()` of a child model with a table of its own.

@@ -28,6 +28,7 @@ def _define_content_entries(t: Blueprint) -> None:
     t.integer("reading_minutes").default(1)
     t.timestamps_tz()
     t.unique("collection_slug", "locale", "slug", name="uq_content_entries_col_locale_slug")
+    t.index("collection_slug", "status", "published_at", name="ix_content_entries_col_status_pub")
 
 
 def _define_content_tags(t: Blueprint) -> None:
@@ -112,6 +113,7 @@ def _define_content_entry_snapshots(t: Blueprint) -> None:
     t.string("author_name", 160).default("")
     t.integer("reading_minutes").default(1)
     t.timestamps_tz()
+    t.index("entry_id", "created_at", name="ix_content_snapshots_entry_created")
 
 
 async def _create_content(schema: Schema) -> None:

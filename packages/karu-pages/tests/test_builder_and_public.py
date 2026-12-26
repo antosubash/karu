@@ -463,3 +463,19 @@ def test_editor_css_supports_mobile_search_wrap_and_desktop_sidebar_collapse() -
     assert both_hidden in css
     assert "flex-wrap: wrap;" in css
     assert "min-width: 0;" in css
+
+
+async def test_a_search_without_matches_does_not_ask_for_a_first_page() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+
+        assert "No pages yet" in (await client.get("/builder")).text
+        found = await client.get("/builder?q=missing")
+        assert "No pages match" in found.text
+        assert "Create your first page" not in found.text
+        filtered = await client.get("/builder/submissions?slug=missing")
+        assert "No submissions match" in filtered.text

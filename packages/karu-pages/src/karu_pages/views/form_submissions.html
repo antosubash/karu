@@ -28,7 +28,7 @@
       <thead>
         <tr>
           <th>{{ _("Page") }}</th>
-          <th>{{ _("Submitted data") }}</th>
+          <th>{{ _("Message") }}</th>
           <th class="kp-col-actions">{{ _("Actions") }}</th>
         </tr>
       </thead>
@@ -37,7 +37,7 @@
         <tr>
           <td>
             <code>/{{ item.page_slug }}</code>
-            <div class="kp-muted">{{ item.form_id }}</div>
+            <div class="kp-muted"><time datetime="{{ item.created_at.isoformat() }}" data-local>{{ item.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</time></div>
           </td>
           <td>
             <dl class="kp-sub-dl">
@@ -69,6 +69,12 @@
     {% endif %}
   </nav>
   {% endif %}
+  {% elif slug_filter %}
+  <div class="kp-empty-card">
+    <h2>{{ _("No submissions match") }}</h2>
+    <p class="kp-muted">{{ _("No page with that address has received a message.") }}</p>
+    <a class="kp-ui-btn kp-ui-btn-ghost" href="{{ route_path('pages.form_submissions.index') }}">{{ _("Show all submissions") }}</a>
+  </div>
   {% else %}
   <div class="kp-empty-card">
     <h2>{{ _("No submissions yet") }}</h2>
@@ -76,5 +82,4 @@
   </div>
   {% endif %}
 </main>
-<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
 {% endblock %}

@@ -53,7 +53,7 @@
             <a class="kp-row-title" href="{{ route_path('pages.synced_blocks.edit', item.id) }}">{{ item.name }}</a>
             {% if item.description %}<div class="kp-muted">{{ item.description }}</div>{% endif %}
           </td>
-          <td><code>{{ item.slug }}</code></td>
+          <td data-label="{{ _('Address name') }}"><code>{{ item.slug }}</code></td>
           <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ item.blocks | length }}</td>
           <td class="kp-col-actions">
             <div class="kp-row-actions">
@@ -88,5 +88,4 @@
   </div>
   {% endif %}
 </main>
-<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
 {% endblock %}

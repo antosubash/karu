@@ -1357,8 +1357,8 @@ msgstr "Se publica"
 msgid "Unpublishes"
 msgstr "Se despublica"
 
-msgid "Overdue: is schedule:work running?"
-msgstr "Atrasada: ¿está en marcha schedule:work?"
+msgid "Overdue: scheduled tasks are not running"
+msgstr "Atrasada: las tareas programadas no se están ejecutando"
 
 msgid "Times are in your time zone"
 msgstr "Las horas están en tu zona horaria"
@@ -1817,3 +1817,63 @@ msgstr "Comprobar exportación"
 
 msgid "No images are missing, and the export is within the limits of an import."
 msgstr "No faltan imágenes y la exportación está dentro de los límites de una importación."
+
+msgid "Message"
+msgstr "Mensaje"
+
+msgid "No submissions match"
+msgstr "Ningún envío coincide"
+
+msgid "No page with that address has received a message."
+msgstr "Ninguna página con esa dirección ha recibido un mensaje."
+
+msgid "Show all submissions"
+msgstr "Ver todos los envíos"
+
+msgid "No pages yet"
+msgstr "Aún no hay páginas"
+
+msgid "No pages match"
+msgstr "Ninguna página coincide"
+
+msgid "Try another title or address, or show every page."
+msgstr "Prueba con otro título o dirección, o muestra todas las páginas."
+
+msgid "Show all pages"
+msgstr "Ver todas las páginas"
+
+msgid "Send visitors of an old address to the new one. Renaming a published page adds one for you."
+msgstr "Envía a quienes visiten una dirección antigua a la nueva. Al cambiar la dirección de una página publicada se añade una automáticamente."
+
+msgid "Old address"
+msgstr "Dirección antigua"
+
+msgid "New address"
+msgstr "Dirección nueva"
+
+msgid "Address name"
+msgstr "Nombre en la dirección"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Kind"
+msgstr "Tipo"
+
+msgid "Permanent (301)"
+msgstr "Permanente (301)"
+
+msgid "Temporary (302)"
+msgstr "Temporal (302)"
+
+msgid "Renaming a published page adds one here."
+msgstr "Al cambiar la dirección de una página publicada se añade una aquí."
+
+msgid "Image file"
+msgstr "Archivo de imagen"
+
+msgid "Description for screen readers"
+msgstr "Descripción para lectores de pantalla"
+
+msgid "Give this link a label."
+msgstr "Pon un texto a este enlace."

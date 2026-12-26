@@ -48,8 +48,8 @@
             {% if item.description %}<div class="kp-muted">{{ item.description }}</div>{% endif %}
           </td>
           <td><span class="kp-pill kp-pill-draft">{{ _("Header") if item.kind == "header" else _("Footer") }}</span></td>
-          <td><code>{{ item.slug }}</code></td>
-          <td><span class="kp-locale-tag">{{ item.locale }}</span></td>
+          <td data-label="{{ _('Address name') }}"><code>{{ item.slug }}</code></td>
+          <td data-label="{{ _('Language') }}"><span class="kp-locale-tag">{{ item.locale }}</span></td>
           <td class="kp-muted" data-label="{{ _('Blocks') }}">{{ item.blocks | length }}</td>
           <td class="kp-col-actions">
             <div class="kp-row-actions">
@@ -87,5 +87,4 @@
   </div>
   {% endif %}
 </main>
-<script src="{{ vendor_asset('pages', 'dashboard.js') }}" defer></script>
 {% endblock %}

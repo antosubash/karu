@@ -16,6 +16,7 @@
     <a class="kp-topnav-link" href="{{ route_path('pages.imports.create') }}"{% if active_nav == 'imports' %} aria-current="page"{% endif %}>{{ _("Sync & Import") }}</a>
   </nav>
   <div class="kp-topbar-right">
+    <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="/">{{ _("Back to site") }}</a>
     {% if admin_path %}<a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ admin_path }}">{{ _("Admin") }}</a>{% endif %}
     <form class="kp-logout-form" method="post" action="{{ route_path('pages.logout') }}">
       {{ csrf_field() }}

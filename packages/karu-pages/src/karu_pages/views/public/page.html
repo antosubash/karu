@@ -2,7 +2,7 @@
 <html lang="{{ page_locale or locale() }}" dir="{{ text_direction(page_locale) }}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   {% if is_preview or page_noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
   <title>{{ page_title }}</title>
   {% if page_description %}<meta name="description" content="{{ page_description }}">{% endif %}

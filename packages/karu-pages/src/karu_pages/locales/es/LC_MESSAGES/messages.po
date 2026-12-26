@@ -25,6 +25,9 @@ msgstr "Todas"
 msgid "Another page already uses this slug."
 msgstr "Otra página ya usa este slug."
 
+msgid "Back to site"
+msgstr "Volver al sitio"
+
 msgid "Back to pages"
 msgstr "Volver a las páginas"
 

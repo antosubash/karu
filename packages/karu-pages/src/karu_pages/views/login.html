@@ -19,5 +19,7 @@
     {% endif %}
     <button type="submit" class="kp-ui-btn kp-ui-btn-primary kp-full">{{ _("Sign in") }}</button>
   </form>
+  {# An installed app has no back button. #}
+  <p><a class="kp-brand" href="/">{{ _("Back to site") }}</a></p>
 </main>
 {% endblock %}

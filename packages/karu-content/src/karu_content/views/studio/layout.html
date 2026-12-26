@@ -37,6 +37,7 @@
   </header>
   <main class="kc-main">
     <div class="kc-container">
+      {% if flash("studio_notice") %}<div class="kc-alert kc-alert-ok" role="status">{{ flash("studio_notice") }}</div>{% endif %}
       {% block content %}{% endblock %}
     </div>
   </main>

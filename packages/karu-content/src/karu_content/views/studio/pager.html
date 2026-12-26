@@ -1,0 +1,8 @@
+{# paginator, pager_url, and pager_query: the filters that each page link keeps. #}
+{% if paginator.last_page > 1 %}
+<nav class="kc-pager" aria-label="{{ _('Pagination') }}">
+  {% if paginator.has_previous_page %}<a class="kc-btn" href="{{ pager_url }}?{{ dict(pager_query, page=paginator.previous_page)|urlencode }}">{{ _("Previous") }}</a>{% else %}<span></span>{% endif %}
+  <span class="kc-meta">{{ _("Page {page} of {total}").format(page=paginator.current_page, total=paginator.last_page) }}</span>
+  {% if paginator.has_more_pages %}<a class="kc-btn" href="{{ pager_url }}?{{ dict(pager_query, page=paginator.next_page)|urlencode }}">{{ _("Next") }}</a>{% else %}<span></span>{% endif %}
+</nav>
+{% endif %}

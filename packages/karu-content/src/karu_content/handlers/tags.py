@@ -54,11 +54,15 @@ async def store(request: Request) -> Response:
     try:
         async with db.session() as session:
             existing = await find_tag(session, name)
-            if existing is None:
+            added = existing is None
+            if added:
                 session.add(ContentTag(name=name[:80], slug=new_slug, description=description))
                 await session.flush()
     except UniqueViolationError:
-        pass
+        added = False
+    request.session.flash(
+        "studio_notice", _("Tag added.") if added else _("That tag already exists.")
+    )
     await bump_content_cache_generation()
     return redirect(address("tags.index"), status=303)
 
@@ -72,5 +76,6 @@ async def destroy(request: Request) -> Response:
             raise NotFoundError(_("Tag not found."))
         await session.delete(tag)
         await session.flush()
+    request.session.flash("studio_notice", _("Tag deleted."))
     await bump_content_cache_generation()
     return redirect(address("tags.index"), status=303)

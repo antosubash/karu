@@ -63,6 +63,9 @@ input, select, textarea { font: inherit; }
 
 .kc-skip { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .kc-skip:focus { clip-path: none; width: auto; height: auto; z-index: 60; padding: 0.5rem 1rem; background: var(--kc-surface); }
+.kc-alert { padding: 0.65rem 0.9rem; margin-bottom: 1rem; border: 1px solid var(--kc-border); border-radius: var(--kc-radius); background: var(--kc-surface); }
+.kc-alert-ok { border-color: var(--kc-success); }
+.kc-alert-error { border-color: var(--kc-danger); }
 .kc-alert[hidden] { display: none; }
 
 /* Reached by the Enter key alone. */
@@ -103,6 +106,9 @@ input, select, textarea { font: inherit; }
 }
 .kc-card h2, .kc-card h3 { margin: 0 0 0.35rem; }
 .kc-meta { font-size: 0.85rem; color: var(--kc-muted); margin-bottom: 0.5rem; }
+.kc-muted { color: var(--kc-muted); font-size: 0.85rem; }
+.kc-section { margin-bottom: 1.5rem; }
+.kc-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: 0.75rem; }
 .kc-badge {
   display: inline-block;
   font-size: 0.75rem;
@@ -206,14 +212,37 @@ input, select, textarea { font: inherit; }
 /* The spam trap, out of sight without moving off the page: far to the left, a right-to-left page
    could be scrolled to it. */
 .kc-hp { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.kc-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.kc-filters > .kc-input, .kc-filters > .kc-select { width: auto; flex: 1 1 12rem; max-width: 100%; }
 /* The box and its button stay on one line. */
 .kc-search { display: flex; gap: 0.5rem; flex: 1 1 14rem; max-width: 24rem; }
 .kc-search .kc-input { flex: 1; min-width: 0; }
 .kc-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
 
 /* A wide table scrolls by itself, and the page doesn't. */
-@media (max-width: 46rem) {
+@media (max-width: 60rem) {
   .kc-table { display: block; overflow-x: auto; }
+}
+/* A long title breaks, where other cells keep their words whole. */
+.kc-table td:first-child { overflow-wrap: anywhere; }
+
+/* On a narrow screen each row of a stacked list is a card, so that no button is cut off. */
+@media (max-width: 60rem) {
+  .kc-stack, .kc-stack tbody, .kc-stack tr, .kc-stack td { display: block; width: 100%; }
+  .kc-stack thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .kc-stack tr {
+    border: 1px solid var(--kc-border);
+    border-radius: var(--kc-radius);
+    background: var(--kc-surface);
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .kc-stack td { border: 0; padding: 0.2rem 0; }
+  .kc-stack td:empty { display: none; }
+  .kc-stack td[data-label]::before { content: attr(data-label) ": "; color: var(--kc-muted); font-weight: 600; }
+}
+@media (max-width: 30rem) {
+  .kc-header .kc-nav { gap: 0.5rem; font-size: 0.875rem; }
 }
 
 /* A finger needs more room than a mouse. */

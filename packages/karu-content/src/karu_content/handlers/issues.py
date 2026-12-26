@@ -183,4 +183,5 @@ async def destroy(request: Request) -> Response:
             raise NotFoundError(_("Newsletter issue not found."))
         await session.delete(issue)
         await session.flush()
+    request.session.flash("studio_notice", _("Issue deleted."))
     return redirect(address("issues.index"), status=303)

@@ -54,10 +54,10 @@ class Request(RequestExtMixin):
     """Per-request view over an ASGI scope and streaming BoundedReceive."""
 
     __slots__ = (
-        "_content_type", "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
-        "_json_value", "_limits", "_method", "_path", "_path_params", "_query_params", "_raw_path",
-        "_raw_query", "_receive", "_route_domain", "_route_name", "_route_pattern", "_scope",
-        "_transforms",
+        "_content_type", "_exchange", "_headers", "_host", "_ip", "_is_secure", "_json_loaded",
+        "_json_only", "_json_value", "_limits", "_method", "_path", "_path_params",
+        "_query_params", "_raw_path", "_raw_query", "_receive", "_route_domain", "_route_name",
+        "_route_pattern", "_scope", "_transforms",
     )  # fmt: skip
 
     def __init__(
@@ -79,6 +79,7 @@ class Request(RequestExtMixin):
         self._receive = receive
         self._headers = headers
         self._content_type: str | None = None
+        self._exchange: Any = None
         self._ip = ip
         self._is_secure = is_secure
         self._host = host

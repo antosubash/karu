@@ -20,7 +20,7 @@ from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import Middleware, MiddlewareStacks, Next, as_middleware, chain
 from karu.routing.matcher import CompiledRoute, CompiledRouter, Fallback
 from karu.tracing.context import parse_traceparent, set_trace_context
-from karu.web._exchange import HttpExchange, KernelSettings
+from karu.web._exchange import HttpExchange, KernelSettings, compile_global_pipeline
 from karu.web._handler_guard import check_unawaited, guard_handler
 from karu.web._readiness import probe_response
 from karu.web._shareable import hide_visitor
@@ -78,7 +78,16 @@ class Kernel:
         self._api_prefix_slash = f"{self._api_prefix_norm}/" if self._api_prefix_norm else ""
         self._cached_cfg: Any = None
         self._cached_settings: KernelSettings | None = None
+        self._cached_global_stack: tuple[Middleware, ...] | None = None
+        self._cached_global_pipeline: Next | None = None
         self._lifespan_startup, self._lifespan_shutdown = lifespan_startup, lifespan_shutdown
+
+    def _global_pipeline(self) -> Next:
+        stack = self._middleware.global_.items()
+        if stack != self._cached_global_stack or self._cached_global_pipeline is None:
+            self._cached_global_stack = stack
+            self._cached_global_pipeline = compile_global_pipeline(self._dispatch_route, stack)
+        return self._cached_global_pipeline
 
     def _limits_and_env(self) -> KernelSettings:
         cfg = getattr(self._app, "config", None)
@@ -288,6 +297,7 @@ class Kernel:
                     (("request_id", request_id), ("method", req.method), ("path", req.path))
                 )
                 stop_event = getattr(self._app, "stop_event", None)
+                pipeline = self._global_pipeline()
                 if type(tracer) is NoOpTracer:
                     exchange = HttpExchange(
                         req,
@@ -301,9 +311,7 @@ class Kernel:
                         reporter=reporter,
                         stop_event=stop_event,
                     )
-                    status = await exchange.run(
-                        self._dispatch_route, self._middleware.global_.items()
-                    )
+                    status = await exchange.run(self._dispatch_route, (), pipeline=pipeline)
                     duration_ms = _finish_metrics() * 1000.0
                     if req._after_response or req._background_tasks:
                         await exchange.run_hooks()
@@ -323,9 +331,7 @@ class Kernel:
                             reporter=reporter,
                             stop_event=stop_event,
                         )
-                        status = await exchange.run(
-                            self._dispatch_route, self._middleware.global_.items()
-                        )
+                        status = await exchange.run(self._dispatch_route, (), pipeline=pipeline)
                         span.set_attribute("http.route", req.route_pattern or "unmatched")
                         span.set_attribute("http.response.status_code", status)
                         if status >= 500 and not exchange.error_recorded:

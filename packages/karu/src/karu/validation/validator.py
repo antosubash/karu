@@ -455,7 +455,14 @@ async def validate_request[T](
             await run_phase_0(cls, request)
 
     if bag == "default":
-        bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
+        raw_headers = getattr(request.headers, "raw", None)
+        if raw_headers is not None:
+            for name, value in raw_headers:
+                if name == b"x-inertia-error-bag":
+                    bag = value.decode("latin-1").strip() or bag
+                    break
+        else:
+            bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
     is_json = not query_only and request.is_json
     reads_body = not query_only and request.method not in ("GET", "HEAD")
     other_type = reads_body and not is_json and request.content_type not in _FORM_TYPES

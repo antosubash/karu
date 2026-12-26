@@ -1000,3 +1000,44 @@ async def test_kernel_lifespan_and_server_config_max_body() -> None:
 
     status, _, _, _ = await _run_asgi(kernel, _make_scope("POST", "/echo"), chunks=[b"123456"])
     assert status == 413
+
+
+async def test_global_middleware_replacing_request_preserves_error_handling() -> None:
+    router = Router()
+
+    async def boom(request: web.Request) -> web.Response:
+        del request
+        web.abort(403, "forbidden")
+
+    router.get("/boom", boom)
+
+    class ReplaceRequest:
+        async def handle(self, request: web.Request, next: Any) -> web.Response:
+            replacement = web.Request(
+                request.scope,
+                request._receive,
+                headers=request.headers,
+                ip=request.ip,
+                is_secure=request.is_secure,
+                host=request.host,
+                app=request.app,
+                path=request.path,
+                request_id=request.request_id,
+            )
+            return await next(replacement)
+
+    class InnerBoom:
+        async def handle(self, request: web.Request, next: Any) -> web.Response:
+            if request.path == "/inner-boom":
+                web.abort(422, "bad")
+            return await next(request)
+
+    stacks = MiddlewareStacks(global_=MiddlewareStack([ReplaceRequest(), InnerBoom()]))
+    kernel = web.Kernel(FakeApp(), router.compile(), stacks)
+
+    status, _, _, _ = await _run_asgi(kernel, _make_scope("GET", "/boom"))
+    assert status == 403
+    status, _, _, _ = await _run_asgi(kernel, _make_scope("GET", "/missing"))
+    assert status == 404
+    status, _, _, _ = await _run_asgi(kernel, _make_scope("GET", "/inner-boom"))
+    assert status == 422

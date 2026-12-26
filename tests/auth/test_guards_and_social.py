@@ -332,7 +332,7 @@ async def test_attempt_throttled_ipv6_64_and_dummy_check_order() -> None:
         # Confirm direct exception raised too.
         from typing import cast as _cast
 
-        with pytest.raises(TooManyAttemptsError):
+        with pytest.raises(TooManyAttemptsError) as locked:
             async with client.app.scope():
                 fake_req = _cast(
                     Request,
@@ -349,6 +349,8 @@ async def test_attempt_throttled_ipv6_64_and_dummy_check_order() -> None:
                     max_attempts=2,
                     decay_seconds=60.0,
                 )
+        # A browser form gets the address back, so it isn't typed again after the wait.
+        assert locked.value.old_input == {"email": "ghost@example.com"}
 
     spy.close()
     await db.close()

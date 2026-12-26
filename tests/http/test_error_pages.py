@@ -358,7 +358,10 @@ async def test_a_package_shows_its_own_error_pages(tmp_path: Path) -> None:
         }
     assert shown["/billing/missing"].startswith("package: ")
     assert shown["/billing/refused"] == "app: no"
-    assert shown["/billing/deep/failed"] == "package: Internal Server Error"
+    assert (
+        shown["/billing/deep/failed"]
+        == "package: Something went wrong on our side. Please try again in a moment."
+    )
     assert shown["/missing"].startswith("app: ")
 
 

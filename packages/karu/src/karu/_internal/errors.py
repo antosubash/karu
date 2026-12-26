@@ -204,6 +204,9 @@ class TooManyAttemptsError(HttpError):
     ) -> None:
         """``field`` names the form field that shows the error on a browser form."""
         self.field = field
+        #: What a browser form gets back with the error, as ``ValidationError`` has it.
+        #: It is shown again as it is, so never put a secret in it.
+        self.old_input: dict[str, str] = {}
         self.retry_after = retry_after
         self.limit = limit
         self.remaining = remaining

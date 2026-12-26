@@ -30,7 +30,7 @@ export default function Notes({ notes }: NotesProps) {
   return (
     <>
       <Head title={`${_("Notes")} — Karu`} />
-      <main className="mx-auto min-h-dvh max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
+      <main className="mx-auto min-h-dvh max-w-3xl px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-8 sm:px-6 sm:pt-[max(3rem,env(safe-area-inset-top))] sm:pb-12">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:mb-8">
           <div>
             <Link
@@ -114,7 +114,7 @@ export default function Notes({ notes }: NotesProps) {
                 className="rounded-xl border border-border bg-surface p-5"
               >
                 <div className="flex items-start justify-between gap-4">
-                  <h3 dir="auto" className="text-base font-semibold text-ink">
+                  <h3 dir="auto" className="min-w-0 wrap-anywhere text-base font-semibold text-ink">
                     {note.title}
                   </h3>
                   <span className="shrink-0 text-xs text-ink-muted">

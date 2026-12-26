@@ -14,6 +14,7 @@ __all__ = [
     "import_playwright_async",
     "is_ci",
     "launch_chromium",
+    "under_a_notch",
 ]
 
 # The browser reports calculated colors in the color space they were mixed in.
@@ -38,6 +39,12 @@ COLORS_BEHIND_TEXT = f"""element => {{
   return [hex(getComputedStyle(element).color), hex(getComputedStyle(box).backgroundColor)];
 }}"""
 """Evaluate on a locator, for the color of its text and the one behind it."""
+
+
+async def under_a_notch(page: Any, **insets: int) -> None:
+    """Give the screen safe areas (``top=47``, ``left=47``, ...), as an installed app has."""
+    session = await page.context.new_cdp_session(page)
+    await session.send("Emulation.setSafeAreaInsetsOverride", {"insets": insets})
 
 
 def is_ci() -> bool:

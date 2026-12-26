@@ -61,7 +61,7 @@ function Conversation({
   return (
     <>
       <Head title={`${_("Chat")} — Karu`} />
-      <main className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 pt-6 sm:px-6 sm:pt-12">
+      <main className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-6 sm:pt-[max(3rem,env(safe-area-inset-top))]">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:mb-8">
           <div>
             <Link

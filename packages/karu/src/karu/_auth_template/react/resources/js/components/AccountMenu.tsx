@@ -1,7 +1,7 @@
 import { Link, usePage } from "@inertiajs/react";
 import { useI18n } from "../hooks/useI18n";
 
-const LINK = "inline-flex min-h-11 items-center font-medium text-accent hover:underline";
+const LINK = "inline-flex min-h-11 min-w-11 items-center font-medium text-accent hover:underline";
 
 /** "Log in" and "Sign up" for a guest, the dashboard and "Log out" for a user. */
 export function AccountMenu() {

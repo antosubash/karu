@@ -55,18 +55,18 @@ export function FlashBanner({ children }: FlashBannerProps) {
   return (
     <>
       {!isDismissed && (errorMessage || statusMessage) ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
           {errorMessage ? (
             <div
               role="alert"
               className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-danger-surface px-4 py-3 text-sm font-medium text-danger shadow-lg"
             >
-              <span>{errorMessage}</span>
+              <span className="min-w-0 wrap-anywhere">{errorMessage}</span>
               <button
                 type="button"
                 onClick={dismiss}
                 aria-label={_("Dismiss")}
-                className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
+                className="-my-3 -me-3 inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
               >
                 <span aria-hidden="true">×</span>
               </button>
@@ -77,12 +77,12 @@ export function FlashBanner({ children }: FlashBannerProps) {
               role="status"
               className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border bg-success-surface px-4 py-3 text-sm font-medium text-success shadow-lg"
             >
-              <span>{statusMessage}</span>
+              <span className="min-w-0 wrap-anywhere">{statusMessage}</span>
               <button
                 type="button"
                 onClick={dismiss}
                 aria-label={_("Dismiss")}
-                className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
+                className="-my-3 -me-3 inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
               >
                 <span aria-hidden="true">×</span>
               </button>

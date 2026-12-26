@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci
+from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci, under_a_notch
 
 from karu.scaffold import scaffold_app
 
@@ -134,6 +134,10 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await page.goto(await _mailed_link(output, "/verify-email/"))
         await page.get_by_text("You are logged in as Ada.").wait_for()
         assert await page.evaluate("document.documentElement.scrollWidth") == 390
+        await under_a_notch(page, top=47)
+        home = page.get_by_role("banner").get_by_role("link").first
+        assert (await home.bounding_box())["y"] >= 47
+        await under_a_notch(page)
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").click()
 
@@ -184,6 +188,13 @@ async def test_a_new_app_fits_a_phone(ssr_app: str, browser_page: BrowserPage) -
         assert control["height"] < 24, selector
         assert label["height"] >= 44, selector
     assert (await page.locator("button").bounding_box())["height"] >= 44
+
+    await under_a_notch(page, top=47)
+    assert (await page.locator(".brand").bounding_box())["y"] >= 47
+    await page.get_by_label("Your name").fill("Ada" * 30)
+    await page.get_by_role("button", name="Say hello").click()
+    await page.get_by_role("status").wait_for()
+    assert await page.evaluate("document.documentElement.scrollWidth") == 390
     assert not page_errors
 
 

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci, launch_chromium
+from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci, launch_chromium, under_a_notch
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import FunctionModel
 
@@ -748,3 +748,50 @@ async def test_the_accent_of_a_brand_reaches_the_page(
     await page.goto(base_url + path, wait_until="networkidle")
     button = page.locator("main .bg-accent, main button").last
     assert await button.evaluate(BUTTON_WITH_ANOTHER_ACCENT) == "rgb(153, 0, 0)"
+
+
+@pytest.mark.e2e
+async def test_the_notes_and_their_message_fit_an_installed_app(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await page.set_viewport_size({"width": 320, "height": 640})
+    await under_a_notch(page, top=47, bottom=34)
+    await page.goto(f"{base_url}/notes", wait_until="networkidle")
+    back = page.get_by_role("link", name="Back to Welcome")
+    assert (await back.bounding_box())["y"] >= 47
+
+    await page.locator("#note-title").fill("a" * 80)
+    await page.locator("#note-body").fill("b" * 120)
+    await page.get_by_role("button", name="Save note").click()
+    message = page.get_by_role("status")
+    await message.wait_for()
+    assert await page.evaluate("document.documentElement.scrollWidth") == 320
+    box = await message.bounding_box()
+    assert box["y"] + box["height"] <= 640 - 34
+    dismiss = await message.get_by_role("button").bounding_box()
+    assert dismiss["width"] >= 44
+    assert dismiss["height"] >= 44
+    assert not page_errors
+
+
+@pytest.mark.e2e
+async def test_a_phone_on_its_side_does_not_zoom_into_the_language(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, _app = starter_server
+    browser = browser_page[0].context.browser
+    context = await browser.new_context(
+        viewport={"width": 844, "height": 390}, has_touch=True, is_mobile=True
+    )
+    try:
+        page = await context.new_page()
+        await page.goto(base_url, wait_until="networkidle")
+        language = page.get_by_label("Language")
+        assert await language.evaluate("e => getComputedStyle(e).fontSize") == "16px"
+        assert (await language.bounding_box())["height"] >= 44
+    finally:
+        await context.close()

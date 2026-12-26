@@ -3,9 +3,11 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 :host {
+  display: contents;
   font: 1rem/1.5 var(--karu-font-sans, system-ui, sans-serif);
   color: var(--karu-ink, CanvasText);
 }
+:host([hidden]) { display: none; }
 .notice {
   position: fixed; z-index: 1000; inset-inline: 1rem;
   inset-block-end: max(1rem, env(safe-area-inset-bottom, 0px));
@@ -63,4 +65,4 @@ dl { margin: 0; overflow-wrap: anywhere; }
 dt { color: var(--karu-ink-muted, inherit); font-size: .875rem; }
 dd { margin: 0 0 .5rem; white-space: pre-wrap; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
-@media print { :host { display: none; } }
+@media print { .notice { display: none; } }

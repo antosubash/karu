@@ -28,6 +28,8 @@ export interface QueuedForm {
   method: string;
   label: string;
   data: Record<string, unknown>;
+  /** What the person saw in a form with `data-pwa-queue`: pairs of a label and a text. */
+  fields?: [label: string, text: string][];
   created: number;
   /** False for a form that another guest of this device may have typed: don't show its `data`. */
   isOfThisVisit: boolean;

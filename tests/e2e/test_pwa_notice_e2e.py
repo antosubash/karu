@@ -31,9 +31,10 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <fieldset><legend>Size</legend>
 <label><input type="radio" name="size" value="s"> Small</label>
 <label><input type="radio" name="size" value="l"> Large</label></fieldset>
-<label for="how">Delivery</label>
-<select id="how" name="how"><option value="1">Pick up</option><option value="2">By post</option>
-</select><input type="submit" value="Order"></form>
+<label>Delivery <select name="how"><option value="1">Pick up</option>
+<option value="2">By post</option></select></label>
+<fieldset disabled><label>Not sent <input name="off" value="x"></label></fieldset>
+<input type="submit" value="Order"></form>
 {% if own %}<div data-pwa-queue-status="waiting" hidden>The page says it</div>
 <a data-pwa-queue-open hidden>My forms</a>{% endif %}</body></html>"""
 
@@ -173,6 +174,22 @@ async def test_a_closed_notice_stays_closed_until_something_changes(
         assert await notice.is_hidden()
         await _order_offline(page, "bread")
         await notice.wait_for()
+
+
+async def test_a_closed_notice_does_not_hide_a_later_form(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await _order_offline(page, "milk")
+        await page.get_by_role("button", name="Dismiss").click()
+        await page.evaluate("karuPwa.queued().then(([{ id }]) => karuPwa.discard(id))")
+        await page.context.set_offline(False)
+        await page.reload()
+        await page.wait_for_function("window.karuPwa?.state.queue !== undefined")
+        await page.evaluate("karuPwa.queued()")
+        await _order_offline(page, "bread")
+        await page.get_by_text("It is sent when").wait_for()
 
 
 async def test_a_page_with_its_own_messages_shows_no_second_one(

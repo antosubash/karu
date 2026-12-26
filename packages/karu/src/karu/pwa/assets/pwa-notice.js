@@ -76,7 +76,7 @@
     if (!host.isConnected) document.body.append(host);
     const { queue } = pwa.state;
     const name = current(queue);
-    shown = name && `${name}:${queue.waiting}:${queue.refused}`;
+    shown = name && [name, ...queue.ids].join();
     if (closed !== shown) closed = null;
     const isClosed = shown !== null && [closed, sessionStorage.getItem(CLOSED)].includes(shown);
     if (shown && !isClosed) sessionStorage.removeItem(CLOSED);

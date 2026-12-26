@@ -69,6 +69,7 @@
     if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
+    sent = failed = false; // that was somebody else's
     await wake();
   }
 
@@ -118,6 +119,7 @@
       expired: waiting > 0 && (await isExpired()),
       sent: sent && !waiting && !refused,
       failed,
+      ids: Object.freeze(all.map((form) => `${form.id} ${form.state}`)), // for Karu's own notice
     };
     if (waiting !== pwa.state.queue.waiting) wait = SOON;
     pwa.update({ queue: Object.freeze(queue) });
@@ -319,10 +321,14 @@
 
   /** What the person sees in the form, as pairs of a label and a text, for the list. */
   function visibleFields(form) {
-    const plain = (element) => element?.textContent.replace(/\s+/g, " ").trim() || "";
+    const plain = (element) => {
+      const copy = element?.cloneNode(true);
+      for (const control of copy?.querySelectorAll("select, textarea, button") ?? []) control.remove();
+      return copy?.textContent.replace(/\s+/g, " ").trim() || "";
+    };
     const pairs = [];
     for (const field of form.elements) {
-      if (!field.name || field.disabled || field.matches("button, fieldset, output, object")) continue;
+      if (!field.name || field.matches(":disabled, button, fieldset, output, object")) continue;
       if (["hidden", "submit", "button", "reset", "image"].includes(field.type)) continue;
       const own = field.getAttribute("aria-label") || plain(field.labels?.[0]) || field.name;
       if (field.type === "checkbox" || field.type === "radio") {
@@ -403,7 +409,7 @@
   const quietly = (work) => () => work().catch((error) => console.debug("Karu PWA:", error));
   const look = quietly(wake);
 
-  const nothing = { waiting: 0, refused: 0, expired: false, sent: false, failed: false };
+  const nothing = { waiting: 0, refused: 0, expired: false, sent: false, failed: false, ids: [] };
   pwa.update({ queue: Object.freeze(nothing) });
   pwa.addEventListener("change", render);
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {

@@ -48,6 +48,9 @@ if TYPE_CHECKING:
     from karu.runner import run
     from karu.tracing import OTelConfig
 
+from karu.background import background
+from karu.once import once, once_for
+
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
         "ai",
@@ -90,14 +93,11 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "SecretStr": ("karu._internal.json", "SecretStr"),
     "ShutdownError": ("karu._internal.errors", "ShutdownError"),
     "StartupError": ("karu._internal.errors", "StartupError"),
-    "background": ("karu.background", "background"),
     "builder": ("karu.package", "builder"),
     "current_app": ("karu._internal.scope", "current_app"),
     "current_unit": ("karu._internal.scope", "current_unit"),
     "on_finish": ("karu.finish", "on_finish"),
     "on_finish_for": ("karu.finish", "on_finish_for"),
-    "once": ("karu.once", "once"),
-    "once_for": ("karu.once", "once_for"),
     "require_app": ("karu._internal.scope", "require_app"),
     "run": ("karu.runner", "run"),
     "services_of": ("karu.app", "services_of"),
@@ -154,18 +154,19 @@ __all__ = [
     "workflow",
 ]
 
+if not TYPE_CHECKING:
 
-def __getattr__(name: str) -> Any:
-    if name in _LAZY_SUBMODULES:
-        module = importlib.import_module(f"karu.{name}")
-        globals()[name] = module
-        return module
-    if (target := _LAZY_ATTRS.get(name)) is not None:
-        module_name, attr_name = target
-        value = getattr(importlib.import_module(module_name), attr_name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    def __getattr__(name: str) -> Any:
+        if name in _LAZY_SUBMODULES:
+            module = importlib.import_module(f"karu.{name}")
+            globals()[name] = module
+            return module
+        if (target := _LAZY_ATTRS.get(name)) is not None:
+            module_name, attr_name = target
+            value = getattr(importlib.import_module(module_name), attr_name)
+            globals()[name] = value
+            return value
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

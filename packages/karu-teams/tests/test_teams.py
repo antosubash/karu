@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -30,8 +31,11 @@ from karu_teams import (
     create_team,
     current_team,
     delete_team,
+    is_member,
+    members_of,
     rename_team,
     team_can,
+    team_role,
     teams_of,
 )
 from karu_teams.testing import contract_team_models
@@ -126,7 +130,7 @@ async def test_the_address_chooses_the_team(app: Browser) -> None:
     app.acting_as(ada)
     page = await app.get(f"/teams/{one.slug}/projects")
     assert page.assert_ok().json() == {"team": "One", "projects": ["a"]}
-    for slug in (two.slug, "nobody-12345678", one.id, one.slug.upper()):
+    for slug in (two.slug, "%00", "nobody-12345678", one.id, one.slug.upper()):
         (await app.get(f"/teams/{slug}/projects")).assert_not_found()
         (await app.post(f"/teams/{slug}/projects")).assert_not_found()
     assert await names_in(two) == ["b"]
@@ -147,6 +151,27 @@ async def test_two_requests_at_once_keep_their_teams(app: Browser) -> None:
     app.acting_as(user)
     pages = await asyncio.gather(*(app.get(f"/teams/{t.slug}/projects") for t in teams * 4))
     assert [page.json()["projects"] for page in pages] == [[t.name] for t in teams * 4]
+
+
+async def test_looking_at_a_team_waits_for_nobody(tmp_path: Path) -> None:
+    """SQLite lets one session write at a time, and others read meanwhile."""
+    options = team_options(DB_URL=f"sqlite+aiosqlite:///{tmp_path / 'app.db'}")
+    async with Browser(options) as client:
+        (await client.command().run("migrate")).assert_success()
+        async with client.app.scope():
+            team = await create_team(user := await add_user(), "One")
+        client.acting_as(user)
+
+        async def look() -> None:
+            async with client.app.scope():
+                assert await is_member(team, user)
+                assert await team_role(team, user) is not None
+                assert len(await teams_of(user)) == len(await members_of(team)) == 1
+            (await client.get(f"/teams/{team.slug}/projects")).assert_ok()
+
+        async with client.app.scope(), db.session() as session:
+            await session.execute(sa.update(Team).values(name="Two"))
+            await asyncio.wait_for(asyncio.create_task(look()), timeout=2)
 
 
 async def test_a_role_counts_in_its_own_team(app: Browser) -> None:
@@ -259,8 +284,18 @@ def test_the_check_of_an_apps_models() -> None:
         id: Mapped[int] = mapped_column(primary_key=True, init=False)
         group: Mapped[str] = mapped_column(sa.ForeignKey("teams.id"))
 
+    class Short(Other):
+        __tablename__ = "shorts"
+        id: Mapped[str] = mapped_column(sa.ForeignKey("teams"), primary_key=True, init=False)
+
+    class Unrelated(Other):
+        __tablename__ = "unrelated"
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        country: Mapped[str] = mapped_column(sa.ForeignKey("countries"))
+        coach: Mapped[str] = mapped_column(sa.ForeignKey("coaches.teams"))
+
     with pytest.raises(AssertionError) as caught:
         contract_team_models(Other)
     problems = str(caught.value).splitlines()[1:]
-    assert [line.split()[1] for line in problems] == ["Forgotten", "Line", "Owner"]
-    contract_team_models(Other, exempt=(Forgotten, Line, Owner))
+    assert [line.split()[1] for line in problems] == ["Forgotten", "Line", "Owner", "Short"]
+    contract_team_models(Other, exempt=(Forgotten, Line, Owner, Short))

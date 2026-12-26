@@ -8,13 +8,13 @@ from contextvars import ContextVar
 from typing import Any
 
 import sqlalchemy as sa
-from karu import auth, current_unit, db, orm
+from karu import auth, current_unit, orm
 from karu.middleware import Next
 from karu.web import NotFoundError, Request, Response
 from sqlalchemy.orm import Mapped, mapped_column
 
 from karu_teams.members import is_member
-from karu_teams.models import Team
+from karu_teams.models import Team, reading
 
 __all__ = ["InTeam", "TeamOwned", "as_team", "current_team"]
 
@@ -66,7 +66,8 @@ class InTeam:
                 f"InTeam() needs the team in the path of the route, such as "
                 f"/teams/{{{self._parameter}}}/projects."
             )
-        team = await _find(Team.slug == slug)
+        # PostgreSQL has no text with a NUL character.
+        team = None if "\0" in slug else await _find(Team.slug == slug)
         if team is None or not await is_member(team, auth.user()):
             raise NotFoundError()
         # Not reset: a streamed response is still being made after this returns.
@@ -95,5 +96,5 @@ class TeamOwned(orm.TenantOwned, kw_only=True, eq=False, repr=False):
 
 
 async def _find(condition: sa.ColumnElement[bool]) -> Team | None:
-    async with db.session() as session:  # not from a replica, which may not have a new team yet
+    async with reading() as session:
         return (await session.scalars(sa.select(Team).where(condition))).one_or_none()

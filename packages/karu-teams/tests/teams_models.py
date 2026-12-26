@@ -16,6 +16,7 @@ from karu.routing import Router
 from karu.schema import Blueprint, Schema
 from karu.session import EncryptCookies, StartSession
 from karu.web import Request, Response, json_response
+from pydantic import BaseModel
 from sqlalchemy.orm import Mapped, mapped_column
 from teams_app import Base, Browser, User, app_options
 
@@ -36,6 +37,10 @@ class Project(TeamOwned, Base):
     name: Mapped[str]
 
 
+class ProjectForm(BaseModel):
+    name: str = "new"
+
+
 def _define_projects(t: Blueprint) -> None:
     t.id()
     t.ulid("team_id").constrained("teams")
@@ -53,9 +58,11 @@ async def projects(request: Request) -> Response:
 
 
 async def store(request: Request) -> Response:
+    """Saves a project as the README does."""
     await authorize(team_can("projects:edit"))
+    form = await request.validate(ProjectForm)
     async with db.session() as session:
-        session.add(Project(name="new"))
+        session.add(Project(name=form.name))
     return json_response({}, status=201)
 
 

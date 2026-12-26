@@ -49,7 +49,8 @@ def _why_owned(model: type[Any], of_teams: set[Any]) -> str | None:
             try:
                 table = key.column.table
             except NoReferenceError:  # the app has no model for that table
-                if key.target_fullname.split(".")[-2] == Team.__tablename__:
+                parts = key.target_fullname.split(".")  # "teams.id", or only "teams"
+                if parts[max(len(parts) - 2, 0)] == Team.__tablename__:
                     return f"refers to a team with {column.name}"
                 continue
             if table is Team.__table__:

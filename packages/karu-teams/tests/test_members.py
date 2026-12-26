@@ -24,6 +24,7 @@ from karu_teams import (
     assignable_roles,
     change_role,
     create_team,
+    delete_team,
     is_member,
     leave_team,
     members_of,
@@ -109,12 +110,19 @@ async def test_nobody_gives_or_takes_more_than_they_have(app: Browser) -> None:
         remove_member(team, vic, by=mia),
         remove_member(team, vic, by=stranger),
         change_role(team, vic, "viewer", by=ann),  # may do something that Ann may not
+        add_member(team, stranger, "owner", by=ann),
+        add_member(team, stranger, "member", by=mia),
+        change_role(team, vic, "owner", by=None),  # a guest, as auth.user() returns one
+        remove_member(team, vic, by=None),
+        add_member(team, stranger, "member", by=None),
     ]
     for attempt in refused:
         with pytest.raises(ForbiddenError):
             await attempt
     assert await _roles(team) == ["owner", "admin", "admin", "member", "viewer"]
     await change_role(team, mia, "admin", by=ann)
+    assert await add_member(team, stranger, "member", by=ann)
+    await remove_member(team, stranger, by=ann)
     await change_role(team, ann, "member", by=ann)
     assert await team_role(team, ann) == MEMBER
     assert await assignable_roles(team, ann) == ()
@@ -154,6 +162,8 @@ async def test_someone_who_is_removed_loses_everything_at_once(
     (await app.get(f"/teams/{team.slug}/projects")).assert_not_found()
     assert not await is_member(team, users["mia"])
     assert closed == ["mia@example.com"] * 2
+    await delete_team(team)
+    assert closed[2:] == ["olga@example.com"]
 
 
 async def test_an_account_with_a_used_id_is_someone_else(app: Browser) -> None:

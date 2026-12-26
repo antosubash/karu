@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 import sqlalchemy as sa
-from karu import orm
+from karu import db, orm
 from karu.dates import now
 from karu.orm import UtcDateTime
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu_teams.accounts import Account
 
-__all__ = ["Team", "TeamMember"]
+__all__ = ["Team", "TeamMember", "reading"]
 
 
 class Base(orm.Model, DeclarativeBase):
@@ -47,3 +50,15 @@ class TeamMember(Base):
     def account(self) -> Account:
         """The account that joined."""
         return Account(self.user_id, self.account_created_at)
+
+
+@asynccontextmanager
+async def reading() -> AsyncGenerator[AsyncSession]:
+    """Open a session to look at teams and members.
+
+    It asks the primary database, because a replica can miss who was just removed. It is read-only,
+    because SQLite would make every other session wait.
+    """
+    with db.writer():
+        async with db.session(read_only=True) as session:
+            yield session

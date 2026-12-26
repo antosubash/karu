@@ -182,7 +182,7 @@ team.post("/projects", projects.store)
 ```python
 async def store(request: Request) -> Response:
     await authorize(team_can("projects:edit"))  # 403 for a viewer
-    form = await validate(ProjectForm, request)
+    form = await request.validate(ProjectForm)
     async with db.session() as session:
         session.add(Project(name=form.name))  # belongs to the team in the address
     ...
@@ -232,7 +232,7 @@ Neither asks who is signed in.
 from karu_teams import add_member, change_role, create_team, remove_member
 
 team = await create_team(user, "Acme")  # this user owns it
-await add_member(team, other, "member")  # False if they were in it already
+await add_member(team, other, "member", by=user)  # False if they were in it already
 await change_role(team, other, "admin", by=user)
 await remove_member(team, other, by=user)
 ```
@@ -241,16 +241,16 @@ await remove_member(team, other, by=user)
 | --- | --- |
 | `create_team(user, name)` | Makes a team. Its `slug` ends with random letters, so it tells nobody that another team has the same name |
 | `rename_team(team, name)` | Changes the name. The slug stays, so links keep working |
-| `delete_team(team)` | Deletes it and its members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
+| `delete_team(team)` | Deletes it and its members, and closes their live connections. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
 | `teams_of(user)` | The teams of a user, each with their role |
-| `members_of(team)` | The users in a team, each with their role |
+| `members_of(team)` | The users in a team, each with their role. It looks up every user, so don't call it in each request of a large team |
 | `is_member(team, user)`, `team_role(team, user)` | Whether someone is in it, and with which role |
-| `add_member(team, user, role)` | Adds a user |
+| `add_member(team, user, role, by=)` | Adds a user |
 | `change_role(team, user, role, by=)`, `remove_member(team, user, by=)` | Change and remove a member |
 | `leave_team(team, user)` | Removes the user themselves |
 | `assignable_roles(team, by)` | The roles that this user may give to others, for a form |
 
-**Pass `by=` whenever a person asks for the change.** Then it raises a `ForbiddenError` unless that person's role has the permission `members:manage`. Nobody can give a role with more rights than their own, or change or remove someone who has more rights. Only an owner can make or change an owner. The other functions, and these without `by=`, check nothing, so ask first.
+**Pass `by=auth.user()` whenever a person asks for the change.** Then it raises a `ForbiddenError` unless that person's role has the permission `members:manage`. Nobody can give a role with more rights than their own, or change or remove someone who has more rights. Only an owner can make or change an owner. The other functions, and these without `by=`, check nothing, so ask first.
 
 The last owner can't leave, be removed or get another role: that raises a `LastOwnerError`. An owner whose account is deleted doesn't count. If a team has no other owner, make someone else one before you delete the account.
 

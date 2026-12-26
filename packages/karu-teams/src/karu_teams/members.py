@@ -17,7 +17,7 @@ from karu.web import ForbiddenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from karu_teams.accounts import Account, account_of, stored_account_of
-from karu_teams.models import Team, TeamMember
+from karu_teams.models import Team, TeamMember, reading
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role, checked_name
 from karu_teams.settings import Settings, current_settings
 
@@ -42,6 +42,9 @@ __all__ = [
 ]
 
 MAX_TEAM_NAME = 100
+_NOT_ASKED: Any = object()
+"""The default of ``by=``. None can't be it: that is a guest, who may do nothing."""
+
 _SUFFIX = string.ascii_lowercase + string.digits
 
 
@@ -98,7 +101,7 @@ async def rename_team(team: Team, name: str) -> None:
 
 
 async def delete_team(team: Team) -> None:
-    """Delete a team and its members.
+    """Delete a team and its members, and close their live connections.
 
     What your app's foreign keys to it cascade to goes too. Other rows that belong to it raise a
     ``TeamInUseError``, and nothing is deleted.
@@ -106,10 +109,13 @@ async def delete_team(team: Team) -> None:
     try:
         async with db.session() as session:
             await _lock(session, team)
+            members = await _living(await _rows(session, team))
             await session.execute(sa.delete(TeamMember).where(TeamMember.team_id == team.id))
             await session.execute(sa.delete(Team).where(Team.id == team.id))
     except ForeignKeyViolationError as exc:
         raise TeamInUseError(f"The team {team.name!r} still has records.") from exc
+    for _row, user in members:
+        await broadcast.disconnect_user(user)
 
 
 async def teams_of(user: Any) -> tuple[Membership, ...]:  # noqa: ANN401 - whoever is signed in
@@ -122,7 +128,7 @@ async def teams_of(user: Any) -> tuple[Membership, ...]:  # noqa: ANN401 - whoev
         .where(TeamMember.user_id == account.user_id)
         .order_by(Team.name, Team.id)
     )
-    async with db.session() as session:
+    async with reading() as session:
         rows = (await session.execute(query)).all()
     roles = current_settings().team_roles
     return tuple(
@@ -137,7 +143,7 @@ async def members_of(team: Team) -> tuple[Member, ...]:
 
     It leaves out accounts that don't exist any more.
     """
-    async with db.session() as session:
+    async with reading() as session:
         rows = await _rows(session, team)
     roles = current_settings().team_roles
     return tuple(
@@ -147,7 +153,7 @@ async def members_of(team: Team) -> tuple[Member, ...]:
 
 async def is_member(team: Team, user: Any) -> bool:  # noqa: ANN401 - whoever is signed in
     """Return whether a user is in a team, whatever the role."""
-    async with db.session() as session:
+    async with reading() as session:
         return await _row_of(session, team, user) is not None
 
 
@@ -156,7 +162,7 @@ async def team_role(team: Team, user: Any) -> Role | None:  # noqa: ANN401 - who
 
     It asks the database every time, so that a change counts at once.
     """
-    async with db.session() as session:
+    async with reading() as session:
         row = await _row_of(session, team, user)
     return None if row is None else current_settings().team_roles.get(row.role)
 
@@ -172,12 +178,23 @@ async def assignable_roles(team: Team, by: Any) -> tuple[Role, ...]:  # noqa: AN
     return tuple(role for role in current_settings().team_roles.values() if _covers(mine, role))
 
 
-async def add_member(team: Team, user: Any, role: str) -> bool:  # noqa: ANN401 - a user of the app
-    """Put a user into a team, and return False if they were in it already, with any role."""
+async def add_member(
+    team: Team,
+    user: Any,  # noqa: ANN401 - a user of the app
+    role: str,
+    *,
+    by: Any = _NOT_ASKED,  # noqa: ANN401 - whoever is signed in
+) -> bool:
+    """Put a user into a team, and return False if they were in it already, with any role.
+
+    With ``by``, check that this user may do that, and raise a ``ForbiddenError`` otherwise.
+    """
     wanted = _team_role(current_settings(), role)
     account = await stored_account_of(user)
     async with db.session() as session:
         await _lock(session, team)
+        if by is not _NOT_ASKED:
+            await _require_right(session, team, by, wanted)
         if (row := await _stored_row(session, team, account.user_id)) is not None:
             if account.owns(row.account):
                 return False
@@ -192,7 +209,7 @@ async def change_role(
     user: Any,  # noqa: ANN401 - a user of the app
     role: str,
     *,
-    by: Any = None,  # noqa: ANN401 - a user of the app
+    by: Any = _NOT_ASKED,  # noqa: ANN401 - a user of the app
 ) -> None:
     """Give a member another role.
 
@@ -203,15 +220,15 @@ async def change_role(
     async with db.session() as session:
         await _lock(session, team)
         row = await _member_row(session, team, user)
-        if by is not None:
-            await _require_right(session, team, by, row, wanted)
+        if by is not _NOT_ASKED:
+            await _require_right(session, team, by, row.role, wanted)
         if row.role == OWNER.name and wanted is not OWNER:
             await _require_another_owner(session, team, row)
         row.role = wanted.name
     await broadcast.disconnect_user(user)  # an open socket was allowed with the old role
 
 
-async def remove_member(team: Team, user: Any, *, by: Any = None) -> None:  # noqa: ANN401 - users
+async def remove_member(team: Team, user: Any, *, by: Any = _NOT_ASKED) -> None:  # noqa: ANN401 - users
     """Take a user out of a team, and close their live connections.
 
     With ``by``, check that this user may do that, and raise a ``ForbiddenError`` otherwise. The
@@ -220,8 +237,8 @@ async def remove_member(team: Team, user: Any, *, by: Any = None) -> None:  # no
     async with db.session() as session:
         await _lock(session, team)
         row = await _member_row(session, team, user)
-        if by is not None:
-            await _require_right(session, team, by, row)
+        if by is not _NOT_ASKED:
+            await _require_right(session, team, by, row.role)
         if row.role == OWNER.name:
             await _require_another_owner(session, team, row)
         await session.delete(row)
@@ -293,18 +310,20 @@ async def _member_row(session: AsyncSession, team: Team, user: Any) -> TeamMembe
 async def _require_right(
     session: AsyncSession,
     team: Team,
-    by: Any,  # noqa: ANN401 - a user of the app
-    target: TeamMember,
-    wanted: Role | None = None,
+    by: Any,  # noqa: ANN401 - whoever is signed in
+    *concerned: Role | str,
 ) -> None:
-    """Raise unless ``by`` may change this member, and may give the wanted role."""
+    """Raise unless ``by`` may manage members, and has all the rights of the roles concerned.
+
+    A stored role that the app no longer defines has no rights, so it doesn't count.
+    """
     roles = current_settings().team_roles
     actor = await _row_of(session, team, by)
     mine = None if actor is None else roles.get(actor.role)
-    others = [role for role in (roles.get(target.role), wanted) if role is not None]
     if mine is None or not mine.allows(MANAGE_MEMBERS):
         raise ForbiddenError()
-    if not all(_covers(mine, role) for role in others):
+    others = [roles.get(role) if isinstance(role, str) else role for role in concerned]
+    if not all(_covers(mine, role) for role in others if role is not None):
         raise ForbiddenError()
 
 

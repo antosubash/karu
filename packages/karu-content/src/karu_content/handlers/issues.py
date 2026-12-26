@@ -10,6 +10,7 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, redirect
 
+from karu_content.drafts import mark_saved
 from karu_content.handlers.entries import _studio_nav
 from karu_content.markdown import render_markdown
 from karu_content.models import NewsletterIssue, Subscriber
@@ -93,6 +94,7 @@ async def store(request: Request) -> Response:
         session.add(issue)
         await session.flush()
         issue_id = issue.id
+    mark_saved(request, "issue:new")
     return redirect(address("issues.edit", issue_id), status=303)
 
 
@@ -182,7 +184,9 @@ async def update(request: Request) -> Response:
             issue.preview_text = preview_text
             issue.body_markdown = body_markdown
             await session.flush()
-    return redirect(address("issues.edit", issue_id), status=303)
+            mark_saved(request, f"issue:{issue_id}")
+    then = "issues.show" if form.get("action") == "preview" else "issues.edit"
+    return redirect(address(then, issue_id), status=303)
 
 
 async def destroy(request: Request) -> Response:

@@ -18,11 +18,14 @@ from karu.web import Request, Response, redirect
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, cover_image_url, validate_custom_fields
+from karu_content.drafts import mark_saved, take_saved
 from karu_content.events import EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
+from karu_content.newsletter import create_issue_from_entry
+from karu_content.publishing import publish_entry, unpublish_entry
 from karu_content.settings import Settings
-from karu_content.snapshots import detach_entry_snapshots, record_snapshot
+from karu_content.snapshots import create_snapshot, detach_entry_snapshots, record_snapshot
 from karu_content.sync_markdown import sync_entry_tags
 from karu_content.urls import address, entry_public_url, parse_positive_int64
 
@@ -32,6 +35,8 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
     settings = services_of(Settings)
     return {
         "active_nav": active,
+        "editor_id": _actor_info()[0],
+        "saved_drafts": take_saved(request),
         "timezone": str(app.config.app.timezone),
         "collections": settings.collections,
         "enable_newsletter": settings.enable_newsletter,
@@ -280,6 +285,7 @@ async def store(request: Request) -> Response:
             submitted=submitted,
         )
 
+    mark_saved(request, f"entry:new:{collection.slug}")
     if publish_now:
         await bump_content_cache_generation()
         await emit(EntryPublished(entry_id, collection.slug, clean_slug, title))
@@ -325,10 +331,14 @@ async def edit(request: Request) -> Response:
 
 
 async def update(request: Request) -> Response:
-    """Save changes to an entry's metadata, custom fields, tags, and Markdown body."""
+    """Save an entry, then do what the pressed button asks: publish it, send it and so on."""
     settings = services_of(Settings)
     entry_id = parse_positive_int64(request, "entry", _("Entry not found."))
     form = await request.form()
+    action = str(form.get("action") or "save")
+    if action == "unpublish":
+        # First, so that a field that can't be saved never keeps an entry online.
+        await unpublish_entry(entry_id, actor_id=_actor_info()[0])
 
     try:
         async with db.session() as session:
@@ -388,6 +398,8 @@ async def update(request: Request) -> Response:
                 "publish_at": publish_at_raw,
             }
             if errors:
+                if action == "unpublish":
+                    errors["notice"] = _("The entry is now a draft.")
                 return await _render_form_error(
                     request,
                     collection=collection,
@@ -441,7 +453,25 @@ async def update(request: Request) -> Response:
             },
         )
 
+    mark_saved(request, f"entry:{entry_id}")
     await bump_content_cache_generation()
+    return await _after_saving(request, entry_id, action)
+
+
+async def _after_saving(request: Request, entry_id: int, action: str) -> Response:
+    actor_id, _actor_name = _actor_info()
+    if action == "publish":
+        await publish_entry(entry_id, actor_id=actor_id)
+    elif action == "snapshot":
+        await create_snapshot(entry_id, author_id=actor_id, reason="manual")
+        request.session.flash("content_status", _("Snapshot saved."))
+    elif action == "newsletter" and services_of(Settings).enable_newsletter:
+        async with db.session(read_only=True) as session:
+            entry = await session.get_one(ContentEntry, entry_id)
+        issue = await create_issue_from_entry(entry, author_id=actor_id)
+        return redirect(address("issues.edit", issue.id), status=303)
+    elif action == "visual":
+        return redirect(address("entries.blocks.edit", entry_id), status=303)
     return redirect(address("entries.edit", entry_id), status=303)
 
 

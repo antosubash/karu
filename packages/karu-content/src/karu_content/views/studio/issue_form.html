@@ -1,6 +1,8 @@
 {% extends "content::studio/layout" %}
 {% block title %}{{ issue.subject if issue else _("New Issue") }} — {{ _("Content Studio") }}{% endblock %}
 {% block content %}
+{# Enter in a field presses the first button of the form, which must only save. #}
+<button type="submit" form="issue-form" class="kc-default-submit" tabindex="-1" aria-hidden="true"></button>
 <div class="kc-toolbar">
   <div>
     <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
@@ -8,12 +10,13 @@
   </div>
   {% if issue %}
   <div class="kc-actions">
-    <a class="kc-btn" href="{{ route('content.issues.show', issue.id) }}">{{ _("Preview & Send") }}</a>
+    <button type="submit" form="issue-form" name="action" value="preview" class="kc-btn">{{ _("Preview & Send") }}</button>
   </div>
   {% endif %}
 </div>
 
-<form method="post" action="{{ form_action }}" class="kc-card">
+{% include "content::studio/safety" %}
+<form id="issue-form" data-kc-draft="kc-draft:{{ editor_id }}:issue:{{ issue.id if issue else 'new' }}" data-kc-version="{{ issue.updated_at.isoformat() if issue else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   {% set sub = submitted if submitted is defined else {} %}
   <div class="kc-form-group">

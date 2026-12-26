@@ -1,0 +1,15 @@
+{# What studio.js shows when the form's changes are only in this browser. #}
+<div class="kc-alert kc-alert-error" data-kc-signed-out hidden role="alert">
+  {{ _("You are signed out. Your changes are kept in this browser.") }}
+  <a href="{{ route('content.login') }}" target="_blank" rel="noopener">{{ _("Sign in again in a new tab") }}</a>,
+  {{ _("then press the button again.") }}
+</div>
+<div class="kc-alert kc-alert-error" data-kc-offline hidden role="alert">
+  {{ _("Could not reach the server. Your changes are kept in this browser.") }}
+</div>
+<div class="kc-alert" data-kc-found hidden role="alert">
+  <span>{{ _("This browser has changes that were not saved, from") }} <time></time>.</span>
+  <span data-kc-stale hidden>{{ _("It was saved since then, and restoring replaces that.") }}</span>
+  <button type="button" class="kc-btn kc-btn-primary" data-kc-restore>{{ _("Restore my changes") }}</button>
+  <button type="button" class="kc-btn" data-kc-discard>{{ _("Discard them") }}</button>
+</div>

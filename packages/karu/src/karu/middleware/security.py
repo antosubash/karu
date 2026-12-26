@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 from starlette.datastructures import MutableHeaders
@@ -19,6 +22,10 @@ __all__ = ["SecurityHeaders", "TrustHosts"]
 _DEFAULT_CSP = "base-uri 'self'; object-src 'none'"
 _HSTS = b"strict-transport-security"
 _DEFAULT_PERMISSIONS = "camera=(), geolocation=(), microphone=()"
+#: A host name or IP address. The sender chooses the Host header, so nothing else is logged.
+_HOST_NAME = re.compile(r"\[?[A-Za-z0-9._:-]{1,253}\]?")
+#: Seconds between two warnings about refused hosts, whoever is refused.
+_WARNING_INTERVAL = 60.0
 
 
 class SecurityHeaders:
@@ -108,6 +115,8 @@ class TrustHosts:
         self._app_host = _extract_app_host(app_url)
         self._env = env.strip().lower()
         self._subdomains = subdomains
+        self._next_warning = float("-inf")
+        self._unlogged = 0
 
     def _is_trusted(self, hostname: str) -> bool:
         candidate = _strip_brackets(hostname)
@@ -137,8 +146,27 @@ class TrustHosts:
             return True
         return self._is_trusted(hostname)
 
+    def admit(self, hostname: str, logger: Any) -> bool:
+        """``allows_host()``, with a warning about a refused one at most once a minute."""
+        if self.allows_host(hostname):
+            return True
+        now = time.monotonic()
+        if now < self._next_warning:
+            self._unlogged += 1
+            return False
+        logger.warning(
+            "http.untrusted_host",
+            host=hostname if _HOST_NAME.fullmatch(hostname) else "(not a host name)",
+            detail="Refused a request for this host. Set APP_URL to the address that visitors "
+            "use, or list the hosts in TrustHosts(hosts=...).",
+            refused_since_last_warning=self._unlogged,
+        )
+        self._next_warning = now + _WARNING_INTERVAL
+        self._unlogged = 0
+        return False
+
     async def handle(self, request: Request, next: Next) -> Response:
-        if not self.allows_host(request.hostname):
+        if not self.admit(request.hostname, request.app.logger):
             request.set_reason("untrusted-host")
             raise BadRequestError("Untrusted host header.")
         return await next(request)

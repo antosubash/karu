@@ -111,6 +111,7 @@ def _studio_routes(router: Router, *, enable_newsletter: bool) -> None:
 
 def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
     router.get("/", entries.index).name("index")
+    router.get("/session", sessions.show).name("session.show")
     router.get("/entries/new", entries.create).name("entries.create")
     router.post("/entries", entries.store).name("entries.store")
     router.get("/entries/{entry}/edit", entries.edit).name("entries.edit")

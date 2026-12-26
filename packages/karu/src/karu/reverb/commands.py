@@ -88,7 +88,9 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
         )
         stacks = app._middleware
         reverb_stack = tuple(stacks.for_name("reverb").items() or stacks.for_name("web").items())
-        if not check_websocket_hosts((*stacks.global_.items(), *reverb_stack), hostname):
+        if not check_websocket_hosts(
+            (*stacks.global_.items(), *reverb_stack), hostname, app.logger
+        ):
             await send({"type": "websocket.close", "code": 1008})
             return
         if not await check_websocket_origin(

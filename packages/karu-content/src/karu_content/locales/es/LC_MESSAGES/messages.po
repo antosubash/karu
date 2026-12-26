@@ -620,3 +620,30 @@ msgstr "Escriba una dirección que empiece por https://, http:// o /, de 500 car
 
 msgid "Not saved. Check the fields marked below."
 msgstr "No se ha guardado. Revise los campos marcados abajo."
+
+msgid "The entry is now a draft."
+msgstr "La entrada es ahora un borrador."
+
+msgid "You are signed out. Your changes are kept in this browser."
+msgstr "Se ha cerrado su sesión. Sus cambios se conservan en este navegador."
+
+msgid "Sign in again in a new tab"
+msgstr "Vuelva a iniciar sesión en una pestaña nueva"
+
+msgid "then press the button again."
+msgstr "y pulse el botón otra vez."
+
+msgid "Could not reach the server. Your changes are kept in this browser."
+msgstr "No se pudo conectar con el servidor. Sus cambios se conservan en este navegador."
+
+msgid "This browser has changes that were not saved, from"
+msgstr "Este navegador tiene cambios sin guardar, del"
+
+msgid "It was saved since then, and restoring replaces that."
+msgstr "Se ha guardado desde entonces, y al restaurar se sustituye."
+
+msgid "Restore my changes"
+msgstr "Restaurar mis cambios"
+
+msgid "Discard them"
+msgstr "Descartarlos"

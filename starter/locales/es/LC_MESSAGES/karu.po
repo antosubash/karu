@@ -797,9 +797,6 @@ msgstr "{field} no debe tener más de {max} elementos."
 msgid "The {name} parameter must be a whole number."
 msgstr "El parámetro {name} debe ser un número entero."
 
-msgid "There is no connection, and this form could not be saved. Try again later."
-msgstr "No hay conexión y este formulario no se pudo guardar. Inténtalo más tarde."
-
 msgid "This action is unauthorized."
 msgstr "No tienes permiso para realizar esta acción."
 
@@ -817,6 +814,9 @@ msgstr "Este formulario ya no está en su página. Lo que escribiste sigue en la
 
 msgid "This form is still being handled."
 msgstr "Este formulario todavía se está procesando."
+
+msgid "This form was not sent, and is still filled in. Check your connection and try again."
+msgstr "Este formulario no se envió y sigue relleno. Comprueba tu conexión e inténtalo de nuevo."
 
 msgid "This is the code to choose a new password:"
 msgstr "Este es el código para elegir una contraseña nueva:"
@@ -927,6 +927,9 @@ msgstr "Esperando conexión"
 
 msgid "WebSocket handshake rejected."
 msgstr "Conexión WebSocket rechazada."
+
+msgid "What this corrects has been sent or deleted. Send it only if you need both."
+msgstr "Lo que esto corrige ya se envió o se eliminó. Envíalo solo si necesitas ambos."
 
 msgid "What you saved offline is sent."
 msgstr "Lo que guardaste sin conexión se ha enviado."

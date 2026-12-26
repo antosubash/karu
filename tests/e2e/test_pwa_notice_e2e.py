@@ -52,11 +52,12 @@ class _Shop:
         self.versions: list[str] = []
         self.sold_out = {"tea"}
         self.for_users = False
+        self.lines = ["one", "two"]
 
     async def show(self, request: Request) -> Response:
         if self.for_users and request.session.user_id is None:
             return view("login")
-        lines = ["one", "two"] if "lines" in request.query_params else []
+        lines = self.lines if "lines" in request.query_params else []
         page = view("form", {"own": "own" in request.query_params, "lines": lines})
         return page.with_header("Content-Security-Policy", _CSP)
 
@@ -77,9 +78,13 @@ async def _site(
     login = "<html><head>{{ pwa_head() }}</head><body>Please log in</body></html>"
     (tmp_path / "login.html").write_text(login, encoding="utf-8")
 
+    async def raw(_request: Request) -> Response:
+        return redirect("/form")
+
     def add(group: Router) -> None:
         group.get("/form", shop.show)
         group.post("/orders", shop.store)
+        group.post("/raw", raw)
 
     options = Options(
         pwa=pwa or PWA(),
@@ -383,5 +388,100 @@ async def test_a_script_corrects_a_form_of_its_own(
         await page.wait_for_function("window.karuPwa?.toCorrect !== undefined")
         refused = await page.evaluate("karuPwa.toCorrect()")
         assert refused["data"] == {"a": [1]}
+        assert await page.evaluate("karuPwa.toCorrect()") == refused  # React asks twice
+        correction = {"url": "/raw", "data": {"a": [2]}, "corrects": refused["id"]}
+        await page.evaluate("form => karuPwa.queue(form)", correction)
+        await page.wait_for_function("karuPwa.state.queue.sent")
+        assert await page.evaluate("karuPwa.toCorrect()") is None  # it is done
+        name = "form => karuPwa.queue(form).catch(error => error.name)"
+        assert await page.evaluate(name, correction) == "SettledError"
+        assert await page.evaluate("karuPwa.queued()") == []
         wrong = "karuPwa.queue({url: '/x', page: 'https://example.com/'}).catch(e => e.message)"
         assert "of this site" in await page.evaluate(wrong)
+
+
+async def test_another_guest_gets_no_correction(tmp_path: Path, browser_page: BrowserPage) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await _refused(page, "tea")
+        await page.goto(f"{server.url}/form?own")
+        await page.get_by_role("button", name="Show").click()
+        await page.context.set_offline(True)
+        await page.get_by_role("button", name="Correct").click()
+        await page.get_by_role("heading", name="You are offline").wait_for()
+        await page.context.clear_cookies()
+        await page.context.set_offline(False)  # the page opens by itself
+        await page.get_by_text("was not accepted.").wait_for()
+        assert await page.evaluate("karuPwa.toCorrect()") is None
+        assert await page.get_by_label("Item").input_value() == ""
+
+
+async def test_a_correction_never_goes_into_the_form_of_something_else(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?lines")
+        await page.context.set_offline(True)
+        await page.get_by_label("two").fill("tea")
+        await page.get_by_role("button", name="Save two").click()
+        await page.get_by_text("It is sent when").wait_for()
+        shop.lines = ["one"]
+        await page.context.set_offline(False)
+        await page.goto(f"{server.url}/form?own")
+        await page.get_by_role("button", name="Show").click()
+        await page.get_by_role("button", name="Correct").click()
+        await page.get_by_text("This form is not on its page any more.").wait_for()
+        assert await page.get_by_label("one").input_value() == ""
+        assert len(await page.evaluate("karuPwa.queued()")) == 1
+
+
+async def test_a_correction_that_cannot_be_kept_says_so(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await _refused(page, "tea")
+        await _correct(page)
+        await page.get_by_label("Item").fill("x" * 1_000_001)
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("This form was not sent, and is still filled in.").wait_for()
+
+
+async def test_a_correction_of_something_sent_meanwhile_asks_first(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop):
+        await _refused(page, "tea")
+        await _correct(page)
+        shop.sold_out.clear()
+        await page.evaluate("karuPwa.queued().then(([{ id }]) => karuPwa.retry(id))")
+        await page.wait_for_function("karuPwa.state.queue.sent")
+        await page.get_by_label("Item").fill("milk")
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("What this corrects has been sent or deleted.").wait_for()
+        assert await page.get_by_label("Item").input_value() == "milk"
+        assert shop.got == ["tea"]
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Order", exact=True).click()
+        assert shop.got == ["tea", "milk"]
+
+
+async def test_filling_in_a_form_does_not_send_it(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop):
+        await _refused(page, "tea")
+        shop.sold_out.clear()
+        await page.evaluate("""() => document.querySelector("form").addEventListener(
+          "change", ({ currentTarget }) => currentTarget.requestSubmit())""")
+        await _correct(page)
+        assert await page.get_by_label("Large").is_checked()
+        await page.evaluate("karuPwa.queued()")
+        assert shop.got == []
+        assert await page.evaluate("karuPwa.state.queue.refused") == 1

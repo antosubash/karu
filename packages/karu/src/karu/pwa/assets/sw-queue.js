@@ -158,7 +158,8 @@
     async open({ left }) {
       await forget(left);
     },
-    async add({ form }) {
+    /** Keep a form. False without room for it, and "settled" when what it corrects is gone. */
+    async add({ form, corrects }) {
       await forgetWhoLeft();
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
@@ -166,15 +167,17 @@
       // Counted and added in one transaction, because another tab may add one at the same time.
       const added = await inStore("forms", "readwrite", async (store) => {
         const own = (await settled(store.getAll())).filter(({ owner }) => owner === form.owner);
-        if (own.some(({ id, state }) => id === form.id && state === "refused")) {
-          store.put(kept); // its correction
-          return true;
+        if (corrects) {
+          const refused = own.find(({ id }) => id === corrects);
+          if (refused?.state !== "refused") return "settled";
+          store.delete(corrects);
+        } else if (own.length >= MAX_FORMS) {
+          return false;
         }
-        if (own.length >= MAX_FORMS) return false;
         store.add(kept);
         return true;
       });
-      if (!added) return false;
+      if (added !== true) return added;
       await tell({ id: form.id, owner: form.owner, state: "waiting" });
       return true;
     },

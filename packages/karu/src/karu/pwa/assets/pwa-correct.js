@@ -16,50 +16,76 @@
   function sendsTo(form, url) {
     const buttons = Array.from(form.elements).filter((field) => field.hasAttribute("formaction"));
     const targets = [form.getAttribute("action"), ...buttons.map((b) => b.getAttribute("formaction"))];
-    return targets.some((target) => new URL(target || location.href, document.baseURI).href === url);
+    return targets.some((target) => withoutHash(target || location.href) === withoutHash(url));
   }
 
-  /** Find the form in this page. Of several, only one with the same hidden fields will do, because
-   *  they say what it is about, such as a line of a table. */
+  /** Find the form in this page. Its hidden fields must be the same, because they say what it is
+   *  about, such as a line of a table. In another one, a correction would change the wrong thing. */
   function find(refused) {
-    const forms = Array.from(document.querySelectorAll("form[data-pwa-queue]")).filter((form) =>
-      sendsTo(form, refused.url),
-    );
     const isSame = (form) =>
       Array.from(form.elements)
         .filter(({ type, name }) => type === "hidden" && name && name !== "_token")
         .every(({ name, value }) => valuesOf(refused, name).includes(value));
-    return forms.find(isSame) ?? (forms.length === 1 ? forms[0] : null);
-  }
-
-  function fill(form, refused) {
-    const left = {}; // several fields can have the same name
-    for (const field of form.elements) {
-      const { name, type } = field;
-      if (!name || type === "hidden" || BUTTONS.includes(type)) continue;
-      const values = valuesOf(refused, name);
-      if (type === "checkbox" || type === "radio") {
-        field.checked = values.includes(field.value);
-      } else if (field.matches("select")) {
-        for (const option of field.options) option.selected = values.includes(option.value);
-      } else if (field.matches("input, textarea")) {
-        left[name] ??= [...values];
-        if (!left[name].length) continue;
-        field.value = left[name].shift();
-      } else continue;
-      if (Object.hasOwn(refused.errors ?? {}, name)) {
-        field.setAttribute("aria-invalid", "true");
-        marked.push(field);
-      }
-      for (const event of ["input", "change"]) {
-        field.dispatchEvent(new Event(event, { bubbles: true }));
-      }
-    }
+    return Array.from(document.querySelectorAll("form[data-pwa-queue]")).find(
+      (form) => sendsTo(form, refused.url) && isSame(form),
+    );
   }
 
   const marked = []; // fields of the form that were refused
   function unmark(form) {
     for (const field of marked) if (field.form === form) field.removeAttribute("aria-invalid");
+  }
+
+  /** Put back what was typed. Returns the fields that it was for. */
+  function fill(form, refused) {
+    const left = {}; // several fields can have the same name
+    const filled = [];
+    for (const field of form.elements) {
+      const { name, type } = field;
+      if (!name || type === "hidden" || BUTTONS.includes(type) || field.matches(":disabled")) continue;
+      const values = valuesOf(refused, name);
+      let isWrong = Object.hasOwn(refused.errors ?? {}, name);
+      if (type === "checkbox" || type === "radio") {
+        field.checked = values.includes(field.value);
+      } else if (field.matches("select")) {
+        const options = Array.from(field.options);
+        for (const option of options) option.selected = values.includes(option.value);
+        // A choice that is no longer offered must be made again.
+        isWrong ||= values.some((value) => !options.some((option) => option.value === value));
+      } else if (field.matches("input, textarea")) {
+        left[name] ??= [...values];
+        if (!left[name].length) continue;
+        field.value = left[name].shift();
+      } else continue;
+      filled.push(field);
+      if (isWrong) {
+        field.setAttribute("aria-invalid", "true");
+        marked.push(field);
+      }
+    }
+    return filled;
+  }
+
+  let filling = null;
+  const wait = (event) => {
+    if (event.target !== filling) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // Some forms send themselves at each change. Filling one in is not sending it.
+  addEventListener("submit", wait, true);
+
+  function announce(form, fields) {
+    filling = form;
+    try {
+      for (const field of fields) {
+        for (const event of ["input", "change"]) {
+          field.dispatchEvent(new Event(event, { bubbles: true }));
+        }
+      }
+    } finally {
+      filling = null;
+    }
   }
 
   function tell(state, { errors, message }) {
@@ -72,8 +98,9 @@
   function open(refused) {
     const form = find(refused);
     if (!form) return false;
-    fill(form, refused);
+    const fields = fill(form, refused);
     form.dataset.pwaCorrects = refused.id;
+    announce(form, fields);
     tell("open", refused);
     const wrong = form.querySelector('[aria-invalid="true"]');
     (wrong ?? form).scrollIntoView({ block: "center" });
@@ -81,35 +108,43 @@
     return true;
   }
 
+  const isHere = ({ page }) => withoutHash(page) === withoutHash(location.href);
+
   /** Open a refused form of `karuPwa.queued()` on its page, to correct it. */
   pwa.correct = (refused) => {
-    const isHere = withoutHash(refused.page) === withoutHash(location.href);
-    if (isHere && open(refused)) return;
+    if (isHere(refused) && open(refused)) return;
     sessionStorage.setItem(OPENED, JSON.stringify({ id: refused.id, at: Date.now() }));
-    if (isHere) location.reload();
+    if (isHere(refused)) location.reload();
     else location.assign(refused.page);
   };
 
-  /** The refused form that this page was opened for, or null. */
+  let opened = JSON.parse(sessionStorage.getItem(OPENED));
+  let wasFound = false;
+
+  /** The refused form that this page was opened for, or null. Asked for anew each time, because
+   *  in an Inertia app the page and the user change without a new document. */
   async function openedFor() {
-    const { id, at } = JSON.parse(sessionStorage.getItem(OPENED)) ?? {};
-    if (!id) return null;
-    const refused = (await pwa.queued()).find((form) => form.id === id);
-    const isOver = Date.now() - at > IN_TIME || (refused && refused.state !== "refused");
-    const isHere = refused && withoutHash(refused.page) === withoutHash(location.href);
-    if (isOver || isHere) sessionStorage.removeItem(OPENED);
-    return isHere && !isOver ? refused : null; // the login page comes first, for example
+    if (!opened || Date.now() - opened.at > IN_TIME) return null;
+    const refused = (await pwa.queued()).find(
+      ({ id, state, isOfThisVisit }) => id === opened?.id && state === "refused" && isOfThisVisit,
+    );
+    if (!refused || !isHere(refused)) return null; // the login page comes first, for example
+    wasFound = true;
+    sessionStorage.removeItem(OPENED);
+    return refused;
   }
 
-  const opened = openedFor();
-
   /** For a script that queues its own forms: the refused one that this page was opened for, or
-   *  null. Queue the correction with the same `id`, and it takes the place of the refused one. */
+   *  null. Queue the correction with its id as `corrects`, and it takes its place. */
   pwa.toCorrect = async () => {
-    const refused = await opened;
+    const refused = await openedFor();
     return refused && !refused.fields ? refused : null;
   };
 
+  document.addEventListener("inertia:navigate", () => {
+    if (wasFound) opened = null; // the person has moved on
+    if (pwa.state.correcting) pwa.update({ correcting: null });
+  });
   document.addEventListener("karu:queued", ({ target }) => {
     if (target.matches?.("form")) unmark(target);
   });
@@ -120,7 +155,7 @@
     pwa.update({ correcting: null });
   });
 
-  opened
+  openedFor()
     .then((refused) => {
       if (refused?.fields && !open(refused)) tell("gone", refused);
     })

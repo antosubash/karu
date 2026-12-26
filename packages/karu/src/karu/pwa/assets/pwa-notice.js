@@ -62,8 +62,8 @@
 
   function current({ queue, correcting }) {
     const { waiting, refused, expired, sent, failed } = queue;
-    if (correcting) return correcting.state === "open" ? "correcting" : "gone";
     if (failed && !isSaid("failed")) return "failed";
+    if (correcting) return correcting.state;
     // The answer to what the person has just done, before what is wrong with an older form.
     if (justKept && waiting && !expired && !isSaid("waiting")) return "waiting";
     if (refused) return "refused"; // also when the page says it: only the list has a way out
@@ -94,9 +94,10 @@
     const text = visible ? texts[name] : "";
     if (message.textContent !== text) message.textContent = text;
     // Reasons that people need while they type, and not the button that would hide the form.
-    reasons.replaceChildren(...(correcting?.reasons ?? []).map((text) => make("li", {}, text)));
-    reasons.hidden = !correcting?.reasons.length;
-    show.hidden = ["sent", "correcting"].includes(name) || !(queue.waiting || queue.refused);
+    const why = name === "open" ? correcting.reasons : [];
+    reasons.replaceChildren(...why.map((text) => make("li", {}, text)));
+    reasons.hidden = !why.length;
+    show.hidden = ["sent", "open", "settled"].includes(name) || !(queue.waiting || queue.refused);
     reload.hidden = !["sent", "expired"].includes(name);
     for (const element of document.querySelectorAll("[data-pwa-queue-open]")) {
       element.hidden = !(queue.waiting || queue.refused);

@@ -61,8 +61,9 @@ export interface KaruPwa extends EventTarget {
     label?: string;
     /** Where to correct it, if it is refused. That page asks `toCorrect()`. */
     page?: string;
-    /** What you sent as `X-Karu-Submission`, if you have tried it yourself. Or that of a refused
-     * form, whose place this one takes. */
+    /** The id of a refused form, whose place this one takes. */
+    corrects?: string;
+    /** What you sent as `X-Karu-Submission`, if you have tried it yourself. */
     id?: string;
   }): Promise<string>;
   /** The forms of this person that wait or were refused. */

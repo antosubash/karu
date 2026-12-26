@@ -142,7 +142,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.
 
-"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. Karu finds the form in the page by its `action`. When a page has several with the same one, such as a line of a table each, their hidden fields must tell them apart.
+"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
 
 ### What Stays in the Form
 
@@ -207,7 +207,7 @@ form.post("/orders", {
 
 - `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. One from a form in a page also has `fields`, pairs of a label and a text as the person saw them. When its `isOfThisVisit` is false, another guest may have typed it, so don't show its `data`. A refused one also has `status`, `message` and `errors`.
 - `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is.
-- To let people correct a refused form, give `queue()` the `page` that has your form, such as `"/orders/new"`. The button "Correct" in Karu's list then opens it. Your page asks `await karuPwa.toCorrect()` for the refused form, or `null`, and fills in its `data`. Give its `id` to `queue()` with the correction, which then takes its place.
+- To let people correct a refused form, give `queue()` the `page` that has your form, such as `"/orders/new"`. The button "Correct" in Karu's list then opens it. Your page asks `await karuPwa.toCorrect()` for the refused form, or `null`, and fills in its `data`. Ask each time the page opens, and give its `id` to `queue()` as `corrects`: the correction then takes its place. When the refused form was sent or deleted meanwhile, `queue()` throws an error with the `name` `"SettledError"` and stores nothing.
 - `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`), whether all have been sent (`sent`), and whether the last one could not be stored (`failed`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
 - To do something else with a form of the page once it is stored, listen to its `karu:queued` event and call `preventDefault()`. Then it isn't emptied.
 

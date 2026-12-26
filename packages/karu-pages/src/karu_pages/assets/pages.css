@@ -256,6 +256,22 @@
 .kp-h2 { font-size: clamp(1.5rem, 2.8vw, 2.15rem); font-weight: 750; }
 .kp-h3 { font-size: 1.25rem; font-weight: 700; }
 
+/* A heading stays close to what it heads, on the page and in the editor's canvas. */
+.kp-heading:has(+ :is(.kp-text, .kp-richtext, .kp-image, .kp-video, .kp-button-group, .kp-cards, .kp-faq, .kp-stats)),
+.kp-canvas-block:has(+ .kp-canvas-block > .kp-block-body > :is(.kp-text, .kp-richtext, .kp-image, .kp-video, .kp-button-group, .kp-cards, .kp-faq, .kp-stats)) > .kp-block-body > .kp-heading {
+  padding-bottom: 0;
+}
+.kp-heading + :is(.kp-text, .kp-richtext, .kp-image, .kp-video, .kp-button-group, .kp-cards, .kp-faq, .kp-stats),
+.kp-canvas-block:has(> .kp-block-body > .kp-heading) + .kp-canvas-block > .kp-block-body > :is(.kp-text, .kp-richtext, .kp-image, .kp-video, .kp-button-group, .kp-cards, .kp-faq, .kp-stats) {
+  padding-top: 0.75rem;
+}
+
+/* So do the buttons that follow a text. */
+.kp-text + .kp-button-group,
+.kp-canvas-block:has(> .kp-block-body > .kp-text) + .kp-canvas-block > .kp-block-body > .kp-button-group {
+  padding-top: 0;
+}
+
 /* Text */
 .kp-text p {
   margin: 0 0 1rem;
@@ -357,6 +373,19 @@
   font-size: 0.95rem;
   border-style: dashed;
 }
+/* A picture in its natural shape is never drawn larger than it is. */
+.kp-image-frame.kp-aspect-auto {
+  overflow: visible;
+  background: none;
+  border: 0;
+}
+.kp-image-frame.kp-aspect-auto img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+.kp-image-frame.kp-aspect-auto.kp-rounded img { border-radius: var(--kp-radius); }
 .kp-aspect-16-9 { aspect-ratio: 16 / 9; }
 .kp-aspect-4-3 { aspect-ratio: 4 / 3; }
 .kp-aspect-1-1 { aspect-ratio: 1 / 1; }
@@ -499,6 +528,8 @@
 
 /* CTA Banner */
 .kp-cta {
+  /* An edge, for a banner on a background of its own color. */
+  border: 1px solid color-mix(in oklab, currentColor 18%, transparent);
   padding: clamp(1.75rem, 4vw, 2.75rem);
   border-radius: calc(var(--kp-radius) * 1.25);
   display: flex;
@@ -538,6 +569,12 @@
 .kp-richtext.kp-align-right > * { margin-inline-start: auto; }
 .kp-richtext h2, .kp-richtext h3, .kp-richtext h4 { margin: 1.25em 0 0.45em; line-height: 1.25; }
 .kp-richtext p { margin: 0 0 0.9em; }
+.kp-richtext blockquote > :last-child { margin-bottom: 0; }
+/* A centered or right-aligned list moves as one, with its bullets beside its lines. */
+.kp-richtext:is(.kp-align-center, .kp-align-right) > :is(ul, ol) {
+  width: fit-content;
+  text-align: start;
+}
 .kp-richtext ul, .kp-richtext ol { margin: 0 0 1em; padding-inline-start: 1.4rem; }
 .kp-richtext li { margin: 0.25em 0; }
 .kp-richtext blockquote {

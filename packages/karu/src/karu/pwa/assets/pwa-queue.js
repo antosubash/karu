@@ -234,6 +234,9 @@
   }
 
   Object.assign(pwa, {
+    /** For Karu's own notice: the form that could not be sent, and its button. */
+    lastForm: null,
+
     /** Keep a form and send it as soon as the server answers. Resolves to its id.
      *
      * If you have tried to send it yourself, with an `X-Karu-Submission` header, give that `id`:
@@ -241,7 +244,10 @@
      *
      * With `corrects`, the id of a refused form, this one takes its place. If that one was sent or
      * deleted meanwhile, the error's `name` is "SettledError". */
-    queue: (form) => queue(form),
+    queue: (form) => {
+      pwa.lastForm = null;
+      return queue(form);
+    },
 
     /** For Karu's own scripts: what a form of the page is about, such as a line of a table. */
     aboutOf: (form) =>
@@ -278,7 +284,6 @@
 
     /** Whether the server answers. `state.online` only says that there is some network. */
     async connected() {
-      if (!navigator.onLine) return false;
       try {
         const answer = await fetch(workerUrl, {
           method: "HEAD",
@@ -317,15 +322,20 @@
   const setting = (form, button, name) =>
     button?.getAttribute(`form${name}`) ?? form.getAttribute(name) ?? "";
 
-  function canWait(form, button) {
-    remember(types.takeRecords());
+  /** Whether the form sends something to this site. */
+  function isOurs(form, button) {
     const target = new URL(setting(form, button, "action") || location.href, document.baseURI);
+    return (
+      setting(form, button, "method").toLowerCase() === "post" && target.origin === location.origin
+    );
+  }
+
+  function canWait(form) {
+    remember(types.takeRecords());
     return (
       registration?.active &&
       owner &&
       form.matches("[data-pwa-queue]") &&
-      setting(form, button, "method").toLowerCase() === "post" &&
-      target.origin === location.origin &&
       !form.closest("[data-pwa-private]") &&
       ![...form.elements].some(isPrivate)
     );
@@ -410,6 +420,7 @@
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
     const page = location.href;
+    pwa.lastForm = { form, button };
     const about = pwa.aboutOf(form);
     // A message about an earlier correction would hide what comes of this form.
     if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
@@ -452,17 +463,43 @@
     }
   }
 
+  /** A form that is never kept, as one with a photo or a password. Without a connection the
+   *  browser would show its error page in place of it, so it stays as it is, to be sent again. */
+  async function holdOrPass(form, button) {
+    // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
+    if (held.delete(form) && navigator.onLine) {
+      // A form can't be submitted again while its "submit" event is still going on.
+      setTimeout(pass, 0, form, button);
+      return;
+    }
+    if (await pwa.connected()) return pass(form, button);
+    held.add(form);
+    pwa.lastForm = { form, button };
+    setFailed(true);
+  }
+  const held = new WeakSet();
+
+  /** Whether the page would say that a form was held. Otherwise its button would seem dead. */
+  const canTell = () =>
+    pwa.showQueue !== undefined ||
+    document.querySelector('[data-pwa-queue-status="failed"]') !== null;
+
   // The page's own listeners have already seen a form that is passed on.
   const skip = (event) => passing.has(event.target) && event.stopImmediatePropagation();
   addEventListener("submit", skip, true);
 
   document.addEventListener("submit", (event) => {
     const { target: form, submitter } = event;
-    if (event.defaultPrevented || !canWait(form, submitter)) return;
+    if (event.defaultPrevented || !isOurs(form, submitter)) return;
+    const waits = canWait(form);
+    // Asking the server first takes time, so for other forms only when the browser is offline.
+    if (!waits && navigator.onLine && !form.matches("[data-pwa-queue]")) return;
+    if (!waits && !canTell()) return;
     event.preventDefault();
     if (checking.has(form)) return; // a second click
     checking.add(form);
-    keepOrPass(form, submitter)
+    setFailed(false);
+    (waits ? keepOrPass : holdOrPass)(form, submitter)
       .catch((error) => console.debug("Karu PWA:", error)) // the page shows it as "failed"
       .finally(() => checking.delete(form));
   });

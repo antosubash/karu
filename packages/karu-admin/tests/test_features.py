@@ -66,16 +66,17 @@ async def test_a_flag_is_switched_for_everyone(database: str) -> None:
 
 async def test_flags_that_the_app_does_not_have() -> None:
     async with _open() as client:
-        await feature.activate("old", scope=1)
+        # A name that a random token on the page can't hold by chance, as "old" could.
+        await feature.activate("retired-flag", scope=1)
         await feature.override("redesign", {"plan": "pro", "api_token": "t0ps3cret"})
-        page = (await client.get(PAGE)).assert_ok().assert_dont_see("old")
+        page = (await client.get(PAGE)).assert_ok().assert_dont_see("retired-flag")
         page.assert_see("pro").assert_dont_see("t0ps3cret")
         await feature.override("redesign", "https://svc:t0ps3cret@search.example")
         page = (await client.get(PAGE)).assert_see("search.example").assert_dont_see("t0ps3cret")
         await feature.override("search_api_key", "t0ps3cret")
         (await client.get(PAGE)).assert_see("search_api_key").assert_dont_see("t0ps3cret")
         for action in ("on", "off", "clear"):
-            (await client.post(f"{PAGE}/old/{action}")).assert_not_found()
+            (await client.post(f"{PAGE}/retired-flag/{action}")).assert_not_found()
 
 
 async def test_who_sees_flags_and_where_they_are_saved() -> None:

@@ -28,7 +28,7 @@
       <article class="kc-card">
         <h2 lang="{{ item.entry.locale }}" dir="{{ text_direction(item.entry.locale) }}"><a href="{{ item.url }}">{{ item.entry.title }}</a></h2>
         <div class="kc-meta">
-          {% if item.entry.author_name %}{{ item.entry.author_name }} · {% endif %}
+          {% if collection.show_author and item.entry.author_name %}{{ item.entry.author_name }} · {% endif %}
           {% if item.entry.published_at %}{{ item.entry.published_at.strftime('%b %d, %Y') }} · {% endif %}
           {% if item.entry.is_visual %}
             {{ _("Visual Page") }}

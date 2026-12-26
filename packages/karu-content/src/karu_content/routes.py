@@ -165,6 +165,10 @@ def _collection_routes(router: Router, collection: Collection) -> None:
             partial(feeds.show, collection_slug=collection.slug),
         ).name("atom")
     router.post(
+        "/_forms/{form_id}",
+        partial(public_forms.store, collection_slug=collection.slug),
+    ).name("forms.index")
+    router.post(
         "/_forms/{form_id}/{slug}",
         partial(public_forms.store, collection_slug=collection.slug),
     ).name("forms.store")

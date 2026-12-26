@@ -64,6 +64,12 @@ One network gets 20 attempts to sign in to the studio a minute, and 5 for one ac
 
 A draft with a **Schedule publish** date and time is published at that moment, read in `APP_TIMEZONE`. The studio shows it as "Scheduled for ...". The studio refuses a date or a cover address that it can't read, and says so at the field. To publish them, run `schedule:work` with `karu[schedule]` installed, or run `content:schedule-run` every minute from your own scheduler. In a `.md` file, a `publish_at` without an offset is UTC.
 
+## Public pages
+
+Article, list and newsletter pages use the app's brand (`Options(brand=...)`) for colors, corners, fonts and the logo. Once the [Page Builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages) has a site header or footer (the synced sections `site-header` and `site-footer`, or a default header or footer), these pages show it too, in place of their own header with the collections. Put the links to your collections in its menu.
+
+A page of an entry names the editor who wrote it. For a collection with a byline field of its own, turn that off with `Collection(..., show_author=False)`.
+
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.

@@ -97,7 +97,7 @@ def render_atom(
         ET.SubElement(el, "id").text = url
         ET.SubElement(el, "link", {"href": url, "rel": "alternate"})
         ET.SubElement(el, "summary").text = _entry_summary(entry)
-        if entry.author_name:
+        if collection.show_author and entry.author_name:
             author = ET.SubElement(el, "author")
             ET.SubElement(author, "name").text = entry.author_name
         updated = _utc(entry.updated_at or entry.published_at or entry.created_at)

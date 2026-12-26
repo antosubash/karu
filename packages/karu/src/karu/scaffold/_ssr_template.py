@@ -319,6 +319,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '"""Home page handlers."""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import Annotated\n\n"
+        "from karu import require_app\n"
         "from karu.i18n import gettext as _\n"
         "from karu.session import current_session\n"
         "from karu.validation import validate_request\n"
@@ -331,7 +332,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del request\n"
-        '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
+        '    return view("pages/home", {"app_name": require_app().config.app.name})\n\n\n'
         "async def store(request: Request) -> Response:\n"
         '    """Greet the visitor on the next page."""\n'
         "    form = await validate_request(request, GreetingForm)\n"
@@ -352,7 +353,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    (await client.get("/ready")).assert_ok()\n'
         '    home = await client.as_browser().get("/")\n'
         "    home.assert_ok()\n"
-        '    home.assert_see("Welcome to {{app_name}}")\n'
+        '    home.assert_see("Welcome to")  # followed by APP_NAME\n'
         "    home.assert_see('name=\"_token\"')\n"
         '    home.assert_dont_see(\'name="_token" value=""\')\n\n\n'
         "async def test_the_form_greets_a_visitor(client: TestClient) -> None:\n"

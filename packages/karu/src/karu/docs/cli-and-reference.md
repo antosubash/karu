@@ -56,7 +56,7 @@ Every command supports:
 | --- | --- | --- |
 | `migrate` | — | Run pending forward-only migrations (with concurrency lock) |
 | `migrate:status` | `[--json]` | Show applied and pending migrations |
-| `migrate:check` | — | Detect legacy constraint or SQLite type issues that need a repair migration |
+| `migrate:check` | — | Detect legacy constraint or SQLite type issues that need a repair migration. It doesn't compare models with tables |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run every migration |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database DDL (`app/database/schema/schema.sql` by default) |
 | `token:create` | `<name> --scope=<scope>... [--user=<id>] [--days=<n>]` | Create an [API token](validation-and-security.md#api-tokens) and print it once |
@@ -105,7 +105,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:notification <Name>` | `app/notifications/<snake>.py` |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` (appended to `WORKFLOWS`) |
 | `make:mail <Name>` | `app/mails/<snake>.py` |
-| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`) |
+| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`; adds `AI_MODEL` to `.env.example` if the file doesn't name it) |
 | `make:package <name>` | New sibling distribution `karu-<name>/` (never overwrites) |
 
 ### Field Syntax for `make:model` and `make:migration`

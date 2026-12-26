@@ -72,7 +72,9 @@ class MigrateCheckCommand:
 
     name = "migrate:check"
     with_startup_hooks = False
-    description = "Find tables that need a repair migration."
+    description = (
+        "Find tables that need a repair migration. It doesn't compare the models with the tables."
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()

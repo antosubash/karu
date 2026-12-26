@@ -637,7 +637,7 @@ def test_make_test_requests_the_handler_s_route(tmp_path: Path, api: bool) -> No
     name = "ApiBooks" if api else "Books"
     assert cli(target, "make:handler", name).returncode == 0
     early = cli(target, "make:test", "Books")
-    assert "No GET route leads to the books handler yet" in early.stdout + early.stderr
+    assert "The books handler has no GET route" in early.stdout + early.stderr
     (target / "tests" / "feature" / "test_books.py").unlink()
 
     routes = target / "app" / "routes" / ("api.py" if api else "web.py")
@@ -657,3 +657,13 @@ def test_make_test_requests_the_handler_s_route(tmp_path: Path, api: bool) -> No
     assert f'client.get("{"/api" if api else ""}/books")' in test
     tested = run([sys.executable, "-m", "pytest", "-q", "tests/feature/test_books.py"], target)
     assert tested.returncode == 0, tested.stdout + tested.stderr
+
+    # A guarded route would answer a plain request with 401.
+    open_route = f'    router.get("/books", {module}.index)\n'
+    guard = "router.middleware(lambda request, call_next: call_next(request))."
+    guarded = open_route.replace("router.", guard)
+    routes.write_text(routes.read_text(encoding="utf-8").replace(open_route, guarded), "utf-8")
+    (target / "tests" / "feature" / "test_books.py").unlink()
+    assert cli(target, "make:test", "Books").returncode == 0
+    test = (target / "tests" / "feature" / "test_books.py").read_text(encoding="utf-8")
+    assert 'client.get("/up")' in test

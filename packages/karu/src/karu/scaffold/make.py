@@ -359,19 +359,28 @@ class MakeTestCommand(SimpleMake):
 
 
 def _tested_path(c: ConsoleContext, snake: str) -> str:
-    """The page or endpoint of the handler of that name, or ``/up`` without such a route."""
-    modules = {f"app.handlers.{snake}", f"app.handlers.api_{snake}"}
+    """The page or endpoint of the handler of that name, or ``/up`` when a test can't reach one.
+
+    A guard or a domain would fail a plain request, so such a route doesn't count.
+    """
+    names = (snake, f"api_{snake}")
+    modules = {f"app.handlers.{name}" for name in names}
     paths = [
         route.pattern.raw
         for route in c.require_app()._router.routes
         if "GET" in route.methods
         and "{" not in route.pattern.raw
+        and not (route.domain or route.middleware)
         and getattr(route.handler, "__module__", None) in modules
     ]
     if paths:
         return paths[0]
-    if any((resolve_app_root(c.app) / "app" / "handlers").glob(f"*{snake}.py")):
-        c.warning(f"No GET route leads to the {snake} handler yet, so the test only requests /up.")
+    handlers = resolve_app_root(c.app) / "app" / "handlers"
+    if any((handlers / f"{name}.py").is_file() for name in names):
+        c.warning(
+            f"The {snake} handler has no GET route without a parameter, middleware or domain, "
+            "so the test only requests /up."
+        )
     return "/up"
 
 

@@ -66,6 +66,7 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
     assert len(mail_fake.queued_messages()) == 1
     confirm_mail = mail_fake.queued_messages()[0]
     assert confirm_mail.to[0].email == "reader@example.com"
+    assert "bgcolor=" in (confirm_mail.html or "").split("Confirm subscription</a>")[0]
 
     match = _URL_RE.search(confirm_mail.text or "")
     assert match is not None
@@ -141,6 +142,9 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
     assert sent_msg.to[0].email == "reader@example.com"
     assert "List-Unsubscribe" in sent_msg.headers
     assert sent_msg.headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    # A preview text is for the inbox, so the mail itself doesn't show it.
+    preview_at = (sent_msg.html or "").index("display:none")
+    assert preview_at < (sent_msg.html or "").index("<h1")
 
     # Re-running the delivery job is idempotent (no duplicate email sent)
     async with client.app.scope():

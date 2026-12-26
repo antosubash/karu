@@ -38,8 +38,8 @@ _MAIL_STYLES = {
     "background:rgba(128,128,128,0.12)",
 }
 _MAX_CELLS = 5000
-_LONG_WORD_RE = re.compile(r"\S{20}")
 """Cells of all the tables of one text: a short line is padded to the width of its table."""
+_LONG_WORD_RE = re.compile(r"\S{20}")
 
 
 def _bounded_table(state: StateBlock, start: int, end: int, silent: bool) -> bool:
@@ -116,7 +116,9 @@ def _break_long_cells(tokens: list[Token]) -> None:
     Only that cell: in every cell, a narrow table would break short words too.
     """
     for cell, text in itertools.pairwise(tokens):
-        if cell.type in ("th_open", "td_open") and _LONG_WORD_RE.search(text.content):
+        # What the reader sees: the address behind a link's words takes no room.
+        shown = " ".join(child.content for child in text.children or [])
+        if cell.type in ("th_open", "td_open") and _LONG_WORD_RE.search(shown):
             cell.attrSet("style", f"{cell.attrGet('style')};overflow-wrap:anywhere")
 
 

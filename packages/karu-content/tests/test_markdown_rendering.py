@@ -111,3 +111,5 @@ def test_a_mail_styles_each_element_itself() -> None:
 def test_a_mail_breaks_a_long_word_only_in_its_own_cell() -> None:
     mail = render_markdown(f"| short | {'x' * 30} |\n|--|--|\n| a | b |", absolute=True)
     assert mail.count("overflow-wrap:anywhere") == 1
+    linked = f"| [here](https://example.org/{'x' * 30}) |\n|--|\n| b |"
+    assert "overflow-wrap:anywhere" not in render_markdown(linked, absolute=True)

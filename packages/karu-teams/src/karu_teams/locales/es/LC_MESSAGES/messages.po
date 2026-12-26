@@ -726,9 +726,6 @@ msgstr "Eres la única persona propietaria, así que no puedes salir. Antes, haz
 msgid "The team's records in the app are deleted with it, or keep it from being deleted."
 msgstr "Los registros del equipo en la aplicación se eliminan con él, o impiden que se elimine."
 
-msgid "A team that still has records in the app can't be deleted. Delete those records first."
-msgstr "No se puede eliminar un equipo que aún tiene registros en la aplicación. Elimina primero esos registros."
-
 #: views/join/guest.html
 msgid "You are invited to this team. To join, use an account with the address {email}."
 msgstr "Te han invitado a este equipo. Para unirte, usa una cuenta con la dirección {email}."

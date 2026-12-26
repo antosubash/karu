@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from operator import attrgetter
 from pathlib import Path
 
 from karu import Brand, Registrar, require_app
@@ -85,7 +86,9 @@ class ContentPackage:
     """Send a signed confirmation link before activating new subscribers."""
 
     subscribe_throttle: Throttle | None = field(
-        default_factory=lambda: Throttle(10, 600, prefix="karu-content-subscribe")
+        default_factory=lambda: Throttle(
+            10, 600, prefix="karu-content-subscribe", key_fn=attrgetter("ip_network")
+        )
     )
     """Per-network rate limit on public newsletter signups (``None`` disables throttling)."""
 

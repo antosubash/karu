@@ -147,6 +147,17 @@ async def find_homepage(*, locale: str | None = None) -> Page | None:
 
 
 @contextmanager
+def recording_types() -> Generator[set[str]]:
+    """Collect the types of the components rendered inside, also in slots and synced sections."""
+    types: set[str] = set()
+    token = _RENDERED_TYPES.set(types)
+    try:
+        yield types
+    finally:
+        _RENDERED_TYPES.reset(token)
+
+
+@contextmanager
 def _telling_the_locale(locale: str | None) -> Generator[None]:
     """Tell the blocks rendered meanwhile that they belong to a page in ``locale``, if given."""
     if not locale:
@@ -295,9 +306,7 @@ async def render_snapshot_preview(
 ) -> Response:
     """Render a stored ``PageSnapshot`` in read-only preview mode."""
     settings = services_of(Settings)
-    rendered_types: set[str] = set()
-    types_tok = _RENDERED_TYPES.set(rendered_types)
-    try:
+    with recording_types() as rendered_types:
         content = await render_blocks(
             snapshot.blocks or [],
             editing=False,
@@ -308,8 +317,6 @@ async def render_snapshot_preview(
             snapshot, preview=True
         )
         rendered_types.update(chrome_types)
-    finally:
-        _RENDERED_TYPES.reset(types_tok)
     return render_public_view(
         template or settings.public_template,
         page=snapshot,

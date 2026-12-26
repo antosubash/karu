@@ -34,7 +34,9 @@ from karu_content.settings import Settings
 from karu_content.urls import entry_absolute_url
 
 __all__ = [
+    "CONFIRM_MAILS_PER_DAY",
     "CONFIRM_TTL",
+    "clean_address",
     "comes_from_this_site",
     "confirm_subscriber",
     "confirmation_url",
@@ -50,11 +52,22 @@ __all__ = [
 ]
 
 CONFIRM_TTL = timedelta(hours=48)
+CONFIRM_MAILS_PER_DAY = 3
+"""How many confirmation mails one address gets in a day, however often it is signed up."""
+_MAX_ADDRESS_LEN = 254
 
 
 def normalize_email(raw: str) -> str:
     """Normalize an email address for lookup and storage."""
     return raw.strip().lower()
+
+
+def clean_address(raw: str) -> str:
+    """Return ``raw`` as it is stored, without comments, or raise ``ValueError``."""
+    cleaned = normalize_email(Address(raw).email)
+    if len(cleaned) > _MAX_ADDRESS_LEN:
+        raise ValueError("Email address is too long.")
+    return cleaned
 
 
 def hash_token(token: str) -> str:
@@ -122,63 +135,61 @@ async def subscribe(email: str, name: str = "") -> Subscriber:
     """Subscribe ``email`` with double opt-in (or immediate confirmation if disabled).
 
     Existing confirmed subscribers are left untouched and receive no duplicate email,
-    preventing email-enumeration leaks while remaining idempotent.
+    preventing email-enumeration leaks while remaining idempotent. An address gets at most
+    ``CONFIRM_MAILS_PER_DAY`` mails a day; after that, the link of the last one stays valid until
+    the subscriber uses it or unsubscribes.
+    Raises ``ValueError`` for an invalid address.
     """
     settings = services_of(Settings)
-    clean_email = normalize_email(email)
-    clean_name = name.strip()[:160]
-    now = dates.now()
-    raw_token = secrets.token_urlsafe(32)
-    digest = hash_token(raw_token)
-    should_send_confirm = False
-    confirmed_now = False
+    clean_email = clean_address(email)
+    clean_name = name.replace("\x00", "").strip()[:160]
+    sub = await _find_or_add_subscriber(clean_email, clean_name)
+    if sub.is_confirmed:
+        return sub
+    if settings.require_double_opt_in and not await _may_mail_confirmation(clean_email):
+        return sub
 
+    raw_token = secrets.token_urlsafe(32)
+    async with db.session() as session:
+        current = await session.get(Subscriber, sub.id, with_for_update=True)
+        if current is None or current.is_confirmed:
+            return current or sub
+        current.name = clean_name or current.name
+        current.token_hash = hash_token(raw_token)
+        current.unsubscribed_at = None
+        if settings.require_double_opt_in:
+            current.status = "pending"
+        else:
+            current.status = "confirmed"
+            current.confirmed_at = dates.now()
+        await session.flush()
+
+    if settings.require_double_opt_in:
+        await _queue_confirmation_email(current.id, clean_email, raw_token)
+    else:
+        await emit(SubscriberConfirmed(subscriber_id=current.id, email=clean_email))
+    return current
+
+
+async def _find_or_add_subscriber(email: str, name: str) -> Subscriber:
+    by_email = sa.select(Subscriber).where(Subscriber.email == email)
     try:
         async with db.session() as session:
-            sub = (
-                await session.scalars(sa.select(Subscriber).where(Subscriber.email == clean_email))
-            ).first()
-            if sub is not None and sub.status == "confirmed":
-                return sub
+            sub = (await session.scalars(by_email)).first()
             if sub is None:
-                sub = Subscriber(
-                    email=clean_email,
-                    name=clean_name,
-                    status="confirmed" if not settings.require_double_opt_in else "pending",
-                    token_hash=digest,
-                    confirmed_at=now if not settings.require_double_opt_in else None,
-                )
+                sub = Subscriber(email=email, name=name)
                 session.add(sub)
                 await session.flush()
-                should_send_confirm = settings.require_double_opt_in
-                confirmed_now = not settings.require_double_opt_in
-            else:
-                sub.name = clean_name or sub.name
-                sub.token_hash = digest
-                sub.unsubscribed_at = None
-                if settings.require_double_opt_in:
-                    sub.status = "pending"
-                    should_send_confirm = True
-                else:
-                    sub.status = "confirmed"
-                    sub.confirmed_at = now
-                    confirmed_now = True
-            await session.flush()
-            sub_id = sub.id
-    except UniqueViolationError:
-        async with db.session(read_only=True) as session:
-            existing = (
-                await session.scalars(sa.select(Subscriber).where(Subscriber.email == clean_email))
-            ).first()
-            if existing is not None:
-                return existing
-        raise
+            return sub
+    except UniqueViolationError:  # added by another signup meanwhile
+        async with db.session() as session:
+            return (await session.scalars(by_email)).one()
 
-    if confirmed_now:
-        await emit(SubscriberConfirmed(subscriber_id=sub_id, email=clean_email))
-    elif should_send_confirm:
-        await _queue_confirmation_email(sub_id, clean_email, raw_token)
-    return sub
+
+async def _may_mail_confirmation(email: str) -> bool:
+    app = require_app("karu_content")
+    key = f"karu-content-confirm:{hash_token(email)}"
+    return (await app.rate_limiter.attempt(key, CONFIRM_MAILS_PER_DAY, 86_400)).allowed
 
 
 async def _queue_confirmation_email(subscriber_id: int, email_addr: str, raw_token: str) -> None:
@@ -213,7 +224,7 @@ async def confirm_subscriber(subscriber_id: int, raw_token: str) -> Subscriber |
     emitted: SubscriberConfirmed | None = None
 
     async with db.session() as session:
-        sub = await session.get(Subscriber, subscriber_id)
+        sub = await session.get(Subscriber, subscriber_id, with_for_update=True)
         if sub is None or not sub.token_hash or sub.status == "unsubscribed":
             return None
         if not secrets.compare_digest(sub.token_hash, candidate):
@@ -238,7 +249,7 @@ async def unsubscribe_subscriber(subscriber_id: int, raw_token: str) -> Subscrib
     emitted: SubscriberUnsubscribed | None = None
 
     async with db.session() as session:
-        sub = await session.get(Subscriber, subscriber_id)
+        sub = await session.get(Subscriber, subscriber_id, with_for_update=True)
         if sub is None:
             return None
         if not _matches_unsubscribe_token(sub.id, sub.email, raw_token):

@@ -10,13 +10,12 @@ import sqlalchemy as sa
 from karu import dates, db
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
-from karu.mail import Address
 from karu.view import view
 from karu.web import Request, Response, redirect
 
 from karu_content.handlers.entries import _studio_nav
 from karu_content.models import Subscriber
-from karu_content.newsletter import hash_token, normalize_email
+from karu_content.newsletter import clean_address, hash_token
 from karu_content.urls import address, parse_positive_int64
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -83,9 +82,9 @@ async def store(request: Request) -> Response:
     """Manually add a confirmed subscriber from the studio."""
     form = await request.form()
     raw_email = str(form.get("email") or "").strip()
-    name = str(form.get("name") or "").strip()[:160]
+    name = str(form.get("name") or "").replace("\x00", "").strip()[:160]
     try:
-        Address(raw_email)
+        clean = clean_address(raw_email)
     except ValueError:
         async with db.session(read_only=True) as session:
             subscribers = list(
@@ -107,7 +106,6 @@ async def store(request: Request) -> Response:
             status=422,
         )
 
-    clean = normalize_email(raw_email)
     now = dates.now()
     try:
         async with db.session() as session:

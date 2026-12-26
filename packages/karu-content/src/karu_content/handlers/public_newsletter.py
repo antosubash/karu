@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from karu import services_of
 from karu.db import NotFoundError
 from karu.i18n import gettext as _
-from karu.mail import Address
 from karu.view import view
 from karu.web import Request, Response, abort
 
 from karu_content.newsletter import (
+    clean_address,
     comes_from_this_site,
     confirm_subscriber,
     subscribe,
@@ -53,7 +55,7 @@ async def store(request: Request) -> Response:
     raw_email = str(form.get("email") or "").strip()
     name = str(form.get("name") or "").strip()
     try:
-        Address(raw_email)
+        email = clean_address(raw_email)
     except ValueError:
         return view(
             "content::public/newsletter_status",
@@ -66,7 +68,8 @@ async def store(request: Request) -> Response:
             status=422,
         )
 
-    await subscribe(raw_email, name)
+    # In the background: the time and result of it depend on whether the address is subscribed.
+    request.app.background(partial(subscribe, email, name))
     if settings.require_double_opt_in:
         heading = _("Check your inbox")
         message = _("If this address is not already subscribed, we sent a confirmation link.")

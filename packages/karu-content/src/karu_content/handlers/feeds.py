@@ -12,6 +12,7 @@ from karu_content.caching import (
     apply_public_cache_headers,
     cached_or_not_modified,
     compute_etag,
+    current_generation,
     matches_etag,
     not_modified_response,
     put_cached_payload,
@@ -49,6 +50,7 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     if cached is not None:
         return cached
 
+    generation = await current_generation()
     site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
     entries = await _recent_entries(collection.slug, settings.feed_limit)
     xml = render_rss(
@@ -60,7 +62,11 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     )
     content_type = "application/rss+xml; charset=utf-8"
     etag = compute_etag(xml)
-    await put_cached_payload(cache_key, {"body": xml, "etag": etag, "content_type": content_type})
+    await put_cached_payload(
+        cache_key,
+        {"body": xml, "etag": etag, "content_type": content_type},
+        generation=generation,
+    )
     if matches_etag(request, etag):
         return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
     resp = Response(body=xml.encode("utf-8"), status=200).with_header("content-type", content_type)
@@ -79,6 +85,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     if cached is not None:
         return cached
 
+    generation = await current_generation()
     site_name = settings.brand.name if settings.brand is not None else request.app.config.app.name
     entries = await _recent_entries(collection.slug, settings.feed_limit)
     xml = render_atom(
@@ -91,7 +98,11 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     )
     content_type = "application/atom+xml; charset=utf-8"
     etag = compute_etag(xml)
-    await put_cached_payload(cache_key, {"body": xml, "etag": etag, "content_type": content_type})
+    await put_cached_payload(
+        cache_key,
+        {"body": xml, "etag": etag, "content_type": content_type},
+        generation=generation,
+    )
     if matches_etag(request, etag):
         return not_modified_response(etag=etag, cache_ttl=settings.cache_ttl)
     resp = Response(body=xml.encode("utf-8"), status=200).with_header("content-type", content_type)

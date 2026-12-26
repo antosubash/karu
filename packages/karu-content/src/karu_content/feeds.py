@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from email.utils import format_datetime
@@ -10,6 +11,14 @@ from xml.etree import ElementTree as ET
 from karu_content.collections import Collection
 from karu_content.markdown import strip_markdown
 from karu_content.models import ContentEntry
+
+_NOT_XML_RE = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+"""Characters that XML 1.0 can't have, not even escaped."""
+
+
+def _document(root: ET.Element) -> str:
+    xml = _NOT_XML_RE.sub("", ET.tostring(root, encoding="unicode"))
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n{xml}'
 
 
 def _utc(moment: datetime | None) -> datetime | None:
@@ -59,7 +68,7 @@ def render_rss(
         if pub is not None:
             ET.SubElement(item, "pubDate").text = format_datetime(pub, usegmt=True)
 
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(rss, encoding="unicode")
+    return _document(rss)
 
 
 def render_atom(
@@ -98,4 +107,4 @@ def render_atom(
         if published is not None:
             ET.SubElement(el, "published").text = published.isoformat().replace("+00:00", "Z")
 
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(feed, encoding="unicode")
+    return _document(feed)

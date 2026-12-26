@@ -80,6 +80,9 @@ def admin_path(request: Request) -> str:
 
 def studio_path(request: Request) -> str:
     """Return the content studio's URL when ``ContentPackage`` is installed, else ``""``."""
+    # An app can have a ``content.index`` of its own, but hardly the studio's session check too.
+    if not request.app.urls.has("content.session.show"):
+        return ""
     return _mounted_path(request, "content.index")
 
 

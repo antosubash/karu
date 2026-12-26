@@ -233,12 +233,15 @@ async def test_the_button_turns_notifications_on_until_a_logout(
         await _state(page, "on")
         assert await button.get_attribute("aria-pressed") == "true"
         assert await page.evaluate("karuPwa.state.push") == "on"
+        status = page.get_by_role("status")
+        assert await status.inner_text() == "Notifications are on for this device."
         assert len(await shop.devices()) == 1
 
         await button.click()
         await _state(page, "off")
         await page.wait_for_function("!document.cookie.includes('karu_push')")
         assert await shop.devices() == []
+        assert await status.inner_text() == "Notifications are off for this device."
 
         await button.click()
         await _state(page, "on")
@@ -369,6 +372,7 @@ async def test_a_browser_that_says_no_disables_the_button(
         await button.click()  # headless Chromium says no without asking anyone
         await _state(page, "blocked")
         assert await button.is_disabled()
+        await page.get_by_text("Notifications are blocked. Allow them for this site").wait_for()
         assert await page.evaluate("karuPwa.enablePush()") is False
 
 
@@ -382,3 +386,31 @@ async def test_the_button_stays_hidden_where_push_does_not_exist(
         assert await page.evaluate("karuPwa.state.push") == "unsupported"
         assert await page.locator("[data-pwa-push]").is_hidden()
         assert await page.evaluate("karuPwa.enablePush()") is False
+
+
+async def test_the_page_says_why_notifications_stay_off(
+    tmp_path: Path, notifying_page: BrowserPage
+) -> None:
+    page, _, _ = notifying_page
+    await page.add_init_script(_STAND_IN.replace("__DATA__", json.dumps(Browser("phone").data)))
+    async with _shop(tmp_path) as shop:
+        await _allow(page, shop)
+        await _ready(page, f"{shop.url}/")
+        await page.evaluate("""() => {
+          const own = Object.assign(document.createElement("p"), { id: "own" });
+          own.dataset.pwaPushStatus = "";
+          document.querySelector("[data-pwa-push-status]").replaceWith(own);
+        }""")
+        await _state(page, "off")
+        button = page.get_by_role("button", name="Notifications")
+        await button.click()  # nobody is logged in, so the server refuses the device
+        await page.locator("#own", has_text="That didn't work.").wait_for()
+
+        # The person closes the question of the browser without an answer.
+        await page.evaluate("""() => {
+          Object.defineProperty(Notification, "permission", { get: () => "default" });
+          Notification.requestPermission = async () => "default";
+        }""")
+        await button.click()
+        await page.locator("#own", has_text="they were not allowed").wait_for()
+        assert await page.locator("[data-pwa-push-status]").count() == 1

@@ -14,7 +14,12 @@
 <section class="teams-card">
   <h2>{{ _("Leave the team") }}</h2>
   <p class="teams-soft">{{ _("Your role here: {role}.", role=rights.label) }}</p>
+  {% if is_only_owner %}
+  <p>{{ _("You are the only owner, so you can't leave. Make someone else an owner first, or delete the team.") }}</p>
+  <a class="teams-button teams-quiet" href="{{ route_path('teams.members.index', team.slug) }}">{{ _("Members") }}</a>
+  {% else %}
   <a class="teams-button teams-quiet" href="{{ route_path('teams.departures.create', team.slug) }}">{{ _("Leave the team") }}</a>
+  {% endif %}
 </section>
 {% if rights.is_owner %}
 <section class="teams-card">

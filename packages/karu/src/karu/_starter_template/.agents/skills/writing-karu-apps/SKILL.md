@@ -77,7 +77,7 @@ The `building-modules` skill has the standard shape of each file, with examples,
 - **Reverse proxies:** `TRUSTED_PROXIES` defaults to empty `()` (fail-closed); set explicit proxy IPs/CIDRs behind a reverse proxy.
 - **Telemetry & error reporting:** `karu.log` auto-scrubs `SECRET_KEYS` + `Options(log_secret_keys=...)`; compose error trackers with `Errors(report=...)`; enable Prometheus via `METRICS_ENABLED=true` + `METRICS_AUTH_TOKEN`; enable OpenTelemetry (`karu[otel]`) via `TRACING_ENABLED=true` + `TRACING_IGNORE_INCOMING_HEADERS=true` (spans scrub secrets with the same rules as logs).
 - **Operational monitoring (`karu-admin`):** `AdminPackage(can_operate=...)` monitors pending migrations, caches, queues waiting > 5 min (`waiting_since()`), failed jobs, late/failed scheduled tasks, and failed/abandoned workflows. Schedule `admin:check --mail=...`, `admin:prune-history --days=365`, `workflow:recover`, `workflow:prune`, and `ai:prune` (plus external cron/uptime monitoring for `admin:check` / `/ready`).
-- **OpenAPI 3.1:** Enable via `OPENAPI_ENABLED=true` or `Options(openapi=OpenAPIConfig(...))`; annotate response models with `.openapi(response=...)` and export with `openapi:export`.
+- **OpenAPI 3.1:** Enable via `OPENAPI_ENABLED=true` or `Options(openapi=OpenAPIConfig(...))`; give every API route its response model with `.openapi(response=...)`, or the document has no success body for it, and export with `openapi:export`.
 
 ## App & CLI Commands
 

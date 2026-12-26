@@ -102,7 +102,8 @@ class BackgroundGroup:
         while self._tasks:
             pending = tuple(self._tasks)
             if deadline is None:
-                await asyncio.gather(*pending, return_exceptions=True)
+                # Not gather(): it returns at once for finished tasks, before they leave the set.
+                await asyncio.wait(pending)
                 continue
             remaining = deadline - time.monotonic()
             if remaining <= 0:

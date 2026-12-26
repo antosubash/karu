@@ -242,6 +242,27 @@ async def test_extract_keeps_overrides_of_package_translations(root: Path, tmp_p
     assert '#~ msgid "Gone"' in _file(root).read_text(encoding="utf-8")
 
 
+async def test_extract_lists_package_texts_for_a_language_the_package_lacks(
+    root: Path, tmp_path: Path
+) -> None:
+    package = tmp_path / "storage" / "package"
+    _write(package / "es/LC_MESSAGES/messages.po", ("Invoice", "Factura"))
+
+    class Billing:
+        name = "billing"
+
+        def register(self, r: Registrar) -> None:
+            r.translations(package)
+
+    options = dataclasses.replace(_app(root).options, packages=[Billing()])
+    async with TestClient(options) as client:
+        assert (await client.command().run("i18n:extract", "ar", "es")).exit_code == 0
+    arabic = root / "locales/ar/LC_MESSAGES/messages.po"
+    assert 'msgid "Invoice"' in arabic.read_text(encoding="utf-8")
+    # The package speaks Spanish itself, so the app has nothing to add.
+    assert 'msgid "Invoice"' not in _file(root).read_text(encoding="utf-8")
+
+
 async def test_scan_skips_hidden_files_and_only_top_level_output(root: Path) -> None:
     (root / "app" / ".#handlers.py").symlink_to(root / "nowhere")
     for folder in ("public", "app/public"):

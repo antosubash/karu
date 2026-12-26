@@ -15,7 +15,7 @@
       <tr>
         <td class="code" data-label="{{ _('Store') }}">{{ row.name }}</td>
         <td class="code" data-label="{{ _('Kind') }}">{{ row.kind }}</td>
-        <td class="text" data-label="{{ _('Clear') }}">
+        <td class="text confirm">
           <form method="post" action="{{ row.clear_url }}">
             {{ csrf_field() }}
             <details>

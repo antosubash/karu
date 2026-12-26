@@ -23,7 +23,12 @@ from karu.web._debug_page import (
     scrub_headers,
     scrub_secret_text,
 )
-from karu.web._error_views import render_error_view, retry_url, visitor_message
+from karu.web._error_views import (
+    render_error_view,
+    retry_url,
+    server_error_message,
+    visitor_message,
+)
 from karu.web.redirect import back as redirect_back
 from karu.web.redirect import same_origin_referer
 from karu.web.request import Request
@@ -171,8 +176,7 @@ def render_error(
             payload["message"] = scrub_secret_text(str(exc), request) or detail
         return json_response(payload, status=status, headers=headers)
 
-    if isinstance(exc, HttpError):
-        detail = visitor_message(exc)
+    detail = visitor_message(exc) if isinstance(exc, HttpError) else server_error_message()
     # Expected 4xx answers need no traceback, also while developing.
     show_debug = debug and (not isinstance(exc, HttpError) or status >= 500)
     themed = None if show_debug else render_error_view(request, exc, status, detail)

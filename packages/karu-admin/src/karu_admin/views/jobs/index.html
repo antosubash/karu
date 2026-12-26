@@ -22,7 +22,7 @@
         <td data-label="{{ _('Job') }}"><a href="{{ row.url }}">{{ row.name or _("Unreadable job") }}</a></td>
         <td data-label="{{ _('Queue') }}">{{ row.queue }}</td>
         <td data-label="{{ _('Error') }}">{{ row.error }}</td>
-        <td data-label="{{ _('Failed at') }}">{{ row.failed_at }}</td>
+        <td class="when" data-label="{{ _('Failed at') }}">{{ row.failed_at }}</td>
       </tr>
       {% endfor %}
     </tbody>

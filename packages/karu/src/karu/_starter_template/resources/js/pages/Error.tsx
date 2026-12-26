@@ -9,35 +9,34 @@ type ErrorProps = {
 
 export default function ErrorPage({ status, message, retry_url }: ErrorProps) {
   const { _ } = useI18n();
+  const heading = message || _("The requested page could not be rendered.");
   return (
     <>
-      <Head title={_("{status} — Error", { status })} />
-      <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
-        <div className="w-full rounded-xl border border-border bg-surface p-8 shadow-sm sm:p-10">
-          <p className="text-sm font-semibold tracking-widest text-accent">HTTP {status}</p>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            {_("Something went wrong")}
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-ink-muted">
-            {message || _("The requested page could not be rendered.")}
-          </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
-            {/* A full page load, which brings a new CSRF token. */}
-            {retry_url ? (
-              <a
-                href={retry_url}
-                className="inline-flex min-h-11 items-center justify-center rounded-xl px-5 py-2.5 text-sm font-semibold text-accent underline"
-              >
-                {_("Try again")}
-              </a>
-            ) : null}
-            <Link
-              href="/"
-              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-on-accent transition hover:bg-accent-hover"
+      <Head title={`${status} — ${heading}`} />
+      {/* Looks like the page Karu shows when a request never reaches this component. */}
+      <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center px-5 py-12 text-center">
+        <p className="mb-2 font-semibold text-accent">{status}</p>
+        <h1 className="text-2xl leading-snug font-bold wrap-anywhere text-ink">{heading}</h1>
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+          {/* A full page load, which brings a new CSRF token. */}
+          {retry_url ? (
+            <a
+              href={retry_url}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-accent bg-accent px-5 py-2 font-semibold text-on-accent hover:bg-accent-hover"
             >
-              {_("Back home")}
-            </Link>
-          </div>
+              {_("Try again")}
+            </a>
+          ) : null}
+          <Link
+            href="/"
+            className={
+              retry_url
+                ? "inline-flex min-h-11 items-center justify-center rounded-lg border border-field-border bg-surface px-5 py-2 font-semibold text-ink hover:bg-surface-subtle"
+                : "inline-flex min-h-11 items-center justify-center rounded-lg border border-accent bg-accent px-5 py-2 font-semibold text-on-accent hover:bg-accent-hover"
+            }
+          >
+            {_("Back home")}
+          </Link>
         </div>
       </main>
     </>

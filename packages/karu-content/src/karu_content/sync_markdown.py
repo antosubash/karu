@@ -17,6 +17,7 @@ from karu import dates, db, services_of
 from karu.db import UniqueViolationError
 from karu.strings import slug as ascii_slug
 from karu_pages import normalize_locale, normalize_slug
+from karu_pages.blocks import is_valid_locale
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, cover_image_url, validate_custom_fields
@@ -434,6 +435,9 @@ async def _upsert_markdown_entry(
         errors.append(f"{rel_path}: invalid slug")
         return None
     locale = normalize_locale(str(meta.get("locale") or default_locale), default=default_locale)
+    if not is_valid_locale(locale):
+        errors.append(f"{rel_path}: invalid locale {locale[:40]!r}")
+        return None
     summary = str(meta.get("summary") or meta.get("description") or "").strip()
     cover_image = cover_image_url(meta.get("cover_image"))
     author_name = str(meta.get("author") or meta.get("author_name") or "").strip()[:160]

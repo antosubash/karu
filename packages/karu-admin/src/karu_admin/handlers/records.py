@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from datetime import date
 from functools import partial
 from typing import Any
 
@@ -228,4 +229,5 @@ def _cell(
         label = field.choice_label(value)
         if label is not None:
             name = _(label)
-    return {"label": field.label, "text": name or text_of(value), "url": url}
+    is_date = isinstance(value, date)  # a datetime is one too
+    return {"label": field.label, "text": name or text_of(value), "url": url, "when": is_date}

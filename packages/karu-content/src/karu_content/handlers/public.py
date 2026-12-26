@@ -16,7 +16,6 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
 from karu_pages import render_blocks
-from karu_pages.forms import in_language
 from karu_pages.renderer import recording_types
 from karu_pages.settings import Settings as PagesSettings
 
@@ -30,7 +29,7 @@ from karu_content.caching import (
     put_cached_payload,
 )
 from karu_content.collections import Collection
-from karu_content.languages import asked_locale, listing_locale
+from karu_content.languages import asked_locale, in_content_language, listing_locale
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
@@ -253,9 +252,9 @@ async def show(request: Request, *, collection_slug: str) -> Response:
         if entry is None and not requested_locale:
             entry = (
                 await session.scalars(
-                    ContentEntry.published(collection_slug=collection.slug).where(
-                        ContentEntry.slug == slug
-                    )
+                    ContentEntry.published(collection_slug=collection.slug)
+                    .where(ContentEntry.slug == slug)
+                    .order_by(ContentEntry.locale)
                 )
             ).first()
         if entry is None:
@@ -334,7 +333,7 @@ async def _render_entry_response(
         if len(translations) > 1
     ]
 
-    with in_language(entry.locale):
+    with in_content_language(entry.locale):
         form_action = forms_of(collection, entry.slug, locale=entry.locale)
         types: set[str] = set()
         if entry.is_visual:

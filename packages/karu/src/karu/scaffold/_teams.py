@@ -115,7 +115,7 @@ _DASHBOARD_TSX = """        </p>
               <li key={team.slug}>
                 <a
                   href={`/teams/${team.slug}/members`}
-                  className="inline-flex min-h-11 items-center font-medium text-accent hover:underline"
+                  className="inline-flex min-h-11 items-center font-medium wrap-anywhere text-accent hover:underline"
                 >
                   {team.name}
                 </a>

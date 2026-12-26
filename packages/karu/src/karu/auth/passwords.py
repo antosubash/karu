@@ -270,15 +270,15 @@ async def verify_email_request(
     req_id = request.path_params.get("id") or request.query_params.get("id", "")
     req_hash = request.path_params.get("hash") or request.query_params.get("hash", "")
     if not hmac.compare_digest(req_id, str(u.auth_id())):
-        raise InvalidSignatureError("Verification link user ID mismatch.")
+        raise InvalidSignatureError()
     if not hmac.compare_digest(req_hash, hash_email(u.auth_email())):
-        raise InvalidSignatureError("Verification link email hash mismatch.")
+        raise InvalidSignatureError()
     if u.has_verified_email():
         return False
     provider = users if users is not None else request.app.users
     if isinstance(provider, EmailVerifier):
         if await provider.mark_email_as_verified(u) is False:
-            raise InvalidSignatureError("Verification link email hash mismatch.")
+            raise InvalidSignatureError()
     else:
         u.mark_email_as_verified()
     dispatcher = events if events is not None else getattr(request.app, "events", None)

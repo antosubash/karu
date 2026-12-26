@@ -84,7 +84,13 @@ async def store(request: web.Request) -> web.Response:
 ```python
 async def test_chat_streams_reply(client: TestClient) -> None:
     with client.fake_ai("Your order shipped.") as fake:
-        res = await client.post_json("/chat", {"id": "c1", "messages": [...]})
+        message = {
+            "id": "m1",
+            "role": "user",
+            "parts": [{"type": "text", "text": "Where is my order?"}],
+        }
+        body = {"id": "c1", "trigger": "submit-message", "messages": [message]}
+        res = await client.post_json("/chat", body)
         assert "Your order shipped." in res.chat_text()
         fake.assert_prompted("support")
 ```

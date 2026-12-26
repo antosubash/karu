@@ -92,7 +92,19 @@ MIGRATIONS = (ai.conversations_migration(),)
 ```
 
 - **Format.** Request and response use the Vercel AI SDK's stream format, so `useChat` from `@ai-sdk/react` can talk to the handler. It needs the transport [below](#usechat).
-- **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page.
+- **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page. The body is JSON, and `trigger` is required:
+
+  ```bash
+  curl http://localhost:8000/api/chat \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: application/json" \
+    -H "Accept: text/event-stream, application/json" \
+    -d '{"id": "c1", "trigger": "submit-message",
+         "messages": [{"id": "m1", "role": "user",
+                       "parts": [{"type": "text", "text": "Where is my order?"}]}]}'
+  ```
+
+  `id` names the conversation: letters, digits and `_.:-`, up to 191 characters. Send only the new message, with an `id` of its own. To get the last answer again, use `"trigger": "regenerate-message"` and send the message it answered, with the same `id` and parts. A route in the `web` group also needs the CSRF token.
 - **History.** The conversation is loaded from the database by the request's `id`. Only the new message is taken from the request, so a client can't rewrite the past.
 - **Ownership.** A conversation belongs to the signed-in user. Another user's id gives a 404, and a guest gets a 401. Pass `scope="..."` to choose the owner yourself, for example a random value kept in a guest's session. Use a value the client can't choose. An app with several user classes has to [pass `scope=`](#several-user-classes).
 - **Leaving.** When the client disconnects or presses stop, the run stops and the partial answer is saved.

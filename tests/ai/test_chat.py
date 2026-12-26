@@ -753,3 +753,53 @@ async def test_a_message_with_too_many_json_values_is_refused(tmp_path: Path) ->
     async with TestClient(_app(tmp_path / "chat.db")) as client:
         body = {**_body("hi"), "more": [0] * 200_000}
         (await client.post("/chat", json=body, headers={"x-user": "7"})).assert_status(413)
+
+
+@pytest.mark.parametrize(
+    ("body", "errors"),
+    [
+        ({"id": "c1"}, {"trigger": ["The trigger field is required."]}),
+        (
+            {"id": "c1", "trigger": "send"},
+            {"trigger": ["The trigger field: Use one of submit-message, regenerate-message."]},
+        ),
+        (
+            {"trigger": "submit-message", "id": "c1", "messages": [{"role": "user"}]},
+            {
+                "messages.0.id": ["The messages.0.id field is required."],
+                "messages.0.parts": ["The messages.0.parts field is required."],
+            },
+        ),
+        (
+            {
+                "trigger": "submit-message",
+                "id": "c1",
+                "messages": [{"id": "m1", "role": "user", "parts": [{"type": "text"}, "hi"]}],
+            },
+            {
+                "messages.0.parts.0.text": ["The messages.0.parts.0.text field is required."],
+                "messages.0.parts.1": [
+                    "The messages.0.parts.1 field: Send a type, such as text, "
+                    "and the fields of that type."
+                ],
+            },
+        ),
+    ],
+)
+async def test_a_wrong_body_names_the_fields_the_client_sent(
+    client: TestClient, body: dict[str, Any], errors: dict[str, list[str]]
+) -> None:
+    refused = await client.post("/chat", json=body, headers=ADA)
+
+    assert refused.status_code == 422
+    assert refused.json()["errors"] == errors
+
+
+async def test_an_answer_can_be_asked_for_again(client: TestClient) -> None:
+    with client.fake_ai(["first", "second"]):
+        await client.post("/chat", json=_body("hi"), headers=ADA)
+        again = {**_body("hi"), "trigger": "regenerate-message"}
+        response = await client.post("/chat", json=again, headers=ADA)
+
+    assert "second" in response.chat_text()
+    assert await _saved(client) == [("user", "hi"), ("assistant", "second")]

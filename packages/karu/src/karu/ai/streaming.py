@@ -48,8 +48,8 @@ from karu import dates as karu_dates
 from karu._internal.errors import HttpError, NotFoundError, UnauthorizedError, ValidationError
 from karu._internal.json import encode_json_str
 from karu._internal.scope import require_app
+from karu.ai._request_errors import request_errors
 from karu.i18n._translate import tr
-from karu.validation._format import extract_pydantic_errors
 from karu.web._json_size import check_json_values
 from karu.web.form import report_request_error
 from karu.web.sse import SSE_HEADERS
@@ -333,8 +333,7 @@ async def chat(
     try:
         run_input = _Adapter.build_run_input(body)
     except pydantic.ValidationError as exc:
-        errors, _ = extract_pydantic_errors(exc, object)
-        raise ValidationError(errors) from exc
+        raise ValidationError(request_errors(exc)) from exc
     conversation_id = run_input.id
     if not _CONVERSATION_ID.fullmatch(conversation_id) or conversation_id == "new":
         raise ValidationError({"id": [tr("The conversation id is invalid.")]})

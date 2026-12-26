@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.orm import object_session, selectin_polymorphic, selectinload, undefer
+from sqlalchemy.orm import lazyload, object_session, selectin_polymorphic, selectinload, undefer
 from sqlalchemy.orm.attributes import set_committed_value
 
 from karu._internal.scope import all_tenants
@@ -157,7 +157,18 @@ async def save_changes(
     model_cls = type(record)
     key = tuple(model_cls.__mapper__.primary_key_from_instance(record))
     async with db.session() as session:
-        stored = await session.get(model_cls, key, with_for_update={"of": model_cls})
+        # PostgreSQL refuses a lock in the queries that some relations load with, so the row
+        # is locked without them, and then read again as the model loads it.
+        # Only the model's own tables: those of subclasses that ``with_polymorphic`` joins are
+        # on the nullable side of an outer join, which PostgreSQL can't lock either.
+        tables = model_cls.__mapper__.tables
+        locked = await session.get(
+            model_cls, key, options=[lazyload("*")], with_for_update={"of": tables}
+        )
+        if locked is None:
+            return False
+        session.expunge(locked)
+        stored = await session.get(model_cls, key)
         if stored is None or getattr(stored, unless_changed) != getattr(record, unless_changed):
             return False
         for name, value in changes.items():

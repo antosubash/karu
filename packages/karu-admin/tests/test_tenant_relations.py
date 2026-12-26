@@ -19,7 +19,6 @@ from tenant_app import (
     Draft,
     Invoice,
     Office,
-    Preferences,
     in_company,
     offered,
     open_to_all,
@@ -29,7 +28,6 @@ from tenant_app import (
 
 from karu_admin import Upload, in_tenant
 from karu_admin.resources import sections_of
-from karu_admin.tenants import is_same_kind
 
 
 class Order(CompanyOwned, Base):
@@ -60,44 +58,38 @@ class Item(CompanyOwned, Base):
     product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
 
 
-class OtherItem(orm.TenantOwned, Base):
-    """Is like ``Item``, without the mixin of the others."""
+class _Keeps(orm.TenantOwned, kw_only=True, eq=False, repr=False):
+    """Knows its company without the mixin of the others."""
 
-    __tablename__ = "other_items"
     __tenant_column__ = "company_id"
-    __table_args__ = (
-        sa.ForeignKeyConstraint(["company_id", "order_id"], ["orders.company_id", "orders.id"]),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True, init=False)
     company_id: Mapped[int]
-    order_id: Mapped[int]
 
     @classmethod
     def current_tenant(cls) -> int:
         return CompanyOwned.current_tenant()
 
 
-class Plan(CompanyOwned, Base):
-    """Has the company's key as its own, which the database doesn't know."""
-
-    __tablename__ = "plans"
-
-    company_id: Mapped[int] = mapped_column(primary_key=True, init=False)
-
-
-class Unknown(orm.TenantOwned, Base):
-    """Has a tenant that nothing says more about."""
-
-    __tablename__ = "unknown"
-    __tenant_column__ = "owner"
+class Kept(_Keeps, Base):
+    __tablename__ = "kept"
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    owner: Mapped[int]
+    company_id: Mapped[int]
+    product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
 
-    @classmethod
-    def current_tenant(cls) -> int:
-        raise orm.TenantError("Nobody owns anything.")
+
+class KeptAlone(_Keeps, Base):
+    __tablename__ = "singles"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    company_id: Mapped[int] = mapped_column(unique=True)
+    product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
+
+
+class KeptByKey(_Keeps, Base):
+    __tablename__ = "keyed"
+
+    company_id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
 
 
 class Loose(orm.TenantOwned, Base):
@@ -256,43 +248,6 @@ class Post(Base):
             self.title = f"{self.title} by {self.author.name}"
 
 
-class Club(Base):
-    """A tenant that others name by its address."""
-
-    __tablename__ = "clubs"
-
-    id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    slug: Mapped[str] = mapped_column(unique=True)
-
-
-class Match(orm.TenantOwned, Base):
-    """Belongs to a club by its address."""
-
-    __tablename__ = "matches"
-    __tenant_column__ = "club"
-
-    id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    club: Mapped[str] = mapped_column(sa.ForeignKey("clubs.slug"))
-
-    @classmethod
-    def current_tenant(cls) -> str:
-        raise orm.TenantError("No club was chosen.")
-
-
-class Player(orm.TenantOwned, Base):
-    """Belongs to a club by its id."""
-
-    __tablename__ = "players"
-    __tenant_column__ = "club_id"
-
-    id: Mapped[int] = mapped_column(primary_key=True, init=False)
-    club_id: Mapped[int] = mapped_column(sa.ForeignKey("clubs.id"))
-
-    @classmethod
-    def current_tenant(cls) -> int:
-        raise orm.TenantError("No club was chosen.")
-
-
 class Street(Base):
     """A shared row that only brings rows of tenants while it is deleted."""
 
@@ -429,24 +384,27 @@ def test_a_form_that_cannot_ask_for_the_tenant_is_refused() -> None:
         sections_of([open_to_all(Computed)])
 
 
-def test_the_kind_of_a_tenant() -> None:
-    same = [
-        (Item, Product),  # by their mixin
-        (Plan, Product),
-        (OtherItem, Product),  # by their keys, one of which takes a detour
-        (OtherItem, Preferences),
-        (Desk, Office),
-        (Unknown, Product),  # nobody knows, so it is checked
-        (Unknown, Desk),
-        (Match, Player),  # one names the club by its address
-    ]
-    for one, other in same:
-        assert is_same_kind(one, other)
-        assert is_same_kind(other, one)
-    for one in (Item, OtherItem, Product):
-        assert not is_same_kind(one, Desk)
-        assert not is_same_kind(Office, one)
-        assert not is_same_kind(Match, one)
+@pytest.mark.parametrize("model", [Kept, KeptAlone, KeptByKey])
+async def test_no_shape_of_the_tenant_turns_the_check_off(model: Any, database: str) -> None:
+    """The panel doesn't guess from it what kind of tenant a record has."""
+    async with panel(database, COMPANIES, open_to_all(Product), open_to_all(model)) as client:
+        await _create_tables(Product, model)
+        for company in (1, 2):
+            with in_company(company):
+                async with db.session() as session:
+                    session.add(Product(name=f"Product {company}"))
+        address = f"/admin/data/{model.__tablename__}/new"
+        for product, status in (("2", 422), ("1", 303)):
+            sent = await client.post(address, data={"company_id": "1", "product_id": product})
+            sent.assert_status(status)
+
+
+def test_a_reference_across_tenants_is_one() -> None:
+    for field_of in (Desk.office_id, Desk.id):
+        with pytest.raises(ValueError, match=r"across_tenants= names Desk\.\w+, which is no"):
+            sections_of([open_to_all(Desk, across_tenants=(field_of,))])
+    with pytest.raises(ValueError, match=r"names Badge\.customer_id, which is no reference"):
+        sections_of([open_to_all(Badge, across_tenants=(Badge.customer_id,))])
 
 
 async def test_a_key_with_the_company_in_it_keeps_the_others_in_the_company(database: str) -> None:

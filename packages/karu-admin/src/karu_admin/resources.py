@@ -21,7 +21,7 @@ from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
 from karu_admin.rules import Rule, ability, anyone, no_one
-from karu_admin.tenants import InTenant, reads_tenants, tenant_of
+from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of
 from karu_admin.uploads import Upload
 
 __all__ = ["Resource", "Section", "sections_of"]
@@ -91,6 +91,13 @@ class Resource[M]:
     A rule runs when its field was filled in or changed, and sees only such fields.
     """
 
+    across_tenants: Sequence[InstrumentedAttribute[Any]] = ()
+    """Foreign keys that may name a record of any tenant, for a model with ``orm.TenantOwned``.
+
+    Use it only for a record with another kind of tenant, such as a customer of a company at the
+    desk of an office. Every other reference has to stay in the tenant.
+    """
+
     can_view: Rule | None = None
     """Who may see the model, out of those who may use the panel. By default all of them.
 
@@ -132,6 +139,9 @@ class Section:
     rules: tuple[FieldRule, ...]
     tenant: str | None
     """The attribute that names the tenant of a record, for a model with ``orm.TenantOwned``."""
+
+    across_tenants: frozenset[str]
+    """The fields that may refer to a record of any tenant."""
 
     reads_tenants: bool
     """Whether reading these records takes the rows of every tenant."""
@@ -246,6 +256,7 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         search_references=resource.search is None or bool(resource.search),
         rules=tuple(resource.rules),
         tenant=tenant,
+        across_tenants=_across_tenants(resource, hidden),
         reads_tenants=of_tenants,
         can_view=ability(resource.can_view or anyone),
         can_create=ability(resource.can_create),
@@ -315,6 +326,19 @@ def _check_rules(resource: Resource[Any], tenant: str | None) -> None:
                     f"tenant of the record. Write in_tenant(lambda key: {kind}(..., "
                     f"where={{{tenant!r}: key}}))."
                 )
+
+
+def _across_tenants(resource: Resource[Any], hidden: frozenset[str]) -> frozenset[str]:
+    """Return the names of the references that aren't kept in the tenant of the record."""
+    names = [_checked(resource, attribute, hidden) for attribute in resource.across_tenants]
+    tenant = tenant_of(resource.model)
+    for name in names:
+        if tenant in (None, name) or owned_target(getattr(resource.model, name)) is None:
+            raise ValueError(
+                f"across_tenants= names {resource.model.__name__}.{name}, which is no reference "
+                "from one record with a tenant to another."
+            )
+    return frozenset(names)
 
 
 def _choices(

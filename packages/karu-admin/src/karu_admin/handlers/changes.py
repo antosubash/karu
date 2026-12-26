@@ -42,7 +42,6 @@ from karu_admin.tenants import (
     AcrossTenants,
     ExistsForCurrentTenant,
     InTenant,
-    is_same_kind,
     owned_target,
     save,
 )
@@ -195,10 +194,9 @@ def _new_record(section: Section, values: Mapping[str, Any]) -> Any:  # noqa: AN
 
 def _shares_tenant(section: Section, item: Input) -> bool:
     """Return whether what a field refers to has to belong to the tenant of the record."""
-    if section.tenant is None or item.name == section.tenant:
+    if section.tenant is None or item.name in (section.tenant, *section.across_tenants):
         return False
-    target = owned_target(item.field.column)
-    return target is not None and is_same_kind(section.model, target[0])
+    return owned_target(item.field.column) is not None
 
 
 async def _needs_tenant_first(section: Section, form: Form) -> bool:

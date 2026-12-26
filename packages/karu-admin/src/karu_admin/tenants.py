@@ -9,7 +9,7 @@ that can change the rows of tenants, and outside of it for any other model.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, nullcontext, suppress
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from karu import orm
 from karu.i18n import gettext as _
 from karu.validation import Custom, Exists, Rule, ValidationContext
-from sqlalchemy.exc import NoReferencedTableError, NoReferenceError
+from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ColumnProperty, Load, Mapper, RelationshipProperty
 from sqlalchemy.sql import visitors
@@ -28,7 +28,6 @@ __all__ = [
     "InTenant",
     "across",
     "in_tenant",
-    "is_same_kind",
     "owned_target",
     "reads_tenants",
     "save",
@@ -36,9 +35,7 @@ __all__ = [
     "without_tenants",
 ]
 
-_UNIQUE_CONSTRAINTS = (sa.PrimaryKeyConstraint, sa.UniqueConstraint)
-
-_KEEP_OPTIONS = ("joined", "selectin")
+_KEEP_OPTIONS = ("joined", False, "selectin")  # False is another word for "joined"
 """The ways to load a relation that pass on the options for what comes after it in every case.
 
 ``"subquery"`` can drop them. A relation that is loaded in any other way is left out as a whole.
@@ -211,55 +208,6 @@ def owned_target(column: Any) -> tuple[type[Any], str] | None:  # noqa: ANN401 -
         if model := owned.get(target.table):
             return model, sa.inspect(model).get_property_by_column(target).key
     return None
-
-
-def is_same_kind(one: type[Any], other: type[Any]) -> bool:
-    """Return whether two models belong to the same kind of tenant, such as both to a company.
-
-    They do if they have the same mixin. Without that they do unless their keys are known to lead
-    to different tables: a check too many is an error that someone sees, and one too few isn't.
-    """
-    if _mixin(one) == _mixin(other):
-        return True
-    mine, theirs = _tenants_tables(one), _tenants_tables(other)
-    return not mine or not theirs or not mine.isdisjoint(theirs)
-
-
-def _mixin(model: type[Any]) -> list[type[Any]]:
-    """Return the classes that say which tenant is the current one and which column names it."""
-    names = ("current_tenant", "__tenant_column__")
-    return [next(cls for cls in model.__mro__ if name in vars(cls)) for name in names]
-
-
-def _tenants_tables(model: type[Any]) -> set[Any]:
-    """Follow the foreign keys of the tenant's column to the table of the tenant itself.
-
-    They can take a detour: ``(company_id, order_id)`` can refer to an order, and only the order's
-    ``company_id`` to the company. This is empty if they don't end at a column that names one row.
-    """
-    found, seen = set[Any](), set[Any]()
-    queue: list[Any] = [sa.inspect(model).columns[tenant_of(model)]]
-    while queue:
-        column = queue.pop()
-        if column in seen:
-            continue
-        seen.add(column)
-        if not column.foreign_keys and _names_one_row(column):
-            found.add(column.table)  # and not the column: it can have an address beside its id
-        for key in column.foreign_keys:
-            with suppress(NoReferenceError):  # the app has no model for that table
-                queue.append(key.column)
-    return found
-
-
-def _names_one_row(column: sa.Column[Any]) -> bool:
-    """Return whether no two rows of its table can have the same value in a column."""
-    table = column.table
-    if not isinstance(table, sa.Table):
-        return False
-    unique = [c.columns for c in table.constraints if isinstance(c, _UNIQUE_CONSTRAINTS)]
-    unique += [index.columns for index in table.indexes if index.unique]
-    return any(list(columns) == [column] for columns in unique)
 
 
 async def save(session: AsyncSession, *, of_tenants: bool) -> None:

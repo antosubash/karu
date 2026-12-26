@@ -264,7 +264,8 @@ async def test_accounts_of_every_tenant_are_guarded(database: str) -> None:
 
 
 async def test_a_model_that_is_the_tenant_itself(database: str) -> None:
-    async with panel(database, open_to_all(Office), CUSTOMERS, open_to_all(Desk)) as client:
+    desks = open_to_all(Desk, across_tenants=(Desk.customer_id,))
+    async with panel(database, open_to_all(Office), CUSTOMERS, desks) as client:
         page = await client.get("/admin/data/offices/new")
         page.assert_ok().assert_dont_see("field-id")
         for name in ("Main", "Side"):
@@ -274,7 +275,7 @@ async def test_a_model_that_is_the_tenant_itself(database: str) -> None:
         sent = await client.post("/admin/data/offices/edit/2", data={"name": "Second"})
         sent.assert_status(303)
 
-        # A customer has a tenant of another kind, so the office doesn't limit the choice.
+        # A customer has a tenant of another kind, and the app says that this is fine.
         page = await client.get("/admin/data/desks/new")
         assert offered(page.text, "office_id") == ["Main", "Second"]
         assert len(offered(page.text, "customer_id")) == 2

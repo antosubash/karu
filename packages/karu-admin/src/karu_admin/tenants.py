@@ -32,6 +32,7 @@ __all__ = [
     "reads_tenants",
     "save",
     "tenant_of",
+    "why_unchecked",
     "without_tenants",
 ]
 
@@ -208,6 +209,41 @@ def owned_target(column: Any) -> tuple[type[Any], str] | None:  # noqa: ANN401 -
         if model := owned.get(target.table):
             return model, sa.inspect(model).get_property_by_column(target).key
     return None
+
+
+def why_unchecked(model: type[Any], column: Any) -> str | None:  # noqa: ANN401 - an attribute
+    """Return why the panel can't keep a reference in the tenant of its record, or None if it can.
+
+    The panel compares one column with a record of the tenant. So it can check a foreign key with
+    that column alone, or with the tenant beside it, which the database compares.
+    """
+    if (target := owned_target(column)) is None:
+        return None
+    own, owned = sa.inspect(model).columns[tenant_of(model)], _owned_tables()
+    keys = [key for key in column.foreign_keys if _refers_to(owned, key)]
+    if len(keys) > 1:
+        return "it refers to several models with a tenant"
+    others = [each for each in keys[0].constraint.columns if each is not keys[0].parent]
+    if others not in ([], [own]):
+        return "it is only a part of the key that names a record"
+    theirs = sa.inspect(target[0]).columns[tenant_of(target[0])]
+    if _python_type(own) is not _python_type(theirs):
+        return "its tenant has a key of another type, so it is another kind of tenant"
+    return None
+
+
+def _refers_to(tables: Mapping[Any, type[Any]], key: sa.ForeignKey) -> bool:
+    try:
+        return key.column.table in tables
+    except NoReferencedTableError:  # the app has no model for that table
+        return False
+
+
+def _python_type(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - of a value
+    try:
+        return column.type.python_type
+    except NotImplementedError:  # a type of the app that doesn't say
+        return type(column.type)
 
 
 async def save(session: AsyncSession, *, of_tenants: bool) -> None:

@@ -21,7 +21,7 @@ from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
 from karu_admin.rules import Rule, ability, anyone, no_one
-from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of
+from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of, why_unchecked
 from karu_admin.uploads import Upload
 
 __all__ = ["Resource", "Section", "sections_of"]
@@ -94,8 +94,8 @@ class Resource[M]:
     across_tenants: Sequence[InstrumentedAttribute[Any]] = ()
     """Foreign keys that may name a record of any tenant, for a model with ``orm.TenantOwned``.
 
-    Use it only for a record with another kind of tenant, such as a customer of a company at the
-    desk of an office. Every other reference has to stay in the tenant.
+    It is for a record with another kind of tenant, such as a customer of a company at the desk of
+    an office, and for the parent of a tenant. Every other reference has to stay in the tenant.
     """
 
     can_view: Rule | None = None
@@ -309,6 +309,7 @@ def _forms(
     if unknown := [key for key in names if key.split(".")[0] not in inputs]:
         raise ValueError(f"rules= checks {unknown[0]!r}, which no form for a {name} asks for.")
     _check_rules(resource, tenant)
+    _check_references(resource, fields, inputs)
     return forms[0], forms[1]
 
 
@@ -326,6 +327,23 @@ def _check_rules(resource: Resource[Any], tenant: str | None) -> None:
                     f"tenant of the record. Write in_tenant(lambda key: {kind}(..., "
                     f"where={{{tenant!r}: key}}))."
                 )
+
+
+def _check_references(
+    resource: Resource[Any], fields: Mapping[str, Field], names: set[str]
+) -> None:
+    """Refuse a form that could take a record of another tenant without the panel noticing."""
+    model, tenant = resource.model, tenant_of(resource.model)
+    free = {tenant, *(attribute.key for attribute in resource.across_tenants)}
+    if tenant is None:
+        return
+    for name in sorted(set(names) - free):
+        if why := why_unchecked(model, fields[name].column):
+            raise ValueError(
+                f"The panel can't check that {model.__name__}.{name} stays in the tenant of the "
+                f"record: {why}. Leave it out with fields=, or allow records of every tenant with "
+                f"across_tenants=({model.__name__}.{name},)."
+            )
 
 
 def _across_tenants(resource: Resource[Any], hidden: frozenset[str]) -> frozenset[str]:

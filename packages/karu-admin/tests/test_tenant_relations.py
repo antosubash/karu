@@ -92,6 +92,52 @@ class KeptByKey(_Keeps, Base):
     product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
 
 
+class Seat(CompanyOwned, Base):
+    """Has a key of two columns, which says nothing of the company."""
+
+    __tablename__ = "seats"
+    __table_args__ = (sa.UniqueConstraint("branch", "number"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    branch: Mapped[str]
+    number: Mapped[int]
+
+
+class Booking(CompanyOwned, Base):
+    __tablename__ = "bookings"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(["branch", "number"], ["seats.branch", "seats.number"]),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    branch: Mapped[str]
+    number: Mapped[int]
+
+
+class Either(CompanyOwned, Base):
+    """Has one column for two models."""
+
+    __tablename__ = "either"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    ref: Mapped[int] = mapped_column(sa.ForeignKey("customers.id"), sa.ForeignKey("products.id"))
+
+
+class Named(orm.TenantOwned, Base):
+    """Has a tenant with a name for a key, which PostgreSQL can't compare with a number."""
+
+    __tablename__ = "named"
+    __tenant_column__ = "owner"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    owner: Mapped[str]
+    product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
+
+    @classmethod
+    def current_tenant(cls) -> str:
+        raise orm.TenantError("Nobody was chosen.")
+
+
 class Loose(orm.TenantOwned, Base):
     """Belongs to nobody in particular until someone claims it."""
 
@@ -399,6 +445,20 @@ async def test_no_shape_of_the_tenant_turns_the_check_off(model: Any, database: 
             sent.assert_status(status)
 
 
+@pytest.mark.parametrize(
+    ("model", "names", "why"),
+    [
+        (Booking, (Booking.branch, Booking.number), "only a part of the key"),
+        (Either, (Either.ref,), "several models with a tenant"),
+        (Named, (Named.product_id,), "a key of another type"),
+    ],
+)
+def test_a_reference_that_cannot_be_checked_stops_the_app(model: Any, names: Any, why: str) -> None:
+    with pytest.raises(ValueError, match=rf"{names[0]} stays in the tenant of the record: .*{why}"):
+        sections_of([open_to_all(model)])
+    assert sections_of([open_to_all(model, across_tenants=names)])
+
+
 def test_a_reference_across_tenants_is_one() -> None:
     for field_of in (Desk.office_id, Desk.id):
         with pytest.raises(ValueError, match=r"across_tenants= names Desk\.\w+, which is no"):
@@ -453,8 +513,8 @@ async def test_a_shared_record_comes_without_what_leads_to_tenants(database: str
         assert await rows_of(Area) == []
 
 
-@pytest.mark.parametrize("second", ["joined", "selectin", "subquery", "immediate"])
-@pytest.mark.parametrize("first", ["joined", "selectin", "subquery", "immediate"])
+@pytest.mark.parametrize("second", ["joined", False, "selectin", "subquery", "immediate"])
+@pytest.mark.parametrize("first", ["joined", False, "selectin", "subquery", "immediate"])
 async def test_no_way_to_load_relations_reaches_tenants(first: Any, second: Any) -> None:
     class Own(orm.Model, DeclarativeBase):
         pass

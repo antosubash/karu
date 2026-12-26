@@ -33,19 +33,21 @@ body {
   overflow-wrap: break-word;
 }
 input, select, textarea { font: inherit; }
-/* In a layer below that of karu-pages, whose blocks size their own pictures. */
-@layer karu-content-base, karu-pages;
+/* Below karu-pages, whose blocks style their own pictures and links. The other names keep the
+   order that pages.css sets, which counts only for the first stylesheet that names them. */
+@layer theme, base, karu-content-base, karu-pages, components, utilities;
 @layer karu-content-base {
   img, video { max-width: 100%; height: auto; }
+  a { color: var(--kc-accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
 }
-a { color: var(--kc-accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
 
 .kc-container, .kc-narrow {
   margin: 0 auto;
   /* Clear of the notch, on either side and in either direction of text. */
   padding: 0 max(1.25rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
+.kc-narrow .kp-container { padding-inline: 0; } /* blocks inside are clear of it already */
 .kc-container { max-width: 960px; }
 .kc-narrow { max-width: 740px; }
 

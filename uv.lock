@@ -1033,7 +1033,7 @@ wheels = [
 
 [[package]]
 name = "karu"
-version = "0.0.7"
+version = "0.0.8"
 source = { editable = "packages/karu" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -1155,7 +1155,7 @@ provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webh
 
 [[package]]
 name = "karu-admin"
-version = "0.0.7"
+version = "0.0.8"
 source = { editable = "packages/karu-admin" }
 dependencies = [
     { name = "karu", extra = ["db", "i18n"] },
@@ -1184,7 +1184,7 @@ dev = [
 
 [[package]]
 name = "karu-content"
-version = "0.0.7"
+version = "0.0.8"
 source = { editable = "packages/karu-content" }
 dependencies = [
     { name = "karu", extra = ["db", "i18n"] },
@@ -1217,7 +1217,7 @@ dev = [
 
 [[package]]
 name = "karu-pages"
-version = "0.0.7"
+version = "0.0.8"
 source = { editable = "packages/karu-pages" }
 dependencies = [
     { name = "karu", extra = ["db", "i18n"] },
@@ -1246,7 +1246,7 @@ dev = [
 
 [[package]]
 name = "karu-starter"
-version = "0.0.7"
+version = "0.0.8"
 source = { virtual = "starter" }
 dependencies = [
     { name = "karu", extra = ["ai", "i18n", "schedule", "sqlite"] },
@@ -1261,7 +1261,7 @@ requires-dist = [
 
 [[package]]
 name = "karu-teams"
-version = "0.0.7"
+version = "0.0.8"
 source = { editable = "packages/karu-teams" }
 dependencies = [
     { name = "karu", extra = ["db", "i18n"] },
@@ -1294,7 +1294,7 @@ dev = [
 
 [[package]]
 name = "karu-workspace"
-version = "0.0.7"
+version = "0.0.8"
 source = { virtual = "." }
 
 [package.dev-dependencies]

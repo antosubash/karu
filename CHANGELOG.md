@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-26
+
 ### Added
 
 - **Installable apps (`karu.pwa`):** `Options(pwa=PWA())` with `{{ pwa_head() }}` in the layout makes an app installable: a web app manifest in the language of the page, icons drawn from the brand, a service worker and an offline page. Only `immutable` and `public` responses are kept on the device, never the pages of signed-in users. `data-pwa-install`, `data-pwa-share` and `data-pwa-offline` add controls without a script of your own. New apps from `karu new` and the starter have it on, with an install button, the steps for an iPhone and a notice when there is no connection; `--api` apps and existing apps are unchanged. The pages of `karu-admin`, `karu-teams`, `karu-pages` and `karu-content` join the installed app when the app sets `pwa`. In layouts of your own, `pwa_head()` takes `brand=` and `language=`. See the new guide "Installable Apps".
@@ -346,6 +348,7 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.8]: https://github.com/antosubash/karu/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/antosubash/karu/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/antosubash/karu/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/antosubash/karu/compare/v0.0.4...v0.0.5

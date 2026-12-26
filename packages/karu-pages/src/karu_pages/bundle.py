@@ -22,7 +22,12 @@ from karu_pages.blocks import (
     validate_blocks,
 )
 from karu_pages.bundle_media import BundleMedia, is_media_url
-from karu_pages.chrome_sync import parse_bundle_chrome, parse_page_chrome_refs
+from karu_pages.chrome_sync import (
+    MAX_IMPORT_CHROME,
+    MAX_IMPORT_MENUS,
+    parse_bundle_chrome,
+    parse_page_chrome_refs,
+)
 from karu_pages.components import ComponentRegistry
 from karu_pages.media import sniff_image_kind
 from karu_pages.settings import Settings
@@ -308,6 +313,26 @@ def _parse_media(raw: Any, errors: list[str]) -> list[BundleMedia]:  # noqa: ANN
             )
         )
     return parsed
+
+
+def import_limit_warnings(bundle: Mapping[str, Any], *, size: int) -> list[str]:
+    """Say what of an exported ``bundle`` of ``size`` bytes is more than an import takes."""
+    limits = (
+        ("pages", "pages", MAX_IMPORT_PAGES),
+        ("synced_blocks", "synced sections", MAX_IMPORT_SYNCED),
+        ("media", "images", MAX_IMPORT_MEDIA),
+        ("menus", "menus", MAX_IMPORT_MENUS),
+        ("chrome", "headers and footers", MAX_IMPORT_CHROME),
+    )
+    warnings = [
+        f"Too large to import: {len(bundle[key])} {label}, but an import takes at most {limit}."
+        for key, label, limit in limits
+        if len(bundle[key]) > limit
+    ]
+    if size > MAX_IMPORT_BYTES:
+        cap = MAX_IMPORT_BYTES // (1024 * 1024)
+        warnings.append(f"Too large to import: the bundle is over the {cap} MB cap.")
+    return warnings
 
 
 def wrap_bundle(

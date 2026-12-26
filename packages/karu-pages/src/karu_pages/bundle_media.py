@@ -10,16 +10,15 @@ from __future__ import annotations
 import base64
 import contextlib
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
 from karu import db, services_of
-from karu.db import NotFoundError
 from karu.storage import FileNotFoundOnDiskError
 
-from karu_pages.media import delete_media_asset, media_disk, media_url, save_media_bytes
+from karu_pages.media import media_disk, media_url, save_media_bytes
 from karu_pages.models import MediaAsset
 from karu_pages.settings import Settings
 from karu_pages.urls import address
@@ -60,13 +59,33 @@ def rewriter(addresses: Mapping[str, str]) -> Callable[[Any], Any]:
     if not addresses:
         return lambda value: value
     # One pass, so that a new address that equals another old one is not replaced again.
-    longest_first = sorted(addresses, key=len, reverse=True)
-    pattern = re.compile(_BEFORE + "(?:" + "|".join(map(re.escape, longest_first)) + r")(?![\w/])")
+    pattern = _pattern_of(addresses)
 
     def change(text: str) -> str:
         return pattern.sub(lambda m: addresses[m.group()], text)
 
     return lambda value: map_strings(value, change)
+
+
+def _pattern_of(addresses: Collection[str]) -> re.Pattern[str]:
+    """Return a pattern matching each of ``addresses`` where content names it."""
+    longest_first = sorted(addresses, key=len, reverse=True)
+    return re.compile(_BEFORE + "(?:" + "|".join(map(re.escape, longest_first)) + r")(?![\w/])")
+
+
+def named_in(content: Any, addresses: Collection[str]) -> set[str]:  # noqa: ANN401 - JSON
+    """Return those of ``addresses`` that ``content`` names."""
+    found: set[str] = set()
+    if not addresses:
+        return found
+    pattern = _pattern_of(addresses)
+
+    def note(text: str) -> str:
+        found.update(pattern.findall(text))
+        return text
+
+    map_strings(content, note)
+    return found
 
 
 def _references(content: Any) -> dict[int, set[str]]:  # noqa: ANN401 - JSON
@@ -151,28 +170,15 @@ async def find_existing(items: Sequence[BundleMedia]) -> tuple[dict[str, str], l
     return addresses, new
 
 
-async def add_media(
-    items: Iterable[BundleMedia], *, author_id: str | None
-) -> tuple[dict[str, str], list[int]]:
-    """Store ``items`` and return their new addresses and ids. All or none are stored."""
+async def add_media(items: Iterable[BundleMedia], *, author_id: str | None) -> dict[str, str]:
+    """Store ``items`` and return their new addresses.
+
+    Those stored before a failure stay: a concurrent import may be using them already.
+    """
     addresses: dict[str, str] = {}
-    added: list[int] = []
-    try:
-        for item in items:
-            asset = await save_media_bytes(
-                filename=item.filename, data=item.data, alt=item.alt, author_id=author_id
-            )
-            added.append(asset.id)
-            addresses.update(dict.fromkeys(item.urls, media_url(asset.id)))
-    except BaseException:
-        await remove_media(added)
-        raise
-    return addresses, added
-
-
-async def remove_media(asset_ids: Iterable[int]) -> None:
-    """Delete images added by an import that then failed."""
-    for asset_id in asset_ids:
-        # Already deleted by someone else: go on with the rest.
-        with contextlib.suppress(NotFoundError):
-            await delete_media_asset(asset_id)
+    for item in items:
+        asset = await save_media_bytes(
+            filename=item.filename, data=item.data, alt=item.alt, author_id=author_id
+        )
+        addresses.update(dict.fromkeys(item.urls, media_url(asset.id)))
+    return addresses

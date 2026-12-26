@@ -12,6 +12,7 @@ from karu.console import ConsoleContext
 from karu.db import NotFoundError
 
 from karu_pages.blocks import is_valid_locale, normalize_locale, normalize_slug
+from karu_pages.bundle import import_limit_warnings
 from karu_pages.models import Page
 from karu_pages.settings import Settings
 from karu_pages.snapshots import (
@@ -75,8 +76,16 @@ class ExportPagesCommand:
             f"{len(bundle['pages'])} page(s), {len(bundle['synced_blocks'])} synced section(s), "
             f"{len(bundle['media'])} image(s)"
         )
-        for url in bundle.get("missing_media", ()):
-            c.warning(f"Left out, because its file is gone: {url}")
+        warnings = [
+            f"Left out, because its file is gone: {url}" for url in bundle.get("missing_media", ())
+        ]
+        warnings += import_limit_warnings(bundle, size=len(rendered.encode("utf-8")))
+        for warning in warnings:
+            # Stdout may be the bundle itself.
+            if output == "-":
+                click.echo(f"WARN {warning}", err=True)
+            else:
+                c.warning(warning)
 
         if output == "-":
             c.echo_raw(rendered.rstrip("\n"))
@@ -170,7 +179,13 @@ class ImportPagesCommand:
         for slug in report.homepages:
             c.info(f"{prefix}Page '{slug}' takes over as the homepage.")
         for slug in report.synced_skipped:
-            c.info(f"Left synced section '{slug}' as it was.")
+            if slug not in report.synced_held:
+                c.info(f"Left synced section '{slug}' as it was.")
+        for slug in report.synced_held:
+            c.info(
+                f"{prefix}Did not create synced section '{slug}': a header or footer would show "
+                "on live pages at once. Import without --as-draft to add it."
+            )
         for slug in report.synced_backups:
             c.info(f"Kept the replaced synced section as '{slug}'.")
         if report.batch_id:

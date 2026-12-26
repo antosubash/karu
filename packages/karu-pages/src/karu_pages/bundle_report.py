@@ -52,6 +52,9 @@ class ImportReport:
     synced_created: tuple[str, ...] = ()
     synced_updated: tuple[str, ...] = ()
     synced_skipped: tuple[str, ...] = ()
+    synced_held: tuple[str, ...] = ()
+    """New headers and footers, also in ``synced_skipped``, that an import as drafts left out
+    because they would show on live pages at once."""
     synced_backups: tuple[str, ...] = ()
     """Copies of the synced sections as they were before this import overwrote them."""
     homepages: tuple[str, ...] = ()
@@ -75,6 +78,7 @@ class ImportReport:
             "synced_created": list(self.synced_created),
             "synced_updated": list(self.synced_updated),
             "synced_skipped": list(self.synced_skipped),
+            "synced_held": list(self.synced_held),
             "synced_backups": list(self.synced_backups),
             "homepages": list(self.homepages),
             "media_added": self.media_added,

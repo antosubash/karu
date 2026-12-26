@@ -38,6 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Page builder:** an import updates a published page whose unpublished edits match the bundle. It was reported as unchanged, so visitors kept the older copy. A rollback of the import brings that copy back.
+- **Page builder:** imported synced sections, and the copies kept of replaced ones, fire `SyncedBlockSaved`.
+- **Page builder:** an import no longer stores the images of entries it skips.
+- **Page builder:** a failed import no longer deletes the images it stored, which another import or an editor may be using by then.
+- **Page builder:** `pages:export` warns when a bundle is larger than an import takes.
+- **Page builder:** an import as drafts says why it created no `site-header` or `site-footer` synced section. The report lists them in `synced_held`.
+- **Page builder:** `/?locale=xx` keeps the other query parameters when it redirects to the default homepage.
+- **Page builder:** snapshot previews mark the current page in menus.
 - **Requests:** a NUL character (`%00`) in a path or query is refused with a `400` before global middleware and routing, instead of a `500` when it reached a query on PostgreSQL. A WebSocket handshake with one never reaches its handler (close code `1008`). The health and readiness probes still answer.
 - **Admin and ORM on PostgreSQL:** deleting, restoring or changing a record in the panel no longer fails with a `500` when its model, or a model that it loads with a join, has a relation with `lazy="subquery"`. `ModelUsers.mark_email_as_verified()` no longer fails for such a user model, or for one with `with_polymorphic="*"`. The row is now locked by a query that loads no relations.
 - **Content (`karu-content`):** pages name their real language and direction of text, and have the icons of the brand.

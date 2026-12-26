@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import sqlalchemy as sa
@@ -29,7 +30,7 @@ from karu_pages.bundle_media import (
     add_media,
     export_media,
     find_existing,
-    remove_media,
+    named_in,
     rewriter,
 )
 from karu_pages.bundle_report import ImportReport, PageDiff
@@ -37,11 +38,12 @@ from karu_pages.bundle_sections import sections_used, sync_sections
 from karu_pages.caching import bump_cache_generation
 from karu_pages.chrome_sync import (
     apply_bundle_chrome,
+    chrome_to_write,
     export_chrome_for_pages,
     export_menus_for_blocks,
 )
 from karu_pages.components import ComponentRegistry
-from karu_pages.events import PagesImported, emit
+from karu_pages.events import PagesImported, SyncedBlockSaved, emit
 from karu_pages.models import Page, SyncedBlock
 from karu_pages.redirects import clear_redirect_for_slug
 from karu_pages.settings import Settings
@@ -184,40 +186,55 @@ async def import_bundle(
     addresses, new_media = await find_existing(site.media)
     reused = len(site.media) - len(new_media)
 
-    added: list[int] = []
+    # Until an image is stored, its stand-in takes the place of the addresses it had: no
+    # stored content holds one, so a plan shows the change.
+    stand_ins = [f"new-image:{number}" for number in range(len(new_media))]
+    for stand_in, item in zip(stand_ins, new_media, strict=True):
+        addresses.update(dict.fromkeys(item.urls, stand_in))
+    write = partial(
+        _write_site,
+        mode=mode,
+        status_policy=status_policy,
+        note=note.strip() or "Auto-snapshot before import",
+        actor_id=actor_id,
+    )
+    used: set[str] = set()
+    if dry_run or new_media:
+        # Plan first: an image of an entry that an import skips is never stored.
+        db.current().use_writer()  # a replica that lags would plan another import
+        report, content = await write(_with_addresses(site, addresses), dry_run=True)
+        used = named_in(content, stand_ins)
     if dry_run:
-        # A stand-in that no stored content holds, so that the preview shows the change.
-        for number, item in enumerate(new_media):
-            addresses.update(dict.fromkeys(item.urls, f"new-image:{number}"))
-    else:
-        new_addresses, added = await add_media(new_media, author_id=actor_id)
-        addresses.update(new_addresses)
-    written: list[bool] = []
+        return replace(report, media_added=len(used), media_reused=reused)
+
+    # A stored image stays, also if the write fails: another import or an editor may use it
+    # by then, and the next import of this bundle does.
+    needed = [item for name, item in zip(stand_ins, new_media, strict=True) if name in used]
+    addresses.update(await add_media(needed, author_id=actor_id))
     chrome_changed: list[bool] = []
-    try:
-        report = await _write_site(
-            _with_addresses(site, addresses),
-            mode=mode,
-            status_policy=status_policy,
-            dry_run=dry_run,
-            note=note.strip() or "Auto-snapshot before import",
-            actor_id=actor_id,
-            on_written=lambda: written.append(True),
-            on_chrome_changed=lambda: chrome_changed.append(True),
-        )
-    except BaseException:
-        # Once the writes are in, this can't tell whether they were committed: a hook that
-        # runs after the commit may be what failed. A spare image is harmless, a lost one not.
-        if not written:
-            await remove_media(added)
-        raise
-    if not dry_run:
-        await _announce(report, actor_id=actor_id, chrome_changed=bool(chrome_changed))
-    return replace(report, media_added=len(new_media), media_reused=reused)
+    saved_sections: list[tuple[SyncedBlock, str]] = []
+    report, _ = await write(
+        _with_addresses(site, addresses),
+        dry_run=False,
+        unstored=set(stand_ins) - used,
+        on_chrome_changed=lambda: chrome_changed.append(True),
+        saved_sections=saved_sections,
+    )
+    await _announce(
+        report,
+        sections=saved_sections,
+        actor_id=actor_id,
+        chrome_changed=bool(chrome_changed),
+    )
+    return replace(report, media_added=len(used), media_reused=reused)
 
 
 async def _announce(
-    report: ImportReport, *, actor_id: str | None, chrome_changed: bool = False
+    report: ImportReport,
+    *,
+    sections: Sequence[tuple[SyncedBlock, str]],
+    actor_id: str | None,
+    chrome_changed: bool,
 ) -> None:
     """Drop cached pages and tell listeners, once an import is saved."""
     if (
@@ -228,6 +245,8 @@ async def _announce(
         or chrome_changed
     ):
         await bump_cache_generation()
+        for section, action in sections:
+            await emit(SyncedBlockSaved(section.id, section.slug, action, actor_id=actor_id))
         await emit(
             PagesImported(
                 created=report.created,
@@ -267,10 +286,15 @@ async def _write_site(
     dry_run: bool,
     note: str,
     actor_id: str | None,
-    on_written: Callable[[], None],
-    on_chrome_changed: Callable[[], None],
-) -> ImportReport:
-    """Plan the import of ``site`` and, unless ``dry_run``, apply it in one transaction."""
+    unstored: Collection[str] = (),
+    on_chrome_changed: Callable[[], None] | None = None,
+    saved_sections: list[tuple[SyncedBlock, str]] | None = None,
+) -> tuple[ImportReport, list[Any]]:
+    """Plan the import of ``site`` and, unless ``dry_run``, apply it in one transaction.
+
+    Returns the report and the entries of the bundle that are written. None of them may name
+    an image in ``unstored``, which the plan left out.
+    """
     settings = services_of(Settings)
     entries = site.pages
     slugs = [entry["slug"] for entry in entries]
@@ -298,7 +322,11 @@ async def _write_site(
                 batch=batch,
                 actor_id=actor_id,
             )
-            return _with_takeovers(report, entries, takeovers)
+            chrome = await chrome_to_write(
+                session, site.chrome, mode=mode, status_policy=status_policy
+            )
+            content = _written(entries, site.synced_blocks, chrome, report)
+            return _with_takeovers(report, entries, takeovers), content
 
     now = dates.now()
     try:
@@ -327,7 +355,7 @@ async def _write_site(
                 existing = existing_by_key.get(key)
                 target_status = _effective_status(entry["status"], status_policy)
                 if existing is not None:
-                    await record_snapshot(
+                    snapshot = await record_snapshot(
                         session,
                         existing,
                         reason="before_import",
@@ -338,6 +366,12 @@ async def _write_site(
                         flush=False,
                         prune=False,
                     )
+                    if existing.has_unpublished_changes and _same_content(existing, entry):
+                        # The import carries the draft on, so keep what visitors see instead.
+                        snapshot.title = existing.live_title
+                        snapshot.description = existing.live_description
+                        snapshot.og_image = existing.live_og_image
+                        snapshot.blocks = copy.deepcopy(existing.live_blocks)
                     snapshots_created += 1
                     snapshotted_page_ids.append(existing.id)
                 page = existing or Page(
@@ -373,27 +407,55 @@ async def _write_site(
                 status_policy=status_policy,
                 batch=batch,
                 actor_id=actor_id,
+                saved=saved_sections,
             )
-            if await apply_bundle_chrome(
-                session,
-                site.menus,
-                site.chrome,
-                mode=mode,
-                status_policy=status_policy,
-                actor_id=actor_id,
+            chrome: list[dict[str, Any]] = []
+            if (
+                await apply_bundle_chrome(
+                    session,
+                    site.menus,
+                    site.chrome,
+                    mode=mode,
+                    status_policy=status_policy,
+                    actor_id=actor_id,
+                    written=chrome,
+                )
+                and on_chrome_changed is not None
             ):
                 on_chrome_changed()
+            # The site changed since the plan, so an entry it skipped is written after all.
+            if named_in(_written(entries, site.synced_blocks, chrome, planned), unstored):
+                raise BundleError("Import conflicted with a concurrent page change; please retry.")
             await session.flush()
             if snapshotted_page_ids and settings.max_snapshots_per_page > 0:
                 await prune_snapshots_for_pages(
                     session, snapshotted_page_ids, keep=settings.max_snapshots_per_page
                 )
-            on_written()
     except UniqueViolationError as exc:
         raise BundleError("Import conflicted with a concurrent page change; please retry.") from exc
 
     planned = replace(planned, batch_id=batch_id, snapshots_created=snapshots_created)
-    return _with_takeovers(planned, entries, takeovers)
+    content = _written(entries, site.synced_blocks, chrome, planned)
+    return _with_takeovers(planned, entries, takeovers), content
+
+
+def _written(
+    pages: Sequence[Mapping[str, Any]],
+    sections: Sequence[Mapping[str, Any]],
+    chrome: Sequence[Mapping[str, Any]],
+    report: ImportReport,
+) -> list[Any]:
+    """Return the entries of a bundle that an import writes, by its report."""
+    saved = {*report.synced_created, *report.synced_updated}
+    return [
+        *(
+            entry
+            for entry, diff in zip(pages, report.diffs, strict=True)
+            if diff.action in ("create", "update")
+        ),
+        *(item for item in sections if item["slug"] in saved),
+        *chrome,
+    ]
 
 
 def _apply(
@@ -497,18 +559,27 @@ def _effective_published_at(
     return now
 
 
+def _same_content(page: Page, entry: Mapping[str, Any]) -> bool:
+    """Return whether the draft of ``page`` reads as the bundle entry does."""
+    return (page.title, page.description, page.og_image, page.blocks or []) == (
+        entry["title"],
+        entry["description"],
+        entry["og_image"],
+        entry["blocks"],
+    )
+
+
 def _page_changed(page: Page, entry: Mapping[str, Any], target_status: str) -> bool:
     return (
-        page.title != entry["title"]
-        or page.description != entry["description"]
-        or page.og_image != entry["og_image"]
+        not _same_content(page, entry)
         or page.noindex != entry["noindex"]
         or bool(entry["canonical_url"] and not page.canonical_url)
         or bool(entry["is_homepage"] and not page.is_homepage)
         or bool(entry.get("header_slug_set") and page.header_slug != entry["header_slug"])
         or bool(entry.get("footer_slug_set") and page.footer_slug != entry["footer_slug"])
         or page.status != target_status
-        or (page.blocks or []) != entry["blocks"]
+        # The draft matches, but visitors still see the copy published before it.
+        or (target_status == "published" and page.has_unpublished_changes)
     )
 
 

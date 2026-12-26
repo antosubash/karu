@@ -376,7 +376,8 @@ async def test_a_failure_after_the_commit_keeps_the_images(
     real_session = db.session
 
     async def mark(*args: Any, **kwargs: Any) -> Any:
-        writing.append(True)
+        if "saved" in kwargs:  # The write, not the plan before it.
+            writing.append(True)
         return await sync_sections(*args, **kwargs)
 
     @asynccontextmanager

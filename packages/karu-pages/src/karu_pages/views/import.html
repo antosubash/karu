@@ -49,8 +49,12 @@
         {% if report.synced_updated %}
         <p class="kp-muted">{{ _("A copy is kept of each synced section this replaces:") }} {{ report.synced_updated | join(", ") }}</p>
         {% endif %}
-        {% if report.synced_skipped %}
-        <p class="kp-muted">{{ _("Synced sections left as they are:") }} {{ report.synced_skipped | join(", ") }}</p>
+        {% set left = report.synced_skipped | reject("in", report.synced_held) | list %}
+        {% if left %}
+        <p class="kp-muted">{{ _("Synced sections left as they are:") }} {{ left | join(", ") }}</p>
+        {% endif %}
+        {% if report.synced_held %}
+        <p class="kp-muted">{{ _("Headers and footers not created, because an import as drafts adds none that would show on live pages at once:") }} {{ report.synced_held | join(", ") }}</p>
         {% endif %}
       </div>
       <form method="post" action="{{ route_path('pages.imports.store') }}" enctype="multipart/form-data">

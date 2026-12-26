@@ -25,7 +25,7 @@
       <tr>
         <td data-label="{{ _('Task') }}">{{ row.name }}{% if row.description %}<div class="count">{{ row.description }}</div>{% endif %}</td>
         <td data-label="{{ _('When') }}"><span class="code">{{ row.cron }}</span> {{ row.timezone }}{% if row.filters %}<div class="count">{{ row.filters }}</div>{% endif %}</td>
-        <td data-label="{{ _('Next run') }}">{{ row.next }}</td>
+        <td class="when" data-label="{{ _('Next run') }}">{{ row.next }}</td>
         <td class="text" data-label="{{ _('Last run') }}">
           {{ row.status }} {{ row.started_at }}
           {% if row.late %}<div class="wrong">{{ _("Late") }}</div>{% endif %}
@@ -34,7 +34,7 @@
           {% if row.succeeded_at %}<div class="count">{{ _("Last worked {when}", when=row.succeeded_at) }}</div>{% endif %}
           {% endif %}
         </td>
-        <td data-label="{{ _('Run') }}">
+        <td class="row-buttons">
           {% if row.run_url %}
           <form method="post" action="{{ row.run_url }}">
             {{ csrf_field() }}

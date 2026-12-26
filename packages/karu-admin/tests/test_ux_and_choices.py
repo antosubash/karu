@@ -125,7 +125,9 @@ def test_admin_css_mobile_header_drawer_table_and_form_rules() -> None:
     assert "z-index: 40;" in css
     assert "min-height: 7.5rem;" in css
     assert 'input[type="file"] {' in css
-    assert "th, tbody td.open, tbody td.row-buttons { white-space: nowrap; }" in css
+    assert "th, tbody td.open { white-space: nowrap; }" in css
+    # A row's buttons may go on a second line, so that none is off the screen; no label breaks.
+    assert "tbody td button { white-space: nowrap; }" in css
     assert "white-space: normal;\n    overflow-wrap: break-word;" in css
 
 

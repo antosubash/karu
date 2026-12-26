@@ -21,9 +21,9 @@
 <p class="count">{{ ngettext("{n} record", "{n} records", records.total) }}</p>
 {% if records.items %}
 <div class="scroll" role="region" aria-label="{{ _(section.label) }}" tabindex="0">
-  <table>
+  <table class="sortable">
     <thead>
-      <tr>
+      <tr data-label="{{ _('Sort by') }}">
         <th scope="col"><span class="unseen">{{ _("Open") }}</span></th>
         {% for field in section.listed %}
         {% set active = sorted_by and sorted_by.name == field.name %}
@@ -39,7 +39,7 @@
       {% for record in records.items %}
       <tr>
         <td class="open"><a href="{{ record.url }}" aria-label="{{ _('Open {key}', key=record.key) }}">{{ _("Open") }}</a></td>
-        {% for value in record.cells %}<td data-label="{{ _(section.listed[loop.index0].label) }}">{{ cell(value) }}</td>{% endfor %}
+        {% for value in record.cells %}<td{% if value.when %} class="when"{% endif %} data-label="{{ _(section.listed[loop.index0].label) }}">{{ cell(value) }}</td>{% endfor %}
       </tr>
       {% endfor %}
     </tbody>

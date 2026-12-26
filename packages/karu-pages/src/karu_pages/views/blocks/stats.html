@@ -2,8 +2,8 @@
   <dl class="kp-stats-grid">
     {% for item in props['items'] %}
     <div class="kp-stat">
-      <dd class="kp-stat-value">{{ item.value }}</dd>
       <dt class="kp-stat-label">{{ item.label }}</dt>
+      <dd class="kp-stat-value">{{ item.value }}</dd>
     </div>
     {% endfor %}
   </dl>

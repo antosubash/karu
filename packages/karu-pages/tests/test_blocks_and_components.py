@@ -200,5 +200,32 @@ async def test_rendering_builtin_custom_template_and_xss_escaping(tmp_path: Path
 @pytest.mark.parametrize("block_type", ["richtext", "video", "button"])
 async def test_block_keeps_to_the_page_margins(block_type: str) -> None:
     async with Browser(app_options()) as client, client.scope():
-        html = str(await render_blocks([{"type": block_type}], editing=False))
+        props = {"url": "https://youtu.be/dQw4w9WgXcQ"} if block_type == "video" else {}
+        block = {"type": block_type, "props": props}
+        html = str(await render_blocks([block], editing=False))
     assert "kp-block kp-container" in html
+
+
+@pytest.mark.parametrize("block_type", ["image", "video"])
+async def test_an_empty_media_block_hints_only_the_editor(block_type: str) -> None:
+    async with Browser(app_options()) as client, client.scope():
+        public = str(await render_blocks([{"type": block_type}], editing=False))
+        editor = str(await render_blocks([{"type": block_type}], editing=True))
+    assert "<figure" not in public
+    assert "<figure" in editor
+
+
+@pytest.mark.parametrize("block_type", ["navbar", "footer"])
+async def test_a_logo_is_not_followed_by_the_name_it_shows(block_type: str) -> None:
+    props = {"brand_mode": "custom", "brand_name": "Little Plot", "logo_url": "/logo.svg"}
+    props["menu_slug"] = ""  # no table of menus is needed
+    async with Browser(app_options()) as client, client.scope():
+        html = str(await render_blocks([{"type": block_type, "props": props}], editing=False))
+    assert 'alt="Little Plot"' in html
+    assert "kp-navbar-brand-name" not in html
+
+
+async def test_stats_name_each_number_before_reading_it() -> None:
+    async with Browser(app_options()) as client, client.scope():
+        html = str(await render_blocks([{"type": "stats"}], editing=False))
+    assert html.index("<dt") < html.index("<dd")

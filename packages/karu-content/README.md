@@ -95,6 +95,19 @@ python main.py content:sync
 python main.py content:sync --prune
 ```
 
+`title`, `slug`, `locale`, `summary`, `cover_image`, `author`, `status`, `published_at`, `publish_at` and `tags` are top-level keys. The custom fields of the collection go under `fields:` (in TOML, a `[fields]` table):
+
+```yaml
+---
+title: Harvest report
+status: published
+fields:
+  byline: A. Writer
+---
+```
+
+A file whose fields don't fit is not synced. The command names it with the reason, counts it under `errors`, and exits with status 1.
+
 Links to files outside the content directory are skipped with an error, and so are files that can't be read or parsed. `--prune` keeps their entries, and all those of a directory that can't be read or is a link.
 
 ## Addresses

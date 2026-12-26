@@ -117,3 +117,16 @@ async def test_values_of_one_file_stop_no_other(tmp_path: Path, frontmatter: str
         report = await sync_markdown_dir()
         assert report.created + len(report.errors) == 2
         (await client.get("/articles/b")).assert_ok()
+
+
+async def test_a_custom_field_outside_fields_is_explained(tmp_path: Path) -> None:
+    folder = tmp_path / "assets"
+    folder.mkdir()
+    folder.joinpath("tool.md").write_text("---\ndownload_url: https://example.com/a.zip\n---\nText")
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        report = await sync_markdown_dir()
+
+    assert report.errors == (
+        "assets/tool.md: Download URL is required. "
+        "Custom fields go under `fields:`, also download_url.",
+    )

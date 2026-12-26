@@ -46,7 +46,7 @@ class SyncContentCommand:
         report = await sync_markdown_dir(target, prune=prune)
         c.info(
             f"Synced {target}: created={report.created}, updated={report.updated}, "
-            f"skipped={report.skipped}, pruned={report.pruned}."
+            f"skipped={report.skipped}, pruned={report.pruned}, errors={len(report.errors)}."
         )
         for err in report.errors:
             c.warning(err)

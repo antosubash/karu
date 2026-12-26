@@ -97,13 +97,14 @@ class NoOpTracer:
 
     __slots__ = ()
     _SPAN: ClassVar[NoOpSpan] = NoOpSpan()
+    _CONTEXT: ClassVar[_NoOpSpanContext] = _NoOpSpanContext(_SPAN)
 
     def start_span(
         self,
         name: str,
         attributes: dict[str, Any] | None = None,
     ) -> AbstractAsyncContextManager[TelemetrySpan]:
-        return _NoOpSpanContext(self._SPAN)
+        return self._CONTEXT
 
 
 @runtime_checkable

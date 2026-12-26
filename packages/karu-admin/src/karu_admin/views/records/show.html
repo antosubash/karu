@@ -6,6 +6,7 @@
 <h1>{{ key }}</h1>
 {% endblock %}
 {% block content %}
+{% if deleted %}<p class="notice">{{ _("This record is deleted.") }}</p>{% endif %}
 <dl class="record">
   {% for value in cells %}
   <div>

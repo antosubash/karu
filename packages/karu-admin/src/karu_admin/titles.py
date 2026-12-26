@@ -38,6 +38,8 @@ async def titles_of(section: Section | TenantName, keys: Iterable[Any]) -> dict[
     if section.title is None or not wanted:
         return {}
     query = sa.select(section.key, section.title.column).where(section.key.in_(wanted))
+    if isinstance(section, Section) and section.restores:
+        query = query.execution_options(with_trashed=True)  # the panel shows deleted ones too
     async with db.session(read_only=True) as session:
         with across(section.reads_tenants):
             found = await session.execute(query)

@@ -238,6 +238,15 @@ async def test_a_record_that_loads_a_relation_by_subquery_is_locked(database: st
         assert await _count(Clipping) == 1
 
 
+async def test_a_deleted_record_keeps_its_name_and_says_that_it_is_deleted(database: str) -> None:
+    async with _open(database, Resource(Note, title=Note.text, can_delete=anyone)) as client:
+        page = (await client.get("/admin/data/notes/show/1")).assert_ok()
+        page.assert_dont_see("This record is deleted")
+        (await client.post("/admin/data/notes/delete/1")).assert_redirect()
+        page = (await client.get("/admin/data/notes/show/1")).assert_ok()
+        page.assert_see("<h1>Milk</h1>").assert_see_text("This record is deleted")
+
+
 async def test_a_note_whose_text_was_used_again_stays_deleted(database: str) -> None:
     async with _open(database, Resource(Note, can_delete=anyone)) as client:
         (await client.post("/admin/data/notes/delete/1")).assert_redirect()

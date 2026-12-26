@@ -91,6 +91,7 @@ async def show(request: Request) -> Response:
             "section": section,
             "key": title or text_of(key),
             "cells": cells,
+            "deleted": deleted,
             "history_url": address("history.index", section=section.name, record=key_text(key)),
             **actions,
         },

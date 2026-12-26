@@ -186,7 +186,8 @@
         failed = true;
         throw error;
       } finally {
-        if (registration) await refresh();
+        // A form that is stored stays stored, also when the page can't count the forms now.
+        if (registration) await refresh().catch((error) => console.debug("Karu PWA:", error));
         else render();
       }
     },
@@ -288,7 +289,8 @@
         (field.matches("input, textarea") &&
           !NO_TEXT.includes(field.type) &&
           field.defaultValue.trim() !== "") ||
-        field.querySelector("option[selected]:not(:first-child)") !== null,
+        (field.matches("select") &&
+          Array.from(field.options).some((option, at) => at > 0 && option.defaultSelected)),
     );
 
   /** What a form of this page has kept last, if it still shows that. */

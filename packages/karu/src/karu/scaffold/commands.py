@@ -141,6 +141,8 @@ class NewCommand:
         steps = [f"cd {shlex.quote(_display_path(target))}", "uv sync"]
         if not (api or jinja):
             steps.append("pnpm install && pnpm run build")
+        if c.params["redis"]:
+            steps.append("# Start Redis, where REDIS_URL in .env points: migrate needs it")
         steps += [
             "uv run python main.py migrate",
             *_first_grants(admin=c.params["admin"], teams=c.params["teams"]),

@@ -127,7 +127,9 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
             "email_verified_at": '"email_verified_at": now()',
         }
     entries = [
-        entry for field in fields if (entry := own.get(field.name) or field.factory()) is not None
+        entry
+        for field in fields
+        if (entry := own.get(field.name) or field.factory(name)) is not None
     ]
     definition = f"        return {{{', '.join(entries)}}}\n"
     if len(definition) > 100:
@@ -198,7 +200,7 @@ class MakeModelCommand:
 
         try:
             default = [] if name == "User" else ["name"]
-            fields = parse_fields(c.params["fields"] or default, find, taken=MODEL_NAMES)
+            fields = parse_fields(c.params["fields"] or default, find, taken=MODEL_NAMES, own=name)
             if name == "User":
                 fields = user_fields(fields)
         except ValueError as exc:

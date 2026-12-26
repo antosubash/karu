@@ -328,3 +328,139 @@ async def test_studio_forms_preserve_submitted_input_on_422() -> None:
         )
         assert bad_issue.status_code == 422
         assert "Unsaved newsletter draft body." in bad_issue.text
+
+
+async def test_content_entry_as_a_live_form() -> None:
+    import sqlalchemy as sa
+    from karu_pages import FormSubmission, FormSubmitted
+
+    from karu_content import Collection, ContentPackage, anyone
+
+    pkg = ContentPackage(
+        can_edit=anyone,
+        collections=(
+            Collection(
+                slug="forms",
+                label="Forms",
+                singular="Form",
+                path="/forms",
+                default_format="blocks",
+                feeds=False,
+            ),
+        ),
+        subscribe_throttle=None,
+    )
+    async with Browser(app_options(pkg)) as client, client.refresh_database():
+        events: list[FormSubmitted] = []
+        client.app.events.listen(FormSubmitted, events.append)
+
+        await create_user(client)
+        token = await sign_in(client)
+
+        entry_id = await create_entry_via_studio(
+            client,
+            token,
+            collection_slug="forms",
+            title="Contact Us",
+            slug="contact-us",
+            body_format="blocks",
+            publish=True,
+        )
+
+        # Save a form block onto the content entry
+        form_blocks = [
+            {
+                "id": "contact-1",
+                "type": "form",
+                "props": {
+                    "heading": "Send us a message",
+                    "submit_label": "Send",
+                    "success_message": "We got your message!",
+                    "fields": [
+                        {"name": "name", "label": "Name", "kind": "text", "required": True},
+                        {"name": "email", "label": "Email", "kind": "email", "required": True},
+                        {"name": "notes", "label": "Notes", "kind": "textarea", "required": False},
+                    ],
+                },
+                "slots": {},
+            }
+        ]
+        save = await client.put(
+            f"/content-studio/entries/{entry_id}/blocks",
+            headers={"X-CSRF-Token": token, "Accept": "application/json"},
+            json={"blocks": form_blocks},
+        )
+        assert save.status_code == 200
+
+        # Public form entry renders with pages.css and the collection form action URL
+        pub = await client.get("/forms/contact-us")
+        pub.assert_ok()
+        pub.assert_see("Send us a message")
+        assert "pages.css" in pub.text
+        assert "/forms/_forms/contact-1/contact-us?locale=en" in pub.text
+
+        # Unknown form_id returns 404
+        missing = await client.post(
+            "/forms/_forms/no-such-form/contact-us?locale=en",
+            data={"name": "Ada", "email": "ada@example.com"},
+        )
+        assert missing.status_code == 404
+
+        # Cross-site POST is refused
+        cross = await client.post(
+            "/forms/_forms/contact-1/contact-us?locale=en",
+            headers={"Sec-Fetch-Site": "cross-site"},
+            data={"name": "Ada", "email": "ada@example.com"},
+        )
+        assert cross.status_code == 403
+
+        # Honeypot silently redirects without persisting a submission
+        hp = await client.post(
+            "/forms/_forms/contact-1/contact-us?locale=en",
+            data={"name": "Bot", "email": "bot@example.com", "_kp_hp": "http://spam.invalid"},
+        )
+        assert hp.status_code == 303
+        assert len(events) == 0
+
+        # Missing required email returns 422, sets private no-store, and preserves typed name
+        bad = await client.post(
+            "/forms/_forms/contact-1/contact-us?locale=en",
+            data={"name": "Ada Lovelace", "email": "not-an-email"},
+        )
+        assert bad.status_code == 422
+        assert bad.headers.get("cache-control") == "private, no-store"
+        assert "Ada Lovelace" in bad.text
+        assert "must be a valid email address" in bad.text
+
+        # Valid submission records FormSubmission, fires FormSubmitted, and redirects to #kp-sent
+        ok = await client.post(
+            "/forms/_forms/contact-1/contact-us?locale=en",
+            data={"name": "Ada Lovelace", "email": "ada@example.com", "notes": "Hello!"},
+        )
+        assert ok.status_code == 303
+        assert ok.headers["location"].endswith("/forms/contact-us#kp-sent-contact-1")
+        assert len(events) == 1
+        assert events[0].page_slug == "forms/contact-us"
+        assert events[0].form_id == "contact-1"
+        assert events[0].data["email"] == "ada@example.com"
+
+        async with client.app.scope(), db.session(read_only=True) as session:
+            rows = list((await session.scalars(sa.select(FormSubmission))).all())
+            assert len(rows) == 1
+            assert rows[0].page_id is None
+            assert rows[0].page_slug == "forms/contact-us"
+            assert rows[0].data == {
+                "name": "Ada Lovelace",
+                "email": "ada@example.com",
+                "notes": "Hello!",
+            }
+
+        # JSON submission works too
+        ok_json = await client.post(
+            "/forms/_forms/contact-1/contact-us?locale=en",
+            headers={"Accept": "application/json"},
+            data={"name": "Grace", "email": "grace@example.com"},
+        )
+        assert ok_json.status_code == 201
+        assert ok_json.json()["submitted"] is True
+        assert ok_json.json()["message"] == "We got your message!"

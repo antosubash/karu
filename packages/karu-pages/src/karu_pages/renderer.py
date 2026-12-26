@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from email.utils import format_datetime
@@ -47,6 +47,9 @@ _CURRENT_PAGE_PATHS: ContextVar[frozenset[str]] = ContextVar(
     "karu_pages_current_paths", default=frozenset()
 )
 _RENDERED_TYPES: ContextVar[set[str] | None] = ContextVar("karu_pages_rendered_types", default=None)
+_CURRENT_FORM_ACTION: ContextVar[Callable[[str], str] | None] = ContextVar(
+    "karu_pages_current_form_action", default=None
+)
 
 _UNKNOWN_BLOCK_TPL = Markup(
     '<div class="kp-canvas-block kp-canvas-unknown" data-block-id="{id}" data-block-type="{type}">'
@@ -151,20 +154,28 @@ async def render_blocks(
     editing: bool = False,
     registry: ComponentRegistry | None = None,
     locale: str | None = None,
+    form_action: Callable[[str], str] | None = None,
 ) -> Markup:
     """Render a sequence of block dicts into HTML using the active app's component registry.
 
     ``locale`` is the language of the page the blocks belong to. Without it, the blocks are
-    told the language of the page being rendered, or else of the request.
+    told the language of the page being rendered, or else of the request. ``form_action``
+    optionally resolves the ``action`` URL for built-in ``form`` blocks when blocks are
+    rendered outside a ``karu-pages`` ``Page`` (such as a ``karu-content`` entry).
     """
     active_registry = registry or services_of(Settings).registry
     app = require_app("karu_pages")
-    with _telling_the_locale(locale):
-        parts = [
-            await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
-            for block in blocks
-            if isinstance(block, Mapping)
-        ]
+    form_token = _CURRENT_FORM_ACTION.set(form_action) if form_action is not None else None
+    try:
+        with _telling_the_locale(locale):
+            parts = [
+                await _render_block_node(block, active_registry, app=app, editing=editing, depth=0)
+                for block in blocks
+                if isinstance(block, Mapping)
+            ]
+    finally:
+        if form_token is not None:
+            _CURRENT_FORM_ACTION.reset(form_token)
     return Markup("\n").join(part for part in parts if part)
 
 
@@ -522,6 +533,9 @@ def _embed_video_helper(raw_url: str) -> dict[str, str] | None:
 
 
 def _form_action_url(block_id: str) -> str:
+    custom_action = _CURRENT_FORM_ACTION.get()
+    if custom_action is not None:
+        return custom_action(block_id)
     slug, settings = _CURRENT_PAGE_SLUG.get(), services_of(Settings)
     if not slug or settings.public_path is None:
         return "#"

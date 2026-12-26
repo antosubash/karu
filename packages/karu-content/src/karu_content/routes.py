@@ -27,6 +27,7 @@ from karu_content.handlers import (
     issue_dispatches,
     issues,
     public,
+    public_forms,
     public_newsletter,
     publications,
     restores,
@@ -159,6 +160,10 @@ def _collection_routes(router: Router, collection: Collection) -> None:
             "/atom.xml",
             partial(feeds.show, collection_slug=collection.slug),
         ).name("atom")
+    router.post(
+        "/_forms/{form_id}/{slug}",
+        partial(public_forms.store, collection_slug=collection.slug),
+    ).name("forms.store")
     router.shareable().get(
         "/",
         partial(public.index, collection_slug=collection.slug),

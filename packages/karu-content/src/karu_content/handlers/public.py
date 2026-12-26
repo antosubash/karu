@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from email.utils import format_datetime
 from typing import Any
+from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from karu import db, services_of
@@ -237,26 +239,8 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     if entry.is_visual:
         pages_settings = services_of(PagesSettings)
         cacheable = _blocks_are_cacheable(entry.blocks or [], pages_settings.registry)
-        body_html = await render_blocks(
-            entry.blocks or [],
-            editing=False,
-            registry=pages_settings.registry,
-            locale=entry.locale,
-        )
-    else:
-        body_html = render_markdown(entry.body_markdown)
 
-    resp = view(
-        "content::public/show",
-        {
-            **_public_chrome(request, collection),
-            "entry": entry,
-            "tags": tags,
-            "body_html": body_html,
-            "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
-            "canonical_url": entry_absolute_url(entry, collection),
-        },
-    )
+    resp = await _render_entry_response(request, collection, entry, tags)
     html = resp.body.decode("utf-8")
     etag = compute_etag(html)
     last_modified = (
@@ -283,6 +267,46 @@ async def show(request: Request, *, collection_slug: str) -> Response:
         etag=etag,
         cache_ttl=settings.cache_ttl if cacheable else 0,
         last_modified=last_modified,
+    )
+
+
+async def _render_entry_response(
+    request: Request,
+    collection: Collection,
+    entry: ContentEntry,
+    tags: Sequence[ContentTag],
+) -> Response:
+    """Render a public ``ContentEntry`` view with ``form_action`` wired for embedded forms."""
+    if entry.is_visual:
+        pages_settings = services_of(PagesSettings)
+        route_name = f"content.public.{collection.slug}.forms.store"
+
+        def _entry_form_action(block_id: str) -> str:
+            if not request.app.urls.has(route_name):
+                return "#"
+            base = request.app.urls.route_path(route_name, form_id=block_id, slug=entry.slug)
+            return f"{base}?{urlencode({'locale': entry.locale})}"
+
+        body_html = await render_blocks(
+            entry.blocks or [],
+            editing=False,
+            registry=pages_settings.registry,
+            locale=entry.locale,
+            form_action=_entry_form_action,
+        )
+    else:
+        body_html = render_markdown(entry.body_markdown)
+
+    return view(
+        "content::public/show",
+        {
+            **_public_chrome(request, collection),
+            "entry": entry,
+            "tags": tags,
+            "body_html": body_html,
+            "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
+            "canonical_url": entry_absolute_url(entry, collection),
+        },
     )
 
 

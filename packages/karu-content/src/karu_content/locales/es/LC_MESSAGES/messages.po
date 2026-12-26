@@ -588,4 +588,26 @@ msgstr "Anterior"
 msgid "Next"
 msgstr "Siguiente"
 
+msgid "This form can only be sent from its own website."
+msgstr "Este formulario solo se puede enviar desde su propio sitio web."
+
+msgid "Form block not found."
+msgstr "Bloque de formulario no encontrado."
+
+msgid "Too many attempts were made. Please wait a few minutes and try again."
+msgstr "Se hicieron demasiados intentos. Espera unos minutos e inténtalo de nuevo."
+
+msgid "Thanks! Your message has been received."
+msgstr "¡Gracias! Tu mensaje ha sido recibido."
+
+msgid "is too long."
+msgstr "es demasiado largo."
+
+msgid "is required."
+msgstr "es obligatorio."
+
+msgid "must be a valid email address."
+msgstr "debe ser una dirección de correo válida."
+
+
 

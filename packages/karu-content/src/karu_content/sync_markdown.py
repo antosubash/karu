@@ -72,15 +72,19 @@ def _scan_markdown_files(root: Path, collection_slugs: tuple[str, ...]) -> list[
 def parse_frontmatter(raw: str) -> tuple[dict[str, Any], str]:
     """Parse ``---`` (YAML subset) or ``+++`` (TOML) frontmatter from a Markdown document."""
     text = raw.replace("\r\n", "\n")
-    if text.startswith("+++\n"):
-        end = text.find("\n+++\n", 4)
+    for delim, is_toml in (("+++", True), ("---", False)):
+        prefix = f"{delim}\n"
+        if not text.startswith(prefix):
+            continue
+        end = text.find(f"\n{delim}\n", len(prefix))
         if end != -1:
-            meta = tomllib.loads(text[4:end])
-            return dict(meta), text[end + 5 :].lstrip("\n")
-    if text.startswith("---\n"):
-        end = text.find("\n---\n", 4)
-        if end != -1:
-            return _parse_simple_yaml(text[4:end]), text[end + 5 :].lstrip("\n")
+            block, rest = text[len(prefix) : end], text[end + len(delim) + 2 :].lstrip("\n")
+        elif text.endswith(f"\n{delim}"):
+            block, rest = text[len(prefix) : -len(delim) - 1], ""
+        else:
+            continue
+        meta = dict(tomllib.loads(block)) if is_toml else _parse_simple_yaml(block)
+        return meta, rest
     return {}, text
 
 
@@ -166,7 +170,7 @@ async def sync_entry_tags(
         name = str(raw_name).strip()
         if not name:
             continue
-        tag_slug = slugify(name)
+        tag_slug = slugify(name)[:100]
         if not tag_slug or tag_slug in seen_slugs:
             continue
         seen_slugs.add(tag_slug)
@@ -176,7 +180,7 @@ async def sync_entry_tags(
         if tag is None:
             try:
                 async with session.begin_nested():
-                    tag = ContentTag(name=name[:80], slug=tag_slug[:100])
+                    tag = ContentTag(name=name[:80], slug=tag_slug)
                     session.add(tag)
                     await session.flush()
             except UniqueViolationError:
@@ -362,32 +366,49 @@ async def _upsert_markdown_entry(
             author_name=author_name,
             reading_minutes=reading_minutes,
         )
-        session.add(entry)
-        await session.flush()
-        await sync_entry_tags(session, entry.id, tag_list)
+        try:
+            async with session.begin_nested():
+                session.add(entry)
+                await session.flush()
+                await sync_entry_tags(session, entry.id, tag_list)
+        except UniqueViolationError:
+            errors.append(
+                f"{rel_path}: slug {clean_slug!r} ({locale}) collides with "
+                f"an existing entry in {collection.slug!r}"
+            )
+            return None
         if status == "published":
             newly_published.append(EntryPublished(entry.id, collection.slug, clean_slug, title))
         return "created"
 
     was_published = existing.status == "published"
-    existing.collection_slug = collection.slug
-    existing.title = title
-    existing.slug = clean_slug
-    existing.locale = locale
-    existing.summary = summary
-    existing.body_format = "markdown"
-    existing.body_markdown = body
-    existing.fields = cleaned_fields
-    existing.cover_image = cover_image
-    existing.status = status
-    existing.published_at = published_at or existing.published_at
-    existing.publish_at = publish_at
-    existing.source_path = rel_path
-    existing.source_hash = digest
-    existing.author_name = author_name
-    existing.reading_minutes = reading_minutes
-    await session.flush()
-    await sync_entry_tags(session, existing.id, tag_list)
+    try:
+        async with session.begin_nested():
+            existing.collection_slug = collection.slug
+            existing.title = title
+            existing.slug = clean_slug
+            existing.locale = locale
+            existing.summary = summary
+            existing.body_format = "markdown"
+            existing.body_markdown = body
+            existing.fields = cleaned_fields
+            existing.cover_image = cover_image
+            existing.status = status
+            existing.published_at = published_at or existing.published_at
+            existing.publish_at = publish_at
+            existing.source_path = rel_path
+            existing.source_hash = digest
+            existing.author_name = author_name
+            existing.reading_minutes = reading_minutes
+            await session.flush()
+            await sync_entry_tags(session, existing.id, tag_list)
+    except UniqueViolationError:
+        session.expire(existing)
+        errors.append(
+            f"{rel_path}: slug {clean_slug!r} ({locale}) collides with "
+            f"an existing entry in {collection.slug!r}"
+        )
+        return None
     if status == "published" and not was_published:
         newly_published.append(EntryPublished(existing.id, collection.slug, clean_slug, title))
     return "updated"

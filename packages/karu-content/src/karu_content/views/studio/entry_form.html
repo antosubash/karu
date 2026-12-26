@@ -35,26 +35,27 @@
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
 
+  {% set sub = submitted if submitted is defined else {} %}
   <div class="kc-form-group">
     <label for="title">{{ _("Title") }}</label>
-    <input id="title" type="text" name="title" value="{{ entry.title if entry else '' }}" required class="kc-input">
+    <input id="title" type="text" name="title" value="{{ sub.get('title', entry.title if entry else '') }}" required class="kc-input">
     {% if errors.get('title') %}<div class="kc-error">{{ errors['title'] }}</div>{% endif %}
   </div>
 
   <div class="kc-form-group">
     <label for="slug">{{ _("Slug") }}</label>
-    <input id="slug" type="text" name="slug" value="{{ entry.slug if entry else '' }}" placeholder="{{ _('auto-generated-from-title') }}" class="kc-input">
+    <input id="slug" type="text" name="slug" value="{{ sub.get('slug', entry.slug if entry else '') }}" placeholder="{{ _('auto-generated-from-title') }}" class="kc-input">
     {% if errors.get('slug') %}<div class="kc-error">{{ errors['slug'] }}</div>{% endif %}
   </div>
 
   <div class="kc-form-group">
     <label for="summary">{{ _("Summary") }}</label>
-    <input id="summary" type="text" name="summary" value="{{ entry.summary if entry else '' }}" class="kc-input">
+    <input id="summary" type="text" name="summary" value="{{ sub.get('summary', entry.summary if entry else '') }}" class="kc-input">
   </div>
 
   <div class="kc-form-group">
     <label for="cover_image">{{ _("Cover image URL") }}</label>
-    <input id="cover_image" type="text" name="cover_image" value="{{ entry.cover_image if entry else '' }}" class="kc-input">
+    <input id="cover_image" type="text" name="cover_image" value="{{ sub.get('cover_image', entry.cover_image if entry else '') }}" class="kc-input">
   </div>
 
   <div class="kc-form-group">
@@ -65,7 +66,7 @@
   <div class="kc-form-group">
     <label for="body_format">{{ _("Authoring format") }}</label>
     <select id="body_format" name="body_format" class="kc-select">
-      {% set fmt = entry.body_format if entry else collection.default_format %}
+      {% set fmt = sub.get('body_format', entry.body_format if entry else collection.default_format) %}
       <option value="markdown"{% if fmt == 'markdown' %} selected{% endif %}>{{ _("Markdown") }}</option>
       <option value="blocks"{% if fmt == 'blocks' %} selected{% endif %}>{{ _("Visual Page Builder") }}</option>
     </select>
@@ -98,12 +99,12 @@
 
   <div class="kc-form-group">
     <label for="body_markdown">{{ _("Markdown body") }}</label>
-    <textarea id="body_markdown" name="body_markdown" rows="12" class="kc-textarea">{{ entry.body_markdown if entry else '' }}</textarea>
+    <textarea id="body_markdown" name="body_markdown" rows="12" class="kc-textarea">{{ sub.get('body_markdown', entry.body_markdown if entry else '') }}</textarea>
   </div>
 
   <div class="kc-form-group">
     <label for="publish_at">{{ _("Schedule publish (ISO-8601 UTC, optional)") }}</label>
-    <input id="publish_at" type="text" name="publish_at" value="{{ entry.publish_at.isoformat() if entry and entry.publish_at else '' }}" placeholder="2027-01-01T09:00:00Z" class="kc-input">
+    <input id="publish_at" type="text" name="publish_at" value="{{ sub.get('publish_at', entry.publish_at.isoformat() if entry and entry.publish_at else '') }}" placeholder="2027-01-01T09:00:00Z" class="kc-input">
   </div>
 
   <div class="kc-actions">

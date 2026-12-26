@@ -273,3 +273,58 @@ async def test_asset_custom_field_validation_errors() -> None:
         logout.assert_redirect("/content-studio/login")
         (await client.get("/content-studio")).assert_redirect("/content-studio/login")
         assert csrf_from((await client.get("/content-studio/login")).text)
+
+
+async def test_studio_forms_preserve_submitted_input_on_422() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+
+        # Create entry 422 preserves title and markdown body
+        bad_create = await client.post(
+            "/content-studio/entries",
+            data={
+                "_token": token,
+                "collection_slug": "assets",
+                "title": "Unsaved Draft Asset",
+                "slug": "unsaved-draft-asset",
+                "body_markdown": "Important unsaved paragraph.",
+                "field_download_url": "javascript:evil()",
+            },
+        )
+        assert bad_create.status_code == 422
+        assert "Unsaved Draft Asset" in bad_create.text
+        assert "Important unsaved paragraph." in bad_create.text
+
+        # Update existing entry 422 preserves edited title and markdown body
+        entry_id = await create_entry_via_studio(
+            client,
+            token,
+            collection_slug="articles",
+            title="Original Title",
+            body_markdown="Original body.",
+        )
+        bad_update = await client.post(
+            f"/content-studio/entries/{entry_id}",
+            data={
+                "_token": token,
+                "title": "Edited But Unsaved Title",
+                "slug": "!!!",
+                "body_markdown": "Edited unsaved markdown.",
+            },
+        )
+        assert bad_update.status_code == 422
+        assert "Edited But Unsaved Title" in bad_update.text
+        assert "Edited unsaved markdown." in bad_update.text
+
+        # Create newsletter issue 422 preserves body_markdown
+        bad_issue = await client.post(
+            "/content-studio/issues",
+            data={
+                "_token": token,
+                "subject": "",
+                "body_markdown": "Unsaved newsletter draft body.",
+            },
+        )
+        assert bad_issue.status_code == 422
+        assert "Unsaved newsletter draft body." in bad_issue.text

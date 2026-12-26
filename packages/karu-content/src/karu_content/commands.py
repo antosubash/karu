@@ -8,6 +8,7 @@ import click
 import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.console import ConsoleContext
+from karu_pages import normalize_locale
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.events import EntryPublished, emit
@@ -93,22 +94,30 @@ class PublishEntryCommand:
     params = (
         click.Argument(["collection"]),
         click.Argument(["slug"]),
+        click.Option(
+            ["--locale"],
+            default="",
+            help="Locale of the entry to publish (defaults to ContentPackage.default_locale).",
+        ),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
         col_slug = str(c.params["collection"]).strip()
         entry_slug = str(c.params["slug"]).strip()
+        default_locale = services_of(Settings).default_locale
+        locale = normalize_locale(str(c.params["locale"] or ""), default=default_locale)
         async with db.session() as session:
             entry = (
                 await session.scalars(
                     sa.select(ContentEntry).where(
                         ContentEntry.collection_slug == col_slug,
+                        ContentEntry.locale == locale,
                         ContentEntry.slug == entry_slug,
                     )
                 )
             ).first()
             if entry is None:
-                raise click.ClickException(f"Entry {col_slug}/{entry_slug} not found.")
+                raise click.ClickException(f"Entry {col_slug}/{entry_slug} ({locale}) not found.")
             entry.status = "published"
             entry.published_at = entry.published_at or dates.now()
             entry.publish_at = None
@@ -116,7 +125,7 @@ class PublishEntryCommand:
             await session.flush()
         await bump_content_cache_generation()
         await emit(EntryPublished(entry_id, col_slug, entry_slug, title))
-        c.info(f"Published {col_slug}/{entry_slug}.")
+        c.info(f"Published {col_slug}/{entry_slug} ({locale}).")
         return 0
 
 

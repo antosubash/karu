@@ -162,7 +162,8 @@ async def store(request: Request) -> Response:
     body_markdown = str(form.get("body_markdown") or "")
     cover_image = safe_url(str(form.get("cover_image") or "")) or ""
     publish_now = str(form.get("action") or "").strip() == "publish"
-    publish_at = _parse_publish_at(str(form.get("publish_at") or ""))
+    publish_at_raw = str(form.get("publish_at") or "")
+    publish_at = _parse_publish_at(publish_at_raw)
     raw_tags = str(form.get("tags") or "")
     tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
 
@@ -181,6 +182,7 @@ async def store(request: Request) -> Response:
         "body_markdown": body_markdown,
         "cover_image": cover_image,
         "tags_csv": raw_tags,
+        "publish_at": publish_at_raw,
     }
     if errors:
         return await _render_form_error(
@@ -343,6 +345,16 @@ async def update(request: Request) -> Response:
                 if conflict is not None:
                     errors["slug"] = _("An entry with this slug already exists in this collection.")
 
+            submitted = {
+                "title": title,
+                "slug": clean_slug,
+                "summary": summary,
+                "body_format": body_format,
+                "body_markdown": body_markdown,
+                "cover_image": cover_image,
+                "tags_csv": raw_tags,
+                "publish_at": str(form.get("publish_at") or "").strip(),
+            }
             if errors:
                 return await _render_form_error(
                     request,
@@ -351,6 +363,7 @@ async def update(request: Request) -> Response:
                     field_values=cleaned_fields,
                     errors=errors,
                     form_action=address("entries.update", entry.id),
+                    submitted=submitted,
                 )
 
             entry.title = title[:255]
@@ -376,6 +389,16 @@ async def update(request: Request) -> Response:
             field_values=entry.fields if entry is not None else {},
             errors={"slug": _("An entry with this slug already exists in this collection.")},
             form_action=address("entries.update", entry_id),
+            submitted={
+                "title": str(form.get("title") or "").strip(),
+                "slug": slugify(str(form.get("slug") or "").strip())[:180],
+                "summary": str(form.get("summary") or "").strip(),
+                "body_format": str(form.get("body_format") or "markdown").strip(),
+                "body_markdown": str(form.get("body_markdown") or ""),
+                "cover_image": safe_url(str(form.get("cover_image") or "")) or "",
+                "tags_csv": str(form.get("tags") or ""),
+                "publish_at": str(form.get("publish_at") or "").strip(),
+            },
         )
 
     await bump_content_cache_generation()

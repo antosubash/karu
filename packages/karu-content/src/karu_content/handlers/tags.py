@@ -31,7 +31,7 @@ async def store(request: Request) -> Response:
     form = await request.form()
     name = str(form.get("name") or "").strip()
     description = str(form.get("description") or "").strip()[:300]
-    clean_slug = slugify(name)
+    clean_slug = slugify(name)[:100]
     if not name or not clean_slug:
         async with db.session(read_only=True) as session:
             tags = list(
@@ -53,9 +53,7 @@ async def store(request: Request) -> Response:
                 await session.scalars(sa.select(ContentTag).where(ContentTag.slug == clean_slug))
             ).first()
             if existing is None:
-                session.add(
-                    ContentTag(name=name[:80], slug=clean_slug[:100], description=description)
-                )
+                session.add(ContentTag(name=name[:80], slug=clean_slug, description=description))
                 await session.flush()
     except UniqueViolationError:
         pass

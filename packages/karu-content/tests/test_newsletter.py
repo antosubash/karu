@@ -199,3 +199,170 @@ async def _run_newsletter_flow(client: Browser, mail_fake: MailFake) -> None:
     cli_subs = await client.command().run("content:subscribers")
     assert cli_subs.exit_code == 0
     assert "reader@example.com" in cli_subs.output
+
+
+async def test_confirm_link_cannot_resubscribe_after_unsubscribe() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        with MailFake(client.app.mail) as mail_fake:
+            await client.post("/newsletter/subscribe", data={"email": "once@example.com"})
+            confirm_mail = mail_fake.queued_messages()[0]
+            match = _URL_RE.search(confirm_mail.text or "")
+            assert match is not None
+            confirm_url = match.group(0).replace("http://testserver", "")
+
+            (await client.post(confirm_url)).assert_ok()
+
+            async with client.app.scope(), db.session(read_only=True) as session:
+                sub = (
+                    await session.scalars(
+                        sa.select(Subscriber).where(Subscriber.email == "once@example.com")
+                    )
+                ).one()
+                from karu_content.newsletter import unsubscribe_url
+
+                unsub_url = unsubscribe_url(sub.id, sub.email).replace("http://testserver", "")
+
+            (await client.post(unsub_url)).assert_ok()
+
+            # Replaying the still-valid 48h confirmation link must be rejected
+            replay = await client.post(confirm_url)
+            assert replay.status_code == 403
+            async with client.app.scope(), db.session(read_only=True) as session:
+                sub = (
+                    await session.scalars(
+                        sa.select(Subscriber).where(Subscriber.email == "once@example.com")
+                    )
+                ).one()
+                assert sub.status == "unsubscribed"
+
+
+async def test_unsubscribe_link_survives_app_key_rotation(tmp_path: object) -> None:
+    import base64
+    from pathlib import Path
+
+    assert isinstance(tmp_path, Path)
+    db_path = tmp_path / "rotate.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+    old_key = "base64:" + base64.b64encode(b"1" * 32).decode()
+    new_key = "base64:" + base64.b64encode(b"2" * 32).decode()
+
+    async with Browser(app_options(extra_env={"DB_URL": db_url, "APP_KEY": old_key})) as client1:
+        assert (await client1.command().run("migrate")).exit_code == 0
+        with MailFake(client1.app.mail) as mail_fake:
+            await client1.post("/newsletter/subscribe", data={"email": "rotate@example.com"})
+            match = _URL_RE.search(mail_fake.queued_messages()[0].text or "")
+            assert match is not None
+            await client1.post(match.group(0).replace("http://testserver", ""))
+            async with client1.app.scope(), db.session(read_only=True) as session:
+                sub = (
+                    await session.scalars(
+                        sa.select(Subscriber).where(Subscriber.email == "rotate@example.com")
+                    )
+                ).one()
+                from karu_content.newsletter import unsubscribe_url
+
+                old_unsub_url = unsubscribe_url(sub.id, sub.email).replace("http://testserver", "")
+
+    async with Browser(
+        app_options(
+            extra_env={
+                "DB_URL": db_url,
+                "APP_KEY": new_key,
+                "APP_PREVIOUS_KEYS": old_key,
+            }
+        )
+    ) as client2:
+        (await client2.post(old_unsub_url)).assert_ok().assert_see("unsubscribed")
+        async with client2.app.scope(), db.session(read_only=True) as session:
+            sub = (
+                await session.scalars(
+                    sa.select(Subscriber).where(Subscriber.email == "rotate@example.com")
+                )
+            ).one()
+            assert sub.status == "unsubscribed"
+
+
+async def test_dispatch_issue_rolls_back_when_queue_dispatch_fails(monkeypatch: object) -> None:
+    import pytest
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    async with Browser(app_options()) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            sub = Subscriber(email="qfail@example.com", status="confirmed")
+            issue = NewsletterIssue(subject="Rollback Test", body_markdown="Hello", status="draft")
+            session.add_all([sub, issue])
+            await session.flush()
+            issue_id = issue.id
+
+        async def boom(_job: object) -> None:
+            raise RuntimeError("queue broker unreachable")
+
+        monkeypatch.setattr(client.app.queue, "dispatch", boom)
+
+        from karu_content.newsletter import dispatch_issue
+
+        async with client.app.scope():
+            with pytest.raises(RuntimeError, match="queue broker unreachable"):
+                await dispatch_issue(issue_id)
+
+        async with client.app.scope(), db.session(read_only=True) as session:
+            refreshed = await session.get(NewsletterIssue, issue_id)
+            assert refreshed is not None
+            assert refreshed.status == "draft"
+            assert refreshed.recipient_count == 0
+            deliveries = list((await session.scalars(sa.select(NewsletterDelivery))).all())
+            assert deliveries == []
+
+
+async def test_cancelled_delivery_marks_row_failed_and_propagates(monkeypatch: object) -> None:
+    import asyncio
+
+    import pytest
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    async with Browser(app_options()) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            sub = Subscriber(email="cancel@example.com", status="confirmed")
+            issue = NewsletterIssue(
+                subject="Cancel Test", body_markdown="Hello", status="sending", recipient_count=1
+            )
+            session.add_all([sub, issue])
+            await session.flush()
+            session.add(
+                NewsletterDelivery(
+                    issue_id=issue.id,
+                    subscriber_id=sub.id,
+                    email=sub.email,
+                    status="queued",
+                )
+            )
+            await session.flush()
+            issue_id = issue.id
+
+        class _CancellingPending:
+            async def send(self, _mail: object) -> None:
+                raise asyncio.CancelledError
+
+        monkeypatch.setattr(client.app.mail, "to", lambda *_a, **_kw: _CancellingPending())
+
+        from karu.queue.contracts import QueueError
+
+        async with client.app.scope():
+            with pytest.raises(QueueError) as exc_info:
+                await client.app.queue.dispatch_sync(send_newsletter_issue(issue_id=issue_id))
+            assert isinstance(exc_info.value.__cause__, asyncio.CancelledError)
+
+        async with client.app.scope(), db.session(read_only=True) as session:
+            delivery = (await session.scalars(sa.select(NewsletterDelivery))).one()
+            assert delivery.status == "failed"
+            assert delivery.error == "Cancelled during delivery."
+
+        # A retry with no remaining queued deliveries still finalizes the issue
+        async with client.app.scope():
+            await client.app.queue.dispatch_sync(send_newsletter_issue(issue_id=issue_id))
+
+        async with client.app.scope(), db.session(read_only=True) as session:
+            refreshed_issue = await session.get(NewsletterIssue, issue_id)
+            assert refreshed_issue is not None
+            assert refreshed_issue.status == "sent"
+            assert refreshed_issue.failed_count == 1

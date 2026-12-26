@@ -69,6 +69,11 @@ async def store(request: Request) -> Response:
             {
                 **_studio_nav(request, "issues"),
                 "issue": None,
+                "submitted": {
+                    "subject": subject,
+                    "preview_text": preview_text,
+                    "body_markdown": body_markdown,
+                },
                 "errors": {"subject": _("Subject is required.")},
                 "form_action": address("issues.store"),
             },
@@ -162,6 +167,11 @@ async def update(request: Request) -> Response:
                 {
                     **_studio_nav(request, "issues"),
                     "issue": issue,
+                    "submitted": {
+                        "subject": subject,
+                        "preview_text": preview_text,
+                        "body_markdown": body_markdown,
+                    },
                     "errors": {"subject": _("Subject is required.")},
                     "form_action": address("issues.update", issue.id),
                 },

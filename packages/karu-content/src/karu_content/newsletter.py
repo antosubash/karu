@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -61,6 +62,11 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _hmac_unsubscribe_token(secret: str, subscriber_id: int, email: str) -> str:
+    msg = f"karu-content:unsubscribe:{subscriber_id}:{normalize_email(email)}".encode()
+    return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
 def unsubscribe_token(subscriber_id: int, email: str) -> str:
     """Derive a stable per-subscriber unsubscribe token via HMAC-SHA256.
 
@@ -69,9 +75,20 @@ def unsubscribe_token(subscriber_id: int, email: str) -> str:
     are delivered, and concurrent issue sends cannot clobber each other.
     """
     app = require_app("karu_content")
-    secret = app.config.app.key.get_secret_value().encode("utf-8")
-    msg = f"karu-content:unsubscribe:{subscriber_id}:{normalize_email(email)}".encode()
-    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+    return _hmac_unsubscribe_token(app.config.app.key.get_secret_value(), subscriber_id, email)
+
+
+def _matches_unsubscribe_token(subscriber_id: int, email: str, raw_token: str) -> bool:
+    """Verify ``raw_token`` against ``APP_KEY`` and every key in ``APP_PREVIOUS_KEYS``."""
+    app = require_app("karu_content")
+    keys = (app.config.app.key, *app.config.app.previous_keys)
+    return any(
+        secrets.compare_digest(
+            _hmac_unsubscribe_token(key.get_secret_value(), subscriber_id, email),
+            raw_token,
+        )
+        for key in keys
+    )
 
 
 def confirmation_url(subscriber_id: int, raw_token: str) -> str:
@@ -197,11 +214,11 @@ async def confirm_subscriber(subscriber_id: int, raw_token: str) -> Subscriber |
 
     async with db.session() as session:
         sub = await session.get(Subscriber, subscriber_id)
-        if sub is None or not sub.token_hash:
+        if sub is None or not sub.token_hash or sub.status == "unsubscribed":
             return None
         if not secrets.compare_digest(sub.token_hash, candidate):
             return None
-        if sub.status != "confirmed":
+        if sub.status == "pending":
             sub.status = "confirmed"
             sub.confirmed_at = now
             sub.unsubscribed_at = None
@@ -224,12 +241,12 @@ async def unsubscribe_subscriber(subscriber_id: int, raw_token: str) -> Subscrib
         sub = await session.get(Subscriber, subscriber_id)
         if sub is None:
             return None
-        expected = unsubscribe_token(sub.id, sub.email)
-        if not secrets.compare_digest(expected, raw_token):
+        if not _matches_unsubscribe_token(sub.id, sub.email, raw_token):
             return None
         if sub.status != "unsubscribed":
             sub.status = "unsubscribed"
             sub.unsubscribed_at = now
+            sub.token_hash = ""
             await session.flush()
             emitted = SubscriberUnsubscribed(subscriber_id=sub.id, email=sub.email)
 
@@ -340,7 +357,40 @@ async def dispatch_issue(issue_id: int) -> int:
         await session.flush()
 
     if count > 0:
-        await require_app("karu_content").queue.dispatch(send_newsletter_issue(issue_id=issue_id))
+        try:
+            await require_app("karu_content").queue.dispatch(
+                send_newsletter_issue(issue_id=issue_id)
+            )
+        except BaseException:
+            async with db.session() as session:
+                non_queued = int(
+                    (
+                        await session.scalar(
+                            sa.select(sa.func.count(NewsletterDelivery.id)).where(
+                                NewsletterDelivery.issue_id == issue_id,
+                                NewsletterDelivery.status != "queued",
+                            )
+                        )
+                    )
+                    or 0
+                )
+                if non_queued == 0:
+                    await session.execute(
+                        sa.delete(NewsletterDelivery).where(
+                            NewsletterDelivery.issue_id == issue_id,
+                            NewsletterDelivery.status == "queued",
+                        )
+                    )
+                    await session.execute(
+                        sa.update(NewsletterIssue)
+                        .where(
+                            NewsletterIssue.id == issue_id,
+                            NewsletterIssue.status == "sending",
+                        )
+                        .values(status="draft", recipient_count=0)
+                    )
+                    await session.flush()
+            raise
     return count
 
 
@@ -355,6 +405,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
         issue = await session.get(NewsletterIssue, issue_id)
         if issue is None:
             return
+        issue_status = issue.status
         subject = issue.subject
         preview_text = issue.preview_text
         body_html = render_markdown(issue.body_markdown)
@@ -425,6 +476,14 @@ async def send_newsletter_issue(issue_id: int) -> None:
 
         try:
             await app.mail.to(recipient_email).send(mail)
+        except asyncio.CancelledError:
+            async with db.session() as session:
+                row = await session.get(NewsletterDelivery, delivery_id)
+                if row is not None and row.status == "sending":
+                    row.status = "failed"
+                    row.error = "Cancelled during delivery."
+                    await session.flush()
+            raise
         except Exception as exc:
             async with db.session() as session:
                 row = await session.get(NewsletterDelivery, delivery_id)
@@ -440,9 +499,10 @@ async def send_newsletter_issue(issue_id: int) -> None:
                     row.sent_at = dates.now()
                     await session.flush()
 
-    if not processed_any:
+    if not processed_any and issue_status != "sending":
         return
 
+    finalized = False
     async with db.session() as session:
         total_sent = int(
             (
@@ -477,16 +537,27 @@ async def send_newsletter_issue(issue_id: int) -> None:
             )
             or 0
         )
-        issue = await session.get(NewsletterIssue, issue_id)
-        if issue is not None:
-            issue.sent_count = total_sent
-            issue.failed_count = total_failed
-            if remaining == 0:
-                issue.status = "sent"
-                issue.sent_at = issue.sent_at or dates.now()
-            await session.flush()
+        if remaining == 0:
+            done = await session.execute(
+                sa.update(NewsletterIssue)
+                .where(NewsletterIssue.id == issue_id, NewsletterIssue.status != "sent")
+                .values(
+                    status="sent",
+                    sent_at=dates.now(),
+                    sent_count=total_sent,
+                    failed_count=total_failed,
+                )
+            )
+            finalized = (getattr(done, "rowcount", 0) or 0) == 1
+        else:
+            await session.execute(
+                sa.update(NewsletterIssue)
+                .where(NewsletterIssue.id == issue_id)
+                .values(sent_count=total_sent, failed_count=total_failed)
+            )
+        await session.flush()
 
-    if remaining == 0:
+    if finalized:
         await emit(
             NewsletterSent(
                 issue_id=issue_id,

@@ -15,18 +15,19 @@
 
 <form method="post" action="{{ form_action }}" class="kc-card">
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
+  {% set sub = submitted if submitted is defined else {} %}
   <div class="kc-form-group">
     <label for="subject">{{ _("Subject") }}</label>
-    <input id="subject" type="text" name="subject" value="{{ issue.subject if issue else '' }}" required class="kc-input">
+    <input id="subject" type="text" name="subject" value="{{ sub.get('subject', issue.subject if issue else '') }}" required class="kc-input">
     {% if errors.get('subject') %}<div class="kc-error">{{ errors['subject'] }}</div>{% endif %}
   </div>
   <div class="kc-form-group">
     <label for="preview_text">{{ _("Preview text") }}</label>
-    <input id="preview_text" type="text" name="preview_text" value="{{ issue.preview_text if issue else '' }}" class="kc-input">
+    <input id="preview_text" type="text" name="preview_text" value="{{ sub.get('preview_text', issue.preview_text if issue else '') }}" class="kc-input">
   </div>
   <div class="kc-form-group">
     <label for="body_markdown">{{ _("Body (Markdown)") }}</label>
-    <textarea id="body_markdown" name="body_markdown" rows="14" class="kc-textarea">{{ issue.body_markdown if issue else '' }}</textarea>
+    <textarea id="body_markdown" name="body_markdown" rows="14" class="kc-textarea">{{ sub.get('body_markdown', issue.body_markdown if issue else '') }}</textarea>
   </div>
   <button type="submit" class="kc-btn kc-btn-primary">{{ _("Save draft") }}</button>
 </form>

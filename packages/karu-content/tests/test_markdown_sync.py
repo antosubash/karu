@@ -114,3 +114,62 @@ Coming soon.
         pub = await client.command().run("content:publish", "news", "upcoming")
         assert pub.exit_code == 0
         (await client.get("/news/upcoming")).assert_ok().assert_see("Upcoming News")
+
+
+async def test_sync_markdown_slug_collision_records_error_without_aborting_batch(
+    tmp_path: Path,
+) -> None:
+    articles_dir = tmp_path / "articles"
+    news_dir = tmp_path / "news"
+    articles_dir.mkdir()
+    news_dir.mkdir()
+
+    (articles_dir / "a-first.md").write_text(
+        "---\ntitle: First\nslug: shared-slug\nstatus: published\n---\n\nFirst body.",
+        encoding="utf-8",
+    )
+    (articles_dir / "b-second.md").write_text(
+        "---\ntitle: Second\nslug: second-slug\nstatus: published\n---\n\nSecond body.",
+        encoding="utf-8",
+    )
+    # EOF closing delimiter with no trailing newline
+    (news_dir / "eof-only.md").write_text(
+        "---\ntitle: EOF Only\nslug: eof-only\nstatus: published\n---",
+        encoding="utf-8",
+    )
+
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        res = await client.command().run("content:sync")
+        assert res.exit_code == 0
+        assert "created=3" in res.output
+
+        # Edit b-second.md so its slug collides with a-first.md, and add a new valid file
+        (articles_dir / "b-second.md").write_text(
+            "---\ntitle: Second Colliding\nslug: shared-slug\nstatus: published\n---\n\nOops.",
+            encoding="utf-8",
+        )
+        (news_dir / "c-valid.md").write_text(
+            "---\ntitle: Still Synced\nslug: still-synced\nstatus: published\n---\n\nGood.",
+            encoding="utf-8",
+        )
+
+        res2 = await client.command().run("content:sync")
+        assert res2.exit_code == 1
+        assert "collides" in res2.output
+        # The valid file in the same batch was still created
+        (await client.get("/news/still-synced")).assert_ok().assert_see("Still Synced")
+
+
+async def test_cli_publish_supports_locale_option(tmp_path: Path) -> None:
+    news_dir = tmp_path / "news"
+    news_dir.mkdir()
+    (news_dir / "launch-fr.md").write_text(
+        "---\ntitle: Lancement\nslug: launch\nlocale: fr\nstatus: draft\n---\n\nBonjour.",
+        encoding="utf-8",
+    )
+
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        assert (await client.command().run("content:sync")).exit_code == 0
+        pub = await client.command().run("content:publish", "news", "launch", "--locale", "fr")
+        assert pub.exit_code == 0
+        (await client.get("/news/launch?locale=fr")).assert_ok().assert_see("Lancement")

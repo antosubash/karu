@@ -110,10 +110,13 @@ class ContentPackage:
             problems.append(ValueError("ContentPackage cache_ttl must be >= 0."))
         if self.from_email is not None:
             try:
-                Address(self.from_email)
-            except ValueError:
+                Address(self.from_email, self.from_name)
+            except ValueError as exc:
                 problems.append(
-                    ValueError(f"ContentPackage from_email {self.from_email!r} is not an address.")
+                    ValueError(
+                        f"ContentPackage from_email/from_name "
+                        f"({self.from_email!r}, {self.from_name!r}) is invalid: {exc}"
+                    )
                 )
         clean_locale = normalize_locale(self.default_locale, default="")
         if not is_valid_locale(clean_locale):

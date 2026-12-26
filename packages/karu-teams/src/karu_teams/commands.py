@@ -1,20 +1,23 @@
-"""Commands that give people roles, take them away, and list them."""
+"""Commands for the roles of people, and one that deletes old invitations."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import click
 from karu.auth import MustVerifyEmail
 from karu.console import ConsoleContext
+from karu.dates import now
 
 from karu_teams.access import Grant, grant_role, grants, revoke_lost_role, revoke_role
 from karu_teams.accounts import account_of, address_of, user_with_address, user_with_id
+from karu_teams.invitations import forget_expired_before
 from karu_teams.settings import Settings, current_settings
 
 _PARAMS = (click.Argument(["email"]), click.Argument(["role"]))
 
-__all__ = ["GrantCommand", "RevokeCommand", "RolesCommand"]
+__all__ = ["GrantCommand", "PruneInvitationsCommand", "RevokeCommand", "RolesCommand"]
 
 
 class GrantCommand:
@@ -88,6 +91,27 @@ class RolesCommand:
                 people[user_id] = await user_with_id(user_id)
         rows = [await _row(settings, grant, people.get(grant.account.user_id)) for grant in found]
         c.table(("Email", "User", "Role", "Since", "Counts"), rows)
+        return 0
+
+
+class PruneInvitationsCommand:
+    """Delete invitations to teams that expired long ago."""
+
+    name = "teams:prune-invitations"
+    description = "Delete invitations to teams that expired more than 30 days ago."
+    params = (
+        click.Option(
+            ["--days"],
+            type=click.IntRange(0, 36_500),
+            default=30,
+            show_default=True,
+            help="Keep those that expired later than this.",
+        ),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        count = await forget_expired_before(now() - timedelta(days=c.params["days"]))
+        c.info(f"Deleted {count} expired invitations.")
         return 0
 
 

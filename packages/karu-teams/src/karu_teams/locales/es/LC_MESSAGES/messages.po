@@ -1,0 +1,35 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: karu-teams\n"
+"Language: es\n"
+"Plural-Forms: nplurals=3; plural=(n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "If the button doesn't work, open this address:"
+msgstr "Si el botón no funciona, abre esta dirección:"
+
+msgid "If you didn't expect this, ignore this mail."
+msgstr "Si no esperabas esto, ignora este correo."
+
+msgid "Open this address to answer:\n{url}"
+msgstr "Abre esta dirección para responder:\n{url}"
+
+msgid "See the invitation"
+msgstr "Ver la invitación"
+
+msgid "The link works for {days} days, and only for an account with the address {email}."
+msgstr "El enlace funciona durante {days} días y solo para una cuenta con la dirección {email}."
+
+msgid "This invitation is for another email address."
+msgstr "Esta invitación es para otra dirección de correo."
+
+msgid "Verify your email address first."
+msgstr "Verifica primero tu dirección de correo."
+
+msgid "You are invited to the team “{team}” on {app}."
+msgstr "Te han invitado al equipo «{team}» en {app}."
+
+msgid "{app}: invitation to the team “{team}”"
+msgstr "{app}: invitación al equipo «{team}»"

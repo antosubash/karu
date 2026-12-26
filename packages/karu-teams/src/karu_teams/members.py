@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import secrets
 import string
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -13,13 +12,24 @@ import sqlalchemy as sa
 from karu import broadcast, db
 from karu.db import ForeignKeyViolationError
 from karu.strings import slug
-from karu.web import ForbiddenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from karu_teams.accounts import Account, account_of, stored_account_of, user_with_id
-from karu_teams.models import Team, TeamMember, reading
-from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role, checked_name
-from karu_teams.settings import Settings, current_settings
+from karu_teams.accounts import account_of, stored_account_of
+from karu_teams.models import Team, TeamInvitation, TeamMember, reading
+from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
+from karu_teams.rows import (
+    covers,
+    living,
+    lock,
+    look_up,
+    member_row,
+    put_member,
+    remove_row,
+    require_right,
+    rows_of,
+    withdraw_invitations,
+)
+from karu_teams.settings import current_settings
 
 __all__ = [
     "LastOwnerError",
@@ -87,7 +97,7 @@ async def create_team(user: Any, name: str) -> Team:  # noqa: ANN401 - a user of
     async with db.session() as session:
         session.add(team)
         await session.flush()
-        session.add(_new_member(team, account, OWNER))
+        await put_member(session, team, account, OWNER)
     return team
 
 
@@ -98,7 +108,7 @@ async def rename_team(team: Team, name: str) -> bool:
     """
     checked = _checked_team_name(name)
     async with db.session() as session:
-        await _lock(session, team)
+        await lock(session, team)
         other = sa.and_(Team.id == team.id, Team.name != checked)
         changed: Any = await session.execute(sa.update(Team).where(other).values(name=checked))
     team.name = checked
@@ -106,16 +116,17 @@ async def rename_team(team: Team, name: str) -> bool:
 
 
 async def delete_team(team: Team) -> None:
-    """Delete a team and its members, and close their live connections.
+    """Delete a team, its members and its invitations, and close the live connections.
 
     What your app's foreign keys to it cascade to goes too. Other rows that belong to it raise a
     ``TeamInUseError``, and nothing is deleted.
     """
     try:
         async with db.session() as session:
-            await _lock(session, team)
-            members = await _living(await _rows(session, team))
-            await session.execute(sa.delete(TeamMember).where(TeamMember.team_id == team.id))
+            await lock(session, team)
+            members = await living(await rows_of(session, team))
+            for kind in (TeamInvitation, TeamMember):
+                await session.execute(sa.delete(kind).where(kind.team_id == team.id))
             await session.execute(sa.delete(Team).where(Team.id == team.id))
             for _row, user in members:
                 await broadcast.disconnect_user(user)  # which waits for the commit
@@ -149,15 +160,15 @@ async def members_of(team: Team) -> tuple[Member, ...]:
     It leaves out accounts that don't exist any more.
     """
     async with reading() as session:
-        rows = await _rows(session, team)
-    found = await _living(rows)
+        rows = await rows_of(session, team)
+    found = await living(rows)
     roles = current_settings().team_roles
     return tuple(Member(user, roles.get(row.role), row.joined_at) for row, user in found)
 
 
 async def is_member(team: Team, user: Any) -> bool:  # noqa: ANN401 - whoever is signed in
     """Return whether a user is in a team, whatever the role."""
-    return await _look_up(team, user) is not None
+    return await look_up(team, user) is not None
 
 
 async def team_role(team: Team, user: Any) -> Role | None:  # noqa: ANN401 - whoever is signed in
@@ -165,7 +176,7 @@ async def team_role(team: Team, user: Any) -> Role | None:  # noqa: ANN401 - who
 
     It asks the database every time, so that a change counts at once.
     """
-    row = await _look_up(team, user)
+    row = await look_up(team, user)
     return None if row is None else current_settings().team_roles.get(row.role)
 
 
@@ -177,7 +188,7 @@ async def assignable_roles(team: Team, by: Any) -> tuple[Role, ...]:  # noqa: AN
     mine = await team_role(team, by)
     if mine is None or not mine.allows(MANAGE_MEMBERS):
         return ()
-    return tuple(role for role in current_settings().team_roles.values() if _covers(mine, role))
+    return tuple(role for role in current_settings().team_roles.values() if covers(mine, role))
 
 
 async def add_member(
@@ -191,19 +202,13 @@ async def add_member(
 
     With ``by``, check that this user may do that, and raise a ``ForbiddenError`` otherwise.
     """
-    wanted = _team_role(current_settings(), role)
+    wanted = current_settings().team_role(role)
     account = await stored_account_of(user)
     async with db.session() as session:
-        await _lock(session, team)
+        await lock(session, team)
         if by is not _NOT_ASKED:
-            await _require_right(session, team, by, wanted)
-        if (row := await _stored_row(session, team, account.user_id)) is not None:
-            if account.owns(row.account):
-                return False
-            await session.delete(row)  # of an earlier account that had the same id
-            await session.flush()
-        session.add(_new_member(team, account, wanted))
-    return True
+            await require_right(session, team, by, wanted)
+        return await put_member(session, team, account, wanted)
 
 
 async def change_role(
@@ -216,18 +221,20 @@ async def change_role(
     """Give a member another role, and return False if they had that one already.
 
     With ``by``, check that this user may do that, and raise a ``ForbiddenError`` otherwise. The
-    last owner can't become something else.
+    last owner can't become something else. The open invitations that the member sent and could not
+    send with the new role are deleted.
     """
-    wanted = _team_role(current_settings(), role)
+    wanted = current_settings().team_role(role)
     async with db.session() as session:
-        await _lock(session, team)
-        row = await _member_row(session, team, user)
+        await lock(session, team)
+        row = await member_row(session, team, user)
         if by is not _NOT_ASKED:
-            await _require_right(session, team, by, row.role, wanted)
+            await require_right(session, team, by, _role_of(row), wanted)
         if row.role == OWNER.name and wanted is not OWNER:
             await _require_another_owner(session, team, row)
         changed = row.role != wanted.name
         row.role = wanted.name
+        await withdraw_invitations(session, team, row.account, wanted)
     # An open socket was allowed with the old role. Also without a change: the call before this
     # one could have failed right here.
     await broadcast.disconnect_user(user)
@@ -237,17 +244,19 @@ async def change_role(
 async def remove_member(team: Team, user: Any, *, by: Any = _NOT_ASKED) -> None:  # noqa: ANN401 - users
     """Take a user out of a team, and close their live connections.
 
+    The open invitations that they sent, or that were for them, are deleted.
+
     With ``by``, check that this user may do that, and raise a ``ForbiddenError`` otherwise. The
     last owner can't be removed.
     """
     async with db.session() as session:
-        await _lock(session, team)
-        row = await _member_row(session, team, user)
+        await lock(session, team)
+        row = await member_row(session, team, user)
         if by is not _NOT_ASKED:
-            await _require_right(session, team, by, row.role)
+            await require_right(session, team, by, _role_of(row))
         if row.role == OWNER.name:
             await _require_another_owner(session, team, row)
-        await session.delete(row)
+        await remove_row(session, team, row, user)
     await broadcast.disconnect_user(user)
 
 
@@ -256,110 +265,14 @@ async def leave_team(team: Team, user: Any) -> None:  # noqa: ANN401 - a user of
     await remove_member(team, user)
 
 
-def _new_member(team: Team, account: Account, role: Role) -> TeamMember:
-    return TeamMember(
-        team_id=team.id,
-        user_id=account.user_id,
-        account_created_at=account.created_at,
-        role=role.name,
-    )
-
-
-async def _lock(session: AsyncSession, team: Team) -> None:
-    """Let only one change to the members of a team happen at a time.
-
-    An update holds the row on PostgreSQL, and is what makes SQLite wait before it reads.
-    """
-    hold = sa.update(Team).where(Team.id == team.id).values(id=Team.id)
-    found: Any = await session.execute(hold.execution_options(synchronize_session=False))
-    if not found.rowcount:
-        raise LookupError(f"The team {team.name!r} doesn't exist any more.")
-
-
-async def _rows(session: AsyncSession, team: Team) -> Iterable[TeamMember]:
-    query = sa.select(TeamMember).where(TeamMember.team_id == team.id).order_by(TeamMember.id)
-    return (await session.scalars(query)).all()
-
-
-async def _living(rows: Iterable[TeamMember]) -> list[tuple[TeamMember, Any]]:
-    """Return the rows whose account still exists, with the user."""
-    found = []
-    for row in rows:
-        user = await user_with_id(row.user_id)
-        account = await account_of(user)
-        if account is not None and account.owns(row.account):
-            found.append((row, user))
-    return found
-
-
-async def _stored_row(session: AsyncSession, team: Team, user_id: str) -> TeamMember | None:
-    query = sa.select(TeamMember).where(
-        TeamMember.team_id == team.id, TeamMember.user_id == user_id
-    )
-    return (await session.scalars(query)).one_or_none()
-
-
-async def _look_up(team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401
-    """Return the row of a user outside of a transaction.
-
-    It asks for the account first: the app's users can need a database connection of their own,
-    and holding one while waiting for another can use up the pool.
-    """
-    if (account := await account_of(user)) is None:
-        return None
-    async with reading() as session:
-        row = await _stored_row(session, team, account.user_id)
-    return row if row is not None and account.owns(row.account) else None
-
-
-async def _row_of(session: AsyncSession, team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401
-    if (account := await account_of(user)) is None:
-        return None
-    row = await _stored_row(session, team, account.user_id)
-    return row if row is not None and account.owns(row.account) else None
-
-
-async def _member_row(session: AsyncSession, team: Team, user: Any) -> TeamMember:  # noqa: ANN401
-    if (row := await _row_of(session, team, user)) is None:
-        raise LookupError(f"This {type(user).__name__} is not in the team {team.name!r}.")
-    return row
-
-
-async def _require_right(
-    session: AsyncSession,
-    team: Team,
-    by: Any,  # noqa: ANN401 - whoever is signed in
-    *concerned: Role | str,
-) -> None:
-    """Raise unless ``by`` may manage members, and has all the rights of the roles concerned.
-
-    A stored role that the app no longer defines has no rights, so it doesn't count.
-    """
-    roles = current_settings().team_roles
-    actor = await _row_of(session, team, by)
-    mine = None if actor is None else roles.get(actor.role)
-    if mine is None or not mine.allows(MANAGE_MEMBERS):
-        raise ForbiddenError()
-    others = [roles.get(role) if isinstance(role, str) else role for role in concerned]
-    if not all(_covers(mine, role) for role in others if role is not None):
-        raise ForbiddenError()
-
-
 async def _require_another_owner(session: AsyncSession, team: Team, leaving: TeamMember) -> None:
-    owners = [row for row in await _rows(session, team) if row.role == OWNER.name]
-    if not await _living(row for row in owners if row is not leaving):
+    owners = [row for row in await rows_of(session, team) if row.role == OWNER.name]
+    if not await living(row for row in owners if row is not leaving):
         raise LastOwnerError(f"The team {team.name!r} needs an owner. Make someone else one first.")
 
 
-def _covers(mine: Role, other: Role) -> bool:
-    """Return whether a role has all the rights of another one."""
-    if other is OWNER:
-        return mine is OWNER
-    return all(mine.allows(permission) for permission in other.permissions)
-
-
-def _team_role(settings: Settings, role: str) -> Role:
-    return settings.team_role(checked_name(role, "role"))
+def _role_of(row: TeamMember) -> Role | None:
+    return current_settings().team_roles.get(row.role)
 
 
 def _checked_team_name(name: str) -> str:

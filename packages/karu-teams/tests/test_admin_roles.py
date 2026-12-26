@@ -18,7 +18,7 @@ from teams_app import EDITOR, ROLES, STAFF, Browser, about, add_user
 from teams_models import TEAM_ROLES, delete_user
 
 import karu_teams
-from karu_teams import TeamsPackage, can, create_team, grant_role, roles_of
+from karu_teams import Role, TeamsPackage, can, create_team, grant_role, roles_of
 from karu_teams.access import find_grant, grants, revoke_grant
 from karu_teams.admin import teams_pages
 
@@ -271,3 +271,15 @@ except ImportError as exc:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
     )
     assert "uv add karu-admin" in done.stdout
+
+
+async def test_the_app_says_what_its_roles_may_do(database: str) -> None:
+    described = Role("staff", "app:operate", description="Refunds orders.")
+    async with open_panel(database, TeamsPackage(roles=(described, EDITOR))) as (client, _):
+        page = (await client.get(f"{PAGE}/new")).assert_ok()
+    page.assert_see_text("staff: Refunds orders.").assert_dont_see("editor:</strong>")
+
+
+async def test_roles_without_a_description_have_no_lines(client: Browser) -> None:
+    page = (await client.get(f"{PAGE}/new")).assert_ok()
+    page.assert_dont_see("role-about")

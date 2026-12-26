@@ -14,6 +14,7 @@ from teams_app import Browser, User, about, add_user
 from teams_models import ADMIN, MEMBER, delete_user, new_team
 
 from karu_teams import (
+    Role,
     Team,
     TeamsPackage,
     add_member,
@@ -371,3 +372,12 @@ async def test_the_only_owner_gets_no_form_that_would_be_refused(client: Browser
         page.assert_see_text("You are the only owner of this team.").assert_dont_see("<select")
         await change_role(team, users["mia"], "owner")
         (await client.get(edit)).assert_ok().assert_see("<select")
+
+
+async def test_a_description_of_a_role_is_shown_with_what_the_package_knows(database: str) -> None:
+    viewer = Role("viewer", description="Reads the projects.")
+    async with open_pages(database, TeamsPackage(team_roles=(ADMIN, MEMBER, viewer))) as client:
+        team, users = await filled_team()
+        with client.acting_as(users["olga"]):
+            page = (await client.get(f"/teams/{team.slug}/invitations/new")).assert_ok()
+        page.assert_see_text("viewer: Can't invite, change or remove members. Reads the projects.")

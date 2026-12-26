@@ -40,7 +40,7 @@ Nobody has a role until you give it to them, and the account must exist already.
 
 ## Define roles
 
-`Role(name, *permissions, label=None)` is a name and what it lets people do. `label` is what people read instead of the name. Names have up to 64 letters, digits, `_`, `.`, `:` and `-`, and begin with a letter or digit. You choose the names of the permissions: they mean nothing until your code asks for one. Two roles with the same name stop the app at startup.
+`Role(name, *permissions, label=None, description=None)` is a name and what it lets people do. `label` is what people read instead of the name. `description` is a sentence that people read where they choose the role, in the invite and member forms and in the admin panel. Say there what your own permissions let someone do, as the package can't know that. Like the label, it is translated if your catalogs have it. Names have up to 64 letters, digits, `_`, `.`, `:` and `-`, and begin with a letter or digit. You choose the names of the permissions: they mean nothing until your code asks for one. Two roles with the same name stop the app at startup.
 
 `"*"` is every permission. It isn't a pattern, so there is no `"orders:*"`.
 
@@ -137,7 +137,7 @@ TeamsPackage(
     team_roles=(
         Role("admin", "projects:edit", "members:manage", label="Admin"),
         Role("member", "projects:edit", label="Member"),
-        Role("viewer", label="Viewer"),
+        Role("viewer", label="Viewer", description="Can read the projects."),
     ),
 )
 ```

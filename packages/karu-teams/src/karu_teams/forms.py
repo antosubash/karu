@@ -76,19 +76,32 @@ def label_of(role: Role | None, name: str) -> str:
 
 
 def choices_of(roles: Iterable[Role]) -> list[dict[str, str]]:
-    """Return the roles for a ``<select>``."""
-    return [{"name": role.name, "label": label_of(role, role.name)} for role in roles]
+    """Return the roles for a ``<select>``, each with what the app says about it, if it does."""
+    return [_choice(role) for role in roles]
 
 
 def team_role_choices(roles: Iterable[Role]) -> list[dict[str, str]]:
     """Return the roles inside a team for a ``<select>``, each with what it lets people do."""
-    roles = tuple(roles)
-    pairs = zip(roles, choices_of(roles), strict=True)
-    return [{**choice, "about": _about(role)} for role, choice in pairs]
+    return [_team_choice(role) for role in roles]
+
+
+def _choice(role: Role) -> dict[str, str]:
+    choice = {"name": role.name, "label": label_of(role, role.name)}
+    # Without the key for a role with no description: published templates test for it.
+    if role.description:
+        choice["about"] = _(role.description)
+    return choice
+
+
+def _team_choice(role: Role) -> dict[str, str]:
+    choice = _choice(role)
+    # The app's words come last: they need not end like a sentence.
+    about = f"{_about(role)} {choice.get('about', '')}".strip()
+    return {**choice, "about": about}
 
 
 def _about(role: Role) -> str:
-    """Say in words what the package knows about a role. The app's own permissions have none."""
+    """Say in words what the package knows about a role: nothing of the app's own permissions."""
     if role is OWNER:
         return _("Everything, also rename and delete the team.")
     if role.allows(MANAGE_MEMBERS):

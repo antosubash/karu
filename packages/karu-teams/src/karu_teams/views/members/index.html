@@ -1,0 +1,56 @@
+{% extends "teams::layout" %}
+{% from "teams::_team" import team_heading with context %}
+{% block title %}{{ _("Members") }} · {{ team.name }}{% endblock %}
+{% block page %}
+{{ team_heading(team, home, "members") }}
+<div class="teams-heading">
+  <h2 id="members">{{ _("Members") }}</h2>
+  {% if rights.can_manage %}<a class="teams-button" href="{{ route_path('teams.invitations.create', team.slug) }}">{{ _("Invite someone") }}</a>{% endif %}
+</div>
+<ul class="teams-list" role="list" aria-labelledby="members">
+  {% for member in members %}
+  <li class="teams-row">
+    <div class="teams-who">
+      <span class="teams-name">{{ member.name or member.address }}{% if member.is_self %} <span class="teams-soft">{{ _("(you)") }}</span>{% endif %}</span>
+      {% if member.name %}<span class="teams-soft">{{ member.address }}</span>{% endif %}
+      <span class="teams-soft">{{ _("Since {date}", date=member.joined) }}</span>
+    </div>
+    <span class="teams-badge">{{ member.role }}</span>
+    {% if member.can_change %}<a class="teams-button teams-quiet" href="{{ route_path('teams.members.edit', team.slug, user=member.user_id) }}" aria-label="{{ _('Change {name}', name=member.address) }}">{{ _("Change") }}</a>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if pages.previous_page or pages.next_page %}
+<nav class="teams-pager" aria-label="{{ _('Pages') }}">
+  {% if pages.previous_page %}<a class="teams-link" rel="prev" href="{{ route_path('teams.members.index', team.slug, page=pages.previous_page) }}">{{ _("Previous") }}</a>{% endif %}
+  <span>{{ _("Page {page}", page=pages.current_page) }}</span>
+  {% if pages.next_page %}<a class="teams-link" rel="next" href="{{ route_path('teams.members.index', team.slug, page=pages.next_page) }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% if invitations %}
+<h2 id="invitations">{{ _("Open invitations") }}</h2>
+<ul class="teams-list" role="list" aria-labelledby="invitations">
+  {% for one in invitations %}
+  <li class="teams-row">
+    <div class="teams-who">
+      <span class="teams-name">{{ one.email }}</span>
+      <span class="teams-soft">{{ _("Expired on {date}", date=one.expires) if one.is_expired else _("Works until {date}", date=one.expires) }}</span>
+    </div>
+    <span class="teams-badge">{{ one.role }}</span>
+    {% if one.can_resend %}
+    <form method="post" action="{{ route_path('teams.invitations.update', team.slug, one.id) }}">
+      {{ csrf_field() }}
+      <button class="teams-button teams-quiet" aria-label="{{ _('Send again to {email}', email=one.email) }}">{{ _("Send again") }}</button>
+    </form>
+    {% endif %}
+    {% if one.can_cancel %}
+    <form method="post" action="{{ route_path('teams.invitations.destroy', team.slug, one.id) }}">
+      {{ csrf_field() }}
+      <button class="teams-button teams-quiet" aria-label="{{ _('Cancel the invitation of {email}', email=one.email) }}">{{ _("Cancel") }}</button>
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

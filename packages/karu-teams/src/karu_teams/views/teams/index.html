@@ -1,0 +1,24 @@
+{% extends "teams::layout" %}
+{% block title %}{{ _("Your teams") }}{% endblock %}
+{% block page %}
+<h1>{{ _("Your teams") }}</h1>
+{% if rows %}
+<ul class="teams-list" role="list">
+  {% for row in rows %}
+  <li>
+    <a class="teams-row" href="{{ row.home }}">
+      <span class="teams-name">{{ row.team.name }}</span>
+      <span class="teams-badge">{{ row.role }}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="teams-soft">{{ _("You aren't in a team yet. To join one, open the link in the mail that invites you.") }}</p>
+{% endif %}
+{% if can_create %}
+<p><a class="teams-button" href="{{ route_path('teams.create') }}">{{ _("Make a team") }}</a></p>
+{% elif is_unproven %}
+<p class="teams-soft">{{ _("To make a team, verify your email address first.") }}{% if verify_at %} <a href="{{ verify_at }}">{{ _("Verify it") }}</a>{% endif %}</p>
+{% endif %}
+{% endblock %}

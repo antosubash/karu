@@ -1,0 +1,26 @@
+{% extends "teams::layout" %}
+{% from "teams::_team" import team_heading with context %}
+{% from "teams::_fields" import name_field with context %}
+{% block title %}{{ _("Settings") }} · {{ team.name }}{% endblock %}
+{% block page %}
+{{ team_heading(team, home, "settings") }}
+{% if rights.is_owner %}
+<form class="teams-card" method="post" action="{{ route_path('teams.settings.update', team.slug) }}">
+  {{ csrf_field() }}
+  {{ name_field(team.name, longest) }}
+  <div class="teams-buttons"><button class="teams-button">{{ _("Save") }}</button></div>
+</form>
+{% endif %}
+<section class="teams-card">
+  <h2>{{ _("Leave the team") }}</h2>
+  <p class="teams-soft">{{ _("Your role here: {role}.", role=rights.label) }}</p>
+  <a class="teams-button teams-quiet" href="{{ route_path('teams.departures.create', team.slug) }}">{{ _("Leave the team") }}</a>
+</section>
+{% if rights.is_owner %}
+<section class="teams-card">
+  <h2>{{ _("Delete the team") }}</h2>
+  <p class="teams-soft">{{ _("This removes the team for all its members.") }}</p>
+  <a class="teams-button teams-quiet" href="{{ route_path('teams.deletions.create', team.slug) }}">{{ _("Delete the team") }}</a>
+</section>
+{% endif %}
+{% endblock %}

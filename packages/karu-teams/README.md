@@ -240,8 +240,8 @@ await remove_member(team, other, by=user)
 | Function | What it does |
 | --- | --- |
 | `create_team(user, name)` | Makes a team. Its `slug` ends with random letters, so it tells nobody that another team has the same name |
-| `rename_team(team, name)` | Changes the name, and returns `False` if it was that already. The slug stays, so links keep working |
-| `delete_team(team)` | Deletes it, its members and its invitations, and closes the live connections of the members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
+| `rename_team(team, name, by=)` | Changes the name, and returns `False` if it was that already. The slug stays, so links keep working |
+| `delete_team(team, by=)` | Deletes it, its members and its invitations, and closes the live connections of the members. If your records still belong to it, it raises a `TeamInUseError` and deletes nothing, unless your foreign keys cascade |
 | `teams_of(user)` | The teams of a user, each with their role |
 | `members_of(team)` | The users in a team, each with their role. It looks up every user, so don't call it in each request of a large team |
 | `is_member(team, user)`, `team_role(team, user)` | Whether someone is in it, and with which role |
@@ -250,7 +250,7 @@ await remove_member(team, other, by=user)
 | `leave_team(team, user)` | Removes the user themselves |
 | `assignable_roles(team, by)` | The roles that this user may give to others, for a form |
 
-**Pass `by=auth.user()` whenever a person asks for the change.** Then it raises a `ForbiddenError` unless that person's role has the permission `members:manage`. Nobody can give a role with more rights than their own, or change or remove someone who has more rights. Only an owner can make or change an owner. The other functions, and these without `by=`, check nothing, so ask first.
+**Pass `by=auth.user()` whenever a person asks for the change.** Then it raises a `ForbiddenError` unless that person's role has the permission `members:manage`. Nobody can give a role with more rights than their own, or change or remove someone who has more rights. Only an owner can make or change an owner, and rename or delete the team. The other functions, and these without `by=`, check nothing, so ask first.
 
 The last owner can't leave, be removed or get another role: that raises a `LastOwnerError`. An owner whose account is deleted doesn't count. If a team has no other owner, make someone else one before you delete the account.
 
@@ -280,7 +280,9 @@ await invite(team, "sam@example.com", "member", by=user)
 
 The first three need `by=`. As with `change_role`, this user must have the permission `members:manage` in the team, and nobody can invite someone to a role with more rights than their own. Nor can they replace, resend or cancel an open invitation to such a role. Otherwise it raises a `ForbiddenError`.
 
-**You write the page behind the link,** until this package brings one. The link goes to `/join?token=...` under `APP_URL`. Choose another address with `TeamsPackage(invitation_url="/welcome?invitation={token}")`. The token must come after a `?` or `#`, because Karu logs the path of a request and not its query. A server in front of your app may log both. Put `Authenticate()` on both routes:
+The link goes to `/join?token=...` under `APP_URL`, which is [one of the pages](#pages-for-members) of this package.
+
+**A page of your own:** choose its address with `TeamsPackage(invitation_url="/welcome?invitation={token}")`. Then the package leaves `/join` out. The token must come after a `?` or `#`, because Karu logs the path of a request and not its query. A server in front of your app may log both. Put `Authenticate()` on both routes:
 
 ```python
 from karu import auth
@@ -290,7 +292,7 @@ from karu_teams import InvitationError, accept_invitation, find_invitation
 
 
 async def show(request: Request) -> Response:
-    token = request.query_params.get("token", "")
+    token = request.query_params.get("invitation", "")
     if (invitation := await find_invitation(token)) is None:
         raise NotFoundError()
     return view("invitations/show", {"invitation": invitation, "token": token})
@@ -314,7 +316,111 @@ Accept only in a `POST`, never when the link is opened: some mail servers open e
 - **The mail** goes out after the transaction, through your app's queue, in the language of the request that sends it. If it fails, the error is in your app's log, or the job is among the failed jobs if a queue worker sends it. Either way you can send the invitation again. The mail doesn't say who sent it. To change its HTML, run `karu vendor:publish --namespace=teams`. English and Spanish are included.
 - **Old invitations** stay in the list until you cancel them. `teams:prune-invitations` deletes those that expired more than 30 days ago, or as many as you say with `--days=`. They hold addresses of people who may not know your app, so run it every day: `s.command("teams:prune-invitations").daily()` in the schedule.
 
-**What isn't checked:** `invitations_of` and `find_invitation` don't ask who is signed in. Whoever has a link can see whom it is for. Without `MustVerifyEmail`, someone who got the link from the invited person can sign up with that address and join. Whether the person who invites has verified their own address is not checked either, so ask that on your page if strangers can sign up and make teams. If you delete an account, the invitations that it sent still work: call `remove_member` or `leave_team` before. The database has only a hash of the token, but a queued mail is stored with its link, so protect the tables of your queue like passwords.
+**What isn't checked:** `invitations_of` and `find_invitation` don't ask who is signed in. Whoever has a link can see whom it is for. Without `MustVerifyEmail`, someone who got the link from the invited person can sign up with that address and join. The functions don't check either whether the person who invites has verified their own address. The [pages](#pages-for-members) do, so ask that on a page of your own too if strangers can sign up and make teams. If you delete an account, the invitations that it sent still work: call `remove_member` or `leave_team` before. The database has only a hash of the token, but a queued mail is stored with its link, so protect the tables of your queue like passwords.
+
+## Pages for members
+
+An app with `team_roles` gets the pages where members use their teams. They are plain HTML that works without JavaScript, so they are the same in an app with templates and in a React app, where they load as full pages. They have your [brand](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/theming.md), light and dark mode, and texts in English and Spanish.
+
+| Address | Route | What people do there |
+| --- | --- | --- |
+| `/teams` | `teams.index` | See their teams, with their role in each |
+| `/teams/new` | `teams.create` | Make a team |
+| `/teams/{team}/members` | `teams.members.index` | See the members and, with `members:manage`, the open invitations, to send them again or cancel them |
+| `/teams/{team}/members/edit?user=` | `teams.members.edit` | Give a member another role, or remove them |
+| `/teams/{team}/invitations/new` | `teams.invitations.create` | Invite an address |
+| `/teams/{team}/settings` | `teams.settings.edit` | Rename the team |
+| `/teams/{team}/settings/leave` | `teams.departures.create` | Leave the team |
+| `/teams/{team}/settings/delete` | `teams.deletions.create` | Delete the team |
+| `/join?token=` | `teams.join.show` | Join a team, or decline |
+
+Link to them with a plain `<a href>`, also in React. An Inertia `<Link>` works too, but needs one more request.
+
+**Your own pages can be in the same place.** Below `/teams/{team}/`, only `members`, `invitations` and `settings` are taken, so `/teams/{team}/projects` is yours. The names of the routes that the package adds begin with `teams.`: the ones above, the forms behind them such as `teams.store`, and `teams.join.sign_out`. An address or a name that your app has too stops the app at startup. The word "teams" in the addresses is fixed.
+
+### Choose what they do
+
+```python
+TeamsPackage(
+    roles=(Role("staff", "teams:create"),),
+    team_roles=(...),
+    home="/teams/{team}/projects",
+    can_create=can("teams:create"),
+)
+```
+
+| Option | Default | What it says |
+| --- | --- | --- |
+| `home` | `"/teams/{team}/members"` | Where people go who made, chose or joined a team. It is a path of your app |
+| `can_create` | `is_verified` | Who may make a team: a function that gets the user, or an `Ability` such as `can(...)`. By default everyone who is signed in, and if your user model is a `MustVerifyEmail`, only with a verified address. `no_one` from `karu_teams` switches it off |
+| `session` | `StartSession()` | The same as in your own middleware, if yours has a store of its own |
+| `pages` | `True` | `False` leaves all of these pages out. Then set `invitation_url` to a page of your own |
+
+### Who may do what
+
+Every form is checked again when it is sent, whatever its page showed:
+
+- **Members** see the names and email addresses of all members, and can leave. The name is the `name` of your user model, if it has one.
+- **With `members:manage`** they can also invite, change and remove people, within the limits of [`by=`](#create-teams-and-manage-members). Someone who never verified their address can't invite if your user model is a `MustVerifyEmail`.
+- **Only owners** can rename and delete a team. No permission gives that to another role, not even `"*"`.
+- **Everyone else** gets a 404, as for a team that doesn't exist. Guests go to the login.
+
+### From the mail into the team
+
+A guest who opens an invitation goes to the route with the name `login`, or to `/login` if there is none, and comes back after `redirect_intended()`. Someone who signs up with an address that must be verified goes to the route `verification.notice`, if your app has it. The app that `karu new --auth` makes leads back from there too, once the link in the verification mail is opened in the same browser. If you wrote your own sign-up, or made the app with an older version of Karu, end the sign-up and the verification with `redirect_intended(request, "/dashboard")`. Otherwise people have to open the invitation again.
+
+If the account has another address than the invited one, the page says which address the invitation is for, and offers to sign out and come back.
+
+The page is never cached and sends no `Referer`, so the token reaches no other site. The session of the visitor holds the address with the token until they are logged in, have verified their address, and open another page.
+
+### Show the current team in your layout
+
+`teams_of(user)` has what a menu needs. Share it with your templates in a middleware, after the one that finds the user:
+
+```python
+from karu.auth import user
+from karu.middleware import Next
+from karu.view import share
+from karu.web import Request, Response
+from karu_teams import teams_of
+
+
+class ShareTeams:
+    async def handle(self, request: Request, next: Next) -> Response:
+        share("my_teams", await teams_of(user()))
+        return await next(request)
+```
+
+```jinja
+<nav aria-label="{{ _('Your teams') }}">
+  {% for one in my_teams %}
+  <a href="/teams/{{ one.team.slug }}/projects"{% if team is defined and team.id == one.team.id %} aria-current="true"{% endif %}>{{ one.team.name }}</a>
+  {% endfor %}
+</nav>
+```
+
+Pass `"team": current_team()` to the views of your pages in a team. It is one query for each request, so put the middleware only on routes whose pages show the menu. In a React app, share plain data instead, with `inertia.share_request("my_teams", [{"name": one.team.name, "slug": one.team.slug} for one in mine])`.
+
+### In your own layout
+
+Copy the templates into your app, and keep only those that you change:
+
+```bash
+karu vendor:publish --namespace=teams
+```
+
+They are in `resources/views/vendor/teams/` then. To put all pages into your layout, change only `layout.html`. This works with the layout that `karu new --jinja` makes:
+
+```jinja
+{% extends "layouts/base.html" %}
+{% block head %}
+{{ head().title(self.title()|striptags).render() }}
+<link rel="stylesheet" href="{{ vendor_asset('teams', 'teams.css') }}">
+{% endblock %}
+{% block content %}<div class="teams-page">{% block page %}{% endblock %}</div>{% endblock %}
+```
+
+The pages flash their messages as `status` and `error`, which that layout shows already. They have middleware of their own, and not that of your app, so your layout can't use what your middleware shares. They pass `my_teams`, and `team` on the pages of a team, so the menu above works in both. The style sheet is copied to `public/vendor/teams/`. Delete that copy too if you don't change it.
 
 ## In the admin panel
 
@@ -345,15 +451,15 @@ Each change is saved together with an entry in the panel's **History**. For memb
 
 - **Options `roles` and `team_roles`:** the roles in the app and inside a team. With either, the app needs `Options(users=...)` and doesn't start without it.
 - **Option `invitation_url`:** the page that the mail of an invitation links to.
+- **[Pages for members](#pages-for-members)** at `/teams` and `/join`, with one style sheet and the options `pages`, `home`, `can_create` and `session`. An app without `team_roles` doesn't get them.
 - **Four tables:** `teams_roles` has the user's id, the role, the address and age of the account, and when the role was given. `teams` has the teams, and `teams_members` who is in them. `teams_invitations` has the invitations that nobody answered yet, with the invited address.
 - **Four commands:** `teams:grant`, `teams:revoke`, `teams:roles` and `teams:prune-invitations`.
 - **One mail,** for an invitation.
 - **Pages for the admin panel,** if you [add them](#in-the-admin-panel). They have their texts in English and Spanish.
-- **No other routes or pages, and no settings.**
+- **No other routes or pages, and no settings in the environment.**
 
 ## What it doesn't do
 
-- **Pages where members manage their own team, or answer an invitation:** these are planned. Until then, build your own pages with the functions above.
 - **Teams inside teams, or roles that a team defines itself.**
 - **A database for each team:** the records of all teams share their tables.
 - **Roles made in the browser:** roles and their permissions are code, so that a review sees them change.

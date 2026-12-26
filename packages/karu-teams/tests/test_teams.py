@@ -16,7 +16,7 @@ from karu.errors import ValidationError
 from karu.testing.contracts import contract_tenant_owned
 from karu.validation import Exists, Unique, field, validate
 from pydantic import BaseModel
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from teams_app import ROLES, Base, Browser, OtherUsers, add_user
 from teams_models import (
     TEAM_ROLES,
@@ -51,6 +51,7 @@ from karu_teams import (
     teams_of,
 )
 from karu_teams.access import revoke_lost_role
+from karu_teams.names import checked_team_name
 from karu_teams.testing import contract_team_models
 
 
@@ -311,7 +312,6 @@ def test_the_check_of_an_apps_models() -> None:
     class Card(TeamOwned, Other):
         __tablename__ = "cards"
         id: Mapped[int] = mapped_column(primary_key=True, init=False)
-        lines: Mapped[list[Line]] = relationship(init=False)
 
     class Line(Other):
         __tablename__ = "lines"
@@ -343,3 +343,21 @@ def test_the_check_of_an_apps_models() -> None:
     problems = str(caught.value).splitlines()[1:]
     assert [line.split()[1] for line in problems] == ["Forgotten", "Line", "Owner", "Short"]
     contract_team_models(Other, exempt=(Forgotten, Line, Owner, Short))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f Cymru",  # a flag
+        "Team \U0001fae9",  # newer than some versions of Python
+        "\u05e6\u05d5\u05d5\u05ea C++\u200f",
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+        "\u2764\ufe0f",
+    ],
+)
+def test_a_name_in_any_script_stays_as_it_is(name: str) -> None:
+    assert checked_team_name(name) == name
+
+
+def test_a_name_loses_what_turns_the_text_around_it() -> None:
+    assert checked_team_name(" Bl\u202eue\x00 \n\u2028 Sky ") == "Blue Sky"

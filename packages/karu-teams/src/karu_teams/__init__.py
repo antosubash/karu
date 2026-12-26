@@ -38,6 +38,7 @@ from karu_teams.members import (
 from karu_teams.models import Team
 from karu_teams.package import TeamsPackage
 from karu_teams.roles import Role
+from karu_teams.rules import is_verified, no_one
 
 __all__ = [
     "AlreadyMemberError",
@@ -70,8 +71,10 @@ __all__ = [
     "invitations_of",
     "invite",
     "is_member",
+    "is_verified",
     "leave_team",
     "members_of",
+    "no_one",
     "remove_member",
     "rename_team",
     "resend_invitation",

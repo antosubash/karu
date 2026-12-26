@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-
 import sqlalchemy as sa
 from karu import db, orm
 from karu.i18n import format_date, gettext_noop
 from karu.i18n import gettext as _
 from karu.web import Request, Response
 from karu_admin import page, record_change
-from pydantic import BaseModel, StringConstraints
 from sqlalchemy.orm import Bundle
 
 from karu_teams.admin.members import listed_member
@@ -24,18 +21,14 @@ from karu_teams.admin.shared import (
     to,
     without_nul,
 )
-from karu_teams.members import MAX_TEAM_NAME, rename_team
+from karu_teams.forms import TeamForm
+from karu_teams.members import rename_team
 from karu_teams.models import Team, TeamMember
+from karu_teams.names import MAX_TEAM_NAME
 
 _MAX_SEARCH = 200
 _MOST = 1000
 """The most members of one team that are counted."""
-
-
-class TeamForm(BaseModel):
-    name: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEAM_NAME)
-    ]
 
 
 async def index(request: Request) -> Response:

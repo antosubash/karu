@@ -8,12 +8,13 @@ import pytest
 from karu import StartupError
 from karu.auth import allows
 from karu.testing.contracts import contract_package
+from member_app import PAGES
 from teams_app import ROLES, STAFF, Browser, add_user, app_options
 
 from karu_teams import Role, TeamsPackage, can, grant_role, roles_of
 
 
-@pytest.mark.parametrize("package", [TeamsPackage(), TeamsPackage(roles=ROLES)])
+@pytest.mark.parametrize("package", [TeamsPackage(), TeamsPackage(roles=ROLES), PAGES])
 async def test_the_package_follows_the_standard(package: TeamsPackage, database: str) -> None:
     await contract_package(package, env={"DB_URL": database})
 

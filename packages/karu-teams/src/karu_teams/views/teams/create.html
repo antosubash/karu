@@ -1,0 +1,13 @@
+{% extends "teams::layout" %}
+{% from "teams::_team" import page_heading with context %}
+{% from "teams::_fields" import name_field with context %}
+{% block title %}{{ _("Make a team") }}{% endblock %}
+{% block page %}
+{{ page_heading(_("Make a team"), route_path("teams.index"), _("Your teams")) }}
+<form class="teams-card" method="post" action="{{ route_path('teams.store') }}">
+  {{ csrf_field() }}
+  {{ name_field("", longest) }}
+  <p class="teams-soft">{{ _("You will be its owner, and can invite other people then.") }}</p>
+  <div class="teams-buttons"><button class="teams-button">{{ _("Make the team") }}</button> <a class="teams-link" href="{{ route_path('teams.index') }}">{{ _("Cancel") }}</a></div>
+</form>
+{% endblock %}

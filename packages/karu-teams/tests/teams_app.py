@@ -16,6 +16,7 @@ from karu.testing.web import TestResponse
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu_teams import Role, TeamsPackage
+from karu_teams.accounts import account_of
 
 
 class Permission(StrEnum):
@@ -139,3 +140,10 @@ class OtherUsers:
         self, user: User, hashed_password: str, *, verified: str | None = None
     ) -> bool:
         return await self._inner.update_password(user, hashed_password, verified=verified)
+
+
+async def about(user: User, **more: str) -> dict[str, str]:
+    """Return what a form about this account sends, as the page puts it there."""
+    account = await account_of(user)
+    assert account is not None
+    return {"user": account.user_id, "since": account.created_at or "", **more}

@@ -1,0 +1,29 @@
+{% extends "teams::layout" %}
+{% from "teams::_team" import page_heading with context %}
+{% from "teams::_fields" import role_field with context %}
+{% set back = route_path("teams.members.index", team.slug) %}
+{% block title %}{{ member.name or member.address }} · {{ team.name }}{% endblock %}
+{% block page %}
+{{ page_heading(member.name or member.address, back, team.name) }}
+{% if member.name %}<p class="teams-soft">{{ member.address }}</p>{% endif %}
+<form class="teams-card" method="post" action="{{ route_path('teams.members.update', team.slug) }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="user" value="{{ member.user_id }}">
+  <input type="hidden" name="since" value="{{ member.since }}">
+  {{ role_field(roles, member.role_name) }}
+  {% if member.is_self %}<p class="teams-soft">{{ _("This is you. With another role you may not be able to manage the team any more.") }}</p>{% endif %}
+  <div class="teams-buttons"><button class="teams-button">{{ _("Save") }}</button> <a class="teams-link" href="{{ back }}">{{ _("Cancel") }}</a></div>
+</form>
+{% if member.is_self %}
+<p><a class="teams-link" href="{{ route_path('teams.departures.create', team.slug) }}">{{ _("Leave the team") }}</a></p>
+{% else %}
+<form class="teams-card" method="post" action="{{ route_path('teams.members.destroy', team.slug) }}">
+  {{ csrf_field() }}
+  <input type="hidden" name="user" value="{{ member.user_id }}">
+  <input type="hidden" name="since" value="{{ member.since }}">
+  <h2>{{ _("Remove from the team") }}</h2>
+  <p class="teams-soft">{{ _("They lose access to everything in this team at once. Their account stays. Open invitations that they sent are cancelled.") }}</p>
+  <button class="teams-button teams-danger">{{ _("Remove") }}</button>
+</form>
+{% endif %}
+{% endblock %}

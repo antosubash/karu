@@ -1,0 +1,12 @@
+{% extends "teams::layout" %}
+{% from "teams::_team" import page_heading with context %}
+{% set back = route_path("teams.settings.edit", team.slug) %}
+{% block title %}{{ _("Delete {name}?", name=team.name) }}{% endblock %}
+{% block page %}
+{{ page_heading(_("Delete {name}?", name=team.name), back, _("Settings")) }}
+<form class="teams-card" method="post" action="{{ route_path('teams.deletions.store', team.slug) }}">
+  {{ csrf_field() }}
+  <p>{{ _("All members lose access, and open invitations stop working. You can't undo this.") }}</p>
+  <div class="teams-buttons"><button class="teams-button teams-danger">{{ _("Delete the team") }}</button> <a class="teams-link" href="{{ back }}">{{ _("Cancel") }}</a></div>
+</form>
+{% endblock %}

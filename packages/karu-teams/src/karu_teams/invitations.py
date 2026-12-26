@@ -200,13 +200,24 @@ async def decline_invitation(token: str, user: Any) -> None:  # noqa: ANN401 - a
 
 async def forget_expired_before(moment: datetime) -> int:
     """Delete the invitations that expired before a time. Return how many that were."""
-    async with db.session() as session:
-        gone = await session.scalars(
-            sa.delete(TeamInvitation)
-            .where(TeamInvitation.expires_at < moment)
-            .returning(TeamInvitation.id)
-        )
-        return len(gone.all())
+    is_expired = TeamInvitation.expires_at < moment
+    async with reading() as session:
+        teams = (await session.scalars(sa.select(TeamInvitation.team_id).where(is_expired))).all()
+    count = 0
+    # One transaction for each team: whoever locks several at once can wait for one who does the
+    # same in another order.
+    for team_id in sorted(set(teams)):
+        async with db.session() as session:
+            # As lock() does it, because someone may send one of them again right now.
+            hold = sa.update(Team).where(Team.id == team_id).values(id=Team.id)
+            await session.execute(hold.execution_options(synchronize_session=False))
+            gone = await session.scalars(
+                sa.delete(TeamInvitation)
+                .where(TeamInvitation.team_id == team_id, is_expired)
+                .returning(TeamInvitation.id)
+            )
+            count += len(gone.all())
+    return count
 
 
 async def _count_mail(team: Team, by: Any, role: Role | None) -> None:  # noqa: ANN401 - a user

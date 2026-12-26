@@ -5,7 +5,7 @@ from __future__ import annotations
 {% if react %}
 from karu import inertia
 {% endif %}
-from karu.auth import require_user, verify_email_request
+from karu.auth import redirect_intended, require_user, verify_email_request
 from karu.i18n import gettext as _
 {% if not react %}
 from karu.view import view
@@ -19,7 +19,7 @@ from app.models import User
 async def create(request: Request) -> Response:
     """Ask the user to open the link in their mail."""
     if require_user(User).has_verified_email():
-        return redirect("/dashboard", status=303)
+        return redirect_intended(request, "/dashboard")
 {% if react %}
     return await inertia.render("EmailVerifications/Create", {}, request=request)
 {% else %}
@@ -41,6 +41,9 @@ async def store(request: Request) -> Response:
 
 
 async def show(request: Request) -> Response:
-    """Take the signed link from the mail. A wrong or expired one is a 403."""
+    """Take the signed link from the mail, and go where the visitor was heading.
+
+    A wrong or expired link is a 403.
+    """
     await verify_email_request(request, require_user(User))
-    return redirect("/dashboard", status=303)
+    return redirect_intended(request, "/dashboard")

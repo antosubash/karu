@@ -77,7 +77,7 @@ async def store(request: Request) -> Response:
     return json_response({}, status=201)
 
 
-def _routes(router: Router) -> None:
+def routes(router: Router) -> None:
     team = router.prefix("/teams/{team}").middleware(Authenticate(), InTeam())
     team.get("/projects", projects)
     team.post("/projects", store)
@@ -96,7 +96,7 @@ def team_options(package: TeamsPackage | None = None, **settings: str) -> Option
     return replace(
         options,
         migrations=(*options.migrations, projects_table),
-        routes=Routes(web=_routes),
+        routes=Routes(web=routes),
         middleware=middleware,
     )
 
@@ -131,3 +131,9 @@ async def names_in(team: Team) -> list[str]:
 async def delete_user(user: User) -> None:
     async with db.session() as session:
         await session.execute(sa.delete(User).where(User.id == user.id))
+
+
+async def forget_created_at(user: User) -> None:
+    """Leave the time of an account empty, as in one that was imported."""
+    async with db.session() as session:
+        await session.execute(sa.update(User).where(User.id == user.id).values(created_at=None))

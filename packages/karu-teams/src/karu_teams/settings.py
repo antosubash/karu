@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from karu import services_of
+from karu.auth import Ability
 
 from karu_teams.roles import EVERY_PERMISSION, MANAGE_MEMBERS, Role, checked_name
 
@@ -20,6 +22,12 @@ class Settings:
     team_roles: Mapping[str, Role]
     invitation_url: str
     """The page that the mail of an invitation links to, with ``{token}`` where the token goes."""
+
+    home: str
+    """Where people go who made or joined a team, with ``{team}`` where its slug goes."""
+
+    can_create: Ability[Any]
+    """Who may make a team on the pages."""
 
     def role(self, name: str) -> Role:
         """Return an app-wide role by its name, or raise if the app doesn't define it."""

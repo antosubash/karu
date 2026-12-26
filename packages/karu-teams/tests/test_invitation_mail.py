@@ -24,6 +24,7 @@ from karu_teams import (
 )
 
 GUEST = "guest@example.com"
+FLAG = "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f"  # of Wales
 
 
 async def _mail_for(name: str, *, language: str = "en", locales: Path | None = None) -> Message:
@@ -76,10 +77,19 @@ async def test_the_name_of_a_team_can_not_pass_for_something_else() -> None:
         assert "evil.example" not in body
         assert "ok@evil" not in body
     # A line break ends in a header, and the others hide or turn around the text.
-    message = await _mail_for("A\r\nBcc: b@example.com\x00\u202e\u200b Inc.")
+    message = await _mail_for("A\r\nBcc: b@example.com\x00\u202e Inc.")
     assert message.subject == "Shop & Co: invitation to the team “A Bcc: b@example.com Inc.”"
     assert "\x00" not in (message.text or "")
     message.to_email_message()
+
+
+@pytest.mark.parametrize(
+    "name", ["\U0001fae9", FLAG + " Cymru", "\u05e6\u05d5\u05d5\u05ea C++\u200f"]
+)
+async def test_the_mail_has_the_whole_name(name: str) -> None:
+    message = await _mail_for(name)
+    for text in (message.subject, message.text, message.html):
+        assert name in (text or "")
 
 
 async def test_a_url_of_the_apps_own() -> None:

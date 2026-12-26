@@ -16,6 +16,7 @@ from karu.auth import ApiToken, ModelUsers, MustVerifyEmail, Users
 
 __all__ = [
     "Account",
+    "AccountError",
     "account_of",
     "address_key",
     "address_of",
@@ -47,6 +48,10 @@ class Account:
         return self.is_dated and self == stored
 
 
+class AccountError(ValueError):
+    """Nothing can be stored for a user: the account is gone, or has no time in ``created_at``."""
+
+
 async def account_of(user: Any) -> Account | None:  # noqa: ANN401 - whoever is signed in
     """Return the account of a user, or None for anyone who isn't one of the app's users.
 
@@ -72,12 +77,12 @@ async def stored_user_of(user: Any) -> tuple[Account, Any]:  # noqa: ANN401 - se
     account = await account_of(user)
     stored = None if account is None else await user_with_id(account.user_id)
     if account is None or type(stored) is not type(user) or _account(stored) != account:
-        raise ValueError(
+        raise AccountError(
             f"This {type(user).__name__} is not an account that Options(users=...) finds. Save it "
             "first, or load it again if it changed since."
         )
     if not account.is_dated:
-        raise ValueError(
+        raise AccountError(
             f"This {type(user).__name__} has no date and time in created_at, so it can't be told "
             "apart from an earlier account with the same id. Fill created_at first."
         )

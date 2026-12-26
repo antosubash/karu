@@ -14,7 +14,6 @@ from teams_app import ROLES, Browser, Permission, User, add_user
 from teams_models import TEAM_ROLES, team_options
 
 from karu_teams import TeamsPackage, can, grant_role
-from karu_teams.accounts import account_of
 from karu_teams.admin import teams_pages
 
 BOTH = TeamsPackage(roles=ROLES, team_roles=TEAM_ROLES)
@@ -51,10 +50,3 @@ async def history() -> list[tuple[str, str, str | None]]:
     async with db.session() as session:
         found = await session.scalars(select(AdminChange).order_by(AdminChange.id))
         return [(change.action, change.target, change.fields) for change in found]
-
-
-async def about(user: User, **more: str) -> dict[str, str]:
-    """Return what a form about this account sends, as the page puts it there."""
-    account = await account_of(user)
-    assert account is not None
-    return {"user": account.user_id, "since": account.created_at or "", **more}

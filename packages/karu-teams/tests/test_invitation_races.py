@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
+from karu import db
+from karu.dates import now
 from karu.testing import MailFake, postgres_schema
 from karu.web import ForbiddenError
 from teams_app import Browser, User, add_user
@@ -21,15 +26,21 @@ from karu_teams import (
     InvitationError,
     Team,
     accept_invitation,
+    add_member,
     cancel_invitation,
     change_role,
+    create_team,
     delete_team,
     invitations_of,
     invite,
+    leave_team,
     members_of,
     remove_member,
     resend_invitation,
 )
+from karu_teams.invitations import forget_expired_before
+from karu_teams.models import TeamInvitation
+from karu_teams.rows import lock
 
 GUEST = "guest@example.com"
 
@@ -138,3 +149,51 @@ async def test_an_answer_while_the_team_is_deleted(race: Race) -> None:
     )
     assert deleted is None
     assert isinstance(accepted, Team | InvitationError)
+
+
+async def test_an_invitation_that_is_sent_again_right_now_is_not_forgotten(race: Race) -> None:
+    await invite(race.team, GUEST, "member", by=race.users["olga"])
+    is_locked, later = asyncio.Event(), now() + timedelta(days=38)
+
+    async def send_again() -> None:  # as resend_invitation() does it, but slowly
+        async with db.session() as session:
+            await lock(session, race.team)
+            row = (await session.scalars(sa.select(TeamInvitation))).one()
+            is_locked.set()
+            await asyncio.sleep(0.2)
+            row.expires_at = later + timedelta(days=7)
+
+    async def forget() -> int:
+        await is_locked.wait()
+        return await forget_expired_before(later)
+
+    assert await race.run(send_again, forget) == [None, 0]
+    assert len(await invitations_of(race.team)) == 1
+
+
+async def test_forgetting_and_leaving_several_teams_do_not_wait_for_each_other(race: Race) -> None:
+    olga, ann = race.users["olga"], race.users["ann"]
+    teams = [race.team] + [await create_team(olga, f"Team {number}") for number in range(5)]
+    later = now() + timedelta(days=38)
+    for team in teams:
+        await add_member(team, ann, "admin")
+
+    async def leave_all(order: int, holds: asyncio.Event) -> None:
+        async with db.transaction():
+            for team in teams[::order]:
+                await leave_team(team, ann)
+                if not holds.is_set():
+                    holds.set()
+                    await asyncio.sleep(0.1)
+
+    async def forget(holds: asyncio.Event) -> int:
+        await holds.wait()
+        return await forget_expired_before(later)
+
+    for order in (1, -1):
+        for team in teams:
+            await add_member(team, ann, "admin")
+            await invite(team, GUEST, "member", by=olga)
+        holds = asyncio.Event()
+        done = await race.run(partial(leave_all, order, holds), partial(forget, holds))
+        assert done == [None, len(teams)]

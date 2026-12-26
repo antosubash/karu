@@ -175,12 +175,13 @@ def file_size(
     *,
     precision: int = 0,
     max_precision: int | None = None,
+    decimal: bool = False,
 ) -> str:
-    """Format a byte count in 1024-based units (B, KB, MB, GB, TB, PB)."""
+    """Format a byte count in 1024-based units (B, KB, MB, GB, TB, PB), or 1000-based."""
     dec = _to_finite_decimal(bytes_count)
     return _format_scaled(
         dec,
-        step=_KILO_BINARY,
+        step=_KILO_DECIMAL if decimal else _KILO_BINARY,
         units=_FILE_SIZE_UNITS,
         unit_sep=" ",
         precision=precision,

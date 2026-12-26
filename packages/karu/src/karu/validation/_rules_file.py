@@ -36,6 +36,12 @@ UploadedFile = Annotated[
 """Pydantic field type for multipart uploads (no ``arbitrary_types_allowed`` needed)."""
 
 
+def _size(limit: int) -> str:
+    """Return a limit in the units that it was written in, so 8_000_000 is "8 MB"."""
+    decimal = limit % 1000 == 0 and limit % 1024**2 != 0
+    return file_size(limit, max_precision=2, decimal=decimal)
+
+
 def _mime_allowed(detected: str | None, allowed: tuple[str, ...]) -> bool:
     if detected is None:
         return False
@@ -128,7 +134,7 @@ class FileRule:
                 or tr(
                     "The {field} must not exceed {size}.",
                     field=ctx.label,
-                    size=file_size(self._max_bytes, max_precision=2),
+                    size=_size(self._max_bytes),
                 )
             )
         if self._mimes:

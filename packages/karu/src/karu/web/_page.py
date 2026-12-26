@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 from collections.abc import Mapping
 from html import escape
 from typing import TYPE_CHECKING
@@ -13,7 +15,7 @@ from karu.web.response import html as html_response
 if TYPE_CHECKING:
     from karu.app import App
 
-__all__ = ["built_in_page"]
+__all__ = ["BUILT_IN_STYLE_SOURCE", "built_in_page"]
 
 # The colors behind the commas are the system's, for a page shown without an app.
 _STYLE = """
@@ -38,6 +40,12 @@ nav a:first-child,button{color:var(--karu-on-accent,ButtonText);
 background:var(--karu-accent,ButtonFace);border-color:var(--karu-accent,ButtonBorder)}
 nav a:first-child:hover,button:hover{background:var(--karu-accent-hover,ButtonFace)}
 """
+
+#: What ``style-src`` of a Content-Security-Policy names to let Karu's own error pages keep their
+#: look, as in ``f"style-src 'self' {BUILT_IN_STYLE_SOURCE}"``.
+BUILT_IN_STYLE_SOURCE = (
+    f"'sha256-{base64.b64encode(hashlib.sha256(_STYLE.encode()).digest()).decode()}'"
+)
 
 
 def built_in_page(

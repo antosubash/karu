@@ -15,6 +15,7 @@ from karu._internal.errors import (
     UnauthorizedError,
     ValidationError,
 )
+from karu.web._page import BUILT_IN_STYLE_SOURCE
 from karu.web.body import ASGIReceive, BoundedReceive, Limits
 from karu.web.errors import SECRET_HEADERS, Errors, render_error, scrub_headers
 from karu.web.input import InputTransform
@@ -47,6 +48,7 @@ from karu.web.static import public_asset_handler
 from karu.web.websocket import KaruWebSocket, WebSocket, WebSocketDisconnect
 
 __all__ = [
+    "BUILT_IN_STYLE_SOURCE",
     "FORWARDED_HEADERS",
     "SECRET_HEADERS",
     "ASGIReceive",

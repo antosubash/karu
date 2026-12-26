@@ -639,7 +639,7 @@ def test_react_flash_banner_and_datetime_stay_in_sync_with_starter() -> None:
         'role="status"',
         'role="alert"',
         'aria-label={_("Dismiss")}',
-        "bottom-[max(1rem,env(safe-area-inset-bottom))]",
+        "env(safe-area-inset-bottom)",
         "pointer-events-none",
         "pointer-events-auto",
     ):

@@ -24,6 +24,7 @@ export default function Create() {
         }}
       >
         <TextField
+          name="email"
           label={_("Email")}
           type="email"
           autoComplete="username"
@@ -32,6 +33,7 @@ export default function Create() {
           errors={form.errors.email}
         />
         <TextField
+          name="password"
           label={_("Password")}
           type="password"
           autoComplete="current-password"
@@ -42,6 +44,7 @@ export default function Create() {
         <label>
           <input
             type="checkbox"
+            name="remember"
             checked={form.data.remember}
             onChange={(event) => form.setData("remember", event.target.checked)}
           />

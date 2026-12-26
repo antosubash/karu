@@ -262,6 +262,17 @@ async def test_the_accent_of_a_brand_reaches_the_button(
     assert await button.evaluate(BUTTON_WITH_ANOTHER_ACCENT) == "rgb(153, 0, 0)"
 
 
+async def _covers_nothing_for_good(page: Any, message: Any) -> None:
+    """The message is clear of the header, and of the end of the page once that is in sight."""
+    header = await page.get_by_role("banner").bounding_box()
+    await page.evaluate("scrollTo(0, document.body.scrollHeight)")
+    box = await message.bounding_box()
+    assert box["y"] >= header["y"] + header["height"]
+    last = page.get_by_role("main").locator("a:visible, button:visible, p:visible").last
+    end = await last.bounding_box()
+    assert end["y"] + end["height"] <= box["y"]
+
+
 async def _installable(page: Any) -> None:
     """The page's worker is in charge, and the browser would offer to install the app."""
     await page.evaluate("navigator.serviceWorker.ready")
@@ -330,6 +341,12 @@ async def test_a_new_app_is_installable_and_keeps_no_signed_in_page(
         await page.goto(f"{url}/dashboard")
         assert "/dashboard" not in await page.evaluate(_STORED)
         assert await offline.is_hidden()
+        await page.set_viewport_size({"width": 390, "height": 300})  # so that the page scrolls
+        await page.context.set_offline(True)
+        await offline.wait_for()
+        await _covers_nothing_for_good(page, offline)
+        await page.context.set_offline(False)
+        await page.set_viewport_size({"width": 390, "height": 844})
 
         if not ssr:  # a visit inside the page gets no answer, and the page stays
             await page.context.set_offline(True)
@@ -344,7 +361,10 @@ async def test_a_new_app_is_installable_and_keeps_no_signed_in_page(
         await without_a_connection("/dashboard")
         await page.get_by_text("You are logged in as Ada.").wait_for()
         await page.get_by_role("button", name="Log out").click()
-        await page.get_by_role("link", name="Log in").wait_for()
+        await page.get_by_role("link", name="Log in").click()
+        await page.get_by_role("button", name="Log in", exact=True).wait_for()
+        names = "Array.from(document.querySelectorAll('main input'), (input) => input.name)"
+        assert {"email", "password", "remember"} <= set(await page.evaluate(names))
         await without_a_connection("/dashboard")
         stored = await page.evaluate(_STORED)
         assert any(path.startswith("/build/") for path in stored) is not ssr
@@ -358,6 +378,7 @@ async def test_an_iphone_is_told_how_to_install_a_new_app(
 ) -> None:
     page, _, page_errors = browser_page
     help_text = page.get_by_text("open the share menu")
+    dismiss = page.get_by_role("button", name="Dismiss")
     await page.goto(ssr_app)
     assert await help_text.is_hidden()
     # Only Safari on iPhone and iPad has this.
@@ -366,4 +387,9 @@ async def test_an_iphone_is_told_how_to_install_a_new_app(
     )
     await page.reload()
     await help_text.wait_for()
+    await dismiss.click()
+    await help_text.wait_for(state="hidden")
+    await page.reload()
+    await page.wait_for_function("window.karuPwa?.state.installByHand === false")
+    assert await help_text.is_hidden()
     assert not page_errors

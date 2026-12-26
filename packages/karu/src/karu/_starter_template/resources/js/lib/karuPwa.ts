@@ -46,6 +46,8 @@ export interface KaruPwa extends EventTarget {
   offerInstall(): void;
   /** Ask to install. Call it from a click. */
   install(): Promise<boolean>;
+  /** Stop telling how to install the app by hand, on this device. */
+  dismissInstall(): void;
   /** Open the device's share menu. Call it from a click. */
   share(data?: ShareData): Promise<boolean>;
   /** Whether the server answers. */

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from contextlib import nullcontext
 from pathlib import Path
 
 from karu import Options, Routes
@@ -31,6 +33,33 @@ async def test_access_is_fail_closed_by_default() -> None:
         await sign_in(client, email="ada@example.com")
         (await client.get("/builder")).assert_forbidden()
         (await client.get("/builder/new")).assert_forbidden()
+
+
+async def test_one_network_cannot_try_account_after_account() -> None:
+    async with Browser(app_options(PagesPackage())) as client, client.refresh_database():
+        page = await client.get("/builder/login")
+        token = re.search(r'name="_token" value="([^"]+)"', page.text)
+        assert token is not None
+        for number in range(21):
+            tried = await client.post(
+                "/builder/login",
+                data={"_token": token[1], "email": f"user{number}@example.com", "password": "x"},
+            )
+            assert (tried.status_code == 429) is (number == 20)
+
+
+async def test_signing_in_does_not_start_the_limit_of_a_network_again() -> None:
+    app = app_options(PagesPackage(can_edit=anyone))
+    async with Browser(app) as client, client.refresh_database():
+        user = await create_user(client)
+        page = await client.get("/builder/login")
+        token = re.search(r'name="_token" value="([^"]+)"', page.text)
+        assert token is not None
+        form = {"_token": token[1], "email": "nobody@example.com", "password": "x"}
+        for number in range(21):
+            with client.acting_as(user) if number % 2 else nullcontext():
+                tried = await client.post("/builder/login", data=form)
+            assert (tried.status_code == 429) is (number == 20)
 
 
 async def test_custom_can_edit_predicate_checks_user_role() -> None:

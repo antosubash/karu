@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from operator import attrgetter
 
 from karu.auth import Authenticate, via
 from karu.i18n import SetLocale
@@ -12,6 +13,7 @@ from karu.middleware import (
     SecurityHeaders,
     ValidateSignature,
 )
+from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
@@ -119,7 +121,11 @@ def routes_at(
 
 def _builder_routes(router: Router) -> None:
     router.get("/login", sessions.create).name("login")
-    router.post("/login", sessions.store).name("login.store")
+    # attempt_throttled() counts one address of an account, this one network's tries of all, also
+    # those of someone who is signed in.
+    router.post("/login", sessions.store).middleware(
+        Throttle(20, 60, prefix="pages_login", key_fn=attrgetter("ip_network"))
+    ).name("login.store")
     router.post("/logout", sessions.destroy).name("logout")
     router.middleware(
         Authenticate(redirect_to=login_address),

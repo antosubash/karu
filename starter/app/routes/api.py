@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from operator import attrgetter
+
 from app.handlers import (
     api_csrf_tokens,
     api_current_users,
@@ -35,7 +37,9 @@ def register(router: Router, cfg: Config) -> None:
 def _auth_routes(router: Router) -> None:
     router.get("/csrf", api_csrf_tokens.show).name("api.auth.csrf")
     router.post("/register", api_registrations.store).name("api.auth.register")
-    router.post("/login", api_sessions.store).name("api.auth.login")
+    router.post("/login", api_sessions.store).name("api.auth.login").middleware(
+        Throttle(20, 60, prefix="login", key_fn=attrgetter("ip_network"))
+    )
     router.middleware(Authenticate()).group(_protected_auth_routes)
 
 

@@ -347,6 +347,8 @@ Access belongs to one account with one address. Someone who changes their addres
 
 Anyone can sign up with someone else's address. If your user model is a `MustVerifyEmail`, `admin:grant` asks before it lets in an account whose address was never verified. Otherwise check yourself who made the account. Run `admin:revoke` before you delete an admin's account: if your user model has no `created_at`, a new account with the same id and address would count as the old one. When you add `created_at` later, run `admin:grant` again for each admin.
 
+One network gets 20 attempts to sign in a minute, and 5 for one account. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one network.
+
 An app that already knows its admins can decide itself, with a function or an `Ability`:
 
 ```python

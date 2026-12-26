@@ -13,6 +13,7 @@ from karu._internal.clock import clock_timestamp, ensure_utc
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.json import decode_json, encode_json, encode_json_str
 from karu._internal.scope import current_unit, reading_from_primary, require_app
+from karu._internal.security_log import log_security
 from karu._internal.signing import sign_message, verify_message
 from karu.auth.contracts import (
     Authenticatable,
@@ -54,6 +55,11 @@ def hash_throttle_key(email: str, ip_net: str) -> str:
     """Return a SHA-256 hashed login throttle key scoped by email and IPv4/IPv6 /64 network."""
     normalized = f"{email.strip().lower()}|{ip_net}".encode()
     return f"login:{hashlib.sha256(normalized).hexdigest()}"
+
+
+def _who(u: Authenticatable) -> dict[str, Any]:
+    """Name an account in the log by its id, never by what the client typed."""
+    return {"user_type": user_type_name(u), "user_id": u.auth_id()}
 
 
 def redirect_intended(request: Request, fallback: str = "/", *, status: int = 303) -> Response:
@@ -334,6 +340,7 @@ class SessionGuard[U: Authenticatable]:
             candidate = await self._users.find_by_email(email)
         if candidate is None:
             await hasher.dummy_check()
+            log_security(request, "auth.login.failed")
             await self._dispatch(request, LoginFailed(email=email, user=None))
             return None
         if not isinstance(candidate, Authenticatable):
@@ -350,6 +357,7 @@ class SessionGuard[U: Authenticatable]:
                 or await hasher.check(password, current.auth_password())
             ):
                 return current
+        log_security(request, "auth.login.failed", **_who(candidate))
         await self._dispatch(request, LoginFailed(email=email, user=candidate))
         return None
 
@@ -380,6 +388,10 @@ class SessionGuard[U: Authenticatable]:
         key = hash_throttle_key(email, request.ip_network)
         quota = await limiter.attempt(key, max_attempts, decay_seconds)
         if not quota.allowed:
+            if await limiter.first_refusal(key, quota.retry_after):
+                log_security(
+                    request, "auth.login.throttled", retry_after=math.ceil(quota.retry_after)
+                )
             await self._dispatch(
                 request, LoginThrottled(email=email, retry_after=quota.retry_after)
             )

@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from karu._internal.errors import HttpError, TooManyAttemptsError
 from karu._internal.scope import get_attr_without_masking
+from karu._internal.security_log import log_security
 from karu.middleware.base import Next
 from karu.rate.limiter import RateLimiter, clamp_decay
 from karu.reverb.access import current_user_key
@@ -108,6 +109,15 @@ class Throttle:
         quota = await limiter.attempt(key, max_attempts, decay_seconds)
         if not quota.allowed:
             retry_after = max(1, math.ceil(quota.retry_after))
+            if await limiter.first_refusal(key, retry_after):
+                signed_in = current_user_key()
+                log_security(
+                    request,
+                    "http.request.throttled",
+                    limit=quota.limit,
+                    retry_after=retry_after,
+                    **({"user": signed_in} if signed_in else {}),
+                )
             raise TooManyAttemptsError(
                 retry_after=retry_after, limit=quota.limit, remaining=quota.remaining
             )

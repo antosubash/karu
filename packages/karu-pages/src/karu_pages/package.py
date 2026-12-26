@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from operator import attrgetter
 from pathlib import Path
 
 from karu import Registrar, require_app, services_of
@@ -103,7 +104,9 @@ class PagesPackage:
     """Pass your app's ``StartSession`` if it uses a custom store or cookie settings."""
 
     form_throttle: Throttle | None = field(
-        default_factory=lambda: Throttle(10, 600, prefix="karu-pages-forms")
+        default_factory=lambda: Throttle(
+            10, 600, prefix="karu-pages-forms", key_fn=attrgetter("ip_network")
+        )
     )
     """How often one network may send contact forms: 10 in 10 minutes. ``None`` for no limit."""
 

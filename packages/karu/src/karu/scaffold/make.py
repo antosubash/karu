@@ -350,11 +350,29 @@ class MakeTestCommand(SimpleMake):
         conftest = resolve_app_root(c.app) / "tests" / "conftest.py"
         shared = conftest.is_file() and "def client(" in conftest.read_text(encoding="utf-8")
         stub = _stubs.TEST_WITH_CLIENT if shared and c.params["directory"] is None else _stubs.TEST
-        return stub.format(name=name, snake=snake.removeprefix("test_"))
+        snake = snake.removeprefix("test_")
+        return stub.format(name=name, snake=snake, path=_tested_path(c, snake))
 
     def hint(self, name: str, snake: str) -> str | None:
         del name, snake
         return "Run it with: uv run pytest"
+
+
+def _tested_path(c: ConsoleContext, snake: str) -> str:
+    """The page or endpoint of the handler of that name, or ``/up`` without such a route."""
+    modules = {f"app.handlers.{snake}", f"app.handlers.api_{snake}"}
+    paths = [
+        route.pattern.raw
+        for route in c.require_app()._router.routes
+        if "GET" in route.methods
+        and "{" not in route.pattern.raw
+        and getattr(route.handler, "__module__", None) in modules
+    ]
+    if paths:
+        return paths[0]
+    if any((resolve_app_root(c.app) / "app" / "handlers").glob(f"*{snake}.py")):
+        c.warning(f"No GET route leads to the {snake} handler yet, so the test only requests /up.")
+    return "/up"
 
 
 class MakeEventCommand(SimpleMake):

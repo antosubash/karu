@@ -476,3 +476,116 @@ msgstr "El cuerpo de la solicitud debe ser JSON válido."
 
 msgid "Request body must be a JSON object."
 msgstr "El cuerpo de la solicitud debe ser un objeto JSON."
+
+msgid "Manual snapshot"
+msgstr "Instantánea manual"
+
+msgid "Before edit"
+msgstr "Antes de editar"
+
+msgid "Before publish"
+msgstr "Antes de publicar"
+
+msgid "Before unpublish"
+msgstr "Antes de despublicar"
+
+msgid "Before delete"
+msgstr "Antes de eliminar"
+
+msgid "Before sync"
+msgstr "Antes de sincronizar"
+
+msgid "Before restore"
+msgstr "Antes de restaurar"
+
+msgid "Snapshots"
+msgstr "Instantáneas"
+
+msgid "Snapshots & Rollback"
+msgstr "Instantáneas y reversión"
+
+msgid "Automatic point-in-time backups taken before edits, publishes, deletes, syncs, and restores. Restoring always takes a safety snapshot first."
+msgstr "Copias de seguridad automáticas tomadas antes de editar, publicar, eliminar, sincronizar y restaurar. Restaurar siempre crea primero una copia de seguridad."
+
+msgid "Optional backup note…"
+msgstr "Nota de respaldo opcional…"
+
+msgid "Snapshot all entries"
+msgstr "Crear instantánea de todas las entradas"
+
+msgid "All collections"
+msgstr "Todas las colecciones"
+
+msgid "Filter by slug…"
+msgstr "Filtrar por slug…"
+
+msgid "Clear filters"
+msgstr "Limpiar filtros"
+
+msgid "Grouped Backup & Sync Batches"
+msgstr "Lotes agrupados de respaldo y sincronización"
+
+msgid "entry(s)"
+msgstr "entrada(s)"
+
+msgid "Inspect"
+msgstr "Inspeccionar"
+
+msgid "Roll back batch"
+msgstr "Revertir lote"
+
+msgid "Snapshot"
+msgstr "Instantánea"
+
+msgid "Entry"
+msgstr "Entrada"
+
+msgid "Reason"
+msgstr "Motivo"
+
+msgid "Visual blocks"
+msgstr "Bloques visuales"
+
+msgid "Restore"
+msgstr "Restaurar"
+
+msgid "No snapshots yet."
+msgstr "Todavía no hay instantáneas."
+
+msgid "Save snapshot"
+msgstr "Guardar instantánea"
+
+msgid "Snapshot saved."
+msgstr "Instantánea guardada."
+
+msgid "Snapshot not found."
+msgstr "Instantánea no encontrada."
+
+msgid "Snapshot preview"
+msgstr "Vista previa de instantánea"
+
+msgid "Back to snapshots"
+msgstr "Volver a instantáneas"
+
+msgid "There are no entries to snapshot yet."
+msgstr "Todavía no hay entradas para crear instantáneas."
+
+msgid "Saved %(count)d snapshot(s) under batch %(batch)s."
+msgstr "Se guardaron %(count)d instantánea(s) en el lote %(batch)s."
+
+msgid "Restored '%(title)s' from snapshot #%(id)d."
+msgstr "Se restauró '%(title)s' desde la instantánea #%(id)d."
+
+msgid "Rolled back %(count)d entry(s) from batch %(batch)s."
+msgstr "Se revirtieron %(count)d entrada(s) del lote %(batch)s."
+
+msgid "Entry deleted. A backup snapshot was saved in Snapshots."
+msgstr "Entrada eliminada. Se guardó una copia de seguridad en Instantáneas."
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Next"
+msgstr "Siguiente"
+
+

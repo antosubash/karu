@@ -21,6 +21,11 @@
         <button type="submit" class="kc-btn kc-btn-primary">{{ _("Publish") }}</button>
       </form>
     {% endif %}
+    <a class="kc-btn" href="{{ route('content.snapshots.index') }}?entry_id={{ entry.id }}">{{ _("Snapshots") }}</a>
+    <form method="post" action="{{ route('content.entries.snapshots.store', entry.id) }}" class="kc-inline-form">
+      <input type="hidden" name="_token" value="{{ csrf_token() }}">
+      <button type="submit" class="kc-btn">{{ _("Save snapshot") }}</button>
+    </form>
     {% if enable_newsletter %}
       <form method="post" action="{{ route('content.entries.issues.store', entry.id) }}" class="kc-inline-form">
         <input type="hidden" name="_token" value="{{ csrf_token() }}">

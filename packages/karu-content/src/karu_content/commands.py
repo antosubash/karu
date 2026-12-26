@@ -182,3 +182,123 @@ class SendIssueCommand:
             raise click.ClickException(str(exc)) from exc
         c.info(f"Queued newsletter issue {issue_id} for {count} confirmed subscriber(s).")
         return 0
+
+
+class ListSnapshotsCommand:
+    """List stored content snapshots."""
+
+    name = "content:snapshots"
+    description = "List content snapshots (filterable by collection, slug, or batch)."
+    params = (
+        click.Option(["--collection"], default="", help="Filter by collection slug."),
+        click.Option(["--slug"], default="", help="Filter by entry slug."),
+        click.Option(["--batch"], default="", help="Filter by snapshot batch ID."),
+        click.Option(["--limit"], type=int, default=50, help="Maximum snapshots to show."),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        from karu_content.snapshots import list_snapshots
+
+        snaps = await list_snapshots(
+            collection_slug=str(c.params["collection"] or "") or None,
+            slug=str(c.params["slug"] or "") or None,
+            batch_id=str(c.params["batch"] or "") or None,
+            limit=int(c.params["limit"]),
+        )
+        if not snaps:
+            c.info("No snapshots found.")
+            return 0
+        rows = [
+            (
+                str(s.id),
+                f"{s.collection_slug}/{s.slug}",
+                s.locale,
+                s.reason,
+                s.batch_id or "-",
+                s.status,
+            )
+            for s in snaps
+        ]
+        c.table(("ID", "Entry", "Locale", "Reason", "Batch", "Status"), rows)
+        return 0
+
+
+class CreateSnapshotCommand:
+    """Take a manual snapshot of one entry or all entries."""
+
+    name = "content:snapshot"
+    description = "Create a manual snapshot for one entry (collection/slug) or all entries."
+    params = (
+        click.Argument(["target"], required=False, default=""),
+        click.Option(["--collection"], default="", help="Snapshot all entries in one collection."),
+        click.Option(["--locale"], default="", help="Locale when targeting a single entry."),
+        click.Option(["--note"], default="", help="Optional snapshot note."),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        from karu_content.snapshots import create_snapshot, snapshot_all_entries
+
+        target = str(c.params["target"] or "").strip()
+        note = str(c.params["note"] or "").strip()
+        col_opt = str(c.params["collection"] or "").strip()
+        if target:
+            if "/" not in target:
+                raise click.ClickException("Target must be in 'collection/slug' format.")
+            col_slug, entry_slug = target.split("/", 1)
+            default_locale = services_of(Settings).default_locale
+            locale = normalize_locale(str(c.params["locale"] or ""), default=default_locale)
+            async with db.session(read_only=True) as session:
+                entry = (
+                    await session.scalars(
+                        sa.select(ContentEntry).where(
+                            ContentEntry.collection_slug == col_slug.strip(),
+                            ContentEntry.locale == locale,
+                            ContentEntry.slug == entry_slug.strip(),
+                        )
+                    )
+                ).first()
+            if entry is None:
+                raise click.ClickException(f"Entry {target} ({locale}) not found.")
+            snap = await create_snapshot(entry.id, note=note, reason="manual")
+            c.info(f"Saved snapshot #{snap.id} for {entry.collection_slug}/{entry.slug}.")
+            return 0
+
+        batch_id, snaps = await snapshot_all_entries(
+            collection_slug=col_opt or None,
+            note=note or "CLI manual snapshot",
+            reason="manual",
+        )
+        if batch_id is None:
+            c.info("No entries to snapshot.")
+            return 0
+        c.info(f"Saved {len(snaps)} snapshot(s) under batch {batch_id}.")
+        return 0
+
+
+class RollbackSnapshotCommand:
+    """Restore a single snapshot ID or an entire snapshot batch ID."""
+
+    name = "content:rollback"
+    description = "Restore a content snapshot by ID or roll back a snapshot batch ID."
+    params = (click.Argument(["target"]),)
+
+    async def handle(self, c: ConsoleContext) -> int:
+        from karu.db import NotFoundError
+
+        from karu_content.snapshots import (
+            SnapshotRestoreError,
+            restore_batch,
+            restore_snapshot,
+        )
+
+        target = str(c.params["target"] or "").strip()
+        try:
+            if target.isascii() and target.isdigit():
+                entry, _safety = await restore_snapshot(int(target))
+                c.info(f"Restored {entry.collection_slug}/{entry.slug} from snapshot #{target}.")
+            else:
+                report = await restore_batch(target)
+                c.info(f"Rolled back {len(report.restored)} entry(s) from batch {report.batch_id}.")
+        except (NotFoundError, SnapshotRestoreError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        return 0

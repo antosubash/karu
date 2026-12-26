@@ -88,6 +88,32 @@ def _define_content_newsletter_deliveries(t: Blueprint) -> None:
     t.unique("issue_id", "subscriber_id", name="uq_content_deliveries_issue_sub")
 
 
+def _define_content_entry_snapshots(t: Blueprint) -> None:
+    t.id()
+    t.big_integer("entry_id").nullable().index()
+    t.string("batch_id", 64).nullable().index()
+    t.string("reason", 32).default("manual").index()
+    t.string("note", 255).default("")
+    t.string("collection_slug", 80).index()
+    t.string("title", 255)
+    t.string("slug", 180).index()
+    t.string("locale", 16).default("en").index()
+    t.text("summary").default("")
+    t.string("body_format", 16).default("markdown")
+    t.text("body_markdown").default("")
+    t.json("blocks")
+    t.json("fields")
+    t.json("tags")
+    t.string("cover_image", 500).default("")
+    t.string("status", 32).default("draft")
+    t.timestamp_tz("published_at").nullable()
+    t.timestamp_tz("publish_at").nullable()
+    t.string("author_id", 128).nullable().index()
+    t.string("author_name", 160).default("")
+    t.integer("reading_minutes").default(1)
+    t.timestamps_tz()
+
+
 async def _create_content(schema: Schema) -> None:
     await schema.create("content_entries", _define_content_entries)
     await schema.create("content_tags", _define_content_tags)
@@ -95,6 +121,7 @@ async def _create_content(schema: Schema) -> None:
     await schema.create("content_subscribers", _define_content_subscribers)
     await schema.create("content_newsletter_issues", _define_content_newsletter_issues)
     await schema.create("content_newsletter_deliveries", _define_content_newsletter_deliveries)
+    await schema.create("content_entry_snapshots", _define_content_entry_snapshots)
 
 
 MIGRATIONS: tuple[Migration, ...] = (

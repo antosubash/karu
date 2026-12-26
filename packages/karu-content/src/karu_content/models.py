@@ -135,3 +135,37 @@ class NewsletterDelivery(orm.Timestamps, Base):
     status: Mapped[str] = mapped_column(default="queued")
     sent_at: Mapped[datetime | None] = mapped_column(orm.UtcDateTime, default=None)
     error: Mapped[str] = mapped_column(default="")
+
+
+class ContentSnapshot(orm.Timestamps, Base):
+    """A point-in-time snapshot of a ``ContentEntry`` for automatic backup and rollback."""
+
+    __tablename__ = "content_entry_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    collection_slug: Mapped[str]
+    title: Mapped[str]
+    slug: Mapped[str]
+    locale: Mapped[str] = mapped_column(default="en")
+    entry_id: Mapped[int | None] = mapped_column(default=None)
+    batch_id: Mapped[str | None] = mapped_column(default=None)
+    reason: Mapped[str] = mapped_column(default="manual")
+    note: Mapped[str] = mapped_column(default="")
+    summary: Mapped[str] = mapped_column(default="")
+    body_format: Mapped[str] = mapped_column(default="markdown")
+    body_markdown: Mapped[str] = mapped_column(default="")
+    blocks: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
+    fields: Mapped[dict[str, Any]] = mapped_column(orm.Json, default_factory=dict)
+    tags: Mapped[list[str]] = mapped_column(orm.Json, default_factory=list)
+    cover_image: Mapped[str] = mapped_column(default="")
+    status: Mapped[str] = mapped_column(default="draft")
+    published_at: Mapped[datetime | None] = mapped_column(orm.UtcDateTime, default=None)
+    publish_at: Mapped[datetime | None] = mapped_column(orm.UtcDateTime, default=None)
+    author_id: Mapped[str | None] = mapped_column(default=None)
+    author_name: Mapped[str] = mapped_column(default="")
+    reading_minutes: Mapped[int] = mapped_column(default=1)
+
+    @property
+    def is_visual(self) -> bool:
+        """Return whether the snapshotted entry used inline Page Builder blocks."""
+        return self.body_format == "blocks"

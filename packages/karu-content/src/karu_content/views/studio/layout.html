@@ -13,6 +13,7 @@
         <a class="kc-brand" href="{{ route('content.index') }}">{{ brand.name }} · {{ _("Content Studio") }}</a>
         <nav class="kc-nav" aria-label="{{ _('Studio navigation') }}">
           <a href="{{ route('content.index') }}"{% if active_nav == 'entries' %} class="is-active"{% endif %}>{{ _("Entries") }}</a>
+          <a href="{{ route('content.snapshots.index') }}"{% if active_nav == 'snapshots' %} class="is-active"{% endif %}>{{ _("Snapshots") }}</a>
           <a href="{{ route('content.tags.index') }}"{% if active_nav == 'tags' %} class="is-active"{% endif %}>{{ _("Tags") }}</a>
           {% if enable_newsletter %}
             <a href="{{ route('content.issues.index') }}"{% if active_nav == 'issues' %} class="is-active"{% endif %}>{{ _("Newsletter") }}</a>

@@ -20,6 +20,7 @@ from karu_content.events import EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
+from karu_content.snapshots import detach_entry_snapshots, record_snapshot
 from karu_content.sync_markdown import sync_entry_tags
 from karu_content.urls import address, entry_public_url, parse_positive_int64
 
@@ -366,6 +367,14 @@ async def update(request: Request) -> Response:
                     submitted=submitted,
                 )
 
+            actor_id, _actor_name = _actor_info()
+            await record_snapshot(
+                session,
+                entry,
+                reason="before_update",
+                author_id=actor_id,
+                max_snapshots=settings.max_snapshots_per_entry,
+            )
             entry.title = title[:255]
             entry.slug = clean_slug
             entry.summary = summary
@@ -406,15 +415,31 @@ async def update(request: Request) -> Response:
 
 
 async def destroy(request: Request) -> Response:
-    """Permanently delete a content entry."""
+    """Delete a content entry after recording an automatic pre-delete safety snapshot."""
     entry_id = parse_positive_int64(request, "entry", _("Entry not found."))
+    settings = services_of(Settings)
+    actor_id, _actor_name = _actor_info()
     async with db.session() as session:
         entry = await session.get(ContentEntry, entry_id)
         if entry is None:
             raise NotFoundError(_("Entry not found."))
+        await detach_entry_snapshots(session, entry.id)
+        await record_snapshot(
+            session,
+            entry,
+            reason="before_delete",
+            note="Auto-snapshot before entry deletion",
+            author_id=actor_id,
+            max_snapshots=settings.max_snapshots_per_entry,
+            detach_entry=True,
+        )
         await session.delete(entry)
         await session.flush()
     await bump_content_cache_generation()
+    request.session.flash(
+        "content_status",
+        _("Entry deleted. A backup snapshot was saved in Snapshots."),
+    )
     return redirect(address("index"), status=303)
 
 

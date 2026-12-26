@@ -18,9 +18,12 @@ from karu_pages.blocks import is_valid_locale, normalize_locale
 
 from karu_content.collections import Collection, default_collections
 from karu_content.commands import (
+    CreateSnapshotCommand,
     ListEntriesCommand,
+    ListSnapshotsCommand,
     ListSubscribersCommand,
     PublishEntryCommand,
+    RollbackSnapshotCommand,
     ScheduleRunContentCommand,
     SendIssueCommand,
     SyncContentCommand,
@@ -69,6 +72,9 @@ class ContentPackage:
     cache_ttl: int = 300
     """Public page and feed cache TTL in seconds via ``karu.cache`` (``0`` disables caching)."""
 
+    max_snapshots_per_entry: int = 50
+    """Automatic revision retention cap per entry (``0`` keeps all snapshots indefinitely)."""
+
     enable_newsletter: bool = True
     """Enable public newsletter signups, double opt-in, unsubscribe, and issue sending."""
 
@@ -108,6 +114,8 @@ class ContentPackage:
             problems.append(ValueError("ContentPackage feed_limit must be between 1 and 100."))
         if self.cache_ttl < 0:
             problems.append(ValueError("ContentPackage cache_ttl must be >= 0."))
+        if self.max_snapshots_per_entry < 0:
+            problems.append(ValueError("ContentPackage max_snapshots_per_entry must be >= 0."))
         if self.from_email is not None:
             try:
                 Address(self.from_email, self.from_name)
@@ -168,6 +176,7 @@ class ContentPackage:
             per_page=self.per_page,
             feed_limit=self.feed_limit,
             cache_ttl=self.cache_ttl,
+            max_snapshots_per_entry=self.max_snapshots_per_entry,
             enable_newsletter=self.enable_newsletter,
             newsletter_path=nl_prefix,
             require_double_opt_in=self.require_double_opt_in,
@@ -186,6 +195,9 @@ class ContentPackage:
             ScheduleRunContentCommand(),
             ListSubscribersCommand(),
             SendIssueCommand(),
+            ListSnapshotsCommand(),
+            CreateSnapshotCommand(),
+            RollbackSnapshotCommand(),
         )
         r.schedule(_register_schedule)
         r.views("content", _HERE / "views")

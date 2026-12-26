@@ -33,6 +33,7 @@ class SyncReport:
     skipped: int = 0
     pruned: int = 0
     errors: tuple[str, ...] = ()
+    batch_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +222,11 @@ async def sync_markdown_dir(
     newly_published: list[EntryPublished] = []
     now = dates.now()
 
+    from karu_content.snapshots import detach_entry_snapshots, new_batch_id, record_snapshot
+
+    sync_batch_id = new_batch_id("sync")
+    snapshotted_any = False
+
     async with db.session() as session:
         for item in scanned:
             collection = settings.collection(item.collection_slug)
@@ -254,11 +260,14 @@ async def sync_markdown_dir(
                 now=now,
                 errors=errors,
                 newly_published=newly_published,
+                sync_batch_id=sync_batch_id,
+                max_snapshots=settings.max_snapshots_per_entry,
             )
             if res == "created":
                 created += 1
             elif res == "updated":
                 updated += 1
+                snapshotted_any = True
 
         if prune:
             synced_rows = list(
@@ -270,6 +279,17 @@ async def sync_markdown_dir(
             )
             for row in synced_rows:
                 if row.source_path not in seen_paths:
+                    await detach_entry_snapshots(session, row.id)
+                    await record_snapshot(
+                        session,
+                        row,
+                        reason="before_sync",
+                        note=f"Auto-snapshot before pruning {row.source_path}",
+                        batch_id=sync_batch_id,
+                        max_snapshots=settings.max_snapshots_per_entry,
+                        detach_entry=True,
+                    )
+                    snapshotted_any = True
                     await session.delete(row)
                     pruned += 1
 
@@ -286,6 +306,7 @@ async def sync_markdown_dir(
         skipped=skipped,
         pruned=pruned,
         errors=tuple(errors),
+        batch_id=sync_batch_id if snapshotted_any else None,
     )
 
 
@@ -303,6 +324,8 @@ async def _upsert_markdown_entry(
     now: datetime,
     errors: list[str],
     newly_published: list[EntryPublished],
+    sync_batch_id: str,
+    max_snapshots: int,
 ) -> str | None:
     title = str(meta.get("title") or stem.replace("-", " ").title()).strip()[:255]
     raw_slug = str(meta.get("slug") or stem).strip()
@@ -381,9 +404,19 @@ async def _upsert_markdown_entry(
             newly_published.append(EntryPublished(entry.id, collection.slug, clean_slug, title))
         return "created"
 
+    from karu_content.snapshots import record_snapshot
+
     was_published = existing.status == "published"
     try:
         async with session.begin_nested():
+            await record_snapshot(
+                session,
+                existing,
+                reason="before_sync",
+                note=f"Auto-snapshot before syncing {rel_path}",
+                batch_id=sync_batch_id,
+                max_snapshots=max_snapshots,
+            )
             existing.collection_slug = collection.slug
             existing.title = title
             existing.slug = clean_slug

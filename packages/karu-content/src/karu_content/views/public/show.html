@@ -6,6 +6,11 @@
 {% endblock %}
 {% block content %}
 <article class="kc-narrow">
+  {% if snapshot_preview %}
+  <div class="kc-alert kc-alert-ok" role="status">
+    <strong>{{ _("Snapshot preview") }} #{{ snapshot_preview.id }}</strong> · {{ snapshot_preview.reason_label }} · <a href="{{ snapshot_preview.back_url }}">{{ _("Back to snapshots") }}</a>
+  </div>
+  {% endif %}
   <p><a href="{{ collection_url }}">&larr; {{ collection.label }}</a></p>
   <h1>{{ entry.title }}</h1>
   <div class="kc-meta">

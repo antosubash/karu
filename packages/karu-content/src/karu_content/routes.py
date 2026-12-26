@@ -19,6 +19,7 @@ from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
 from karu_content.collections import Collection
 from karu_content.handlers import (
+    batch_restores,
     entries,
     entry_blocks,
     entry_issues,
@@ -28,7 +29,10 @@ from karu_content.handlers import (
     public,
     public_newsletter,
     publications,
+    restores,
     sessions,
+    snapshot_previews,
+    snapshots,
     subscribers,
     tags,
 )
@@ -109,8 +113,19 @@ def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
     router.post("/entries/{entry}/delete", entries.destroy).name("entries.destroy")
     router.get("/entries/{entry}/blocks", entry_blocks.edit).name("entries.blocks.edit")
     router.put("/entries/{entry}/blocks", entry_blocks.update).name("entries.blocks.update")
+    router.post("/entries/{entry}/snapshots", snapshots.store).name("entries.snapshots.store")
     router.post("/entries/{entry}/publish", publications.store).name("publications.store")
     router.post("/entries/{entry}/unpublish", publications.destroy).name("publications.destroy")
+
+    router.get("/snapshots", snapshots.index).name("snapshots.index")
+    router.post("/snapshots", snapshots.store).name("snapshots.store_all")
+    router.post("/snapshots/batches/{batch}/restore", batch_restores.store).name(
+        "batch_restores.store"
+    )
+    router.get("/snapshots/{snapshot}/preview", snapshot_previews.show).name(
+        "snapshot_previews.show"
+    )
+    router.post("/snapshots/{snapshot}/restore", restores.store).name("restores.store")
 
     router.get("/tags", tags.index).name("tags.index")
     router.post("/tags", tags.store).name("tags.store")

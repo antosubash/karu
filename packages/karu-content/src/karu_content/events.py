@@ -63,6 +63,16 @@ class NewsletterSent:
     failed_count: int
 
 
+@dataclass(frozen=True, slots=True)
+class ContentSnapshotRestored:
+    """Dispatched after a single snapshot or snapshot batch is restored."""
+
+    snapshot_id: int | None
+    batch_id: str | None
+    keys: tuple[str, ...]
+    actor_id: str | None = None
+
+
 async def emit(event: object) -> None:
     """Dispatch ``event`` through the current app's event dispatcher."""
     await require_app("karu_content").events.dispatch(event)

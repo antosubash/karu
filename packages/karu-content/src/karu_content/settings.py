@@ -26,6 +26,7 @@ class Settings:
     per_page: int
     feed_limit: int
     cache_ttl: int
+    max_snapshots_per_entry: int
     enable_newsletter: bool
     newsletter_path: str
     require_double_opt_in: bool

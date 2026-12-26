@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karu import db, services_of
+from karu.auth import user
 from karu.db import NotFoundError
 from karu.i18n import gettext as _
 from karu.web import Request, Response, json_response
@@ -12,6 +13,8 @@ from karu_pages.studio import editor_view
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.models import ContentEntry
+from karu_content.settings import Settings
+from karu_content.snapshots import record_snapshot
 from karu_content.urls import address, entry_public_url, parse_positive_int64
 
 
@@ -49,6 +52,9 @@ async def edit(request: Request) -> Response:
             "save": address("entries.blocks.update", entry.id),
             "publish": address("publications.store", entry.id),
             "unpublish": address("publications.destroy", entry.id),
+            "snapshots": f"{address('snapshots.index')}?entry_id={entry.id}",
+            "snapshots_page": address("snapshots.index"),
+            "create_snapshot": address("entries.snapshots.store", entry.id),
             "public": str(record["public_url"]),
             "index": address("entries.edit", entry.id),
         },
@@ -76,6 +82,7 @@ async def update(request: Request) -> Response:
 
     raw_blocks = payload.get("blocks", [])
     pages_settings = services_of(PagesSettings)
+    settings = services_of(Settings)
 
     try:
         validated = validate_blocks(raw_blocks, registry=pages_settings.registry)
@@ -85,10 +92,19 @@ async def update(request: Request) -> Response:
             status=422,
         )
 
+    current = user()
+    actor_id = str(current.auth_id()) if current is not None else None
     async with db.session() as session:
         entry = await session.get(ContentEntry, entry_id)
         if entry is None:
             raise NotFoundError(_("Entry not found."))
+        await record_snapshot(
+            session,
+            entry,
+            reason="before_update",
+            author_id=actor_id,
+            max_snapshots=settings.max_snapshots_per_entry,
+        )
         entry.body_format = "blocks"
         entry.blocks = validated
         if isinstance(payload.get("title"), str) and payload["title"].strip():

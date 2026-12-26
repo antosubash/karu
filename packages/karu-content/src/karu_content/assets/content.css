@@ -224,3 +224,12 @@ input, select, textarea { font: inherit; }
   }
   input:not([type="checkbox"], [type="radio"], [type="hidden"]), select { min-height: 2.75rem; }
 }
+
+/* Pictures and tables of Markdown, and the studio's picture picker. */
+.kc-prose img { max-width: 100%; height: auto; }
+.kc-prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.kc-prose th, .kc-prose td { border: 1px solid var(--kc-border); padding: 0.35rem 0.6rem; }
+.kc-media { width: min(40rem, calc(100vw - 2rem)); background: var(--kc-surface); color: var(--kc-text); border: 1px solid var(--kc-border); border-radius: var(--kc-radius); }
+.kc-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.5rem; }
+.kc-media-grid button { padding: 0; border: 1px solid var(--kc-border); background: none; cursor: pointer; }
+.kc-media-grid img { display: block; width: 100%; height: 6rem; object-fit: cover; }

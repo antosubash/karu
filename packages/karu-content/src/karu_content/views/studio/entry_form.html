@@ -101,6 +101,7 @@
 
   <div class="kc-form-group">
     <label for="body_markdown">{{ _("Markdown body") }}</label>
+    {% if media_library %}<button type="button" class="kc-btn" data-kc-media-open>{{ _("Insert picture") }}</button>{% endif %}
     <textarea id="body_markdown" name="body_markdown" rows="12" class="kc-textarea">{{ sub.get('body_markdown', entry.body_markdown if entry else '') }}</textarea>
   </div>
 
@@ -119,6 +120,8 @@
     {% endif %}
   </div>
 </form>
+
+{% if media_library %}{% include "content::studio/media" %}{% endif %}
 
 {% if entry %}
 <p><a class="kc-btn kc-btn-danger" href="{{ route('content.entries.delete', entry.id) }}">{{ _("Delete entry") }}</a></p>

@@ -19,6 +19,7 @@ from karu_content.collections import Collection, cover_image_url, validate_custo
 from karu_content.drafts import mark_saved, take_saved
 from karu_content.events import EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
+from karu_content.media import media_context
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.newsletter import create_issue_from_entry
 from karu_content.publishing import publish_entry, unpublish_entry
@@ -159,6 +160,7 @@ async def create(request: Request) -> Response:
         "content::studio/entry_form",
         {
             **_studio_nav(request, "entries"),
+            **await media_context(),
             "entry": None,
             "collection": collection,
             "tags": tags,
@@ -312,6 +314,7 @@ async def edit(request: Request) -> Response:
         "content::studio/entry_form",
         {
             **_studio_nav(request, "entries"),
+            **await media_context(),
             "entry": entry,
             "collection": collection,
             "tags": tags,
@@ -517,6 +520,7 @@ async def _render_form_error(
         "content::studio/entry_form",
         {
             **_studio_nav(request, "entries"),
+            **await media_context(),
             "entry": entry,
             "collection": collection,
             "tags": tags,

@@ -13,6 +13,7 @@ from karu.web import Request, Response, redirect
 from karu_content.drafts import mark_saved
 from karu_content.handlers.entries import _studio_nav
 from karu_content.markdown import render_markdown
+from karu_content.media import media_context
 from karu_content.models import NewsletterIssue, Subscriber
 from karu_content.urls import address, parse_positive_int64
 
@@ -51,6 +52,7 @@ async def create(request: Request) -> Response:
         "content::studio/issue_form",
         {
             **_studio_nav(request, "issues"),
+            **await media_context(),
             "issue": None,
             "errors": {},
             "form_action": address("issues.store"),
@@ -69,6 +71,7 @@ async def store(request: Request) -> Response:
             "content::studio/issue_form",
             {
                 **_studio_nav(request, "issues"),
+                **await media_context(),
                 "issue": None,
                 "submitted": {
                     "subject": subject,
@@ -143,6 +146,7 @@ async def edit(request: Request) -> Response:
         "content::studio/issue_form",
         {
             **_studio_nav(request, "issues"),
+            **await media_context(),
             "issue": issue,
             "confirmed_count": confirmed_count,
             "errors": {},
@@ -168,6 +172,7 @@ async def update(request: Request) -> Response:
                 "content::studio/issue_form",
                 {
                     **_studio_nav(request, "issues"),
+                    **await media_context(),
                     "issue": issue,
                     "submitted": {
                         "subject": subject,

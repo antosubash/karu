@@ -68,7 +68,7 @@ def test_the_steps_turn_push_on(tmp_path: Path) -> None:
     bootstrap = app / "app/bootstrap.py"
     _, migrations, pwa, _ = (line.strip() for line in options.strip().splitlines())
     _replace(bootstrap, "migrations=MIGRATIONS,", migrations)
-    _replace(bootstrap, "pwa=PWA(),", pwa)
+    _replace(bootstrap, 'pwa=PWA(start_url="/dashboard"),', pwa)
     imports = "from karu.notification import push_subscriptions_migration\nfrom karu.pwa import"
     _replace(bootstrap, "from karu.pwa import", imports)
 

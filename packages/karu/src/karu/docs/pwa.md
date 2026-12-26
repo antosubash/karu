@@ -238,12 +238,12 @@ The files don't go to your server by themselves. The device sends them to `/_kar
 Push notifications reach people who have your app closed. New apps don't have them, because they need another package and people have to be asked. These steps add them to an app with a login, such as one from `karu new --auth`:
 
 1. Install the extra: `uv add "karu[push]"`.
-2. In `app/bootstrap.py`, change two of the `Options`: add the migration that makes the table of devices, and name the path of step 3. Import `push_subscriptions_migration` from `karu.notification`:
+2. In `app/bootstrap.py`, change two of the `Options`: add the migration that makes the table of devices, and name the path of step 3. Import `push_subscriptions_migration` from `karu.notification`: An app with a login from `karu new` has `start_url="/dashboard"` in `PWA()`: keep it.
 
     ```python
     Options(
         migrations=(*MIGRATIONS, push_subscriptions_migration()),
-        pwa=PWA(push="/push-subscriptions"),
+        pwa=PWA(start_url="/dashboard", push="/push-subscriptions"),
     )
     ```
 

@@ -74,6 +74,8 @@ async def test_a_user_makes_a_team_and_invites_another(client: TestClient) -> No
 
         role = await team_role(made.team, guest)
         assert role is not None and role.name == TEAM_MEMBER
+        with client.as_browser(), client.acting_as(owner):
+            (await client.get("/dashboard")).assert_ok().assert_see("Acme")
 '''
 
 _PANEL_TEST = """
@@ -102,6 +104,47 @@ _STANDARDS_COMMENT = """    contract_app_structure(client.app, exempt=())
 #
 #     def test_records_of_teams_are_kept_apart() -> None:
 #         contract_team_models(Base)
+"""
+
+# The team pages are not of React, so their links load in full.
+_DASHBOARD_TSX = """        </p>
+        <h2 className="mt-8 text-xl font-bold text-ink">{_("Your teams")}</h2>
+        {teams.length > 0 ? (
+          <ul className="mt-2">
+            {teams.map((team) => (
+              <li key={team.slug}>
+                <a
+                  href={`/teams/${team.slug}/members`}
+                  className="inline-flex min-h-11 items-center font-medium text-accent hover:underline"
+                >
+                  {team.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-ink-muted">{_("Make a team, and invite people to it.")}</p>
+        )}
+        <a
+          href="/teams/new"
+          className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-accent px-5 font-semibold text-on-accent hover:bg-accent-hover"
+        >
+          {_("Make a team")}
+        </a>
+"""  # noqa: E501 - TSX
+
+_DASHBOARD_HTML = """\
+  <h2>{{ _("Your teams") }}</h2>
+  {% if teams %}
+  <ul>
+    {% for team in teams %}
+    <li><a href="{{ route_path('teams.members.index', team.slug) }}">{{ team.name }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">{{ _("Make a team, and invite people to it.") }}</p>
+  {% endif %}
+  <p><a class="button" href="{{ route_path('teams.create') }}">{{ _("Make a team") }}</a></p>
 """
 
 _PANEL_RULES = (
@@ -140,6 +183,66 @@ _LINKS = {
         '  <a href="{{ route_path(\'teams.index\') }}">{{ _("Teams") }}</a>\n',
     ),
 }
+
+
+_DASHBOARD = "app/handlers/dashboard.py"
+_DASHBOARD_TEAMS = (
+    '[{"name": m.team.name, "slug": m.team.slug} for m in await teams_of(signed_in())]'
+)
+
+
+def _dashboard_edits(*, react: bool) -> tuple[Edit, ...]:
+    """List the user's teams on the dashboard, or point them to making one."""
+    if react:
+        return (
+            Edit(
+                _DASHBOARD,
+                "from karu import inertia\n",
+                "from karu import inertia\nfrom karu.auth import user as signed_in\n",
+            ),
+            Edit(
+                _DASHBOARD,
+                "from karu.web import Request, Response\n",
+                "from karu.web import Request, Response\nfrom karu_teams import teams_of\n",
+            ),
+            Edit(
+                _DASHBOARD,
+                '    return await inertia.render("Dashboard/Index", {}, request=request)\n',
+                f"    teams = {_DASHBOARD_TEAMS}\n"
+                '    return await inertia.render("Dashboard/Index", {"teams": teams}, '
+                "request=request)\n",
+            ),
+            Edit(
+                "resources/js/pages/Dashboard/Index.tsx",
+                "export default function Index() {\n",
+                "type Team = { name: string; slug: string };\n\n"
+                "export default function Index({ teams }: { teams: Team[] }) {\n",
+            ),
+            Edit("resources/js/pages/Dashboard/Index.tsx", "        </p>\n", _DASHBOARD_TSX),
+        )
+    return (
+        Edit(
+            _DASHBOARD,
+            "from karu.view import view\n",
+            "from karu.auth import user as signed_in\nfrom karu.view import view\n",
+        ),
+        Edit(
+            _DASHBOARD,
+            "from karu.web import Request, Response\n",
+            "from karu.web import Request, Response\nfrom karu_teams import teams_of\n",
+        ),
+        Edit(
+            _DASHBOARD,
+            '    return view("pages/dashboard/index")\n',
+            f"    teams = {_DASHBOARD_TEAMS}\n"
+            '    return view("pages/dashboard/index", {"teams": teams})\n',
+        ),
+        Edit(
+            "resources/views/pages/dashboard/index.html",
+            "</p>\n{% endblock %}\n",
+            "</p>\n" + _DASHBOARD_HTML + "{% endblock %}\n",
+        ),
+    )
 
 
 def _bootstrap_edits(*, admin: bool) -> tuple[Edit, ...]:
@@ -186,6 +289,7 @@ def add_teams(target: Path, *, react: bool, admin: bool) -> None:
         (
             *_bootstrap_edits(admin=admin),
             _LINKS[react],
+            *_dashboard_edits(react=react),
             Edit(
                 "tests/test_standards.py",
                 "    contract_app_structure(client.app, exempt=())\n",

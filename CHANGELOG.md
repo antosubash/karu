@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-26
+
 ### Added
 
 - **Migrations:** `karu.queue.queue_migration()` and `karu.cache.cache_migration()` factories drop straight into `MIGRATIONS`, matching `workflows_migration()`, `features_migration()`, `notifications_migration()`, and `search_documents_migration()`.
@@ -255,6 +257,7 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.6]: https://github.com/antosubash/karu/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/antosubash/karu/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/antosubash/karu/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3

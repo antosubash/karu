@@ -20,6 +20,7 @@ from karu._internal.annotations import declared_fields
 from karu._internal.errors import HttpError
 from karu.auth.policy import authorize
 from karu.auth.via import require_user
+from karu.openapi._chat import is_chat
 from karu.validation.validator import validate_request
 from karu.web.response import Response, abort, created, html, json_response, no_content, text
 
@@ -56,6 +57,8 @@ class HandlerFacts:
     unknown_return: bool = False
     raised: set[int] = field(default_factory=set)
     """Statuses of the errors that stop the handler."""
+    chat: bool = False
+    """True when the handler answers with ``karu.ai.chat()``."""
 
 
 @dataclass(slots=True)
@@ -381,6 +384,9 @@ class _Reader:
             return status
         if target is abort:
             return set()
+        if is_chat(func, function.resolve):
+            self.facts.chat = True
+            return {200}
         if any(target is builder for builder in _RESPONSE_BUILDERS):
             given = _keyword(call, "status")
             if given is None and target is Response and call.args:

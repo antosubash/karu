@@ -281,12 +281,14 @@ async def store(request: Request) -> Response:
 from __future__ import annotations
 
 from karu import db, orm
+from karu.openapi import openapi
 from karu.web import Request, Response, json_response
 
 from app.handlers.posts import PostItem
 from app.models import Post
 
 
+@openapi(response=PostItem)
 async def show(request: Request) -> Response:
     """Show one published post. A draft is a 404, like a post that isn't there."""
     async with db.session(read_only=True) as session:

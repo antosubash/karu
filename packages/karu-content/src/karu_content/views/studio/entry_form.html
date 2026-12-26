@@ -1,6 +1,11 @@
 {% extends "content::studio/layout" %}
 {% block title %}{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} — {{ _("Content Studio") }}{% endblock %}
 {% block content %}
+{% if flash("content_status") %}
+<div class="kc-alert kc-alert-ok" role="status">{{ flash("content_status") }}</div>
+{% endif %}
+{# Enter in a field presses the first button of the form, which must only save. #}
+<button type="submit" form="entry-form" name="action" value="save" class="kc-default-submit" tabindex="-1" aria-hidden="true"></button>
 <div class="kc-toolbar">
   <div>
     <p class="kc-back"><a href="{{ route('content.index') }}">&larr; {{ _("All entries") }}</a></p>
@@ -8,40 +13,28 @@
   </div>
   {% if entry %}
   <div class="kc-actions">
-    <a class="kc-btn kc-btn-primary" href="{{ route('content.entries.blocks.edit', entry.id) }}">{{ _("Open Visual Page Builder") }}</a>
+    <button type="submit" form="entry-form" name="action" value="visual" class="kc-btn kc-btn-primary">{{ _("Open Visual Page Builder") }}</button>
     {% if entry.is_published %}
       {% if public_url %}<a class="kc-btn" href="{{ public_url }}">{{ _("View live") }}</a>{% endif %}
-      <form method="post" action="{{ route('content.publications.destroy', entry.id) }}" class="kc-inline-form">
-        <input type="hidden" name="_token" value="{{ csrf_token() }}">
-        <button type="submit" class="kc-btn">{{ _("Unpublish") }}</button>
-      </form>
+      <button type="submit" form="entry-form" name="action" value="unpublish" formnovalidate class="kc-btn">{{ _("Unpublish") }}</button>
     {% else %}
-      <form method="post" action="{{ route('content.publications.store', entry.id) }}" class="kc-inline-form">
-        <input type="hidden" name="_token" value="{{ csrf_token() }}">
-        <button type="submit" class="kc-btn kc-btn-primary">{{ _("Publish") }}</button>
-      </form>
+      <button type="submit" form="entry-form" name="action" value="publish" class="kc-btn kc-btn-primary">{{ _("Publish") }}</button>
     {% endif %}
     <a class="kc-btn" href="{{ route('content.snapshots.index') }}?entry_id={{ entry.id }}">{{ _("Snapshots") }}</a>
-    <form method="post" action="{{ route('content.entries.snapshots.store', entry.id) }}" class="kc-inline-form">
-      <input type="hidden" name="_token" value="{{ csrf_token() }}">
-      <button type="submit" class="kc-btn">{{ _("Save snapshot") }}</button>
-    </form>
+    <button type="submit" form="entry-form" name="action" value="snapshot" class="kc-btn">{{ _("Save snapshot") }}</button>
     {% if enable_newsletter %}
-      <form method="post" action="{{ route('content.entries.issues.store', entry.id) }}" class="kc-inline-form">
-        <input type="hidden" name="_token" value="{{ csrf_token() }}">
-        <button type="submit" class="kc-btn">{{ _("Send as Newsletter") }}</button>
-      </form>
+      <button type="submit" form="entry-form" name="action" value="newsletter" class="kc-btn">{{ _("Send as Newsletter") }}</button>
     {% endif %}
   </div>
   {% endif %}
 </div>
 
-<form method="post" action="{{ form_action }}" class="kc-card">
+<form id="entry-form" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
 
   {% set sub = submitted if submitted is defined else {} %}
-  {% if errors %}<p class="kc-error" role="alert">{{ _("Not saved. Check the fields marked below.") }}</p>{% endif %}
+  {% if errors %}<p class="kc-error" role="alert">{% if errors.get('notice') %}{{ errors['notice'] }} {% endif %}{{ _("Not saved. Check the fields marked below.") }}</p>{% endif %}
   <div class="kc-form-group">
     <label for="title">{{ _("Title") }}</label>
     <input id="title" type="text" name="title" value="{{ sub.get('title', entry.title if entry else '') }}" required class="kc-input">

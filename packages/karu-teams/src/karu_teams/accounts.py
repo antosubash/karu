@@ -11,10 +11,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from karu import require_app
+from karu import db, require_app
 from karu.auth import ApiToken, ModelUsers, MustVerifyEmail, Users
 
-__all__ = ["Account", "account_of", "address_of", "stored_account_of"]
+__all__ = [
+    "Account",
+    "account_of",
+    "address_of",
+    "stored_account_of",
+    "user_with_address",
+    "user_with_id",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,9 +60,8 @@ async def stored_account_of(user: Any) -> Account:  # noqa: ANN401 - see account
 
     It raises an error if the account isn't saved, or has nothing in its ``created_at``.
     """
-    users = require_app("karu_teams").users
     account = await account_of(user)
-    stored = None if users is None or account is None else await users.find_by_id(account.user_id)
+    stored = None if account is None else await user_with_id(account.user_id)
     if account is None or type(stored) is not type(user) or _account(stored) != account:
         raise ValueError(
             f"This {type(user).__name__} is not an account that Options(users=...) finds. Save it "
@@ -67,6 +73,28 @@ async def stored_account_of(user: Any) -> Account:  # noqa: ANN401 - see account
             "apart from an earlier account with the same id. Fill created_at first."
         )
     return account
+
+
+async def user_with_id(user_id: int | str) -> Any | None:  # noqa: ANN401 - a user of the app
+    """Return whoever has this id now, which can be someone else than the one it was stored for.
+
+    Look up every user with this or ``user_with_address()``. They ask the primary database: a
+    replica that is behind doesn't know a new account, and would make a member look like nobody.
+    """
+    users = require_app("karu_teams").users
+    if users is None:
+        return None
+    with db.writer():
+        return await users.find_by_id(user_id)
+
+
+async def user_with_address(email: str) -> Any | None:  # noqa: ANN401 - a user of the app
+    """Return the user with an email address. See ``user_with_id()``."""
+    users = require_app("karu_teams").users
+    if users is None:
+        return None
+    with db.writer():
+        return await users.find_by_email(email)
 
 
 def address_of(user: Any) -> str | None:  # noqa: ANN401 - a user of the app
@@ -86,7 +114,7 @@ async def _is_from(users: Users[Any], user: Any) -> bool:  # noqa: ANN401 - see 
         return isinstance(user, users.model) and _shares_ids(type(user), users.model)
     if (user_id := _id_of(user)) is None:
         return False
-    return type(await users.find_by_id(user_id)) is type(user)
+    return type(await user_with_id(user_id)) is type(user)
 
 
 def _shares_ids(kind: type[Any], model: type[Any]) -> bool:

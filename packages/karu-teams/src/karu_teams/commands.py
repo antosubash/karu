@@ -9,7 +9,7 @@ from karu.auth import MustVerifyEmail
 from karu.console import ConsoleContext
 
 from karu_teams.access import Grant, grant_role, grants, revoke_lost_role, revoke_role
-from karu_teams.accounts import account_of, address_of
+from karu_teams.accounts import account_of, address_of, user_with_address, user_with_id
 from karu_teams.settings import Settings, current_settings
 
 _PARAMS = (click.Argument(["email"]), click.Argument(["role"]))
@@ -52,7 +52,7 @@ class RevokeCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         email, role = c.params["email"].strip(), c.params["role"].strip()
-        user = await _users(c).find_by_email(email)
+        user = await _user(c, email)
         removed = False
         try:
             removed = await revoke_lost_role(email, role)
@@ -77,15 +77,15 @@ class RolesCommand:
     description = "List who has which role in the whole app."
 
     async def handle(self, c: ConsoleContext) -> int:
-        settings, users, found = current_settings(), c.require_app().users, await grants()
+        settings, found = current_settings(), await grants()
         if not found:
             c.info("Nobody has a role yet. Give someone one with: teams:grant <email> <role>")
             return 0
         people: dict[str, Any] = {}
         for grant in found:
             user_id = grant.account.user_id
-            if users is not None and user_id not in people:
-                people[user_id] = await users.find_by_id(user_id)
+            if user_id not in people:
+                people[user_id] = await user_with_id(user_id)
         rows = [await _row(settings, grant, people.get(grant.account.user_id)) for grant in found]
         c.table(("Email", "User", "Role", "Since", "Counts"), rows)
         return 0
@@ -115,12 +115,13 @@ async def _row(
     return (email or "", grant.account.user_id, name, since, counts)
 
 
-def _users(c: ConsoleContext) -> Any:  # noqa: ANN401 - the Users of the app
-    return c.require_service("users", "Options(users=...)")
+async def _user(c: ConsoleContext, email: str) -> Any | None:  # noqa: ANN401 - a user of the app
+    c.require_service("users", "Options(users=...)")
+    return await user_with_address(email)
 
 
 async def _find_user(c: ConsoleContext, email: str) -> Any:  # noqa: ANN401 - a user of the app
-    if (user := await _users(c).find_by_email(email)) is None:
+    if (user := await _user(c, email)) is None:
         raise _no_user(email)
     return user
 

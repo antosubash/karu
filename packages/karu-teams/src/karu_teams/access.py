@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from karu import db, require_app
+from karu import db
 from karu.auth import Ability
 from karu.dates import now, parse
 
-from karu_teams.accounts import Account, account_of, address_of, stored_account_of
+from karu_teams.accounts import Account, account_of, address_of, stored_account_of, user_with_id
 from karu_teams.current import current_team
 from karu_teams.members import team_role
 from karu_teams.roles import Role, checked_name
@@ -139,12 +139,11 @@ async def revoke_lost_role(email: str, role: str) -> bool:
     It leaves out an account that still has the role and only changed its address: someone else can
     have the old one now. Return whether there was a role to take.
     """
-    name, users, removed = checked_name(role, "role"), require_app("karu_teams").users, False
+    name, removed = checked_name(role, "role"), False
     for grant in await grants():
         if grant.role != name or grant.email is None or grant.email.lower() != email.lower():
             continue
-        user = None if users is None else await users.find_by_id(grant.account.user_id)
-        account = await account_of(user)
+        account = await account_of(await user_with_id(grant.account.user_id))
         if account is None or not account.owns(grant.account):
             # With the address, a new account that gets the role right now keeps it.
             stored = db.table(_TABLE).where("user_id", grant.account.user_id).where("role", name)

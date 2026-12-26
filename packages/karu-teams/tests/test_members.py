@@ -14,14 +14,26 @@ from karu import broadcast, db
 from karu.testing import postgres_schema
 from karu.web import ForbiddenError
 from teams_app import Browser, User, add_user
-from teams_models import ADMIN, MEMBER, TEAM_ROLES, VIEWER, delete_user, team_app, team_options
+from teams_models import (
+    ADMIN,
+    MEMBER,
+    TEAM_ROLES,
+    VIEWER,
+    Project,
+    add_project,
+    delete_user,
+    team_app,
+    team_options,
+)
 
 from karu_teams import (
     LastOwnerError,
     Role,
     Team,
+    TeamInUseError,
     TeamsPackage,
     add_member,
+    as_team,
     assignable_roles,
     change_role,
     create_team,
@@ -165,6 +177,59 @@ async def test_someone_who_is_removed_loses_everything_at_once(
     assert closed == ["mia@example.com"] * 2
     await delete_team(team)
     assert closed[2:] == ["olga@example.com"]
+
+
+class _Disconnects:
+    """Stands in for what tells the other servers to close the connections of a user."""
+
+    def __init__(self) -> None:
+        self.told: list[str] = []
+        self.is_down = False
+
+    async def __call__(self, user: str, channel: str | None) -> None:
+        del channel
+        if self.is_down:
+            raise ConnectionError("Redis is down.")
+        self.told.append(user)
+
+
+@pytest.fixture
+def disconnects(app: Browser, monkeypatch: pytest.MonkeyPatch) -> _Disconnects:
+    stand_in = _Disconnects()
+    monkeypatch.setattr(app.app.broadcaster.driver, "end_access", stand_in)
+    return stand_in
+
+
+@pytest.mark.usefixtures("app")
+async def test_changing_a_role_again_closes_what_the_first_call_could_not(
+    disconnects: _Disconnects,
+) -> None:
+    team, users = await _team(mia="admin")
+    disconnects.is_down = True
+    with pytest.raises(ConnectionError):
+        await change_role(team, users["mia"], "viewer")
+    disconnects.is_down = False
+    assert not await change_role(team, users["mia"], "viewer")
+    assert len(disconnects.told) == 1
+
+
+@pytest.mark.usefixtures("app")
+async def test_a_team_that_stays_disconnects_nobody(disconnects: _Disconnects) -> None:
+    team, _ = await _team(mia="member")
+    await add_project(team, "a")
+    with pytest.raises(TeamInUseError):
+        await delete_team(team)
+    async with as_team(team), db.session() as session:
+        await session.execute(sa.delete(Project))
+    with pytest.raises(RuntimeError, match="undo"):
+        async with db.transaction():
+            await delete_team(team)
+            raise RuntimeError("undo")
+    assert disconnects.told == []
+    async with db.transaction():
+        await delete_team(team)
+        assert disconnects.told == []
+    assert len(disconnects.told) == 2
 
 
 async def test_an_account_with_a_used_id_is_someone_else(app: Browser) -> None:

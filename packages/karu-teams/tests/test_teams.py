@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,16 @@ from karu.testing.contracts import contract_tenant_owned
 from karu.validation import Exists, Unique, field, validate
 from pydantic import BaseModel
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
-from teams_app import Base, Browser, add_user
-from teams_models import Project, add_project, delete_user, names_in, team_app, team_options
+from teams_app import ROLES, Base, Browser, OtherUsers, add_user
+from teams_models import (
+    TEAM_ROLES,
+    Project,
+    add_project,
+    delete_user,
+    names_in,
+    team_app,
+    team_options,
+)
 
 from karu_teams import (
     Role,
@@ -28,16 +37,20 @@ from karu_teams import (
     add_member,
     all_teams,
     as_team,
+    assignable_roles,
     create_team,
     current_team,
     delete_team,
+    grant_role,
     is_member,
     members_of,
     rename_team,
+    roles_of,
     team_can,
     team_role,
     teams_of,
 )
+from karu_teams.access import revoke_lost_role
 from karu_teams.testing import contract_team_models
 
 
@@ -174,18 +187,32 @@ async def test_looking_at_a_team_waits_for_nobody(tmp_path: Path) -> None:
             await asyncio.wait_for(asyncio.create_task(look()), timeout=2)
 
 
-async def test_a_replica_that_is_behind_is_not_asked(tmp_path: Path) -> None:
+@pytest.mark.parametrize("own", [False, True])
+async def test_a_replica_that_is_behind_is_not_asked(tmp_path: Path, own: bool) -> None:
     """It could still have someone who was just removed, or not know a new team."""
     main, replica = (f"sqlite+aiosqlite:///{tmp_path / name}" for name in ("app.db", "old.db"))
     async with Browser(team_options(DB_URL=replica)) as client:
         (await client.command().run("migrate")).assert_success()
-    async with Browser(team_options(DB_URL=main, DB_READ_URLS=replica)) as client:
+    package = TeamsPackage(roles=ROLES, team_roles=TEAM_ROLES)
+    options = team_options(package, DB_URL=main, DB_READ_URLS=replica)
+    if own:  # it is asked for every user, and ModelUsers only for some
+        options = replace(options, users=OtherUsers())
+    async with Browser(options) as client:
         (await client.command().run("migrate")).assert_success()
         async with client.app.scope():
             team = await create_team(user := await add_user(), "One")
         async with client.app.scope():
             assert await is_member(team, user)
             assert len(await teams_of(user)) == len(await members_of(team)) == 1
+            assert await team_role(team, user) is not None
+            assert await assignable_roles(team, user)
+        async with client.app.scope():
+            await create_team(user, "Two")
+        async with client.app.scope():
+            await grant_role(user, "staff")
+        async with client.app.scope():
+            assert not await revoke_lost_role("ada@example.com", "staff")
+            assert len(await roles_of(user)) == 1
 
 
 async def test_a_role_counts_in_its_own_team(app: Browser) -> None:

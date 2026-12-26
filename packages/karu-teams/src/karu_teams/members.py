@@ -10,13 +10,13 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from karu import broadcast, db, require_app
+from karu import broadcast, db
 from karu.db import ForeignKeyViolationError
 from karu.strings import slug
 from karu.web import ForbiddenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from karu_teams.accounts import Account, account_of, stored_account_of
+from karu_teams.accounts import Account, account_of, stored_account_of, user_with_id
 from karu_teams.models import Team, TeamMember, reading
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role, checked_name
 from karu_teams.settings import Settings, current_settings
@@ -150,8 +150,7 @@ async def members_of(team: Team) -> tuple[Member, ...]:
     """
     async with reading() as session:
         rows = await _rows(session, team)
-    with db.writer():  # a replica may not know the newest accounts yet
-        found = await _living(rows)
+    found = await _living(rows)
     roles = current_settings().team_roles
     return tuple(Member(user, roles.get(row.role), row.joined_at) for row, user in found)
 
@@ -227,11 +226,12 @@ async def change_role(
             await _require_right(session, team, by, row.role, wanted)
         if row.role == OWNER.name and wanted is not OWNER:
             await _require_another_owner(session, team, row)
-        if row.role == wanted.name:
-            return False
+        changed = row.role != wanted.name
         row.role = wanted.name
-    await broadcast.disconnect_user(user)  # an open socket was allowed with the old role
-    return True
+    # An open socket was allowed with the old role. Also without a change: the call before this
+    # one could have failed right here.
+    await broadcast.disconnect_user(user)
+    return changed
 
 
 async def remove_member(team: Team, user: Any, *, by: Any = _NOT_ASKED) -> None:  # noqa: ANN401 - users
@@ -283,10 +283,9 @@ async def _rows(session: AsyncSession, team: Team) -> Iterable[TeamMember]:
 
 async def _living(rows: Iterable[TeamMember]) -> list[tuple[TeamMember, Any]]:
     """Return the rows whose account still exists, with the user."""
-    users = require_app("karu_teams").users
     found = []
     for row in rows:
-        user = None if users is None else await users.find_by_id(row.user_id)
+        user = await user_with_id(row.user_id)
         account = await account_of(user)
         if account is not None and account.owns(row.account):
             found.append((row, user))

@@ -254,7 +254,7 @@ await remove_member(team, other, by=user)
 
 The last owner can't leave, be removed or get another role: that raises a `LastOwnerError`. An owner whose account is deleted doesn't count. If a team has no other owner, make someone else one before you delete the account.
 
-A change counts from the next check on. It also closes the live connections of that user, who then connects again and is checked again.
+A change counts from the next check on. It also closes the live connections of that user, who then connects again and is checked again. If that fails, for example because Redis is down, the call raises an error, but the change is saved. Then call `broadcast.disconnect_user(user)` yourself.
 
 As with roles, a membership belongs to one account. Read [whose role it is](#whose-role-it-is), which is true for members too.
 

@@ -9,31 +9,43 @@ from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.orm import Mapper
-from sqlalchemy.sql import visitors
 
 __all__ = ["KeysOfParents"]
 
 
 class KeysOfParents:
-    """Finds the column that a column of a child model repeats."""
+    """Tells the key that a child model shares with its parents from a reference."""
 
     def __init__(self, mappers: Iterable[Mapper[Any]]) -> None:
-        self._above = dict[Any, Any]()
-        for mapper in mappers:
-            condition, own_columns = mapper.inherit_condition, set[Any](mapper.local_table.c)
-            for part in () if condition is None else visitors.iterate(condition):
-                if isinstance(part, sa.BinaryExpression):
-                    pair: Any = (part.left, part.right)
-                    own, above = pair if pair[0] in own_columns else reversed(pair)
-                    self._above[own] = above
+        self._tables_above = {
+            mapper.local_table: {parent.local_table for parent in mapper.inherits.iterate_to_root()}
+            for mapper in mappers
+            if mapper.inherits is not None and not (mapper.single or mapper.concrete)
+        }
 
-    def top(self, column: Any) -> Any:  # noqa: ANN401 - a column of a table
-        """Return the column of the topmost model that has the same value for every record."""
-        while (above := self._above.get(column)) is not None:
+    def top(self, column: sa.Column[Any]) -> sa.Column[Any]:
+        """Return the key of the topmost model if the column is the key of its child.
+
+        A foreign key from the one primary key to the other is never a reference: both rows are
+        the same record. Any other column stays as it is.
+        """
+        while (above := self._above(column)) is not None:
             column = above
         return column
 
-    def are_one(self, column: Any, other: Any) -> bool:  # noqa: ANN401 - see top()
+    def _above(self, column: sa.Column[Any]) -> sa.Column[Any] | None:
+        tables = self._tables_above.get(column.table, set())
+        for key in column.foreign_keys if column.primary_key else ():
+            try:
+                target = key.column
+            except NoReferencedTableError:  # the app has no model for that table
+                continue
+            if target.primary_key and target.table in tables:
+                return target
+        return None
+
+    def are_one(self, column: sa.Column[Any], other: sa.Column[Any]) -> bool:
         """Return whether two columns are the key of one record, and not a reference."""
         return self.top(column) is self.top(other)

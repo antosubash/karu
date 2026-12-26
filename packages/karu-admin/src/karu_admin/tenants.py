@@ -245,13 +245,14 @@ def _references(column: Any, owned: Mapping[Any, type[Any]]) -> list[_Reference]
 
     A relation can name a column that has no ``ForeignKey``, from any model.
     """
-    mine, mappers, found = column.property.columns, _mappers(owned), list[_Reference]()
+    mine, found = frozenset(column.property.columns), list[_Reference]()
+    mappers = _mappers(owned)
     keys = KeysOfParents(mappers)
 
     def add(own: Any, target: Any, columns: Iterable[Any]) -> None:  # noqa: ANN401 - columns
-        (target,) = target.base_columns  # an alias has a copy of it
-        if target.table in owned and not keys.are_one(own, target):
-            found.append(_Reference(target, frozenset(columns) - {own}))
+        for each in _stored(target):
+            if each.table in owned and not keys.are_one(own, each):
+                found.append(_Reference(each, frozenset(columns) - {own}))
 
     for own in mine:
         for key in own.foreign_keys:
@@ -262,11 +263,20 @@ def _references(column: Any, owned: Mapping[Any, type[Any]]) -> list[_Reference]
             add(own, target, () if key.constraint is None else key.constraint.columns)
     for relation in (relation for mapper in mappers for relation in mapper.relationships):
         for pairs in (relation.synchronize_pairs, relation.secondary_synchronize_pairs):
-            sources = [next(iter(source.base_columns)) for _target, source in pairs or ()]
-            for (target, _source), own in zip(pairs or (), sources, strict=True):
-                if own in mine:
+            sources = {each for _target, source in pairs or () for each in _stored(source)}
+            for target, source in pairs or ():
+                for own in _stored(source) & mine:
                     add(own, target, sources)
     return found
+
+
+def _stored(column: Any) -> frozenset[sa.Column[Any]]:  # noqa: ANN401 - a column of anything
+    """Return the columns of tables behind one of an alias or a query. A computed one has none."""
+    return frozenset(
+        each
+        for each in column.base_columns
+        if isinstance(each, sa.Column) and isinstance(each.table, sa.Table)
+    )
 
 
 def _mappers(owned: Mapping[Any, type[Any]]) -> set[Mapper[Any]]:

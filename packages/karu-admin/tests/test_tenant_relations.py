@@ -210,6 +210,52 @@ class Ship(Asset):
     ship_code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"), primary_key=True)
 
 
+class Van(Asset):
+    """Says itself which of its two keys to the parent is its own."""
+
+    __tablename__ = "vans"
+
+    code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"), primary_key=True)
+    spare_code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"))
+
+    __mapper_args__ = {  # noqa: RUF012
+        "polymorphic_identity": "van",
+        "inherit_condition": code == Asset.code,
+    }
+
+
+class Anything:
+    """Reads the rows of two models with a tenant."""
+
+    id: Any
+
+
+class Sum:
+    """Has a key that the database computes."""
+
+    number: Any
+
+
+_anything = sa.union_all(sa.select(Order.id), sa.select(Product.id)).subquery("anything")
+_sums = sa.select(sa.func.coalesce(Product.id, 0).label("number")).subquery("sums")
+Base.registry.map_imperatively(Anything, _anything, primary_key=[_anything.c.id])
+Base.registry.map_imperatively(Sum, _sums, primary_key=[_sums.c.number])
+
+
+class Glance(CompanyOwned, Base):
+    __tablename__ = "glances"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    thing_id: Mapped[int]
+    sum_id: Mapped[int]
+    thing: Mapped[Anything] = relationship(
+        primaryjoin=lambda: foreign(Glance.thing_id) == Anything.id, viewonly=True, init=False
+    )
+    sum: Mapped[Sum] = relationship(
+        primaryjoin=lambda: foreign(Glance.sum_id) == Sum.number, viewonly=True, init=False
+    )
+
+
 class Trip(CompanyOwned, Base):
     """Names a truck by a key to its parent model, or the reverse."""
 
@@ -585,6 +631,7 @@ async def test_no_shape_of_the_tenant_turns_the_check_off(model: Any, database: 
     [
         (Booking, (Booking.branch, Booking.number), "only a part of the key"),
         (Either, (Either.ref,), "several models with a tenant"),
+        (Glance, (Glance.thing_id,), "several models with a tenant"),
         (Named, (Named.product_id,), "a key of another type"),
     ],
 )
@@ -638,10 +685,17 @@ async def test_a_record_of_a_child_model_keeps_to_the_tenant(database: str) -> N
 
 @pytest.mark.parametrize("more", [(), (open_to_all(Asset),)])
 async def test_the_key_of_a_child_model_refers_to_nothing(more: Any, database: str) -> None:
-    async with panel(database, COMPANIES, open_to_all(Truck), open_to_all(Ship), *more) as client:
-        await _create_tables(Asset, Truck, Ship)
+    resources = [open_to_all(model) for model in (Truck, Ship, Van)]
+    async with panel(database, COMPANIES, *resources, *more) as client:
+        await _create_tables(Asset, Truck, Ship, Van)
         data = {"company_id": "1", "code": "a", "wheels": "4"}
         (await client.post("/admin/data/trucks/new", data=data)).assert_status(303)
+        with in_company(2):
+            async with db.session() as session:
+                session.add(Truck(code="z", wheels=4))
+        for spare, status in (("z", 422), ("a", 303)):
+            data = {"company_id": "1", "code": "c", "spare_code": spare}
+            (await client.post("/admin/data/vans/new", data=data)).assert_status(status)
         data = {"company_id": "1", "code": "b", "ship_code": "b"}
         (await client.post("/admin/data/ships/new", data=data)).assert_status(303)
 

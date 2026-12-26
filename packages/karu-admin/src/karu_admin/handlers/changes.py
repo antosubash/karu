@@ -480,6 +480,8 @@ async def _exists(
     if target is None:
         return None
     key = target.key.key
+    if isinstance(target, TenantName) and target.reads_tenants:  # as its list and names are
+        return AcrossTenants(Exists(target.model, column=key))
     if target.tenant is None:
         return Exists(target.model, column=key)
     if await allows(target.can_view):

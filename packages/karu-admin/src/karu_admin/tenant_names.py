@@ -9,9 +9,11 @@ from typing import Any
 import sqlalchemy as sa
 from karu import orm
 from karu.auth import Ability
+from karu.orm import hidden_fields
 from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
 from karu_admin.fields import Field
+from karu_admin.sensitive import is_secret, is_text
 from karu_admin.tenants import reads_tenants
 
 __all__ = ["TenantName", "tenant_name_of", "tenant_names_of"]
@@ -41,7 +43,9 @@ def tenant_names_of(
     for names, can_view, where in declared:
         for mixin, column in names.items():
             said = f"{where}: tenant_names="
-            if not (isinstance(mixin, type) and issubclass(mixin, orm.TenantOwned)):
+            if not (isinstance(mixin, type) and issubclass(mixin, orm.TenantOwned)) or (
+                mixin is orm.TenantOwned
+            ):
                 raise ValueError(f"{said} takes subclasses of orm.TenantOwned, got {mixin!r}.")
             if mixin in found:
                 raise ValueError(f"{said} names {mixin.__name__} a second time.")
@@ -55,8 +59,12 @@ def _tenant_name(
     mapper: Mapper[Any] = sa.inspect(column.class_)
     model = mapper.class_
     attr = mapper.attrs[column.key]
-    if not isinstance(attr, ColumnProperty) or not isinstance(column.type, sa.String):
+    if not isinstance(attr, ColumnProperty) or not is_text(column):
         raise ValueError(f"{said} needs a text column that names a record, not {column}.")
+    if column.key in hidden_fields(model):
+        raise ValueError(f"{said}{column} is hidden or encrypted, so the panel can't show it.")
+    if is_secret(attr):
+        raise ValueError(f"{said}{column} sounds secret, so the panel doesn't name records by it.")
     if len(mapper.primary_key) != 1:
         raise ValueError(f"{said} can't name a {model.__name__}: its key has several columns.")
     key = mapper.get_property_by_column(mapper.primary_key[0]).key

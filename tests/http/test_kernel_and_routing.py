@@ -523,8 +523,9 @@ async def test_trust_hosts_security_headers_and_cache_headers() -> None:
             ]
         )
     )
+    log = Mock()
     kernel_prod = web.Kernel(
-        FakeApp(logger=Mock()),
+        FakeApp(logger=log),
         compiled,
         stacks_prod,
     )
@@ -534,6 +535,7 @@ async def test_trust_hosts_security_headers_and_cache_headers() -> None:
         kernel_prod, _make_scope("GET", "/page", headers=[(b"host", b"evil.com")])
     )
     assert status == 400
+    assert log.warning.call_args.args == ("http.untrusted_host",)
 
     # Subdomain allowed; pre-existing X-Frame-Options preserved; ETag generated
     status, headers, body, _ = await _run_asgi(

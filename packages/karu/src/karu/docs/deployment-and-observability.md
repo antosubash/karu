@@ -152,8 +152,9 @@ Karu writes these warnings without any setup:
 | `auth.login.failed` | A `SessionGuard` refused a password, in your app, the admin panel or the page builder. `user_id` and `user_type` are there if the account exists. |
 | `auth.login.throttled` | `attempt_throttled()` refused to check, because of too many tries. |
 | `http.request.throttled` | `Throttle` answered `429`, with its `limit`, and the `user` if someone is signed in. |
+| `http.untrusted_host` | `TrustHosts` refused a `Host`, at most once a minute. |
 
-Each has the `client` address, the `route`, `request_id`, `method` and `path`. The two lines about a limit are written once per window and key, not for every request. None has the password or the address that was typed, because people type passwords into that field too. Behind a proxy, set `TRUSTED_PROXIES`, or `client` is the proxy.
+The first three have the `client` address, the `route`, `request_id`, `method` and `path`. The last one has the `host` and how many were refused since the line before it. The two lines about a limit are written once per window and key, not for every request. None has the password or the address that was typed, because people type passwords into that field too. Behind a proxy, set `TRUSTED_PROXIES`, or `client` is the proxy.
 
 To be told at once, listen to the [login events](validation-and-security.md), `LoginFailed` and `LoginThrottled`. A listener runs for every refused try, so limit how often it sends, and don't pass on `event.email`:
 

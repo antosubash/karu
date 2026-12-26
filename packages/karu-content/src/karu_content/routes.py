@@ -11,12 +11,12 @@ from karu.i18n import SetLocale
 from karu.middleware import (
     CacheHeaders,
     PreventStaleDatabaseReads,
-    SecurityHeaders,
     ValidateSignature,
 )
 from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu_pages.csp import PageSecurityHeaders
 
 from karu_content.collections import Collection
 from karu_content.handlers import (
@@ -42,17 +42,6 @@ from karu_content.handlers import (
 from karu_content.middleware import RequireContentAccess, signed_in_user
 from karu_content.urls import login_address
 
-_STUDIO_CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; "
-    "img-src 'self' https: http: data:; media-src 'self' https: http:; "
-    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-)
-_PUBLIC_CSP = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; "
-    "img-src 'self' https: http: data:; media-src 'self' https: http:; "
-    "object-src 'none'; base-uri 'none'; form-action 'self'"
-)
-
 
 def routes_at(
     editor_path: str,
@@ -68,7 +57,7 @@ def routes_at(
     def register(router: Router) -> None:
         studio = router.prefix(editor_path).name("content.")
         studio.middleware(
-            SecurityHeaders(frame_options="DENY", content_security_policy=_STUDIO_CSP),
+            PageSecurityHeaders(editor=True),
             CacheHeaders(cache_control="no-store"),
             EncryptCookies(),
             session,
@@ -83,14 +72,14 @@ def routes_at(
                 f"content.public.{collection.slug}."
             )
             col_group.middleware(
-                SecurityHeaders(content_security_policy=_PUBLIC_CSP),
+                PageSecurityHeaders(),
                 SetLocale(),
             ).group(lambda r, col=collection: _collection_routes(r, col))
 
         if enable_newsletter:
             nl = router.prefix(newsletter_path).name("content.public.newsletter.")
             nl.middleware(
-                SecurityHeaders(content_security_policy=_PUBLIC_CSP),
+                PageSecurityHeaders(),
                 SetLocale(),
             ).group(lambda r: _newsletter_routes(r, subscribe_throttle))
 

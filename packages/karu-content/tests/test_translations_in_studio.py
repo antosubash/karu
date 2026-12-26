@@ -10,7 +10,13 @@ from content_app import Browser, app_options, create_user, sign_in
 from karu import db
 from karu.testing import MailFake
 
-from karu_content import ContentEntry, NewsletterIssue, Subscriber
+from karu_content import (
+    ContentEntry,
+    ContentPackage,
+    NewsletterIssue,
+    Subscriber,
+    anyone,
+)
 
 
 async def test_an_entry_gets_a_translation_under_the_same_address() -> None:
@@ -45,6 +51,49 @@ async def test_an_entry_gets_a_translation_under_the_same_address() -> None:
         (await client.get("/articles/hello")).assert_ok().assert_see('hreflang="es"')
         (await client.get("/articles/hello?locale=es")).assert_ok().assert_see("Hola")
 
+        change = {**form, "action": "save", "locale": "es"}
+        taken = await client.post(f"/content-studio/entries/{source.id}", data=change)
+        taken.assert_status(422).assert_see("in this collection and language")
+        change["locale"] = "fr"
+        (await client.post(f"/content-studio/entries/{source.id}", data=change)).assert_status(303)
+        async with client.app.scope(), db.session() as session:
+            assert (await session.get_one(ContentEntry, source.id)).locale == "fr"
+
+
+async def test_a_translation_of_a_builder_page_starts_with_its_blocks() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        blocks = [{"id": "h1", "type": "heading", "props": {"text": "Hi"}}]
+        async with client.app.scope(), db.session() as session:
+            source = ContentEntry(
+                collection_slug="articles",
+                title="Hello",
+                slug="guides/intro",
+                body_format="blocks",
+                blocks=blocks,
+            )
+            session.add(source)
+            await session.flush()
+            source_id = source.id
+
+        page = await client.get(f"/content-studio/entries/new?translation_of={source_id}")
+        page.assert_see(f"entry:new:articles:{source_id}")
+        form = {
+            "_token": token,
+            "collection_slug": "articles",
+            "translation_of": str(source_id),
+            "title": "Hola",
+            "slug": "guides/intro",
+            "locale": "es",
+            "body_format": "blocks",
+        }
+        (await client.post("/content-studio/entries", data=form)).assert_status(303)
+        async with client.app.scope(), db.session() as session:
+            stmt = sa.select(ContentEntry).where(ContentEntry.locale == "es")
+            made = (await session.scalars(stmt)).one()
+        assert (made.slug, made.blocks) == ("guides/intro", blocks)
+
 
 async def test_an_issue_is_mailed_in_the_language_of_its_entry(tmp_path: Path) -> None:
     catalog = tmp_path / "es" / "LC_MESSAGES" / "messages.po"  # the app has Spanish
@@ -69,3 +118,33 @@ async def test_an_issue_is_mailed_in_the_language_of_its_entry(tmp_path: Path) -
             await client.post(f"/content-studio/issues/{issue.id}/send", data={"_token": token})
             sent = mail.sent_messages()[0]
         assert "Cancelar suscripción" in (sent.html or "")
+
+
+async def test_an_issue_in_a_language_the_app_lacks_is_mailed_in_the_contents(
+    tmp_path: Path,
+) -> None:
+    catalog = tmp_path / "es" / "LC_MESSAGES" / "messages.po"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text('msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n')
+    package = ContentPackage(default_locale="es", can_edit=anyone, subscribe_throttle=None)
+    options = replace(app_options(package), locales_path=str(tmp_path))
+    async with Browser(options) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        async with client.app.scope(), db.session() as session:
+            session.add(Subscriber(email="reader@example.com", status="confirmed"))
+            entry = ContentEntry(collection_slug="articles", title="Salut", slug="s", locale="fr")
+            session.add(entry)
+            await session.flush()
+            issue = NewsletterIssue(subject="Salut", body_markdown="Texte", entry_id=entry.id)
+            session.add(issue)
+            await session.flush()
+            issue_id = issue.id
+
+        with MailFake(client.app.mail) as mail:
+            address = f"/content-studio/issues/{issue_id}"
+            await client.post(f"{address}/test", data={"_token": token})
+            await client.post(f"{address}/send", data={"_token": token})
+            sent = mail.sent_messages()
+        assert len(sent) == 2
+        assert all("Cancelar suscripción" in (message.html or "") for message in sent)

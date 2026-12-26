@@ -30,7 +30,7 @@
 </div>
 
 {% include "content::studio/safety" %}
-<form id="entry-form" data-kc-draft="kc-draft:{{ editor_id }}:entry:{{ entry.id if entry else 'new:' ~ collection.slug ~ (':' ~ source.id if source else '') }}" data-kc-version="{{ entry.updated_at.isoformat() if entry else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
+<form id="entry-form" data-kc-draft="kc-draft:{{ editor_id }}:entry:{{ entry.id if entry else draft_key }}" data-kc-version="{{ entry.updated_at.isoformat() if entry else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
   {% if source %}<input type="hidden" name="translation_of" value="{{ source.id }}">{% endif %}

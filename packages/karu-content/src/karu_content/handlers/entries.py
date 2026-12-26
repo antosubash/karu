@@ -174,6 +174,7 @@ async def create(request: Request) -> Response:
             "submitted": prefilled,
             "locales": locales,
             "source": source,
+            "draft_key": new_draft_key(collection, source),
             "field_values": source.fields
             if source
             else {f.name: f.default for f in collection.fields},
@@ -196,7 +197,8 @@ async def store(request: Request) -> Response:
     draft_key = new_draft_key(collection, source)
     title = str(form.get("title") or "").strip()
     raw_slug = str(form.get("slug") or "").strip() or title
-    new_slug = clean_slug(raw_slug)
+    # The same address is what links a translation, also a synced one with a ``/`` in it.
+    new_slug = source.slug if source and raw_slug == source.slug else clean_slug(raw_slug)
     summary = str(form.get("summary") or "").strip()
     body_format = str(form.get("body_format") or collection.default_format).strip()
     if body_format not in ("markdown", "blocks"):
@@ -376,7 +378,9 @@ async def update(request: Request) -> Response:
             new_slug = clean_slug(raw_slug)
             summary = str(form.get("summary") or "").strip()
             raw_locale = str(form.get("locale") or "").strip()
-            locale = read_locale(raw_locale) if raw_locale else entry.locale
+            # A language stored before it was checked doesn't stop a save.
+            unchanged = raw_locale in ("", entry.locale)
+            locale = entry.locale if unchanged else read_locale(raw_locale)
             body_format = str(form.get("body_format") or entry.body_format).strip()
             if body_format not in ("markdown", "blocks"):
                 body_format = entry.body_format

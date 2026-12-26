@@ -19,7 +19,7 @@ from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.mail import Address, Email, branded_html
 from karu.queue import job
-from karu_pages.forms import comes_from_this_site, in_language
+from karu_pages.forms import comes_from_this_site
 
 from karu_content.events import (
     NewsletterSent,
@@ -29,6 +29,7 @@ from karu_content.events import (
 )
 from karu_content.issue_mail import MAIL_SECONDS as _MAIL_SECONDS
 from karu_content.issue_mail import apply_sender, issue_language, issue_mails, subject_line
+from karu_content.languages import in_content_language
 from karu_content.models import (
     ContentEntry,
     NewsletterDelivery,
@@ -303,7 +304,7 @@ async def create_issue_from_entry(
         if extracted:
             parts.append(extracted)
     if public_url:
-        with in_language(entry.locale):  # the issue is read in the language of the entry
+        with in_content_language(entry.locale):  # the issue is read in the language of the entry
             parts.append(f"[{_('Read online')}]({public_url})")
     body = "\n\n".join(parts)
 
@@ -470,7 +471,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
 
     await _fail_abandoned(issue_id)
     # In the issue's language, not in that of the request this may run inside.
-    with in_language(language):
+    with in_content_language(language):
         await _deliver_queued(issue_id, build_mail, stop_at)
 
     counts = await _update_issue(issue_id)

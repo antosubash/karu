@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
 from karu import services_of
+from karu.i18n import use_locale
 from karu.web import Request
 from karu_pages.blocks import is_valid_locale, normalize_locale
+from karu_pages.forms import in_language
 
 from karu_content.models import ContentEntry
 from karu_content.settings import Settings
@@ -60,3 +64,10 @@ async def translations_of(
         ContentEntry.id != entry.id,
     )
     return list(await session.scalars(stmt.order_by(ContentEntry.locale)))
+
+
+@contextmanager
+def in_content_language(locale: str) -> Generator[None]:
+    """Write in the language of an entry, or in the content's own when the app lacks it."""
+    with in_language(services_of(Settings).default_locale), use_locale(locale):
+        yield

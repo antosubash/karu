@@ -9,8 +9,8 @@ from functools import partial
 from karu import db, require_app, services_of
 from karu.i18n import gettext as _
 from karu.mail import Address, Email, branded_html
-from karu_pages.forms import in_language
 
+from karu_content.languages import in_content_language
 from karu_content.markdown import render_markdown, strip_markdown
 from karu_content.models import ContentEntry, NewsletterIssue
 from karu_content.settings import Settings
@@ -86,7 +86,7 @@ async def send_test_issue(issue: NewsletterIssue, to: str) -> None:
     # A test has no subscriber to unsubscribe: the link leads to the issue instead.
     link = app.urls.route("content.issues.show", issue.id)
     # In the language of the real send, not of the editor who asks.
-    with in_language(await issue_language(issue)):
+    with in_content_language(await issue_language(issue)):
         mail = issue_mails(issue)(link)
         mail.subject(_("[Test] {subject}").format(subject=subject_line(issue)))
         async with asyncio.timeout(MAIL_SECONDS):

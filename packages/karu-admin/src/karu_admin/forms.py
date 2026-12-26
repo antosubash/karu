@@ -17,7 +17,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from karu import jsonlib
-from karu.dates import app_timezone, local
+from karu.dates import from_wall_time, local
 from karu.i18n import gettext as _
 from karu.orm import Json, Numeric
 from karu.validation import FieldRule, UploadedFile, ValidationError, validate
@@ -125,8 +125,7 @@ class Input:
 
     def _moment(self, value: datetime) -> datetime:
         """Read a time without a zone as the page shows it, in the time zone of the app."""
-        moment = value if value.tzinfo else value.replace(tzinfo=app_timezone())
-        moment = moment.astimezone(UTC)
+        moment = from_wall_time(value).astimezone(UTC)
         kind = plain_type(self.field.column)
         return (
             moment

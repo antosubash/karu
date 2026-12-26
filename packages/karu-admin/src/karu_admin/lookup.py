@@ -11,7 +11,7 @@ from karu.db import DBError
 from karu.errors import NotFoundError
 from karu.web import Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import undefer
+from sqlalchemy.orm import lazyload, undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from karu_admin.display import key_from
@@ -44,13 +44,16 @@ async def find_record(
     query = sa.select(section.model).options(undefer("*"))  # a rule may read any column
     if section.tenant is None:
         query = query.options(*without_tenants(section.model))
-    if lock:
-        query = query.with_for_update(of=sa.inspect(section.model).tables)
     query = among(query, section, deleted=deleted)
+    key = key_from(request.path_value("record"))
     with across(section.reads_tenants):
-        return await orm.from_key(
-            session, query, key_from(request.path_value("record")), by=section.key
-        )
+        if lock:
+            # PostgreSQL refuses a lock in the queries that some relations load with, so the
+            # row is locked without them, and then read again as the model loads it.
+            tables = sa.inspect(section.model).tables
+            locking = query.options(lazyload("*")).with_for_update(of=tables)
+            session.expunge(await orm.from_key(session, locking, key, by=section.key))
+        return await orm.from_key(session, query, key, by=section.key)
 
 
 def among[T: tuple[Any, ...]](

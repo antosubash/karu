@@ -9,7 +9,14 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.orm import DeclarativeBase, Mapped, load_only, mapped_column
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    WriteOnlyMapped,
+    load_only,
+    mapped_column,
+    relationship,
+)
 
 from karu import orm
 from karu._internal.json import SecretStr
@@ -92,6 +99,104 @@ class Guest(_Login, Base):
     email: Mapped[str]
     pw_hash: Mapped[str]
     rem_tok: Mapped[str | None] = mapped_column(default=None)
+
+
+class Club(Base):
+    __tablename__ = "sa_clubs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+
+
+class Visit(Base):
+    __tablename__ = "sa_visits"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    player_id: Mapped[int] = mapped_column(sa.ForeignKey("sa_players.id"))
+
+
+class Player(_Login, Base):
+    """Loads its club as the case says, and has a list that no query loads."""
+
+    __tablename__ = "sa_players"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    pw_hash: Mapped[str]
+    club_id: Mapped[int] = mapped_column(sa.ForeignKey("sa_clubs.id"))
+    rem_tok: Mapped[str | None] = mapped_column(default=None)
+    email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
+    club: Mapped[Club] = relationship(lazy="subquery", init=False)
+    visits: WriteOnlyMapped[Visit] = relationship(init=False)
+
+
+class Keeper(_Login, Base):
+    __tablename__ = "sa_keepers"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    pw_hash: Mapped[str]
+    club_id: Mapped[int] = mapped_column(sa.ForeignKey("sa_clubs.id"))
+    rem_tok: Mapped[str | None] = mapped_column(default=None)
+    email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
+    club: Mapped[Club] = relationship(lazy="joined", init=False)
+
+
+class Coach(_Login, Base):
+    """Is queried with the tables of its subclasses, by an outer join."""
+
+    __tablename__ = "sa_coaches"
+    __mapper_args__ = {  # noqa: RUF012
+        "polymorphic_on": "kind",
+        "polymorphic_identity": "coach",
+        "with_polymorphic": "*",
+    }
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(init=False)
+    email: Mapped[str]
+    pw_hash: Mapped[str]
+    rem_tok: Mapped[str | None] = mapped_column(default=None)
+    email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class HeadCoach(Coach):
+    __tablename__ = "sa_head_coaches"
+    __mapper_args__ = {"polymorphic_identity": "head"}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(sa.ForeignKey("sa_coaches.id"), primary_key=True, init=False)
+
+
+def _coaches(t: Blueprint) -> None:
+    t.id()
+    t.string("kind")
+    t.string("email")
+    t.string("pw_hash")
+    t.string("rem_tok").nullable()
+    t.timestamp_tz("email_verified_at").nullable()
+
+
+def _head_coaches(t: Blueprint) -> None:
+    t.big_integer("id").primary()
+
+
+def _clubs(t: Blueprint) -> None:
+    t.id()
+    t.string("name")
+
+
+def _players(t: Blueprint) -> None:
+    t.id()
+    t.string("email")
+    t.string("pw_hash")
+    t.foreign_id("club_id")
+    t.string("rem_tok").nullable()
+    t.timestamp_tz("email_verified_at").nullable()
+
+
+def _visits(t: Blueprint) -> None:
+    t.id()
+    t.foreign_id("player_id")
 
 
 def _members(t: Blueprint) -> None:
@@ -228,6 +333,48 @@ async def test_saving_a_user_later_does_not_bring_back_an_old_password(handle: D
         ada.name = "Ada"
     stored = await _stored(users, ada)
     assert (stored.name, stored.pw_hash) == ("Ada", "$third")
+
+
+@pytest.mark.parametrize("model_cls", [Player, Keeper])
+async def test_a_user_with_an_eager_relation_is_saved(
+    handle: DB, model_cls: type[Player | Keeper]
+) -> None:
+    schema = Schema(handle)
+    await schema.create("sa_clubs", _clubs)
+    await schema.create("sa_players", _players)
+    await schema.create("sa_keepers", _players)
+    await schema.create("sa_visits", _visits)
+    async with handle.session() as session:
+        session.add(club := Club(name="Chess"))
+        await session.flush()
+        session.add(model_cls(email="a@b.c", pw_hash="old", club_id=club.id))
+    users = ModelUsers(model_cls, db=handle)
+    user = await users.find_by_id(1)
+    assert user is not None
+
+    assert await users.mark_email_as_verified(user)
+    fresh = await users.find_by_id(1)
+    assert fresh is not None
+    assert fresh.has_verified_email()
+
+
+@pytest.mark.parametrize("model_cls", [Coach, HeadCoach])
+async def test_a_user_that_is_queried_with_its_subclasses_is_saved(
+    handle: DB, model_cls: type[Coach]
+) -> None:
+    schema = Schema(handle)
+    await schema.create("sa_coaches", _coaches)
+    await schema.create("sa_head_coaches", _head_coaches)
+    async with handle.session() as session:
+        session.add(model_cls(email="a@b.c", pw_hash="x"))
+    users = ModelUsers(model_cls, db=handle)
+    user = await users.find_by_id(1)
+    assert user is not None
+
+    assert await users.mark_email_as_verified(user)
+    fresh = await users.find_by_id(1)
+    assert fresh is not None
+    assert fresh.has_verified_email()
 
 
 async def test_an_address_that_was_changed_meanwhile_is_not_verified(handle: DB) -> None:

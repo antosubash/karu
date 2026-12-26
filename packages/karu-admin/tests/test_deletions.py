@@ -93,6 +93,16 @@ class Label(Base):
     tag: Mapped[str] = mapped_column(sa.ForeignKey("tags.name"))
 
 
+class Clipping(orm.SoftDeletes, Base):
+    """Loads its note with a query that repeats its own, with DISTINCT."""
+
+    __tablename__ = "clippings"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    note_id: Mapped[int] = mapped_column(sa.ForeignKey("notes.id"))
+    note: Mapped[Note] = relationship(lazy="subquery", init=False)
+
+
 def _define_notes(t: Blueprint) -> None:
     t.id()
     t.string("text")
@@ -117,11 +127,18 @@ def _define_labels(t: Blueprint) -> None:
     t.foreign("tag", "tags", "name")
 
 
+def _define_clippings(t: Blueprint) -> None:
+    t.id()
+    t.foreign_id("note_id")
+    t.soft_deletes_tz()
+
+
 async def _create_tables(schema: Schema) -> None:
     await schema.create("notes", _define_notes)
     await schema.create("memos", _define_memos)
     await schema.create("tags", _define_tags)
     await schema.create("labels", _define_labels)
+    await schema.create("clippings", _define_clippings)
 
 
 TABLES = Migration(name="m4_create_notes", up=_create_tables)
@@ -209,6 +226,16 @@ async def test_a_note_is_deleted_and_restored(database: str) -> None:
         page.assert_see_text("The record is restored")
         assert await _count(Note) == 1
         (await client.post("/admin/data/notes/restore/1")).assert_not_found()
+
+
+async def test_a_record_that_loads_a_relation_by_subquery_is_locked(database: str) -> None:
+    async with _open(database, Resource(Clipping, can_delete=anyone)) as client:
+        async with db.session() as session:
+            session.add(Clipping(note_id=1))
+        for action, back in (("delete", ""), ("restore", "/show/1")):
+            done = await client.post(f"/admin/data/clippings/{action}/1")
+            done.assert_redirect(f"/admin/data/clippings{back}")
+        assert await _count(Clipping) == 1
 
 
 async def test_a_note_whose_text_was_used_again_stays_deleted(database: str) -> None:

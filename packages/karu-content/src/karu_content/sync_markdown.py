@@ -447,7 +447,13 @@ async def _upsert_markdown_entry(
     raw_fields: dict[str, Any] = fields_val if isinstance(fields_val, dict) else {}
     cleaned_fields, field_errors = validate_custom_fields(collection, raw_fields)
     if field_errors:
-        errors.append(f"{rel_path}: {', '.join(field_errors.values())}")
+        problem = " ".join(field_errors.values())
+        misplaced = [
+            f.name for f in collection.fields if f.name in meta and f.name not in raw_fields
+        ]
+        if misplaced:
+            problem += f" Move {', '.join(misplaced)} under `fields:`."
+        errors.append(f"{rel_path}: {problem}")
         return None
 
     reading_minutes = estimate_reading_minutes(body)

@@ -330,9 +330,9 @@ def test_objects_that_point_back_are_written_once() -> None:
     ],
 )
 def test_long_text_is_redacted_in_linear_time(text: str) -> None:
-    started = time.perf_counter()
+    started = time.process_time()  # not the time the other test workers take
     scrub_value([text, SimpleNamespace(text=text)])
-    assert time.perf_counter() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize("password", ["p'w/x", 'p"w#x', "p@w?x"])

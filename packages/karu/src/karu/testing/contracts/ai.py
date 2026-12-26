@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from karu.testing.contracts._helpers import require_capability as check
@@ -28,8 +29,15 @@ async def contract_conversation_store(
     Pydantic AI leaves two things to each store: pass ``details=False`` when yours has no
     ``write_details``, and ``deletes_messages=False`` when it keeps messages nobody reaches.
     """
+    from pydantic_ai import DeferredToolRequests
     from pydantic_ai.conversation import Conversation
-    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        TextPart,
+        ToolCallPart,
+        UserPromptPart,
+    )
 
     owner = f"user:{uuid.uuid4().hex}"
     first_id, fork_id = uuid.uuid4().hex, uuid.uuid4().hex
@@ -76,6 +84,24 @@ async def contract_conversation_store(
         [r.conversation_id for r in await store.read_records(scope=owner)] == [first_id],
         "read_records(scope=) must list only the owner's conversations",
     )
+
+    # ``ai.chat()`` replaces a record on its own before it runs approved tools: once per revision.
+    waiting = await store.load(first_id, scope=owner)
+    waiting.deferred_tool_requests = DeferredToolRequests(approvals=[ToolCallPart("pay", {}, "p")])
+    await store.save(waiting, scope=owner)
+    record = await store.read_record(first_id)
+    check(record.deferred_tool_requests is not None, "a save must keep what a run waits for")
+    won, lost = (
+        replace(record, deferred_tool_requests=None, revision=uuid.uuid4().hex) for _ in range(2)
+    )
+    await store.write_record(won, expected_revision=record.revision)
+    late = store.write_record(lost, expected_revision=record.revision)
+    check(await _conflicts(late), "a second write for the same revision must conflict")
+    claimed = await store.load(first_id, scope=owner)
+    check(claimed.revision == won.revision, "a refused write must change nothing")
+    check(claimed.deferred_tool_requests is None, "a write must replace what a run waits for")
+    check(claimed.messages == loaded.messages, "a write without new entries must keep the history")
+    record = await store.read_record(first_id)
 
     # Branching keeps the turn it leaves; a fork shares messages with its source.
     left = record.head_id

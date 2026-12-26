@@ -94,14 +94,40 @@ MIGRATIONS = (ai.conversations_migration(),)
 - **Format.** Request and response use the Vercel AI SDK's stream format, so `useChat` from `@ai-sdk/react` can talk to the handler. It needs the transport [below](#usechat).
 - **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page.
 - **History.** The conversation is loaded from the database by the request's `id`. Only the new message is taken from the request, so a client can't rewrite the past.
-- **Ownership.** A conversation belongs to the signed-in user. Another user's id gives a 404, and a guest gets a 401. Pass `scope="..."` to choose the owner yourself, for example a random value kept in a guest's session. Use a value the client can't choose.
+- **Ownership.** A conversation belongs to the signed-in user. Another user's id gives a 404, and a guest gets a 401. Pass `scope="..."` to choose the owner yourself, for example a random value kept in a guest's session. Use a value the client can't choose. An app with several user classes has to [pass `scope=`](#several-user-classes).
 - **Leaving.** When the client disconnects or presses stop, the run stops and the partial answer is saved.
-- **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on. What the model provider answered stays in the log even then. An answer the provider's content filter blocks is not reported or saved either, and the client is told that the model declined.
+- **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again (except an approval, see below). The client sees the error text only when `APP_DEBUG` is on. What the model provider answered stays in the log even then. An answer the provider's content filter blocks is not reported or saved either, and the client is told that the model declined.
 - **Two messages at once.** A message sent while another is being answered waits for its turn. With several server processes that can't be guaranteed: if another process changed the conversation in the meantime, the later answer is not saved, and the client is asked to reload.
-- **Length.** A message holding more than 32,000 characters of text, text files included, is refused with a 422 and neither sent to the model nor saved. Pass `max_message_length=` for another limit, or `None` for no limit. Images and other binary files are bounded by the request body limit.
+- **Approvals.** A tool with `requires_approval=True` runs once for each approval, also with several server processes (the agent needs `output_type=[str, DeferredToolRequests]`). The approval is used up just before the tool runs, and a second request with it is asked to reload. It stays used up when the run fails, is stopped, or its process ends, because the tool may have done its work by then. `ai.messages()` shows such a call as interrupted, also while its tool still runs, the model is told that there is no result, and running the tool again takes a new approval. So let a tool that pays or sends something keep its own record, which the user and the model can check.
+- **Length.** A message holding more than 32,000 characters of text, text files included, is refused with a 422 and neither sent to the model nor saved. Pass `max_message_length=` for another limit, or `None` for no limit. Images and other binary files sent inline are bounded by the request body limit.
+- **Files.** A message holds its files inline, as the `data:` URLs that `useChat` makes. A file given by its address, such as `https://...`, is refused with a 422, because your server or the model provider would have to fetch it. An app that needs this, for example for files uploaded to its own storage, passes `allow_remote_files=True`. Neither the body limit nor `max_message_length` covers what is behind an address.
 - **Limits.** One message may cause up to 50 model requests. Pass `usage_limits=` for other limits, for example `UsageLimits(total_tokens_limit=20_000)`. They apply to each message on its own, not to the whole conversation.
 
 Other keyword arguments, such as `deps`, `model`, `instructions`, and `timeout`, go to the agent's run.
+
+### Several user classes
+
+The default owner, `ai.user_scope()`, is made of the user's id alone. In an app with several user classes, such as customers and staff, customer 1 and staff member 1 would be the same owner. Such an app has to pass a `scope=` with the class in it:
+
+```python
+from app.agents.support import support
+from karu import ai, auth, web
+
+
+def chat_owner() -> str:
+    user = auth.require_user()
+    return f"{type(user).__name__}:{auth.id()}"
+
+
+async def store(request: web.Request) -> web.Response:
+    return await ai.chat(request, support, scope=chat_owner())
+
+
+async def history(request: web.Request) -> web.Response:
+    return web.json_response(await ai.messages(request.path_value("id"), scope=chat_owner()))
+```
+
+Use `chat_owner()` in place of `ai.user_scope()` everywhere, also with `app.ai.conversations`. Conversations that were saved with another scope are not found with this one.
 
 ### useChat
 

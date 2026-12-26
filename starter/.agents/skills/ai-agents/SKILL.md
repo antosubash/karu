@@ -68,8 +68,10 @@ async def store(request: web.Request) -> web.Response:
 ```
 
 - Always protect chat routes behind `Authenticate()` and `Throttle(20, prefix="chat")`.
-- Conversations are scoped to the signed-in user (`ai.user_scope()`): guests get `401` and another user's conversation ID gets `404`. Pass `scope=...` for custom ownership (never a client-chosen value).
+- Conversations are scoped to the signed-in user (`ai.user_scope()`): guests get `401` and another user's conversation ID gets `404`. Pass `scope=...` for custom ownership (never a client-chosen value). `ai.user_scope()` holds only the user's id, so an app with several user classes has to pass a scope with the class in it, such as `scope=f"{type(user).__name__}:{auth.id()}"`, to every call.
 - Server keeps history: `ai.chat()` loads prior messages by conversation `id` and appends only the new message (default max 32,000 chars, `max_message_length=`; default 50 model requests per message, `usage_limits=`).
+- Files in a message are sent inline (`data:` URLs, as `useChat` does). One given by its address gets a `422` unless you pass `allow_remote_files=True`.
+- An approval of a `requires_approval=True` tool counts for one run, even one that fails or is stopped. The user has to approve again to repeat it, so keep a record of what such a tool did.
 - Load saved history for initial page renders with `messages = await ai.messages(chat_id)`.
 - On React frontends (`@ai-sdk/react`), configure `DefaultChatTransport` to send `"X-XSRF-TOKEN"` (from the `XSRF-TOKEN` cookie), `"Accept": "text/event-stream, application/json"`, and `messages.slice(-1)` (see `ai.md#usechat`). `chat.error.message` is the raw JSON body of a refused message, such as a `429`: show `errorText(chat.error)` from that section, never the message itself.
 

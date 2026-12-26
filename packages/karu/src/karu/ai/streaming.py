@@ -5,13 +5,21 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import pydantic
-from pydantic_ai import CancellationToken, RunCancelled, ToolDenied, UsageLimits
+from pydantic_ai import (
+    CancellationToken,
+    DeferredToolResults,
+    RunCancelled,
+    ToolDenied,
+    UsageLimits,
+)
+from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationConflict, ConversationStore
 from pydantic_ai.exceptions import (
     ContentFilterError,
@@ -23,6 +31,7 @@ from pydantic_ai.exceptions import (
 )
 from pydantic_ai.messages import (
     BinaryContent,
+    FileUrl,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -30,10 +39,12 @@ from pydantic_ai.messages import (
     TextContent,
     ToolCallPart,
     ToolReturnPart,
+    repair_messages,
 )
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 
+from karu import dates as karu_dates
 from karu._internal.errors import HttpError, NotFoundError, UnauthorizedError, ValidationError
 from karu._internal.json import encode_json_str
 from karu._internal.scope import require_app
@@ -60,6 +71,7 @@ MAX_MESSAGE_LENGTH = 32_000
 SAVE_TIMEOUT = 10.0
 _CONVERSATION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,191}")
 _SDK_VERSION = 6
+_REMOTE_SCHEMES = frozenset({"http", "https"})
 #: Every limit that adds up over a run, and the usage it is checked against.
 _LIMITED_USAGE = MappingProxyType(
     {
@@ -74,7 +86,11 @@ _LIMITED_USAGE = MappingProxyType(
 
 
 def user_scope() -> str:
-    """The owner of the current user's conversations; ``UnauthorizedError`` for a guest."""
+    """The owner of the current user's conversations; ``UnauthorizedError`` for a guest.
+
+    It holds the user's id, not the class. An app with several user classes has to pass a ``scope=``
+    of its own that has the class in it.
+    """
     from karu.auth.via import id as auth_id
 
     user_id = auth_id()
@@ -92,14 +108,13 @@ def _is_outdated_request(error: Exception) -> bool:
     return isinstance(error, UserError) and "from the server" in str(error)
 
 
-async def _message_length(
+async def _added_parts(
     adapter: _Adapter, store: ConversationStore, conversation_id: str, scope: str
-) -> int:
-    """Characters of text the request adds to what the model reads.
+) -> list[Any]:
+    """The parts of messages the request adds to the stored conversation.
 
     Pydantic AI takes from the client everything after the last answer it repeats, however many
-    messages that is split into, and the reasons given for denying a tool. Images and other binary
-    files don't count; the request body limit bounds them.
+    messages that is split into.
     """
     history = adapter.messages
     last_answer = max(
@@ -116,10 +131,30 @@ async def _message_length(
             # A call that waits for approval takes no result from the client.
             if (deferred_calls := stored.deferred_tool_requests) is not None:
                 waiting &= {call.tool_call_id for call in deferred_calls.calls}
+    return [
+        part
+        for part in parts
+        if not isinstance(part, ToolReturnPart) or part.tool_call_id in waiting
+    ]
+
+
+def _has_remote_file(content: Any) -> bool:
+    """Whether ``content``, of a message or a tool result, has a file given by its address."""
+    if isinstance(content, FileUrl):
+        # Pydantic AI drops what it can't read inline, so such a file is never fetched.
+        return content.url[:5].lower() != "data:"
+    if isinstance(content, dict):
+        return any(map(_has_remote_file, content.values()))
+    return isinstance(content, list | tuple) and any(map(_has_remote_file, content))
+
+
+def _message_length(adapter: _Adapter, parts: Sequence[Any]) -> int:
+    """Characters of text in ``parts`` and in the reasons the request gives for denying a tool.
+
+    Images and other binary files don't count; the request body limit bounds them.
+    """
     length = 0
     for part in parts:
-        if isinstance(part, ToolReturnPart) and part.tool_call_id not in waiting:
-            continue
         content = getattr(part, "content", None)
         items = content if isinstance(content, list | tuple) else [content]
         length += sum(map(_text_length, items))
@@ -177,6 +212,8 @@ def _debug_text(error: Exception) -> str | None:
 class _EventStream(VercelAIEventStream[Any, Any]):
     """Report failures to the app, and tell the client only what is safe to show."""
 
+    adapter: _Adapter | None = None
+
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         app = require_app("karu.ai.chat()")
         refused = isinstance(error, ContentFilterError)
@@ -190,6 +227,10 @@ class _EventStream(VercelAIEventStream[Any, Any]):
             if isinstance(chunk, ErrorChunk):
                 if outdated:
                     text = tr("This conversation is out of date. Reload it and try again.")
+                elif self.adapter is not None and self.adapter.approvals_used:
+                    text = tr(
+                        "Something went wrong after the approval. Reload to see what was done."
+                    )
                 elif not app.config.app.debug:
                     text = tr("Something went wrong while answering. Please try again.")
                 else:
@@ -198,15 +239,66 @@ class _EventStream(VercelAIEventStream[Any, Any]):
             yield chunk
 
 
+if not hasattr(VercelAIAdapter, "_load_conversation"):
+    # Without the hook that _Adapter overrides, one approval could run a tool more than once.
+    raise ImportError(
+        "This version of pydantic-ai doesn't work with karu.ai yet. Use an older one."
+    )
+
+
 class _Adapter(VercelAIAdapter[Any, Any]):
+    #: Whether this run used up an approval, so that sending the request again can't work.
+    approvals_used = False
+
     def build_event_stream(self) -> _EventStream:
-        return _EventStream(
+        stream = _EventStream(
             self.run_input,
             accept=self.accept,
             sdk_version=self.sdk_version,
             server_message_id=self.server_message_id,
             manage_system_prompt=self.manage_system_prompt,
         )
+        stream.adapter = self
+        return stream
+
+    async def _load_conversation(
+        self, conversation_id: str | None, deferred_tool_results: DeferredToolResults | None
+    ) -> Conversation | None:
+        # Pydantic AI has no public hook between checking the approvals and running the tools.
+        conversation = await super()._load_conversation(conversation_id, deferred_tool_results)
+        store, results = self.conversation_store, deferred_tool_results
+        if conversation is None or store is None or results is None:
+            return conversation
+        if any(
+            answer and not isinstance(answer, ToolDenied) for answer in results.approvals.values()
+        ):
+            # Pydantic AI refuses this too, but only after the approvals would be used up.
+            if _unanswered_calls(conversation.messages) - {*results.approvals, *results.calls}:
+                raise UserError("Every tool call that waits for an answer needs one.")
+            conversation.revision = await _claim_approvals(store, conversation)
+            self.approvals_used = True
+        return conversation
+
+
+async def _claim_approvals(store: ConversationStore, conversation: Conversation) -> str:
+    """Store that ``conversation`` waits for no approval any more, and return its new revision.
+
+    Of several processes that get the same approval, only one can do this, and the others raise
+    ``ConversationConflict`` before their tools run. It is never undone: when the run doesn't
+    finish, nobody knows what its tools did, so the approval doesn't count for another run.
+    """
+    conversation_id = conversation.conversation_id
+    record = await store.read_record(conversation_id)
+    if record is None or record.revision != conversation.revision:
+        raise ConversationConflict(conversation_id)
+    claimed = replace(
+        record,
+        deferred_tool_requests=None,
+        revision=str(uuid.uuid4()),
+        updated_at=karu_dates.now(),
+    )
+    await store.write_record(claimed, expected_revision=record.revision)
+    return claimed.revision
 
 
 async def chat(
@@ -216,6 +308,7 @@ async def chat(
     scope: str | None = None,
     usage_limits: UsageLimits | None = None,
     max_message_length: int | None = MAX_MESSAGE_LENGTH,
+    allow_remote_files: bool = False,
     **run_options: Any,
 ) -> Response:
     """Answer a chat message, streaming in the format of the Vercel AI SDK's ``useChat``.
@@ -225,7 +318,9 @@ async def chat(
     client leaves, the run stops and what it produced so far is saved. A run that fails is not.
 
     A message holding more than ``max_message_length`` characters of text is refused with a 422
-    and neither sent to the model nor saved; ``None`` accepts any length.
+    and neither sent to the model nor saved; ``None`` accepts any length. So is a message with a
+    file given by its address instead of its content, unless ``allow_remote_files`` is true. The
+    content of such a file doesn't count towards the length.
 
     ``usage_limits`` applies to each message on its own; the default is 50 model requests.
     ``run_options`` (``deps``, ``model``, ``instructions``, ``timeout``, ...) go to
@@ -259,13 +354,22 @@ async def chat(
         sdk_version=_SDK_VERSION,
         conversation_store=store,
         conversation_scope=owner,
+        # Checked below too, for a clear answer. This also covers a tool result whose call only
+        # starts to wait for it after that check.
+        allowed_file_url_schemes=_REMOTE_SCHEMES if allow_remote_files else frozenset(),
     )
-    if max_message_length is not None:
+    if max_message_length is not None or not allow_remote_files:
         try:
             _ = adapter.messages  # parsed once, and kept for the run
         except ValueError as exc:  # such as a data URL that can't be read
             raise ValidationError({"messages": [tr("The message can't be read.")]}) from exc
-        if await _message_length(adapter, store, conversation_id, owner) > max_message_length:
+        parts = await _added_parts(adapter, store, conversation_id, owner)
+        if not allow_remote_files and any(
+            _has_remote_file(getattr(part, "content", None)) for part in parts
+        ):
+            remote = tr("Attach the file itself. Links to files are not accepted.")
+            raise ValidationError({"messages": [remote]})
+        if max_message_length is not None and _message_length(adapter, parts) > max_message_length:
             too_long = tr("The message is longer than {max} characters.", max=max_message_length)
             raise ValidationError({"messages": [too_long]})
     token = CancellationToken()
@@ -389,6 +493,7 @@ async def messages(conversation_id: str, *, scope: str | None = None) -> list[di
     """A saved conversation as ``UIMessage`` objects for the page, or ``[]`` when there is none.
 
     System prompts and the feedback of output validators are left out: they are for the model only.
+    A tool call that has no result and waits for none any more is shown as interrupted.
     """
     owner = user_scope() if scope is None else scope
     store = require_app("karu.ai.messages()").ai.conversations
@@ -398,10 +503,31 @@ async def messages(conversation_id: str, *, scope: str | None = None) -> list[di
     return [
         message.model_dump(mode="json", by_alias=True, exclude_none=True)
         for message in VercelAIAdapter.dump_messages(
-            _without_feedback(conversation.messages), sdk_version=_SDK_VERSION
+            _without_feedback(_close_abandoned_calls(conversation)), sdk_version=_SDK_VERSION
         )
         if message.role != "system"
     ]
+
+
+def _close_abandoned_calls(conversation: Conversation) -> list[ModelMessage]:
+    """The messages, with a result for each call that would else seem to wait for approval."""
+    requests = conversation.deferred_tool_requests
+    settled = (
+        {call.tool_call_id for call in (*requests.approvals, *requests.calls)}
+        if requests
+        else set()
+    )
+    for message in conversation.messages:
+        if isinstance(message, ModelRequest):
+            settled |= {getattr(part, "tool_call_id", None) for part in message.parts}
+    closed: list[ModelMessage] = []
+    for message in conversation.messages:
+        closed.append(message)
+        if isinstance(message, ModelResponse):
+            calls = [part for part in message.tool_calls if part.tool_call_id not in settled]
+            if calls:
+                closed.extend(repair_messages([replace(message, parts=calls)])[1:])
+    return closed
 
 
 def _without_feedback(history: Sequence[ModelMessage]) -> list[ModelMessage]:

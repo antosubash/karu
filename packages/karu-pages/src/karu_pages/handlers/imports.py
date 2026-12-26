@@ -110,31 +110,31 @@ async def store(request: Request) -> Response:
         )
 
     summary = _(
-        "Import complete: %(created)d created, %(updated)d updated, "
-        "%(unchanged)d unchanged, %(skipped)d skipped.",
+        "Import complete: {created} created, {updated} updated, "
+        "{unchanged} unchanged, {skipped} skipped.",
         created=len(report.created),
         updated=len(report.updated),
         unchanged=len(report.unchanged),
         skipped=len(report.skipped),
     )
     summary += " " + _(
-        "Synced sections: %(written)d written. Images: %(added)d added.",
+        "Synced sections: {written} written. Images: {added} added.",
         written=len(report.synced_created) + len(report.synced_updated),
         added=report.media_added,
     )
     if report.homepages:
-        summary += " " + _("New homepage: %(slugs)s.", slugs=", ".join(report.homepages))
+        summary += " " + _("New homepage: {slugs}.", slugs=", ".join(report.homepages))
     if left := [slug for slug in report.synced_skipped if slug not in report.synced_held]:
-        summary += " " + _("Synced sections left as they were: %(slugs)s.", slugs=", ".join(left))
+        summary += " " + _("Synced sections left as they were: {slugs}.", slugs=", ".join(left))
     if report.synced_held:
         summary += " " + _(
             "Headers and footers not created, because an import as drafts adds none that "
-            "would show on live pages at once: %(slugs)s.",
+            "would show on live pages at once: {slugs}.",
             slugs=", ".join(report.synced_held),
         )
     if report.batch_id:
         summary += " " + _(
-            "%(count)d automatic backup snapshot(s) saved under batch %(batch)s.",
+            "{count} automatic backup snapshot(s) saved under batch {batch}.",
             count=report.snapshots_created,
             batch=report.batch_id,
         )
@@ -203,7 +203,7 @@ async def _read_bundle_from_form(request: Request, form: Any) -> tuple[str, str 
         raw_bytes = await upload.read(MAX_IMPORT_BYTES + 1)
         if len(raw_bytes) > MAX_IMPORT_BYTES:
             return "", _(
-                "Uploaded bundle exceeds the %(limit)d MB limit.",
+                "Uploaded bundle exceeds the {limit} MB limit.",
                 limit=MAX_IMPORT_BYTES // (1024 * 1024),
             )
         try:

@@ -35,7 +35,7 @@ async def store(request: Request) -> Response:
     request.session.flash(
         "content_status",
         _(
-            "Rolled back %(count)d entry(s) from batch %(batch)s.",
+            "Rolled back {count} entry(s) from batch {batch}.",
             count=len(report.restored),
             batch=report.batch_id,
         ),

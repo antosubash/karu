@@ -570,14 +570,14 @@ msgstr "Volver a instantáneas"
 msgid "There are no entries to snapshot yet."
 msgstr "Todavía no hay entradas para crear instantáneas."
 
-msgid "Saved %(count)d snapshot(s) under batch %(batch)s."
-msgstr "Se guardaron %(count)d instantánea(s) en el lote %(batch)s."
+msgid "Saved {count} snapshot(s) under batch {batch}."
+msgstr "Se guardaron {count} instantánea(s) en el lote {batch}."
 
-msgid "Restored '%(title)s' from snapshot #%(id)d."
-msgstr "Se restauró '%(title)s' desde la instantánea #%(id)d."
+msgid "Restored '{title}' from snapshot #{id}."
+msgstr "Se restauró '{title}' desde la instantánea #{id}."
 
-msgid "Rolled back %(count)d entry(s) from batch %(batch)s."
-msgstr "Se revirtieron %(count)d entrada(s) del lote %(batch)s."
+msgid "Rolled back {count} entry(s) from batch {batch}."
+msgstr "Se revirtieron {count} entrada(s) del lote {batch}."
 
 msgid "Entry deleted. A backup snapshot was saved in Snapshots."
 msgstr "Entrada eliminada. Se guardó una copia de seguridad en Instantáneas."

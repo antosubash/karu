@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Page builder and content:** messages with numbers or names in them, such as the summary of an import or a restore, show those values instead of `%(count)d`.
 - **Page builder:** **Check export** on the Sync & Import page lists images that an export would leave out, and what of it is over the limits of an import.
 - **Page builder:** an import updates a published page whose unpublished edits match the bundle. It was reported as unchanged, so visitors kept the older copy. A rollback of the import brings that copy back.
 - **Page builder:** imported synced sections, and the copies kept of replaced ones, fire `SyncedBlockSaved`.

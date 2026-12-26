@@ -368,7 +368,11 @@ async def test_the_content_studio_fits_a_phone(
             "SESSION_SECURE_COOKIE": "false",
         }
     )
-    options = Options(env=env, packages=(ContentPackage(can_edit=anyone),), users=ModelUsers(User))
+    options = Options(
+        env=env,
+        packages=(ContentPackage(can_edit=anyone), PagesPackage(can_edit=anyone)),
+        users=ModelUsers(User),
+    )
     page, _console_errors, _page_errors = browser_page
     async with live_server(options) as server:
         await server.app.migrator().run()
@@ -378,3 +382,21 @@ async def test_the_content_studio_fits_a_phone(
         assert await page.locator("#email").get_attribute("autocomplete") == "username"
         assert (await page.get_by_role("button", name="Sign in").bounding_box())["height"] >= 44
         assert await page.evaluate("document.documentElement.scrollWidth") == 320
+        logo_height = await page.evaluate("""async () => {
+            const load = (href) => new Promise((done) => {
+                const link = document.createElement("link");
+                Object.assign(link, {rel: "stylesheet", href});
+                link.onload = done;
+                document.head.append(link);
+            });
+            await load("/vendor/pages/pages.css");
+            document.querySelector("main, body").insertAdjacentHTML("beforeend", `
+                <h1>${"long".repeat(60)}</h1>
+                <img class="kp-navbar-logo" id="logo" width="600" height="200" alt="">
+            `);
+            return getComputedStyle(document.getElementById("logo")).height;
+        }""")
+        assert await page.evaluate("document.documentElement.scrollWidth") == 320
+        assert (
+            float(logo_height.removesuffix("px")) < 30
+        )  # the page builder's own size, not that of any picture

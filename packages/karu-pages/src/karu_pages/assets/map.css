@@ -240,11 +240,11 @@
   text-align: center;
 }
 
-}
-
 /* A finger needs more room than a mouse. */
 @media (pointer: coarse) {
   .kp-map-ctrl-btn { width: 2.75rem; height: 2.75rem; }
   .kp-map-popup-close { min-width: 2.75rem; min-height: 2.75rem; top: 0; inset-inline-end: 0; }
   .kp-map-popup-title { padding-inline-end: 2.5rem; }
+}
+
 }

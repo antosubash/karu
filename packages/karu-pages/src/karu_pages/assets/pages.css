@@ -81,6 +81,9 @@
   padding-inline: max(1.5rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
 
+/* The outer container already keeps clear of the notch. */
+.kp-container .kp-container { padding-inline: 1.5rem; }
+
 .kp-width-narrow { width: min(46rem, 100%); }
 .kp-width-normal { width: min(72rem, 100%); }
 .kp-width-wide { width: min(88rem, 100%); }

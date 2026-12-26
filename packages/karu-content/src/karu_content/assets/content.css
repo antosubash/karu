@@ -33,7 +33,11 @@ body {
   overflow-wrap: break-word;
 }
 input, select, textarea { font: inherit; }
-img, video { max-width: 100%; height: auto; }
+/* In a layer below that of karu-pages, whose blocks size their own pictures. */
+@layer karu-content-base, karu-pages;
+@layer karu-content-base {
+  img, video { max-width: 100%; height: auto; }
+}
 a { color: var(--kc-accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 

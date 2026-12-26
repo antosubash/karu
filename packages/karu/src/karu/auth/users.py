@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Any
 
 from karu._internal.scope import require_app
@@ -87,6 +88,11 @@ class ModelUsers[U: Authenticatable]:
 
     async def find_by_id(self, user_id: int | str) -> U | None:
         found: U | None = await self._rows.find(self._resolve_db(), user_id)
+        return found
+
+    async def find_by_ids(self, user_ids: Iterable[int | str]) -> list[U]:
+        """Return all users matching any of ``user_ids`` in batched queries."""
+        found: list[U] = await self._rows.find_many(self._resolve_db(), list(user_ids))
         return found
 
     async def find_by_email(self, email: str) -> U | None:

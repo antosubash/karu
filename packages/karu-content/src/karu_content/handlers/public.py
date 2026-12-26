@@ -154,10 +154,16 @@ async def index(request: Request, *, collection_slug: str) -> Response:
         )
         total_pages = max(1, math.ceil(total / per_page))
         page = min(page, total_pages)
+        from sqlalchemy.orm import defer
+
         entries = list(
             (
                 await session.scalars(
-                    stmt.order_by(ContentEntry.published_at.desc(), ContentEntry.id.desc())
+                    stmt.options(
+                        defer(ContentEntry.body_markdown),
+                        defer(ContentEntry.blocks),
+                    )
+                    .order_by(ContentEntry.published_at.desc(), ContentEntry.id.desc())
                     .offset((page - 1) * per_page)
                     .limit(per_page)
                 )

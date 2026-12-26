@@ -323,3 +323,36 @@ async def test_many_checks_at_once_do_not_wait_for_each_other(tmp_path: Path) ->
 
         async with asyncio.timeout(5):
             assert all(await asyncio.gather(*(ask() for _ in range(30))))
+
+
+async def test_members_of_batches_user_lookups(app: Browser) -> None:
+    """Listing many members of a team must batch user lookups instead of N+1 queries."""
+    team, _ = await new_team()
+    for i in range(24):
+        user = await add_user(f"member{i}@example.com")
+        await add_member(team, user, "member")
+
+    selects = 0
+
+    def _count(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        *_rest: Any,
+    ) -> None:
+        nonlocal selects
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects += 1
+
+    from sqlalchemy import event
+
+    engine = app.app.db.primary_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", _count)
+    try:
+        loaded = await members_of(team)
+    finally:
+        event.remove(engine, "before_cursor_execute", _count)
+
+    assert len(loaded) == 25
+    # 1 SELECT for teams_members + 1 batched IN SELECT for users
+    assert selects <= 2

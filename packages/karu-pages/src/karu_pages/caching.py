@@ -11,16 +11,28 @@ from karu.web import Request, Response
 from karu_pages.settings import Settings
 
 _GEN_KEY = "karu_pages:gen"
+_SITEMAP_GEN_KEY = "karu_pages:sitemap_gen"
 
 
 def _page_cache_key(generation: int, locale: str, slug: str) -> str:
     return f"karu_pages:v{generation}:page:{locale}:{slug}"
 
 
+def _sitemap_cache_key(page_gen: int, sitemap_gen: int, origin: str) -> str:
+    digest = hashlib.sha256(origin.encode("utf-8")).hexdigest()[:16]
+    return f"karu_pages:v{page_gen}:s{sitemap_gen}:sitemap:{digest}"
+
+
 async def current_generation() -> int:
     """Return the monotonic invalidation generation counter for public page cache."""
     app = require_app("karu_pages")
     raw = await app.cache.get(_GEN_KEY)
+    return int(raw) if isinstance(raw, int) and raw >= 0 else 0
+
+
+async def _current_sitemap_generation() -> int:
+    app = require_app("karu_pages")
+    raw = await app.cache.get(_SITEMAP_GEN_KEY)
     return int(raw) if isinstance(raw, int) and raw >= 0 else 0
 
 
@@ -49,6 +61,7 @@ async def forget_page_cache(slug: str, locale: str) -> None:
     gen = await current_generation()
     await app.cache.forget(_page_cache_key(gen, locale, slug))
     await app.cache.forget(_page_cache_key(gen, locale, "__homepage__"))
+    await app.cache.increment(_SITEMAP_GEN_KEY, 1)
 
 
 async def get_cached_page(slug: str, locale: str) -> dict[str, Any] | None:
@@ -70,6 +83,29 @@ async def put_cached_page(slug: str, locale: str, payload: dict[str, Any]) -> No
     app = require_app("karu_pages")
     gen = await current_generation()
     await app.cache.put(_page_cache_key(gen, locale, slug), payload, ttl=ttl)
+
+
+async def get_cached_sitemap(origin: str) -> str | None:
+    """Return cached sitemap XML for ``origin`` if caching is enabled and present."""
+    ttl = services_of(Settings).cache_ttl
+    if ttl <= 0:
+        return None
+    app = require_app("karu_pages")
+    page_gen = await current_generation()
+    sitemap_gen = await _current_sitemap_generation()
+    cached = await app.cache.get(_sitemap_cache_key(page_gen, sitemap_gen, origin))
+    return cached if isinstance(cached, str) else None
+
+
+async def put_cached_sitemap(origin: str, body: str) -> None:
+    """Store rendered sitemap XML for ``origin`` when caching is enabled."""
+    ttl = services_of(Settings).cache_ttl
+    if ttl <= 0:
+        return
+    app = require_app("karu_pages")
+    page_gen = await current_generation()
+    sitemap_gen = await _current_sitemap_generation()
+    await app.cache.put(_sitemap_cache_key(page_gen, sitemap_gen, origin), body, ttl=ttl)
 
 
 def compute_etag(html: str) -> str:

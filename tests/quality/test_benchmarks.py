@@ -320,3 +320,51 @@ async def test_the_request_benchmark_survives_a_coarse_clock(
         f"sqlite:///{tmp_path / 'x.db'}", rounds=1, round_seconds=0.04
     )
     assert all(value > 0 for value in results.values())
+
+
+async def test_the_admin_benchmark_runs(tmp_path: Path) -> None:
+    path = Path(__file__).parents[2] / "benchmarks" / "admin_cpu.py"
+    benchmark = runpy.run_path(str(path))
+    results = await benchmark["measure"](
+        f"sqlite:///{tmp_path / 'admin.db'}", rows=20, categories=5, iterations=2
+    )
+    assert len(results) == 5
+    assert all(value > 0 for value in results.values())
+    assert benchmark["report"](results, results).count("+0.0%") == len(results)
+
+
+async def test_the_teams_benchmark_runs(tmp_path: Path) -> None:
+    path = Path(__file__).parents[2] / "benchmarks" / "teams_cpu.py"
+    benchmark = runpy.run_path(str(path))
+    results = await benchmark["measure"](
+        f"sqlite:///{tmp_path / 'teams.db'}", teams=5, members_in_team=5, iterations=2
+    )
+    assert len(results) == 7
+    assert all(value > 0 for value in results.values())
+    assert benchmark["report"](results, results).count("+0.0%") == len(results)
+
+
+async def test_the_scaling_benchmark_runs(tmp_path: Path) -> None:
+    path = Path(__file__).parents[2] / "benchmarks" / "scaling_cpu.py"
+    benchmark = runpy.run_path(str(path))
+    results = await benchmark["measure"](
+        f"sqlite:///{tmp_path / 'scaling.db'}", route_count=40, row_count=100, iterations=2
+    )
+    assert len(results) == 8
+    assert all(value > 0 for value in results.values())
+    assert benchmark["report"](results, results).count("+0.0%") == len(results)
+
+
+def test_karu_top_level_imports_stay_lazy() -> None:
+    import subprocess
+    import sys
+
+    script = (
+        "import sys, karu; "
+        "assert 'karu.testing' not in sys.modules; "
+        "assert 'karu.openapi' not in sys.modules; "
+        "from karu import App, Options; "
+        "assert 'karu.testing' not in sys.modules; "
+        "assert 'karu.openapi' not in sys.modules"
+    )
+    subprocess.check_call([sys.executable, "-c", script])  # noqa: S603

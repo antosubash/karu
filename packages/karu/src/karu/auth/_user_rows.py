@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -64,6 +64,30 @@ class UserRows:
         typed = _typed_id(key[0].type.python_type, user_id)
         found = [] if typed is None else await find_by(db, self._model_cls, key[0], [typed])
         return found[0] if found else None
+
+    async def find_many(self, db: Any, user_ids: Sequence[int | str]) -> list[Any]:
+        from karu.orm._records import find_by
+
+        if not user_ids:
+            return []
+        key = self._mapper.primary_key
+        if len(key) != 1:
+            raise TypeError(f"{self._model_cls.__name__} needs a primary key of one column.")
+        python_type = key[0].type.python_type
+        typed = list(
+            dict.fromkeys(
+                value for raw in user_ids if (value := _typed_id(python_type, raw)) is not None
+            )
+        )
+        if not typed:
+            return []
+        results: list[Any] = []
+        chunk_size = 500
+        for start in range(0, len(typed), chunk_size):
+            results.extend(
+                await find_by(db, self._model_cls, key[0], typed[start : start + chunk_size])
+            )
+        return results
 
     async def find_by(self, db: Any, field: str, values: list[str]) -> list[Any]:
         from karu.orm._records import find_by

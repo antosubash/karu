@@ -90,3 +90,76 @@ async def test_benchmark_public_page_render_and_block_validation(tmp_path: Path)
     http_p50 = statistics.median(http_samples_us)
     assert render_p50 < 15_000.0, f"render_blocks p50 regressed to {render_p50:.1f} us"
     assert http_p50 < 50_000.0, f"GET /pages/perf-landing p50 regressed to {http_p50:.1f} us"
+
+
+async def test_sitemap_and_redirect_are_cached_and_invalidated(tmp_path: Path) -> None:
+    """Sitemap XML and slug redirects hit karu.cache on repeat requests and invalidate on change."""
+    from sqlalchemy import event
+
+    from karu_pages.caching import forget_page_cache
+    from karu_pages.models import PageRedirect
+
+    env = read_testing_env({"DB_URL": f"sqlite:///{tmp_path / 'cache_test.db'}"})
+    app = App(Options(env=env, packages=(PagesPackage(can_edit=anyone),), users=ModelUsers(User)))
+    async with app:
+        async with app.scope():
+            await Migrator(app.db, MIGRATIONS).run()
+            async with db.session() as session:
+                session.add(
+                    Page(
+                        title="Alpha",
+                        slug="alpha",
+                        description="Alpha page",
+                        status="published",
+                        blocks=[],
+                    )
+                )
+                session.add(
+                    PageRedirect(
+                        locale="en", from_slug="old-alpha", to_slug="alpha", status_code=301
+                    )
+                )
+
+        first_sm = await call_asgi(app, "GET", "/pages/sitemap.xml")
+        assert first_sm.status == 200
+        assert "/pages/alpha" in first_sm.text
+
+        first_redir = await call_asgi(app, "GET", "/pages/old-alpha")
+        assert first_redir.status == 301
+
+        executed = 0
+
+        def _count(*_: object, **__: object) -> None:
+            nonlocal executed
+            executed += 1
+
+        engine = app.db.primary_engine.sync_engine
+        event.listen(engine, "before_cursor_execute", _count)
+        try:
+            second_sm = await call_asgi(app, "GET", "/pages/sitemap.xml")
+            second_redir = await call_asgi(app, "GET", "/pages/old-alpha")
+        finally:
+            event.remove(engine, "before_cursor_execute", _count)
+
+        assert second_sm.status == 200
+        assert second_redir.status == 301
+        assert executed == 0
+
+        # Adding a non-default locale page and calling forget_page_cache invalidates sitemap
+        async with app.scope():
+            async with db.session() as session:
+                session.add(
+                    Page(
+                        title="Beta ES",
+                        slug="beta",
+                        locale="es",
+                        description="Beta",
+                        status="published",
+                        blocks=[],
+                    )
+                )
+            await forget_page_cache("beta", "es")
+
+        refreshed = await call_asgi(app, "GET", "/pages/sitemap.xml")
+        assert refreshed.status == 200
+        assert "/pages/beta?locale=es" in refreshed.text

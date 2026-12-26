@@ -6,6 +6,7 @@ stores when the account was made beside its id, and a row counts only while both
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -22,6 +23,7 @@ __all__ = [
     "address_of",
     "is_unproven",
     "owner_of",
+    "owners_of",
     "stored_account_of",
     "stored_user_of",
     "user_with_address",
@@ -116,6 +118,38 @@ async def owner_of(stored: Account) -> Any | None:  # noqa: ANN401 - a user of t
     user = await user_with_id(stored.user_id)
     account = await account_of(user)
     return user if account is not None and account.owns(stored) else None
+
+
+async def owners_of(stored_accounts: Sequence[Account]) -> dict[Account, Any]:
+    """Return a map of stored accounts to their living users, batching queries when possible."""
+    unique = list(dict.fromkeys(stored_accounts))
+    if not unique:
+        return {}
+    users = require_app("karu_teams").users
+    if users is None:
+        return {}
+    if isinstance(users, ModelUsers):
+        with db.writer():
+            loaded = await users.find_by_ids([account.user_id for account in unique])
+        by_id: dict[str, Any] = {}
+        for user in loaded:
+            if (
+                (account := _account(user)) is not None
+                and isinstance(user, users.model)
+                and _shares_ids(type(user), users.model)
+            ):
+                by_id[account.user_id] = (user, account)
+        matched: dict[Account, Any] = {}
+        for stored in unique:
+            pair = by_id.get(stored.user_id)
+            if pair is not None and pair[1].owns(stored):
+                matched[stored] = pair[0]
+        return matched
+    matched = {}
+    for stored in unique:
+        if (user := await owner_of(stored)) is not None:
+            matched[stored] = user
+    return matched
 
 
 def is_unproven(user: Any) -> bool:  # noqa: ANN401 - a user of the app

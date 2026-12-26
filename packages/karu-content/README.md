@@ -109,6 +109,8 @@ Entry and tag slugs hold the letters and digits of any script, so an Arabic titl
 
 ## Newsletter
 
+In the studio, **Send me a test** mails an issue to your own address as readers will get it, with the unsubscribe link leading back to the studio. **Send** asks once more, with the number of readers, before anything goes out.
+
 - **Public signup** at `POST /newsletter/subscribe` with per-network throttling, honeypot field, same-origin check, and anti-enumeration. The address is stored and mailed in the background, after the answer.
 - **Double opt-in** (default `require_double_opt_in=True`): sends a 48-hour signed confirmation link with a scanner-safe `GET` confirmation page and `POST` submit. An address gets at most three of these mails a day, however often it is signed up.
 - **One-click unsubscribe:** Every newsletter issue includes signed `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058).

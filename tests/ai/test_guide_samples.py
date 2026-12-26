@@ -1,4 +1,4 @@
-"""The sample agent in the guide and the skill only shows a user their own orders."""
+"""The samples in the guide and the skill keep the data of different users apart."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 import karu
-from karu import Options, auth, db, orm
+from karu import Options, ai, auth, db, orm
 from karu.errors import UnauthorizedError
 from karu.schema import Blueprint, Schema
 from karu.testing import TestClient
@@ -77,3 +77,25 @@ async def test_the_sample_tool_only_finds_orders_of_the_signed_in_user(
             assert await order_status(7) == "unknown order"
         with pytest.raises(UnauthorizedError):
             await order_status(7)
+
+
+async def test_the_sample_scope_tells_user_classes_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Staff:
+        id = 1
+
+    text = _PAGES["guide"].read_text(encoding="utf-8")
+    blocks = re.findall(r"^```python\n(.*?)^```$", text, re.MULTILINE | re.DOTALL)
+    agents = ModuleType("app.agents.support")
+    vars(agents).update(support=None)
+    monkeypatch.setitem(sys.modules, "app.agents.support", agents)
+    sample: dict[str, Any] = {}
+    exec(next(b for b in blocks if "def chat_owner" in b), sample)  # noqa: S102 - our own guide
+
+    async with TestClient(Options()) as client, client.scope():
+        owners = set()
+        for user in (User(id=1), User(id=2), Staff()):
+            with auth.with_user(user):
+                owners |= {sample["chat_owner"](), ai.user_scope()}
+        assert owners == {"User:1", "User:2", "Staff:1", "user:1", "user:2"}
+        with pytest.raises(UnauthorizedError):
+            sample["chat_owner"]()

@@ -17,6 +17,9 @@ msgstr ""
 msgid "A new conversation needs a message."
 msgstr "Una conversación nueva necesita un mensaje."
 
+msgid "Attach the file itself. Links to files are not accepted."
+msgstr "Adjunta el propio archivo. No se aceptan enlaces a archivos."
+
 msgid "Authentication required."
 msgstr "Debes iniciar sesión."
 

@@ -284,3 +284,23 @@ async def test_a_route_that_needs_a_value_gets_no_link(database: str) -> None:
 
 async def _empty(_request: Request) -> Response:
     return html("")
+
+
+async def test_the_only_owner_is_not_offered_to_leave(client: Browser) -> None:
+    team, users = await filled_team()
+    settings = f"/teams/{team.slug}/settings"
+    with client.acting_as(users["olga"]):
+        (await client.get(settings)).assert_dont_see(f"{settings}/leave").assert_see_text(
+            "You are the only owner, so you can't leave."
+        )
+        (await client.get(f"{settings}/leave")).assert_see_text("so you can't leave")
+        await change_role(team, users["mia"], "owner")
+        (await client.get(settings)).assert_see(f"{settings}/leave")
+        (await client.get(f"{settings}/leave")).assert_dont_see("so you can't leave")
+
+
+async def test_who_deletes_a_team_reads_what_can_stop_it(client: Browser) -> None:
+    team, users = await filled_team()
+    with client.acting_as(users["olga"]):
+        page = await client.get(f"/teams/{team.slug}/settings/delete")
+    page.assert_see_text("still has records in the app")

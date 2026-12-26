@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import partial
 
 from karu import require_app
 from karu.i18n import gettext as _
-from karu.mail import Address, Email
+from karu.mail import Address, Email, branded_html
 
 from karu_teams.names import readable
 from karu_teams.settings import current_settings
@@ -52,7 +53,7 @@ class InvitationMail:
             Email()
             .subject(_("{app}: invitation to the team “{team}”", app=values["app"], team=name))
             .text("\n\n".join(lines))
-            .view("teams::mail/invitation", values)
+            .view("teams::mail/invitation", {**values, "layout": partial(branded_html, brand=app.brand)})
         )
 
 

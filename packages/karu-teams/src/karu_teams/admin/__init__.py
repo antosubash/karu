@@ -18,6 +18,8 @@ except ModuleNotFoundError as exc:
 
 from karu_teams.admin.routes import role_routes, team_routes
 from karu_teams.admin.shared import ROLES_PAGES, TEAMS_PAGES
+from karu_teams.current import TeamOwned
+from karu_teams.models import Team
 
 __all__ = ["teams_pages"]
 
@@ -27,10 +29,20 @@ def teams_pages(*, teams: bool = True, roles: bool = True) -> tuple[AdminPages, 
 
     Leave one out with ``teams=False`` or ``roles=False``. Only those whom ``can_operate`` lets in
     see them: whoever gives roles in the whole app can give themselves every permission.
+
+    With the pages about teams, they also see the names of teams instead of their ids in records
+    of ``TeamOwned`` models that the panel lists, and choose a team from a list.
     """
     found = []
     if teams:
-        found.append(AdminPages(name=TEAMS_PAGES, label=gettext_noop("Teams"), routes=team_routes))
+        found.append(
+            AdminPages(
+                name=TEAMS_PAGES,
+                label=gettext_noop("Teams"),
+                routes=team_routes,
+                tenant_names={TeamOwned: Team.name},
+            )
+        )
     if roles:
         found.append(
             AdminPages(name=ROLES_PAGES, label=gettext_noop("People and roles"), routes=role_routes)

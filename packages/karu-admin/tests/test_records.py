@@ -21,7 +21,7 @@ from karu.testing import record_queries
 from sqlalchemy.orm import Mapped, column_property, foreign, mapped_column, relationship
 
 from karu_admin import AdminPackage, Resource
-from karu_admin.resources import names_secret
+from karu_admin.sensitive import names_secret
 
 
 class Mood(Enum):

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import InstrumentedAttribute
+
+if TYPE_CHECKING:
+    from karu_admin.tenant_names import TenantName
 
 __all__ = ["Field", "plain_type"]
 
@@ -23,6 +26,8 @@ class Field:
     """The name of the section whose records this column refers to."""
     choices: tuple[tuple[Any, str], ...] = ()
     """Allowed values and their labels when restricted by ``Resource(choices=...)``."""
+    named_by: TenantName | None = None
+    """How to name what this column refers to, if no section does."""
 
     def choice_label(self, value: Any) -> str | None:  # noqa: ANN401 - whatever a column holds
         """Return the configured label for ``value``, or None if none matches."""

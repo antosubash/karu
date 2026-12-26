@@ -355,6 +355,10 @@ msgstr "Desde el {date}"
 msgid "Skip to the content"
 msgstr "Ir al contenido"
 
+#: views/admin/teams/show.html
+msgid "Id"
+msgstr "Id"
+
 #: views/admin/teams/index.html views/admin/teams/show.html
 msgid "Slug"
 msgstr "Slug"

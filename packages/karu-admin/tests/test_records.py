@@ -210,6 +210,8 @@ async def test_a_list_is_newest_first_and_can_be_sorted(client: Browser) -> None
     page.assert_see('<table class="sortable">').assert_see('data-label="Sort by"')
     users = await client.get("/admin/data/users")
     users.assert_see('<td class="when" data-label="Created at">')
+
+
 @pytest.mark.parametrize("name", ["review_note", "private_note", "share_token", "nope", "", "tags"])
 async def test_a_list_cannot_be_sorted_by_what_it_does_not_show(client: Browser, name: str) -> None:
     """The order alone would tell something about a hidden value."""

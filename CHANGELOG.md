@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Phones:** the default screens fit an installed app and a small phone. In new apps, headers, page tops and flash messages stay clear of the notch and home indicator, and long words wrap instead of scrolling the page sideways; an app you already have keeps its own copies of these files. In `karu-admin`, links that stand alone are finger-sized and the "No access" page leads back to the site. In `karu-pages`, published pages respect the safe areas, wrap long words, have larger touch targets and keep the end of a tall menu under a sticky header in reach, and the builder links back to the site. The header of `karu-teams` stays below the status bar. In `karu-content`, long titles and tables no longer widen the page, and the login form offers saved passwords and a way back.
 - **Teams (`karu-teams`):** `members_of()` and `invitations_of()` now batch user lookups via `ModelUsers.find_by_ids()` instead of issuing per-row `N+1` queries.
 - **Routing:** `validate_routes()` and `CompiledRouter.match()` now use segment tries instead of `O(N^2)` pairwise conflict scans and `O(N)` linear dynamic route scans.
 - **Page builder (`karu-pages`):** `sitemap.xml` now projects only URL metadata columns and caches the rendered XML with generation-based invalidation; `render_page()` shares a single read-only session across page and redirect lookups and caches resolved redirects.

@@ -754,9 +754,6 @@ msgstr "Omitidas:"
 msgid "Slug"
 msgstr "Slug"
 
-msgid "Snapshot"
-msgstr "Instantánea"
-
 msgid "Snapshot all pages"
 msgstr "Crear instantánea de todas las páginas"
 
@@ -783,9 +780,6 @@ msgstr "Sin cambios:"
 
 msgid "Updated:"
 msgstr "Actualizadas:"
-
-msgid "Uploaded bundle exceeds the 10 MB limit."
-msgstr "El paquete subido supera el límite de 10 MB."
 
 msgid "blocks"
 msgstr "bloques"
@@ -1854,8 +1848,8 @@ msgstr "Previsualizar cambios"
 msgid "Import without preview"
 msgstr "Importar sin vista previa"
 
-msgid "Snapshots saved, so you can undo this: {count}."
-msgstr "Instantáneas guardadas para poder deshacerlo: {count}."
+msgid "Snapshots of the replaced pages: {count}."
+msgstr "Instantáneas de las páginas reemplazadas: {count}."
 
 msgid "Choose an exported file first."
 msgstr "Elige primero un archivo exportado."

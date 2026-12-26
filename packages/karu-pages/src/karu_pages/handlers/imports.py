@@ -51,7 +51,7 @@ async def store(request: Request) -> Response:
     if status_policy not in STATUS_POLICIES:
         status_policy = "preserve"
     note = str(form.get("note") or "").strip()[:255]
-    dry_run = str(form.get("intent", "preview")).strip() == "preview"
+    dry_run = str(form.get("intent") or "preview").strip() == "preview"
 
     raw_text, read_error = await _read_bundle_from_form(request, form)
     if read_error is not None:
@@ -134,7 +134,7 @@ async def store(request: Request) -> Response:
         )
     if report.batch_id:
         summary += " " + _(
-            "Snapshots saved, so you can undo this: {count}.",
+            "Snapshots of the replaced pages: {count}.",
             count=report.snapshots_created,
         )
         request.session.flash("pages_status", summary)

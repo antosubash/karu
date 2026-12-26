@@ -447,6 +447,12 @@ async def test_web_ui_export_import_dry_run_and_snapshots_pages() -> None:
         )
         empty.assert_status(422).assert_see("Choose an exported file first.")
         assert 'value="None"' not in empty.text
+        # An empty intent only previews.
+        unsure = await client.post(
+            "/builder/import",
+            data={"_token": csrf, "intent": "", "bundle_json": json.dumps(exported)},
+        )
+        unsure.assert_ok().assert_see("Preview of the import")
 
         # Apply import via Web UI -> redirects to Snapshots filtered by backup batch
         apply_resp = await client.post(

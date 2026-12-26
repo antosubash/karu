@@ -2,7 +2,9 @@
 
 An app with `Options(pwa=PWA())` can be installed on a phone or computer. It opens in its own window with its own icon, and shows a page of its own when there is no connection.
 
-## Turn It On
+New apps from `karu new` have this already, except `--api` apps, which have no pages. Their layout shows a notice when there is no connection. The install button and the steps for an iPhone are in the layout of a `--jinja` app and on the welcome page of a React app, as the component `InstallApp` for your own pages.
+
+## Add It to an App You Have
 
 In `app/bootstrap.py`:
 
@@ -19,7 +21,11 @@ Then add `pwa_head()` to the `<head>` of your layout, after the tags of `head()`
 {{ pwa_head() }}
 ```
 
-It writes nothing when the app has no `pwa`, so shared layouts can always call it. An `--api` app has no pages and doesn't need any of this.
+It writes nothing when the app has no `pwa`, so layouts can always call it. It works beside `head()` and `{{ inertia_head }}`, which write your brand's icons: `pwa_head()` adds only the icons that the brand and `HeadConfig` don't have.
+
+A layout without icon tags of its own, such as a package's, calls `pwa_head(brand=brand)`. It writes that brand's icons too, also when the app has no `pwa`. On a page written in another language than the visitor's, add `language=`, such as `pwa_head(brand=brand, language=page_locale)`. The tags never depend on who asks, so a cached page stays the same for everyone. The layouts of `karu-admin`, `karu-teams`, `karu-pages` and `karu-content` call it already, so their pages need nothing.
+
+Then add the parts people see, if you want them: the buttons and the notice below.
 
 Browsers run the service worker only over `https`, and on `localhost`. To try it on your phone, use a tunnel or a test server with a certificate.
 
@@ -79,9 +85,21 @@ Mark elements with these attributes. Give them `hidden`: Karu shows them when th
 <p role="status" data-pwa-offline hidden>You are offline.</p>
 ```
 
+Put them where nothing moves when they appear, such as the end of the page, or `position: fixed`. A class that sets `display` shows an element although it is `hidden`, so add `[hidden] { display: none; }` to your CSS. Tailwind has that rule.
+
 `data-pwa-install-help` is for iPhones and iPads, where only people can install an app. `data-pwa-share` shares the page, or what `data-url`, `data-title` and `data-text` say.
 
-In your own scripts, use `window.karuPwa`. It has a `state` (`installed`, `canInstall`, `installByHand`, `canShare`, `online`), a `change` event, and the methods `install()` and `share()`, which you call from a click. Call `offerInstall()` once if you show an install button of your own.
+In your own scripts, use `window.karuPwa`. It has a `state` (`installed`, `canInstall`, `installByHand`, `canShare`, `online`), a `change` event, and the methods `install()` and `share()`, which you call from a click. Call `offerInstall()` once if you show an install button of your own. The script of `pwa_head()` can run after your bundle, so don't read `window.karuPwa` when a module loads.
+
+### In React
+
+A new React app has `usePwa()` in `resources/js/hooks/usePwa.ts`. It returns the `state` and `install()`, and works while the server renders the page. `components/InstallApp.tsx` is the install button, and `components/FlashBanner.tsx` shows the offline notice.
+
+```tsx
+const { online, canInstall, install } = usePwa();
+```
+
+For an app you have, copy those files and `resources/js/lib/karuPwa.ts` from a new app. Don't put `data-pwa-install` on a React button that calls `install()` itself: Karu would ask twice.
 
 ## Content Security Policy
 

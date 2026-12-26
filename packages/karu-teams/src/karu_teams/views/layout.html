@@ -9,8 +9,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>{% block title %}{% endblock %}{% if brand.name %} · {{ brand.name }}{% endif %}</title>
-  {% if brand.favicon %}<link rel="icon" href="{{ brand.favicon }}"{% if brand.favicon_type %} type="{{ brand.favicon_type }}"{% endif %}>{% endif %}
-  {% if brand.apple_touch_icon %}<link rel="apple-touch-icon" sizes="180x180" href="{{ brand.apple_touch_icon }}">{% endif %}
+  {{ pwa_head(brand=brand) }}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ vendor_asset('teams', 'teams.css') }}">
 </head>

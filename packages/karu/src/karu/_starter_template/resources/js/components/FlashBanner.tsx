@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { HttpNetworkError } from "@inertiajs/core";
 import { router, usePage } from "@inertiajs/react";
 import { useI18n } from "../hooks/useI18n";
+import { usePwa } from "../hooks/usePwa";
 
 type FlashBannerProps = {
   children: ReactNode;
@@ -35,11 +36,13 @@ function useUnreachable(): boolean {
   return unreachable;
 }
 
-/** Default layout that shows flashed messages and a visit that could not reach the server. */
+/** Default layout that shows flashed messages, a visit that could not reach the server, and
+ * that there is no connection. */
 export function FlashBanner({ children }: FlashBannerProps) {
   const { _ } = useI18n();
   const { flash } = usePage();
   const unreachable = useUnreachable();
+  const { online } = usePwa();
   const [dismissed, setDismissed] = useState<{ flash: typeof flash; unreachable: boolean } | null>(
     null,
   );
@@ -54,6 +57,17 @@ export function FlashBanner({ children }: FlashBannerProps) {
 
   return (
     <>
+      {/* Always in the page, because a screen reader only reads what changes inside it. */}
+      <p
+        aria-live="polite"
+        className={
+          online
+            ? "sr-only"
+            : "pointer-events-none fixed inset-x-4 top-[max(1rem,env(safe-area-inset-top))] z-50 mx-auto max-w-xl rounded-lg border bg-warning-surface px-4 py-3 text-center text-sm font-medium text-warning shadow-lg"
+        }
+      >
+        {online ? "" : _("You are offline.")}
+      </p>
       {!isDismissed && (errorMessage || statusMessage) ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
           {errorMessage ? (

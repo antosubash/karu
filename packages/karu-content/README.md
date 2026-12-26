@@ -56,6 +56,8 @@ python main.py migrate
 
 Open `/content-studio` to manage entries, tags, newsletter issues, and subscribers. `ContentPackage` automatically bundles `PagesPackage` via `r.packages(...)` if your app hasn't registered it already, and registers two Page Builder components (`content-feed` and `newsletter-signup`) into the palette.
 
+In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the studio and the public pages are part of the installed app.
+
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.

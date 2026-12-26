@@ -12,6 +12,9 @@ uv run python main.py migrate
 uv run python main.py serve --reload
 ```
 
+The app is installable and has a page for when there is no connection: `pwa=PWA()` in
+`app/bootstrap.py` and `pwa_head()` in `resources/views/app.html`. See the guide `pwa.md`.
+
 ## Server-side rendering
 
 Pages render in the browser unless you turn this on. With it, visitors and search engines get

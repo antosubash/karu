@@ -167,3 +167,23 @@ async def test_the_header_of_the_teams_pages_clears_the_status_bar(
     brand = await page.locator(".teams-brand").bounding_box()
     assert brand["y"] >= 47
     assert brand["width"] >= 44
+
+
+async def test_the_panel_is_part_of_the_installed_app_under_its_strict_policy(
+    panel: tuple[str, Any],
+) -> None:
+    url, page = panel
+    errors: list[str] = []
+    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+    await page.goto(f"{url}/data/notes")
+    await page.wait_for_function("navigator.serviceWorker.controller !== null")
+    devtools = await page.context.new_cdp_session(page)
+    found = await devtools.send("Page.getAppManifest")
+    assert found["url"].endswith("/manifest.webmanifest?lang=en")
+    assert found["errors"] == []
+    assert errors == []
+    stored = await page.evaluate(
+        "async () => (await Promise.all((await caches.keys()).map(async name =>"
+        " (await (await caches.open(name)).keys()).map(request => request.url)))).flat()"
+    )
+    assert not [address for address in stored if "/admin/data" in address]

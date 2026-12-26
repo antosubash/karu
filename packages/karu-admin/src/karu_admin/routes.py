@@ -40,7 +40,8 @@ from karu_admin.middleware import (
 )
 from karu_admin.urls import login_address
 
-# The panel loads nothing from elsewhere and has no scripts or styles in its pages.
+# The panel loads nothing from elsewhere and writes no scripts or styles into its pages. Its only
+# script is pwa_head()'s, from the app itself, which "self" allows as it does the manifest.
 _CONTENT_POLICY = (
     "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors 'none'"

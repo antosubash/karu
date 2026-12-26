@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -66,10 +67,19 @@ def check_offline_view(app: Any) -> None:
         raise StartupError([ValueError(f"PWA offline_view {view!r} was not found in the views.")])
 
 
-def _pwa_head(app: Any) -> Markup:
-    """The ``pwa_head()`` of templates, which may call it in every app."""
+def _pwa_head(app: Any, *, brand: Any = None, language: str | None = None) -> Markup:
+    """The ``pwa_head()`` of templates, which may call it in every app.
+
+    A layout that has no icon tags of its own passes ``brand``, and gets them in every app.
+    """
     runtime = app.pwa
-    return runtime.head() if runtime is not None and runtime.pwa.enabled else Markup()
+    if runtime is not None and runtime.pwa.enabled:
+        return runtime.head(brand=brand, language=language)
+    if brand is None:
+        return Markup()
+    from karu.pwa.runtime import brand_icon_tags
+
+    return Markup("\n".join(brand_icon_tags(brand)))  # noqa: S704
 
 
 def warn_weak_colors(app: Any) -> None:
@@ -154,7 +164,7 @@ def _build_views(app: Any) -> Any:
     engine.register_function("vendor_asset", app.vendor_assets.asset_url)
     engine.register_function("theme_stylesheet", lambda: app.theme_stylesheet.url)
     engine.register_function("theme_mode", theme_mode)
-    engine.register_function("pwa_head", lambda: _pwa_head(app))
+    engine.register_function("pwa_head", partial(_pwa_head, app))
     engine.share("brand", app.brand)
     if app.options.configure_views is not None:
         app.options.configure_views(engine)

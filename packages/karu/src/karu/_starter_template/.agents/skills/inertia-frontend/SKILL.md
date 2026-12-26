@@ -90,6 +90,10 @@ async def dashboard(request: Request) -> Response:
 - Your own events, presence and pushed notifications in the browser: `karuChannels()` from `resources/js/lib/karuChannels.ts` (`.channel()`, `.private()`, `.presence()`, `.notifications(userId)`), called from an effect, with `.leave()` in its cleanup. Don't open your own WebSocket. See `realtime.md`.
 - Server-side rendering: `resources/js/ssr.tsx` renders pages on the server and `resources/js/app.tsx` hydrates them. Options that both need go in `resources/js/inertia.ts`. Don't use `window`, `document` or `localStorage` while a page renders, only in effects and event handlers, and render the same thing on both sides. The commands are in `README.md`.
 
+## Installable App (`karu.pwa`)
+
+`Options(pwa=PWA())` in `app/bootstrap.py` and `{{ pwa_head() }}` after `{{ inertia_head }}` in `resources/views/app.html`. In React, read `usePwa()` from `resources/js/hooks/usePwa.ts` (`online`, `canInstall`, `installByHand`, `installed`, `install()`), never `window.karuPwa` at module load. See `pwa.md` in `karu.docs`.
+
 ## Localization (`karu.i18n`)
 
 Read `localization.md` in `docs_dir()` before translating anything.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from functools import cached_property
 from html import escape
 from pathlib import Path
@@ -23,6 +24,7 @@ from karu.web.response import Response, html
 
 if TYPE_CHECKING:
     from karu.app import App
+    from karu.brand.models import Brand
     from karu.routing.router import Router
 
 __all__ = ["ASSETS_DIR", "ASSET_NAMESPACE", "PwaRuntime", "mount_pwa_routes", "resolve_pwa"]
@@ -34,6 +36,16 @@ WORKER_PATH: Final = "/sw.js"  # at the root, because a worker only sees what is
 OFFLINE_PATH: Final = "/offline"
 ICON_PATH: Final = "/_karu/icons"
 _FOREVER: Final = "public, max-age=31536000, immutable"
+
+
+def brand_icon_tags(brand: Brand) -> list[str]:
+    """The ``<link>`` tags of the brand's own icons."""
+    tags = []
+    for icon in brand.icons():
+        attrs = {"rel": icon.rel, "href": icon.href, "sizes": icon.sizes, "type": icon.type}
+        text = " ".join(f'{name}="{escape(value)}"' for name, value in attrs.items() if value)
+        tags.append(f"<link {text}>")
+    return tags
 
 
 def resolve_pwa(options: Any, config: Any) -> PWA | None:
@@ -75,19 +87,33 @@ class PwaRuntime:
             return self.icon_url(f"icon-{ICON_SIZES[0]}")
         return max(own, key=lambda icon: int(icon.sizes.split()[-1].partition("x")[0] or 0)).src
 
-    def head(self) -> Markup:
-        """The tags for ``<head>``. Without them, pages work as before but can't be installed."""
-        brand = self._app.brand
-        _, short_name = app_names(self.pwa, brand)
+    def head(self, *, brand: Brand | None = None, language: str | None = None) -> Markup:
+        """The tags for ``<head>``. Without them, pages work as before but can't be installed.
+
+        ``brand`` is for a layout without icon tags of its own, such as a package's: its icons
+        are written here. ``language`` is the page's, when it isn't the visitor's. Nothing here
+        depends on who asks, so a cached page stays the same for everyone.
+        """
+        shown = brand or self._app.brand
+        with use_locale(language) if language else nullcontext():
+            _, short_name = app_names(self.pwa, self._app.brand)
+            lang = current_locale()
         tags = [
-            f'<link rel="manifest" href="{MANIFEST_PATH}?lang={escape(current_locale())}">',
+            f'<link rel="manifest" href="{MANIFEST_PATH}?lang={escape(lang)}">',
             f'<meta name="apple-mobile-web-app-title" content="{escape(short_name)}">',
         ]
-        if not brand.favicon:
+        if brand:
+            tags += brand_icon_tags(brand)
+            have = {icon.rel for icon in brand.icons()}
+        else:
+            # ``head()`` writes these: a drawn icon after them would win over them.
+            own = (*self._app.head_config.default_icons, *self._app.brand.icons())
+            have = {icon.rel for icon in own}
+        if "icon" not in have:
             tags.append(f'<link rel="icon" type="image/png" href="{escape(self._touch_icon())}">')
-        if not brand.apple_touch_icon:
+        if "apple-touch-icon" not in have:
             tags.append(f'<link rel="apple-touch-icon" href="{escape(self._touch_icon())}">')
-        for color in brand.theme_colors():
+        for color in shown.theme_colors():
             media = f' media="{escape(color.media)}"' if color.media else ""
             tags.append(f'<meta name="theme-color" content="{escape(color.color)}"{media}>')
         tags.append(self.script())
@@ -142,8 +168,9 @@ class PwaRuntime:
             title,
             f"<h1>{escape(title)}</h1><p>{escape(text)}</p>"
             # Karu's worker shows this page at the address that was asked for.
-            f'<nav data-pwa-retry><a href="">{escape(tr("Try again"))}</a></nav>{self.script()}',
+            f'<nav data-pwa-retry><a href="">{escape(tr("Try again"))}</a></nav>',
             app=self._app,
+            head=self.head(),
         )
 
 

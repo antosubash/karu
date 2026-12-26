@@ -18,6 +18,7 @@ from karu.auth import ModelUsers
 from karu.config import Config, Env
 from karu.i18n import SetLocale, gettext_noop
 from karu.middleware import MiddlewareStacks
+from karu.pwa import PWA
 from karu.validation import MaxLen, field
 from karu_admin import AdminPackage, Resource, anyone
 
@@ -93,6 +94,7 @@ def create_options(env: Env | None = None) -> Options:
         users=ModelUsers(User, remember_token_col="remember_token_hash"),  # noqa: S106
         views_path=str(STARTER_ROOT / "resources" / "views"),
         public_path=str(STARTER_ROOT / "public"),
+        pwa=PWA(),
         locales_path=str(STARTER_ROOT / "locales"),
     )
 

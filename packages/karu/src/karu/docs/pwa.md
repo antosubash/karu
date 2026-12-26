@@ -276,7 +276,7 @@ Push notifications reach people who have your app closed. New apps don't have th
 
 The app doesn't start when the route, the extra or `APP_KEY` is missing. [Push notifications](integrations-and-io.md#push-notifications) has everything that a message can say.
 
-A click asks the person, and stores the device. The next click turns notifications off again. The button is hidden where push doesn't work, and disabled when the person has blocked it in the browser. Its attribute has the state, for CSS such as `[data-pwa-push="on"]`. When the browser has lost its subscription, Karu makes a new one at the next visit, until the person turns notifications off or logs out.
+A click asks the person, and stores the device. The next click turns notifications off again. The button is hidden where push doesn't work, and disabled when the person has blocked it in the browser. A line after the button says in words whether notifications are on, off or blocked, how to allow them again, and when something went wrong. To have it elsewhere, put an empty element with `data-pwa-push-status` and `role="status"` in the page. The button's attribute has the state, for CSS such as `[data-pwa-push="on"]`. When the browser has lost its subscription, Karu makes a new one at the next visit, until the person turns notifications off or logs out.
 
 In your own scripts, use `karuPwa.state.push` (`"unsupported"`, `"off"`, `"on"` or `"blocked"`) and the methods `karuPwa.enablePush()` and `karuPwa.disablePush()`. Call `enablePush()` from a click, because browsers refuse to ask otherwise. It resolves to whether notifications are on, and throws when your server or the push service doesn't answer.
 

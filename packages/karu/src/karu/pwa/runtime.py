@@ -21,7 +21,7 @@ from karu.i18n._translate import current_locale, tr, use_locale
 from karu.pwa.config import PWA
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
 from karu.pwa.manifest import SHARE_PATH, app_names, build_manifest
-from karu.pwa.notice import notice_script
+from karu.pwa.notice import notice_script, push_texts
 from karu.pwa.owner import logout_cookies, owner_marks, session_print, signed_in_key
 from karu.pwa.session import SESSION_PATH, MountedPwa, PageSession
 from karu.session._encrypt import queue_readable_cookie
@@ -155,11 +155,14 @@ class PwaRuntime:
         tags = self._tags(brand, language)
         if self._push:
             source = escape(self.asset_url("pwa-push.js"))
+            with use_locale(language) if language else nullcontext():
+                texts = push_texts()
             session = self._app.config.session
             domain = f"; Domain={session.domain}" if session.domain else ""
             tags.append(
                 f'<script src="{source}" data-push-url="{escape(self._push)}" '
                 f'data-push-key="{escape(self._app.push.public_key)}" '
+                f'data-push-texts="{texts}" '
                 f'data-push-cookie="Path={escape(str(session.path) + domain)}" defer></script>'
             )
         return Markup("\n".join(filter(None, tags)))  # noqa: S704

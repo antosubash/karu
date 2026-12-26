@@ -454,6 +454,18 @@ msgstr "No aceptado"
 msgid "Nothing is waiting."
 msgstr "No hay nada pendiente."
 
+msgid "Notifications are blocked. Allow them for this site in the settings of your browser."
+msgstr "Las notificaciones están bloqueadas. Permítelas para este sitio en los ajustes de tu navegador."
+
+msgid "Notifications are off for this device."
+msgstr "Las notificaciones están desactivadas en este dispositivo."
+
+msgid "Notifications are on for this device."
+msgstr "Las notificaciones están activadas en este dispositivo."
+
+msgid "Notifications stay off, because they were not allowed."
+msgstr "Las notificaciones siguen desactivadas porque no se permitieron."
+
 msgid "OAuth authentication failed."
 msgstr "No se pudo iniciar sesión con OAuth."
 
@@ -636,6 +648,9 @@ msgstr "El texto debe seguir el patrón '{pattern}'"
 
 msgid "Thank you"
 msgstr "Gracias"
+
+msgid "That didn't work. Check your connection and try again."
+msgstr "No ha funcionado. Comprueba tu conexión e inténtalo de nuevo."
 
 #, python-brace-format
 msgid "The OAuth provider refused the login: {reason}."

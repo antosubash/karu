@@ -1,4 +1,4 @@
-"""The texts of the notice about forms that wait. Its page side is ``assets/pwa-notice.js``."""
+"""The texts that Karu's own scripts show: ``assets/pwa-notice.js`` and ``assets/pwa-push.js``."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from html import escape
 from karu._internal.json import encode_client_json
 from karu.i18n._translate import tr
 
-__all__ = ["notice_script"]
+__all__ = ["notice_script", "push_texts"]
 
 
 def _texts() -> dict[str, str]:
@@ -47,3 +47,17 @@ def notice_script(source: str, styles: str) -> str:
         f'<script src="{escape(source)}" data-styles="{escape(styles)}" '
         f'data-texts="{texts}" defer></script>'
     )
+
+
+def push_texts() -> str:
+    """What the button for push notifications says about its state, as JSON for an attribute."""
+    texts = {
+        "on": tr("Notifications are on for this device."),
+        "off": tr("Notifications are off for this device."),
+        "blocked": tr(
+            "Notifications are blocked. Allow them for this site in the settings of your browser."
+        ),
+        "refused": tr("Notifications stay off, because they were not allowed."),
+        "failed": tr("That didn't work. Check your connection and try again."),
+    }
+    return escape(encode_client_json(texts).decode())

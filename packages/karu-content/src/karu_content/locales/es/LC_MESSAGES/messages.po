@@ -273,8 +273,8 @@ msgstr "Guardar y publicar"
 msgid "Save draft"
 msgstr "Guardar borrador"
 
-msgid "Schedule publish (ISO-8601 UTC, optional)"
-msgstr "Programar publicación (ISO-8601 UTC, opcional)"
+msgid "Schedule publish ({zone} time, optional)"
+msgstr "Programar publicación (hora de {zone}, opcional)"
 
 msgid "Scheduled"
 msgstr "Programado"
@@ -609,5 +609,14 @@ msgstr "es obligatorio."
 msgid "must be a valid email address."
 msgstr "debe ser una dirección de correo válida."
 
+msgid "Scheduled for {when}"
+msgstr "Programado para {when}"
 
+msgid "“{value}” is not a date and time."
+msgstr "“{value}” no es una fecha y hora."
 
+msgid "Enter an address that starts with https://, http:// or /, at most 500 characters."
+msgstr "Escriba una dirección que empiece por https://, http:// o /, de 500 caracteres como máximo."
+
+msgid "Not saved. Check the fields marked below."
+msgstr "No se ha guardado. Revise los campos marcados abajo."

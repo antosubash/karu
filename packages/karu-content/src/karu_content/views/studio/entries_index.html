@@ -53,7 +53,11 @@
         <td>{{ row.collection.label if row.collection else row.entry.collection_slug }}</td>
         <td><span class="kc-badge">{{ _("Blocks") if row.entry.is_visual else _("Markdown") }}</span></td>
         <td>
-          <span class="kc-badge kc-badge-{{ row.entry.status }}">{{ row.entry.status }}</span>
+          {% if not row.entry.is_published and row.entry.publish_at %}
+            <span class="kc-badge">{{ _("Scheduled for {when}").format(when=row.entry.publish_at|strftime("%Y-%m-%d %H:%M %Z")) }}</span>
+          {% else %}
+            <span class="kc-badge kc-badge-{{ row.entry.status }}">{{ row.entry.status }}</span>
+          {% endif %}
         </td>
         <td class="kc-actions">
           <a class="kc-btn" href="{{ route('content.entries.edit', row.entry.id) }}">{{ _("Edit") }}</a>

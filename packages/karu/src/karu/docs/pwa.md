@@ -138,7 +138,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 | 422 and other 4xx | Stays in the list with the message, until the person corrects or deletes it |
 | No answer, 429 or 5xx | Waits for the next attempt |
 
-Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
+Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
 
 Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again.
 

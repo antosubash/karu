@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 import secrets
 from collections.abc import Iterator, Mapping
@@ -265,6 +266,21 @@ class Session:
                 meta["old"].remove(key)
         if keys:
             self._dirty = True
+
+    def flashed(self) -> dict[str, Any]:
+        """Return a copy of the messages that were flashed for this request."""
+        old = self._flash_meta()["old"]
+        return copy.deepcopy({key: self._data[key] for key in old if key in self._data})
+
+    def flash_only(self, messages: Mapping[str, Any]) -> None:
+        """Flash ``messages`` for the next request, and drop everything else that was flashed."""
+        meta = self._flash_meta()
+        for key in (*meta["old"], *meta["new"]):
+            self._data.pop(key, None)
+        self._data[_FLASH_KEY] = {"new": [], "old": []}
+        self._dirty = True
+        for key, value in messages.items():
+            self.flash(key, value)
 
     def age_flash_data(self) -> None:
         meta = self._data.get(_FLASH_KEY)

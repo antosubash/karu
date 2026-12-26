@@ -50,8 +50,9 @@
           "Content-Type": form.type,
           "X-CSRF-Token": token,
           "X-Karu-Submission": form.id,
+          "X-Karu-Queued": "1", // nobody sees the answer: StartSession() drops its messages
         },
-        redirect: "manual", // to leave a flashed message for the next page
+        redirect: "manual", // to leave the messages of others for the next page
         signal: AbortSignal.timeout(60_000),
       });
     } catch {

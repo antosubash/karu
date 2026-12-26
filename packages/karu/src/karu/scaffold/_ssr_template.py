@@ -16,7 +16,10 @@ _APP_CSS = """\
   background: var(--karu-bg);
   color: var(--karu-ink);
 }
-body { margin: 0; min-height: 100dvh; overflow-wrap: break-word; }
+body {
+  margin: 0; min-height: 100dvh; overflow-wrap: break-word;
+  padding-block-end: var(--karu-pwa-notice, 0px); /* room for Karu's notice about saved forms */
+}
 main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
 .top, main {
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
@@ -114,9 +117,13 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 
 /* The installed app. Its button is at the end of the page, so nothing moves when it shows. */
 .install { margin-block: 2rem 0; }
+.install.muted { display: flex; align-items: center; gap: .5rem; }
+.install.muted[hidden] { display: none; }
+/* After the content. On a long page it stays in sight at the end of the screen. */
 .offline {
-  position: fixed; inset-block-end: max(1rem, env(safe-area-inset-bottom, 0px));
-  inset-inline: 1rem; max-width: 32rem; margin: 0 auto; text-align: center;
+  position: sticky;
+  inset-block-end: calc(max(1rem, env(safe-area-inset-bottom, 0px)) + var(--karu-pwa-notice, 0px));
+  width: fit-content; max-width: calc(100% - 2rem); margin: 1rem auto; text-align: center;
   pointer-events: none;
 }
 """
@@ -161,7 +168,8 @@ _BASE_HTML = """\
     <p class="install"><button type="button" class="quiet" data-pwa-install hidden>\
 {{ _("Install app") }}</button></p>
     <p class="install muted" data-pwa-install-help hidden>\
-{{ _('To install this app, open the share menu and choose "Add to Home Screen".') }}</p>
+{{ _('To install this app, open the share menu and choose "Add to Home Screen".') }}
+      <button type="button" class="quiet" data-pwa-install-dismiss>{{ _("Dismiss") }}</button></p>
   </main>
   <p class="offline warning" role="status" data-pwa-offline hidden>{{ _("You are offline.") }}</p>
 </body>

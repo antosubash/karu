@@ -37,6 +37,8 @@
   /* A long word or address wraps, so it doesn't make the page wider than a phone. */
   body {
     overflow-wrap: break-word;
+    /* The end of the page stays clear of Karu's notice about saved forms. */
+    padding-block-end: var(--karu-pwa-notice, 0px);
   }
   :focus-visible {
     outline: 3px solid var(--karu-focus);

@@ -5,14 +5,25 @@
  *
  *   <button data-pwa-install hidden>            asks to install the app
  *   <p data-pwa-install-help hidden>            how to install by hand, on an iPhone or iPad
+ *   <button data-pwa-install-dismiss>           in that help, hides it on this device for good
  *   <button data-pwa-share hidden>              shares data-url, or this page
  *   <p data-pwa-offline hidden>                 shows while there is no connection
  *
  * Other scripts use `window.karuPwa`: its `state`, its methods and its "change" event. */
 
 (() => {
+  const DISMISSED = "karu-pwa-install-dismissed";
   const script = document.currentScript;
   const standalone = matchMedia("(display-mode: browser)").matches === false;
+
+  // A browser that blocks a site's storage throws.
+  const isDismissed = () => {
+    try {
+      return localStorage.getItem(DISMISSED) !== null;
+    } catch {
+      return false;
+    }
+  };
 
   class KaruPwa extends EventTarget {
     #prompt = null;
@@ -21,7 +32,7 @@
       installed: standalone || navigator.standalone === true,
       canInstall: false,
       // Only Safari on iPhone and iPad has `standalone`, and there people install by hand.
-      installByHand: navigator.standalone === false,
+      installByHand: navigator.standalone === false && !isDismissed(),
       canShare: typeof navigator.share === "function",
       online: navigator.onLine,
     });
@@ -81,6 +92,16 @@
       return (await prompt.userChoice).outcome === "accepted";
     }
 
+    /** Stop telling how to install the app by hand, on this device. */
+    dismissInstall() {
+      this.update({ installByHand: false });
+      try {
+        localStorage.setItem(DISMISSED, "1");
+      } catch {
+        // Then it is back at the next page.
+      }
+    }
+
     /** Open the device's share menu. Call it from a click. Closing the menu is no error. */
     async share(data = {}) {
       if (!this.state.canShare) return false;
@@ -111,6 +132,7 @@
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("[data-pwa-install]")) void pwa.install();
+    if (target?.closest("[data-pwa-install-dismiss]")) pwa.dismissInstall();
     const share = target?.closest("[data-pwa-share]");
     if (share) {
       const { url, title, text } = share.dataset;

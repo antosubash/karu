@@ -6,7 +6,7 @@ import { usePwa, whenPwaReady } from "../hooks/usePwa";
  * Place it where nothing follows that would move when it appears. */
 export function InstallApp() {
   const { _ } = useI18n();
-  const { installed, canInstall, installByHand, install } = usePwa();
+  const { installed, canInstall, installByHand, install, dismissInstall } = usePwa();
   // With a button of our own, the browser shows no banner of its own.
   useEffect(() => whenPwaReady((pwa) => pwa.offerInstall()), []);
 
@@ -20,8 +20,16 @@ export function InstallApp() {
       {_("Install app")}
     </button>
   ) : (
-    <p className="mt-8 text-sm text-ink-muted">
-      {_('To install this app, open the share menu and choose "Add to Home Screen".')}
-    </p>
+    <div className="mt-8 flex items-center gap-1 text-sm text-ink-muted">
+      <p>{_('To install this app, open the share menu and choose "Add to Home Screen".')}</p>
+      <button
+        type="button"
+        onClick={dismissInstall}
+        aria-label={_("Dismiss")}
+        className="inline-flex size-11 shrink-0 items-center justify-center rounded text-current opacity-70 hover:opacity-100"
+      >
+        <span aria-hidden="true">×</span>
+      </button>
+    </div>
   );
 }

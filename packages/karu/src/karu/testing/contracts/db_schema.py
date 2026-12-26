@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from karu.dates import now
 from karu.db import DB, DialectCapabilityError
 from karu.migrate import Migration, Migrator
 from karu.schema import Schema, dump_schema, load_schema_dump
@@ -66,6 +67,15 @@ async def contract_schema_and_migrations(db: DB) -> None:
     require_capability(
         await schema.has_column("contract_children", "temp_col"), "add column failed"
     )
+
+    parents = db.table("contract_parents")
+    stamps = {"created_at": now(), "updated_at": now()}
+    await parents.insert_many([{"slug": slug, **stamps} for slug in ("first", "last")])
+    await parents.where("slug", "last").delete()
+    await schema.alter("contract_parents", lambda t: t.text("slug").change())
+    await parents.insert({"slug": "next", **stamps})
+    ids = await parents.order_by("id").pluck("id")
+    require_capability(ids == [1, 3], f"id() must not give a deleted row's id again, got {ids}")
 
     await schema.alter(
         "contract_children",

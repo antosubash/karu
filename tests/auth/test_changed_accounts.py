@@ -132,7 +132,8 @@ async def test_a_login_without_a_password_ends_with_its_account(client: TestClie
     async with db.session() as session:
         await session.delete(await session.get_one(Visitor, ada.id))
     bob = await _sign_up(db, "bob@example.com")
-    assert bob.id == ada.id  # SQLite gives the id of the last row to the next one
+    # As SQLite does in a table that was made before Karu 0.0.8.
+    await db.table("visitors").where("id", bob.id).update({"id": ada.id})
     (await client.get("/me", headers=JSON)).assert_status(401)
 
 

@@ -124,19 +124,59 @@ def _foreign_keys(conn: Any, table: str) -> dict[int, _StoredKey]:
 _TYPE_CHECK = re.compile(r"karu_\w+_is_(integer|boolean|float|decimal_\d+_\d+)")
 
 
-def _reflect(conn: Any, table: str, dropped: set[str], changed: set[str]) -> sa.Table:
+def _never_reuses_ids(
+    bp: Blueprint, sql: str, info: Sequence[Any], dropped: set[str], *, adds: bool
+) -> bool:
+    """Return True if the rebuilt table gets ``AUTOINCREMENT``, which needs an INTEGER key.
+
+    A rebuild that only drops leaves the key as it is stored, whatever ``bp`` makes of it later.
+    """
+    key = {row["name"] for row in info if row["pk"]}
+    if not adds:
+        return has_keyword(sql, "autoincrement") and not {name.lower() for name in key} & dropped
+    added = [col for col in bp.columns if col.is_primary and not col.is_change]
+    changed = [col for col in bp.columns if col.is_change and col.name in key]
+    if bp.primary_keys or len(key) + len(added) != 1:  # not a key of one column
+        return False
+    if any(col.is_autoincrement for col in (*added, *changed)):
+        return True
+    return has_keyword(sql, "autoincrement") and all(
+        type(col.compile_type("sqlite")) is sa.Integer for col in changed
+    )
+
+
+def _last_id(conn: Any, table: str) -> int | None:
+    """Return the highest id that SQLite gave so far, if it keeps it for this table."""
+    if not has_keyword(table_sql(conn, table), "autoincrement"):
+        return None
+    given = "SELECT max(seq) FROM sqlite_sequence WHERE name = ?"
+    return conn.exec_driver_sql(given, (table,)).scalar()
+
+
+def _restore_last_id(conn: Any, table: str, last: int) -> None:
+    if (now := _last_id(conn, table)) is not None:
+        update = "UPDATE sqlite_sequence SET seq = ? WHERE name = ?"
+        conn.exec_driver_sql(update, (max(now, last), table))
+    elif has_keyword(table_sql(conn, table), "autoincrement"):  # it has no rows
+        conn.exec_driver_sql("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, last))
+
+
+def _reflect(
+    conn: Any, bp: Blueprint, dropped: set[str], changed: set[str], *, adds: bool
+) -> sa.Table:
     """Reflect a table for a rebuild, and correct what SQLAlchemy leaves out or misreads.
 
     Constraints that use a ``dropped`` column are left out, as PostgreSQL drops them too. So are
     the rules for the type of a ``changed`` column.
     """
+    table = bp.table
     sql = table_sql(conn, table)
     if has_keyword(sql, "collate"):
         raise DialectCapabilityError(
             f"Cannot rebuild SQLite table {table!r}: it has a COLLATE clause, which would be "
             "lost. Recreate the table with raw SQL instead."
         )
-    info = conn.exec_driver_sql(f"PRAGMA table_xinfo({quote(table)})").mappings()
+    info = conn.exec_driver_sql(f"PRAGMA table_xinfo({quote(table)})").mappings().all()
     stored = {row["name"]: row["hidden"] == 3 for row in info}
 
     def fix_column(_inspector: Any, _table: Any, column: Any) -> None:
@@ -153,7 +193,7 @@ def _reflect(conn: Any, table: str, dropped: set[str], changed: set[str]) -> sa.
         autoload_with=conn,
         resolve_fks=False,
         listeners=[("column_reflect", fix_column)],
-        sqlite_autoincrement=has_keyword(sql, "autoincrement"),
+        sqlite_autoincrement=_never_reuses_ids(bp, sql, info, dropped, adds=adds),
     )
     for const in list(found.constraints):
         if isinstance(const, sa.UniqueConstraint):
@@ -203,7 +243,7 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
 
 @contextlib.contextmanager
 def _rebuild(
-    ops: Operations, conn: Any, bp: Blueprint, *, dropped: Sequence[str] = ()
+    ops: Operations, conn: Any, bp: Blueprint, *, dropped: Sequence[str] = (), adds: bool = False
 ) -> Generator[tuple[BatchOperations, sa.Table]]:
     """Recreate a table through Alembic, and drop the ``dropped`` columns from it.
 
@@ -211,10 +251,11 @@ def _rebuild(
     to when a view, a trigger or a generated column uses one. Yields the table as it was, too.
     """
     table, gone = bp.table, {name.lower() for name in dropped}
+    last_id = _last_id(conn, table)
     replay = _take_indexes_and_triggers(conn, table, gone)
     changes = {col.name: col for col in bp.columns if col.is_change}
     changed = {*changes}
-    current = _reflect(conn, table, gone, {name.lower() for name in changed})
+    current = _reflect(conn, bp, gone, {name.lower() for name in changed}, adds=adds)
 
     def cast(column: sa.Column[Any], transfer: dict[str, Any], _type: Any) -> None:
         new = changes[column.name]
@@ -241,6 +282,8 @@ def _rebuild(
         raise invalid_values(table, rule[1], changes[rule[1]].kind) from exc
     finally:
         conn.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
+    if last_id is not None:
+        _restore_last_id(conn, table, last_id)
     for sql in replay:
         conn.exec_driver_sql(sql)
     for name in dropped:
@@ -297,7 +340,7 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
 def _add_by_rebuild(ops: Operations, conn: Any, bp: Blueprint) -> None:
     existing = {c["name"]: c for c in sa.inspect(conn).get_columns(bp.table)}
     replaced = replaced_fk_names(conn, bp)
-    with _rebuild(ops, conn, bp) as (batch, stored):
+    with _rebuild(ops, conn, bp, adds=True) as (batch, stored):
         for name in replaced:
             batch.drop_constraint(name, type_="foreignkey")
         for col in bp.columns:

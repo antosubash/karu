@@ -118,7 +118,7 @@ A role that you remove from your code gives nothing any more. It stays in the ta
 
 Anyone can sign up with someone else's address. If your user model is a `MustVerifyEmail`, `teams:grant` and the [pages in the admin panel](#in-the-admin-panel) ask before they give a role to an account whose address was never verified. Otherwise check yourself who made the account.
 
-A role belongs to one account and stays when its address changes. The table keeps the user's id and the `created_at` of the account, because SQLite can give the id of a deleted user to the next one who signs up. The new account doesn't get the role.
+A role belongs to one account and stays when its address changes. The table keeps the user's id and the `created_at` of the account, because SQLite can give the id of a deleted user to the next one who signs up, if the table of the users was made before Karu 0.0.8. The new account doesn't get the role.
 
 The role of a deleted account stays in the table until you take it away. `teams:roles` lists it with the address that the account had when the role was given, and `teams:revoke` takes that address. If a new account has the same address and the role too, it loses it as well, so give it again. The address is only for you to read: whoever signs up with it later doesn't get the role. It is personal data, so take the roles away when you delete an account.
 

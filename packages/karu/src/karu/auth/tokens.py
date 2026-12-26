@@ -83,12 +83,12 @@ async def create_api_tokens_table(
     name = validate_identifier(table)
 
     def _columns(t: Blueprint) -> None:
-        # Not t.id(): SQLite would give the id of a revoked token to the next one.
+        # Not t.id(): before Karu 0.0.8, SQLite gave the id of a revoked token to the next one.
         t.ulid("id").primary()
         if users_table is not None:
             kinds = {"id": t.foreign_id, "uuid": t.uuid, "ulid": t.ulid}
             owner = kinds[user_key]("user_id").nullable().index()
-            # Not only tidy: SQLite can give the id of a deleted user to the next one.
+            # Not only tidy: in older tables, SQLite gives the id of a deleted user to the next one.
             owner.constrained(users_table, on_delete="cascade")
         t.string("name")
         t.string("token_hash", 64).unique()

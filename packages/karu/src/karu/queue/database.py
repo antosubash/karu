@@ -25,7 +25,8 @@ from karu.queue.contracts import (
 __all__ = ["DatabaseDriver", "create_queue_tables", "queue_migration"]
 
 
-# SQLite gives the ID of a deleted job to the next one, so ``created_at`` tells the two apart.
+# In tables made before Karu 0.0.8, SQLite gives the ID of a deleted job to the next one, so
+# ``created_at`` tells the two apart.
 _HELD = "id = :id AND attempts = :held AND created_at = :created_at AND reserved_at IS NOT NULL"
 
 

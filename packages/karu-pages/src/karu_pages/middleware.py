@@ -5,9 +5,11 @@ from __future__ import annotations
 from karu import services_of
 from karu.auth import Authenticatable, authorize, set_current_user
 from karu.middleware import Next
+from karu.view import share
 from karu.web import Request, Response
 
 from karu_pages.settings import Settings
+from karu_pages.urls import studio_path
 
 
 async def signed_in_user(request: Request) -> Authenticatable | None:
@@ -26,4 +28,5 @@ class RequireEditorAccess:
 
     async def handle(self, request: Request, next: Next) -> Response:
         await authorize(services_of(Settings).can_edit)
+        share("studio_path", studio_path(request))
         return await next(request)

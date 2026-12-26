@@ -274,7 +274,7 @@ jobs:
         run: uv run pytest packages/karu-admin/tests -n 4
       - name: Run the tests of the page builder
         run: uv run pytest packages/karu-pages/tests -n 4
-      - name: Run the tests of the roles package
+      - name: Run the tests of the teams package
         run: uv run pytest packages/karu-teams/tests -n 4
 
       - name: Build sdist and wheel

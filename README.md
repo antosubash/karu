@@ -122,7 +122,7 @@ uv sync --frozen --dev
 pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build
 uv run ruff check .
 uv run ruff format --check .
-uv run ty check packages/karu/src tests starter
+uv run ty check packages/karu/src packages/karu-admin packages/karu-pages packages/karu-teams tests starter
 uv run pytest
 ```
 

@@ -346,7 +346,8 @@ async def test_the_invite_form_says_what_each_role_may_do(client: Browser) -> No
     page.assert_see_text_in_order(
         [
             "Owner: Everything, also rename and delete the team.",
-            "admin: Can invite people, and change and remove members.",
+            "admin: Can invite people, and change or remove members who may do no more than "
+            "this role.",
             "member: Can't invite, change or remove members.",
         ]
     )
@@ -358,7 +359,7 @@ async def test_who_can_not_invite_is_told_whom_to_ask(client: Browser) -> None:
     for name, told in (("mia", True), ("olga", False)):
         with client.acting_as(users[name]):
             page = (await client.get(path)).assert_ok()
-        assert ("ask an owner of this team" in page.text) is told, name
+        assert ("ask an owner or another person" in page.text) is told, name
 
 
 async def test_the_only_owner_gets_no_form_that_would_be_refused(client: Browser) -> None:

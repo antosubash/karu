@@ -82,7 +82,9 @@ def choices_of(roles: Iterable[Role]) -> list[dict[str, str]]:
 
 def team_role_choices(roles: Iterable[Role]) -> list[dict[str, str]]:
     """Return the roles inside a team for a ``<select>``, each with what it lets people do."""
-    return [{**choice, "about": _about(role)} for role in roles for choice in choices_of([role])]
+    roles = tuple(roles)
+    pairs = zip(roles, choices_of(roles), strict=True)
+    return [{**choice, "about": _about(role)} for role, choice in pairs]
 
 
 def _about(role: Role) -> str:
@@ -90,7 +92,9 @@ def _about(role: Role) -> str:
     if role is OWNER:
         return _("Everything, also rename and delete the team.")
     if role.allows(MANAGE_MEMBERS):
-        return _("Can invite people, and change and remove members.")
+        return _(
+            "Can invite people, and change or remove members who may do no more than this role."
+        )
     return _("Can't invite, change or remove members.")
 
 

@@ -30,7 +30,7 @@ from karu_teams.members import (
     LastOwnerError,
     add_member,
     change_role,
-    members_of,
+    has_one_owner,
     remove_member,
 )
 from karu_teams.models import Team, TeamMember, reading
@@ -166,9 +166,8 @@ async def _find_member(team: Team, user_id: str, form: AccountForm | None = None
 
 async def _is_only_owner(team: Team, member: ListedMember) -> bool:
     """Whether this is the one owner that counts, who can't be changed or removed."""
-    if member.user is None or member.row.role != OWNER.name:
-        return False
-    return sum(one.role is OWNER for one in await members_of(team)) == 1
+    owns = member.user is not None and member.row.role == OWNER.name
+    return owns and await has_one_owner(team)
 
 
 async def _remove_row(team: Team, member: ListedMember) -> None:

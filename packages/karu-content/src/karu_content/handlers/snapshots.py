@@ -136,7 +136,7 @@ async def store(request: Request) -> Response:
         request.session.flash(
             "content_status",
             _(
-                "Saved %(count)d snapshot(s) under batch %(batch)s.",
+                "Saved {count} snapshot(s) under batch {batch}.",
                 count=len(snaps),
                 batch=batch_id,
             ),

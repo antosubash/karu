@@ -661,8 +661,8 @@ msgstr "Zoom"
 msgid "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 msgstr "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
-msgid "%(count)d automatic backup snapshot(s) saved under batch %(batch)s."
-msgstr "Se guardaron %(count)d instantánea(s) de respaldo automático bajo el lote %(batch)s."
+msgid "{count} automatic backup snapshot(s) saved under batch {batch}."
+msgstr "Se guardaron {count} instantánea(s) de respaldo automático bajo el lote {batch}."
 
 msgid "Action"
 msgstr "Acción"
@@ -757,8 +757,8 @@ msgstr "Importar con respaldo automático"
 msgid "Import all as draft for review"
 msgstr "Importar todo como borrador para revisar"
 
-msgid "Import complete: %(created)d created, %(updated)d updated, %(unchanged)d unchanged, %(skipped)d skipped."
-msgstr "Importación completada: %(created)d creadas, %(updated)d actualizadas, %(unchanged)d sin cambios, %(skipped)d omitidas."
+msgid "Import complete: {created} created, {updated} updated, {unchanged} unchanged, {skipped} skipped."
+msgstr "Importación completada: {created} creadas, {updated} actualizadas, {unchanged} sin cambios, {skipped} omitidas."
 
 msgid "Import preview"
 msgstr "Vista previa de importación"
@@ -820,8 +820,8 @@ msgstr "Restaurar"
 msgid "Restore this snapshot? Your current page state will be snapshotted first."
 msgstr "¿Restaurar esta instantánea? El estado actual de la página se guardará primero en una instantánea."
 
-msgid "Restored '%(title)s' from snapshot #%(id)d."
-msgstr "Se restauró '%(title)s' desde la instantánea #%(id)d."
+msgid "Restored '{title}' from snapshot #{id}."
+msgstr "Se restauró '{title}' desde la instantánea #{id}."
 
 msgid "Restored from snapshot"
 msgstr "Restaurada desde la instantánea"
@@ -832,14 +832,14 @@ msgstr "Restaurando…"
 msgid "Roll back batch"
 msgstr "Revertir lote"
 
-msgid "Rolled back %(count)d page(s) from batch %(batch)s."
-msgstr "Se revirtieron %(count)d página(s) del lote %(batch)s."
+msgid "Rolled back {count} page(s) from batch {batch}."
+msgstr "Se revirtieron {count} página(s) del lote {batch}."
 
 msgid "Save snapshot"
 msgstr "Guardar instantánea"
 
-msgid "Saved %(count)d snapshot(s) under batch %(batch)s."
-msgstr "Se guardaron %(count)d instantánea(s) en el lote %(batch)s."
+msgid "Saved {count} snapshot(s) under batch {batch}."
+msgstr "Se guardaron {count} instantánea(s) en el lote {batch}."
 
 msgid "Skipped:"
 msgstr "Omitidas:"
@@ -1387,29 +1387,29 @@ msgstr "Imágenes que se añadirán:"
 msgid "Synced sections left as they are:"
 msgstr "Secciones sincronizadas que no cambian:"
 
-msgid "Synced sections left as they were: %(slugs)s."
-msgstr "Secciones sincronizadas sin cambios: %(slugs)s."
+msgid "Synced sections left as they were: {slugs}."
+msgstr "Secciones sincronizadas sin cambios: {slugs}."
 
 msgid "Headers and footers not created, because an import as drafts adds none that would show on live pages at once:"
 msgstr "Cabeceras y pies no creados, porque una importación como borradores no añade ninguno que se muestre de inmediato en las páginas publicadas:"
 
-msgid "Headers and footers not created, because an import as drafts adds none that would show on live pages at once: %(slugs)s."
-msgstr "Cabeceras y pies no creados, porque una importación como borradores no añade ninguno que se muestre de inmediato en las páginas publicadas: %(slugs)s."
+msgid "Headers and footers not created, because an import as drafts adds none that would show on live pages at once: {slugs}."
+msgstr "Cabeceras y pies no creados, porque una importación como borradores no añade ninguno que se muestre de inmediato en las páginas publicadas: {slugs}."
 
 msgid "Synced sections to create or update:"
 msgstr "Secciones sincronizadas que se crearán o actualizarán:"
 
-msgid "Synced sections: %(written)d written. Images: %(added)d added."
-msgstr "Secciones sincronizadas: %(written)d escritas. Imágenes: %(added)d añadidas."
+msgid "Synced sections: {written} written. Images: {added} added."
+msgstr "Secciones sincronizadas: {written} escritas. Imágenes: {added} añadidas."
 
-msgid "Uploaded bundle exceeds the %(limit)d MB limit."
-msgstr "El paquete subido supera el límite de %(limit)d MB."
+msgid "Uploaded bundle exceeds the {limit} MB limit."
+msgstr "El paquete subido supera el límite de {limit} MB."
 
 msgid "These pages take over as the homepage:"
 msgstr "Estas páginas pasan a ser la página de inicio:"
 
-msgid "New homepage: %(slugs)s."
-msgstr "Nueva página de inicio: %(slugs)s."
+msgid "New homepage: {slugs}."
+msgstr "Nueva página de inicio: {slugs}."
 
 msgid "Menu"
 msgstr "Menú"

@@ -62,6 +62,6 @@ async def store(request: Request) -> Response:
 
     request.session.flash(
         "pages_status",
-        _("Restored '%(title)s' from snapshot #%(id)d.", title=page.title, id=snapshot_id),
+        _("Restored '{title}' from snapshot #{id}.", title=page.title, id=snapshot_id),
     )
     return redirect(address("edit", page.id), status=303)

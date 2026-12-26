@@ -684,7 +684,8 @@ def test_apps_with_pages_are_installable(
         assert "PWA" not in bootstrap
         assert heads == []
         return
-    assert "pwa=PWA()" in bootstrap
+    # With a login, the installed app opens where signed-in users work.
+    assert ('pwa=PWA(start_url="/dashboard")' if auth else "pwa=PWA()") in bootstrap
     [layout] = heads
     assert layout.count("{{ pwa_head() }}") == 1
     assert 'rel="icon"' not in layout  # pwa_head() writes it

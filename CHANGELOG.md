@@ -16,6 +16,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **HTTP client:** `public_only(hide_urls=True)` keeps the path and query of addresses that are secrets out of the logs of `httpx2`.
 - **Auth:** `ModelUsers.find_by_ids(user_ids)` loads multiple users in chunked primary-key batches.
 - **Benchmarks:** added `benchmarks/admin_cpu.py`, `benchmarks/teams_cpu.py`, and `benchmarks/scaling_cpu.py` covering `karu-admin`, `karu-teams`, large route tables, and large database tables.
+- **Logs:** a warning line for a failed login, for a login refused by the attempt limit and for the first request of a window that `Throttle` answers with `429`. See "Security Events" in the deployment guide.
+
+### Changed
+
+- **Page builder:** links to shared previews made before this version stop working. Share the page again.
+- **Page builder:** the content of a page, its header and its footer each render at most 2,000 blocks and about 5 MB of HTML. The rest is left out, with a warning in the log, and synced sections nest up to 20 levels.
+- **Page builder:** canonical addresses, `og:url` and the sitemap use `APP_URL`, whichever host was asked for. Check that it is right in production.
+- **Dependencies:** Karu needs `python-multipart>=0.0.31`, and `karu[mail]` needs `aiosmtplib>=5.1.2`.
+- **CLI:** new apps keep every env file except `.env.example` out of git. Add `*.env`, `.env.*`, `.envrc` and `!.env.example` to the `.gitignore` of older apps.
+- **Admin, page builder and content studio:** their sign-in pages take 20 attempts a minute from one network. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one.
+- **Content:** an address gets at most three newsletter confirmation mails a day, and the public signup stores and mails it in the background, after the answer. `subscribe()` raises `ValueError` for an invalid address.
+- **Content:** `karu_content.caching.current_generation()` returns two counters, and `put_cached_payload()` takes the `generation` from before the content was read.
+- **Database:** new SQLite tables made with `t.id()` never give the id of a deleted row to a new one, as on PostgreSQL. Existing tables stay as they are. To change one, declare its id again in a migration: `await s.alter("posts", lambda t: t.id().change())`.
+- **Search:** a second `where()` on the same field with another value raises `ValueError` instead of replacing the first one. The same value again is fine.
+- **Database:** every PostgreSQL connection uses the session time zone UTC, so every stored moment can be read again. If your server, role or `DB_URL` sets another zone, this changes the result of raw SQL such as `now()::date`, of `where_date()` on a column with a time zone, of storing a date with a time zone in a column without one, and of storing or comparing text or a date without a time zone in a column with one. Name the zone where you need it: `(now() AT TIME ZONE 'Europe/Berlin')::date`. A migration that turns a `timestamp` column into `timestamp_tz` reads the stored values as UTC. If they are in another zone, name it, for example `change(using="starts_at AT TIME ZONE 'Europe/Berlin'")`.
+- **Requests:** a JSON body with more than 200,000 values is answered with `413`. Raise it for a route with `Limits(max_values=...)`.
+- **Performance:** `TrimStrings` and `ConvertEmptyStrings` are several times faster on large JSON bodies.
+- **Admin:** columns with names such as `totp_seed`, `verification_code`, `two_factor_code`, `encryption_key` or `jwt` are left out unless `columns` lists them.
+- **AI:** `ai.chat()` refuses a message with a file given by its address with a 422. Files sent inline, as `useChat` does, work as before. Pass `allow_remote_files=True` to accept addresses.
 
 ### Fixed
 
@@ -26,6 +45,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Page builder (`karu-pages`):** `sitemap.xml` now projects only URL metadata columns and caches the rendered XML with generation-based invalidation; `render_page()` shares a single read-only session across page and redirect lookups and caches resolved redirects.
 - **Content (`karu-content`):** public collection index, RSS/Atom feeds, and `content-feed` block queries defer unused large columns (`body_markdown`, `blocks`, `fields`).
 - **Core:** `karu.__init__` lazily loads submodules and top-level re-exports via PEP 562 `__getattr__`, avoiding eager imports of `karu.testing` and `karu.openapi` on production startup.
+- **Models:** raw SQL in a condition of a query in a session, such as `where(text("a = 1 OR b = 2"))`, is put in parentheses, so it stays within the filters for the current tenant and for deleted rows.
+- **Login:** the login of a user without a password, as with social login, ends with the account, also when SQLite gives its id to a new one. These users log in once more after the update. It needs a `created_at` column on the user model.
+- **Email verification:** a link is refused if the address of the user was changed meanwhile. `ModelUsers.mark_email_as_verified()` returns whether it stored the verification, and your own `EmailVerifier` can return `False` too.
+- **CSRF:** the check reads the token of a JSON body without running the input transforms on all of it.
+- **Page builder:** a link to a shared preview opens only the page it was made for, a page that changes while someone loads it no longer stays in the cache as it was, and rich text drops NUL characters.
+- **Logs:** the row that a PostgreSQL error quotes is redacted, and so are the values in its `Key (…)=(…)` text when a column has a secret name.
+- **Logs:** the console format shows control characters as text and indents the next lines of a message.
+- **Logs:** an app keeps serving when its log stream can't be written, such as on a full disk.
+- **Dates:** PostgreSQL refuses a moment outside the years 1 to 9999 in UTC, as SQLite did, and one that `APP_TIMEZONE` would move out of them is shown in its own time zone instead of raising an error.
+- **Database:** `where_full_text()` on SQLite takes any number of words and no longer slows down with each one.
+- **HTTP client:** `max_response_bytes()` also applies to redirects that are followed, and `with_url_parameters()` refuses a value that makes an empty, `.` or `..` path segment.
+- **AI:** `ai.chat()` counts YAML, TOML and other text files towards `max_message_length`, however their type is written.
+- **Page builder and content:** long Markdown texts with many links or much code render quickly, a link's address can hold pairs of parentheses, and Markdown in `karu-content` drops NUL characters outside code blocks.
+- **Content:** unpublishing an entry also cancels its planned publication, and an entry restored from a snapshot is only published on schedule if that moment is still ahead.
+- **Content:** on PostgreSQL, edits of an entry at the same moment wait for each other, so that every one of them is kept in a snapshot, and a newsletter issue no longer changes once it is being sent.
+- **Page builder and content:** a link or image address that is malformed is refused like other unsafe ones instead of raising an error.
+- **Content:** number fields refuse `nan` and `inf`, dates outside the years 1 to 9999 and image addresses over 500 characters are left out, and an issue is sent when its subject has a line break.
+- **Content:** an entry that changes while someone loads it no longer stays in the cache as it was, a changed synced section shows at once, and page numbers past the last one are not cached.
+- **Content:** nested synced sections of an entry are read once each, and one that holds a component with `cache=False` keeps the entry out of the cache at any depth.
+- **Content:** search takes `%` and `_` as they are and looks at the first 200 characters.
+- **Content:** newsletter addresses are stored without comments, and ones that are too long are refused.
+- **Content:** feeds leave out characters that XML can't have.
+- **Mail:** links in `List-Unsubscribe` and the other `List-*` headers stay readable for mail apps when they are long.
+- **AI:** `ai.chat()` runs a tool that needs approval once for each approval, also with several server processes and when the run fails or is stopped. `ai.messages()` shows a call that no longer waits for an answer as interrupted.
+- **Content:** `content:sync` reads only files inside the content directory, also when a link points elsewhere, reports a file it can't read or parse instead of stopping, and keeps the entries of directories that it can't read or that are links.
+
+### Documentation
+
+- The samples for AI tools, broadcast channels and the page builder check what the signed-in user may see or change, and the guides say that an open `event_stream()` isn't checked again after a logout or a lost right.
+- **Guides:** match social logins by email only to accounts with a verified address.
+- **Guides:** an app with several user classes passes `ai.chat()` and `ai.messages()` a `scope=` with the class in it, because `ai.user_scope()` holds only the id.
 
 ## [0.0.7] - 2026-12-26
 

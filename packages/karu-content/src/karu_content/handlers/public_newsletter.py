@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from functools import partial
 
-from karu import services_of
+from karu import db, services_of
 from karu.db import NotFoundError
-from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response, abort
 
+from karu_content.models import Subscriber
 from karu_content.newsletter import (
     clean_address,
     comes_from_this_site,
@@ -18,23 +18,9 @@ from karu_content.newsletter import (
     subscribe,
     unsubscribe_subscriber,
 )
+from karu_content.newsletter_pages import dead_link, newsletter_context, status_page
 from karu_content.settings import Settings
-from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import parse_positive_int64
-
-
-async def _newsletter_context(request: Request, **extra: object) -> dict[str, object]:
-    settings = services_of(Settings)
-    locale = (current_locale() or settings.default_locale).strip().lower()
-    action = forms_of(settings.collections[0], lang=locale)
-    chrome, types = await site_chrome(request, locale=locale, form_action=action)
-    return {
-        "brand": services_of(Settings).brand_of(request.app),
-        "collections": settings.collections,
-        **chrome,
-        **builder_assets(types),
-        **extra,
-    }
 
 
 async def store(request: Request) -> Response:
@@ -48,54 +34,70 @@ async def store(request: Request) -> Response:
     form = await request.form()
     honeypot = str(form.get("website") or "").strip()
     if honeypot:
-        return view(
-            "content::public/newsletter_status",
-            await _newsletter_context(
-                request,
-                heading=_("Check your inbox"),
-                message=_(
-                    "If this address is not already subscribed, we sent a confirmation link."
-                ),
-            ),
-        )
+        return await _check_your_inbox(request)
 
     raw_email = str(form.get("email") or "").strip()
     name = str(form.get("name") or "").strip()
     try:
         email = clean_address(raw_email)
     except ValueError:
-        return view(
-            "content::public/newsletter_status",
-            await _newsletter_context(
-                request,
-                heading=_("Invalid email address"),
-                message=_("Please enter a valid email address and try again."),
-                is_error=True,
-            ),
+        return await status_page(
+            request,
+            _("Invalid email address"),
+            _("Please enter a valid email address and try again."),
             status=422,
         )
 
     # In the background: the time and result of it depend on whether the address is subscribed.
     request.app.background(partial(subscribe, email, name))
     if settings.require_double_opt_in:
-        heading = _("Check your inbox")
-        message = _("If this address is not already subscribed, we sent a confirmation link.")
-    else:
-        heading = _("You're subscribed")
-        message = _("Thanks for subscribing. You'll receive future updates in your inbox.")
-
-    return view(
-        "content::public/newsletter_status",
-        await _newsletter_context(request, heading=heading, message=message),
+        return await _check_your_inbox(request)
+    return await status_page(
+        request,
+        _("You're subscribed"),
+        _("Thanks for subscribing. You'll receive future updates in your inbox."),
     )
+
+
+async def _check_your_inbox(request: Request) -> Response:
+    return await status_page(
+        request,
+        _("Check your inbox"),
+        _("If this address is not already subscribed, we sent a confirmation link."),
+    )
+
+
+async def _confirmed(request: Request) -> Response:
+    return await status_page(
+        request, _("You're subscribed"), _("Your email address has been confirmed.")
+    )
+
+
+async def _unsubscribed(request: Request) -> Response:
+    return await status_page(
+        request,
+        _("You've been unsubscribed"),
+        _("You will no longer receive newsletter emails from us."),
+    )
+
+
+async def _status_of(subscriber_id: int) -> str:
+    async with db.session(read_only=True) as session:
+        subscriber = await session.get(Subscriber, subscriber_id)
+        return subscriber.status if subscriber is not None else ""
 
 
 async def show(request: Request) -> Response:
     """Render the scanner-safe confirmation page (GET does not mutate state)."""
-    parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    sub_id = parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    status = await _status_of(sub_id)
+    if status == "confirmed":
+        return await _confirmed(request)
+    if status == "unsubscribed":  # the link can't bring them back
+        return await dead_link(request)
     return view(
         "content::public/newsletter_action",
-        await _newsletter_context(
+        await newsletter_context(
             request,
             heading=_("Confirm your subscription"),
             message=_("Click the button below to confirm your newsletter subscription."),
@@ -111,23 +113,18 @@ async def update(request: Request) -> Response:
     token = request.query_params.get("token", "").strip()
     confirmed = await confirm_subscriber(sub_id, token)
     if confirmed is None:
-        abort(403, _("This confirmation link is invalid or has already been replaced."))
-    return view(
-        "content::public/newsletter_status",
-        await _newsletter_context(
-            request,
-            heading=_("You're subscribed"),
-            message=_("Your email address has been confirmed."),
-        ),
-    )
+        return await dead_link(request)
+    return await _confirmed(request)
 
 
 async def edit(request: Request) -> Response:
     """Render the scanner-safe unsubscribe page (GET does not mutate state)."""
-    parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    sub_id = parse_positive_int64(request, "subscriber", _("Subscriber not found."))
+    if await _status_of(sub_id) == "unsubscribed":
+        return await _unsubscribed(request)
     return view(
         "content::public/newsletter_action",
-        await _newsletter_context(
+        await newsletter_context(
             request,
             heading=_("Unsubscribe from newsletter"),
             message=_("Click the button below to stop receiving newsletter emails."),
@@ -143,12 +140,5 @@ async def destroy(request: Request) -> Response:
     token = request.query_params.get("token", "").strip()
     unsubscribed = await unsubscribe_subscriber(sub_id, token)
     if unsubscribed is None:
-        abort(403, _("This unsubscribe link is invalid or has expired."))
-    return view(
-        "content::public/newsletter_status",
-        await _newsletter_context(
-            request,
-            heading=_("You've been unsubscribed"),
-            message=_("You will no longer receive newsletter emails from us."),
-        ),
-    )
+        return await dead_link(request)
+    return await _unsubscribed(request)

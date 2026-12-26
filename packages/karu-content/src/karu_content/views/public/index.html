@@ -1,15 +1,15 @@
 {% extends "content::public/layout" %}
-{% block title %}{{ collection.label }} — {{ brand.name }}{% endblock %}
+{% block title %}{{ collection.label }}{% if active_tag %}: #{{ active_tag.name }}{% endif %} — {{ brand.name }}{% endblock %}
 {% block content %}
 {# A language that was asked for by name stays with the reader. #}
 {% set in_locale = '&locale=' ~ (asked_locale | urlencode) if asked_locale else '' %}
 <div class="kc-container">
   <div class="kc-toolbar">
     <div>
-      <h1>{{ collection.label }}</h1>
+      <h1>{{ collection.label }}{% if active_tag %}: #{{ active_tag.name }}{% endif %}</h1>
       {% if collection.description %}<p class="kc-meta">{{ collection.description }}</p>{% endif %}
     </div>
-    <form method="get" action="{{ collection_url }}" class="kc-actions">
+    <form method="get" action="{{ collection_url }}" class="kc-search">
       {% if asked_locale %}<input type="hidden" name="locale" value="{{ asked_locale }}">{% endif %}
       {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag.slug }}">{% endif %}
       <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search...') }}" class="kc-input" aria-label="{{ _('Search') }}">
@@ -32,7 +32,7 @@
         <h2 lang="{{ item.entry.locale }}" dir="{{ text_direction(item.entry.locale) }}"><a href="{{ item.url }}">{{ item.entry.title }}</a></h2>
         <div class="kc-meta">
           {% if collection.show_author and item.entry.author_name %}{{ item.entry.author_name }} · {% endif %}
-          {% if item.entry.published_at %}{{ item.entry.published_at.strftime('%b %d, %Y') }} · {% endif %}
+          {% if item.entry.published_at %}{{ item.entry.published_at|dateformat }} · {% endif %}
           {% if item.entry.is_visual %}
             {{ _("Visual Page") }}
           {% else %}
@@ -74,7 +74,12 @@
     {% endif %}
   {% else %}
     <div class="kc-card">
-      <p class="kc-meta">{{ _("No published entries found.") }}</p>
+      {% if q %}
+        <p>{{ _("Nothing matches “{query}”.").format(query=q) }}</p>
+        <p><a class="kc-btn" href="{{ collection_url }}{% if asked_locale %}?locale={{ asked_locale | urlencode }}{% endif %}">{{ _("Show all") }}</a></p>
+      {% else %}
+        <p class="kc-meta">{{ _("No published entries found.") }}</p>
+      {% endif %}
     </div>
   {% endif %}
 

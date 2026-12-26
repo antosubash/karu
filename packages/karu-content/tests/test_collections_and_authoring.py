@@ -74,7 +74,7 @@ async def test_multi_collection_crud_custom_fields_tags_search_and_feeds() -> No
             "Async Python with Karu"
         )
         (await client.get("/articles?q=nonexistent")).assert_ok().assert_see(
-            "No published entries found."
+            "Nothing matches “nonexistent”."
         )
 
         # Entry detail escapes XSS and blocks javascript: URLs

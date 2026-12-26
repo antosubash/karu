@@ -57,7 +57,7 @@
 
     <div class="kp-toolbar-group kp-panel-toggles" role="group" aria-label="{{ _('Panels') }}">
       <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm is-active" data-panel-toggle="palette" aria-controls="kp-palette" aria-pressed="true" title="{{ _('Toggle components panel') }}">{{ _("Components") }}</button>
-      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm is-active" data-panel-toggle="inspector" aria-controls="kp-inspector" aria-pressed="true" title="{{ _('Toggle inspector panel') }}">{{ _("Inspector") }}</button>
+      <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm is-active" data-panel-toggle="inspector" aria-controls="kp-inspector" aria-pressed="true" title="{{ _('Toggle settings panel') }}">{{ _("Settings") }}</button>
     </div>
 
     <div class="kp-toolbar-group kp-drawer-toggles">
@@ -79,7 +79,7 @@
       {% endif %}
       <a id="kp-live-link" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm{% if not public_url %} kp-hidden{% endif %}" href="{{ public_url or '#' }}" target="_blank" rel="noopener">{{ _("View live") }}</a>
       <button type="button" id="kp-save-btn" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm">{{ _("Save") }}</button>
-      <button type="button" id="kp-publish-btn" class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm">
+      <button type="button" id="kp-publish-btn" class="kp-ui-btn kp-ui-btn-{{ 'ghost' if page.is_published and not page.has_unpublished_changes else 'primary' }} kp-ui-btn-sm">
         {% if page.has_unpublished_changes %}{{ _("Publish changes") }}{% elif page.is_published %}{{ _("Unpublish") }}{% else %}{{ _("Publish") }}{% endif %}
       </button>
       {% endif %}
@@ -113,7 +113,7 @@
       </div>
     </main>
 
-    <aside id="kp-inspector" class="kp-inspector" aria-label="{{ _('Inspector') }}">
+    <aside id="kp-inspector" class="kp-inspector" aria-label="{{ _('Settings') }}">
       <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm kp-drawer-close" data-drawer-close>{{ _("Close") }}</button>
       <div class="kp-inspector-tabs" role="tablist">
         <button type="button" class="kp-tab-btn is-active" data-tab="block" role="tab" aria-selected="true">{{ _("Block") }}</button>

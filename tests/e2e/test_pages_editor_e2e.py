@@ -123,6 +123,22 @@ async def test_editor_keeps_work_through_refused_values_sign_out_and_reload(tmp_
         await page.keyboard.press("Enter")
         await expect(blocks).to_have_count(4)
 
+        # Once published, an unsaved edit turns "Unpublish" into what a click would do.
+        publish = page.locator("#kp-publish-btn")
+        await publish.click()
+        await expect(publish).to_have_text("Unpublish")
+        # A setting is no "unpublished change" to the server: the click must still publish.
+        await page.click("[data-tab=page]")
+        await page.check("#kp-page-noindex")
+        await expect(publish).to_have_text("Publish changes")
+        await publish.click()
+        await expect(publish).to_have_text("Unpublish")
+        await expect(page.locator("#kp-status-pill")).to_have_text("Published")
+        await page.click("[data-tab=block]")
+        await page.click("[data-palette-type=divider]")
+        await expect(publish).to_have_text("Publish changes")
+        await page.keyboard.press("Control+z")
+
         # On a phone every control stays on screen.
         await page.set_viewport_size({"width": 390, "height": 800})
         assert await page.evaluate("document.documentElement.scrollWidth") <= 390

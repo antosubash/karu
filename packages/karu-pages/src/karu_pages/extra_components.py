@@ -28,7 +28,7 @@ async def _render_synced_block(ctx: BlockContext) -> Markup:
     if not slug:
         if ctx.editing:
             return Markup('<div class="kp-synced-placeholder">{}</div>').format(
-                _("Pick a synced section slug in the Inspector to embed reusable blocks here.")
+                _("Pick a synced section in the settings panel to show its blocks here.")
             )
         return Markup("")
 

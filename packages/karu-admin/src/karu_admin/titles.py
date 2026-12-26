@@ -78,9 +78,9 @@ async def referring_to(section: Section, term: str) -> tuple[list[sa.ColumnEleme
             matching = sa.select(target.key)
             matching = matching.where(target.title.column.icontains(term, autoescape=True))
             shows_deleted = isinstance(target, Section) and target.restores
-            if not shows_deleted and issubclass(target.key.class_, SoftDeletes):
+            if not shows_deleted and issubclass(target.key.parent.mapper.class_, SoftDeletes):
                 # Also in the list of deleted records, whose query takes deleted rows along.
-                matching = matching.where(target.key.class_.deleted_at.is_(None))
+                matching = matching.where(target.key.parent.mapper.class_.deleted_at.is_(None))
             parts.append(field.column.in_(matching))
             reads_tenants |= target.reads_tenants
     return parts, reads_tenants

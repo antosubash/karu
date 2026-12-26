@@ -166,6 +166,17 @@ async def test_a_role_that_went_to_someone_else_meanwhile_stays(client: Browser)
     assert len(await grants()) == 2
 
 
+async def test_a_role_without_the_time_of_the_account_can_go(client: Browser) -> None:
+    ada = await add_user()
+    await grant_role(ada, "editor")
+    await db.table("teams_roles").where("role", "editor").update({"account_created_at": None})
+    shown = await client.get(f"{PAGE}/show?user={ada.id}&role=editor")
+    shown.assert_see('name="since" value=""')
+    sent = {"user": str(ada.id), "since": "", "role": "editor"}
+    (await client.post(f"{PAGE}/remove", data=sent)).assert_redirect(PAGE)
+    assert len(await grants()) == 1
+
+
 async def test_a_grant_of_someone_else_by_now_stays(client: Browser) -> None:
     ada = await add_user()
     await grant_role(ada, "editor")

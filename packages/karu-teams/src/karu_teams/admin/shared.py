@@ -62,7 +62,7 @@ class AccountForm(BaseModel):
     user: str
     """The id of the user."""
 
-    since: str
+    since: str = ""
     """When the account was made, as it is stored beside the id, or nothing."""
 
     def is_about(self, stored: Account) -> bool:

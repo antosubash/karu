@@ -136,7 +136,7 @@ async def destroy(request: Request) -> Response:
         with answer_404_if_gone():
             async with db.session():
                 if member.user is None:
-                    await _remove_row(team, member.row)
+                    await _remove_row(team, member)
                 else:
                     await remove_member(team, member.user)
                 await _remember(gettext_noop("Removed a member"), team, member.known_as)
@@ -155,14 +155,17 @@ async def _find_member(team: Team, user_id: str, form: AccountForm | None = None
     return await listed_member(row)
 
 
-async def _remove_row(team: Team, row: TeamMember) -> None:
-    """Remove a member whose account is gone. Such an owner doesn't count, so any can go."""
+async def _remove_row(team: Team, member: ListedMember) -> None:
+    """Remove a member whose account doesn't count. Such an owner doesn't either, so any can go."""
+    row = member.row
+    # Whoever has the id of a deleted account by now is someone else.
+    user = None if member.is_gone else await user_with_id(row.user_id)
     async with db.session() as session:
         await lock(session, team)
         now = await stored_row(session, team, row.user_id)
         if now is None or now.account != row.account:
             raise LookupError("Someone else removed this member just now.")
-        await remove_row(session, team, now, None)
+        await remove_row(session, team, now, user)
 
 
 async def _remember(action: str, team: Team, name: str, fields: tuple[str, ...] = ()) -> None:

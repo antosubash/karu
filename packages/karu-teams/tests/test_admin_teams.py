@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -13,6 +15,7 @@ from teams_models import add_project, delete_user
 
 from karu_teams import (
     Team,
+    accounts,
     add_member,
     create_team,
     grant_role,
@@ -22,7 +25,9 @@ from karu_teams import (
     members_of,
     team_role,
 )
+from karu_teams.admin import members, roles
 from karu_teams.admin import teams as handlers
+from karu_teams.admin.shared import find_account
 from karu_teams.models import TeamMember
 
 
@@ -291,6 +296,67 @@ async def test_the_invitations_of_a_member_who_is_gone_go_too(client: Browser) -
     path = f"/admin/teams/{team.slug}/members/remove"
     (await client.post(path, data=await about(mia))).assert_redirect()
     assert [invitation.email for invitation in await invitations_of(team)] == ["tom@example.com"]
+
+
+async def test_an_invitation_to_someone_who_is_removed_goes_too(client: Browser) -> None:
+    """Also if their account has no time, so that the membership didn't count."""
+    team, olga = await _team()
+    mia = await add_user("mia@example.com")
+    with client.fake_mail():
+        await invite(team, mia.email, "admin", by=olga)
+        await client.wait_background()
+    await add_member(team, mia, "member")
+    sent = await about(mia)
+    async with db.session() as session:
+        await session.execute(sa.update(User).where(User.id == mia.id).values(created_at=None))
+    (await client.post(f"/admin/teams/{team.slug}/members/remove", data=sent)).assert_redirect()
+    assert await invitations_of(team) == ()
+
+
+@pytest.mark.parametrize("action", ["edit", "remove"])
+async def test_the_form_of_a_member_without_a_time_works(
+    client: Browser, action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in an app whose users have no ``created_at``."""
+    monkeypatch.setattr(accounts, "_account", lambda user: accounts.Account(str(user.id), None))
+    await db.table("teams_roles").update({"account_created_at": None})
+    team, _ = await _team()
+    await add_member(team, mia := await add_user("mia@example.com"), "member")
+    base = f"/admin/teams/{team.slug}"
+    (await client.get(f"{base}/members/edit?user={mia.id}")).assert_see('name="since" value=""')
+    sent = await about(mia, role="admin")
+    (await client.post(f"{base}/members/{action}", data=sent)).assert_redirect(base)
+    assert len(await history()) == 1
+
+
+@pytest.mark.parametrize("action", ["edit", "remove"])
+async def test_a_double_click_is_one_change(client: Browser, action: str) -> None:
+    team, _ = await _team()
+    await add_member(team, mia := await add_user("mia@example.com"), "member")
+    sent, path = await about(mia, role="admin"), f"/admin/teams/{team.slug}/members/{action}"
+    await asyncio.gather(*(client.post(path, data=sent) for _ in range(3)))
+    assert len(await history()) == 1
+
+
+@pytest.mark.parametrize("page", ["teams/{slug}/members/new", "teams-roles/new"])
+async def test_an_account_that_is_deleted_meanwhile_gets_nothing(
+    client: Browser, page: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team, _ = await _team()
+    mia, path = await add_user("mia@example.com"), "/admin/" + page.format(slug=team.slug)
+
+    async def find_and_delete(form: Any) -> Any:
+        user = await find_account(form)
+        await delete_user(user)
+        return user
+
+    for module in (members, roles):
+        monkeypatch.setattr(module, "find_account", find_and_delete)
+    role = "staff" if "roles" in page else "member"
+    await client.get(path)
+    (await client.post(path, data={"email": mia.email, "role": role})).assert_redirect(path)
+    (await client.get(path)).assert_see_text("No user has this email address")
+    assert await history() == []
 
 
 async def test_a_member_who_took_over_an_id_stays(client: Browser) -> None:

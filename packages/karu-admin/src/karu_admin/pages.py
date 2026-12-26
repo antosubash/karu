@@ -39,20 +39,21 @@ async def frame() -> dict[str, Any]:
         "can_operate": can_operate,
         "has_workflows": bool(app.workflows.registered_workflows()),
         "has_features": bool(app.features.defined_names()),
-        "builder_path": _builder_path(),
+        "builder_path": _package_path("pages.index", "pages.synced_blocks.index"),
+        "studio_path": _package_path("content.index", "content.session.show"),
         "added_pages": added,
     }
 
 
-def _builder_path() -> str:
-    """Return the address of the page builder, or nothing if the app doesn't have it.
+def _package_path(start: str, proof: str) -> str:
+    """Return the address of another package's first page, or nothing if the app lacks it.
 
-    It is another package, so only its routes tell. An app can have a ``pages.index`` of its
-    own, but hardly the builder's synced blocks too.
+    Only its routes tell. An app can have a route named ``start`` of its own, but hardly the
+    package's ``proof`` route too.
     """
     urls = require_app("karu_admin").urls
     try:
-        urls.route_path("pages.synced_blocks.index")
-        return urls.route_path("pages.index")
+        urls.route_path(proof)
+        return urls.route_path(start)
     except KeyError:  # no such route, or one that needs parameters we don't have
         return ""

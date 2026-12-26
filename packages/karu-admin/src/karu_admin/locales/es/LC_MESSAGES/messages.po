@@ -1096,3 +1096,6 @@ msgstr "Hay demasiados para elegir. Escribe la clave de la dirección de uno de 
 
 msgid "Run failed"
 msgstr "La ejecución falló"
+
+msgid "Content studio"
+msgstr "Estudio de contenido"

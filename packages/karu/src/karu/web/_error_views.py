@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from karu._internal.errors import HttpError
+from karu._internal.errors import ExpiredSignatureError, HttpError, InvalidSignatureError
 from karu._internal.scope import get_attr_without_masking
 from karu.i18n._translate import tr, translate_detail
 from karu.web.redirect import same_origin_referer
@@ -16,9 +16,31 @@ from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.response import html as html_response
 
-__all__ = ["error_view_names", "render_error_view", "retry_url", "visitor_message"]
+__all__ = [
+    "error_view_names",
+    "render_error_view",
+    "retry_url",
+    "server_error_message",
+    "visitor_message",
+]
 
 _logger = logging.getLogger("karu.web")
+
+# What Karu itself says about a signed link. Nobody who follows one knows what a signature is.
+_SIGNATURE_DETAILS = frozenset(
+    {
+        "Invalid signature.",
+        "Invalid signature encoding.",
+        "Invalid signature or expires encoding.",
+        "Signature has expired.",
+        "Storage URL signature has expired.",
+    }
+)
+
+
+def server_error_message() -> str:
+    """What an HTML page says about a failure of the app, which the visitor can't fix."""
+    return tr("Something went wrong on our side. Please try again in a moment.")
 
 
 def visitor_message(error: HttpError) -> str:
@@ -26,7 +48,15 @@ def visitor_message(error: HttpError) -> str:
 
     A status phrase says nothing to a visitor. An app's own message is shown as it is.
     """
+    if isinstance(error, (InvalidSignatureError, ExpiredSignatureError)) and (
+        error.detail in _SIGNATURE_DETAILS
+    ):
+        return tr("This link is invalid or has expired.")
     match error.status_code, error.detail:
+        case 404, "Not Found":
+            return tr("Page not found.")
+        case 500, "Internal Server Error":
+            return server_error_message()
         case 403, "Forbidden":
             return tr("You don't have access to this page.")
         case 429, "Too Many Requests":

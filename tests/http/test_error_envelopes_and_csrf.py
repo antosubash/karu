@@ -92,7 +92,7 @@ async def test_html_error_views_render_by_status_then_class(tmp_path: Path) -> N
         gone = await client.get("/gone", headers={"Accept": "text/html"})
         api = await client.get("/nope", headers=JSON)
     assert missing.status_code == 404
-    assert missing.text == "<p>missing 404: Not Found</p>"
+    assert missing.text == "<p>missing 404: Page not found.</p>"
     assert gone.status_code == 410 and gone.text == "<p>client 410</p>"
     assert api.json() == {"message": "Not Found"}
 

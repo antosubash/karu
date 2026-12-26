@@ -564,6 +564,9 @@ msgstr "Recargar la página"
 msgid "Request Timeout"
 msgstr "Tiempo de espera agotado"
 
+msgid "Page not found."
+msgstr "Página no encontrada."
+
 #, python-brace-format
 msgid "Request body exceeds maximum allowed size of {size} bytes."
 msgstr "La solicitud supera el tamaño máximo de {size} bytes."
@@ -651,6 +654,9 @@ msgstr "Gracias"
 
 msgid "That didn't work. Check your connection and try again."
 msgstr "No ha funcionado. Comprueba tu conexión e inténtalo de nuevo."
+
+msgid "Something went wrong on our side. Please try again in a moment."
+msgstr "Algo ha fallado de nuestro lado. Vuelve a intentarlo en un momento."
 
 #, python-brace-format
 msgid "The OAuth provider refused the login: {reason}."

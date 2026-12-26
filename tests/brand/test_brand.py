@@ -296,7 +296,7 @@ async def test_fallback_error_page_uses_app_brand_and_theme_stylesheet() -> None
         missing.assert_status(404)
         assert "viewport-fit=cover" in missing.text
         assert app.theme_stylesheet.url in missing.text
-        assert "404 — Not Found · Northstar" in missing.text
+        assert "404 — Page not found. · Northstar" in missing.text
 
 
 async def test_theme_stylesheet_survives_wildcard_routes_and_allows_exact_override() -> None:

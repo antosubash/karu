@@ -92,7 +92,7 @@ MIGRATIONS = (ai.conversations_migration(),)
 ```
 
 - **Format.** Request and response use the Vercel AI SDK's stream format, so `useChat` from `@ai-sdk/react` can talk to the handler. It needs the transport [below](#usechat).
-- **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page. The body is JSON, and `trigger` is required. This calls a route in the `api` group behind `Authenticate(via(api_token))`:
+- **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page. The body is JSON, and `trigger` is required. This calls a route in the `api` group behind `via(api_token)`:
 
   ```bash
   curl http://localhost:8000/api/chat \

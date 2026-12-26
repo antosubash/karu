@@ -14,6 +14,7 @@ from karu.validation._format import extract_pydantic_errors
 __all__ = ["request_errors"]
 
 _TRIGGERS = "submit-message, regenerate-message"
+_NO_STATE = "no_state"
 
 #: Errors with their path inside one part.
 type _Errors = list[tuple[tuple[Any, ...], ErrorDetails]]
@@ -80,11 +81,13 @@ def _meant(tried: list[_Errors]) -> _Errors:
         return []
     # Several kinds still fit, such as a tool part without a state: what all of them say.
     shared = [{(path, error["type"]) for path, error in found} for found in typed[1:]]
-    return [
-        (path, error)
+    common = [
+        # Each kind names only its own state, so no one of their messages is right.
+        (path, {**error, "type": _NO_STATE} if path == ("state",) else error)
         for path, error in typed[0]
         if all((path, error["type"]) in other for other in shared)
     ]
+    return common or min(typed, key=len)
 
 
 def _one_approval(found: _Errors) -> _Errors:
@@ -102,7 +105,7 @@ def _one_approval(found: _Errors) -> _Errors:
 
 
 def _reason(path: tuple[Any, ...], error: ErrorDetails) -> str:
-    if path[-1:] == ("state",) and error["type"] == "literal_error":
+    if error["type"] == _NO_STATE:
         return tr("This kind of part has no such state.")
     if error["type"] == "model_type":  # Pydantic's message names its own class
         return translate_pydantic("dict_type", None, "Input should be a valid dictionary")

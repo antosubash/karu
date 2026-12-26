@@ -826,6 +826,11 @@ def _tool(**fields: Any) -> dict[str, Any]:
         ),
         (_tool(state="bogus"), {"state": "field: This kind of part has no such state."}),
         ({"type": "tool-x"}, {"toolCallId": "field is required."}),
+        (_tool(errorText=5), {"errorText": "field: "}),
+        (
+            {"type": "text", "text": "a", "state": "x"},
+            {"state": "field: Input should be 'streaming' or 'done'"},
+        ),
         (
             {
                 "type": "dynamic-tool",

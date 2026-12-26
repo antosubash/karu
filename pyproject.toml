@@ -31,6 +31,7 @@ dev = [
     "pytest-xdist>=3.6",
     "ruff>=0.9",
     "ty>=0.0.29",
+    "mypy>=2.0",
 ]
 # What the release workflow builds and checks the packages with, so that the lockfile pins it.
 release = ["hatchling", "twine"]

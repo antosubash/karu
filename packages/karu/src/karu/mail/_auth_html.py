@@ -5,14 +5,18 @@ from __future__ import annotations
 import re
 from html import escape
 
+from markupsafe import Markup
+from markupsafe import escape as markup_escape
+
 from karu._internal.scope import current_app
 from karu.brand.models import Brand, ColorValue, ThemeTokens
 from karu.i18n._translate import current_locale, text_direction, tr
 
-__all__ = ["notice_html"]
+__all__ = ["branded_html", "notice_html"]
 
 _HEX_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 _DEFAULTS = ThemeTokens()
+_PAGE_COLORS = ("bg", "surface", "border", "ink", "ink_muted")  # read together
 
 
 def _light(value: ColorValue) -> str:
@@ -38,13 +42,9 @@ def notice_html(
     Mail apps drop style sheets and don't know ``light-dark()``, so each element has its own
     plain, light colors, and tables make the layout.
     """
-    app = current_app()
-    brand = Brand() if app is None else app.brand
-    bg, surface, border, ink, muted = _colors(
-        brand.tokens, "bg", "surface", "border", "ink", "ink_muted"
-    )
+    brand = _brand_in_use(None)
+    *_, ink, muted = _colors(brand.tokens, *_PAGE_COLORS)
     accent, on_accent = _colors(brand.tokens, "accent", "on_accent")
-    font = f"font-family:{escape(brand.tokens.font_sans)};"
     small = f"margin:24px 0 0;font-size:14px;line-height:1.5;color:{muted};"
     parts = [
         f'<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:{ink};">'
@@ -72,6 +72,18 @@ def notice_html(
             f'word-break:break-all;">{escape(code)}</p>'
         )
     parts.append(f'<p style="{small}">{escape(outro)}</p>')
+    return str(branded_html(title, Markup("".join(parts)), brand=brand))  # noqa: S704
+
+
+def branded_html(title: str, content: str, *, brand: Brand | None = None) -> Markup:
+    """Return an HTML mail with ``content`` in a card, under the name of the app's brand.
+
+    It is in the current language and direction, in the light colors of the brand. ``content``
+    is escaped unless it is ``Markup``. ``brand`` takes the place of the app's.
+    """
+    brand = _brand_in_use(brand)
+    bg, surface, border, ink, _muted = _colors(brand.tokens, *_PAGE_COLORS)
+    font = f"font-family:{escape(brand.tokens.font_sans)};"
     direction = text_direction()
     side = "right" if direction == "rtl" else "left"
     name = (
@@ -80,7 +92,7 @@ def notice_html(
         if brand.name
         else ""
     )
-    return (
+    return Markup(  # noqa: S704 - everything put in is escaped
         f'<!doctype html><html lang="{escape(current_locale())}" dir="{direction}"><head>'
         '<meta charset="utf-8"><meta name="viewport" content="width=device-width">'
         f'<meta name="color-scheme" content="light"><title>{escape(title)}</title></head>'
@@ -92,6 +104,13 @@ def notice_html(
         f'style="max-width:560px;"><tr><td align="{side}">'
         f'{name}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         f'bgcolor="{surface}" style="border:1px solid {border};border-radius:12px;">'
-        f'<tr><td style="padding:28px 24px;">{"".join(parts)}</td></tr></table>'
+        f'<tr><td style="padding:28px 24px;color:{ink};">{markup_escape(content)}</td></tr></table>'
         "</td></tr></table></td></tr></table></body></html>"
     )
+
+
+def _brand_in_use(brand: Brand | None) -> Brand:
+    if brand is not None:
+        return brand
+    app = current_app()
+    return Brand() if app is None else app.brand

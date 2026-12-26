@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from decimal import Decimal
 from enum import Enum
-from typing import Any, ClassVar, dataclass_transform
+from typing import TYPE_CHECKING, Any, ClassVar, dataclass_transform
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -25,13 +25,19 @@ from karu.strings.ids import ulid, uuid7
 
 __all__ = ["Model", "SoftDeletes", "Timestamps", "UlidKey", "Uuid7Key"]
 
+if TYPE_CHECKING:
+    from sqlalchemy.orm.decl_api import DCTransformDeclarative as _DataclassMeta
+else:
+    # A checker can't follow ``type(...)`` as a base, and mypy then finds a metaclass conflict.
+    _DataclassMeta = type(MappedAsDataclass)
+
 
 @dataclass_transform(
     kw_only_default=True,
     eq_default=False,
     field_specifiers=(mapped_column, relationship, column_property, synonym),
 )
-class _KeywordOnly(type(MappedAsDataclass)):
+class _KeywordOnly(_DataclassMeta):
     """Tells type checkers that the generated ``__init__`` takes keywords only.
 
     SQLAlchemy's metaclass says otherwise, and some checkers prefer it to a decorated class.

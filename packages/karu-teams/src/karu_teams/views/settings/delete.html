@@ -7,6 +7,7 @@
 <form class="teams-card" method="post" action="{{ route_path('teams.deletions.store', team.slug) }}">
   {{ csrf_field() }}
   <p>{{ _("All members lose access, and open invitations stop working. You can't undo this.") }}</p>
+  <p class="teams-soft">{{ _("The team's records in the app are deleted with it, or keep it from being deleted.") }}</p>
   <div class="teams-buttons"><button class="teams-button teams-danger">{{ _("Delete the team") }}</button> <a class="teams-link" href="{{ back }}">{{ _("Cancel") }}</a></div>
 </form>
 {% endblock %}

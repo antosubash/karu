@@ -47,6 +47,30 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+.teams-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-inline-end: .6rem;
+  color: var(--karu-on-accent);
+  background: var(--karu-accent);
+  border-radius: calc(var(--karu-radius) * .7);
+}
+.teams-menu { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.25rem; }
+.teams-menu form { margin: 0; }
+.teams-logout {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  font: inherit;
+  color: var(--karu-accent);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .teams-brand img { display: block; height: 1.75rem; width: auto; max-width: 10rem; object-fit: contain; }
 
 .teams-page { overflow-wrap: anywhere; }

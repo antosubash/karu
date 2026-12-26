@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from karu import Brand
+from karu import App, Brand
 from karu.auth import Ability
 from karu.rate import Throttle
 
@@ -38,3 +38,11 @@ class Settings:
     def collection(self, slug: str) -> Collection | None:
         """Return the configured ``Collection`` for ``slug``, or ``None``."""
         return self.collections_by_slug.get(slug)
+
+    def brand_of(self, app: App) -> Brand:
+        """Return the brand of public pages, feeds and mails: the package's own, or the app's."""
+        return (self.brand or app.brand).with_default_name(app.config.app.name)
+
+    def site_name(self, app: App) -> str:
+        """Return what the site calls itself."""
+        return self.brand_of(app).name

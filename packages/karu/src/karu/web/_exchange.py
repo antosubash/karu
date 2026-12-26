@@ -19,6 +19,7 @@ from karu._internal.scope import (
     current_unit,
     snapshot_for_finish,
 )
+from karu._internal.security_log import log_warning
 from karu.middleware.base import Middleware, Next
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
@@ -200,8 +201,10 @@ class HttpExchange:
         if (task := asyncio.current_task()) is not None:
             task.uncancel()
         request = self._request
-        request.app.logger.warning(
-            "http.request.cut_off", detail="The server shut down before the request finished."
+        log_warning(
+            request.app.logger,
+            "http.request.cut_off",
+            detail="The server shut down before the request finished.",
         )
         self._needs_security_headers = True
         # Not handle_error: a deployment that cut a slow request short is not the app's error.

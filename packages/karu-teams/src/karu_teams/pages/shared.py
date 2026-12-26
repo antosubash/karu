@@ -15,7 +15,7 @@ from karu.web import Request, Response, redirect
 from karu_teams.accounts import Account, account_of, address_of
 from karu_teams.current import current_team
 from karu_teams.forms import label_of
-from karu_teams.members import team_role, teams_of
+from karu_teams.members import members_of, team_role, teams_of
 from karu_teams.models import Team
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
 from karu_teams.settings import current_settings
@@ -23,9 +23,11 @@ from karu_teams.settings import current_settings
 __all__ = [
     "Rights",
     "home_of",
+    "is_only_owner",
     "name_of",
     "own_rights",
     "page",
+    "path_of",
     "role_text",
     "team_page",
     "tell",
@@ -57,6 +59,13 @@ class Rights:
         return self.role is OWNER
 
 
+async def is_only_owner(rights: Rights) -> bool:
+    """Whether the member who has these rights is the one owner, who can't leave."""
+    if not rights.is_owner:
+        return False
+    return sum(member.role is OWNER for member in await members_of(current_team())) == 1
+
+
 async def own_rights() -> Rights:
     user = signed_in()
     return Rights(await team_role(current_team(), user), await account_of(user))
@@ -69,7 +78,8 @@ def role_text(role: Role | None) -> str:
 
 async def page(name: str, data: dict[str, Any] | None = None, *, status: int = 200) -> Response:
     """Render a page. A layout of the app gets ``my_teams`` too, to show and switch the team."""
-    return view(name, {"my_teams": await teams_of(signed_in()), **(data or {})}, status=status)
+    shared = {"my_teams": await teams_of(signed_in()), "app_menu": _app_menu()}
+    return view(name, {**shared, **(data or {})}, status=status)
 
 
 async def team_page(name: str, rights: Rights, data: dict[str, Any] | None = None) -> Response:
@@ -77,6 +87,25 @@ async def team_page(name: str, rights: Rights, data: dict[str, Any] | None = Non
     team = current_team()
     shared = {"team": team, "rights": rights, "home": _own_home(team)}
     return await page(name, {**shared, **(data or {})})
+
+
+def _app_menu() -> dict[str, str]:
+    """Return what the header links to in the app: its ``dashboard`` and its ``logout`` route.
+
+    Logging out changes something, so it needs a form: ``logout_method`` is what that form sends.
+    An app whose ``logout`` route takes only GET, or has neither route, gets no button.
+    """
+    app = require_app("karu_teams")
+    menu = {}
+    if dashboard := path_of("dashboard"):
+        menu["dashboard"] = dashboard
+    if logout := path_of("logout"):
+        methods = next(row.methods for row in app.route_entries() if row.name == "logout")
+        method = next((one for one in ("DELETE", "POST") if one in methods), None)
+        if method is not None:
+            menu["logout"] = logout
+            menu["logout_method"] = method
+    return menu
 
 
 def home_of(team: Team) -> str:
@@ -100,11 +129,20 @@ def name_of(user: Any) -> str:  # noqa: ANN401 - a user of the app
     return address_of(user) or f"#{user.auth_id()}"
 
 
+def path_of(name: str) -> str | None:
+    """Return the address of a route of the app, or None if there is none that needs no values."""
+    urls = require_app("karu_teams").urls
+    if not urls.has(name):
+        return None
+    try:
+        return urls.route_path(name)
+    except (KeyError, ValueError):  # such as "/{locale}/logout"
+        return None
+
+
 def verification_address() -> str | None:
     """Return the app's page that asks someone to verify their address, if it has one."""
-    urls = require_app("karu_teams").urls
-    name = "verification.notice"
-    return urls.route_path(name) if urls.has(name) else None
+    return path_of("verification.notice")
 
 
 def unusable_account_text() -> str:

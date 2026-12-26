@@ -6,9 +6,12 @@ from collections.abc import AsyncGenerator
 
 import pytest
 from karu import db
+from karu.routing import Router
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.web import Request, Response, html
 from member_app import PAGES, filled_team, open_pages, outsider, send
 from teams_app import Browser, add_user
-from teams_models import TEAM_ROLES, add_project, delete_user, forget_created_at
+from teams_models import TEAM_ROLES, add_project, delete_user, forget_created_at, routes
 
 from karu_teams import (
     TeamsPackage,
@@ -247,3 +250,57 @@ async def test_the_pages_have_nothing_that_a_content_policy_blocks(client: Brows
 
 def test_the_pages_are_on_by_default() -> None:
     assert PAGES.pages
+
+
+async def test_the_header_has_the_menu_of_the_app(client: Browser) -> None:
+    team, users = await filled_team()
+    with client.acting_as(users["mia"]):
+        page = (await client.get(f"/teams/{team.slug}/members")).assert_ok()
+    page.assert_see('href="/dashboard"').assert_see('action="/logout"')
+    page.assert_see('name="_method" value="DELETE"')
+
+
+async def test_an_app_without_these_routes_gets_no_menu_of_them(database: str) -> None:
+    async with open_pages(database, has_login=False) as client:
+        user = await add_user()
+        with client.acting_as(user):
+            page = (await client.get("/teams")).assert_ok()
+        page.assert_dont_see("/logout").assert_dont_see("/dashboard")
+
+
+async def test_a_route_that_needs_a_value_gets_no_link(database: str) -> None:
+    def app_routes(router: Router) -> None:
+        web = router.middleware(EncryptCookies(), StartSession(), ValidateCSRFToken())
+        web.group(routes)
+        web.get("/orgs/{org}/dashboard", _empty).name("dashboard")
+        web.delete("/{locale}/logout", _empty).name("logout")
+
+    async with open_pages(database, has_login=False, more_routes=app_routes) as client:
+        user = await add_user()
+        with client.acting_as(user):
+            page = (await client.get("/teams")).assert_ok()
+        page.assert_dont_see("logout").assert_dont_see("dashboard")
+
+
+async def _empty(_request: Request) -> Response:
+    return html("")
+
+
+async def test_the_only_owner_is_not_offered_to_leave(client: Browser) -> None:
+    team, users = await filled_team()
+    settings = f"/teams/{team.slug}/settings"
+    with client.acting_as(users["olga"]):
+        (await client.get(settings)).assert_dont_see(f"{settings}/leave").assert_see_text(
+            "You are the only owner, so you can't leave."
+        )
+        (await client.get(f"{settings}/leave")).assert_see_text("so you can't leave")
+        await change_role(team, users["mia"], "owner")
+        (await client.get(settings)).assert_see(f"{settings}/leave")
+        (await client.get(f"{settings}/leave")).assert_dont_see("so you can't leave")
+
+
+async def test_who_deletes_a_team_reads_what_can_stop_it(client: Browser) -> None:
+    team, users = await filled_team()
+    with client.acting_as(users["olga"]):
+        page = await client.get(f"/teams/{team.slug}/settings/delete")
+    page.assert_see_text("keep it from being deleted")

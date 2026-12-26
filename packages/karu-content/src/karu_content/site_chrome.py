@@ -14,7 +14,6 @@ from karu_pages.renderer import posting_forms_to
 from karu_pages.settings import Settings as PagesSettings
 
 from karu_content.collections import Collection
-from karu_content.settings import Settings
 from karu_content.urls import address
 
 
@@ -49,8 +48,3 @@ def builder_assets(types: Set[str]) -> dict[str, Any]:
         "extra_stylesheets": stylesheets,
         "extra_scripts": scripts,
     }
-
-
-def brand_of(request: Request) -> Any:  # noqa: ANN401 - karu.Brand
-    """Return the brand of the public pages: the package's own, or else the app's."""
-    return services_of(Settings).brand or request.app.brand

@@ -19,7 +19,7 @@ from karu_content.newsletter import (
     unsubscribe_subscriber,
 )
 from karu_content.settings import Settings
-from karu_content.site_chrome import brand_of, builder_assets, forms_of, site_chrome
+from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import parse_positive_int64
 
 
@@ -29,7 +29,7 @@ async def _newsletter_context(request: Request, **extra: object) -> dict[str, ob
     action = forms_of(settings.collections[0], lang=locale)
     chrome, types = await site_chrome(request, locale=locale, form_action=action)
     return {
-        "brand": brand_of(request),
+        "brand": services_of(Settings).brand_of(request.app),
         "collections": settings.collections,
         **chrome,
         **builder_assets(types),

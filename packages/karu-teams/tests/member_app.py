@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from html import unescape
@@ -79,6 +79,11 @@ async def _dashboard(_request: Request) -> Response:
     return _form("Dashboard")
 
 
+async def _log_out(request: Request) -> Response:
+    await request.app.session_guard.logout(request)
+    return redirect("/login", status=303)
+
+
 def _login_routes(router: Router) -> None:
     guests = router.middleware(RedirectIfAuthenticated(redirect_to="/dashboard"))
     guests.get("/login", _login).name("login")
@@ -87,7 +92,8 @@ def _login_routes(router: Router) -> None:
     members = router.middleware(Authenticate())
     members.get("/verify-email", _notice).name("verification.notice")
     members.get("/verify-email/{id}/{hash}", _verify).name("verification.verify")
-    members.get("/dashboard", _dashboard)
+    members.get("/dashboard", _dashboard).name("dashboard")
+    members.delete("/logout", _log_out).name("logout")
 
 
 def _web_routes(router: Router) -> None:
@@ -103,6 +109,7 @@ async def open_pages(
     package: TeamsPackage = PAGES,
     *,
     has_login: bool = True,
+    more_routes: Callable[[Router], None] | None = None,
     locales: Path | None = None,
     **settings: str,
 ) -> AsyncGenerator[Browser]:
@@ -116,6 +123,8 @@ async def open_pages(
         options = replace(options, locales_path=str(locales))
     if has_login:
         options = replace(options, routes=Routes(web=_web_routes), middleware=middleware)
+    if more_routes is not None:
+        options = replace(options, routes=Routes(web=more_routes))
     async with Browser(options) as client, client.refresh_database():
         yield client
 

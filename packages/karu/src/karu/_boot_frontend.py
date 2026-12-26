@@ -51,13 +51,13 @@ def build_brand(app: Any) -> Any:
     return resolved.with_default_name(app.config.app.name)
 
 
-def build_pwa(app: Any, pwa: Any) -> Any:
+def build_pwa(app: Any, mounted: Any) -> Any:
     """Return what serves ``Options.pwa``, or ``None`` without it."""
-    if pwa is None:
+    if mounted is None:
         return None
     from karu.pwa.runtime import PwaRuntime
 
-    return PwaRuntime(app, pwa)
+    return PwaRuntime(app, mounted)
 
 
 def check_offline_view(app: Any) -> None:

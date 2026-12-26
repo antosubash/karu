@@ -1,0 +1,184 @@
+/* Forms that wait for a connection. The page's side is in pwa-queue.js.
+ *
+ * Only this worker reads, stores and sends them, so that no two tabs send the same form. Each form
+ * has the mark of the user whose page it was filled in on. Before it sends, the worker asks the
+ * server who is signed in now, and gets their CSRF token with the answer. A form of somebody else
+ * waits. If the user changes after that, the token no longer fits and the server refuses it. */
+
+(() => {
+  const { settled, inStore, forget, forgetWhoLeft } = karuStore;
+  const NAME = "karu-pwa-queue"; // of the lock and of the background sync
+  const MAX_AGE = 7 * 86_400_000; // the same as KEEP_FORMS_FOR in owner.py
+  const MAX_FORMS = 50; // for each user
+  const MAX_SIZE = 1_000_000; // bytes of one form
+
+  /** All forms, oldest first, without those that are too old by now. */
+  async function currentForms() {
+    const forms = await karuStore.keep("forms", ({ created }) => created > Date.now() - MAX_AGE);
+    return forms.sort((a, b) => a.created - b.created);
+  }
+
+  /** Change a form, unless it was deleted meanwhile. Without `changes`, delete it. */
+  const settle = (id, changes) =>
+    inStore("forms", "readwrite", async (store) => {
+      const form = await settled(store.get(id));
+      if (form && changes) store.put({ ...form, ...changes });
+      else store.delete(id);
+    });
+
+  /** Ask the server who is signed in now. It may start or renew the session. Null without an answer. */
+  async function askWho() {
+    try {
+      const answer = await fetch(karu.session, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(20_000),
+      });
+      return answer.ok ? await answer.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function post(form, token) {
+    try {
+      return await fetch(form.url, {
+        method: form.method,
+        body: form.body,
+        headers: {
+          Accept: "application/json", // so a refusal is an error and not a redirect
+          "Content-Type": form.type,
+          "X-CSRF-Token": token,
+          "X-Karu-Submission": form.id,
+        },
+        redirect: "manual", // to leave a flashed message for the next page
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch {
+      return null; // maybe the server did get it, so the id stays the same
+    }
+  }
+
+  const mayPass = ({ status, headers }) =>
+    [408, 419, 425, 429].includes(status) ||
+    status >= 500 ||
+    (status === 409 && headers.has("Retry-After")); // OncePerSubmission: still being handled
+
+  /** Do with a form what its answer says, and return its new state. */
+  async function conclude(form, answer) {
+    if (answer.ok || answer.type === "opaqueredirect") {
+      await settle(form.id, null);
+      return "sent";
+    }
+    if (mayPass(answer)) return "waiting";
+    const told = await answer.json().catch(() => null);
+    await settle(form.id, {
+      state: "refused",
+      status: answer.status,
+      message: String(told?.message ?? ""),
+      errors: told?.errors ?? {},
+    });
+    return "refused";
+  }
+
+  async function tell(detail) {
+    const pages = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const page of pages) page.postMessage({ type: "karu:queue", ...detail });
+  }
+
+  /** Send what may be sent now. Returns false if some of it has to be tried again later. */
+  async function sendForms() {
+    await forgetWhoLeft();
+    const waiting = (await currentForms()).filter(({ state }) => state === "waiting");
+    if (!waiting.length) return true;
+    let who = await askWho();
+    let all = who !== null;
+    for (const { id, owner } of waiting) {
+      if (!who) return false;
+      if (!who.owners.includes(owner)) continue;
+      const form = await inStore("forms", "readonly", (store) => settled(store.get(id)));
+      if (form?.state !== "waiting") continue; // deleted while the others were sent
+      let answer = await post(form, who.token);
+      if (answer?.status === 419) {
+        who = await askWho();
+        if (!who) return false;
+        if (!who.owners.includes(owner)) continue;
+        answer = await post(form, who.token);
+      }
+      if (!answer) return false;
+      const state = await conclude(form, answer);
+      await tell({ id, owner, state });
+      if (state === "waiting") all = false;
+      if (answer.status === 429) return false;
+    }
+    return all;
+  }
+
+  // The lock also covers an old worker that still runs while a new one takes over.
+  const send = () => navigator.locks.request(NAME, sendForms);
+
+  /** Send now, and if that fails when the browser says that there is a connection again. */
+  async function sendOrWait() {
+    if (await send().catch(() => false)) return;
+    await self.registration.sync?.register(NAME).catch(() => {}); // only in Chromium
+  }
+
+  /** What a page can ask for. */
+  const actions = {
+    async open({ left }) {
+      await forget(left);
+    },
+    async add({ form }) {
+      await forgetWhoLeft();
+      if (new Blob([form.body]).size > MAX_SIZE) return false;
+      await currentForms(); // deletes the old ones
+      const kept = { ...form, created: Date.now(), state: "waiting" };
+      // Counted and added in one transaction, because another tab may add one at the same time.
+      const added = await inStore("forms", "readwrite", async (store) => {
+        const own = (await settled(store.getAll())).filter(({ owner }) => owner === form.owner);
+        if (own.length >= MAX_FORMS) return false;
+        store.add(kept);
+        return true;
+      });
+      if (!added) return false;
+      await tell({ id: form.id, owner: form.owner, state: "waiting" });
+      return true;
+    },
+    async list({ owner }) {
+      return (await currentForms()).filter((form) => form.owner === owner);
+    },
+    async discard({ id, owner }) {
+      await settle(id, null);
+      await tell({ id, owner, state: "discarded" });
+    },
+    async retry({ id, owner }) {
+      await settle(id, { state: "waiting", status: null, message: "", errors: {} });
+      await tell({ id, owner, state: "waiting" });
+    },
+    who: askWho,
+  };
+
+  self.addEventListener("message", (event) => {
+    const { type, action, ...given } = event.data || {};
+    if (type !== "karu:queue" || !Object.hasOwn(actions, action)) return;
+    const [port] = event.ports;
+    const answer = async () => {
+      try {
+        port.postMessage({ result: await actions[action](given) });
+      } catch (error) {
+        port.postMessage({ error: String(error) });
+      }
+      if (["open", "add", "retry"].includes(action)) await sendOrWait();
+    };
+    event.waitUntil(answer());
+  });
+
+  self.addEventListener("sync", (event) => {
+    if (event.tag !== NAME) return;
+    const attempt = async () => {
+      // The browser tries again later when this fails.
+      if (!(await send())) throw new Error("Some forms are still waiting.");
+    };
+    event.waitUntil(attempt());
+  });
+})();

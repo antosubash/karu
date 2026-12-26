@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from karu._internal.auth_cookies import queue_auth_cookie
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.protocols import EncrypterProtocol
 from karu._internal.scope import current_unit
@@ -14,11 +15,25 @@ from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response
 
-__all__ = ["EncryptCookies"]
+__all__ = ["EncryptCookies", "leave_readable", "queue_readable_cookie"]
 
 _DECRYPTED_COOKIES_KEY = "karu.decrypted_cookies"
 COOKIE_SEALER_KEY = "karu.cookie_sealer"
 _PRE_ENCRYPTED_COOKIES_KEY = "karu.pre_encrypted_cookies"
+
+
+def leave_readable(cookie_name: str) -> None:
+    """Have ``EncryptCookies`` send this cookie of the active request as it is."""
+    unit = current_unit()
+    if unit is not None:
+        known = unit.get_extra(_PRE_ENCRYPTED_COOKIES_KEY) or frozenset()
+        unit.set_extra(_PRE_ENCRYPTED_COOKIES_KEY, known | {cookie_name})
+
+
+def queue_readable_cookie(cookie: Cookie) -> None:
+    """Send ``cookie`` with the login's own cookies, for the scripts of the page to read."""
+    leave_readable(cookie.name)
+    queue_auth_cookie(cookie)
 
 
 def _matches_any(value: str, patterns: Sequence[str]) -> bool:

@@ -9,6 +9,7 @@ self.addEventListener("activate", (event) => {
       for (const name of await caches.keys()) {
         if (name.startsWith("karu-")) await caches.delete(name);
       }
+      indexedDB.deleteDatabase("karu-pwa"); // with the forms that were not sent yet
     })(),
   );
 });

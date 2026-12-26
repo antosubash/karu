@@ -16,7 +16,7 @@ from karu.auth import ModelUsers
 from karu.brand import ColorPair, ThemeTokens
 from karu.config import Env
 from karu.head import HeadConfig, Icon
-from karu.pwa import PWA, AppIcon, Screenshot, Shortcut
+from karu.pwa import PWA, AppIcon, Screenshot, ShareTarget, Shortcut
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
 from karu.routing import Router
 from karu.testing import TestClient
@@ -107,6 +107,33 @@ async def test_the_manifest_takes_the_apps_own_choices() -> None:
         {"name": "New order", "url": "/orders/new", "description": "Start one"}
     ]
     assert manifest["screenshots"][0]["form_factor"] == "narrow"
+
+
+async def test_text_and_links_are_shared_by_get(tmp_path: Any) -> None:
+    pwa = PWA(share_target=ShareTarget("/share"))
+    async with _client(pwa, **_page(tmp_path)) as client:
+        assert (await client.get("/manifest.webmanifest")).json()["share_target"] == {
+            "action": "/share",
+            "method": "GET",
+            "params": {"title": "title", "text": "text", "url": "url"},
+        }
+        assert '"share":' not in (await client.get("/sw.js")).text
+        assert "pwa-share.js" not in (await client.get("/")).text
+
+
+async def test_files_are_shared_with_the_worker_and_never_with_the_server(tmp_path: Any) -> None:
+    pwa = PWA(share_target=ShareTarget("/", files=("image/*", ".pdf")))
+    async with _client(pwa, **_page(tmp_path)) as client:
+        target = (await client.get("/manifest.webmanifest")).json()["share_target"]
+        assert target["action"] == "/_karu/pwa/share"  # not "/", where the app has forms too
+        assert (target["method"], target["enctype"]) == ("POST", "multipart/form-data")
+        assert target["params"]["files"] == [{"name": "files", "accept": ["image/*", ".pdf"]}]
+        worker = (await client.get("/sw.js")).text
+        assert '"share":{"at":"/_karu/pwa/share","opens":"/"}' in worker
+        assert "formData()" in worker
+        assert "pwa-share.js" in (await client.get("/")).text
+        (await client.post("/", files={"files": b"x"})).assert_status(405)
+        (await client.post("/_karu/pwa/share", files={"files": b"x"})).assert_not_found()
 
 
 async def test_the_manifest_and_offline_page_follow_the_language_of_the_page(tmp_path: Any) -> None:
@@ -254,6 +281,15 @@ def test_mistakes_stop_the_app_at_startup() -> None:
         Shortcut("Away", "https://example.com/")
     with pytest.raises(ValueError, match="sizes"):
         AppIcon("/icon.png", "big")
+    for action in ("https://example.com/", "/share?new=1", "share"):
+        with pytest.raises(ValueError, match="share_target action"):
+            ShareTarget(action)
+    with pytest.raises(ValueError, match=r"image/\*"):
+        ShareTarget("/share", files=("images",))
+    with pytest.raises(TypeError, match="tuple"):
+        ShareTarget("/share", files="image/*")  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match="ShareTarget"):
+        PWA(share_target="/share")  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="display"):
         PWA(display="window")  # ty: ignore[invalid-argument-type]
     with pytest.raises(StartupError, match="must be a PWA"):

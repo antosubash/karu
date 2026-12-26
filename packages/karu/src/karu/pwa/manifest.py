@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from karu.i18n._translate import current_locale, gettext, text_direction
 from karu.pwa.config import AppIcon
@@ -11,10 +11,11 @@ from karu.pwa.icons import ICON_SIZES
 
 if TYPE_CHECKING:
     from karu.brand.models import Brand
-    from karu.pwa.config import PWA
+    from karu.pwa.config import PWA, ShareTarget
 
-__all__ = ["app_names", "build_manifest"]
+__all__ = ["SHARE_PATH", "app_names", "build_manifest"]
 
+SHARE_PATH: Final = "/_karu/pwa/share"
 _SHORT = 12  # what fits below an icon
 
 
@@ -45,6 +46,21 @@ def _background(brand: Brand) -> str:
     if isinstance(background, str):
         return background
     return background.dark if brand.tokens.color_scheme == "dark" else background.light
+
+
+def _share_target(target: ShareTarget) -> dict[str, Any]:
+    params: dict[str, Any] = {name: name for name in ("title", "text", "url")}
+    if not target.files:
+        return {"action": target.action, "method": "GET", "params": params}
+    params["files"] = [{"name": "files", "accept": list(target.files)}]
+    return {
+        # Only the service worker answers here, and then opens `action`. The app's own forms can
+        # be sent to `action`, so the two must differ.
+        "action": SHARE_PATH,
+        "method": "POST",
+        "enctype": "multipart/form-data",
+        "params": params,
+    }
 
 
 def build_manifest(pwa: PWA, brand: Brand, *, icon_url: Any) -> dict[str, Any]:
@@ -86,5 +102,6 @@ def build_manifest(pwa: PWA, brand: Brand, *, icon_url: Any) -> dict[str, Any]:
             }
             for shot in pwa.screenshots
         ],
+        "share_target": _share_target(pwa.share_target) if pwa.share_target else None,
     }
     return {key: value for key, value in manifest.items() if value not in (None, "", [])}

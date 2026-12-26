@@ -54,6 +54,23 @@
       this.dispatchEvent(new Event("change"));
     }
 
+    /** For Karu's own scripts. Send a message to the service worker and wait for its answer. */
+    async ask(message) {
+      if (!("serviceWorker" in navigator)) throw new Error("There is no service worker.");
+      const { active } = await navigator.serviceWorker.ready;
+      return new Promise((resolve, reject) => {
+        const { port1, port2 } = new MessageChannel();
+        const late = setTimeout(() => reject(new Error("The service worker is silent.")), 30_000);
+        port1.onmessage = ({ data }) => {
+          clearTimeout(late);
+          port1.close();
+          if (data.error) reject(new Error(data.error));
+          else resolve(data.result);
+        };
+        active.postMessage(message, [port2]);
+      });
+    }
+
     /** Ask to install the app. Call it from a click. Resolves to whether the person agreed. */
     async install() {
       const prompt = this.#prompt;

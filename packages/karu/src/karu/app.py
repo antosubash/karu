@@ -107,7 +107,7 @@ class App(
 
         stacks = _boot.build_middleware_stacks(opts, self.config, registrar, errors)
         compiled_router, pwa = _boot.register_and_validate_routes(
-            opts, self.config, registrar, errors
+            opts, self.config, registrar, errors, stacks
         )
         commands, services_map = _boot.validate_commands_and_services(opts, registrar, errors)
         migrations, listeners, query_listeners = _boot.validate_migrations_and_listeners(

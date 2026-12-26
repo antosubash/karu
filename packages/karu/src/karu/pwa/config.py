@@ -8,7 +8,7 @@ from typing import Literal
 
 from karu.head.guard import guard_text, guard_url
 
-__all__ = ["PWA", "AppIcon", "Display", "Orientation", "Screenshot", "Shortcut"]
+__all__ = ["PWA", "AppIcon", "Display", "Orientation", "Screenshot", "ShareTarget", "Shortcut"]
 
 type Display = Literal["standalone", "fullscreen", "minimal-ui", "browser"]
 type Orientation = Literal[
@@ -18,6 +18,7 @@ type Orientation = Literal[
 
 _DISPLAYS = ("standalone", "fullscreen", "minimal-ui", "browser")
 _PURPOSES = frozenset({"any", "maskable", "monochrome"})
+_FILE_TYPE_RE = re.compile(r"[a-z]+/[a-z0-9.+*-]+|\.[a-z0-9]+", re.IGNORECASE)
 _SIZES_RE = re.compile(r"any|[1-9]\d*x[1-9]\d*(?: [1-9]\d*x[1-9]\d*)*")
 
 
@@ -89,6 +90,32 @@ class Screenshot:
 
 
 @dataclass(frozen=True, slots=True)
+class ShareTarget:
+    """Show the app in the share menu of the device. Works in Chromium, once it is installed.
+
+    What is shared opens the page at ``action``, with ``title``, ``text`` and ``url`` in the
+    query. ``files`` names the types that the app also takes, such as ``("image/*", ".pdf")``. The
+    page gets those from ``<input type="file" data-pwa-shared-files>``.
+    """
+
+    action: str
+    files: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if re.search(r"[?#]", local_path(self.action, "share_target action")):
+            raise ValueError(
+                f"PWA share_target action must be a path without a query: {self.action!r}."
+            )
+        if isinstance(self.files, str):
+            raise TypeError("ShareTarget.files must be a tuple of types such as ('image/*',).")
+        for kind in self.files:
+            if _FILE_TYPE_RE.fullmatch(kind) is None:
+                raise ValueError(
+                    f"ShareTarget.files must be types such as 'image/*' or '.pdf': {kind!r}."
+                )
+
+
+@dataclass(frozen=True, slots=True)
 class PWA:
     """Make the app installable, with a page for when there is no connection.
 
@@ -96,6 +123,7 @@ class PWA:
     ``name``, ``short_name``, ``description`` and the texts of shortcuts and screenshots are
     translated. ``offline_view`` is a view to show without a connection, in place of Karu's own.
     ``precache`` lists files to keep on the device from the first visit, which everyone may see.
+    ``share_target`` lets other apps share with this one.
 
     ``enabled=False`` takes the service worker off the browsers that have it. Leave it for a few
     weeks before you remove ``Options.pwa``, because it works at a visitor's next visit.
@@ -111,6 +139,7 @@ class PWA:
     icons: tuple[AppIcon, ...] = ()
     shortcuts: tuple[Shortcut, ...] = ()
     screenshots: tuple[Screenshot, ...] = ()
+    share_target: ShareTarget | None = None
     offline_view: str | None = None
     precache: tuple[str, ...] = ()
     enabled: bool = field(default=True, kw_only=True)
@@ -126,3 +155,5 @@ class PWA:
         for icons in (self.icons, *(shortcut.icons for shortcut in self.shortcuts)):
             if any(not isinstance(icon, AppIcon) for icon in icons):
                 raise TypeError("PWA icons must be AppIcon objects.")
+        if self.share_target is not None and not isinstance(self.share_target, ShareTarget):
+            raise TypeError("PWA share_target must be a ShareTarget.")

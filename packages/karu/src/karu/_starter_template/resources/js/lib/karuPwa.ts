@@ -10,6 +10,21 @@ export interface PwaState {
   installByHand: boolean;
   canShare: boolean;
   online: boolean;
+  /** How many forms of this person wait for a connection, or were not accepted. */
+  queue?: Readonly<{ waiting: number; refused: number }>;
+}
+
+export interface QueuedForm {
+  id: string;
+  url: string;
+  method: string;
+  label: string;
+  data: Record<string, unknown>;
+  created: number;
+  state: "waiting" | "refused";
+  /** The answer to a refused one. */
+  message?: string;
+  errors?: Record<string, string[]>;
 }
 
 export interface KaruPwa extends EventTarget {
@@ -21,6 +36,21 @@ export interface KaruPwa extends EventTarget {
   install(): Promise<boolean>;
   /** Open the device's share menu. Call it from a click. */
   share(data?: ShareData): Promise<boolean>;
+  /** Whether the server answers. */
+  connected(): Promise<boolean>;
+  /** Keep a form on the device and send it when the server answers. Its "queue" event tells. */
+  queue(form: {
+    url: string;
+    method?: string;
+    data?: Record<string, unknown> | FormData;
+    label?: string;
+    /** What you sent as `X-Karu-Submission`, if you have tried it yourself. */
+    id?: string;
+  }): Promise<string>;
+  /** The forms of this person that wait or were refused. */
+  queued(): Promise<QueuedForm[]>;
+  discard(id: string): Promise<void>;
+  retry(id: string): Promise<void>;
 }
 
 declare global {

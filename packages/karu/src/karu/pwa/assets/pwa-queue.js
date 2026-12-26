@@ -1,0 +1,307 @@
+/* Forms that wait for a connection. The worker keeps and sends them: see sw-queue.js.
+ *
+ *   <form method="post" data-pwa-queue>             is kept when the server can't be reached
+ *   <form method="post" data-pwa-queue="New order"> the same, with a label for your own list
+ *   <input data-pwa-private>                        a form with this is never kept
+ *   <p data-pwa-queue-status="waiting" hidden>      shows while forms are waiting; also "sent",
+ *                                                   "refused" and "failed"
+ *
+ * Other scripts use `karuPwa.queue()`, `queued()`, `discard()`, `retry()` and `connected()`. */
+
+(() => {
+  const pwa = window.karuPwa;
+  const { worker: workerUrl } = document.currentScript.dataset;
+  const LEFT = "karu-pwa-left-"; // cookies that name who has logged out
+  const METHODS = ["POST", "PUT", "PATCH", "DELETE"];
+
+  let registration = null;
+  // Without a worker nothing is ever kept, and forms work as usual.
+  const canKeep = "serviceWorker" in navigator && "locks" in navigator && "indexedDB" in window;
+  const ready = canKeep
+    ? navigator.serviceWorker.ready.then((found) => (registration = found))
+    : Promise.reject(new Error("This browser can't keep forms."));
+
+  /** Wait for the worker, but not for one that a first visit without a connection never gets. */
+  const soon = () =>
+    Promise.race([
+      ready,
+      new Promise((_, reject) => {
+        setTimeout(reject, 5_000, new Error("The service worker is not there yet."));
+      }),
+    ]);
+
+  /** Ask the worker to do something. See its `actions`. */
+  const ask = (action, given) => pwa.ask({ type: "karu:queue", action, ...given });
+
+  // Whose page this is
+
+  const meta = document.querySelector('meta[name="karu-user"]');
+  // The mark is null when the server couldn't tell, as before it has checked a remember cookie.
+  let owner = meta && { mark: meta.getAttribute("content"), session: meta.dataset.session };
+
+  const cookies = () => document.cookie.split("; ").map((pair) => pair.split("="));
+
+  async function printOf(token) {
+    const bytes = new TextEncoder().encode(decodeURIComponent(token));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Array.from(digest.subarray(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  /** Whether nobody signed in or out since this page was made. Each of them changes the cookie. */
+  async function isSameLogin() {
+    const token = cookies().find(([name]) => name === "XSRF-TOKEN")?.[1];
+    // The cookie of an expired session is gone. The page still belongs to the same user.
+    return !token || (await printOf(token)) === owner.session;
+  }
+
+  /** The mark for what this page keeps, or null when it can't be told whose it would be. */
+  async function currentMark() {
+    return owner && (await isSameLogin()) ? owner.mark : null;
+  }
+
+  /** In an Inertia app, people sign in and out without a new page. */
+  async function followLogin() {
+    await ready;
+    const hasSession = cookies().some(([name]) => name === "XSRF-TOKEN");
+    if (!hasSession || (await currentMark()) !== null) return;
+    const who = await ask("who");
+    if (!who) return; // until it is known, nothing is kept
+    owner = { mark: who.owners[0], session: who.session };
+    await wake();
+  }
+
+  async function forgetWhoLeft() {
+    const left = cookies().filter(([name]) => name.startsWith(LEFT));
+    await ask("open", { left: left.map(([name]) => name.slice(LEFT.length)) });
+    for (const [name] of left) document.cookie = `${name}=; Max-Age=0; Path=/`;
+  }
+
+  // The list
+
+  let sent = false;
+  let failed = false;
+
+  async function forms() {
+    const mark = await currentMark();
+    return mark === null ? [] : ask("list", { owner: mark });
+  }
+
+  function render() {
+    const { waiting, refused } = pwa.state.queue;
+    const shown = { waiting: waiting > 0, refused: refused > 0, failed };
+    shown.sent = sent && !waiting && !refused;
+    for (const element of document.querySelectorAll("[data-pwa-queue-status]")) {
+      element.hidden = !shown[element.dataset.pwaQueueStatus];
+    }
+  }
+
+  async function refresh() {
+    const all = await forms();
+    const count = (state) => all.filter((form) => form.state === state).length;
+    pwa.update({ queue: Object.freeze({ waiting: count("waiting"), refused: count("refused") }) });
+  }
+
+  /** Delete the forms of who logged out, have the others sent, and show how many there are. */
+  async function wake() {
+    await ready;
+    await forgetWhoLeft();
+    await refresh();
+  }
+
+  const dataOf = ({ type, body }) => {
+    if (type === "application/json") return JSON.parse(body);
+    const data = {};
+    for (const [name, value] of new URLSearchParams(body)) {
+      data[name] = Object.hasOwn(data, name) ? [data[name], value].flat() : value;
+    }
+    return data;
+  };
+
+  // Keeping a form
+
+  function encode(data) {
+    if (!(data instanceof FormData || data instanceof URLSearchParams)) {
+      const { _token, ...rest } = data;
+      return { type: "application/json", body: JSON.stringify(rest) };
+    }
+    const fields = new URLSearchParams();
+    for (const [name, value] of data) {
+      if (typeof value !== "string") throw new TypeError("A form with files can't wait.");
+      // The token is of a login that may be over by then. Line ends are as in any sent form.
+      if (name !== "_token") fields.append(name, value.replace(/\r\n|\r|\n/g, "\r\n"));
+    }
+    return { type: "application/x-www-form-urlencoded", body: fields.toString() };
+  }
+
+  async function keep({ url, method = "POST", data = {}, label = "", id = crypto.randomUUID() }) {
+    const target = new URL(url, document.baseURI);
+    const verb = method.toUpperCase();
+    if (target.origin !== location.origin) throw new TypeError("Only forms of this site can wait.");
+    if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
+    const form = { id, url: target.href, method: verb, label, ...encode(data) };
+    const mark = await currentMark();
+    if (mark === null) throw new Error("This page doesn't say who is signed in.");
+    await forgetWhoLeft();
+    if (!(await ask("add", { form: { ...form, owner: mark } }))) {
+      throw new Error("There is no room for another form.");
+    }
+    return id;
+  }
+
+  Object.assign(pwa, {
+    /** Keep a form and send it as soon as the server answers. Resolves to its id.
+     *
+     * If you have tried to send it yourself, with an `X-Karu-Submission` header, give that `id`:
+     * then `OncePerSubmission()` knows a form whose answer got lost on the way. */
+    async queue(form) {
+      failed = false;
+      try {
+        await soon();
+        return await keep(form);
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        if (registration) await refresh();
+        else render();
+      }
+    },
+
+    /** The forms of the signed-in user that are waiting or were refused, oldest first. */
+    async queued() {
+      await ready;
+      return (await forms()).map(({ owner: _owner, type, body, ...form }) => ({
+        ...form,
+        data: dataOf({ type, body }),
+      }));
+    },
+
+    async discard(id) {
+      await ready;
+      await ask("discard", { id, owner: owner?.mark });
+    },
+
+    /** Send a refused form again as it is. */
+    async retry(id) {
+      await ready;
+      await ask("retry", { id, owner: owner?.mark });
+    },
+
+    /** Whether the server answers. `state.online` only says that there is some network. */
+    async connected() {
+      if (!navigator.onLine) return false;
+      try {
+        const answer = await fetch(workerUrl, {
+          method: "HEAD",
+          cache: "no-store",
+          redirect: "error", // the login page of a hotel's network, for example
+          signal: AbortSignal.timeout(5_000),
+        });
+        return answer.status < 500;
+      } catch {
+        return false;
+      }
+    },
+  });
+
+  // Forms in the page
+
+  const SECRET = /password|one-time-code|(^|\s)cc-/;
+
+  // A "show password" button makes a text field of a password field. It stays one for us.
+  const passwords = new WeakSet();
+  const remember = (changes) => {
+    for (const { target, oldValue } of changes) {
+      if (oldValue?.toLowerCase() === "password") passwords.add(target);
+    }
+  };
+  const types = new MutationObserver(remember);
+  types.observe(document, { subtree: true, attributeFilter: ["type"], attributeOldValue: true });
+
+  const isPrivate = (field) =>
+    ["password", "file"].includes(field.type) ||
+    passwords.has(field) ||
+    SECRET.test(field.getAttribute("autocomplete") || "") ||
+    field.closest("[data-pwa-private]") !== null;
+
+  /** An attribute of the form, or of the button that sent it, which goes first. */
+  const setting = (form, button, name) =>
+    button?.getAttribute(`form${name}`) ?? form.getAttribute(name) ?? "";
+
+  function canWait(form, button) {
+    remember(types.takeRecords());
+    const target = new URL(setting(form, button, "action") || location.href, document.baseURI);
+    return (
+      registration?.active &&
+      owner &&
+      form.matches("[data-pwa-queue]") &&
+      setting(form, button, "method").toLowerCase() === "post" &&
+      target.origin === location.origin &&
+      !form.closest("[data-pwa-private]") &&
+      ![...form.elements].some(isPrivate)
+    );
+  }
+
+  const checking = new Set();
+  const passing = new Set();
+
+  /** Let the browser submit the form itself, with its redirect and its messages. */
+  function pass(form, button) {
+    passing.add(form);
+    try {
+      HTMLFormElement.prototype.requestSubmit.call(form, button?.isConnected ? button : null);
+    } finally {
+      passing.delete(form);
+    }
+  }
+
+  async function keepOrPass(form, button) {
+    // What is in the form now. While the server is asked, the person may go on typing.
+    const data = new FormData(form, button);
+    if (await pwa.connected()) return pass(form, button);
+    const url = setting(form, button, "action") || location.href;
+    const label = form.dataset.pwaQueue || document.title;
+    const id = await pwa.queue({ url, data, label });
+    const options = { bubbles: true, cancelable: true, detail: { id } };
+    const mayEmpty = form.dispatchEvent(new CustomEvent("karu:queued", options));
+    if (mayEmpty) HTMLFormElement.prototype.reset.call(form);
+  }
+
+  // The page's own listeners have already seen a form that is passed on.
+  const skip = (event) => passing.has(event.target) && event.stopImmediatePropagation();
+  addEventListener("submit", skip, true);
+
+  document.addEventListener("submit", (event) => {
+    const { target: form, submitter } = event;
+    if (event.defaultPrevented || !canWait(form, submitter)) return;
+    event.preventDefault();
+    if (checking.has(form)) return; // a second click
+    checking.add(form);
+    keepOrPass(form, submitter)
+      .catch((error) => console.debug("Karu PWA:", error)) // the page shows it as "failed"
+      .finally(() => checking.delete(form));
+  });
+
+  // When to look
+
+  const quietly = (work) => () => work().catch((error) => console.debug("Karu PWA:", error));
+  const look = quietly(wake);
+
+  pwa.update({ queue: Object.freeze({ waiting: 0, refused: 0 }) });
+  pwa.addEventListener("change", render);
+  navigator.serviceWorker?.addEventListener("message", ({ data }) => {
+    if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;
+    if (data.state === "sent") sent = true;
+    if (data.state === "waiting") sent = false;
+    const { id, state } = data;
+    pwa.dispatchEvent(new CustomEvent("queue", { detail: { id, state } }));
+    quietly(refresh)();
+  });
+  addEventListener("online", look);
+  addEventListener("pageshow", ({ persisted }) => persisted && look());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") look();
+  });
+  document.addEventListener("inertia:navigate", quietly(followLogin));
+  look();
+})();

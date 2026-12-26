@@ -14,8 +14,8 @@ from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
 from karu.session._encrypt import (
     _DECRYPTED_COOKIES_KEY,
-    _PRE_ENCRYPTED_COOKIES_KEY,
     EncryptCookies,
+    leave_readable,
 )
 from karu.session._resolve import SESSION_STORE_SCOPE_KEY, resolve_session_store
 from karu.session.session import (
@@ -31,16 +31,36 @@ from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.request import Request
 from karu.web.response import Response
 
-__all__ = ["EncryptCookies", "StartSession", "ValidateCSRFToken"]
+__all__ = [
+    "SESSION_MIDDLEWARE_KEY",
+    "EncryptCookies",
+    "StartSession",
+    "ValidateCSRFToken",
+    "has_unread_session",
+    "leave_session_alone",
+]
+
+SESSION_MIDDLEWARE_KEY = "karu.session_middleware"
+_LEAVE_ALONE_KEY = "karu.session_left_alone"
 
 
-def _mark_pre_encrypted(cookie_name: str) -> None:
+def has_unread_session(request: Request) -> bool:
+    """Return True if the visitor sent a session cookie that led to no stored session.
+
+    It has expired, or this route reads sessions in another way than the one that made it.
+    """
     unit = current_unit()
-    if unit is not None:
-        existing_pre = unit.get_extra(_PRE_ENCRYPTED_COOKIES_KEY)
-        pre_set = set(existing_pre) if isinstance(existing_pre, frozenset) else set()
-        pre_set.add(cookie_name)
-        unit.set_extra(_PRE_ENCRYPTED_COOKIES_KEY, frozenset(pre_set))
+    used = unit.get_extra(SESSION_MIDDLEWARE_KEY) if unit is not None else None
+    if request.session is None or not isinstance(used, StartSession):
+        return False
+    name = _CookieSettings.from_config(_session_cfg(used._cfg, request)).name
+    return request.session.loaded_id is None and bool(request.sent_cookies().get(name))
+
+
+def leave_session_alone() -> None:
+    """Have ``StartSession`` neither store the active request's session nor send its cookies."""
+    if (unit := current_unit()) is not None:
+        unit.set_extra(_LEAVE_ALONE_KEY, True)
 
 
 def _session_cfg(cfg: Any, request: Request) -> Any:
@@ -106,6 +126,15 @@ class StartSession:
         self._cfg = cfg
         self._lottery = lottery
 
+    def is_same_as(self, other: StartSession) -> bool:
+        """Return True if both find the same session of a visitor."""
+        return type(self) is type(other) and self._store is other._store and self._cfg == other._cfg
+
+    def cookie_path(self, default_config: Any) -> str:
+        """The path that browsers send the session cookie to."""
+        cfg = self._cfg if self._cfg is not None else default_config
+        return _CookieSettings.from_config(cfg).path
+
     def _resolve_store(self, request: Request, cookie_name: str) -> SessionStore:
         if self._store is not None:
             if isinstance(request.scope, dict):
@@ -169,7 +198,7 @@ class StartSession:
                 if not sess.drop_old_input():
                     raise
                 cookie = self._sealed_cookie(store, sess, settings)  # the errors still show
-            _mark_pre_encrypted(settings.name)
+            leave_readable(settings.name)
         else:
             for old_id in sess.old_ids:
                 if not await store.destroy(old_id) and old_id == sess.loaded_id:
@@ -197,6 +226,7 @@ class StartSession:
         sess = await self._load_session(request, store, settings.name)
         if (unit := current_unit()) is not None:
             unit.set_extra(SESSION_SCOPE_KEY, sess)
+            unit.set_extra(SESSION_MIDDLEWARE_KEY, self)
         acting_as = (
             request.scope.get(SESSION_ACT_AS_SCOPE_KEY) if isinstance(request.scope, dict) else None
         )
@@ -216,6 +246,8 @@ class StartSession:
             errors_cfg = getattr(request.app, "_errors", None) if request.app is not None else None
             debug = bool(getattr(getattr(cfg, "app", None), "debug", False))
             resp = await handle_error(request, exc, debug=debug, errors_cfg=errors_cfg)
+        if unit is not None and unit.get_extra(_LEAVE_ALONE_KEY):
+            return resp
         if seeded and sess.user_id == acting_as:
             sess.user_id = original_uid  # acting_as() identity is never persisted to the store
         is_inertia_partial = request.is_inertia and bool(
@@ -239,6 +271,6 @@ class StartSession:
             discard_auth_cookies(resp)
             return resp
         resp = apply_pending_auth_cookies(resp)
-        _mark_pre_encrypted("XSRF-TOKEN")
+        leave_readable("XSRF-TOKEN")
         xsrf_cookie = settings.cookie("XSRF-TOKEN", xsrf_token, http_only=False)
         return resp.with_cookie(cookie).with_cookie(xsrf_cookie)

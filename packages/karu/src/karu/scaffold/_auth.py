@@ -118,16 +118,10 @@ _SSR_EDITS = (
     ),
     Edit(
         _BOOTSTRAP,
-        "    stacks.web.append("
-        "EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())\n",
-        "    stacks.web.append(\n"
-        "        EncryptCookies(),\n"
+        "        StartSession(),\n",
         "        StartSession(),\n"
         "        # Every page knows who is logged in.\n"
-        "        via(lambda r: r.app.session_guard.authenticate_request(r)).optional(),\n"
-        "        SetLocale(),\n"
-        "        ValidateCSRFToken(),\n"
-        "    )\n",
+        "        via(lambda r: r.app.session_guard.authenticate_request(r)).optional(),\n",
     ),
     Edit(
         _BOOTSTRAP,

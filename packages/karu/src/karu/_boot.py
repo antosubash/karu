@@ -21,7 +21,8 @@ from karu.routing.router import Router
 from karu.web.errors import Errors, combine_error_renderers, combine_error_reporters
 
 if TYPE_CHECKING:
-    from karu.pwa.config import PWA
+    from karu.pwa.session import MountedPwa
+    from karu.routing.group import Route
 
 __all__ = [
     "build_middleware_stacks",
@@ -149,36 +150,53 @@ def resolve_openapi_config(opts: Any, cfg: Any) -> Any:
 
 
 def _mount_pwa(
-    router: Router, options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
-) -> PWA | None:
+    router: Router,
+    options: Options,
+    cfg: Config,
+    registrar: Registrar,
+    errors: list[Exception],
+    stacks: MiddlewareStacks,
+    own_routes: Sequence[Route],
+) -> MountedPwa | None:
     if options.pwa is None:
         return None
     from karu.pwa.runtime import ASSET_NAMESPACE, ASSETS_DIR, mount_pwa_routes, resolve_pwa
+    from karu.pwa.session import MountedPwa, find_page_session
 
     try:
         pwa = resolve_pwa(options, cfg)
     except (TypeError, ValueError) as exc:
         errors.append(exc)
         return None
-    if pwa is not None:
-        registrar.vendor_assets(ASSET_NAMESPACE, ASSETS_DIR)
-        mount_pwa_routes(router, pwa)
-    return pwa
+    if pwa is None:
+        return None
+    registrar.vendor_assets(ASSET_NAMESPACE, ASSETS_DIR)
+    session = find_page_session((*own_routes, *router.routes), stacks, cfg.session)
+    mount_pwa_routes(router, pwa, session)
+    return MountedPwa(pwa, session)
 
 
 def register_and_validate_routes(
-    options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
-) -> tuple[CompiledRouter, PWA | None]:
+    options: Options,
+    cfg: Config,
+    registrar: Registrar,
+    errors: list[Exception],
+    stacks: MiddlewareStacks,
+) -> tuple[CompiledRouter, MountedPwa | None]:
     router = Router(stack="web")
-    web_hooks = [*registrar.web_hooks, *((options.routes.web,) if options.routes.web else ())]
     api_hooks = [*registrar.api_hooks, *((options.routes.api,) if options.routes.api else ())]
     bare_hooks = [*registrar.bare_hooks, *((options.routes.bare,) if options.routes.bare else ())]
 
-    for hook in web_hooks:
+    of_packages = 0
+    for hook in (*registrar.web_hooks, options.routes.web):
+        if hook is options.routes.web:
+            of_packages = len(router.routes)
         try:
-            call_with_accepted(hook, router, cfg)
+            if hook is not None:
+                call_with_accepted(hook, router, cfg)
         except Exception as exc:
             errors.append(exc)
+    own_routes = router.routes[of_packages:]
     api_prefix = options.routes.api_prefix.strip()
     for hook in api_hooks:
         try:
@@ -195,7 +213,7 @@ def register_and_validate_routes(
         except Exception as exc:
             errors.append(exc)
 
-    pwa = _mount_pwa(router, options, cfg, registrar, errors)
+    pwa = _mount_pwa(router, options, cfg, registrar, errors, stacks, own_routes)
     if registrar.vendor_asset_dirs:
 
         async def _serve_vendor_asset(request: Any) -> Any:

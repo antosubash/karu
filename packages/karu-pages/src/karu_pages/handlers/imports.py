@@ -121,10 +121,13 @@ async def store(request: Request) -> Response:
     )
     if report.homepages:
         summary += " " + _("New homepage: %(slugs)s.", slugs=", ".join(report.homepages))
-    if report.synced_skipped:
+    if left := [slug for slug in report.synced_skipped if slug not in report.synced_held]:
+        summary += " " + _("Synced sections left as they were: %(slugs)s.", slugs=", ".join(left))
+    if report.synced_held:
         summary += " " + _(
-            "Synced sections left as they were: %(slugs)s.",
-            slugs=", ".join(report.synced_skipped),
+            "Headers and footers not created, because an import as drafts adds none that "
+            "would show on live pages at once: %(slugs)s.",
+            slugs=", ".join(report.synced_held),
         )
     if report.batch_id:
         summary += " " + _(

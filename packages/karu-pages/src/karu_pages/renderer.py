@@ -224,6 +224,16 @@ def _home_url() -> str:
     return "/" if locale == settings.default_locale else f"/?{urlencode({'locale': locale})}"
 
 
+def _menu_paths(slug: str, locale: str, page: Page | None) -> tuple[str, ...]:
+    """Return the addresses that mark a menu link as leading to the page being shown."""
+    paths = (
+        public_address(slug, locale=locale),
+        public_address(slug),
+        None if page is None else page_public_url(page),
+    )
+    return tuple(path for path in paths if path)
+
+
 async def _render_page_with_types(
     page: Page,
     *,
@@ -237,8 +247,7 @@ async def _render_page_with_types(
     rendered_types: set[str] = set()
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
     types_tok = _RENDERED_TYPES.set(rendered_types)
-    paths = (public_address(page.slug, locale=page.locale), public_address(page.slug))
-    all_paths = tuple(path for path in (*paths, page_public_url(page)) if path)
+    all_paths = _menu_paths(page.slug, page.locale, page)
     paths_tok = _CURRENT_PAGE_PATHS.set(frozenset(all_paths))
     try:
         # The blocks' own texts are in the page's language, whoever asks: the page is cached
@@ -306,17 +315,27 @@ async def render_snapshot_preview(
 ) -> Response:
     """Render a stored ``PageSnapshot`` in read-only preview mode."""
     settings = services_of(Settings)
-    with recording_types() as rendered_types:
-        content = await render_blocks(
-            snapshot.blocks or [],
-            editing=False,
-            registry=settings.registry,
-            locale=snapshot.locale,
-        )
-        site_header, site_footer, chrome_types, site_chrome = await resolve_page_chrome(
-            snapshot, preview=True
-        )
-        rendered_types.update(chrome_types)
+    page = None
+    if snapshot.page_id is not None:
+        # A snapshot does not record whether its page is the homepage.
+        async with db.session(read_only=True) as session:
+            page = await session.get(Page, snapshot.page_id)
+    paths = _menu_paths(snapshot.slug, snapshot.locale, page)
+    paths_tok = _CURRENT_PAGE_PATHS.set(frozenset(paths))
+    try:
+        with recording_types() as rendered_types:
+            content = await render_blocks(
+                snapshot.blocks or [],
+                editing=False,
+                registry=settings.registry,
+                locale=snapshot.locale,
+            )
+            site_header, site_footer, chrome_types, site_chrome = await resolve_page_chrome(
+                snapshot, preview=True, extra_paths=paths
+            )
+            rendered_types.update(chrome_types)
+    finally:
+        _CURRENT_PAGE_PATHS.reset(paths_tok)
     return render_public_view(
         template or settings.public_template,
         page=snapshot,

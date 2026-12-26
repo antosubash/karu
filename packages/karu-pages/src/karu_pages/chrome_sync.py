@@ -299,6 +299,49 @@ def _parse_chrome(
     return parsed
 
 
+def _writes_chrome(
+    entry: Mapping[str, Any], existing: SiteChrome | None, *, mode: str, status_policy: str
+) -> bool:
+    """Return whether an import creates or changes the header or footer of ``entry``."""
+    if existing is None:
+        # Default chrome shows on every live page immediately, so skip under draft imports.
+        return mode != "update_only" and not (status_policy == "draft" and entry["is_default"])
+    return (
+        mode != "create_only"
+        and status_policy != "draft"
+        and (
+            existing.name != entry["name"]
+            or existing.description != entry["description"]
+            or existing.is_default != entry["is_default"]
+            or (existing.blocks or []) != entry["blocks"]
+        )
+    )
+
+
+async def chrome_to_write(
+    session: AsyncSession,
+    chrome: Sequence[dict[str, Any]],
+    *,
+    mode: str,
+    status_policy: str,
+) -> list[dict[str, Any]]:
+    """Return the headers and footers that an import would write, without writing them."""
+    if not chrome:
+        return []
+    rows = (await session.scalars(sa.select(SiteChrome))).all()
+    existing = {(c.locale, c.kind, c.slug): c for c in rows}
+    return [
+        entry
+        for entry in chrome
+        if _writes_chrome(
+            entry,
+            existing.get((entry["locale"], entry["kind"], entry["slug"])),
+            mode=mode,
+            status_policy=status_policy,
+        )
+    ]
+
+
 async def apply_bundle_chrome(
     session: AsyncSession,
     menus: list[dict[str, Any]],
@@ -307,8 +350,12 @@ async def apply_bundle_chrome(
     mode: str,
     status_policy: str,
     actor_id: str | None,
+    written: list[dict[str, Any]],
 ) -> bool:
-    """Import validated menus and header/footer chrome inside an active transaction."""
+    """Import validated menus and header/footer chrome inside an active transaction.
+
+    ``written`` gets the headers and footers that are created or changed.
+    """
     changed = False
     if menus and status_policy != "draft":
         existing_menus = {
@@ -346,10 +393,11 @@ async def apply_bundle_chrome(
         existing_defaults = {(c.locale, c.kind) for c in all_chrome if c.is_default}
         for entry in chrome:
             existing = existing_chrome.get((entry["locale"], entry["kind"], entry["slug"]))
+            if not _writes_chrome(entry, existing, mode=mode, status_policy=status_policy):
+                continue
+            written.append(entry)
+            changed = True
             if existing is None:
-                # Default chrome shows on every live page immediately, so skip under draft imports.
-                if mode == "update_only" or (status_policy == "draft" and entry["is_default"]):
-                    continue
                 slot = (entry["locale"], entry["kind"])
                 grant_default = bool(entry["is_default"])
                 if grant_default and mode == "create_only" and slot in existing_defaults:
@@ -379,8 +427,7 @@ async def apply_bundle_chrome(
                 )
                 if grant_default:
                     await session.flush()
-                changed = True
-            elif mode != "create_only" and status_policy != "draft":
+            else:
                 if entry["is_default"] and not existing.is_default:
                     await session.execute(
                         sa.update(SiteChrome)
@@ -392,16 +439,9 @@ async def apply_bundle_chrome(
                         .values(is_default=False)
                     )
                     existing_defaults.add((entry["locale"], entry["kind"]))
-                if (
-                    existing.name != entry["name"]
-                    or existing.description != entry["description"]
-                    or existing.is_default != entry["is_default"]
-                    or (existing.blocks or []) != entry["blocks"]
-                ):
-                    existing.name = entry["name"]
-                    existing.description = entry["description"]
-                    existing.is_default = entry["is_default"]
-                    existing.blocks = entry["blocks"]
-                    changed = True
+                existing.name = entry["name"]
+                existing.description = entry["description"]
+                existing.is_default = entry["is_default"]
+                existing.blocks = entry["blocks"]
 
     return changed

@@ -28,4 +28,5 @@ async def show(request: Request) -> Response:
         if explicit_locale is None or explicit_locale == default:
             raise
         # A menu on a page in that language leads here: send it to the homepage there is.
-        return redirect(f"/?{urlencode({'locale': default})}")
+        rest = [(k, v) for k, v in request.query_params.multi_items() if k != "locale"]
+        return redirect(f"/?{urlencode([('locale', default), *rest])}")

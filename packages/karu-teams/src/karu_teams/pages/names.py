@@ -10,13 +10,15 @@ from karu_teams.current import current_team
 from karu_teams.forms import TeamForm
 from karu_teams.members import rename_team
 from karu_teams.names import MAX_TEAM_NAME
-from karu_teams.pages.shared import own_rights, team_page, tell, to
+from karu_teams.pages.shared import is_only_owner, own_rights, team_page, tell, to
 from karu_teams.pages.teams import named
 
 
 async def edit(_request: Request) -> Response:
     """Show what this member can do with the team."""
-    return await team_page("teams::settings/edit", await own_rights(), {"longest": MAX_TEAM_NAME})
+    rights = await own_rights()
+    data = {"longest": MAX_TEAM_NAME, "is_only_owner": await is_only_owner(rights)}
+    return await team_page("teams::settings/edit", rights, data)
 
 
 async def update(request: Request) -> Response:

@@ -717,3 +717,11 @@ msgstr "Cerrar sesión"
 #: views/_team.html
 msgid "Overview"
 msgstr "Resumen"
+
+#: views/settings/edit.html views/settings/leave.html
+msgid "You are the only owner, so you can't leave. Make someone else an owner first, or delete the team."
+msgstr "Eres la única persona propietaria, así que no puedes salir. Antes, haz propietaria a otra persona o elimina el equipo."
+
+#: views/settings/delete.html
+msgid "The team's records in the app are deleted with it, or keep it from being deleted."
+msgstr "Los registros del equipo en la aplicación se eliminan con él, o impiden que se elimine."

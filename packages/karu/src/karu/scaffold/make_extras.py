@@ -122,6 +122,9 @@ from pydantic_ai import Agent
 '''
 
 
+_AI_SETTING = "# The model that app/agents uses, as provider:model. Set it in .env.\nAI_MODEL=\n"
+
+
 class MakeAgentCommand(SimpleMake):
     """Generate a Pydantic AI agent under app/agents."""
 
@@ -138,6 +141,16 @@ class MakeAgentCommand(SimpleMake):
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c, name
         return _AGENT_STUB.format(title=snake.replace("_", " "), snake=snake)
+
+    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
+        """Name the setting that agents need in ``.env.example``. The hint is still shown."""
+        del path, name
+        example = resolve_app_root(c.app) / ".env.example"
+        text = example.read_text(encoding="utf-8") if example.is_file() else ""
+        if text and "AI_MODEL" not in text:
+            example.write_text(f"{text.rstrip()}\n\n{_AI_SETTING}", encoding="utf-8")
+            c.info("Added AI_MODEL to .env.example")
+        return False
 
     def hint(self, name: str, snake: str) -> str:
         del name

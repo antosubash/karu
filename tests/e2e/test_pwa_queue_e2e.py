@@ -380,8 +380,9 @@ async def test_a_form_with_a_password_is_never_kept(
         await page.goto(f"{server.url}/form?secret=1")
         await _worker_is_idle(page)
         await page.context.set_offline(True)
-        async with page.expect_event("requestfailed"):  # the browser's own submit
-            await _order(page, "tea")
+        await _order(page, "tea")
+        await page.get_by_text("Not kept").wait_for()
+        assert await page.get_by_label("Item").input_value() == "tea"
         await page.context.set_offline(False)
         await page.goto(f"{server.url}/form")
         assert await _stored(page) == []
@@ -396,8 +397,9 @@ async def test_a_password_that_is_shown_is_still_a_password(
         await _worker_is_idle(page)
         await page.evaluate("document.querySelector('[name=pin]').type = 'text'")
         await page.context.set_offline(True)
-        async with page.expect_event("requestfailed"):  # the browser's own submit
-            await _order(page, "tea")
+        await _order(page, "tea")
+        await page.get_by_text("Not kept").wait_for()
+        assert await page.get_by_label("Item").input_value() == "tea"
         await page.context.set_offline(False)
         await page.goto(f"{server.url}/form")
         assert await _stored(page) == []

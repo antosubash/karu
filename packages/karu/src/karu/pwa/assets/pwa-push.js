@@ -3,7 +3,9 @@
  *
  *   <button data-pwa-push hidden>               turns them on and off
  *
- * The button shows when the browser can do it. Its attribute gets the state, for your CSS.
+ * The button shows when the browser can do it. Its attribute gets the state, for your CSS. A line
+ * after it says what the state is, and how to allow notifications that are blocked. Put an element
+ * with `data-pwa-push-status` in the page to have that text elsewhere.
  * Other scripts use `karuPwa.enablePush()`, `karuPwa.disablePush()` and `karuPwa.state.push`:
  * "unsupported", "off", "on" or "blocked".
  *
@@ -12,7 +14,8 @@
  * With it, they stay on: a subscription that the browser has lost is made again. */
 
 (() => {
-  const { pushUrl, pushKey, pushCookie } = document.currentScript.dataset;
+  const { pushUrl, pushKey, pushCookie, pushTexts } = document.currentScript.dataset;
+  const texts = JSON.parse(pushTexts);
   const pwa = window.karuPwa;
   const SENT = "karu-push"; // the cookie that the server had when it last got the device
   const supported =
@@ -152,13 +155,31 @@
     });
   };
 
+  let problem = null; // what came of the last click: "refused" or "failed"
+
+  /** Say the state in words. A screen reader reads what changes in the element. */
+  function describe(button, push) {
+    const text = (push === "off" && texts[problem]) || texts[push] || "";
+    let status = document.querySelector("[data-pwa-push-status]");
+    if (!status) {
+      if (!text) return; // the button is hidden too
+      status = document.createElement("span");
+      status.dataset.pwaPushStatus = "";
+      status.setAttribute("role", "status");
+      button.after(" ", status);
+    }
+    if (status.textContent !== text) status.textContent = text;
+  }
+
   const render = () => {
     const { push } = pwa.state;
+    if (push === "on") problem = null; // another tab may have turned it on
     for (const button of document.querySelectorAll("[data-pwa-push]")) {
       button.hidden = push === "unsupported";
       button.disabled = push === "blocked";
       button.setAttribute("aria-pressed", String(push === "on"));
       button.dataset.pwaPush = push;
+      describe(button, push);
     }
   };
   pwa.addEventListener("change", render);
@@ -166,8 +187,18 @@
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target?.closest("[data-pwa-push]")) return;
-    const change = pwa.state.push === "on" ? pwa.disablePush() : pwa.enablePush();
-    change.catch((error) => console.error("Karu push:", error));
+    const turnOn = pwa.state.push !== "on";
+    problem = null;
+    const change = turnOn ? pwa.enablePush() : pwa.disablePush();
+    change
+      .then((isOn) => {
+        if (turnOn && !isOn) problem = "refused";
+      })
+      .catch((error) => {
+        problem = "failed";
+        console.error("Karu push:", error);
+      })
+      .finally(render);
   });
 
   /** The app is open, so what the number on its icon stood for has been seen. */

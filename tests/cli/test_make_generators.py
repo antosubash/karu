@@ -699,3 +699,38 @@ def test_make_test_requests_the_handler_s_route(tmp_path: Path, api: bool) -> No
     assert cli(target, "make:test", "Books").returncode == 0
     test = (target / "tests" / "feature" / "test_books.py").read_text(encoding="utf-8")
     assert 'client.get("/up")' in test
+
+
+def test_an_enum_field_writes_its_class(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    fields = ("status:enum:draft,paid", "kind:enum:small,extra_large?")
+    done = cli(target, "make:model", "Order", "-m", "-f", *fields)
+    assert done.returncode == 0, done.stdout + done.stderr
+    model = (target / "app" / "models" / "order.py").read_text(encoding="utf-8")
+    assert 'class OrderStatus(StrEnum):\n    """What ``status`` can be."""' in model
+    assert '    EXTRA_LARGE = "extra_large"\n' in model
+    assert "kind: Mapped[OrderKind | None]" in model
+    (target / "tests" / "feature" / "test_orders.py").write_text(_SAVES_AN_ORDER, "utf-8")
+    assert_checks_pass(target)
+    long = ("delivery_channel:enum:email,sms", "escalation_level:enum:tell_the_whole_team_at_once")
+    done = cli(target, "make:model", "SubscriptionInvoiceReminder", "-f", *long)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert_checks_pass(target)
+    assert cli(target, "make:model", "Other", "a1:enum:x", "a_1:enum:y").returncode == 1
+    for wrong in ("state:enum", "state:enum:a,a", "state:enum:1st", "state:string:a,b"):
+        assert cli(target, "make:model", "Other", wrong).returncode == 1, wrong
+
+
+_SAVES_AN_ORDER = """from __future__ import annotations
+
+from karu.testing import TestClient
+
+from app.database.factories.order_factory import OrderFactory
+from app.models.order import OrderStatus
+
+
+async def test_an_order_is_saved(client: TestClient) -> None:
+    async with client.refresh_database():
+        order = await OrderFactory().create()
+        assert order.status is OrderStatus.DRAFT
+"""

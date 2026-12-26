@@ -127,6 +127,7 @@ def _model_source(
         dates_import=dates,
         model_imports=import_lines(imports),
         fields="".join(lines) + methods,
+        enums="".join(field.enum_class() for field in fields),
     )
 
 
@@ -145,7 +146,7 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
     ]
     definition = f"        return {{{', '.join(entries)}}}\n"
     if len(definition) > 100:
-        lines = "".join(f"            {entry},\n" for entry in entries)
+        lines = "".join(f"            {_fitting(entry)},\n" for entry in entries)
         definition = f"        return {{\n{lines}        }}\n"
     if "fake." not in definition:
         definition = f"        del fake\n{definition}"
@@ -165,9 +166,11 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
             "\n\n    The empty password fits no login: to sign in through a form, pass\n"
             "    ``password=await app.hasher.make(...)``."
         )
+    enums = [field.enum for field in fields if field.enum and not field.nullable]
     return _stubs.FACTORY.format(
         name=name,
         model_module=module,
+        model_names=_import_names(module, sorted([name, *enums])),
         python_imports=import_lines(line for line in imports if "karu" not in line),
         karu_imports=import_lines(line for line in imports if "karu" in line),
         about=about,
@@ -175,6 +178,22 @@ def _factory_source(name: str, module: str, fields: Sequence[Field]) -> str:
         typing=typing,
         states=states,
     )
+
+
+def _fitting(entry: str) -> str:
+    """A factory's entry, with its value on its own line when the line would be too long."""
+    if len(entry) + 13 <= 100:  # its indent and comma
+        return entry
+    key, _, value = entry.partition(": ")
+    return f"{key}: (\n                {value}\n            )"
+
+
+def _import_names(module: str, names: Sequence[str]) -> str:
+    """What follows ``from module import``, one name a line when it is too long for one."""
+    joined = ", ".join(names)
+    if len(f"from {module} import {joined}") <= 100:
+        return joined
+    return "(\n" + "".join(f"    {name},\n" for name in names) + ")"
 
 
 class MakeModelCommand:

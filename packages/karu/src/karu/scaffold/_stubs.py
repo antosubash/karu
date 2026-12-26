@@ -56,7 +56,7 @@ from __future__ import annotations
 from app.models.base import Base
 {model_imports}
 
-class {name}({mixins}, Base):
+{enums}class {name}({mixins}, Base):
     """A persisted row of the ``{table}`` table."""
 
     __tablename__ = "{table}"
@@ -72,7 +72,7 @@ from __future__ import annotations
 
 {karu_imports}from karu.factory import Factory
 
-from {model_module} import {name}
+from {model_module} import {model_names}
 
 if TYPE_CHECKING:
     from faker import Faker

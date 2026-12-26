@@ -1,0 +1,18 @@
+{% extends "content::studio/layout" %}
+{% block title %}{{ _("Send “{name}”?").format(name=issue.subject) }} — {{ _("Content Studio") }}{% endblock %}
+{% block content %}
+<div class="kc-card">
+  <h1>{{ _("Send “{name}”?").format(name=issue.subject) }}</h1>
+  {% if confirmed_count %}
+  <p>{{ _("Ready to send to {n} confirmed subscriber(s).").format(n=confirmed_count) }}</p>
+  <p>{{ _("A sent mail can't be taken back.") }}</p>
+  {% else %}
+  <p>{{ _("Nobody has confirmed a subscription yet, so there is nobody to send to.") }}</p>
+  {% endif %}
+  <form method="post" action="{{ route('content.issues.send', issue.id) }}" class="kc-actions">
+    <input type="hidden" name="_token" value="{{ csrf_token() }}">
+    {% if confirmed_count %}<button type="submit" class="kc-btn kc-btn-primary">{{ _("Send now") }}</button>{% endif %}
+    <a class="kc-btn" href="{{ route('content.issues.show', issue.id) }}">{{ _("Cancel") }}</a>
+  </form>
+</div>
+{% endblock %}

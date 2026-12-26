@@ -15,7 +15,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from karu import dates, db, require_app, services_of
-from karu.db import UniqueViolationError
+from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.mail import Address, Email, branded_html
 from karu.queue import job
@@ -27,7 +27,8 @@ from karu_content.events import (
     SubscriberUnsubscribed,
     emit,
 )
-from karu_content.markdown import render_markdown, strip_markdown
+from karu_content.issue_mail import MAIL_SECONDS as _MAIL_SECONDS
+from karu_content.issue_mail import apply_sender, issue_mails, subject_line
 from karu_content.models import (
     ContentEntry,
     NewsletterDelivery,
@@ -44,6 +45,7 @@ __all__ = [
     "comes_from_this_site",
     "confirm_subscriber",
     "confirmation_url",
+    "count_confirmed",
     "create_issue_from_entry",
     "dispatch_issue",
     "hash_token",
@@ -62,8 +64,6 @@ _MAX_ADDRESS_LEN = 254
 
 _RUN_SECONDS = 30.0
 """How long a job starts new mails before it leaves the rest to the next one."""
-_MAIL_SECONDS = 60.0
-"""How long one mail may take before it counts as failed."""
 _ABANDONED_AFTER = timedelta(minutes=5)
 """When a delivery that is still ``sending`` was left behind, well over ``_MAIL_SECONDS``."""
 _JOB_TIMEOUT = timedelta(hours=1)
@@ -136,12 +136,6 @@ def unsubscribe_url(subscriber_id: int, email: str) -> str:
         subscriber_id,
         token=unsubscribe_token(subscriber_id, email),
     )
-
-
-def _apply_sender(email: Email, settings: Settings) -> Email:
-    if settings.from_email:
-        email.from_(Address(settings.from_email, settings.from_name))
-    return email
 
 
 async def subscribe(email: str, name: str = "") -> Subscriber:
@@ -228,7 +222,7 @@ async def _queue_confirmation_email(subscriber_id: int, email_addr: str, raw_tok
             },
         )
     )
-    _apply_sender(mail, settings)
+    apply_sender(mail, settings)
     await app.mail.to(email_addr).queue(mail)
 
 
@@ -281,6 +275,15 @@ async def unsubscribe_subscriber(subscriber_id: int, raw_token: str) -> Subscrib
     if emitted is not None:
         await emit(emitted)
     return sub
+
+
+async def count_confirmed() -> int:
+    """Return how many subscribers an issue sent now would go to."""
+    async with db.session(read_only=True) as session:
+        count = await session.scalar(
+            sa.select(sa.func.count(Subscriber.id)).where(Subscriber.status == "confirmed")
+        )
+    return int(count or 0)
 
 
 async def create_issue_from_entry(
@@ -422,6 +425,15 @@ async def dispatch_issue(issue_id: int) -> int:
     return count
 
 
+async def find_issue(issue_id: int) -> NewsletterIssue:
+    """Return the issue, or raise ``NotFoundError``."""
+    async with db.session(read_only=True) as session:
+        issue = await session.get(NewsletterIssue, issue_id)
+    if issue is None:
+        raise NotFoundError(_("Newsletter issue not found."))
+    return issue
+
+
 @job(
     name="content.send_newsletter_issue",
     tries=5,
@@ -436,7 +448,6 @@ async def send_newsletter_issue(issue_id: int) -> None:
     jobs may run at once or again: each delivery is claimed by one of them, and never sent twice.
     """
     app = require_app("karu_content")
-    settings = services_of(Settings)
     inline = app.queue.runs_inline()
     stop_at = None if inline else time.monotonic() + _RUN_SECONDS
 
@@ -445,36 +456,19 @@ async def send_newsletter_issue(issue_id: int) -> None:
         issue = await session.get(NewsletterIssue, issue_id)
         if issue is None or issue.status != "sending":
             return
-        subject = " ".join(issue.subject.split())  # a header holds one line
-        preview_text = issue.preview_text
-        body_html = render_markdown(issue.body_markdown, absolute=True)
-        body_plain = strip_markdown(issue.body_markdown, absolute=True)
-    site_name = settings.site_name(app)
+        subject = subject_line(issue)
+        issue_mail = issue_mails(issue)
 
     def build_mail(unsub_link: str) -> Email:
-        mail = (
-            Email()
-            .subject(subject)
-            .text(f"{body_plain}\n\n---\n{_('Unsubscribe')}: {unsub_link}\n")
-            .view(
-                "content::mail/issue",
-                {
-                    "site_name": site_name,
-                    "subject": subject,
-                    "preview_text": preview_text,
-                    "body_html": body_html,
-                    "unsubscribe_url": unsub_link,
-                    "layout": partial(branded_html, brand=settings.brand_of(app)),
-                },
-            )
+        return (
+            issue_mail(unsub_link)
             .header("List-Unsubscribe", f"<{unsub_link}>")
             .header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
         )
-        return _apply_sender(mail, settings)
 
     await _fail_abandoned(issue_id)
     # In the site's language: an issue names none, and the job may run inside a request.
-    with in_language(settings.default_locale):
+    with in_language(services_of(Settings).default_locale):
         await _deliver_queued(issue_id, build_mail, stop_at)
 
     counts = await _update_issue(issue_id)

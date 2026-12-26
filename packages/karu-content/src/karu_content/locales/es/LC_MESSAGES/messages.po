@@ -797,8 +797,8 @@ msgstr "Suscriptor eliminado."
 msgid "Tag added."
 msgstr "Etiqueta añadida."
 
-msgid "That tag already exists."
-msgstr "Esa etiqueta ya existe."
+msgid "A tag with the same address already exists: {tag}"
+msgstr "Ya existe una etiqueta con la misma dirección: {tag}"
 
 msgid "Tag deleted."
 msgstr "Etiqueta eliminada."

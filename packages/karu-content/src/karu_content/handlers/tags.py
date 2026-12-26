@@ -55,13 +55,17 @@ async def store(request: Request) -> Response:
         async with db.session() as session:
             existing = await find_tag(session, name)
             added = existing is None
+            taken = existing.name if existing else name
             if added:
                 session.add(ContentTag(name=name[:80], slug=new_slug, description=description))
                 await session.flush()
     except UniqueViolationError:
-        added = False
+        added, taken = False, name
     request.session.flash(
-        "studio_notice", _("Tag added.") if added else _("That tag already exists.")
+        "studio_notice",
+        _("Tag added.")
+        if added
+        else _("A tag with the same address already exists: {tag}").format(tag=taken),
     )
     await bump_content_cache_generation()
     return redirect(address("tags.index"), status=303)

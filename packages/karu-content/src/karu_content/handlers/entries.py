@@ -108,6 +108,8 @@ async def index(request: Request) -> Response:
         ordered = stmt.order_by(ContentEntry.updated_at.desc(), ContentEntry.id.desc())
         page = max(1, request.query_int("page", 1))
         paged = await orm.paginate(session, ordered, page=page, per_page=_PER_PAGE)
+        if page > paged.last_page:  # the last row of the last page is gone
+            paged = await orm.paginate(session, ordered, page=paged.last_page, per_page=_PER_PAGE)
         counts_rows = (
             await session.execute(
                 sa.select(ContentEntry.collection_slug, sa.func.count(ContentEntry.id)).group_by(
@@ -539,7 +541,7 @@ async def destroy(request: Request) -> Response:
         await session.flush()
     await bump_content_cache_generation()
     request.session.flash(
-        "content_status",
+        "studio_notice",
         _("Entry deleted. A backup snapshot was saved in Snapshots."),
     )
     return redirect(address("index"), status=303)

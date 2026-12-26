@@ -85,18 +85,18 @@
         <div><strong>{{ row.snapshot.title }}</strong></div>
         <div class="kc-muted">{{ row.snapshot.collection_slug }}/{{ row.snapshot.slug }} ({{ row.snapshot.locale }})</div>
       </td>
-      <td class="kc-muted">
+      <td class="kc-muted" data-label="{{ _('Format') }}">
         {% if row.snapshot.body_format == "blocks" %}
           {{ _("Visual blocks") }} ({{ row.block_count }})
         {% else %}
           {{ _("Markdown") }}
         {% endif %}
       </td>
-      <td>
+      <td data-label="{{ _('Reason') }}">
         <span class="kc-pill">{{ row.reason_label }}</span>
         {% if row.snapshot.note %}<div class="kc-muted">{{ row.snapshot.note }}</div>{% endif %}
       </td>
-      <td><span class="kc-pill kc-pill-{{ row.snapshot.status }}">{{ row.snapshot.status }}</span></td>
+      <td data-label="{{ _('Status') }}"><span class="kc-pill kc-pill-{{ row.snapshot.status }}">{{ _("Published") if row.snapshot.status == "published" else _("Draft") }}</span></td>
       <td>
         <div class="kc-actions">
           <a class="kc-btn" href="{{ row.preview_url }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>

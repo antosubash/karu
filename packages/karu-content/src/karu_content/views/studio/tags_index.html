@@ -26,8 +26,8 @@
     {% for tag in tags %}
       <tr>
         <td><strong>{{ tag.name }}</strong></td>
-        <td>{{ tag.slug }}</td>
-        <td>{{ tag.description }}</td>
+        <td data-label="{{ _('Slug') }}">{{ tag.slug }}</td>
+        <td data-label="{{ _('Description') }}">{{ tag.description }}</td>
         <td>
           <a class="kc-btn kc-btn-danger" href="{{ route('content.tags.delete', tag.id) }}">{{ _("Delete") }}</a>
         </td>

@@ -81,6 +81,8 @@ async def _render_list(
     async with db.session(read_only=True) as session:
         page = max(1, request.query_int("page", 1))
         paged = await orm.paginate(session, stmt, page=page, per_page=_PER_PAGE)
+        if page > paged.last_page:  # the last row of the last page was removed
+            paged = await orm.paginate(session, stmt, page=paged.last_page, per_page=_PER_PAGE)
     return view(
         "content::studio/subscribers_index",
         {

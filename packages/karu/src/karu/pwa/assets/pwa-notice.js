@@ -28,11 +28,20 @@
   // The notice
 
   const message = make("p", { role: "status" });
+  const reasons = make("ul", { className: "reasons" });
   const show = button(texts.show, () => pwa.showQueue(), "main");
+  const resend = button(
+    texts.again,
+    () => {
+      const { form, button: sender } = pwa.lastForm;
+      form.requestSubmit(sender?.isConnected ? sender : null);
+    },
+    "main",
+  );
   const reload = button(texts.reload, () => location.reload(), "main");
   const close = button("×", () => dismiss(), "close");
   close.setAttribute("aria-label", texts.dismiss);
-  const notice = make("div", { className: "notice", hidden: true }, message, show, reload, close);
+  const notice = make("div", { className: "notice", hidden: true }, message, reasons, resend, show, reload, close);
 
   // The list
 
@@ -59,10 +68,12 @@
   /** Whether the page says this itself. */
   const isSaid = (name) => document.querySelector(`[data-pwa-queue-status="${name}"]`) !== null;
 
-  function current({ waiting, refused, expired, sent, failed }) {
+  function current({ queue, correcting }) {
+    const { waiting, refused, expired, sent, failed } = queue;
     if (failed && !isSaid("failed")) return "failed";
     // The answer to what the person has just done, before what is wrong with an older form.
     if (justKept && waiting && !expired && !isSaid("waiting")) return "waiting";
+    if (correcting) return correcting.state;
     if (refused) return "refused"; // also when the page says it: only the list has a way out
     if (expired) return "expired";
     if (waiting) return isSaid("waiting") ? null : "waiting";
@@ -72,14 +83,14 @@
   function dismiss() {
     closed = shown;
     // Forms can wait for days, so the next page doesn't start again with it.
-    if (!/^(sent|failed)/.test(shown)) sessionStorage.setItem(CLOSED, shown);
+    if (/^(waiting|expired|refused)/.test(shown)) sessionStorage.setItem(CLOSED, shown);
     render();
   }
 
   function render() {
     if (!host.isConnected) document.body.append(host);
-    const { queue } = pwa.state;
-    const name = current(queue);
+    const { queue, correcting } = pwa.state;
+    const name = current(pwa.state);
     shown = name && [name, ...queue.ids].join();
     if (closed !== shown) closed = null;
     const isClosed = shown !== null && [closed, sessionStorage.getItem(CLOSED)].includes(shown);
@@ -90,7 +101,13 @@
     // A screen reader reads what changes in here.
     const text = visible ? texts[name] : "";
     if (message.textContent !== text) message.textContent = text;
-    show.hidden = name === "sent" || !(queue.waiting || queue.refused);
+    // Reasons that people need while they type, and not the button that would hide the form.
+    const why = name === "open" ? correcting.reasons : [];
+    reasons.replaceChildren(...why.map((text) => make("li", {}, text)));
+    reasons.hidden = !why.length;
+    resend.hidden = name !== "failed" || !pwa.lastForm?.form.isConnected;
+    const isOwn = ["sent", "open", "settled", "failed"].includes(name);
+    show.hidden = isOwn || !(queue.waiting || queue.refused);
     reload.hidden = !["sent", "expired"].includes(name);
     for (const element of document.querySelectorAll("[data-pwa-queue-open]")) {
       element.hidden = !(queue.waiting || queue.refused);
@@ -156,7 +173,15 @@
       }
     }
     const again = button(texts.again, () => quietly(() => pwa.retry(form.id)));
-    item.append(make("div", { className: "actions" }, again, deleteButton(form.id)));
+    const actions = make("div", { className: "actions" }, again, deleteButton(form.id));
+    if (refused && form.page && form.isOfThisVisit) {
+      const correct = button(texts.correct, () => {
+        dialog.close();
+        pwa.correct(form);
+      });
+      actions.prepend(correct);
+    }
+    item.append(actions);
     return item;
   }
 

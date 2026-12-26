@@ -24,9 +24,10 @@
         {% endif %}
         <img src="{{ brand.logo }}" alt="{{ brand.name or _('Home') }}">
       </picture>
-      {% else %}{{ brand.name or _("Home") }}{% endif %}
+      {% elif brand.name %}<span class="teams-mark" aria-hidden="true">{{ brand.name[:1] | upper }}</span>{{ brand.name }}
+      {% else %}{{ _("Home") }}{% endif %}
     </a>
-    <a class="teams-link" href="{{ route_path('teams.index') }}">{{ _("Your teams") }}</a>
+    {% include "teams::_menu" %}
   </header>
   <main id="content" class="teams-page">
     {% if flash("error") %}<p class="teams-problem" role="alert">{{ flash("error") }}</p>{% endif %}

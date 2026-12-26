@@ -42,7 +42,7 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
         "admin_url": app.urls.route_path("admin.index") if app.urls.has("admin.index") else None,
         "has_pages": app.urls.has("pages.index"),
         "pages_url": app.urls.route_path("pages.index") if app.urls.has("pages.index") else None,
-        "brand": settings.brand or app.brand,
+        "brand": settings.brand_of(app),
     }
 
 

@@ -28,6 +28,7 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <form method="post" action="/orders" data-pwa-queue="New order">{{ csrf_field() }}
 <input type="hidden" name="version" value="7">
 <label>Item <input name="item" required></label>
+<label><input type="checkbox" name="gift" value="yes"> As a gift</label>
 <fieldset><legend>Size</legend>
 <label><input type="radio" name="size" value="s"> Small</label>
 <label><input type="radio" name="size" value="l"> Large</label></fieldset>
@@ -35,6 +36,15 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <option value="2">By post</option></select></label>
 <fieldset disabled><label>Not sent <input name="off" value="x"></label></fieldset>
 <input type="submit" value="Order"></form>
+<form method="post" action="/photos" enctype="multipart/form-data"{{ " data-pwa-queue" if photo }}>
+{{ csrf_field() }}<input name="note" aria-label="Note">
+<input type="file" name="photo" aria-label="Photo">
+<button>Add photo</button></form>
+{% if lines %}<form method="post" action="/orders" data-pwa-queue="New line">
+<input name="item" aria-label="New line"></form>
+{% for line in lines %}<form method="post" action="/orders" data-pwa-queue="Line">
+<input type="hidden" name="version" value="{{ line }}"><input name="item" aria-label="{{ line }}">
+<button>Save {{ line }}</button></form>{% endfor %}{% endif %}
 {% if own %}<div data-pwa-queue-status="waiting" hidden>The page says it</div>
 <a data-pwa-queue-open hidden>My forms</a>{% endif %}</body></html>"""
 
@@ -45,17 +55,32 @@ _CSP = "default-src 'self'; style-src 'self'; script-src 'self' 'unsafe-eval'"
 class _Shop:
     def __init__(self) -> None:
         self.got: list[str] = []
+        self.versions: list[str] = []
         self.sold_out = {"tea"}
+        self.for_users = False
+        self.lines = ["one", "two"]
 
     async def show(self, request: Request) -> Response:
-        page = view("form", {"own": "own" in request.query_params})
+        if self.for_users and request.session.user_id is None:
+            return view("login")
+        lines = self.lines if "lines" in request.query_params else []
+        asked = request.query_params
+        given = {"own": "own" in asked, "lines": lines, "photo": "photo" in asked}
+        page = view("form", given)
         return page.with_header("Content-Security-Policy", _CSP)
+
+    async def photo(self, request: Request) -> Response:
+        data = await request.form()
+        photo: Any = data["photo"]
+        self.got.append(f"{data['note']} {(await photo.read()).decode()}")
+        return redirect("/form")
 
     async def store(self, request: Request) -> Response:
         item = str((await request.form())["item"])
         if item in self.sold_out:
             raise ValidationError({"item": [f"There is no {item} left."]})
         self.got.append(item)
+        self.versions.append(str((await request.form())["version"]))
         return redirect("/form")
 
 
@@ -64,10 +89,17 @@ async def _site(
     tmp_path: Path, page: Any, shop: _Shop, pwa: PWA | None = None
 ) -> AsyncGenerator[LiveServer]:
     (tmp_path / "form.html").write_text(_FORM, encoding="utf-8")
+    login = "<html><head>{{ pwa_head() }}</head><body>Please log in</body></html>"
+    (tmp_path / "login.html").write_text(login, encoding="utf-8")
+
+    async def raw(_request: Request) -> Response:
+        return redirect("/form")
 
     def add(group: Router) -> None:
         group.get("/form", shop.show)
         group.post("/orders", shop.store)
+        group.post("/raw", raw)
+        group.post("/photos", shop.photo)
 
     options = Options(
         pwa=pwa or PWA(),
@@ -98,10 +130,11 @@ async def test_the_notice_tells_and_the_list_shows_what_waits(
         await _order_offline(page, "<b>milk</b>")
         notice = page.get_by_text("Saved on this device. It is sent when you are online again.")
         await notice.wait_for()
-        height = await page.evaluate(
-            "getComputedStyle(document.documentElement).getPropertyValue('--karu-pwa-notice')"
+        # The browser sets it before it paints the notice, but a test can look in between.
+        await page.wait_for_function(
+            "getComputedStyle(document.documentElement)"
+            ".getPropertyValue('--karu-pwa-notice').endsWith('px')"
         )
-        assert height.endswith("px")
 
         await page.get_by_role("button", name="Show").click()
         listed = page.get_by_role("dialog", name="Saved on this device")
@@ -257,3 +290,308 @@ async def test_an_app_can_leave_it_out(tmp_path: Path, browser_page: BrowserPage
         await _order_offline(page, "milk")
         await page.wait_for_function("karuPwa.state.queue.waiting === 1")
         assert await page.locator("[data-karu-pwa-notice]").count() == 0
+
+
+async def _refused(page: Any, item: str) -> None:
+    await _order_offline(page, item)
+    await page.get_by_text("It is sent when").wait_for()
+    await page.context.set_offline(False)
+    await page.get_by_text("was not accepted").wait_for()
+
+
+async def _correct(page: Any) -> None:
+    await page.get_by_role("button", name="Show").click()
+    await page.get_by_role("button", name="Correct").click()
+    await page.get_by_text("Correct it and send it again.").wait_for()
+
+
+async def test_a_refused_form_opens_filled_in_and_is_sent_once(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.get_by_label("As a gift").check()
+        await _refused(page, "tea")
+        await page.goto(f"{server.url}/form?own")  # it was on another page
+        await _correct(page)
+        assert page.url == f"{server.url}/form"
+        item = page.get_by_label("Item")
+        assert await item.input_value() == "tea"
+        assert await item.get_attribute("aria-invalid") == "true"
+        assert await page.get_by_label("Large").is_checked()
+        assert await page.get_by_label("As a gift").is_checked()
+        await page.get_by_text("There is no tea left.").wait_for()
+
+        # Refused again, it is still one form, and still filled in.
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("was not accepted.").wait_for()
+        assert len(await page.evaluate("karuPwa.queued()")) == 1
+        await _correct(page)
+        await item.fill("milk")
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("What you saved offline is sent.").wait_for()
+        assert shop.got == ["milk"]
+        assert await page.evaluate("karuPwa.queued()") == []
+        assert await item.get_attribute("aria-invalid") is None
+
+
+async def test_giving_up_a_correction_loses_nothing(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await _refused(page, "tea")
+        await _correct(page)
+        await page.get_by_label("Item").fill("something else")
+        await page.goto(f"{server.url}/form")
+        await page.get_by_text("was not accepted.").wait_for()
+        [form] = await page.evaluate("karuPwa.queued()")
+        assert form["data"]["item"] == "tea"
+        assert await page.get_by_label("Item").input_value() == ""
+
+
+async def test_a_correction_goes_into_the_form_it_came_from(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?lines")
+        await page.context.set_offline(True)
+        await page.get_by_label("two").fill("tea")
+        await page.get_by_role("button", name="Save two").click()
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await page.get_by_text("was not accepted").wait_for()
+        await _correct(page)
+        assert await page.get_by_label("one").input_value() == ""
+        await page.get_by_label("two").fill("milk")
+        await page.get_by_role("button", name="Save two").click()
+        await page.get_by_text("What you saved offline is sent.").wait_for()
+        assert (shop.got, shop.versions) == (["milk"], ["two"])
+
+
+async def test_a_correction_survives_a_login(tmp_path: Path, browser_page: BrowserPage) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _refused(page, "tea")
+        shop.for_users = True
+        await page.get_by_role("button", name="Show").click()
+        await page.context.clear_cookies()
+        await page.evaluate("document.querySelector('form').remove()")
+        await page.get_by_role("button", name="Correct").click()
+        await page.get_by_text("Please log in").wait_for()
+        await page.goto(f"{server.url}/login/ada")
+        await page.get_by_text("Correct it and send it again.").wait_for()
+        assert await page.get_by_label("Item").input_value() == "tea"
+
+
+async def test_a_script_corrects_a_form_of_its_own(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await page.evaluate(
+            "karuPwa.queue({url: '/nowhere', data: {a: [1]}, label: 'Mine', page: '/form?own'})"
+        )
+        await page.get_by_text("was not accepted").wait_for()
+        await page.get_by_role("button", name="Show").click()
+        await page.get_by_role("button", name="Correct").click()
+        await page.wait_for_url(f"{server.url}/form?own")
+        await page.wait_for_function("window.karuPwa?.toCorrect !== undefined")
+        refused = await page.evaluate("karuPwa.toCorrect()")
+        assert refused["data"] == {"a": [1]}
+        # Inertia says this for the first page too.
+        await page.evaluate("document.dispatchEvent(new Event('inertia:navigate'))")
+        assert await page.evaluate("karuPwa.toCorrect()") == refused  # React asks twice
+        correction = {"url": "/raw", "data": {"a": [2]}, "corrects": refused["id"]}
+        await page.evaluate("form => karuPwa.queue(form)", correction)
+        await page.wait_for_function("karuPwa.state.queue.sent")
+        assert await page.evaluate("karuPwa.toCorrect()") is None  # it is done
+        name = "form => karuPwa.queue(form).catch(error => error.name)"
+        assert await page.evaluate(name, correction) == "SettledError"
+        assert await page.evaluate("karuPwa.queued()") == []
+        wrong = "karuPwa.queue({url: '/x', page: 'https://example.com/'}).catch(e => e.message)"
+        assert "of this site" in await page.evaluate(wrong)
+
+
+async def test_another_guest_gets_no_correction(tmp_path: Path, browser_page: BrowserPage) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await _refused(page, "tea")
+        await page.goto(f"{server.url}/form?own")
+        await page.get_by_role("button", name="Show").click()
+        await page.context.set_offline(True)
+        await page.get_by_role("button", name="Correct").click()
+        await page.get_by_role("heading", name="You are offline").wait_for()
+        await page.context.clear_cookies()
+        await page.context.set_offline(False)  # the page opens by itself
+        await page.get_by_text("was not accepted.").wait_for()
+        assert await page.evaluate("karuPwa.toCorrect()") is None
+        assert await page.get_by_label("Item").input_value() == ""
+
+
+async def test_a_correction_never_goes_into_the_form_of_something_else(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?lines")
+        await page.context.set_offline(True)
+        await page.get_by_label("two").fill("tea")
+        await page.get_by_role("button", name="Save two").click()
+        await page.get_by_text("It is sent when").wait_for()
+        shop.lines = ["one"]
+        await page.context.set_offline(False)
+        await page.goto(f"{server.url}/form?own")
+        await page.get_by_role("button", name="Show").click()
+        await page.get_by_role("button", name="Correct").click()
+        await page.get_by_text("This form is not on its page any more.").wait_for()
+        assert await page.get_by_label("one").input_value() == ""
+        assert await page.get_by_label("New line").input_value() == ""
+        assert len(await page.evaluate("karuPwa.queued()")) == 1
+
+
+async def test_another_form_can_be_kept_during_a_correction(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?lines")
+        await page.context.set_offline(True)
+        await page.get_by_label("Item").fill("tea")
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await _correct(page)
+        why = page.get_by_text("There is no tea left.").first  # the list has it too
+        await why.wait_for()
+        await page.context.set_offline(True)
+        await page.get_by_label("two").fill("bread")
+        await page.get_by_role("button", name="Save two").click()
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await why.wait_for()
+        assert shop.got == ["bread"]
+
+
+async def test_a_correction_that_cannot_be_kept_says_so(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await _refused(page, "tea")
+        await _correct(page)
+        await page.get_by_label("Item").fill("x" * 1_000_001)
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("This form was not sent, and is still filled in.").wait_for()
+
+
+async def test_a_correction_of_something_sent_meanwhile_asks_first(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop):
+        await _refused(page, "tea")
+        await _correct(page)
+        shop.sold_out.clear()
+        await page.evaluate("karuPwa.queued().then(([{ id }]) => karuPwa.retry(id))")
+        await page.wait_for_function("karuPwa.state.queue.sent")
+        await page.get_by_label("Item").fill("milk")
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("What this corrects has been sent or deleted.").wait_for()
+        assert await page.get_by_label("Item").input_value() == "milk"
+        assert shop.got == ["tea"]
+        await _order_offline(page, "milk")
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await page.get_by_text("What you saved offline is sent.").wait_for()
+        assert shop.got == ["tea", "milk"]
+
+
+async def test_filling_in_a_form_does_not_send_it(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop):
+        await _refused(page, "tea")
+        shop.sold_out.clear()
+        await page.evaluate("""() => document.querySelector("form").addEventListener(
+          "change", ({ currentTarget }) => currentTarget.requestSubmit())""")
+        await _correct(page)
+        assert await page.get_by_label("Large").is_checked()
+        await page.evaluate("karuPwa.queued()")
+        assert shop.got == []
+        assert await page.evaluate("karuPwa.state.queue.refused") == 1
+
+
+@pytest.mark.parametrize("query", ["", "?photo"])
+async def test_a_form_with_a_photo_stays_and_can_be_sent_again(
+    query: str, tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form{query}")
+        await page.evaluate("navigator.serviceWorker.ready")
+        await page.context.set_offline(True)
+        await page.get_by_label("Note").fill("dent")
+        file = {"name": "a.txt", "mimeType": "text/plain", "buffer": b"photo"}
+        await page.get_by_label("Photo").set_input_files(file)
+        await page.get_by_role("button", name="Add photo").click()
+        await page.get_by_text("This form was not sent").wait_for()
+        assert await page.evaluate("karuPwa.queued()") == []
+        again = page.get_by_role("button", name="Try again")
+        await again.click()  # still no connection
+        await page.get_by_text("This form was not sent").wait_for()
+        await page.context.set_offline(False)
+        async with page.expect_navigation():
+            await again.click()
+        assert shop.got == ["dent photo"]
+
+
+async def test_a_photo_can_be_sent_when_only_the_check_fails(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form?photo")
+        await page.evaluate("navigator.serviceWorker.ready")
+        await page.evaluate("karuPwa.connected = async () => false")  # as behind some proxies
+        file = {"name": "a.txt", "mimeType": "text/plain", "buffer": b"photo"}
+        await page.get_by_label("Photo").set_input_files(file)
+        await page.get_by_role("button", name="Add photo").click()
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Try again").click()
+        assert shop.got == ["None photo"]
+
+
+async def test_a_form_that_is_held_during_a_correction_says_so(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await _refused(page, "tea")
+        await _correct(page)
+        await page.context.set_offline(True)
+        await page.get_by_role("button", name="Add photo").click()
+        await page.get_by_text("This form was not sent, and is still filled in.").wait_for()
+        assert await page.get_by_role("button", name="Try again").is_visible()
+
+
+async def test_without_a_notice_the_browser_shows_its_own_error(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop(), PWA(form_notice=False)):
+        await page.context.set_offline(True)
+        async with page.expect_event("requestfailed"):
+            await page.get_by_role("button", name="Add photo").click()

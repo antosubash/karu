@@ -70,6 +70,7 @@
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
     sent = failed = false; // that was somebody else's
+    pwa.update({ correcting: null });
     await wake();
   }
 
@@ -173,27 +174,52 @@
     return { type: "application/x-www-form-urlencoded", body: fields.toString() };
   }
 
+  /** What a correction was for has been sent or deleted meanwhile, so nobody knows if it is
+   *  still wanted. */
+  class SettledError extends Error {
+    name = "SettledError";
+  }
+
   async function keep(
-    { url, method = "POST", data = {}, label = "", id = crypto.randomUUID() },
+    {
+      url,
+      method = "POST",
+      data = {},
+      label = "",
+      id = crypto.randomUUID(),
+      page,
+      about,
+      corrects,
+    },
     fields,
   ) {
+    const opens = page && new URL(page, document.baseURI);
+    if (opens && opens.origin !== location.origin) {
+      throw new TypeError("The page of a form must be of this site.");
+    }
     const target = new URL(url, document.baseURI);
     const verb = method.toUpperCase();
     if (target.origin !== location.origin) throw new TypeError("Only forms of this site can wait.");
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
-    const form = { id, url: target.href, method: verb, label, fields, ...encode(data) };
+    const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
+    Object.assign(form, encode(data));
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
-    if (!(await ask("add", { form: { ...form, owner: mark, session: owner.session } }))) {
-      throw new Error("There is no room for another form.");
-    }
+    const own = { ...form, owner: mark, session: owner.session };
+    const added = await ask("add", { form: own, corrects });
+    if (!added) throw new Error("There is no room for another form.");
+    if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
   }
 
-  async function queue(form, fields) {
-    failed = false;
+  function setFailed(value) {
+    failed = value;
     pwa.update({ queue: Object.freeze({ ...pwa.state.queue, failed }) });
+  }
+
+  async function queue(form, fields) {
+    setFailed(false);
     try {
       await soon();
       return await keep(form, fields);
@@ -203,16 +229,34 @@
     } finally {
       // A form that is stored stays stored, also when the page can't count the forms now.
       if (registration) await refresh().catch((error) => console.debug("Karu PWA:", error));
-      else pwa.update({ queue: Object.freeze({ ...pwa.state.queue, failed }) });
+      else setFailed(failed);
     }
   }
 
   Object.assign(pwa, {
+    /** For Karu's own notice: the form that could not be sent, and its button. */
+    lastForm: null,
+
     /** Keep a form and send it as soon as the server answers. Resolves to its id.
      *
      * If you have tried to send it yourself, with an `X-Karu-Submission` header, give that `id`:
-     * then `OncePerSubmission()` knows a form whose answer got lost on the way. */
-    queue: (form) => queue(form),
+     * then `OncePerSubmission()` knows a form whose answer got lost on the way.
+     *
+     * With `corrects`, the id of a refused form, this one takes its place. If that one was sent or
+     * deleted meanwhile, the error's `name` is "SettledError". */
+    queue: (form) => {
+      pwa.lastForm = null;
+      return queue(form);
+    },
+
+    /** For Karu's own scripts: what a form of the page is about, such as a line of a table. */
+    aboutOf: (form) =>
+      JSON.stringify(
+        Array.from(form.elements)
+          .filter(({ type, name }) => type === "hidden" && name && name !== "_token")
+          .map(({ name, value }) => [name, value])
+          .sort(),
+      ),
 
     /** The forms of the signed-in user that are waiting or were refused, oldest first.
      *
@@ -240,7 +284,6 @@
 
     /** Whether the server answers. `state.online` only says that there is some network. */
     async connected() {
-      if (!navigator.onLine) return false;
       try {
         const answer = await fetch(workerUrl, {
           method: "HEAD",
@@ -279,15 +322,20 @@
   const setting = (form, button, name) =>
     button?.getAttribute(`form${name}`) ?? form.getAttribute(name) ?? "";
 
-  function canWait(form, button) {
-    remember(types.takeRecords());
+  /** Whether the form sends something to this site. */
+  function isOurs(form, button) {
     const target = new URL(setting(form, button, "action") || location.href, document.baseURI);
+    return (
+      setting(form, button, "method").toLowerCase() === "post" && target.origin === location.origin
+    );
+  }
+
+  function canWait(form) {
+    remember(types.takeRecords());
     return (
       registration?.active &&
       owner &&
       form.matches("[data-pwa-queue]") &&
-      setting(form, button, "method").toLowerCase() === "post" &&
-      target.origin === location.origin &&
       !form.closest("[data-pwa-private]") &&
       ![...form.elements].some(isPrivate)
     );
@@ -371,16 +419,41 @@
     const target = setting(form, button, "action") || location.href;
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
+    const page = location.href;
+    pwa.lastForm = { form, button };
+    const about = pwa.aboutOf(form);
+    // A message about an earlier correction would hide what comes of this form.
+    if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
+    const { pwaCorrects: corrects } = form.dataset;
+    if (corrects) {
+      // Always through the worker, which puts it in the place of the refused one at once.
+      let state = null;
+      try {
+        const id = await queue({ corrects, url, data, label, page, about }, fields);
+        leave(form, { id, url, data });
+      } catch (error) {
+        if (error.name !== "SettledError") throw error;
+        setFailed(false); // the person decides whether to send it as a new one
+        state = "settled";
+      }
+      delete form.dataset.pwaCorrects;
+      return pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
+    }
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
     const connected = await pwa.connected();
     if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
     let id;
     try {
-      id = await queue({ url, data, label }, fields);
+      id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
       if (connected) return pass(form, button); // there is no room to queue behind the others
       throw error;
     }
+    leave(form, { id, url, data });
+  }
+
+  /** Empty a form that is kept, or remember what it shows. */
+  function leave(form, { id, url, data }) {
     const options = { bubbles: true, cancelable: true, detail: { id } };
     if (!form.dispatchEvent(new CustomEvent("karu:queued", options))) return;
     if (!form.matches("[data-pwa-keep]") && isBlankAfterReset(form)) {
@@ -390,17 +463,43 @@
     }
   }
 
+  /** A form that is never kept, as one with a photo or a password. Without a connection the
+   *  browser would show its error page in place of it, so it stays as it is, to be sent again. */
+  async function holdOrPass(form, button) {
+    // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
+    if (held.delete(form) && navigator.onLine) {
+      // A form can't be submitted again while its "submit" event is still going on.
+      setTimeout(pass, 0, form, button);
+      return;
+    }
+    if (await pwa.connected()) return pass(form, button);
+    held.add(form);
+    pwa.lastForm = { form, button };
+    setFailed(true);
+  }
+  const held = new WeakSet();
+
+  /** Whether the page would say that a form was held. Otherwise its button would seem dead. */
+  const canTell = () =>
+    pwa.showQueue !== undefined ||
+    document.querySelector('[data-pwa-queue-status="failed"]') !== null;
+
   // The page's own listeners have already seen a form that is passed on.
   const skip = (event) => passing.has(event.target) && event.stopImmediatePropagation();
   addEventListener("submit", skip, true);
 
   document.addEventListener("submit", (event) => {
     const { target: form, submitter } = event;
-    if (event.defaultPrevented || !canWait(form, submitter)) return;
+    if (event.defaultPrevented || !isOurs(form, submitter)) return;
+    const waits = canWait(form);
+    // Asking the server first takes time, so for other forms only when the browser is offline.
+    if (!waits && navigator.onLine && !form.matches("[data-pwa-queue]")) return;
+    if (!waits && !canTell()) return;
     event.preventDefault();
     if (checking.has(form)) return; // a second click
     checking.add(form);
-    keepOrPass(form, submitter)
+    setFailed(false);
+    (waits ? keepOrPass : holdOrPass)(form, submitter)
       .catch((error) => console.debug("Karu PWA:", error)) // the page shows it as "failed"
       .finally(() => checking.delete(form));
   });

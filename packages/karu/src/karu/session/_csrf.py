@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 from karu._internal.errors import CSRFTokenMismatchError, PayloadTooLargeError
 from karu._internal.json import decode_json
+from karu._internal.security_log import LogLimit, log_warning
 from karu.middleware.base import Next
 from karu.web._json_size import check_json_values
 from karu.web.form import match_path_patterns
@@ -25,6 +26,7 @@ class ValidateCSRFToken:
 
     def __init__(self, *, except_: Sequence[str] = ()) -> None:
         self._except: tuple[str, ...] = tuple(except_)
+        self._cookie_warnings = LogLimit()
 
     async def _provided_token(self, request: Request) -> str | None:
         csrf_tok = request.headers.get("x-csrf-token")
@@ -66,11 +68,11 @@ class ValidateCSRFToken:
         if not provided or not hmac.compare_digest(
             provided.encode("utf-8"), expected.encode("utf-8")
         ):
-            raise _mismatch(request)
+            raise _mismatch(request, self._cookie_warnings)
         return await next(request)
 
 
-def _mismatch(request: Request) -> CSRFTokenMismatchError:
+def _mismatch(request: Request, warnings: LogLimit) -> CSRFTokenMismatchError:
     """Name the common cause: the browser/client sent no session cookie at all."""
     cfg = getattr(getattr(request.app, "config", None), "session", None)
     cookie = str(getattr(cfg, "cookie", "karu_session"))
@@ -80,11 +82,13 @@ def _mismatch(request: Request) -> CSRFTokenMismatchError:
     if not getattr(app_cfg, "debug", False):
         # Cookie settings are for the developer: visitors get the plain message, the log the hint.
         logger = getattr(request.app, "logger", None)
-        if logger is not None:
-            logger.warning(
+        if logger is not None and (left_out := warnings.take()) is not None:
+            log_warning(
+                logger,
                 "csrf.session_cookie_missing",
                 cookie_name=cookie,
                 hint="Check SESSION_SECURE_COOKIE, SameSite and the cookie domain.",
+                refused_since_last_warning=left_out,
             )
         return CSRFTokenMismatchError(reason="csrf-session-missing")
     values, reason = {"cookie": cookie}, "csrf-session-missing"

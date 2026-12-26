@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from karu import inertia, require_app
+from karu import inertia
 from karu.middleware import Next
 from karu.web import Request, Response
+
+from karu_teams.pages.shared import path_of
 
 __all__ = ["LoadInFull", "login_address"]
 
@@ -24,5 +26,4 @@ class LoadInFull:
 
 def login_address() -> str:
     """Return the app's route with the name ``login``, or else ``/login``."""
-    urls = require_app("karu_teams").urls
-    return urls.route_path("login") if urls.has("login") else "/login"
+    return path_of("login") or "/login"

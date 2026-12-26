@@ -1,13 +1,13 @@
 [project]
 name = "karu-teams"
 version = "0.0.5"
-description = "Roles and permissions for Karu apps"
+description = "Teams, roles and permissions for Karu apps"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 authors = [{ name = "Anto Subash", email = "antosubash@live.com" }]
-keywords = ["roles", "permissions", "karu", "web", "async"]
+keywords = ["teams", "roles", "permissions", "karu", "web", "async"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Web Environment",

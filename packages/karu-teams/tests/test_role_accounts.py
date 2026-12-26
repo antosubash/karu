@@ -11,7 +11,7 @@ from karu.auth import ApiToken, Authenticatable, ModelUsers, allows
 from karu.dates import now
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from teams_app import STAFF, Base, Browser, Person, User, add_user, app_options
+from teams_app import STAFF, Base, Browser, OtherUsers, Person, User, add_user, app_options
 
 from karu_teams import can, grant_role, revoke_role, roles_of
 from karu_teams.accounts import account_of, stored_account_of
@@ -60,27 +60,6 @@ class Partner(OldUser):
 
 class BigPartner(Partner):
     """A kind of partner, in the table of the partners."""
-
-
-class OtherUsers:
-    """Users that don't come from ``ModelUsers``, such as those of another system."""
-
-    def __init__(self) -> None:
-        self._inner = ModelUsers(User, remember_token_col="remember_token_hash")
-
-    async def find_by_id(self, user_id: int | str) -> User | None:
-        return await self._inner.find_by_id(user_id)
-
-    async def find_by_email(self, email: str) -> User | None:
-        return await self._inner.find_by_email(email)
-
-    async def update_remember_token(self, user: User, raw_token: str | None) -> None:
-        await self._inner.update_remember_token(user, raw_token)
-
-    async def update_password(
-        self, user: User, hashed_password: str, *, verified: str | None = None
-    ) -> bool:
-        return await self._inner.update_password(user, hashed_password, verified=verified)
 
 
 async def _replace_account(client: Browser, user: User, email: str) -> User:

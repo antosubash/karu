@@ -12,7 +12,16 @@ MAX_NAME = 64
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
 
-__all__ = ["EVERY_PERMISSION", "MAX_NAME", "Role", "checked_name", "roles_by_name"]
+__all__ = [
+    "EVERY_PERMISSION",
+    "MANAGE_MEMBERS",
+    "MAX_NAME",
+    "OWNER",
+    "Role",
+    "checked_name",
+    "roles_by_name",
+    "team_roles_by_name",
+]
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -54,15 +63,35 @@ def checked_name(name: str, kind: str) -> str:
     return plain
 
 
-def roles_by_name(roles: Iterable[Role]) -> dict[str, Role]:
+OWNER = Role("owner", EVERY_PERMISSION, label="Owner")
+"""The role of whoever makes a team. Every team has at least one, and an app can't change it."""
+
+MANAGE_MEMBERS = "members:manage"
+"""The permission to invite people to a team, and to change and remove its members."""
+
+
+def team_roles_by_name(roles: Iterable[Role]) -> dict[str, Role]:
+    """Return the roles inside a team by name, the owner's first."""
+    found = roles_by_name(roles, "team_roles")
+    if OWNER.name in found:
+        raise ValueError(
+            f"TeamsPackage(team_roles=...) can't have a role named {OWNER.name!r}. Every team has "
+            "that one already, and it may do everything."
+        )
+    return {OWNER.name: OWNER, **found}
+
+
+def roles_by_name(roles: Iterable[Role], option: str = "roles") -> dict[str, Role]:
     """Return the roles by name, or raise if two have the same one."""
     if isinstance(roles, Role):
-        raise TypeError(f"Pass the roles as a tuple: roles=(Role({roles.name!r}, ...),).")
+        raise TypeError(f"Pass the roles as a tuple: {option}=(Role({roles.name!r}, ...),).")
     found: dict[str, Role] = {}
     for role in roles:
         if not isinstance(role, Role):
-            raise TypeError(f"Expected a Role in TeamsPackage(roles=...), got {role!r}.")
+            raise TypeError(f"Expected a Role in TeamsPackage({option}=...), got {role!r}.")
         if role.name in found:
-            raise ValueError(f"TeamsPackage(roles=...) has two roles with the name {role.name!r}.")
+            raise ValueError(
+                f"TeamsPackage({option}=...) has two roles with the name {role.name!r}."
+            )
         found[role.name] = role
     return found

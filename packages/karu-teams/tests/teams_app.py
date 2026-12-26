@@ -118,3 +118,24 @@ async def add_user(email: str = "ada@example.com", *, is_verified: bool = True) 
     async with db.session() as session:
         session.add(user := User(name="Ada", email=email, is_verified=is_verified))
     return user
+
+
+class OtherUsers:
+    """Users that don't come from ``ModelUsers``, such as those of another system."""
+
+    def __init__(self) -> None:
+        self._inner = ModelUsers(User, remember_token_col="remember_token_hash")
+
+    async def find_by_id(self, user_id: int | str) -> User | None:
+        return await self._inner.find_by_id(user_id)
+
+    async def find_by_email(self, email: str) -> User | None:
+        return await self._inner.find_by_email(email)
+
+    async def update_remember_token(self, user: User, raw_token: str | None) -> None:
+        await self._inner.update_remember_token(user, raw_token)
+
+    async def update_password(
+        self, user: User, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        return await self._inner.update_password(user, hashed_password, verified=verified)

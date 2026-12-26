@@ -658,3 +658,31 @@ def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
     assert "fake.name()" not in factory.read_text(encoding="utf-8")
     assert_checks_pass(target)
     assert cli(target, "migrate").returncode == 0
+
+
+@pytest.mark.parametrize("api", [True, False])
+def test_make_test_requests_the_handler_s_route(tmp_path: Path, api: bool) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=api, ssr=not api)
+    name = "ApiBooks" if api else "Books"
+    assert cli(target, "make:handler", name).returncode == 0
+    early = cli(target, "make:test", "Books")
+    assert "No GET route leads to the books handler yet" in early.stdout + early.stderr
+    (target / "tests" / "feature" / "test_books.py").unlink()
+
+    routes = target / "app" / "routes" / ("api.py" if api else "web.py")
+    module = "api_books" if api else "books"
+    text = routes.read_text(encoding="utf-8").replace(
+        "from karu.routing import Router\n",
+        f"from karu.routing import Router\n\nfrom app.handlers import {module}\n",
+    )
+    # At the top of register(), so that no guard of a group covers it.
+    text = text.replace(
+        "    del cfg\n", f'    del cfg\n    router.get("/books", {module}.index)\n', 1
+    )
+    routes.write_text(text, encoding="utf-8")
+    done = cli(target, "make:test", "Books")
+    assert done.returncode == 0, done.stdout + done.stderr
+    test = (target / "tests" / "feature" / "test_books.py").read_text(encoding="utf-8")
+    assert f'client.get("{"/api" if api else ""}/books")' in test
+    tested = run([sys.executable, "-m", "pytest", "-q", "tests/feature/test_books.py"], target)
+    assert tested.returncode == 0, tested.stdout + tested.stderr

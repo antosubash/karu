@@ -30,9 +30,6 @@ msgstr "Todas las ediciones"
 msgid "All statuses"
 msgstr "Todos los estados"
 
-msgid "An entry with this slug already exists in this collection."
-msgstr "Ya existe una entrada con este slug en esta colección."
-
 msgid "Atom"
 msgstr "Atom"
 
@@ -760,3 +757,21 @@ msgstr "Entrada de {label}"
 
 msgid "Nobody has confirmed a subscription yet, so there is nobody to send to."
 msgstr "Todavía nadie ha confirmado su suscripción, así que no hay a quién enviar."
+
+msgid "Add a translation"
+msgstr "Añadir una traducción"
+
+msgid "An entry with this slug already exists in this collection and language."
+msgstr "Ya existe una entrada con este slug en esta colección e idioma."
+
+msgid "Enter a language code, such as en, es or pt-BR."
+msgstr "Escribe un código de idioma, como en, es o pt-BR."
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "This translates “{title}” ({language}). Keep the slug, which links the two."
+msgstr "Esto traduce «{title}» ({language}). Conserva el slug, que une las dos."
+
+msgid "Translations:"
+msgstr "Traducciones:"

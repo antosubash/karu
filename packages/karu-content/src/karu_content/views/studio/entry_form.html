@@ -30,9 +30,10 @@
 </div>
 
 {% include "content::studio/safety" %}
-<form id="entry-form" data-kc-draft="kc-draft:{{ editor_id }}:entry:{{ entry.id if entry else 'new:' ~ collection.slug }}" data-kc-version="{{ entry.updated_at.isoformat() if entry else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
+<form id="entry-form" data-kc-draft="kc-draft:{{ editor_id }}:entry:{{ entry.id if entry else 'new:' ~ collection.slug ~ (':' ~ source.id if source else '') }}" data-kc-version="{{ entry.updated_at.isoformat() if entry else '' }}" data-kc-session="{{ route('content.session.show') }}" method="post" action="{{ form_action }}" class="kc-card" data-kc-guard{% if errors %} data-kc-unsaved{% endif %}>
   <input type="hidden" name="_token" value="{{ csrf_token() }}">
   <input type="hidden" name="collection_slug" value="{{ collection.slug }}">
+  {% if source %}<input type="hidden" name="translation_of" value="{{ source.id }}">{% endif %}
 
   {% set sub = submitted if submitted is defined else {} %}
   {% if errors %}<p class="kc-error" role="alert">{% if errors.get('notice') %}{{ errors['notice'] }} {% endif %}{{ _("Not saved. Check the fields marked below.") }}</p>{% endif %}
@@ -46,6 +47,20 @@
     <label for="slug">{{ _("Slug") }}</label>
     <input id="slug" type="text" name="slug" value="{{ sub.get('slug', entry.slug if entry else '') }}" placeholder="{{ _('auto-generated-from-title') }}" class="kc-input">
     {% if errors.get('slug') %}<div class="kc-error">{{ errors['slug'] }}</div>{% endif %}
+  </div>
+
+  <div class="kc-form-group">
+    <label for="locale">{{ _("Language") }}</label>
+    <input id="locale" type="text" name="locale" value="{{ sub.get('locale', entry.locale if entry else default_locale) }}" list="kc-locales" maxlength="16" required class="kc-input">
+    <datalist id="kc-locales">{% for code in locales %}<option value="{{ code }}">{% endfor %}</datalist>
+    {% if errors.get('locale') %}<div class="kc-error">{{ errors['locale'] }}</div>{% endif %}
+    {% if source %}<p class="kc-meta">{{ _("This translates “{title}” ({language}). Keep the slug, which links the two.").format(title=source.title, language=source.locale) }}</p>{% endif %}
+    {% if entry %}
+    <p class="kc-meta">{{ _("Translations:") }}
+      {% for other in translations %}<a href="{{ route('content.entries.edit', other.id) }}" lang="{{ other.locale }}">{{ other.locale }}</a> · {% endfor %}
+      <a href="{{ route('content.entries.create') }}?translation_of={{ entry.id }}">{{ _("Add a translation") }}</a>
+    </p>
+    {% endif %}
   </div>
 
   <div class="kc-form-group">

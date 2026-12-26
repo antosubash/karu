@@ -48,7 +48,7 @@
       <tr>
         <td>
           <strong><a href="{{ route('content.entries.edit', row.entry.id) }}">{{ row.entry.title }}</a></strong>
-          <div class="kc-meta">/{{ row.entry.collection_slug }}/{{ row.entry.slug }}{% if row.entry.source_path %} · {{ _("synced") }}{% endif %}</div>
+          <div class="kc-meta">/{{ row.entry.collection_slug }}/{{ row.entry.slug }}{% if row.entry.locale != default_locale %} · {{ row.entry.locale }}{% endif %}{% if row.entry.source_path %} · {{ _("synced") }}{% endif %}</div>
         </td>
         <td>{{ row.collection.label if row.collection else row.entry.collection_slug }}</td>
         <td><span class="kc-badge">{{ _("Blocks") if row.entry.is_visual else _("Markdown") }}</span></td>

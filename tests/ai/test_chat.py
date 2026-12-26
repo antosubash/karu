@@ -779,8 +779,7 @@ async def test_a_message_with_too_many_json_values_is_refused(tmp_path: Path) ->
             {
                 "messages.0.parts.0.text": ["The messages.0.parts.0.text field is required."],
                 "messages.0.parts.1": [
-                    "The messages.0.parts.1 field: Send a type, such as text, "
-                    "and the fields of that type."
+                    "The messages.0.parts.1 field: Input should be a valid dictionary"
                 ],
             },
         ),
@@ -803,3 +802,52 @@ async def test_an_answer_can_be_asked_for_again(client: TestClient) -> None:
 
     assert "second" in response.chat_text()
     assert await _saved(client) == [("user", "hi"), ("assistant", "second")]
+
+
+def _tool(**fields: Any) -> dict[str, Any]:
+    return {"type": "tool-x", "toolCallId": "1", "input": {}, **fields}
+
+
+@pytest.mark.parametrize(
+    ("part", "errors"),
+    [
+        (_tool(state="output-error"), {"errorText": "field is required."}),
+        (
+            _tool(state="approval-responded", approval={"id": "a", "approved": "yes please"}),
+            {"approval.approved": "field: Input should be a valid boolean"},
+        ),
+        (
+            _tool(state="approval-responded", approval={"approved": True}),
+            {"approval.id": "field is required."},
+        ),
+        (
+            _tool(state="input-available", approval=5),
+            {"approval": "field: Input should be a valid dictionary"},
+        ),
+        (_tool(state="bogus"), {"state": "field: This kind of part has no such state."}),
+        ({"type": "tool-x"}, {"toolCallId": "field is required."}),
+        (
+            {
+                "type": "dynamic-tool",
+                "toolCallId": "1",
+                "toolName": "n",
+                "state": "input-available",
+            },
+            {"input": "field is required."},
+        ),
+    ],
+)
+async def test_a_wrong_tool_part_names_its_field(
+    client: TestClient, part: dict[str, Any], errors: dict[str, str]
+) -> None:
+    message = {"id": "m1", "role": "assistant", "parts": [part]}
+    body = {"id": "c1", "trigger": "submit-message", "messages": [message]}
+
+    refused = await client.post("/chat", json=body, headers=ADA)
+
+    assert refused.status_code == 422
+    found = refused.json()["errors"]
+    assert set(found) == {f"messages.0.parts.0.{field}" for field in errors}
+    for field, reason in errors.items():
+        name = f"messages.0.parts.0.{field}"
+        assert found[name][0].startswith(f"The {name} {reason}")

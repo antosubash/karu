@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from html import unescape
@@ -109,6 +109,7 @@ async def open_pages(
     package: TeamsPackage = PAGES,
     *,
     has_login: bool = True,
+    more_routes: Callable[[Router], None] | None = None,
     locales: Path | None = None,
     **settings: str,
 ) -> AsyncGenerator[Browser]:
@@ -122,6 +123,8 @@ async def open_pages(
         options = replace(options, locales_path=str(locales))
     if has_login:
         options = replace(options, routes=Routes(web=_web_routes), middleware=middleware)
+    if more_routes is not None:
+        options = replace(options, routes=Routes(web=more_routes))
     async with Browser(options) as client, client.refresh_database():
         yield client
 

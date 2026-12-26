@@ -6,9 +6,12 @@ from collections.abc import AsyncGenerator
 
 import pytest
 from karu import db
+from karu.routing import Router
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.web import Request, Response, html
 from member_app import PAGES, filled_team, open_pages, outsider, send
 from teams_app import Browser, add_user
-from teams_models import TEAM_ROLES, add_project, delete_user, forget_created_at
+from teams_models import TEAM_ROLES, add_project, delete_user, forget_created_at, routes
 
 from karu_teams import (
     TeamsPackage,
@@ -263,3 +266,21 @@ async def test_an_app_without_these_routes_gets_no_menu_of_them(database: str) -
         with client.acting_as(user):
             page = (await client.get("/teams")).assert_ok()
         page.assert_dont_see("/logout").assert_dont_see("/dashboard")
+
+
+async def test_a_route_that_needs_a_value_gets_no_link(database: str) -> None:
+    def app_routes(router: Router) -> None:
+        web = router.middleware(EncryptCookies(), StartSession(), ValidateCSRFToken())
+        web.group(routes)
+        web.get("/orgs/{org}/dashboard", _empty).name("dashboard")
+        web.delete("/{locale}/logout", _empty).name("logout")
+
+    async with open_pages(database, has_login=False, more_routes=app_routes) as client:
+        user = await add_user()
+        with client.acting_as(user):
+            page = (await client.get("/teams")).assert_ok()
+        page.assert_dont_see("logout").assert_dont_see("dashboard")
+
+
+async def _empty(_request: Request) -> Response:
+    return html("")

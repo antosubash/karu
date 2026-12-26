@@ -407,7 +407,7 @@ Copy the templates into your app, and keep only those that you change:
 karu vendor:publish --namespace=teams
 ```
 
-They are in `resources/views/vendor/teams/` then. The header of the pages links to "Your teams", and to your app's routes `dashboard` and `logout` if it has them by these names (`logout` as a `DELETE` or `POST` route). To show your own menu instead, change only `_menu.html`. To put all pages into your layout, change only `layout.html`. This works with the layout that `karu new --jinja` makes:
+They are in `resources/views/vendor/teams/` then. The header of the pages links to "Your teams", and to your app's routes `dashboard` and `logout` if it has them by these names (`logout` as a `DELETE` or `POST` route). A route whose path needs a value, such as `/{locale}/logout`, gets no link. To show your own menu instead, change only `_menu.html`. To put all pages into your layout, change only `layout.html`. This works with the layout that `karu new --jinja` makes:
 
 ```jinja
 {% extends "layouts/base.html" %}

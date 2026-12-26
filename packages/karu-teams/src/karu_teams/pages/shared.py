@@ -26,6 +26,7 @@ __all__ = [
     "name_of",
     "own_rights",
     "page",
+    "path_of",
     "role_text",
     "team_page",
     "tell",
@@ -88,13 +89,13 @@ def _app_menu() -> dict[str, str]:
     """
     app = require_app("karu_teams")
     menu = {}
-    if app.urls.has("dashboard"):
-        menu["dashboard"] = app.urls.route_path("dashboard")
-    if app.urls.has("logout"):
+    if dashboard := path_of("dashboard"):
+        menu["dashboard"] = dashboard
+    if logout := path_of("logout"):
         methods = next(row.methods for row in app.route_entries() if row.name == "logout")
         method = next((one for one in ("DELETE", "POST") if one in methods), None)
         if method is not None:
-            menu["logout"] = app.urls.route_path("logout")
+            menu["logout"] = logout
             menu["logout_method"] = method
     return menu
 
@@ -120,11 +121,20 @@ def name_of(user: Any) -> str:  # noqa: ANN401 - a user of the app
     return address_of(user) or f"#{user.auth_id()}"
 
 
+def path_of(name: str) -> str | None:
+    """Return the address of a route of the app, or None if there is none that needs no values."""
+    urls = require_app("karu_teams").urls
+    if not urls.has(name):
+        return None
+    try:
+        return urls.route_path(name)
+    except (KeyError, ValueError):  # such as "/{locale}/logout"
+        return None
+
+
 def verification_address() -> str | None:
     """Return the app's page that asks someone to verify their address, if it has one."""
-    urls = require_app("karu_teams").urls
-    name = "verification.notice"
-    return urls.route_path(name) if urls.has(name) else None
+    return path_of("verification.notice")
 
 
 def unusable_account_text() -> str:

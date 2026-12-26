@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from karu import dates, db, require_app, services_of
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
-from karu.mail import Address, Email, branded_html
+from karu.mail import Address, Email, branded_html, notice_html
 from karu.queue import job
 from karu_pages.forms import comes_from_this_site, in_language
 
@@ -218,7 +218,7 @@ async def _queue_confirmation_email(subscriber_id: int, email_addr: str, raw_tok
             {
                 "site_name": site_name,
                 "confirm_url": link,
-                "layout": partial(branded_html, brand=settings.brand_of(app)),
+                "notice": partial(notice_html, brand=settings.brand_of(app)),
             },
         )
     )

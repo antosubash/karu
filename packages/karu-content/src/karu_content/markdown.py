@@ -6,6 +6,7 @@ and every link and picture address is checked, so ``javascript:`` URLs can't get
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 
@@ -21,7 +22,23 @@ _WORD_RE = re.compile(r"\b\w+\b")
 _LANGUAGE_RE = re.compile(r"[A-Za-z0-9_+-]+")
 _PICTURE_PREFIXES = ("http://", "https://", "/")
 _BOLD_RE = re.compile(r"(\*\*(?!\s)[^*\n]+(?<!\s)\*\*)")
+_MAIL_STYLES = {
+    # A mail keeps no style sheet, so each element carries its own. None of these names a side
+    # or a text color: a mail can be right to left, and its card has its own ink.
+    "link_open": "color:inherit;text-decoration:underline",
+    "image": "max-width:100%;height:auto",
+    "table_open": "border-collapse:collapse;max-width:100%;font-size:14px",
+    # A table keeps its words whole, where the text around it breaks long addresses.
+    "th_open": "border:1px solid rgba(128,128,128,0.45);padding:4px 6px;"
+    "word-break:normal;overflow-wrap:break-word",
+    "td_open": "border:1px solid rgba(128,128,128,0.45);padding:4px 6px;"
+    "word-break:normal;overflow-wrap:break-word",
+    "fence": "white-space:pre-wrap",
+    "blockquote_open": "margin:16px 0;padding:4px 16px;border-radius:8px;"
+    "background:rgba(128,128,128,0.12)",
+}
 _MAX_CELLS = 5000
+_LONG_WORD_RE = re.compile(r"\S{20}")
 """Cells of all the tables of one text: a short line is padded to the width of its table."""
 
 
@@ -87,6 +104,25 @@ def _make_safe(state: StateCore) -> None:
             token.info = words[0] if words and _LANGUAGE_RE.fullmatch(words[0]) else ""
         elif token.type == "inline" and token.children:
             token.children = _safe_inline(token.children, absolute)
+        if absolute:
+            _style_for_mail(token)
+    if absolute:
+        _break_long_cells(state.tokens)
+
+
+def _break_long_cells(tokens: list[Token]) -> None:
+    """Let a cell with an address or another very long word break it.
+
+    Only that cell: in every cell, a narrow table would break short words too.
+    """
+    for cell, text in itertools.pairwise(tokens):
+        if cell.type in ("th_open", "td_open") and _LONG_WORD_RE.search(text.content):
+            cell.attrSet("style", f"{cell.attrGet('style')};overflow-wrap:anywhere")
+
+
+def _style_for_mail(token: Token) -> None:
+    if style := _MAIL_STYLES.get(token.type):
+        token.attrSet("style", style)
 
 
 def _safe_inline(tokens: list[Token], absolute: bool) -> list[Token]:
@@ -114,8 +150,8 @@ def _safe_inline(tokens: list[Token], absolute: bool) -> list[Token]:
                 continue
             token.attrSet("src", _on_site(url, absolute))
             token.attrSet("loading", "lazy")
-            if absolute:  # a mail has no stylesheet of ours
-                token.attrSet("style", "max-width:100%;height:auto")
+        if absolute:
+            _style_for_mail(token)
         kept.append(token)
     return kept
 

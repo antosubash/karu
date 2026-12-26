@@ -35,14 +35,22 @@ def _colors(tokens: ThemeTokens, *names: str) -> list[str]:
 
 
 def notice_html(
-    title: str, intro: str, outro: str, *, button: str = "", url: str = "", code: str = ""
-) -> str:
+    title: str,
+    intro: str,
+    outro: str,
+    *,
+    button: str = "",
+    url: str = "",
+    code: str = "",
+    brand: Brand | None = None,
+) -> Markup:
     """Return a mail with a heading, a text and a button for ``url``, or a ``code`` to copy.
 
     Mail apps drop style sheets and don't know ``light-dark()``, so each element has its own
-    plain, light colors, and tables make the layout.
+    plain, light colors, and tables make the layout. The texts are escaped. ``brand`` takes the
+    place of the app's.
     """
-    brand = _brand_in_use(None)
+    brand = _brand_in_use(brand)
     *_, ink, muted = _colors(brand.tokens, *_PAGE_COLORS)
     accent, on_accent = _colors(brand.tokens, "accent", "on_accent")
     small = f"margin:24px 0 0;font-size:14px;line-height:1.5;color:{muted};"
@@ -72,7 +80,7 @@ def notice_html(
             f'word-break:break-all;">{escape(code)}</p>'
         )
     parts.append(f'<p style="{small}">{escape(outro)}</p>')
-    return str(branded_html(title, Markup("".join(parts)), brand=brand))  # noqa: S704
+    return branded_html(title, Markup("".join(parts)), brand=brand)  # noqa: S704
 
 
 def branded_html(title: str, content: str, *, brand: Brand | None = None) -> Markup:

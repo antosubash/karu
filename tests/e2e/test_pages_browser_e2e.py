@@ -397,6 +397,5 @@ async def test_the_content_studio_fits_a_phone(
             return getComputedStyle(document.getElementById("logo")).height;
         }""")
         assert await page.evaluate("document.documentElement.scrollWidth") == 320
-        assert (
-            float(logo_height.removesuffix("px")) < 30
-        )  # the page builder's own size, not that of any picture
+        # The page builder's own size, not that of any picture.
+        assert 29 < float(logo_height.removesuffix("px")) < 30

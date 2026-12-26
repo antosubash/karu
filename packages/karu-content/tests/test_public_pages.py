@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+import karu_pages
 import pytest
 import sqlalchemy as sa
 from content_app import (
@@ -379,3 +381,15 @@ async def test_videos_play_from_the_hosts_the_builder_allows() -> None:
             policy = response.headers["content-security-policy"]
             assert "frame-src 'self' https://player.vimeo.com;" in policy, address
             assert response.headers["x-frame-options"] == framed, address
+
+
+async def test_form_errors_are_in_the_language_of_the_page_that_holds_the_form() -> None:
+    spanish = replace(app_options(), locales_path=str(Path(karu_pages.__file__).parent / "locales"))
+    async with Browser(spanish) as client, client.refresh_database():
+        await _add(client, _entry("e"), _region("site-footer", _CONTACT))
+        refused = await client.post(
+            "/articles/_forms/ask/e?locale=en",
+            data={"email": "not one"},
+            headers={"accept-language": "es"},
+        )
+        refused.assert_status(422).assert_see("Email must be a valid email address.")

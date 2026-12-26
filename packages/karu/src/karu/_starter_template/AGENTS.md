@@ -52,5 +52,5 @@ Start with `building-modules` for conventions and `writing-karu-apps` for app wi
 | WebSockets, Reverb channels, presence, broadcasting | `realtime-and-broadcasting` | `realtime.md` |
 | Events, queues, workflows, scheduler, storage, HTTP, mail, notifications, flags, search | `queues-and-integrations` | `async-and-operations.md`, `workflows.md`, `integrations-and-io.md` |
 | Pydantic AI agents, streaming chat, saved conversations | `ai-agents` | `ai.md` |
-| `TestClient`, `RefreshDatabase`, 12 fakes, contracts | `testing-karu-apps` | `testing.md` |
+| `TestClient`, `RefreshDatabase`, 13 fakes, contracts | `testing-karu-apps` | `testing.md` |
 | Reusable `karu-<name>` packages | `building-packages` (`example.md`) | `structure-and-config.md` |

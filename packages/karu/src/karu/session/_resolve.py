@@ -7,6 +7,7 @@ from typing import Any
 
 from karu._internal.clock import AppClockProxy
 from karu._internal.redis_config import connection_for
+from karu.session.session import Session
 from karu.session.stores import (
     CookieSessionStore,
     FileSessionStore,
@@ -17,7 +18,12 @@ from karu.web.request import Request
 
 SESSION_STORE_SCOPE_KEY = "karu.session_store"
 
-__all__ = ["SESSION_STORE_SCOPE_KEY", "request_session_store", "resolve_session_store"]
+__all__ = [
+    "SESSION_STORE_SCOPE_KEY",
+    "is_still_stored",
+    "request_session_store",
+    "resolve_session_store",
+]
 
 
 def request_session_store(request: Request) -> Any:
@@ -26,6 +32,17 @@ def request_session_store(request: Request) -> Any:
     if active is not None:
         return active
     return getattr(request.app, "_session_store", None) if request.app is not None else None
+
+
+async def is_still_stored(request: Request, session: Session) -> bool:
+    """Return whether no logout has destroyed the stored session that ``session`` continues.
+
+    A cookie session is only in the browser, so nothing can end it.
+    """
+    store = request_session_store(request)
+    if session.loaded_id is None or store is None or isinstance(store, CookieSessionStore):
+        return True
+    return await store.read(session.loaded_id) is not None
 
 
 def _cache_resolved(app: Any, key: tuple[Any, ...], factory: Any) -> SessionStore:

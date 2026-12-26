@@ -148,6 +148,7 @@ _OPTIONAL_EXTRA_ROOTS: tuple[str, ...] = (
     "bcrypt",
     "authlib",
     "joserfc",
+    "http_ece",
     "pydantic_ai",
 )
 

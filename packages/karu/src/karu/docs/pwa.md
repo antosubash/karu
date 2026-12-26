@@ -207,6 +207,70 @@ In your own scripts, and in an Inertia app, `await karuPwa.sharedFiles()` return
 
 The files don't go to your server by themselves. The device sends them to `/_karu/pwa/share`, which only the service worker answers, so your own forms can post to `/share`. The worker keeps the files on the device and opens the page, and your form then uploads them with its CSRF token. They are deleted from the device once the page has them, when somebody logs out, and after an hour, at the next visit. A page that is loaded again doesn't get them a second time. There is room for 50 MB: newer files take the place of older ones that no page has taken, and when more is shared at once, the page opens without files. Check the type and size on the server as for every [upload](validation-and-security.md): what is in `files` is only a request to the device.
 
+## Push Notifications
+
+Push notifications reach people who have your app closed. New apps don't have them, because they need another package and people have to be asked. These steps add them to an app with a login, such as one from `karu new --auth`:
+
+1. Install the extra: `uv add "karu[push]"`.
+2. In `app/bootstrap.py`, change two of the `Options`: add the migration that makes the table of devices, and name the path of step 3. Import `push_subscriptions_migration` from `karu.notification`:
+
+    ```python
+    Options(
+        migrations=(*MIGRATIONS, push_subscriptions_migration()),
+        pwa=PWA(push="/push-subscriptions"),
+    )
+    ```
+
+3. In `app/routes/web.py`, add the route that stores and deletes a device to your pages for signed-in users, which are in a group with `Authenticate()`. The `web` routes of an app have the session and `ValidateCSRFToken()` that it needs. Import `push_subscriptions` from `karu.pwa`:
+
+    ```python
+    router.singleton("push-subscriptions", push_subscriptions, only=("store", "destroy"))
+    ```
+
+4. Put a button in a page of signed-in users, such as `resources/views/pages/dashboard/index.html`. `pwa_head()` in your layout loads the script for it. In a React component, leave out `data-pwa-push` and call the methods below:
+
+    ```html
+    <button type="button" data-pwa-push hidden>Notifications</button>
+    ```
+
+5. Run `uv run python main.py migrate`.
+6. Write a notification, here in `app/notifications/order_shipped.py`, and send it to a user with `await app.notifications.send(user, OrderShipped())`:
+
+    ```python
+    from karu.notification import Notification, PushMessage, ShouldQueue
+
+
+    class OrderShipped(Notification, ShouldQueue):
+        def via(self, notifiable: object) -> tuple[str, ...]:
+            return ("push",)
+
+        def to_push(self, notifiable: object) -> PushMessage:
+            return PushMessage("Order shipped", body="It is on its way", url="/dashboard")
+    ```
+
+The app doesn't start when the route, the extra or `APP_KEY` is missing. [Push notifications](integrations-and-io.md#push-notifications) has everything that a message can say.
+
+A click asks the person, and stores the device. The next click turns notifications off again. The button is hidden where push doesn't work, and disabled when the person has blocked it in the browser. Its attribute has the state, for CSS such as `[data-pwa-push="on"]`. When the browser has lost its subscription, Karu makes a new one at the next visit, until the person turns notifications off or logs out.
+
+In your own scripts, use `karuPwa.state.push` (`"unsupported"`, `"off"`, `"on"` or `"blocked"`) and the methods `karuPwa.enablePush()` and `karuPwa.disablePush()`. Call `enablePush()` from a click, because browsers refuse to ask otherwise. It resolves to whether notifications are on, and throws when your server or the push service doesn't answer.
+
+The keys come from `APP_KEY`, so there is nothing to generate. When you change it, keep the old one in `APP_PREVIOUS_KEYS`: the devices stay subscribed, and change to the new key by themselves. Set `APP_URL` to the `https` address of your site, and `MAIL_FROM_ADDRESS` to an address that somebody reads, because push services want to know whom to ask about a problem.
+
+Addresses of devices are secrets, so they are encrypted in the database and never logged. A user can have 10 devices, and another one takes the place of the one that was stored longest ago.
+
+A **logout** ends the notifications on that device and on every other one that used the same session, and a **new password** ends them on all others. The person's own browser stays on after a new password. When a session just runs out, notifications go on. After you delete or block a user, or change a password in another way than with `app.session_guard` or the password broker, call `await app.push.forget(user)`. Call it after the change is committed, because until then the user can still add a device.
+
+A request to store a device whose login ends meanwhile gets the answer 409, and nothing is stored. `app.push.subscribe()` in a handler of your own raises a `ConflictError` for it.
+
+A click on a notification opens a page of your app and never another site. If a window already shows that page, it comes to the front. Karu takes the number off the app's icon when someone opens the app.
+
+### iPhones and iPads
+
+- Push works from iOS and iPadOS 16.4 on, and only in the **installed** app. In a Safari tab the button stays hidden, so show `data-pwa-install-help` there.
+- The buttons of a notification (`actions`) don't show.
+- From 18.4 on, Safari shows the notification itself, without the service worker. It uses the app's icon.
+- Apple refuses messages of an app without a contact, which is the case with `APP_URL` on `localhost` and no `MAIL_FROM_ADDRESS` of your own.
+
 ## Content Security Policy
 
 Karu's default policy needs no change. If you set a stricter one, allow the app itself:

@@ -14,9 +14,16 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from karu import App, Brand, Options, Routes, StartupError, orm
 from karu.auth import ModelUsers
 from karu.brand import ColorPair, ThemeTokens
-from karu.config import Env
+from karu.config import Env, read_testing_env
 from karu.head import HeadConfig, Icon
-from karu.pwa import PWA, AppIcon, Screenshot, ShareTarget, Shortcut
+from karu.pwa import (
+    PWA,
+    AppIcon,
+    Screenshot,
+    ShareTarget,
+    Shortcut,
+    push_subscriptions,
+)
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
 from karu.routing import Router
 from karu.testing import TestClient
@@ -303,6 +310,47 @@ def test_mistakes_stop_the_app_at_startup() -> None:
 
     with pytest.raises(StartupError, match="/offline"):
         App(Options(pwa=PWA(), routes=Routes(web=web)))
+
+
+def _push_client(**choices: Any) -> TestClient:
+    def web(router: Router) -> None:
+        router.singleton("devices", push_subscriptions, only=("store", "destroy"))
+        router.get("/", _head)
+
+    async def _head(request: Request) -> Response:
+        pwa = request.app.pwa
+        assert pwa is not None
+        return html(str(pwa.head()))
+
+    return _client(PWA(push="/devices", **choices), routes=Routes(web=web), env=read_testing_env())
+
+
+async def test_push_files_load_only_when_push_is_on() -> None:
+    async with _client() as client:
+        assert "push" not in (await client.get("/sw.js")).text
+    async with _push_client() as client:
+        worker = (await client.get("/sw.js")).text
+        assert 'addEventListener("push"' in worker
+        found = re.match(r"const karu = (.*);\n", worker)
+        assert found is not None
+        settings = json.loads(found[1])
+        assert settings["push"]["name"] == "Orders"
+        for name in ("icon", "badge"):
+            (await client.get(settings["push"][name])).assert_ok()
+
+        page = (await client.get("/")).text
+        script = re.search(r'src="([^"]*pwa-push[^"]*)" data-push-url="/devices"', page)
+        assert script is not None
+        assert script[1] in settings["shell"]
+        assert f'data-push-key="{client.app.push.public_key}"' in page
+        (await client.get(script[1])).assert_ok()
+        assert "pwa-push" not in (await client.get("/offline")).text
+
+
+async def test_a_turned_off_app_has_no_push_script() -> None:
+    async with _push_client(enabled=False) as client:
+        assert client.app.pwa is not None
+        assert "pwa-push" not in client.app.pwa.head()
 
 
 def _rendered(source: str, tmp_path: Any, **options: Any) -> str:

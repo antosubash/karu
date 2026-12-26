@@ -14,6 +14,7 @@ from karu.notification.channels import (
     MailNotificationChannel,
 )
 from karu.notification.inbox import NotificationInbox
+from karu.notification.push.channel import PushNotificationChannel
 from karu.notification.types import (
     Notification,
     NotificationChannel,
@@ -87,6 +88,7 @@ class NotificationManager:
             "mail": MailNotificationChannel(app),
             "database": DatabaseNotificationChannel(app),
             "broadcast": BroadcastNotificationChannel(app),
+            "push": PushNotificationChannel(app),
         }
         if channels:
             for name, ch in channels.items():

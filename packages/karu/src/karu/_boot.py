@@ -255,6 +255,11 @@ def register_and_validate_routes(
     )
     errors.extend(route_errors)
     compiled_router = CompiledRouter(compiled, fallback=router._fallback)
+    if pwa is not None and pwa.pwa.push is not None:
+        from karu.pwa.runtime import check_push_key, check_push_route
+
+        errors.extend(check_push_key(cfg))
+        errors.extend(check_push_route(pwa.pwa.push, compiled_router.routes))
     unknown_views = {route.error_views for route in compiled_router.routes} - {""}
     for namespace in sorted(unknown_views - registrar.view_namespaces.keys()):
         errors.append(

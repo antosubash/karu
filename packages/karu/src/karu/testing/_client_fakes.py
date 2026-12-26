@@ -1,5 +1,5 @@
 """TestClient mixin: per-App fakes (events, queue, disks, HTTP, processes, mail, broadcasts,
-features, notifications, search, workflows, AI) and the in-process WebSocket driver."""
+features, notifications, push, search, workflows, AI) and the in-process WebSocket driver."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from karu.testing.httpclient import HttpFake
 from karu.testing.mail import MailFake
 from karu.testing.notification import NotificationFake
 from karu.testing.process import ProcessFake
+from karu.testing.push import PushFake
 from karu.testing.queue import QueueFake
 from karu.testing.search import SearchFake
 from karu.testing.websocket import WebSocketSession
@@ -85,6 +86,10 @@ class ClientFakesMixin:
     def fake_notifications(self) -> NotificationFake:
         """Record this App's notifications instead of delivering them (``with``/``async with``)."""
         return track(self, NotificationFake(self._app), "fake_notifications")
+
+    def fake_push(self) -> PushFake:
+        """Record what this App pushes to devices instead of sending it (``with``)."""
+        return track(self, PushFake(self._app), "fake_push")
 
     def fake_search(self) -> SearchFake:
         """Swap this App's SearchManager for a recording fake (``with``/``async with``)."""

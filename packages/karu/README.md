@@ -27,6 +27,7 @@ Optional extras:
 | `karu[webhooks]` | Standard Webhooks signing & verification (`standardwebhooks`) |
 | `karu[schedule]` | Cron schedule expressions (`croniter`) |
 | `karu[bcrypt]` | bcrypt password hashing driver (`bcrypt`) |
+| `karu[push]` | Push notifications in browsers and installed apps (`http-ece`, `joserfc`) |
 | `karu[social]` | Social login with Google, GitHub and Microsoft (`authlib`, `joserfc`) |
 | `karu[i18n]` | Translations in `.po` files (`babel`) |
 | `karu[testing]` | Faker helpers in `karu.factory` (`faker`) |

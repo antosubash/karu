@@ -173,6 +173,8 @@ except TimeoutError:
 
 The check is made as each connection is opened, on the addresses that are then dialled. So it holds for redirects and for a name whose DNS answer changes, and one private address among a name's answers refuses the name. In local development, allow your own receiver with `public_only(allow=["127.0.0.0/8"])`, taken from a setting that production doesn't have.
 
+Many webhook addresses are secrets themselves. `httpx2` logs the address of every request at INFO, and `public_only(hide_urls=True)` keeps the path and query out of that. Such a client can't follow redirects.
+
 Know its limits:
 
 - `timeout()` limits each wait for the server, not the whole request, so a server that sends a little at a time can keep it open for long. Put `asyncio.timeout()` around it, as above. A client opens at most 100 connections, and later requests wait for a free one until their `timeout()`.
@@ -346,7 +348,7 @@ class OrderShipped(Notification, ShouldQueue):
         return {"order_id": self.order_id}
 ```
 
-- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`.
+- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`, `push` (see [below](#push-notifications)).
 - **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`. A channel needs an async `send(notifiable, notification)`; add `prepare_queued(notifiable, notification)`, returning a JSON-safe dict, and `send_queued(payload)` to support `ShouldQueue`. Use this for text messages, chat, and other services.
 - **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.
 
@@ -381,6 +383,39 @@ def own_channel(requester: object, id: str) -> bool:
 
 app.reverb.authorize("private-users.{id}", own_channel)  # or r.channel(...) in a package
 ```
+
+### Push notifications
+
+The `push` channel shows a notification on the devices of a user, also when your app is closed. [Installable Apps](pwa.md#push-notifications) explains how to turn it on and how people subscribe.
+
+```python
+from karu.notification import Notification, PushAction, PushMessage, ShouldQueue
+
+
+class ChatMessage(Notification, ShouldQueue):
+    def __init__(self, chat_id: int, author: str, text: str, unread: int) -> None:
+        self.chat_id, self.author, self.text, self.unread = chat_id, author, text, unread
+
+    def via(self, notifiable: object) -> tuple[str, ...]:
+        return ("push",)
+
+    def to_push(self, notifiable: object) -> PushMessage:
+        return PushMessage(
+            self.author,
+            body=self.text[:200],
+            url=f"/chats/{self.chat_id}",
+            tag=f"chat-{self.chat_id}",
+            badge=self.unread,
+            actions=(PushAction("Mute", f"/chats/{self.chat_id}/mute"),),
+        )
+```
+
+- `url` is a page of your app: a path, or an address that starts with `APP_URL`. A click only opens it, so let that page ask before it changes something.
+- A message with the `tag` of an earlier one takes its place. `badge` is the number on the app's icon, and 0 takes it away.
+- `ttl` (a day by default) is how many seconds a push service keeps the message for a device that is off. `urgency` is `"very-low"`, `"low"`, `"normal"` or `"high"`: phones that save power hold back what isn't high.
+- A message has room for about 3,900 bytes. A longer one raises a `NotificationError`.
+- Send it with `ShouldQueue`. When a push service is busy or down, the queue tries again for the devices that didn't get the message, and only for those. Sent directly, a failure is only logged. Devices that no longer exist are deleted.
+- A user without a device gets nothing, and that is no error. For another kind of notifiable, such as a team, return a user from `route_notification_for("push")`.
 
 ## Search (`karu.search`)
 

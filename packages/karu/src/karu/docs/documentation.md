@@ -26,7 +26,7 @@
 | Add Pydantic AI agents, streamed chat (`useChat`), and saved conversations | [AI Agents](ai.md) |
 | Deploy multi-worker Uvicorn, configure probes, logging, Prometheus metrics, or OpenTelemetry tracing | [Deployment and Observability](deployment-and-observability.md) |
 | Look up every CLI command, `make:*` generator, `.env` variable, or `karu-admin` | [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) |
-| Test HTTP/Inertia/WebSockets, isolate DB tests, use all 12 fakes, or run driver contract suites | [Testing](testing.md) |
+| Test HTTP/Inertia/WebSockets, isolate DB tests, use all 13 fakes, or run driver contract suites | [Testing](testing.md) |
 
 ## Table of Contents
 
@@ -61,7 +61,7 @@
 ### Operations, Reference & Testing
 17. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
 18. [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) — every standalone/app CLI command, all 14 `make:*` generators, full `.env` variable tables, and `karu-admin` setup.
-19. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
+19. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 13 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 
@@ -88,6 +88,7 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `wa
 | `karu[webhooks]` | `standardwebhooks>=1.4.2,<2` | Signing and verifying Standard Webhooks |
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |
+| `karu[push]` | `http-ece>=1.2,<2`, `joserfc>=1.6.8,<2` | The `push` notification channel |
 | `karu[social]` | `authlib>=1.10,<2`, `joserfc>=1.6.8,<2` | `karu.auth.social` OAuth2/OIDC providers |
 | `karu[i18n]` | `babel>=2.16` | Reading/writing `.po` catalogs and locale formatting in `karu.i18n` |
 | `karu[testing]` | `faker>=33.0` | Faker helpers in `karu.factory` |
@@ -160,5 +161,5 @@ karu docs:search workflow
 | Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | `karu[redis]`, `karu[bcrypt]`, `karu[social]`, `karu-teams` |
 | Frontend & i18n | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), `i18n`, ASGI WebSockets, `karu.reverb` hub (`reverb:start`) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | `karu[i18n]`, `karu-pages` |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | `karu[schedule]`, `karu[redis]` |
-| Integrations & AI | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, rollouts, overrides), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | `karu[storage]`, `karu[mail]`, `karu[webhooks]`, `karu[ai]` |
-| Testing | `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, `TestResponse.assert_inertia()`, 12 fakes (`AIFake`, `BroadcastFake`, `EventFake`, `FeatureFake`, `HttpFake`, `MailFake`, `NotificationFake`, `ProcessFake`, `QueueFake`, `SearchFake`, `StorageFake`, `WorkflowFake`), `RecordingTracer`, `karu.testing.contracts` | `karu[testing]` |
+| Integrations & AI | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, rollouts, overrides), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | `karu[storage]`, `karu[mail]`, `karu[webhooks]`, `karu[push]`, `karu[ai]` |
+| Testing | `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, `TestResponse.assert_inertia()`, 13 fakes (`AIFake`, `BroadcastFake`, `EventFake`, `FeatureFake`, `HttpFake`, `MailFake`, `NotificationFake`, `ProcessFake`, `PushFake`, `QueueFake`, `SearchFake`, `StorageFake`, `WorkflowFake`), `RecordingTracer`, `karu.testing.contracts` | `karu[testing]` |

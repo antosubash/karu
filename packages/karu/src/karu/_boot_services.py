@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from karu.httpclient.client import Client
     from karu.mail.manager import Mailer
     from karu.notification.manager import NotificationManager
+    from karu.notification.push.manager import PushManager
     from karu.search.manager import SearchManager
     from karu.storage.manager import StorageManager
     from karu.storage.s3 import S3Config
@@ -217,6 +218,7 @@ def init_services_state(app: Any, registrar: Any) -> None:
     app._storage = None
     app._mail = None
     app._notifications = None
+    app._push = None
     app._search = None
     app._ai = None
     app._http = None
@@ -402,6 +404,12 @@ async def shutdown_services(app: Any) -> None:
     app._mail = None
     app._notifications = None
     app._search = None
+    push, app._push = getattr(app, "_push", None), None
+    if push is not None:
+        try:
+            await push.close()
+        except Exception:
+            _logger.exception("Error closing app.push during shutdown.")
     ai_manager = getattr(app, "_ai", None)
     if ai_manager is not None:
         app._ai = None
@@ -428,6 +436,7 @@ class ServicesAppMixin:
     _http: Any
     _mail: Any
     _notifications: Any
+    _push: Any
     _search: Any
     _ai: Any
     _features: Any
@@ -466,6 +475,15 @@ class ServicesAppMixin:
         previous = self.notifications
         self._notifications = manager
         return previous
+
+    @property
+    def push(self) -> PushManager:
+        """The devices that take push notifications. ``PWA(push=...)`` turns them on."""
+        if self._push is None:
+            from karu.notification.push.manager import PushManager
+
+            self._push = PushManager(self)
+        return self._push
 
     @property
     def search(self) -> SearchManager:

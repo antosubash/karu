@@ -774,6 +774,18 @@ wheels = [
 ]
 
 [[package]]
+name = "http-ece"
+version = "1.2.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/91/16/ab7b1c0a1fe8bd96deefdb864de0837506f6618d786af5029c20dc4d1ce7/http_ece-1.2.3.tar.gz", hash = "sha256:c8189e4452769d3fd25f4bbaeeeb13338f64ee6fc1188bb8cd8a992a3c69acdd", size = 10233, upload-time = "2026-12-17T10:40:03.189Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f8/49/799c9e3fc4d5fe3c4bd117127ae59573db97a09ad3dd77878cd581448e67/http_ece-1.2.3-py2.py3-none-any.whl", hash = "sha256:1c4ea1a0cdaf443a7eee581d6cf433731fefb7eb1124b4d06e865fa090522198", size = 9715, upload-time = "2026-12-17T10:40:01.846Z" },
+]
+
+[[package]]
 name = "httpcore2"
 version = "2.18.2"
 source = { registry = "https://pypi.org/simple" }
@@ -989,6 +1001,10 @@ postgres = [
     { name = "psycopg", extra = ["binary"] },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
+push = [
+    { name = "http-ece" },
+    { name = "joserfc" },
+]
 redis = [
     { name = "redis" },
 ]
@@ -1029,9 +1045,11 @@ requires-dist = [
     { name = "croniter", marker = "extra == 'schedule'", specifier = ">=5.0" },
     { name = "cryptography", specifier = ">=44" },
     { name = "faker", marker = "extra == 'testing'", specifier = ">=33.0" },
+    { name = "http-ece", marker = "extra == 'push'", specifier = ">=1.2,<2" },
     { name = "httpcore2", specifier = ">=2.18" },
     { name = "httpx2", specifier = ">=2.18" },
     { name = "jinja2", specifier = ">=3.1" },
+    { name = "joserfc", marker = "extra == 'push'", specifier = ">=1.6.8,<2" },
     { name = "joserfc", marker = "extra == 'social'", specifier = ">=1.6.8,<2" },
     { name = "markupsafe", specifier = ">=2.1" },
     { name = "obstore", marker = "extra == 'storage'", specifier = ">=0.5" },
@@ -1054,7 +1072,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
     { name = "watchfiles", specifier = ">=0.21" },
 ]
-provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webhooks", "bcrypt", "social", "schedule", "i18n", "testing", "ai", "otel"]
+provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webhooks", "bcrypt", "push", "social", "schedule", "i18n", "testing", "ai", "otel"]
 
 [[package]]
 name = "karu-admin"
@@ -1202,7 +1220,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
+    { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "push", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
     { name = "karu-admin" },
     { name = "karu-content" },
     { name = "karu-pages" },
@@ -1222,7 +1240,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
+    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "push", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
     { name = "karu-admin", editable = "packages/karu-admin" },
     { name = "karu-content", editable = "packages/karu-content" },
     { name = "karu-pages", editable = "packages/karu-pages" },

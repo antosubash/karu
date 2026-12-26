@@ -102,6 +102,9 @@ def database_tables(
     if opts.search_engine is None and cfg.search.driver == "pgvector":
         create = "karu.search.create_pgvector_documents_table"
         yield "SEARCH_DRIVER=pgvector", "search_vectors", create
+    if getattr(opts.pwa, "push", None) is not None:  # not known yet if it is a function
+        create = "karu.notification.create_push_subscriptions_table"
+        yield "PWA(push=...)", "push_subscriptions", create
     # "database" is the default, so only an app that names it says it keeps conversations.
     if (
         opts.ai_conversation_store is None
@@ -186,7 +189,7 @@ def _database_modules(
 
 
 def _needed_modules(
-    opts: Any, cfg: Any, env: Any, registrar: Any
+    opts: Any, cfg: Any, env: Any, registrar: Any, pwa: Any
 ) -> Iterator[tuple[str, str, str]]:
     """Yield ``(setting, module, extra)`` for each optional package the settings call for."""
     yield from _database_modules(opts, cfg, env, registrar)
@@ -212,12 +215,17 @@ def _needed_modules(
         yield "FILESYSTEM_DISK=s3", "obstore", "storage"
     if cfg.filesystems.public_driver == "s3" and "public" not in disks:
         yield "STORAGE_PUBLIC_DRIVER=s3", "obstore", "storage"
+    if pwa is not None and pwa.pwa.push is not None:
+        yield "PWA(push=...)", "http_ece", "push"
+        yield "PWA(push=...)", "joserfc", "push"
 
 
-def missing_extras(opts: Any, cfg: Any, env: Any, registrar: Any) -> list[Exception]:
+def missing_extras(
+    opts: Any, cfg: Any, env: Any, registrar: Any, pwa: Any = None
+) -> list[Exception]:
     """One error for each package that the settings need and that is not installed."""
     missing: dict[str, Exception] = {}
-    for setting, module, extra in _needed_modules(opts, cfg, env, registrar):
+    for setting, module, extra in _needed_modules(opts, cfg, env, registrar, pwa):
         if module not in missing and importlib.util.find_spec(module) is None:
             missing[module] = ValueError(
                 f"{setting} needs the {module!r} package, which is not installed. "

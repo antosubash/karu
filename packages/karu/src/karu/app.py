@@ -139,7 +139,7 @@ class App(
         except (TypeError, ValueError) as exc:
             errors.append(exc)
 
-        errors.extend(_boot_checks.missing_extras(opts, self.config, self.env, registrar))
+        errors.extend(_boot_checks.missing_extras(opts, self.config, self.env, registrar, pwa))
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)

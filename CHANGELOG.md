@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-26
+
 ### Added
 
 - **Content & newsletter (`karu-content`):** new optional package providing typed multi-collection content (`Collection`, `Field`, `ContentEntry`, `ContentTag`) for articles, news, assets, forms, and custom types; dual authoring with Markdown (in `/content-studio` or synced from `.md` files with YAML/TOML frontmatter via `content:sync`) or inline `karu-pages` visual Page Builder blocks (including live `form` blocks with shared `karu-pages` submission handling); automatic and manual snapshots with preview, single-entry restore, and atomic batch rollback (`/content-studio/snapshots`, Page Builder History tab, `content:snapshots`, `content:snapshot`, `content:rollback`); public SSR & feed caching (`cache_ttl`, weak `ETag`/`304`, O(1) generation invalidation); RSS 2.0 and Atom 1.0 feeds; scheduled publishing; `content-feed` and `newsletter-signup` Page Builder components; and a self-hosted newsletter with double opt-in, RFC 8058 one-click unsubscribe, and idempotent queued delivery (`content.send_newsletter_issue`).
@@ -261,6 +263,7 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.7]: https://github.com/antosubash/karu/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/antosubash/karu/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/antosubash/karu/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/antosubash/karu/compare/v0.0.3...v0.0.4

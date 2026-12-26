@@ -1,6 +1,6 @@
 [project]
 name = "karu-pages"
-version = "0.0.6"
+version = "0.0.7"
 description = "A drag-and-drop page builder for Karu apps"
 readme = "README.md"
 license = "MIT"
@@ -22,7 +22,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 # The release workflow sets this to the version of the release, which is the same for all.
-dependencies = ["karu[db,i18n]==0.0.6"]
+dependencies = ["karu[db,i18n]==0.0.7"]
 
 [project.urls]
 Homepage = "https://github.com/antosubash/karu"

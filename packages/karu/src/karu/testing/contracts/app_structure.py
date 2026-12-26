@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 __all__ = ["contract_app_structure"]
 
-_TOP_LEVEL = frozenset({"__init__", "bootstrap", "middleware", "services"})
+_TOP_LEVEL = frozenset({"__init__", "bootstrap", "middleware", "roles", "services"})
 _MIGRATION_NAME = re.compile(r"m\d{14}_[a-z0-9_]+")
 _PAGE_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte")
 

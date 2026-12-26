@@ -142,6 +142,7 @@ BROKEN = {
 
 
 RIGHT = {
+    "app/roles.py": "MEMBER = 'member'",
     "app/actions/tidy_up.py": "def _tidy_up() -> None: ...\nasync def tidy_up() -> None: ...",
     "app/models/refund_policy.py": (
         "from karu import orm\nfrom sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column\n"

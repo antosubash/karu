@@ -19,6 +19,7 @@ A **module** is everything one resource needs, spread over the standard folders 
 
 | Kind | File | Defines | Listed in |
 | --- | --- | --- | --- |
+| Roles, with `karu-teams` | `app/roles.py` | named constants and `Role(...)` tuples | `TeamsPackage(...)` in `app/bootstrap.py` |
 | Model | `app/models/post.py` | `class Post(orm.Timestamps, Base)` | `__all__` of `app/models/__init__.py` |
 | Policy | `app/models/post_policy.py` | `class PostPolicy` with `auth.Ability` attributes | |
 | Migration | `app/database/migrations/m<time>_create_posts.py` | `MIGRATION`, named like the file | `MIGRATIONS`, oldest first |
@@ -70,7 +71,7 @@ There is no `utils`, `helpers`, `common` or `policies` folder. Shared clients an
 - Dispatch events and jobs after the database block, so that they see the saved row.
 
 **Authentication**
-- Declare the user provider once on `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`, shared by `Authenticate()`, `request.app.session_guard`, WebSockets, `karu-admin`, and `karu-pages`.
+- Declare the user provider once on `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`, shared by `Authenticate()`, `request.app.session_guard`, WebSockets, `karu-admin`, `karu-pages`, and `karu-teams`.
 - Model auth endpoints as resource handlers (`registrations`, `sessions`, `email_verifications`, `password_resets`), never custom verbs like `login` or `register`.
 - Lowercase emails in forms (`StringConstraints(to_lower=True)`) and models, verify credentials via `attempt_throttled()`, throttle every auth route, queue verification/reset mails (`queue=True`), and call `karu.broadcast.disconnect_user(user)` after manual session or password changes. Follow `authentication.md` in `karu.docs`.
 

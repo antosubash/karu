@@ -430,6 +430,40 @@ Tokens keep working when the user changes their password. Call `revoke_all(owner
 
 For a second class of users, give them a table and a store of their own: `create_api_tokens_table(schema, users_table="admins", table="admin_tokens")` and `via(lambda request: ApiTokens(request.app.db, admins, table="admin_tokens").authenticate(request))`. Pass the user as `owner=` there, not a token of the other store.
 
+### Teams (`karu-teams`)
+
+`karu new --auth --teams` makes an app in which signed-in users make teams and invite each other. The roles of such an app are in `app/roles.py`. To add the package to an app that you have, see [its README](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md), which also has the pages, the functions and the rules for invitations.
+
+It has two kinds of roles, which never mix. `can("app:operate")` asks for a role in the whole app, and `team_can("projects:edit")` for a role in the current team. Both are an `Ability`, so `authorize()` and `allows()` take them.
+
+A model with the mixin `TeamOwned` is limited to the current team by every `db.session()`, as [rows of separate tenants](models-and-factories.md#rows-of-separate-tenants). Put `InTeam()` after `Authenticate()` on routes below `/teams/{team}`, and use `async with as_team(team_id):` in a job or command. `contract_team_models(Base)` from `karu_teams.testing` fails for a model that looks like a team's but lacks the mixin.
+
+**The row filter covers nothing else.** Name the team yourself in each of these:
+
+| What | How to include the team |
+| --- | --- |
+| Raw SQL | `await db.select("SELECT name FROM projects WHERE team_id = :team", {"team": current_team().id})` |
+| `db.table()` | `db.table("projects").where("team_id", current_team().id)`, and set `team_id` in each row that you insert |
+| Search | One index holds the records of all teams. Return `team_id` from `to_searchable_array()`, and add `.where("team_id", current_team().id)` to every query |
+| Files | A folder for each team: `f"teams/{current_team().id}/logo.png"`. Check the team again before you serve a file or sign its URL |
+| Cache keys | `f"teams:{current_team().id}:stats"` |
+| Live channels | Put the id in the name, and let only members join, as below |
+
+```python
+from karu import Registrar, auth
+from karu_teams import teams_of
+
+
+async def _in_team(requester: object, team: str) -> bool:
+    del requester
+    user = auth.user()
+    return user is not None and any(one.team.id == team for one in await teams_of(user))
+
+
+def register(r: Registrar) -> None:
+    r.channel("private-teams.{team}", _in_team)
+```
+
 ## Social OAuth2 (`karu.auth.social`)
 
 Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` and access via `app.social`:

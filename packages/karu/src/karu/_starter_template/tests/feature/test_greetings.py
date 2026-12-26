@@ -15,7 +15,13 @@ async def test_form_post_needs_csrf_and_flashes(client: TestClient) -> None:
     (await client.get("/")).assert_ok()
     # Like Inertia's axios client: echo the XSRF-TOKEN cookie back as a header.
     token = client.cookies["XSRF-TOKEN"]
-    posted = await client.post("/greetings", headers={"X-XSRF-TOKEN": token})
+    posted = await client.post("/greetings", json={"name": "Ada"}, headers={"X-XSRF-TOKEN": token})
     posted.assert_status(303)
     after = await client.get("/")
-    after.assert_inertia("Welcome").flash("status", "Hello from Karu!")
+    after.assert_inertia("Welcome").flash("status", "Hello Ada!")
+
+
+async def test_the_form_needs_a_name(client: TestClient) -> None:
+    with client.without_csrf():
+        refused = await client.post("/greetings", json={"name": ""})
+    refused.assert_status(422)

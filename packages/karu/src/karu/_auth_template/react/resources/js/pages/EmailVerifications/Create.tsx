@@ -2,7 +2,7 @@ import { Link, useForm } from "@inertiajs/react";
 import { AuthPage } from "../../components/AuthPage";
 import { useI18n } from "../../hooks/useI18n";
 
-export default function Create() {
+export default function Create({ email }: { email: string }) {
   const { _ } = useI18n();
   const form = useForm({});
 
@@ -10,13 +10,13 @@ export default function Create() {
     <AuthPage
       title={_("Check your mail")}
       links={
-        <Link href="/logout" method="delete" as="button" className="cursor-pointer text-accent">
+        <Link href="/logout" method="delete" as="button" className="inline-flex min-h-11 cursor-pointer items-center text-accent underline">
           {_("Log out")}
         </Link>
       }
     >
-      <p className="mt-3 text-ink-muted">
-        {_("Open the link we sent you to verify your address.")}
+      <p className="m-0 wrap-anywhere text-ink-muted">
+        {_("We sent a link to {email}. Open it to verify your address.", { email })}
       </p>
       <form
         onSubmit={(event) => {

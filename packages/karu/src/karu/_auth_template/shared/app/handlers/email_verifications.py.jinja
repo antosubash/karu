@@ -18,10 +18,11 @@ from app.models import User
 
 async def create(request: Request) -> Response:
     """Ask the user to open the link in their mail."""
-    if require_user(User).has_verified_email():
+    user = require_user(User)
+    if user.has_verified_email():
         return redirect_intended(request, "/dashboard")
 {% if react %}
-    return await inertia.render("EmailVerifications/Create", {}, request=request)
+    return await inertia.render("EmailVerifications/Create", {"email": user.email}, request=request)
 {% else %}
     return view("pages/email_verifications/create")
 {% endif %}

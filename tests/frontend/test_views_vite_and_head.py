@@ -694,6 +694,7 @@ class TestPublicAssetUrls:
         assets = VendorAssets(tmp_path)
         first = assets.public_url("css/app.css")
         assert first.startswith("/static/css/app.css?v=")
+        assert assets.public_url("/css/app.css") == first
         assert assets.public_url("css/app.css", prefix="/assets/").startswith("/assets/css/")
         _write(css, "body{color:red}")
         assert assets.public_url("css/app.css") != first

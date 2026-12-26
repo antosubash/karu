@@ -65,6 +65,7 @@ class VendorAssets:
         ``prefix`` is where the app's ``public_asset_handler()`` route is. A file that isn't there
         gets its plain address: a page without it is better than no page.
         """
+        rel_path = rel_path.lstrip("/")
         url = f"{prefix.rstrip('/')}/{quote(rel_path)}"
         if self.public_dir is None:
             return url

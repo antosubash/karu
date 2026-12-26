@@ -375,7 +375,7 @@ async def update(request: Request) -> Response:
 
             title = str(form.get("title") or "").strip()
             raw_slug = str(form.get("slug") or "").strip() or title
-            new_slug = clean_slug(raw_slug)
+            new_slug = entry.slug if raw_slug == entry.slug else clean_slug(raw_slug)
             summary = str(form.get("summary") or "").strip()
             raw_locale = str(form.get("locale") or "").strip()
             # A language stored before it was checked doesn't stop a save.
@@ -569,6 +569,7 @@ async def _render_form_error(
             "locales": locales,
             "translations": translations,
             "source": source,
+            "draft_key": new_draft_key(collection, source),
             "field_values": field_values,
             "public_url": entry_public_url(entry, collection) if entry is not None else None,
             "errors": errors,

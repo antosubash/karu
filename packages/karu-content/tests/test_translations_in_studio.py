@@ -94,6 +94,14 @@ async def test_a_translation_of_a_builder_page_starts_with_its_blocks() -> None:
             made = (await session.scalars(stmt)).one()
         assert (made.slug, made.blocks) == ("guides/intro", blocks)
 
+        # A refused form keeps its own draft, and saving keeps the address that links the two.
+        refused = await client.post("/content-studio/entries", data={**form, "title": ""})
+        refused.assert_status(422).assert_see(f"entry:new:articles:{source_id}")
+        saved = await client.post(f"/content-studio/entries/{made.id}", data=form)
+        saved.assert_status(303)
+        async with client.app.scope(), db.session() as session:
+            assert (await session.get_one(ContentEntry, made.id)).slug == "guides/intro"
+
 
 async def test_an_issue_is_mailed_in_the_language_of_its_entry(tmp_path: Path) -> None:
     catalog = tmp_path / "es" / "LC_MESSAGES" / "messages.po"  # the app has Spanish

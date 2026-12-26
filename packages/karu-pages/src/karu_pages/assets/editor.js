@@ -1827,10 +1827,22 @@
   async function loadChoices(kind, url, label) {
     if (!url) return;
     try {
-      const payload = await getJson(url);
+      const items = [];
+      let page = 0;
+      let last = 1;
+      // Every page of the list: what is left out could not be picked at all.
+      while (page < last) {
+        page += 1;
+        const payload = await getJson(`${url}?page=${page}`);
+        items.push(...(payload.items || []));
+        last = payload.last_page || 1;
+      }
+      // One entry for each address name, named in the page's language if it has that one.
       const bySlug = new Map();
-      for (const item of payload.items || []) {
-        if (!bySlug.has(item.slug)) bySlug.set(item.slug, { slug: item.slug, label: label(item) });
+      for (const item of items) {
+        if (!bySlug.has(item.slug) || item.locale === state.page.locale) {
+          bySlug.set(item.slug, { slug: item.slug, label: label(item) });
+        }
       }
       choices[kind] = [...bySlug.values()];
       if (!document.getElementById("kp-inspector").contains(document.activeElement)) {

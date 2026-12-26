@@ -127,6 +127,5 @@ async def test_a_custom_field_outside_fields_is_explained(tmp_path: Path) -> Non
         report = await sync_markdown_dir()
 
     assert report.errors == (
-        "assets/tool.md: Download URL is required. "
-        "Custom fields go under `fields:`, also download_url.",
+        "assets/tool.md: Download URL is required. Move download_url under `fields:`.",
     )

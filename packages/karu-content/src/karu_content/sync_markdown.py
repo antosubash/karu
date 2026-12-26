@@ -452,7 +452,7 @@ async def _upsert_markdown_entry(
             f.name for f in collection.fields if f.name in meta and f.name not in raw_fields
         ]
         if misplaced:
-            problem += f" Custom fields go under `fields:`, also {', '.join(misplaced)}."
+            problem += f" Move {', '.join(misplaced)} under `fields:`."
         errors.append(f"{rel_path}: {problem}")
         return None
 

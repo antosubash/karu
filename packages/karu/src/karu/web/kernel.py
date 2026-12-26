@@ -29,18 +29,15 @@ from karu.web._handler_guard import check_unawaited, guard_handler
 from karu.web._readiness import probe_response
 from karu.web._shareable import hide_visitor
 from karu.web.asgi import (
+    extract_http_headers,
     handle_lifespan,
-    is_api_path,
     log_access,
-    parse_content_length,
     resolve_proxy_context,
     resolve_reporter,
-    resolve_request_id,
     resolve_tracer,
 )
 from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.errors import Errors
-from karu.web.input import media_type
 from karu.web.proxy import Proxies, parse_proxies
 from karu.web.request import Request
 from karu.web.response import Response, no_content
@@ -80,22 +77,35 @@ class Kernel:
         self._health_path = normalize_uri(health_path) if health_path else None
         self._ready_path = normalize_uri(ready_path) if ready_path else None
         self._api_prefix = api_prefix
+        norm_api = normalize_uri(api_prefix) if api_prefix else ""
+        self._api_prefix_norm = "" if norm_api in ("", "/") else norm_api
+        self._api_prefix_slash = f"{self._api_prefix_norm}/" if self._api_prefix_norm else ""
+        self._cached_cfg: Any = None
+        self._cached_settings: KernelSettings | None = None
         self._lifespan_startup, self._lifespan_shutdown = lifespan_startup, lifespan_shutdown
 
     def _limits_and_env(self) -> KernelSettings:
         cfg = getattr(self._app, "config", None)
         if cfg is None:
             return KernelSettings()
+        if cfg is self._cached_cfg and self._cached_settings is not None:
+            return self._cached_settings
         srv, app_cfg = cfg.server, cfg.app
         access_level = str(getattr(getattr(cfg, "log", None), "access_level", ""))
-        return KernelSettings(
+        tracing_cfg = getattr(cfg, "tracing", None)
+        ignore_incoming = bool(getattr(tracing_cfg, "ignore_incoming_headers", False))
+        settings = KernelSettings(
             srv.max_body_bytes,
             srv.max_upload_bytes,
             srv.body_timeout,
             bool(app_cfg.debug),
             str(app_cfg.env),
             access_level,
+            ignore_incoming,
         )
+        self._cached_cfg = cfg
+        self._cached_settings = settings
+        return settings
 
     def _stack_for(self, route: CompiledRoute) -> tuple[Middleware, ...]:
         base = self._middleware.for_name(route.stack).without(route.without_middleware)
@@ -111,8 +121,14 @@ class Kernel:
         self._handlers[id(route)] = (stack, handler)
         return handler
 
+    def _is_api(self, path: str) -> bool:
+        return bool(
+            self._api_prefix_norm
+            and (path == self._api_prefix_norm or path.startswith(self._api_prefix_slash))
+        )
+
     def _is_page(self, request: Request) -> bool:
-        if is_api_path(request.path, self._api_prefix):
+        if self._is_api(request.path):
             return False
         if request.headers.get("sec-fetch-dest", "") in ("image", "script", "style", "font"):
             return False
@@ -231,24 +247,23 @@ class Kernel:
     ) -> None:
         settings = self._limits_and_env()
         headers, ip, is_secure, host = resolve_proxy_context(self._proxies, scope)
-        request_id = resolve_request_id(headers)
-        is_upload = media_type(headers) == "multipart/form-data"
+        request_id, is_upload, content_length, raw_traceparent = extract_http_headers(
+            headers, ignore_incoming=settings.ignore_incoming_headers
+        )
         bounded = BoundedReceive(
             receive,
             max_bytes=settings.max_upload if is_upload else settings.max_body,
             body_timeout=settings.body_timeout,
-            content_length=parse_content_length(headers),
+            content_length=content_length,
         )
         req = Request(
             scope, bounded, headers=headers, ip=ip, is_secure=is_secure,
             host=host, app=self._app, path=path, request_id=request_id,
-            json_only=is_api_path(path, self._api_prefix),
+            json_only=self._is_api(path),
         )  # fmt: skip
         reporter = resolve_reporter(self._app)
         tracer = resolve_tracer(self._app)
-        tracing_cfg = getattr(getattr(self._app, "config", None), "tracing", None)
-        ignore_incoming = bool(getattr(tracing_cfg, "ignore_incoming_headers", False))
-        incoming_trace = None if ignore_incoming else parse_traceparent(headers.get("traceparent"))
+        incoming_trace = None if raw_traceparent is None else parse_traceparent(raw_traceparent)
         status = 500
         started = time.perf_counter()
         duration_s: float | None = None

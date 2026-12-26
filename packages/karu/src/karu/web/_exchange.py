@@ -43,6 +43,7 @@ class KernelSettings(NamedTuple):
     debug: bool = False
     env: str = "production"
     access_level: str = ""
+    ignore_incoming_headers: bool = False
 
 
 def _catch_errors(

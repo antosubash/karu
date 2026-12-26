@@ -69,7 +69,7 @@ async def test_the_table_has_nothing_that_can_be_sent_to(site: Site) -> None:
     browser = Browser("phone")
     await site.app.push.subscribe(site.ann, browser.data)
     (row,) = await site.rows()
-    for secret in ("push.example.net", *browser.data["keys"].values(), "ann"):
+    for secret in ("push.example.net", *browser.data["keys"].values(), "@shop.test"):
         assert secret not in str(row)
 
 

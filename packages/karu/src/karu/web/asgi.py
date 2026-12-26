@@ -25,6 +25,7 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 __all__ = [
     "ensure_security_headers",
+    "extract_http_headers",
     "handle_lifespan",
     "is_api_path",
     "keep_cookies_private",
@@ -46,12 +47,20 @@ def resolve_proxy_context(
     scheme: str | None = None,
 ) -> tuple[Headers, str, bool, str]:
     """Strip untrusted forwarded headers and resolve (headers, ip, is_secure, host)."""
-    mutable_headers = Headers(raw=scope.get("headers", [])).mutablecopy()
+    raw_headers = scope.get("headers", [])
+    if not isinstance(raw_headers, list):
+        raw_headers = list(raw_headers)
     client = scope.get("client")
+    client_addr = str(client[0]) if client else ""
     raw_scheme = scheme if scheme is not None else str(scope.get("scheme", "http"))
-    ip, is_secure, host = proxies.apply(
-        str(client[0]) if client else "", raw_scheme, mutable_headers
-    )
+    fast = getattr(proxies, "apply_fast", None)
+    if fast is not None:
+        result = fast(client_addr, raw_scheme, raw_headers)
+        if result is not None:
+            ip, is_secure, host = result
+            return Headers(raw=raw_headers), ip, is_secure, host
+    mutable_headers = Headers(raw=raw_headers).mutablecopy()
+    ip, is_secure, host = proxies.apply(client_addr, raw_scheme, mutable_headers)
     return Headers(raw=mutable_headers.raw), ip, is_secure, host
 
 
@@ -164,6 +173,44 @@ def log_access(
             duration_ms=round(ms, 3),
             request_id=rid,
         )
+
+
+def extract_http_headers(
+    headers: Headers, *, ignore_incoming: bool = False
+) -> tuple[str, bool, int | None, str | None]:
+    """Extract (request_id, is_upload, content_length, traceparent) in one scan of headers.raw."""
+    raw_rid: bytes | None = None
+    raw_ct: bytes | None = None
+    raw_cl: bytes | None = None
+    raw_tp: bytes | None = None
+    for name, value in headers.raw:
+        if name == b"x-request-id" and raw_rid is None:
+            raw_rid = value
+        elif name == b"content-type" and raw_ct is None:
+            raw_ct = value
+        elif name == b"content-length" and raw_cl is None:
+            raw_cl = value
+        elif not ignore_incoming and name == b"traceparent" and raw_tp is None:
+            raw_tp = value
+
+    if raw_rid is not None:
+        candidate = raw_rid.decode("latin-1").strip()
+        request_id = candidate if _REQUEST_ID_RE.match(candidate) else secrets.token_hex(16)
+    else:
+        request_id = secrets.token_hex(16)
+
+    if raw_ct is not None:
+        ct_str = raw_ct.decode("latin-1")
+        is_upload = ct_str.split(";", 1)[0].strip().lower() == "multipart/form-data"
+    else:
+        is_upload = False
+
+    content_length: int | None = None
+    if raw_cl is not None:
+        content_length = parse_digits(raw_cl.decode("latin-1").strip())
+
+    traceparent = raw_tp.decode("latin-1") if raw_tp is not None else None
+    return request_id, is_upload, content_length, traceparent
 
 
 def resolve_request_id(headers: Headers) -> str:

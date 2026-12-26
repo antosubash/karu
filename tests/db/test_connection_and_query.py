@@ -789,3 +789,38 @@ async def test_postgres_standalone_reads_use_autocommit() -> None:
                 event.remove(db.primary_engine.sync_engine, "before_cursor_execute", _record)
         finally:
             await db.close()
+
+
+def test_query_clone_preserves_all_fields_and_subclass() -> None:
+    from dataclasses import dataclass, fields
+
+    from karu.db.query import Query
+
+    base = Query(db=None, table_name="items").where("id", 1).order_by("id").limit(5).offset(2)
+    cloned = base.use_writer()
+    assert cloned is not base
+    for f in fields(Query):
+        expected = True if f.name == "_force_writer" else getattr(base, f.name)
+        assert getattr(cloned, f.name) == expected
+
+    @dataclass(frozen=True, slots=True)
+    class SubQuery(Query):
+        tag: str = "x"
+
+    sub = SubQuery(db=None, table_name="items", tag="custom").limit(3)
+    assert isinstance(sub, SubQuery)
+    assert sub.tag == "custom"
+    assert sub._limit == 3
+
+
+def test_validate_identifier_str_subclass_bypasses_cache() -> None:
+    from karu.db.dialect import validate_identifier
+
+    assert validate_identifier("users") == "users"
+
+    class UnhashableStr(str):
+        __hash__ = None  # type: ignore[assignment]
+
+    assert validate_identifier(UnhashableStr("users")) == "users"
+    with pytest.raises(InvalidIdentifierError):
+        validate_identifier(UnhashableStr("users; DROP TABLE users"))

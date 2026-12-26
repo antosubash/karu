@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, time
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -42,11 +43,24 @@ def ensure_sqlite_parent_dir(sa_url: str) -> None:
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?")
 _JSON_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
+_MAX_CACHED_IDENTIFIER = 128
+
+
+@lru_cache(maxsize=512)
+def _is_valid_identifier(name: str) -> bool:
+    return _IDENTIFIER.fullmatch(name) is not None
 
 
 def validate_identifier(name: str) -> str:
     """Validate an SQL identifier ('col' or 'table.col') against injection."""
-    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+    if not isinstance(name, str):
+        raise InvalidIdentifierError(f"Invalid SQL identifier: {name!r}")
+    valid = (
+        _is_valid_identifier(name)
+        if type(name) is str and len(name) <= _MAX_CACHED_IDENTIFIER
+        else _IDENTIFIER.fullmatch(name) is not None
+    )
+    if not valid:
         raise InvalidIdentifierError(f"Invalid SQL identifier: {name!r}")
     return name
 

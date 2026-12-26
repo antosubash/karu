@@ -358,7 +358,7 @@ def rows_as_dicts(result: Any) -> list[dict[str, Any]]:
         keys = tuple(column[0] for column in columns)
     if len(set(keys)) < len(keys):  # refuses the names that two joined tables share
         return [dict(row) for row in result.mappings()]
-    return [dict(zip(keys, row, strict=True)) for row in result]
+    return [dict(zip(keys, row, strict=True)) for row in result.fetchall()]
 
 
 async def fetch_all(

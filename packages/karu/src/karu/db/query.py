@@ -77,14 +77,74 @@ class Query(QueryWriteMixin):
     def __post_init__(self) -> None:
         validate_identifier(self.table_name)
 
+    def _clone(
+        self,
+        *,
+        columns: Any = _SENTINEL,
+        _distinct: Any = _SENTINEL,
+        joins: Any = _SENTINEL,
+        wheres: Any = _SENTINEL,
+        _group_by: Any = _SENTINEL,
+        havings: Any = _SENTINEL,
+        orders: Any = _SENTINEL,
+        _limit: Any = _SENTINEL,
+        _offset: Any = _SENTINEL,
+        _for_update: Any = _SENTINEL,
+        _force_writer: Any = _SENTINEL,
+        unions: Any = _SENTINEL,
+    ) -> Query:
+        # Chained builder calls copy every Query; dataclasses.replace() is much slower and
+        # re-validates the unchanged table_name on every step.
+        if type(self) is not Query:
+            changes = {
+                k: v
+                for k, v in (
+                    ("columns", columns),
+                    ("_distinct", _distinct),
+                    ("joins", joins),
+                    ("wheres", wheres),
+                    ("_group_by", _group_by),
+                    ("havings", havings),
+                    ("orders", orders),
+                    ("_limit", _limit),
+                    ("_offset", _offset),
+                    ("_for_update", _for_update),
+                    ("_force_writer", _force_writer),
+                    ("unions", unions),
+                )
+                if v is not _SENTINEL
+            }
+            return replace(self, **changes)
+        copy = object.__new__(Query)
+        set_attr = object.__setattr__
+        set_attr(copy, "db", self.db)
+        set_attr(copy, "table_name", self.table_name)
+        set_attr(copy, "columns", self.columns if columns is _SENTINEL else columns)
+        set_attr(copy, "_distinct", self._distinct if _distinct is _SENTINEL else _distinct)
+        set_attr(copy, "joins", self.joins if joins is _SENTINEL else joins)
+        set_attr(copy, "wheres", self.wheres if wheres is _SENTINEL else wheres)
+        set_attr(copy, "_group_by", self._group_by if _group_by is _SENTINEL else _group_by)
+        set_attr(copy, "havings", self.havings if havings is _SENTINEL else havings)
+        set_attr(copy, "orders", self.orders if orders is _SENTINEL else orders)
+        set_attr(copy, "_limit", self._limit if _limit is _SENTINEL else _limit)
+        set_attr(copy, "_offset", self._offset if _offset is _SENTINEL else _offset)
+        set_attr(copy, "_for_update", self._for_update if _for_update is _SENTINEL else _for_update)
+        set_attr(
+            copy,
+            "_force_writer",
+            self._force_writer if _force_writer is _SENTINEL else _force_writer,
+        )
+        set_attr(copy, "unions", self.unions if unions is _SENTINEL else unions)
+        return copy
+
     def _add_where(self, boolean: str, kind: str, *args: Any) -> Query:
-        return replace(self, wheres=(*self.wheres, WhereClause(boolean, kind, args)))
+        return self._clone(wheres=(*self.wheres, WhereClause(boolean, kind, args)))
 
     def select(self, *cols: str | RawExpr) -> Query:
         for c in cols:
             if isinstance(c, str) and c != "*" and not c.endswith(".*"):
                 validate_identifier(c)
-        return replace(self, columns=tuple(cols))
+        return self._clone(columns=tuple(cols))
 
     def add_select(self, *cols: str | RawExpr) -> Query:
         return self.select(*self.columns, *cols)
@@ -94,7 +154,7 @@ class Query(QueryWriteMixin):
 
         Without ``select()``, an aggregate of a column covers its distinct values.
         """
-        return replace(self, _distinct=True)
+        return self._clone(_distinct=True)
 
     def _build_where(self, boolean: str, col: str | RawExpr, op_or_val: Any, val: Any) -> Query:
         if op_or_val is _SENTINEL:
@@ -190,7 +250,7 @@ class Query(QueryWriteMixin):
         validate_identifier(left)
         validate_identifier(right)
         clause = JoinClause(join_type, table, left, validate_operator(op), right)
-        return replace(self, joins=(*self.joins, clause))
+        return self._clone(joins=(*self.joins, clause))
 
     def join(self, table: str, left: str, op: str, right: str) -> Query:
         return self._add_join("inner", table, left, op, right)
@@ -202,10 +262,10 @@ class Query(QueryWriteMixin):
         return self._add_join("right", table, left, op, right)
 
     def union(self, other: Query) -> Query:
-        return replace(self, unions=(*self.unions, (other, False)))
+        return self._clone(unions=(*self.unions, (other, False)))
 
     def union_all(self, other: Query) -> Query:
-        return replace(self, unions=(*self.unions, (other, True)))
+        return self._clone(unions=(*self.unions, (other, True)))
 
     def order_by(self, col: str | RawExpr, direction: str = "asc") -> Query:
         if isinstance(col, str):
@@ -213,7 +273,7 @@ class Query(QueryWriteMixin):
         norm = direction.strip().lower()
         if norm not in ("asc", "desc"):
             raise ValueError(f"Invalid sort direction: {direction!r}")
-        return replace(self, orders=(*self.orders, OrderClause(col, norm)))
+        return self._clone(orders=(*self.orders, OrderClause(col, norm)))
 
     def order_by_vector_distance(
         self,
@@ -226,7 +286,7 @@ class Query(QueryWriteMixin):
         op = validate_vector_metric(metric)
         literal = coerce_vector_literal(vector)
         clause = OrderClause(column, "asc", vector_op=op, vector_literal=literal)
-        return replace(self, orders=(*self.orders, clause))
+        return self._clone(orders=(*self.orders, clause))
 
     def latest(self, col: str = "created_at") -> Query:
         return self.order_by(col, "desc")
@@ -237,33 +297,33 @@ class Query(QueryWriteMixin):
     def group_by(self, *cols: str) -> Query:
         for c in cols:
             validate_identifier(c)
-        return replace(self, _group_by=(*self._group_by, *cols))
+        return self._clone(_group_by=(*self._group_by, *cols))
 
     def having(self, col: str | RawExpr, op: str | Any = _SENTINEL, val: Any = _SENTINEL) -> Query:
         """Filter groups by a column, a ``raw("... as name")`` alias or a raw expression."""
         if isinstance(col, RawExpr) and op is _SENTINEL:
-            return replace(self, havings=(*self.havings, HavingClause(col)))
+            return self._clone(havings=(*self.havings, HavingClause(col)))
         if op is _SENTINEL or val is _SENTINEL:
             raise TypeError("having() needs an operator and a value.")
         if isinstance(col, str):
             validate_identifier(col)
         clause = HavingClause(col, validate_operator(str(op)), val)
-        return replace(self, havings=(*self.havings, clause))
+        return self._clone(havings=(*self.havings, clause))
 
     def limit(self, n: int) -> Query:
-        return replace(self, _limit=n)
+        return self._clone(_limit=n)
 
     def without_limit(self) -> Query:
-        return replace(self, _limit=None)
+        return self._clone(_limit=None)
 
     def offset(self, n: int) -> Query:
-        return replace(self, _offset=n)
+        return self._clone(_offset=n)
 
     def lock_for_update(self) -> Query:
-        return replace(self, _for_update=True)
+        return self._clone(_for_update=True)
 
     def use_writer(self) -> Query:
-        return replace(self, _force_writer=True)
+        return self._clone(_force_writer=True)
 
     def to_select(self, *, override_select: tuple[Any, ...] | None = None) -> Any:
         return build_select_stmt(self, override_select)

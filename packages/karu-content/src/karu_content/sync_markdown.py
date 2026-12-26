@@ -402,7 +402,9 @@ async def sync_markdown_dir(
 
 def _old_slug(raw: str) -> str:
     """Return the slug that a sync of 0.0.8 and earlier made: the Latin part of each segment."""
-    parts = (ascii_slug(part.replace("_", "-")) for part in raw.split("/"))
+    # A slash with a space beside it was punctuation, not the start of a segment.
+    spaced = " /" in raw or "/ " in raw
+    parts = (ascii_slug(part.replace("_", "-")) for part in ([raw] if spaced else raw.split("/")))
     return "/".join(part for part in parts if part)[:160].strip("-/")
 
 

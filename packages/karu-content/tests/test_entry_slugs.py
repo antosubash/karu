@@ -6,6 +6,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
+import pytest
 import sqlalchemy as sa
 from content_app import (
     Browser,
@@ -74,20 +75,26 @@ async def test_an_older_tag_and_synced_file_keep_their_address(tmp_path: Path) -
         assert list(tags) == ["guide"]
 
 
-async def test_an_older_nested_slug_of_a_synced_file_stays(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("written", "stored"),
+    [("guides/東京-setup", "guides/setup"), ("guides / 東京-setup", "guides-setup")],
+)
+async def test_an_older_slug_of_a_synced_file_stays(
+    tmp_path: Path, written: str, stored: str
+) -> None:
     (tmp_path / "articles").mkdir()
     file = tmp_path / "articles" / "setup.md"
-    file.write_text("---\ntitle: T\nslug: guides/東京-setup\n---\nOne.\n", encoding="utf-8")
+    file.write_text(f"---\ntitle: T\nslug: {written}\n---\nOne.\n", encoding="utf-8")
     async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
         async with client.app.scope(), db.session() as session:
             session.add(
                 ContentEntry(
                     collection_slug="articles",
                     title="T",
-                    slug="guides/setup",
+                    slug=stored,
                     source_path="articles/setup.md",
                 )
             )
         assert (await client.command().run("content:sync")).exit_code == 0
         async with client.app.scope(), db.session() as session:
-            assert list(await session.scalars(sa.select(ContentEntry.slug))) == ["guides/setup"]
+            assert list(await session.scalars(sa.select(ContentEntry.slug))) == [stored]

@@ -8,6 +8,7 @@ from pages_app import Browser, app_options, create_user, extract_meta_csrf, sign
 
 from karu_pages import PagesPackage, anyone, normalize_slug
 from karu_pages.blocks import is_valid_slug
+from karu_pages.navigation import mark_active_links
 
 
 def test_slugs_keep_other_scripts() -> None:
@@ -43,3 +44,8 @@ async def test_a_page_in_arabic_is_served_listed_renamed_and_exported() -> None:
         renamed = await client.put(f"/builder/{page_id}", json={"slug": "عنا"}, headers=headers)
         renamed.assert_ok()
         (await client.get(address)).assert_redirect(f"/pages/{quote('عنا')}", status=301)
+
+
+def test_a_menu_marks_the_page_in_any_script_as_current() -> None:
+    link = f'<li><a href="/pages/{quote("東京")}">t</a></li>'
+    assert 'aria-current="page"' in mark_active_links(link, "/pages/東京")

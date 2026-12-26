@@ -320,7 +320,7 @@ async def test_a_refused_form_stays_until_the_person_decides(
         await _worker_is_idle(page)
         await _order_offline(page, "bad")
         await page.context.set_offline(False)
-        await page.get_by_text("Not accepted").wait_for()
+        await page.get_by_text("Not accepted", exact=True).first.wait_for()
         [form] = await page.evaluate("karuPwa.queued()")
         assert (form["state"], form["status"]) == ("refused", 422)
         assert form["errors"] == {"item": ["We don't have it."]}
@@ -698,3 +698,17 @@ async def test_an_online_form_with_a_file_of_a_script_still_goes_out(
           formData.append("drawing", new File(["x"], "drawing.txt")))""")
         await _order(page, "tea")
         await page.get_by_text("Saved tea").wait_for()
+
+
+async def test_a_page_goes_on_after_the_same_user_has_logged_in_again(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Orders()) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _worker_is_idle(page)
+        await page.evaluate("fetch('/login/ada')")  # as in another tab
+        await page.evaluate("dispatchEvent(new Event('online'))")
+        await _worker_is_idle(page)
+        await _order_offline(page, "tea")
+        assert len(await page.evaluate("karuPwa.queued()")) == 1

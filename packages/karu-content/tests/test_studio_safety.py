@@ -219,7 +219,7 @@ async def test_a_schedule_is_read_and_shown_in_the_app_timezone() -> None:
         form = {"_token": token, "title": "Hello Karu", "publish_at": "next week"}
         refused = await client.post(f"/content-studio/entries/{entry_id}", data=form)
         refused.assert_unprocessable()
-        assert "“next week” is not a date and time." in refused.text
+        assert "“next week” is not a date and time in Asia/Kolkata." in refused.text
         assert await stored() == datetime(9000, 1, 1, 4, 0, tzinfo=UTC)
 
 
@@ -355,3 +355,14 @@ async def test_deleting_asks_first() -> None:
             (await client.get(url)).assert_ok()  # still there
             (await client.post(url, data={"_token": token})).assert_redirect()
             (await client.get(url)).assert_not_found()
+
+
+async def test_a_schedule_at_a_time_the_clocks_skip_is_refused() -> None:
+    app = app_options(extra_env={"APP_TIMEZONE": "Europe/Vienna"})
+    async with Browser(app) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        form = {"_token": token, "title": "Spring", "publish_at": "2027-03-28T02:30"}
+        refused = await client.post("/content-studio/entries", data=form)
+        refused.assert_unprocessable()
+        assert "is not a date and time in Europe/Vienna." in refused.text

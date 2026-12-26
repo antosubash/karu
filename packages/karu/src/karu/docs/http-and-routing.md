@@ -147,7 +147,7 @@ router.post("/entries", store).openapi(response=Entry)  # documented as 201 with
 
 - Request bodies with an `UploadedFile` field are documented as `multipart/form-data`. Response schemas use the keys that `json_response()` sends: field names, not aliases, plus computed fields.
 - The document is built on the first request and kept. Routes that share a method and path but differ by domain can't both appear, so the first one is used and a warning names the path.
-- The docs pages load Swagger UI and Scalar from jsDelivr, pinned to one version with an integrity hash.
+- The docs pages load Swagger UI and Scalar from jsDelivr, pinned to one version with an integrity hash. Both follow a dark system. Scalar's developer tools, agent, client button and telemetry are turned off.
 - Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)

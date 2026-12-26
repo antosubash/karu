@@ -301,7 +301,7 @@ async def test_a_note_waits_for_a_connection(
     await page.goto(f"{base_url}/notes", wait_until="networkidle")
     await page.wait_for_function("navigator.serviceWorker.controller !== null")
     save = page.get_by_role("button", name="Save note")
-    waiting = page.get_by_text("Saved on this device.")
+    waiting = page.get_by_text("Saved on this device.")  # the notice of Karu
 
     # The note arrives, but its answer doesn't. It is sent again, and saved once.
     await page.evaluate("""() => {
@@ -787,7 +787,7 @@ async def test_a_plain_form_is_usable_without_classes(
     for name in ("backgroundColor", "color", "minHeight"):
         assert await style("input[type=submit]", name) == await style(button, name)
     assert await style("button.p-1", "backgroundColor") == "rgba(0, 0, 0, 0)"
-    assert await style("[role=status]", "backgroundColor") != "rgba(0, 0, 0, 0)"
+    assert await style("main [role=status]", "backgroundColor") != "rgba(0, 0, 0, 0)"
 
     first = await page.locator("main > a").first.bounding_box()
     second = await page.locator("main > a").last.bounding_box()

@@ -6,6 +6,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from karu.i18n import gettext_noop
+
 EVERY_PERMISSION = "*"
 MAX_NAME = 64
 """The length of the column that stores the name of a role."""
@@ -63,7 +65,7 @@ def checked_name(name: str, kind: str) -> str:
     return plain
 
 
-OWNER = Role("owner", EVERY_PERMISSION, label="Owner")
+OWNER = Role("owner", EVERY_PERMISSION, label=gettext_noop("Owner"))
 """The role of whoever makes a team. Every team has at least one, and an app can't change it."""
 
 MANAGE_MEMBERS = "members:manage"

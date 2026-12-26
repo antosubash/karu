@@ -1,0 +1,16 @@
+{% extends "admin::layout" %}
+{% set back = route_path("admin.teams.show", team.slug) %}
+{% block title %}{{ _("Delete {name}?", name=team.name) }}{% endblock %}
+{% block heading %}
+<p class="crumb"><a href="{{ back }}">{{ team.name }}</a></p>
+<h1>{{ self.title() }}</h1>
+{% endblock %}
+{% block content %}
+<p>{{ _("This can't be undone. The accounts of the members stay, but nobody can use the team any more.") }}</p>
+<p>{{ _("The app decides what happens to records of the team: they are deleted too, or the team can't be deleted while it has some.") }}</p>
+<form class="actions" method="post" action="{{ route_path('admin.teams.deletions.store', team.slug) }}">
+  {{ csrf_field() }}
+  <button class="danger" type="submit">{{ _("Delete the team") }}</button>
+  <a href="{{ back }}">{{ _("Cancel") }}</a>
+</form>
+{% endblock %}

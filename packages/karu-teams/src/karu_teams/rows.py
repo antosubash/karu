@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from karu.web import ForbiddenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from karu_teams.accounts import Account, account_of, address_key, address_of, user_with_id
+from karu_teams.accounts import Account, account_of, address_key, address_of, owner_of
 from karu_teams.models import Team, TeamInvitation, TeamMember, reading
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
 from karu_teams.settings import current_settings
@@ -21,7 +21,6 @@ __all__ = [
     "allowed",
     "covers",
     "living",
-    "living_user",
     "lock",
     "look_up",
     "member_row",
@@ -30,6 +29,7 @@ __all__ = [
     "require_right",
     "row_of",
     "rows_of",
+    "stored_row",
     "withdraw_invitations",
 ]
 
@@ -53,15 +53,8 @@ async def rows_of(session: AsyncSession, team: Team) -> Iterable[TeamMember]:
 
 async def living(rows: Iterable[TeamMember]) -> list[tuple[TeamMember, Any]]:
     """Return the rows whose account still exists, with the user."""
-    found = [(row, await living_user(row.account)) for row in rows]
+    found = [(row, await owner_of(row.account)) for row in rows]
     return [(row, user) for row, user in found if user is not None]
-
-
-async def living_user(stored: Account) -> Any:  # noqa: ANN401 - a user of the app
-    """Return the user of a stored account, or None if that account doesn't exist any more."""
-    user = await user_with_id(stored.user_id)
-    account = await account_of(user)
-    return user if account is not None and account.owns(stored) else None
 
 
 async def look_up(team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401
@@ -73,7 +66,7 @@ async def look_up(team: Team, user: Any) -> TeamMember | None:  # noqa: ANN401
     if (account := await account_of(user)) is None:
         return None
     async with reading() as session:
-        row = await _stored_row(session, team, account.user_id)
+        row = await stored_row(session, team, account.user_id)
     return row if row is not None and account.owns(row.account) else None
 
 
@@ -81,7 +74,7 @@ async def row_of(session: AsyncSession, team: Team, user: Any) -> TeamMember | N
     """Return the row of a user in a team, or None if they aren't in it."""
     if (account := await account_of(user)) is None:
         return None
-    row = await _stored_row(session, team, account.user_id)
+    row = await stored_row(session, team, account.user_id)
     return row if row is not None and account.owns(row.account) else None
 
 
@@ -94,7 +87,7 @@ async def member_row(session: AsyncSession, team: Team, user: Any) -> TeamMember
 
 async def put_member(session: AsyncSession, team: Team, account: Account, role: Role) -> bool:
     """Put an account into a team, and return False if it was in it already, with any role."""
-    if (row := await _stored_row(session, team, account.user_id)) is not None:
+    if (row := await stored_row(session, team, account.user_id)) is not None:
         if account.owns(row.account):
             return False
         await session.delete(row)  # of an earlier account that had the same id
@@ -113,12 +106,13 @@ async def put_member(session: AsyncSession, team: Team, account: Account, role: 
 async def remove_row(session: AsyncSession, team: Team, row: TeamMember, user: Any) -> None:  # noqa: ANN401
     """Take a member out, with the open invitations that they sent, and any to their own address.
 
-    Someone who got one and was then added in another way could otherwise come back with it.
+    Someone who got one and was then added in another way could otherwise come back with it. The
+    user can be None if the account is gone.
     """
     await session.delete(row)
     await withdraw_invitations(session, team, row.account, None)
     # As it is stored now, because the user can have been loaded before their address changed.
-    stored = await living_user(row.account)
+    stored = await owner_of(row.account)
     if (address := address_of(user if stored is None else stored)) is not None:
         theirs = sa.delete(TeamInvitation).where(
             TeamInvitation.team_id == team.id, TeamInvitation.email == address_key(address)
@@ -178,7 +172,8 @@ def _may_give(mine: Role | None, wanted: Role | None) -> bool:
     return mine.allows(MANAGE_MEMBERS) and covers(mine, wanted)
 
 
-async def _stored_row(session: AsyncSession, team: Team, user_id: str) -> TeamMember | None:
+async def stored_row(session: AsyncSession, team: Team, user_id: str) -> TeamMember | None:
+    """Return the row with the id of a user, which can be that of an earlier account."""
     query = sa.select(TeamMember).where(
         TeamMember.team_id == team.id, TeamMember.user_id == user_id
     )

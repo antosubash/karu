@@ -19,6 +19,8 @@ __all__ = [
     "account_of",
     "address_key",
     "address_of",
+    "is_unproven",
+    "owner_of",
     "stored_account_of",
     "stored_user_of",
     "user_with_address",
@@ -102,6 +104,21 @@ async def user_with_address(email: str) -> Any | None:  # noqa: ANN401 - a user 
         return None
     with db.writer():
         return await users.find_by_email(email)
+
+
+async def owner_of(stored: Account) -> Any | None:  # noqa: ANN401 - a user of the app
+    """Return the user whose account was stored, or None if that account is gone."""
+    user = await user_with_id(stored.user_id)
+    account = await account_of(user)
+    return user if account is not None and account.owns(stored) else None
+
+
+def is_unproven(user: Any) -> bool:  # noqa: ANN401 - a user of the app
+    """Return whether nobody ever proved that the address of this account is theirs.
+
+    Anyone can sign up with someone else's address, so ask before you give such an account rights.
+    """
+    return isinstance(user, MustVerifyEmail) and not user.has_verified_email()
 
 
 def address_of(user: Any) -> str | None:  # noqa: ANN401 - a user of the app

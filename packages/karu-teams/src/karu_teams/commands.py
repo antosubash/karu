@@ -6,14 +6,15 @@ from datetime import timedelta
 from typing import Any
 
 import click
-from karu.auth import MustVerifyEmail
 from karu.console import ConsoleContext
 from karu.dates import now
 
-from karu_teams.access import Grant, grant_role, grants, revoke_lost_role, revoke_role
-from karu_teams.accounts import account_of, address_of, user_with_address, user_with_id
+from karu_teams.access import grant_role, grants, revoke_lost_role, revoke_role
+from karu_teams.accounts import is_unproven, user_with_address
+from karu_teams.holders import holders
 from karu_teams.invitations import forget_expired_before
-from karu_teams.settings import Settings, current_settings
+from karu_teams.roles import Role
+from karu_teams.settings import current_settings
 
 _PARAMS = (click.Argument(["email"]), click.Argument(["role"]))
 
@@ -34,7 +35,7 @@ class GrantCommand:
         except ValueError as exc:
             raise click.ClickException(str(exc)) from exc
         user = await _find_user(c, email)
-        if isinstance(user, MustVerifyEmail) and not user.has_verified_email():
+        if is_unproven(user):
             c.warning(f"The account {email} never proved that this address is theirs.")
             if not c.confirm(f"Give its owner the role {role} anyway?", default=False):
                 raise click.ClickException("Nobody was given a role.")
@@ -80,16 +81,20 @@ class RolesCommand:
     description = "List who has which role in the whole app."
 
     async def handle(self, c: ConsoleContext) -> int:
-        settings, found = current_settings(), await grants()
+        found = await holders(await grants())
         if not found:
             c.info("Nobody has a role yet. Give someone one with: teams:grant <email> <role>")
             return 0
-        people: dict[str, Any] = {}
-        for grant in found:
-            user_id = grant.account.user_id
-            if user_id not in people:
-                people[user_id] = await user_with_id(user_id)
-        rows = [await _row(settings, grant, people.get(grant.account.user_id)) for grant in found]
+        rows = [
+            (
+                holder.email,
+                holder.grant.account.user_id,
+                _role_text(holder.role, holder.grant.role),
+                f"{holder.grant.granted_at:%Y-%m-%d %H:%M}",
+                holder.standing.value,
+            )
+            for holder in found
+        ]
         c.table(("Email", "User", "Role", "Since", "Counts"), rows)
         return 0
 
@@ -115,28 +120,8 @@ class PruneInvitationsCommand:
         return 0
 
 
-async def _row(
-    settings: Settings,
-    grant: Grant,
-    user: Any,  # noqa: ANN401 - a user of the app, or None
-) -> tuple[str, ...]:
-    role, account = settings.roles.get(grant.role), await account_of(user)
-    is_theirs = account is not None and account.owns(grant.account)
-    if role is None:
-        counts = "no, the app has no such role"
-    elif account is None:
-        counts = "no, there is no such account"
-    elif not account.is_dated:
-        counts = "no, the account has nothing in created_at"
-    elif not is_theirs:
-        counts = "no, it was given to an earlier account"
-    else:
-        counts = "yes"
-    name = grant.role if role is None or role.label is None else f"{role.label} ({role.name})"
-    since = f"{grant.granted_at:%Y-%m-%d %H:%M}"
-    # Otherwise the id can be someone else's now, so show whose role it was.
-    email = address_of(user) if is_theirs else grant.email
-    return (email or "", grant.account.user_id, name, since, counts)
+def _role_text(role: Role | None, name: str) -> str:
+    return name if role is None or role.label is None else f"{role.label} ({role.name})"
 
 
 async def _user(c: ConsoleContext, email: str) -> Any | None:  # noqa: ANN401 - a user of the app

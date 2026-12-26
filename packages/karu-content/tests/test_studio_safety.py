@@ -1,0 +1,186 @@
+"""Signing in to the studio, and what entries, revisions and files may do."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from contextlib import nullcontext
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from content_app import (
+    Browser,
+    app_options,
+    create_entry_via_studio,
+    create_user,
+    csrf_from,
+    sign_in,
+)
+from karu import db
+from karu.testing import MailFake, postgres_schema
+
+from karu_content import (
+    Collection,
+    ContentEntry,
+    ContentPackage,
+    ContentSnapshot,
+    Field,
+    NewsletterIssue,
+    Subscriber,
+    anyone,
+    dispatch_issue,
+    render_markdown,
+    restore_batch,
+    restore_snapshot,
+    run_scheduled_publications,
+    snapshot_all_entries,
+    strip_markdown,
+)
+from karu_content.handlers import entries
+
+
+async def test_one_network_cannot_try_account_after_account() -> None:
+    app = app_options(ContentPackage(can_edit=anyone))
+    async with Browser(app) as client, client.refresh_database():
+        user = await create_user(client)
+        token = csrf_from((await client.get("/content-studio/login")).text)
+        for number in range(21):
+            form = {"_token": token, "email": f"user{number}@example.com", "password": "x"}
+            # Being signed in doesn't start the limit again.
+            with client.acting_as(user) if number % 2 else nullcontext():
+                tried = await client.post("/content-studio/login", data=form)
+            assert (tried.status_code == 429) is (number == 20)
+
+
+@pytest.mark.parametrize("part", ["[a](", "[a](b", "`a`", "[a](/b)", "**a", "[a]((b)", "("])
+def test_long_text_renders_in_a_moment(part: str) -> None:
+    text = part * (150_000 // len(part))
+    started = time.perf_counter()
+    render_markdown(text)
+    strip_markdown(text)
+    assert time.perf_counter() - started < 5
+
+
+def test_links_keep_pairs_of_parentheses_in_their_address() -> None:
+    html = render_markdown("[Karu](https://example.com/a_(b)) and `c` in [`d`](/e) (f)")
+    assert html == (
+        '<p><a href="https://example.com/a_(b)" target="_blank" rel="noopener noreferrer">Karu</a>'
+        ' and <code>c</code> in <a href="/e"><code>d</code></a> (f)</p>'
+    )
+    assert strip_markdown("[Karu](/a_(b))") == "Karu (/a_(b))"
+
+
+def test_text_cannot_name_the_marks_of_the_renderer() -> None:
+    assert render_markdown("`\x00CODE0\x00` \x00LINK3\x00") == "<p><code>CODE0</code> LINK3</p>"
+
+
+async def test_unpublishing_cancels_a_planned_publication() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        planned = {"publish_at": "2025-01-01T00:00:00Z"}
+        entry_id = await create_entry_via_studio(client, token, publish=False, extra=planned)
+        await client.post(f"/content-studio/entries/{entry_id}/unpublish", data={"_token": token})
+        async with client.app.scope():
+            assert (await run_scheduled_publications()).published == ()
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_restored_draft_keeps_only_a_publication_that_is_ahead(
+    batch: bool, deleted: bool
+) -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        form = {"_token": token}
+        ids = [
+            await create_entry_via_studio(
+                client, token, title=year, publish=False, extra={"publish_at": f"{year}-01-01"}
+            )
+            for year in ("2025", "9000")
+        ]
+        async with client.app.scope():
+            batch_id, snapshots = await snapshot_all_entries()
+        for entry_id in ids:
+            action = "delete" if deleted else "publish"
+            await client.post(f"/content-studio/entries/{entry_id}/{action}", data=form)
+        async with client.app.scope():
+            if batch:
+                assert batch_id is not None
+                await restore_batch(batch_id)
+            else:
+                for snapshot in snapshots:
+                    await restore_snapshot(snapshot.id)
+            assert (await run_scheduled_publications()).published == ()
+            async with db.session() as session:
+                entries = (await session.scalars(sa.select(ContentEntry))).all()
+        planned = {entry.title: entry.publish_at for entry in entries}
+        assert planned["2025"] is None
+        assert planned["9000"] is not None
+
+
+async def test_edits_at_the_same_moment_are_all_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with (
+        postgres_schema() as url,
+        Browser(app_options(extra_env={"DB_URL": url})) as client,
+    ):
+        (await client.command().run("migrate")).assert_success()
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token, body_markdown="first")
+        record = entries.record_snapshot
+
+        async def record_slowly(*args: Any, **kwargs: Any) -> ContentSnapshot:
+            await asyncio.sleep(0.2)
+            return await record(*args, **kwargs)
+
+        monkeypatch.setattr(entries, "record_snapshot", record_slowly)
+        texts = {"one", "two", "three"}
+        await asyncio.gather(
+            *(
+                client.post(
+                    f"/content-studio/entries/{entry_id}",
+                    data={"_token": token, "title": "Hello", "body_markdown": text},
+                )
+                for text in texts
+            )
+        )
+        async with client.app.scope(), db.session(read_only=True) as session:
+            live = set(await session.scalars(sa.select(ContentEntry.body_markdown)))
+            earlier = set(await session.scalars(sa.select(ContentSnapshot.body_markdown)))
+        assert live | earlier == {"first", *texts}
+
+
+async def test_the_studio_takes_or_refuses_unusual_values() -> None:
+    rating = Collection(
+        "ratings",
+        "Ratings",
+        fields=(Field("stars", "Stars", kind="number"), Field("more", "More", kind="url")),
+    )
+    app = app_options(ContentPackage(can_edit=anyone, collections=(rating,)))
+    async with Browser(app) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        form = {"_token": token, "title": "One", "action": "publish"}
+        for field in ({"field_stars": "nan"}, {"field_stars": "1e999"}, {"field_more": "http://["}):
+            refused = await client.post("/content-studio/entries", data=form | field)
+            refused.assert_unprocessable()
+        plan = {"publish_at": "0001-01-01T00:00:00+14:00", "cover_image": "http://["}
+        text = {"body_markdown": "[a](http://[)"}
+        saved = await client.post("/content-studio/entries", data=form | plan | text)
+        assert saved.status_code == 303
+        (await client.get("/ratings/one")).assert_ok()
+
+
+async def test_an_issue_with_a_subject_on_two_lines_is_sent() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        async with db.session() as session:
+            session.add(Subscriber(email="reader@example.com", status="confirmed"))
+            issue = NewsletterIssue(subject="Two\r\nlines", body_markdown="Text")
+            session.add(issue)
+            await session.flush()
+        with MailFake(client.app.mail) as mails:
+            await dispatch_issue(issue.id)
+        assert [mail.subject for mail in mails.sent_messages()] == ["Two lines"]

@@ -158,7 +158,7 @@ async def update(request: Request) -> Response:
     body_markdown = str(form.get("body_markdown") or "")
 
     async with db.session() as session:
-        issue = await session.get(NewsletterIssue, issue_id)
+        issue = await session.get(NewsletterIssue, issue_id, with_for_update=True)
         if issue is None:
             raise NotFoundError(_("Newsletter issue not found."))
         if not subject:

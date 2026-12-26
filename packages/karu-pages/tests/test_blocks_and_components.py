@@ -46,6 +46,7 @@ def test_component_validation_rejects_bad_definitions() -> None:
 def test_safe_url_blocks_dangerous_schemes() -> None:
     assert safe_url("") == ""
     assert safe_url("/pricing") == "/pricing"
+    assert safe_url("http://[") is None
     assert safe_url("#features") == "#features"
     assert safe_url("https://example.com/img.png") == "https://example.com/img.png"
     assert safe_url("mailto:hi@example.com") == "mailto:hi@example.com"

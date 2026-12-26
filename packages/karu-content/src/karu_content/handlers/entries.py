@@ -15,7 +15,7 @@ from karu.view import view
 from karu.web import Request, Response, redirect
 
 from karu_content.caching import bump_content_cache_generation
-from karu_content.collections import Collection, safe_url, validate_custom_fields
+from karu_content.collections import Collection, cover_image_url, validate_custom_fields
 from karu_content.events import EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
@@ -48,9 +48,9 @@ def _parse_publish_at(raw: str) -> datetime | None:
         text = text[:-1] + "+00:00"
     try:
         dt = datetime.fromisoformat(text)
-    except ValueError:
+        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):
         return None
-    return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _actor_info() -> tuple[str | None, str]:
@@ -161,7 +161,7 @@ async def store(request: Request) -> Response:
     if body_format not in ("markdown", "blocks"):
         body_format = collection.default_format
     body_markdown = str(form.get("body_markdown") or "")
-    cover_image = safe_url(str(form.get("cover_image") or "")) or ""
+    cover_image = cover_image_url(form.get("cover_image"))
     publish_now = str(form.get("action") or "").strip() == "publish"
     publish_at_raw = str(form.get("publish_at") or "")
     publish_at = _parse_publish_at(publish_at_raw)
@@ -307,7 +307,7 @@ async def update(request: Request) -> Response:
 
     try:
         async with db.session() as session:
-            entry = await session.get(ContentEntry, entry_id)
+            entry = await session.get(ContentEntry, entry_id, with_for_update=True)
             if entry is None:
                 raise NotFoundError(_("Entry not found."))
             collection = settings.collection(entry.collection_slug) or settings.collections[0]
@@ -320,7 +320,7 @@ async def update(request: Request) -> Response:
             if body_format not in ("markdown", "blocks"):
                 body_format = entry.body_format
             body_markdown = str(form.get("body_markdown") or "")
-            cover_image = safe_url(str(form.get("cover_image") or "")) or ""
+            cover_image = cover_image_url(form.get("cover_image"))
             publish_at = _parse_publish_at(str(form.get("publish_at") or ""))
             raw_tags = str(form.get("tags") or "")
             tag_names = [t.strip() for t in raw_tags.split(",") if t.strip()]
@@ -404,7 +404,7 @@ async def update(request: Request) -> Response:
                 "summary": str(form.get("summary") or "").strip(),
                 "body_format": str(form.get("body_format") or "markdown").strip(),
                 "body_markdown": str(form.get("body_markdown") or ""),
-                "cover_image": safe_url(str(form.get("cover_image") or "")) or "",
+                "cover_image": cover_image_url(form.get("cover_image")),
                 "tags_csv": str(form.get("tags") or ""),
                 "publish_at": str(form.get("publish_at") or "").strip(),
             },
@@ -420,7 +420,7 @@ async def destroy(request: Request) -> Response:
     settings = services_of(Settings)
     actor_id, _actor_name = _actor_info()
     async with db.session() as session:
-        entry = await session.get(ContentEntry, entry_id)
+        entry = await session.get(ContentEntry, entry_id, with_for_update=True)
         if entry is None:
             raise NotFoundError(_("Entry not found."))
         await detach_entry_snapshots(session, entry.id)

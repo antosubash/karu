@@ -6,6 +6,8 @@ import copy
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from itertools import batched
 from typing import Any
 
 import sqlalchemy as sa
@@ -395,6 +397,7 @@ async def restore_batch(
 
             resolved: list[tuple[ContentSnapshot, ContentEntry | None]] = []
             batch_entry_ids: set[int] = set()
+            await _lock_target_entries(session, snapshots)
             for snapshot in snapshots:
                 entry = await _find_target_entry(session, snapshot)
                 if entry is not None and entry.id in batch_entry_ids:
@@ -543,21 +546,42 @@ def _validate_snapshot_payload(
     return validated_blocks, cleaned_fields
 
 
+async def _lock_target_entries(session: AsyncSession, snapshots: Sequence[ContentSnapshot]) -> None:
+    """Lock every entry that ``_find_target_entry()`` can find for ``snapshots``.
+
+    All rollbacks lock in the order of the ids, so that two of them never wait for each other.
+    """
+    entry_ids = {snapshot.entry_id for snapshot in snapshots if snapshot.entry_id is not None}
+    addresses = [(snap.collection_slug, snap.locale, snap.slug) for snap in snapshots]
+    address = sa.tuple_(ContentEntry.collection_slug, ContentEntry.locale, ContentEntry.slug)
+    for some in batched(addresses, 500):  # databases limit the values of a statement
+        entry_ids.update(await session.scalars(sa.select(ContentEntry.id).where(address.in_(some))))
+    for some_ids in batched(sorted(entry_ids), 500):
+        await session.execute(
+            sa.select(ContentEntry.id)
+            .where(ContentEntry.id.in_(some_ids))
+            .order_by(ContentEntry.id)
+            .with_for_update()
+        )
+
+
 async def _find_target_entry(
     session: AsyncSession,
     snapshot: ContentSnapshot,
 ) -> ContentEntry | None:
     if snapshot.entry_id is not None:
-        found = await session.get(ContentEntry, snapshot.entry_id)
+        found = await session.get(ContentEntry, snapshot.entry_id, with_for_update=True)
         if found is not None:
             return found
     return (
         await session.scalars(
-            sa.select(ContentEntry).where(
+            sa.select(ContentEntry)
+            .where(
                 ContentEntry.collection_slug == snapshot.collection_slug,
                 ContentEntry.locale == snapshot.locale,
                 ContentEntry.slug == snapshot.slug,
             )
+            .with_for_update()
         )
     ).first()
 
@@ -575,6 +599,12 @@ def _deduplicate_batch_snapshots(snapshots: Sequence[ContentSnapshot]) -> list[C
             seen.add(key)
             unique.append(snap)
     return unique
+
+
+def _publication_ahead(snapshot: ContentSnapshot) -> datetime | None:
+    """Return when ``snapshot`` was to be published, unless that moment has passed."""
+    at = snapshot.publish_at
+    return at if at is not None and at > dates.now() else None
 
 
 def _apply_fields_from_snapshot(
@@ -595,7 +625,7 @@ def _apply_fields_from_snapshot(
     entry.cover_image = snapshot.cover_image
     entry.status = snapshot.status
     entry.published_at = snapshot.published_at
-    entry.publish_at = snapshot.publish_at
+    entry.publish_at = _publication_ahead(snapshot)
     entry.author_name = snapshot.author_name
     entry.reading_minutes = snapshot.reading_minutes
 
@@ -620,7 +650,7 @@ def _build_entry_from_snapshot(
         cover_image=snapshot.cover_image,
         status=snapshot.status,
         published_at=snapshot.published_at,
-        publish_at=snapshot.publish_at,
+        publish_at=_publication_ahead(snapshot),
         author_id=actor_id or snapshot.author_id,
         author_name=snapshot.author_name,
         reading_minutes=snapshot.reading_minutes,

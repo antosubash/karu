@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from functools import partial
+from operator import attrgetter
 
 from karu.auth import Authenticate, via
 from karu.i18n import SetLocale
@@ -97,7 +98,10 @@ def routes_at(
 
 def _studio_routes(router: Router, *, enable_newsletter: bool) -> None:
     router.get("/login", sessions.create).name("login")
-    router.post("/login", sessions.store).name("login.store")
+    # attempt_throttled() counts one address of an account, this one network's tries of all.
+    router.post("/login", sessions.store).middleware(
+        Throttle(20, 60, prefix="content_login", key_fn=attrgetter("ip_network"))
+    ).name("login.store")
     router.post("/logout", sessions.destroy).name("logout")
     router.middleware(
         Authenticate(redirect_to=login_address),

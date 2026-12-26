@@ -176,3 +176,112 @@ def test_a_release_without_changes_pushes_nothing(origin: Path) -> None:
     assert _output(commit)["release_sha"] == before
     assert _git(origin, "rev-parse", "main") == before
     assert _git(origin, "tag") == ""
+
+
+def _commit_bump(clone: Path, patch: str, **env: str) -> subprocess.CompletedProcess[str]:
+    step = "Commit and push version bump"
+    return _run_step(clone, "commit", step, PATCH=patch, TAG_NAME="v2", REF_NAME="main", **env)
+
+
+def _shallow_clone(origin: Path, name: str) -> Path:
+    """A checkout like the one that every attempt of a run starts from."""
+    _git(origin.parent, "clone", "-q", "--depth", "1", origin.as_uri(), name)
+    return origin.parent / name
+
+
+def _release_patch(origin: Path) -> str:
+    prepare = _clone(origin, "prepare")
+    for rel in RELEASED:
+        (prepare / rel).write_text("version 2\n", encoding="utf-8")
+    _run_step(prepare, "prepare", "Pass the changes to the other jobs")
+    return _output(prepare)["patch"]
+
+
+@pytest.mark.parametrize("main_moved", [False, True])
+def test_a_rerun_takes_the_release_commit_that_was_pushed(origin: Path, main_moved: bool) -> None:
+    patch = _release_patch(origin)
+    first, rerun = _shallow_clone(origin, "first"), _shallow_clone(origin, "rerun")
+    # A rerun comes later. Two commits of the same second would be the same commit.
+    earlier = _commit_bump(first, patch, GIT_COMMITTER_DATE="2000-01-01T00:00:00Z")
+    assert earlier.returncode == 0, earlier.stderr
+    pushed = _git(origin, "rev-parse", "main")
+    if main_moved:
+        _git(first, "commit", "-q", "--allow-empty", "-m", "chore(release): v2")
+        _git(first, "push", "-q", "origin", "HEAD:main")
+    head = _git(origin, "rev-parse", "main")
+    (origin.parent / "output").unlink()
+
+    done = _commit_bump(rerun, patch)
+
+    assert done.returncode == 0, done.stderr
+    assert _output(rerun)["release_sha"] == pushed
+    assert _git(origin, "rev-parse", "main") == head
+
+
+def test_a_release_is_not_pushed_onto_commits_that_were_not_built(origin: Path) -> None:
+    patch = _release_patch(origin)
+    commit, other = _shallow_clone(origin, "commit"), _clone(origin, "other")
+    _git(other, "commit", "-q", "--allow-empty", "-m", "elsewhere")
+    _git(other, "push", "-q", "origin", "main")
+    head = _git(origin, "rev-parse", "main")
+
+    done = _commit_bump(commit, patch)
+
+    assert done.returncode != 0
+    assert "start a new run" in done.stdout
+    assert _git(origin, "rev-parse", "main") == head
+
+
+def test_every_artifact_can_be_uploaded_again() -> None:
+    steps = _workflow("release.yml")["jobs"]["build"]["steps"]
+    uploads = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+
+    assert uploads
+    assert all(step["with"]["overwrite"] is True for step in uploads)
+
+
+FAKE_GH = """#!/usr/bin/env bash
+if [ "$2" = upload ]; then echo "$*"; else echo "$1 $2 ${3-}"; fi >> "$GH_CALLS"
+case "$*" in
+  *isDraft*) [ -n "$GH_DRAFT" ] && echo "$GH_DRAFT" ;;
+  *assets*) echo "karu.whl" ;;
+  api*) echo "$GH_SHA" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("draft", "sha", "wrote"),
+    [
+        ("", "abc", ["release create v2"]),  # no release yet
+        ("true", "abc", ["release create v2"]),  # only a draft that a failed attempt left
+        ("false", "abc", ["release upload v2 dist/karu.tar.gz"]),  # published, one file missing
+        ("false", "other", []),  # published from another commit
+    ],
+)
+def test_a_rerun_does_not_release_twice(
+    tmp_path: Path, draft: str, sha: str, wrote: list[str]
+) -> None:
+    root = tmp_path / "release"
+    (root / "dist").mkdir(parents=True)
+    (root / "dist/karu.whl").touch()
+    (root / "dist/karu.tar.gz").touch()
+    (root / "release-notes.md").write_text("Notes.\n", encoding="utf-8")
+    (tmp_path / "gh").write_text(FAKE_GH, encoding="utf-8")
+    (tmp_path / "gh").chmod(0o755)
+
+    done = _run_step(
+        root,
+        "github-release",
+        "Create GitHub Release",
+        PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        GH_CALLS=str(tmp_path / "calls"),
+        GH_DRAFT=draft,
+        GH_SHA=sha,
+        TAG_NAME="v2",
+        RELEASE_SHA="abc",
+    )
+
+    calls = (tmp_path / "calls").read_text("utf-8").splitlines()
+    assert [c for c in calls if c.startswith(("release create", "release upload"))] == wrote
+    assert (done.returncode == 0) is (sha == "abc"), done.stdout + done.stderr

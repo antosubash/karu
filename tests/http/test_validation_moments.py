@@ -161,6 +161,9 @@ async def test_a_time_before_standard_time_is_accepted() -> None:
     response = await _send("/visits", data={"due_at": "2001-01-02T10:00", "seen_at": _OLD})
     assert response.json()["seen_at"] == "1890-01-01T08:54:39+00:00"
 
+    read, _ = read_moments(_Item, {"at": "1890-01-01T00:30"}, ZoneInfo(_ZONE), strict=False)
+    assert read["at"].startswith("1890-01-01T00:30")
+
 
 type _List[T] = list[T]
 type _Nest[T] = list[_Nest[T]]

@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import lru_cache
+from math import ceil
 from typing import Annotated, Any, get_args, get_origin
 
 from annotated_types import Timezone
@@ -116,8 +117,9 @@ class _Reader:
             return value
         # Before standard time an offset has seconds, which Pydantic can't read.
         offset = aware.utcoffset()
-        if utc is not None and offset is not None and offset.total_seconds() % 60:
-            return utc.isoformat()
+        if utc is not None and offset is not None and (seconds := offset.total_seconds()) % 60:
+            # The same instant at a whole-minute offset, which keeps the date of the zone.
+            aware = utc.astimezone(timezone(timedelta(minutes=ceil(seconds / 60))))
         return aware.isoformat()
 
     def read(self, tp: Any, value: Any, path: tuple[str, ...], outer: Any = None) -> Any:

@@ -211,11 +211,11 @@ async def submit_form_block(
         for key, label, spec in fields:
             value = values[key].strip()
             if len(value) > _MAX_FIELD_LEN:
-                errors[key] = f"{label} {_('is too long.')}"
+                errors[key] = _("{field} is too long.").format(field=label)
             elif spec.get("required") and not value:
-                errors[key] = f"{label} {_('is required.')}"
+                errors[key] = _("{field} is required.").format(field=label)
             elif spec.get("kind") == "email" and value and not _EMAIL_RE.fullmatch(value):
-                errors[key] = f"{label} {_('must be a valid email address.')}"
+                errors[key] = _("{field} must be a valid email address.").format(field=label)
             else:
                 cleaned[key] = value
                 labelled.append((label, value))

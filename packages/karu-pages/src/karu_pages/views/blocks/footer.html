@@ -63,7 +63,7 @@
     {% if copyright_text or bottom_items %}
     <div class="kp-footer-bottom">
       {% if copyright_text %}
-      <p class="kp-footer-copy">{{ copyright_text }}</p>
+      <p class="kp-footer-copy"><bdi>{{ copyright_text }}</bdi></p>
       {% endif %}
       {% if bottom_items %}
       <nav class="kp-footer-bottom-nav" aria-label="{{ bottom_menu.name or _('Legal navigation') }}">

@@ -243,3 +243,29 @@ async def test_the_cached_page_is_in_one_language_whoever_asked_first(tmp_path: 
 
         answer.assert_ok()
         assert "Danke!" not in answer.text
+
+
+async def test_an_arabic_page_refuses_a_message_in_arabic(tmp_path: Path) -> None:
+    # The app offers Arabic; the texts themselves are the package's.
+    folder = tmp_path / "ar" / "LC_MESSAGES"
+    folder.mkdir(parents=True)
+    header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n'
+    (folder / "messages.po").write_text(header, encoding="utf-8")
+    options = replace(app_options(), locales_path=str(tmp_path))
+    async with Browser(options) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            session.add(
+                Page(
+                    title="Hello",
+                    slug="hello",
+                    locale="ar",
+                    status="published",
+                    blocks=_BLOCKS,
+                    published_blocks=_BLOCKS,
+                )
+            )
+
+        refused = await client.post("/pages/_forms/contact/hello?locale=ar", data={})
+
+        refused.assert_status(422)
+        assert "حقل «Email» مطلوب." in refused.text

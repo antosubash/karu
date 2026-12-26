@@ -324,4 +324,4 @@ Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `Pa
 - **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Menus, Headers & Footers, Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
 - **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0004`).
 - **Assets:** `pages.css`, `editor.css`, `editor.js`, `editor_safety.js`, `menu_editor.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
-- **Languages:** English and Spanish (`locales/`).
+- **Languages:** English and Spanish (`locales/`). In an app that offers Arabic, what visitors read on published pages is in Arabic too.

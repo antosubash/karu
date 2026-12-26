@@ -3,7 +3,7 @@
     {% for item in props['items'] %}
     <div class="kp-stat">
       <dt class="kp-stat-label">{{ item.label }}</dt>
-      <dd class="kp-stat-value">{{ item.value }}</dd>
+      <dd class="kp-stat-value"><bdi>{{ item.value }}</bdi></dd>
     </div>
     {% endfor %}
   </dl>

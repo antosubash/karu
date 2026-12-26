@@ -56,7 +56,8 @@ def test_every_text_is_translated() -> None:
         locales_path=str(SOURCE / "locales"),
         views_path=str(SOURCE / "views"),
     )
-    assert_translations_complete(App(options))
+    # Arabic has what visitors read; the builder is in English and Spanish.
+    assert_translations_complete(App(options), "es")
 
 
 def test_every_handler_module_uses_only_standard_resource_verbs() -> None:

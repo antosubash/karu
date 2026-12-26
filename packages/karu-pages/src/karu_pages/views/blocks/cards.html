@@ -6,7 +6,7 @@
       {% if item.title %}<h3 class="kp-card-title">{{ item.title }}</h3>{% endif %}
       {% if item.body %}<p class="kp-card-body">{{ item.body }}</p>{% endif %}
       {% if item.link_label %}
-      <a class="kp-card-link" href="{{ item.link_url or '#' }}">{{ item.link_label }} →</a>
+      <a class="kp-card-link" href="{{ item.link_url or '#' }}">{{ item.link_label }} <span class="kp-card-arrow" aria-hidden="true"></span></a>
       {% endif %}
     </article>
     {% endfor %}

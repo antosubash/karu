@@ -66,6 +66,8 @@ Every button beside an entry (**Publish**, **Unpublish**, **Save snapshot**, **S
 
 What you type in an entry or issue form is also kept in this browser until it is saved. If your session has ended when you save, the studio keeps the form open: sign in again in a new tab and press the button again. After a closed tab or a crash, the form offers to restore your changes.
 
+Deleting an entry, an issue, a tag or a subscriber asks first.
+
 ## Scheduling
 
 A draft with a **Schedule publish** date and time is published at that moment, read in `APP_TIMEZONE`. The studio shows it as "Scheduled for ...". The studio refuses a date or a cover address that it can't read, and says so at the field. To publish them, run `schedule:work` with `karu[schedule]` installed, or run `content:schedule-run` every minute from your own scheduler. In a `.md` file, a `publish_at` without an offset is UTC.

@@ -21,6 +21,7 @@ from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu_content.collections import Collection
 from karu_content.handlers import (
     batch_restores,
+    deletions,
     entries,
     entry_blocks,
     entry_issues,
@@ -116,6 +117,9 @@ def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
     router.post("/entries", entries.store).name("entries.store")
     router.get("/entries/{entry}/edit", entries.edit).name("entries.edit")
     router.post("/entries/{entry}", entries.update).name("entries.update")
+    router.get("/entries/{entry}/delete", partial(deletions.show, kind="entry")).name(
+        "entries.delete"
+    )
     router.post("/entries/{entry}/delete", entries.destroy).name("entries.destroy")
     router.get("/entries/{entry}/blocks", entry_blocks.edit).name("entries.blocks.edit")
     router.put("/entries/{entry}/blocks", entry_blocks.update).name("entries.blocks.update")
@@ -135,6 +139,7 @@ def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
 
     router.get("/tags", tags.index).name("tags.index")
     router.post("/tags", tags.store).name("tags.store")
+    router.get("/tags/{tag}/delete", partial(deletions.show, kind="tag")).name("tags.delete")
     router.post("/tags/{tag}/delete", tags.destroy).name("tags.destroy")
 
     if enable_newsletter:
@@ -146,10 +151,16 @@ def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
         router.get("/issues/{issue}/edit", issues.edit).name("issues.edit")
         router.post("/issues/{issue}", issues.update).name("issues.update")
         router.post("/issues/{issue}/send", issue_dispatches.store).name("issues.send")
+        router.get("/issues/{issue}/delete", partial(deletions.show, kind="issue")).name(
+            "issues.delete"
+        )
         router.post("/issues/{issue}/delete", issues.destroy).name("issues.destroy")
 
         router.get("/subscribers", subscribers.index).name("subscribers.index")
         router.post("/subscribers", subscribers.store).name("subscribers.store")
+        router.get(
+            "/subscribers/{subscriber}/delete", partial(deletions.show, kind="subscriber")
+        ).name("subscribers.delete")
         router.post("/subscribers/{subscriber}/delete", subscribers.destroy).name(
             "subscribers.destroy"
         )

@@ -1067,14 +1067,14 @@ msgstr "Paso hecho"
 msgid "Step failed"
 msgstr "Paso fallido"
 
-msgid "Waited"
-msgstr "Esperó"
+msgid "Started waiting"
+msgstr "Empezó a esperar"
 
 msgid "Signal received"
 msgstr "Señal recibida"
 
-msgid "Waiting for a signal"
-msgstr "Esperando una señal"
+msgid "Started waiting for a signal"
+msgstr "Empezó a esperar una señal"
 
 msgid "No signal in time"
 msgstr "La señal no llegó a tiempo"
@@ -1090,3 +1090,9 @@ msgstr "Reanudada"
 
 msgid "Queues the run again, from the step where it stopped. Use it if the run failed, was cancelled or got stuck."
 msgstr "Vuelve a poner la ejecución en la cola, desde el paso donde se detuvo. Úsalo si falló, se canceló o se quedó atascada."
+
+msgid "Too many to choose from. Type the key from the address of one of {label}."
+msgstr "Hay demasiados para elegir. Escribe la clave de la dirección de uno de {label}."
+
+msgid "Run failed"
+msgstr "La ejecución falló"

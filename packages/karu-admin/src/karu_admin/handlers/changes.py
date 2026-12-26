@@ -422,10 +422,13 @@ async def _offer(
         where.append(getattr(target.model, target.tenant) == tenant)
     if (choices := await choices_of(target, *where)) is None:
         if isinstance(target, Section):
-            shown["hint"] = _(
-                "Too many to choose from. Type the key that the list of {label} shows.",
-                label=_(target.label),
+            in_list = any(field.name == target.key.key for field in target.listed)
+            text = (
+                _("Too many to choose from. Type the key that the list of {label} shows.")
+                if in_list
+                else _("Too many to choose from. Type the key from the address of one of {label}.")
             )
+            shown["hint"] = text.replace("{label}", _(target.label))
         return
     names = {item.text(key): name for key, name in choices}  # as the form reads it back
     if (value := shown["value"]) and value not in names:  # one that is gone, or not one at all

@@ -129,12 +129,13 @@ def _event_text(kind: str) -> str:
     texts = {
         "step": _("Step done"),
         "step_failed": _("Step failed"),
-        "sleep": _("Waited"),
+        "sleep": _("Started waiting"),
         "signal": _("Signal received"),
-        "signal_deadline": _("Waiting for a signal"),
+        "signal_deadline": _("Started waiting for a signal"),
         "signal_timeout": _("No signal in time"),
         "child": _("Run started"),
         "child_failed": _("Started run failed"),
+        "run_failed": _("Run failed"),
         "retried": _("Continued"),
     }
     return texts.get(kind, kind)

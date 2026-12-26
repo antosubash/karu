@@ -8,7 +8,7 @@ that can change the rows of tenants, and outside of it for any other model.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Any
@@ -21,6 +21,8 @@ from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ColumnProperty, Load, Mapper, RelationshipProperty
 from sqlalchemy.sql import visitors
+
+from karu_admin.inheritance import KeysOfParents
 
 __all__ = [
     "AcrossTenants",
@@ -225,7 +227,8 @@ def why_unchecked(model: type[Any], column: Any) -> str | None:  # noqa: ANN401 
     owned = _owned_tables()
     if not (references := _references(column, owned)):
         return None
-    if len({reference.target for reference in references}) > 1:
+    keys = KeysOfParents(_mappers(owned))
+    if len({keys.top(reference.target) for reference in references}) > 1:
         return "it refers to several models with a tenant"
     own = sa.inspect(model).columns[tenant_of(model)]
     if not any(reference.beside <= {own} for reference in references):
@@ -240,28 +243,36 @@ def why_unchecked(model: type[Any], column: Any) -> str | None:  # noqa: ANN401 
 def _references(column: Any, owned: Mapping[Any, type[Any]]) -> list[_Reference]:  # noqa: ANN401
     """Return what a column refers to, by its foreign keys and by the relations of the models.
 
-    A relation can name a column that has no ``ForeignKey``, from either of its two sides.
+    A relation can name a column that has no ``ForeignKey``, from any model.
     """
-    mine, found = frozenset(column.property.columns), list[_Reference]()
-    for key in (key for each in mine for key in each.foreign_keys):
-        try:
-            target = key.column
-        except NoReferencedTableError:  # the app has no model for that table
-            continue
-        # A child model with a table of its own has the key of its parent. That is one record.
-        if target.table in owned and target not in mine:
-            constraint = key.constraint
-            beside = () if constraint is None else constraint.columns
-            found.append(_Reference(target, frozenset(beside) - {key.parent}))
-    mappers = {each for model in owned.values() for each in sa.inspect(model).self_and_descendants}
-    for mapper in mappers:
-        for relation in mapper.relationships:
-            for pairs in (relation.synchronize_pairs, relation.secondary_synchronize_pairs):
-                for target, source in pairs or ():
-                    if source in mine and target.table in owned and target not in mine:
-                        beside = {each for _target, each in pairs} - {source}
-                        found.append(_Reference(target, frozenset(beside)))
+    mine, mappers, found = column.property.columns, _mappers(owned), list[_Reference]()
+    keys = KeysOfParents(mappers)
+
+    def add(own: Any, target: Any, columns: Iterable[Any]) -> None:  # noqa: ANN401 - columns
+        (target,) = target.base_columns  # an alias has a copy of it
+        if target.table in owned and not keys.are_one(own, target):
+            found.append(_Reference(target, frozenset(columns) - {own}))
+
+    for own in mine:
+        for key in own.foreign_keys:
+            try:
+                target = key.column
+            except NoReferencedTableError:  # the app has no model for that table
+                continue
+            add(own, target, () if key.constraint is None else key.constraint.columns)
+    for relation in (relation for mapper in mappers for relation in mapper.relationships):
+        for pairs in (relation.synchronize_pairs, relation.secondary_synchronize_pairs):
+            sources = [next(iter(source.base_columns)) for _target, source in pairs or ()]
+            for (target, _source), own in zip(pairs or (), sources, strict=True):
+                if own in mine:
+                    add(own, target, sources)
     return found
+
+
+def _mappers(owned: Mapping[Any, type[Any]]) -> set[Mapper[Any]]:
+    """Return all models of the app, because any of them can say what a column refers to."""
+    registries = {sa.inspect(model).registry for model in owned.values()}
+    return {mapper for registry in registries for mapper in registry.mappers}
 
 
 def _python_type(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - of a value

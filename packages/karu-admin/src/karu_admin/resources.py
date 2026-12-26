@@ -20,6 +20,7 @@ from sqlalchemy.orm import ColumnProperty, InstrumentedAttribute, Mapper
 
 from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
+from karu_admin.inheritance import KeysOfParents
 from karu_admin.rules import Rule, ability, anyone, no_one
 from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of, why_unchecked
 from karu_admin.uploads import Upload
@@ -496,15 +497,13 @@ def _field_label(name: str, *, points_to: str | None) -> str:
 
 
 def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]) -> str | None:
+    keys = KeysOfParents(sa.inspect(column.class_).iterate_to_root())
     for key in getattr(column, "foreign_keys", ()):
         try:
             target = key.column
         except NoReferencedTableError:  # the app has no model for that table
             continue
-        # A child model with a table of its own has the key of its parent. That is one record.
-        if target in column.property.columns:
-            continue
-        if target.primary_key and target.table in by_table:
+        if target.primary_key and target.table in by_table and not keys.are_one(key.parent, target):
             return by_table[target.table]
     return None
 

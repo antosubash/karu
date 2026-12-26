@@ -11,6 +11,7 @@ from karu.validation import Email, MinLen, Unique, field
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
+    aliased,
     column_property,
     foreign,
     mapped_column,
@@ -42,6 +43,9 @@ class Order(CompanyOwned, Base):
     __table_args__ = (sa.UniqueConstraint("company_id", "id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
+
+
+AnyOrder = aliased(Order)
 
 
 class Product(CompanyOwned, Base):
@@ -195,6 +199,63 @@ class Truck(Asset):
 
     code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"), primary_key=True)
     wheels: Mapped[int]
+
+
+class Ship(Asset):
+    """Has another name for the same key."""
+
+    __tablename__ = "ships"
+    __mapper_args__ = {"polymorphic_identity": "ship"}  # noqa: RUF012
+
+    ship_code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"), primary_key=True)
+
+
+class Trip(CompanyOwned, Base):
+    """Names a truck by a key to its parent model, or the reverse."""
+
+    __tablename__ = "trips"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    asset_code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"))
+    truck_code: Mapped[str] = mapped_column(sa.ForeignKey("trucks.code"))
+    truck: Mapped[Truck] = relationship(
+        primaryjoin=lambda: foreign(Trip.asset_code) == Truck.code, init=False
+    )
+    asset: Mapped[Asset] = relationship(
+        primaryjoin=lambda: foreign(Trip.truck_code) == Asset.code, init=False
+    )
+
+
+class Tag(CompanyOwned, Base):
+    """Has two columns that only relations of a shared model explain, one with an alias."""
+
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    label_id: Mapped[int]
+    product_id: Mapped[int]
+    order_id: Mapped[int]
+
+
+class Label(Base):
+    __tablename__ = "labels"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    products: Mapped[list[Product]] = relationship(
+        secondary=lambda: Tag.__table__,
+        primaryjoin=lambda: Label.id == foreign(Tag.label_id),
+        secondaryjoin=lambda: foreign(Tag.product_id) == Product.id,
+        viewonly=True,
+        init=False,
+    )
+    orders: Mapped[list[Order]] = relationship(
+        lambda: AnyOrder,
+        secondary=lambda: Tag.__table__,
+        primaryjoin=lambda: Label.id == foreign(Tag.label_id),
+        secondaryjoin=lambda: foreign(Tag.order_id) == AnyOrder.id,
+        viewonly=True,
+        init=False,
+    )
 
 
 class Named(orm.TenantOwned, Base):
@@ -533,7 +594,7 @@ def test_a_reference_that_cannot_be_checked_stops_the_app(model: Any, names: Any
     assert sections_of([open_to_all(model, across_tenants=names)])
 
 
-@pytest.mark.parametrize("model", [Twice, Typed])
+@pytest.mark.parametrize("model", [Twice, Typed, Trip])
 def test_a_reference_that_can_be_checked_does_not_stop_the_app(model: Any) -> None:
     assert sections_of([Resource(model, can_view=anyone, can_edit=anyone)])
 
@@ -550,12 +611,39 @@ async def test_a_relation_without_a_foreign_key_is_a_reference_too(database: str
             (await client.post("/admin/data/related/new", data=data)).assert_status(status)
 
 
+async def test_a_relation_of_a_shared_model_can_say_what_a_column_refers_to(database: str) -> None:
+    async with panel(database, COMPANIES, open_to_all(Tag)) as client:
+        await _create_tables(Product, Order, Label, Tag)
+        for company in (1, 2):
+            with in_company(company):
+                async with db.session() as session:
+                    session.add_all([Product(name=f"Product {company}"), Order()])
+        for product, order, status in (("2", "1", 422), ("1", "2", 422), ("1", "1", 303)):
+            data = {"company_id": "1", "label_id": "1", "product_id": product, "order_id": order}
+            (await client.post("/admin/data/tags/new", data=data)).assert_status(status)
+
+
+async def test_a_record_of_a_child_model_keeps_to_the_tenant(database: str) -> None:
+    async with panel(database, COMPANIES, open_to_all(Trip)) as client:
+        await _create_tables(Asset, Truck, Trip)
+        for company in (1, 2):
+            with in_company(company):
+                async with db.session() as session:
+                    session.add(Truck(code=f"truck {company}", wheels=4))
+        for asset, truck, status in (("2", "1", 422), ("1", "2", 422), ("1", "1", 303)):
+            data = {"asset_code": f"truck {asset}", "truck_code": f"truck {truck}"}
+            sent = await client.post("/admin/data/trips/new", data={"company_id": "1", **data})
+            sent.assert_status(status)
+
+
 @pytest.mark.parametrize("more", [(), (open_to_all(Asset),)])
 async def test_the_key_of_a_child_model_refers_to_nothing(more: Any, database: str) -> None:
-    async with panel(database, COMPANIES, open_to_all(Truck), *more) as client:
-        await _create_tables(Asset, Truck)
+    async with panel(database, COMPANIES, open_to_all(Truck), open_to_all(Ship), *more) as client:
+        await _create_tables(Asset, Truck, Ship)
         data = {"company_id": "1", "code": "a", "wheels": "4"}
         (await client.post("/admin/data/trucks/new", data=data)).assert_status(303)
+        data = {"company_id": "1", "code": "b", "ship_code": "b"}
+        (await client.post("/admin/data/ships/new", data=data)).assert_status(303)
 
 
 def test_a_reference_across_tenants_is_one() -> None:

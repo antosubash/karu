@@ -152,6 +152,9 @@ class NewCommand:
         ]
         for step in steps:
             c.echo_raw(f"  {step}")
+        c.echo("")
+        page = "/docs to see the API's routes" if api else ""
+        c.echo(f"While serve runs, open http://localhost:8000{page}.")
         if c.params["teams"]:
             c.echo("")
             c.echo("Users make teams at /teams. The app's README says how to give a team records.")

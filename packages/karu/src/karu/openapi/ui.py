@@ -57,6 +57,19 @@ _SCALAR_SETTINGS = MappingProxyType(
 )
 
 
+# Shown when the viewer's script doesn't load, which would otherwise leave an empty page.
+_UNREACHABLE = "document.getElementById('unreachable').hidden = false"
+
+
+def _unreachable(spec_url: str) -> str:
+    link = html_lib.escape(spec_url, quote=True)
+    return (
+        '  <p id="unreachable" hidden style="font-family: system-ui, sans-serif; padding: 1rem">'
+        "This page loads its viewer from cdn.jsdelivr.net, which your browser could not reach. "
+        f'The description of the API is at <a href="{link}">{link}</a>.</p>\n'
+    )
+
+
 def render_swagger_ui(*, title: str, spec_url: str) -> str:
     """Render a Swagger UI HTML page pointing at ``spec_url``."""
     safe_title = html_lib.escape(title, quote=True)
@@ -73,7 +86,8 @@ def render_swagger_ui(*, title: str, spec_url: str) -> str:
         "</head>\n"
         "<body>\n"
         '  <div id="swagger-ui"></div>\n'
-        f"  <script {_SWAGGER_JS}></script>\n"
+        f"{_unreachable(spec_url)}"
+        f'  <script {_SWAGGER_JS} onerror="{_UNREACHABLE}"></script>\n'
         "  <script>\n"
         "    // Swagger UI has its dark colors behind a class.\n"
         '    if (window.matchMedia("(prefers-color-scheme: dark)").matches) {\n'
@@ -110,7 +124,8 @@ def render_scalar_ui(*, title: str, spec_url: str) -> str:
         "<body>\n"
         f'  <script id="api-reference" data-url="{safe_attr_url}" '
         f'data-configuration="{html_lib.escape(safe_config, quote=True)}"></script>\n'
-        f"  <script {_SCALAR_JS}></script>\n"
+        f"{_unreachable(spec_url)}"
+        f'  <script {_SCALAR_JS} onerror="{_UNREACHABLE}"></script>\n'
         "</body>\n"
         "</html>\n"
     )

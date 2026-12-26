@@ -92,6 +92,33 @@ async def test_client_url_template_encoding_and_single_pass_substitution() -> No
         assert sent_req.headers["accept"] == "application/json"
 
 
+@pytest.mark.parametrize(
+    ("template", "params"),
+    [
+        ("/orgs/7/users/{id}", {"id": ".."}),
+        ("/users/{id}/avatar", {"id": "."}),
+        ("/users/{id}", {"id": ""}),
+        ("/files/{name}{ext}?page=1", {"name": ".", "ext": "."}),
+    ],
+)
+async def test_url_parameters_cannot_change_the_path(template: str, params: dict[str, str]) -> None:
+    with HttpFake() as fake:
+        client = httpclient.base_url("https://api.example.com").with_url_parameters(**params)
+        with pytest.raises(ValueError, match="path segment"):
+            await client.delete(template)
+        assert fake.recorded() == []
+
+
+async def test_url_parameters_may_hold_dots_elsewhere() -> None:
+    with HttpFake() as fake:
+        fake.fake("https://api.example.com/*", fake.response(json={}))
+        client = httpclient.base_url("https://api.example.com").with_url_parameters(id="..")
+        await client.get("/v1..2/{id}.png?name={id}#{id}")
+        assert str(fake.recorded()[0][0].url).startswith(
+            "https://api.example.com/v1..2/...png?name=.."
+        )
+
+
 async def test_client_auth_headers_form_json_multipart_and_attach() -> None:
     with HttpFake() as fake:
         fake.fake("https://example.test/*", fake.response(json={"saved": True}, status=201))

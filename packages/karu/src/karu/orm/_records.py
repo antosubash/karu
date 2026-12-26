@@ -146,15 +146,22 @@ async def update_column(db: Any, record: Any, name: str, new: Any, *, old: Any =
     return True
 
 
-async def save_changes(db: Any, record: Any, changes: Mapping[str, Any]) -> None:
-    """Save some of the values that were set on ``record``, with the model's events."""
+async def save_changes(
+    db: Any, record: Any, changes: Mapping[str, Any], *, unless_changed: str
+) -> bool:
+    """Save some of the values that were set on ``record``, with the model's events.
+
+    Return ``False`` and save nothing if the row is gone, or now has another value than
+    ``record`` in the field ``unless_changed``.
+    """
     model_cls = type(record)
     key = tuple(model_cls.__mapper__.primary_key_from_instance(record))
     async with db.session() as session:
-        stored = await session.get(model_cls, key)
-        if stored is None:
-            return
+        stored = await session.get(model_cls, key, with_for_update={"of": model_cls})
+        if stored is None or getattr(stored, unless_changed) != getattr(record, unless_changed):
+            return False
         for name, value in changes.items():
             setattr(stored, name, value)
     for name, value in changes.items():
         set_committed_value(record, name, value)
+    return True

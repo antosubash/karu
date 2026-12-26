@@ -514,6 +514,40 @@ async def test_start_session_cookie_store_and_csrf_middleware() -> None:
         assert hook.status_code == 200
 
 
+async def test_csrf_check_does_not_run_input_transforms_on_json_body() -> None:
+    from karu.middleware.base import middleware_func
+
+    enc = Encrypter(generate_key())
+    store = CookieSessionStore(enc, "karu_session")
+    seen: list[str] = []
+
+    async def record_transform(request: Any, call_next: Any) -> Any:
+        request.transform(lambda path, value: (seen.append(path), value)[1])
+        return await call_next(request)
+
+    async def ok(request: Any) -> Any:
+        return json_response({"ok": True})
+
+    router = Router()
+    router.post("/submit", ok)
+    kernel = _asgi_app(
+        router,
+        web_mw=[
+            EncryptCookies(encrypter=enc),
+            StartSession(store, lottery=(0, 100)),
+            middleware_func(record_transform),
+            ValidateCSRFToken(),
+        ],
+        encrypter=enc,
+        session_cfg=SessionConfig(secure=False, http_only=True, same_site="lax"),
+    )
+    async with await _httpx_client(kernel) as client:
+        await client.get("/submit")  # prime the session cookie jar
+        bad = await client.post("/submit", json={"_token": "wrong", "pad": ["a", "b", "c"]})
+        assert bad.status_code == 419
+        assert seen == []
+
+
 # ---------------------------------------------------------------------------
 # 4. Validation: MISSING, raw JSON fast path, authorize(), Phase 2 skip
 # ---------------------------------------------------------------------------

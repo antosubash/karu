@@ -17,8 +17,10 @@ from karu.httpclient.errors import HttpConnectionError, request_target
 from karu.httpclient.response import HttpResponse
 
 __all__ = [
+    "REDIRECT_LIMIT",
     "active_http_fake",
     "format_transport_error",
+    "limit_redirect_body",
     "max_retries_for",
     "merge_headers",
     "multipart_fields",
@@ -27,6 +29,9 @@ __all__ = [
     "send_with_retry",
     "stream_with_retry",
 ]
+
+REDIRECT_LIMIT = "karu_redirect_limit"
+"""The request extension with the bytes that the body of a followed redirect may have."""
 
 _URL_PARAM_RE = re.compile(r"\{([^{}]+)\}")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -96,13 +101,24 @@ def multipart_fields(data: Any) -> list[tuple[str, tuple[None, str]]]:
     return fields
 
 
+def _refuse_other_paths(template: str, url: str) -> None:
+    """Refuse parameters that make an empty, ``.`` or ``..`` segment, which changes the path."""
+    # Quoted values hold no "/", "?" or "#", so both paths have the same segments.
+    paths = (re.split(r"[?#]", each, maxsplit=1)[0].split("/") for each in (template, url))
+    for before, after in zip(*paths, strict=True):
+        if after != before and after in ("", ".", ".."):
+            raise ValueError(f"URL parameters can't make the path segment {after!r}.")
+
+
 def resolve_url(url: str, base_url: str, url_params: tuple[tuple[str, str], ...]) -> str:
     params = dict(url_params)
     if params:
+        template = url
         url = _URL_PARAM_RE.sub(
             lambda m: quote(params[m.group(1)], safe="") if m.group(1) in params else m.group(0),
-            url,
+            template,
         )
+        _refuse_other_paths(template, url)
     if url.startswith(("http://", "https://")) or not base_url:
         return url
     return f"{base_url.rstrip('/')}/{url.lstrip('/')}"
@@ -166,6 +182,13 @@ def prepare_request_kwargs(
     elif attachments:
         kwargs["files"] = list(attachments)
     return kwargs
+
+
+async def limit_redirect_body(raw: httpx2.Response) -> None:
+    """Read the body of a redirect that is followed up to the limit: httpx2 would read all of it."""
+    limit = raw.request.extensions.get(REDIRECT_LIMIT)
+    if limit is not None and raw.has_redirect_location:
+        await HttpResponse(raw, max_bytes=limit).aread()
 
 
 async def _read_bounded_response(raw: httpx2.Response, limit: int) -> HttpResponse:

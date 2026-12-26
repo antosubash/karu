@@ -132,7 +132,7 @@ class ModelUsers[U: Authenticatable]:
         db, field = self._resolve_db(), self._password_field
         return await self._rows.update(db, user, field, hashed_password, old=verified)
 
-    async def mark_email_as_verified(self, user: U) -> None:
+    async def mark_email_as_verified(self, user: U) -> bool:
         if not isinstance(user, MustVerifyEmail):
             raise TypeError(f"{type(user).__name__} must implement MustVerifyEmail.")
         self._require_own(user)
@@ -144,5 +144,10 @@ class ModelUsers[U: Authenticatable]:
             for field, value in after.items()
             if field not in before or before[field] != value
         }
-        if changes:
-            await self._rows.save(self._resolve_db(), user, changes)
+        if not changes or await self._rows.save(
+            self._resolve_db(), user, changes, unless_changed=self._email_field
+        ):
+            return True
+        for field in changes:
+            setattr(user, field, before.get(field))
+        return False

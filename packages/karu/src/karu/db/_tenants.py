@@ -14,8 +14,8 @@ from typing import Any, Literal, NamedTuple
 import sqlalchemy as sa
 from sqlalchemy.exc import DontWrapMixin
 from sqlalchemy.ext.asyncio import AsyncEngine
-from sqlalchemy.sql import operators
-from sqlalchemy.sql.compiler import DDLCompiler, SQLCompiler
+from sqlalchemy.sql import operators, visitors
+from sqlalchemy.sql.compiler import OPERATORS, DDLCompiler, SQLCompiler
 from sqlalchemy.sql.dml import UpdateBase
 from sqlalchemy.sql.elements import BindParameter, BooleanClauseList, False_, Grouping, Label
 from sqlalchemy.sql.selectable import SelectStatementGrouping
@@ -199,7 +199,24 @@ class _TenantCompiler(SQLCompiler):
             isinstance(part, False_) for clause in clauses for part in _and_parts(clause)
         ):
             self._levels[-1].finds_nothing = True
+        if len(clauses) > 1:
+            clauses = [_closed(clause) for clause in clauses]
         return super()._generate_delimited_and_list(clauses, **kw)
+
+    def _generate_delimited_list(self, elements: Any, separator: str, **kw: Any) -> Any:
+        """Write the parts of an ``and_()``, which can be in ON or in WHERE."""
+        if separator == OPERATORS[operators.and_]:
+            elements = [_closed(element) for element in elements]
+        return super()._generate_delimited_list(elements, separator, **kw)
+
+    def visit_grouping(self, grouping: Any, *args: Any, **kw: Any) -> Any:
+        text = super().visit_grouping(grouping, *args, **kw)
+        if not isinstance(grouping, _Closed):
+            return text
+        if not text[1:-1].strip():
+            return ""  # as without the brackets, where SQLAlchemy leaves an empty text() out
+        # A comment at the end of raw SQL must not take the bracket and what follows along.
+        return f"{text[:-1]}\n)" if "--" in text else text
 
     def _close(self, level: _Level) -> None:
         if level.finds_nothing:
@@ -237,6 +254,33 @@ def _name(level: _Level, source: Any, table: Any) -> None:
     table = _plain(table)
     if isinstance(table, sa.Table) and (model := table.info.get(OWNED)) is not None:
         level.named[_Place(_plain(source), table)] = model
+
+
+class _Closed(Grouping):
+    """A condition in parentheses because of the raw SQL in it."""
+
+
+def _closed(condition: Any) -> Any:
+    """Put a condition with raw SQL in parentheses.
+
+    SQLAlchemy doesn't, so an OR in ``text()`` would undo the conditions beside it, such as the one
+    for the current tenant or for rows that aren't deleted.
+    """
+    has_brackets = isinstance(condition, Grouping) and not _is_raw(condition)
+    if has_brackets or not any(map(_is_raw, visitors.iterate(condition))):
+        return condition
+    return _Closed(condition)
+
+
+def _is_raw(part: Any) -> bool:
+    """Return whether SQLAlchemy can't know which operators the SQL of ``part`` holds."""
+    if hasattr(type(part), "_compiler_dispatcher"):  # set by sqlalchemy.ext.compiler
+        return True
+    if isinstance(part, sa.BinaryExpression):
+        return isinstance(part.operator, operators.custom_op)
+    if isinstance(part, sa.UnaryExpression):
+        return isinstance(part.operator or part.modifier, operators.custom_op)
+    return isinstance(part, sa.TextClause) or getattr(part, "is_literal", False)
 
 
 def _and_parts(condition: Any) -> Iterator[Any]:

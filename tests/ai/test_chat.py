@@ -238,7 +238,10 @@ def _user(message: str, *texts: str) -> dict[str, Any]:
     return {"id": message, "role": "user", "parts": [{"type": "text", "text": t} for t in texts]}
 
 
-_DATA_URL = "data:text/plain;base64," + base64.b64encode(b"x" * 11).decode()
+def _text_file(media_type: str) -> list[dict[str, Any]]:
+    url = f"data:{media_type};base64," + base64.b64encode(b"x" * 11).decode()
+    part = {"type": "file", "mediaType": media_type, "url": url}
+    return [{"id": "a", "role": "user", "parts": [part]}]
 
 
 @pytest.mark.parametrize(
@@ -250,16 +253,12 @@ _DATA_URL = "data:text/plain;base64," + base64.b64encode(b"x" * 11).decode()
             [_user("a", "x" * 11), {"id": "b", "role": "assistant", "parts": []}],
             id="empty-answer-after",
         ),
-        pytest.param(
-            [
-                {
-                    "id": "a",
-                    "role": "user",
-                    "parts": [{"type": "file", "mediaType": "text/plain", "url": _DATA_URL}],
-                }
-            ],
-            id="text-file",
-        ),
+        pytest.param(_text_file("text/plain"), id="text-file"),
+        pytest.param(_text_file("Text/Plain"), id="text-file-in-capitals"),
+        pytest.param(_text_file("application/json;charset=utf-8"), id="json-file-with-charset"),
+        pytest.param(_text_file("application/yaml"), id="yaml-file"),
+        pytest.param(_text_file("application/x+yaml"), id="yaml-suffix-file"),
+        pytest.param(_text_file("application/toml"), id="toml-file"),
         pytest.param([{**_user("a", "x" * 11), "role": "system"}], id="system-role"),
     ],
 )

@@ -275,7 +275,8 @@ async def verify_email_request(
         return False
     provider = users if users is not None else request.app.users
     if isinstance(provider, EmailVerifier):
-        await provider.mark_email_as_verified(u)
+        if await provider.mark_email_as_verified(u) is False:
+            raise InvalidSignatureError("Verification link email hash mismatch.")
     else:
         u.mark_email_as_verified()
     dispatcher = events if events is not None else getattr(request.app, "events", None)

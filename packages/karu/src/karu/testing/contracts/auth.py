@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from karu.auth.contracts import Authenticatable
+from collections.abc import Awaitable, Callable
+
+from karu.auth.contracts import Authenticatable, EmailVerifier, MustVerifyEmail
 from karu.auth.users import Users
 from karu.testing.contracts._helpers import require_capability as check
 
@@ -20,8 +22,13 @@ async def contract_users_provider[U: Authenticatable](
     existing_email: str,
     missing_id: int | str = 999_999,
     missing_email: str = "missing-contract-user@example.test",
+    change_email: Callable[[U, str], Awaitable[object]] | None = None,
 ) -> None:
-    """Verify ``Users`` lookup, remember-token rotation, and password update semantics."""
+    """Verify ``Users`` lookup, remember-token rotation, and password update semantics.
+
+    For a provider that is an ``EmailVerifier`` too, pass an ``existing_user`` without a verified
+    address, and ``change_email(user, email)``, which stores another address for the user.
+    """
     check(isinstance(users, Users), "provider must satisfy karu.auth.Users")
     check(
         isinstance(existing_user, Authenticatable),
@@ -113,4 +120,36 @@ async def contract_users_provider[U: Authenticatable](
     check(
         replaced is False and reloaded is not None and reloaded.auth_password() == f"{new_hash}_3",
         "update_password(verified=...) must compare with the stored hash, not the one on the user",
+    )
+
+    if change_email is not None:
+        await _check_email_verifier(users, uid, change_email)
+
+
+async def _check_email_verifier[U: Authenticatable](
+    users: Users[U], uid: int | str, change_email: Callable[[U, str], Awaitable[object]]
+) -> None:
+    if not isinstance(users, EmailVerifier):
+        raise AssertionError("provider must have mark_email_as_verified()")
+
+    async def load() -> U:
+        user = await users.find_by_id(uid)
+        if user is None or not isinstance(user, MustVerifyEmail):
+            raise AssertionError("existing_user must satisfy karu.auth.MustVerifyEmail")
+        return user
+
+    async def is_verified() -> bool:
+        user = await load()
+        return isinstance(user, MustVerifyEmail) and user.has_verified_email()
+
+    check(not await is_verified(), "existing_user must not have a verified address yet")
+    before = await load()
+    await change_email(await load(), "changed-contract-user@example.test")
+    check(
+        await users.mark_email_as_verified(before) is False and not await is_verified(),
+        "mark_email_as_verified() must return False and store nothing after the address changed",
+    )
+    check(
+        await users.mark_email_as_verified(await load()) is not False and await is_verified(),
+        "mark_email_as_verified() must store the verification of the current address",
     )

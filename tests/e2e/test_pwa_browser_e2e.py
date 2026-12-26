@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import until
 
 from karu import Options, Routes
 from karu.pwa import PWA
@@ -143,10 +144,10 @@ async def test_a_page_that_is_no_longer_public_is_forgotten(
     async with live_server(_options(tmp_path, about=about)) as server:
         await _controlled(page, f"{server.url}/plain")
         await page.goto(f"{server.url}/about")
-        await page.wait_for_function(f"({_STORED})().then(all => all.includes('/about'))")
+        await until(page, f"({_STORED})().then(all => all.includes('/about'))")
         header["Cache_Control"] = "no-store"
         await page.goto(f"{server.url}/about")
-        await page.wait_for_function(f"({_STORED})().then(all => !all.includes('/about'))")
+        await until(page, f"({_STORED})().then(all => !all.includes('/about'))")
 
 
 async def test_turning_it_off_removes_the_worker(tmp_path: Path, browser_page: BrowserPage) -> None:
@@ -157,10 +158,10 @@ async def test_turning_it_off_removes_the_worker(tmp_path: Path, browser_page: B
     async with live_server(_options(tmp_path, PWA(enabled=False)), port=port) as server:
         await page.goto(f"{server.url}/about")
         await page.evaluate("navigator.serviceWorker.getRegistration().then(r => r?.update())")
-        await page.wait_for_function(
-            "navigator.serviceWorker.getRegistrations().then(all => all.length === 0)"
+        await until(
+            page, "navigator.serviceWorker.getRegistrations().then(all => all.length === 0)"
         )
-        await page.wait_for_function("caches.keys().then(names => names.length === 0)")
+        await until(page, "caches.keys().then(names => names.length === 0)")
 
 
 async def test_the_install_button_shows_when_the_browser_offers_it(
@@ -260,7 +261,7 @@ async def test_files_are_kept_apart_from_pages_and_stay_current(
         assert await page.evaluate(kept) == "one"
         text = "two"
         await page.evaluate(load, "/notes.css")
-        await page.wait_for_function(f"({kept})().then((text) => text === 'two')")
+        await until(page, f"({kept})().then((text) => text === 'two')")
 
         await page.goto(f"{server.url}/about")
         await page.evaluate("""() => Promise.all(Array.from({length: 120}, (_, number) =>

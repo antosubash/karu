@@ -14,6 +14,7 @@ from starlette.formparsers import FormParser, MultiPartException, MultiPartParse
 from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLargeError
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.json import decode_json
+from karu.web._json_size import check_json_values
 from karu.web._nested import as_index, dotted_paths, nest_pairs, split_key
 from karu.web.body import BoundedReceive, Limits
 from karu.web.input import InputTransform, apply_transforms, is_json_media_type
@@ -227,11 +228,13 @@ async def parse_form_data(
 async def decode_request_json(
     read_body: Callable[[], Awaitable[bytes]],
     transforms: Sequence[InputTransform],
+    limits: Limits,
 ) -> Any:
     """Read, decode, and transform a JSON request body."""
     raw = await read_body()
     if not raw:
         raise BadRequestError("Request body is empty.")
+    check_json_values(raw, limits.max_values)
     try:
         parsed = decode_json(raw)
     except ValueError as exc:

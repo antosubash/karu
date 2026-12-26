@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import until
 from pwa_helpers import LoginRoutes, People
 
 from karu import Options, Routes
@@ -405,7 +406,7 @@ async def test_a_page_of_a_remembered_user_keeps_no_form_as_a_guests(
         # An Inertia app learns with its next visit who it is for.
         await page.context.set_offline(False)
         await page.evaluate("document.dispatchEvent(new Event('inertia:navigate'))")
-        await page.wait_for_function("karuPwa.queue({url: '/x'}).then(() => true, () => false)")
+        await until(page, "karuPwa.queue({url: '/x'}).then(() => true, () => false)")
         assert "" not in {form["owner"] for form in await _stored(page)}
 
 
@@ -494,9 +495,7 @@ async def test_a_page_of_before_another_login_keeps_nothing(
         # An Inertia app stays on the same page, and learns who it is for with its next visit.
         await page.evaluate("document.dispatchEvent(new Event('inertia:navigate'))")
         mark = await other.evaluate("document.querySelector('meta[name=karu-user]').content")
-        await page.wait_for_function(
-            "karuPwa.queue({url: '/form-gone'}).then(() => true, () => false)"
-        )
+        await until(page, "karuPwa.queue({url: '/form-gone'}).then(() => true, () => false)")
         assert {form["owner"] for form in await _stored(page)} == {mark}
         # The page itself, when it is still on the old login, stays filled in.
         await other.goto(f"{server.url}/form")
@@ -546,6 +545,6 @@ async def test_turning_the_app_off_deletes_the_forms(
     async with live_server(options, port=port) as server:
         await page.goto(f"{server.url}/form")
         await page.evaluate("navigator.serviceWorker.getRegistration().then(r => r?.update())")
-        await page.wait_for_function(
-            "indexedDB.databases().then(all => all.every(({name}) => name !== 'karu-pwa'))"
+        await until(
+            page, "indexedDB.databases().then(all => all.every(({name}) => name !== 'karu-pwa'))"
         )

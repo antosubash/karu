@@ -131,6 +131,11 @@ async def test_csrf_mismatch_is_419_and_names_a_missing_session_cookie() -> None
         assert wrong.status_code == 419
         assert wrong.headers["x-karu-reason"] == "csrf-token-mismatch"
 
+        large = await client.post(
+            "/submit", headers=JSON, json={"_token": "bad", "x": [0] * 200_000}
+        )
+        assert large.status_code == 413
+
 
 # --- ledger#3: Throttle headers on raised errors -----------------------------------------------
 

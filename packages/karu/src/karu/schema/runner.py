@@ -55,7 +55,10 @@ class Schema:
         return online
 
     async def _run_concurrent_indexes(self, table: str, indexes: list[IndexDef]) -> None:
-        async with self.db.primary_engine.connect() as conn:
+        from karu.db.engine import open_connection
+
+        conn = await open_connection(self.db.primary_engine, self.db.dialect.name, read_only=False)
+        try:
             autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
             for idx in indexes:
                 idx_name = concurrent_index_name(table, idx)
@@ -66,6 +69,8 @@ class Schema:
                     .first()
                 )
                 verify_pg_index_row(idx_name, table, idx.unique, row)
+        finally:
+            await conn.close()
 
     async def _run_ddl(self, fn: Callable[[Any], Any], sql_hint: str) -> None:
         """Run ``fn(sync_conn)`` as a write and forget the column types it may have changed.

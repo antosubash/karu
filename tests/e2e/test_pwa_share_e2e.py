@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import until
 from pwa_helpers import LoginRoutes, People
 
 from karu import Options, Routes
@@ -175,4 +176,4 @@ async def test_files_nobody_took_are_deleted(
         await page.close()
         await other.context.set_offline(False)
         await other.goto(f"{server.url}/form")
-        await other.wait_for_function(f"({_COUNT})().then(count => count === 0)")
+        await until(other, f"({_COUNT})().then(count => count === 0)")

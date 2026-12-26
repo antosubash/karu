@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import os
 from typing import Any
@@ -15,6 +16,7 @@ __all__ = [
     "is_ci",
     "launch_chromium",
     "under_a_notch",
+    "until",
 ]
 
 # The browser reports calculated colors in the color space they were mixed in.
@@ -89,3 +91,13 @@ BUTTON_WITH_ANOTHER_ACCENT = """button => {
   document.documentElement.style.setProperty("--karu-accent", "rgb(153, 0, 0)");
   return getComputedStyle(button).backgroundColor;
 }"""
+
+
+async def until(page: Any, expression: str) -> None:
+    """Wait until the promise of ``expression`` resolves to true.
+
+    ``page.wait_for_function()`` stops at the promise itself, whatever it resolves to.
+    """
+    async with asyncio.timeout(10):
+        while not await page.evaluate(expression):
+            await asyncio.sleep(0.05)

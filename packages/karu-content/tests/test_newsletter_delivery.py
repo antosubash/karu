@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -206,3 +207,27 @@ async def test_the_sync_queue_sends_an_issue_in_one_job(monkeypatch: pytest.Monk
             assert len(set(_recipients(mails))) == len(mails.sent_messages()) == 150
         issue = await _issue(client, issue_id)
         assert (issue.status, issue.sent_count) == ("sent", 150)
+
+
+async def test_a_job_finds_the_issue_that_a_replica_does_not_have_yet(tmp_path: Path) -> None:
+    primary, replica = tmp_path / "primary.db", tmp_path / "replica.db"
+    env = {
+        "DB_URL": f"sqlite+aiosqlite:///{primary}",
+        "DB_READ_URLS": f"sqlite+aiosqlite:///{replica}",
+        "QUEUE_DRIVER": "database",
+    }
+    options = app_options(extra_env=env)
+    options = replace(options, migrations=(*options.migrations, queue_migration()))
+    async with Browser(options) as client:
+        (await client.command().run("migrate")).assert_success()
+        # The replica keeps the empty tables, as one that lags behind would.
+        source, target = sqlite3.connect(primary), sqlite3.connect(replica)
+        with source, target:
+            source.backup(target)
+        source.close()
+        target.close()
+        with MailFake(client.app.mail) as mails:
+            await _dispatch(client, await _add_issue(client, subscribers=2))
+            await _work(client)
+
+        assert len(mails.sent_messages()) == 2

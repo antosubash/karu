@@ -435,6 +435,7 @@ async def send_newsletter_issue(issue_id: int) -> None:
     inline = app.queue.runs_inline()
     stop_at = None if inline else time.monotonic() + _RUN_SECONDS
 
+    db.current().use_writer()  # a replica may not have the issue yet
     async with db.session(read_only=True) as session:
         issue = await session.get(NewsletterIssue, issue_id)
         if issue is None or issue.status != "sending":

@@ -86,7 +86,7 @@ Links to files outside the content directory are skipped with an error, and so a
 - **One-click unsubscribe:** Every newsletter issue includes signed `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058).
 - **Queued idempotent delivery:** Dispatching an issue creates unique `(issue_id, subscriber_id)` delivery rows and runs `content.send_newsletter_issue` on `karu.queue`. Each job sends mails for about 30 seconds and then queues the next one, so an issue can have any number of subscribers and other jobs get their turn. `QUEUE_TIMEOUT` doesn't apply to it.
 - **No mail twice:** A delivery that fails, takes longer than 60 seconds or is interrupted counts as `failed` and is not sent again, because the mail may have arrived. If a worker is killed, the mail it was sending counts as failed after five minutes, and the issue then ends.
-- **Queue driver:** Use `QUEUE_DRIVER=database` or `redis` and run `queue:work`. The default `sync` driver sends the whole issue during the request, for at most an hour, and doesn't go on after a restart. If an issue stays `sending`, because its job failed for good or was lost, continue it with `queue:retry` or by dispatching `send_newsletter_issue(issue_id)` again.
+- **Queue driver:** Use `QUEUE_DRIVER=database` or `redis` and run `queue:work`. The default `sync` driver sends the whole issue during the request, for at most an hour, and doesn't go on after a restart. If an issue stays `sending`, because its job failed for good or was lost, continue it with `queue:retry` or by dispatching `send_newsletter_issue(issue_id)` again. On `sync`, nothing looks again on its own: if the issue is still `sending` afterwards, dispatch it once more after five minutes.
 
 ## CLI commands
 

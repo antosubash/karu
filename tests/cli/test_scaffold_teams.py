@@ -83,6 +83,8 @@ def test_a_team_gets_records_of_its_own_as_the_readme_says(tmp_path: Path) -> No
     target = scaffold_app("demo", dest_dir=tmp_path, jinja=True, auth=True, teams=True)
     made = cli(target, "make:model", "Project", "name:string", "--team", "-m", "-f")
     assert made.returncode == 0, made.stdout + made.stderr
+    unmigrated = cli(target, "make:model", "Label", "--team", "--dir=spare")
+    assert 't.ulid("team_id")' in unmigrated.stdout
     refused = cli(target, "make:model", "Task", "team:string", "--team")
     assert refused.returncode == 1
 

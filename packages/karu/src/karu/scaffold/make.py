@@ -197,7 +197,7 @@ class MakeModelCommand:
         table = c.params["table"] or plural(snake)
         team = c.params["team"]
         if team and find_spec("karu_teams") is None:
-            c.error("--team needs karu-teams: run uv add karu-teams first.")
+            c.error("--team needs karu-teams, with TeamsPackage turned on in app/bootstrap.py.")
             return 1
         if team and name == "User":
             c.error("An account belongs to no single team: leave out --team.")
@@ -241,6 +241,8 @@ class MakeModelCommand:
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
             if not write_new_file(c, factory_path, factory):
                 return 1
+        if team and not c.params["migration"]:
+            c.info(f"Its migration needs: {_TEAM_COLUMN.strip()}")
         if c.params["migration"]:
             clock = getattr(c.app, "clock", None)
             now = clock.now() if clock is not None else date_now()

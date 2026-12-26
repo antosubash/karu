@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.auth import user
-from karu.dates import app_timezone
+from karu.dates import app_timezone, from_wall_time, to_datetime_local
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.view import view
@@ -47,27 +46,17 @@ def _studio_nav(request: Request, active: str) -> dict[str, Any]:
     }
 
 
-def _schedule_input_value(moment: datetime | None) -> str:
-    """Return ``moment`` as ``<input type="datetime-local">`` takes it, in ``APP_TIMEZONE``."""
-    if moment is None:
-        return ""
-    with suppress(OverflowError):  # the end of year 9999, ahead of UTC: left as stored
-        moment = moment.astimezone(app_timezone())
-    return moment.replace(tzinfo=None).isoformat(timespec="minutes")
-
-
 def _read_publish_at(raw: str, errors: dict[str, str]) -> datetime | None:
     """Read the schedule field. A time without a zone is in ``APP_TIMEZONE``."""
     text = raw.strip()
     if not text:
         return None
     try:
-        moment = datetime.fromisoformat(text)
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=app_timezone())
-        return moment.astimezone(UTC)
-    except (ValueError, OverflowError):
-        errors["publish_at"] = _("“{value}” is not a date and time.").format(value=text[:40])
+        return from_wall_time(datetime.fromisoformat(text)).astimezone(UTC)
+    except (ValueError, OverflowError):  # unreadable, or a time the clocks skip
+        errors["publish_at"] = _("“{value}” is not a date and time in {zone}.").format(
+            value=text[:40], zone=app_timezone()
+        )
         return None
 
 
@@ -329,7 +318,6 @@ async def edit(request: Request) -> Response:
             "selected_tags": set(selected_names),
             "tags_csv": ", ".join(selected_names),
             "field_values": entry.fields or {},
-            "schedule_value": _schedule_input_value(entry.publish_at),
             "public_url": entry_public_url(entry, collection),
             "errors": {},
             "form_action": address("entries.update", entry.id),
@@ -376,8 +364,9 @@ async def update(request: Request) -> Response:
             cover_image = _read_cover_image(cover_raw, errors)
             _check_tags(tag_names, errors)
             # An untouched field keeps the stored moment, with its seconds.
-            if publish_at_raw and publish_at_raw == _schedule_input_value(entry.publish_at):
-                publish_at = entry.publish_at
+            planned = entry.publish_at
+            if planned is not None and publish_at_raw == to_datetime_local(planned):
+                publish_at = planned
             else:
                 publish_at = _read_publish_at(publish_at_raw, errors)
 

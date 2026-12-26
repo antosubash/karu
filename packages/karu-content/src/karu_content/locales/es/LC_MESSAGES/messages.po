@@ -612,8 +612,8 @@ msgstr "debe ser una dirección de correo válida."
 msgid "Scheduled for {when}"
 msgstr "Programado para {when}"
 
-msgid "“{value}” is not a date and time."
-msgstr "“{value}” no es una fecha y hora."
+msgid "“{value}” is not a date and time in {zone}."
+msgstr "“{value}” no es una fecha y hora en {zone}."
 
 msgid "Enter an address that starts with https://, http:// or /, at most 500 characters."
 msgstr "Escriba una dirección que empiece por https://, http:// o /, de 500 caracteres como máximo."

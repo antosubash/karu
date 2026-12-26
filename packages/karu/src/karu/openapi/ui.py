@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from karu._internal.json import encode_client_json, html_safe_json_dumps
@@ -45,6 +46,17 @@ _SCALAR_JS = _cdn_attributes(
 )
 
 
+#: Scalar's own buttons and reports to its maker, which have no place in an app's reference.
+_SCALAR_SETTINGS = MappingProxyType(
+    {
+        "showDeveloperTools": "never",
+        "agent": {"disabled": True},
+        "hideClientButton": True,
+        "telemetry": False,
+    }
+)
+
+
 def render_swagger_ui(*, title: str, spec_url: str) -> str:
     """Render a Swagger UI HTML page pointing at ``spec_url``."""
     safe_title = html_lib.escape(title, quote=True)
@@ -55,6 +67,7 @@ def render_swagger_ui(*, title: str, spec_url: str) -> str:
         "<head>\n"
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '  <meta name="color-scheme" content="light dark">\n'
         f"  <title>{safe_title} - Swagger UI</title>\n"
         f'  <link rel="stylesheet" {_SWAGGER_CSS}>\n'
         "</head>\n"
@@ -62,6 +75,10 @@ def render_swagger_ui(*, title: str, spec_url: str) -> str:
         '  <div id="swagger-ui"></div>\n'
         f"  <script {_SWAGGER_JS}></script>\n"
         "  <script>\n"
+        "    // Swagger UI has its dark colors behind a class.\n"
+        '    if (window.matchMedia("(prefers-color-scheme: dark)").matches) {\n'
+        '      document.documentElement.classList.add("dark-mode");\n'
+        "    }\n"
         "    window.onload = function () {\n"
         "      window.ui = SwaggerUIBundle({\n"
         f"        url: {safe_spec_url},\n"
@@ -81,7 +98,7 @@ def render_scalar_ui(*, title: str, spec_url: str) -> str:
     """Render a Scalar API Reference HTML page pointing at ``spec_url``."""
     safe_title = html_lib.escape(title, quote=True)
     safe_attr_url = html_lib.escape(spec_url, quote=True)
-    safe_config = html_safe_json_dumps({"spec": {"url": spec_url}})
+    safe_config = html_safe_json_dumps(dict(_SCALAR_SETTINGS))
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'

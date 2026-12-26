@@ -180,7 +180,16 @@
   }
 
   async function keep(
-    { url, method = "POST", data = {}, label = "", id = crypto.randomUUID(), page, corrects },
+    {
+      url,
+      method = "POST",
+      data = {},
+      label = "",
+      id = crypto.randomUUID(),
+      page,
+      about,
+      corrects,
+    },
     fields,
   ) {
     const opens = page && new URL(page, document.baseURI);
@@ -191,7 +200,7 @@
     const verb = method.toUpperCase();
     if (target.origin !== location.origin) throw new TypeError("Only forms of this site can wait.");
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
-    const form = { id, url: target.href, method: verb, label, page: opens?.href, fields };
+    const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
     Object.assign(form, encode(data));
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
@@ -232,6 +241,15 @@
      * With `corrects`, the id of a refused form, this one takes its place. If that one was sent or
      * deleted meanwhile, the error's `name` is "SettledError". */
     queue: (form) => queue(form),
+
+    /** For Karu's own scripts: what a form of the page is about, such as a line of a table. */
+    aboutOf: (form) =>
+      JSON.stringify(
+        Array.from(form.elements)
+          .filter(({ type, name }) => type === "hidden" && name && name !== "_token")
+          .map(({ name, value }) => [name, value])
+          .sort(),
+      ),
 
     /** The forms of the signed-in user that are waiting or were refused, oldest first.
      *
@@ -391,12 +409,15 @@
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
     const page = location.href;
+    const about = pwa.aboutOf(form);
+    // A message about an earlier correction would hide what comes of this form.
+    if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
     const { pwaCorrects: corrects } = form.dataset;
     if (corrects) {
       // Always through the worker, which puts it in the place of the refused one at once.
       let state = null;
       try {
-        const id = await queue({ corrects, url, data, label, page }, fields);
+        const id = await queue({ corrects, url, data, label, page, about }, fields);
         leave(form, { id, url, data });
       } catch (error) {
         if (error.name !== "SettledError") throw error;
@@ -411,7 +432,7 @@
     if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
     let id;
     try {
-      id = await queue({ url, data, label, page }, fields);
+      id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
       if (connected) return pass(form, button); // there is no room to queue behind the others
       throw error;

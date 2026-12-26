@@ -22,12 +22,8 @@
   /** Find the form in this page. Its hidden fields must be the same, because they say what it is
    *  about, such as a line of a table. In another one, a correction would change the wrong thing. */
   function find(refused) {
-    const isSame = (form) =>
-      Array.from(form.elements)
-        .filter(({ type, name }) => type === "hidden" && name && name !== "_token")
-        .every(({ name, value }) => valuesOf(refused, name).includes(value));
     return Array.from(document.querySelectorAll("form[data-pwa-queue]")).find(
-      (form) => sendsTo(form, refused.url) && isSame(form),
+      (form) => sendsTo(form, refused.url) && pwa.aboutOf(form) === refused.about,
     );
   }
 
@@ -88,9 +84,11 @@
     }
   }
 
+  let toldAt = null;
   function tell(state, { errors, message }) {
     const reasons = Object.values(errors ?? {}).flat().map(String);
     if (!reasons.length && message) reasons.push(message);
+    toldAt = withoutHash(location.href);
     pwa.update({ correcting: Object.freeze({ state, reasons }) });
   }
 
@@ -119,7 +117,7 @@
   };
 
   let opened = JSON.parse(sessionStorage.getItem(OPENED));
-  let wasFound = false;
+  let foundAt = null; // the page of the refused form, once it is open
 
   /** The refused form that this page was opened for, or null. Asked for anew each time, because
    *  in an Inertia app the page and the user change without a new document. */
@@ -129,7 +127,7 @@
       ({ id, state, isOfThisVisit }) => id === opened?.id && state === "refused" && isOfThisVisit,
     );
     if (!refused || !isHere(refused)) return null; // the login page comes first, for example
-    wasFound = true;
+    foundAt = withoutHash(refused.page);
     sessionStorage.removeItem(OPENED);
     return refused;
   }
@@ -142,8 +140,10 @@
   };
 
   document.addEventListener("inertia:navigate", () => {
-    if (wasFound) opened = null; // the person has moved on
-    if (pwa.state.correcting) pwa.update({ correcting: null });
+    // Inertia also says this for the page that was opened, when the person hasn't moved on yet.
+    const now = withoutHash(location.href);
+    if (foundAt !== null && foundAt !== now) opened = null;
+    if (pwa.state.correcting && toldAt !== now) pwa.update({ correcting: null });
   });
   document.addEventListener("karu:queued", ({ target }) => {
     if (target.matches?.("form")) unmark(target);

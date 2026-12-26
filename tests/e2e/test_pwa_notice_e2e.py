@@ -36,7 +36,9 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <option value="2">By post</option></select></label>
 <fieldset disabled><label>Not sent <input name="off" value="x"></label></fieldset>
 <input type="submit" value="Order"></form>
-{% if lines %}{% for line in lines %}<form method="post" action="/orders" data-pwa-queue="Line">
+{% if lines %}<form method="post" action="/orders" data-pwa-queue="New line">
+<input name="item" aria-label="New line"></form>
+{% for line in lines %}<form method="post" action="/orders" data-pwa-queue="Line">
 <input type="hidden" name="version" value="{{ line }}"><input name="item" aria-label="{{ line }}">
 <button>Save {{ line }}</button></form>{% endfor %}{% endif %}
 {% if own %}<div data-pwa-queue-status="waiting" hidden>The page says it</div>
@@ -388,6 +390,8 @@ async def test_a_script_corrects_a_form_of_its_own(
         await page.wait_for_function("window.karuPwa?.toCorrect !== undefined")
         refused = await page.evaluate("karuPwa.toCorrect()")
         assert refused["data"] == {"a": [1]}
+        # Inertia says this for the first page too.
+        await page.evaluate("document.dispatchEvent(new Event('inertia:navigate'))")
         assert await page.evaluate("karuPwa.toCorrect()") == refused  # React asks twice
         correction = {"url": "/raw", "data": {"a": [2]}, "corrects": refused["id"]}
         await page.evaluate("form => karuPwa.queue(form)", correction)
@@ -434,6 +438,7 @@ async def test_a_correction_never_goes_into_the_form_of_something_else(
         await page.get_by_role("button", name="Correct").click()
         await page.get_by_text("This form is not on its page any more.").wait_for()
         assert await page.get_by_label("one").input_value() == ""
+        assert await page.get_by_label("New line").input_value() == ""
         assert len(await page.evaluate("karuPwa.queued()")) == 1
 
 
@@ -465,8 +470,10 @@ async def test_a_correction_of_something_sent_meanwhile_asks_first(
         await page.get_by_text("What this corrects has been sent or deleted.").wait_for()
         assert await page.get_by_label("Item").input_value() == "milk"
         assert shop.got == ["tea"]
-        async with page.expect_navigation():
-            await page.get_by_role("button", name="Order", exact=True).click()
+        await _order_offline(page, "milk")
+        await page.get_by_text("It is sent when").wait_for()
+        await page.context.set_offline(False)
+        await page.get_by_text("What you saved offline is sent.").wait_for()
         assert shop.got == ["tea", "milk"]
 
 

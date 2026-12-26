@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karu.web import BUILT_IN_STYLE_SOURCE
+
 from karu_pages.csp import page_csp
 
 

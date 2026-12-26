@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from starlette.datastructures import Headers, MutableHeaders
@@ -522,7 +523,11 @@ async def test_trust_hosts_security_headers_and_cache_headers() -> None:
             ]
         )
     )
-    kernel_prod = web.Kernel(FakeApp(), compiled, stacks_prod)
+    kernel_prod = web.Kernel(
+        FakeApp(logger=Mock()),
+        compiled,
+        stacks_prod,
+    )
 
     # Untrusted host rejected with 400
     status, _, _, _ = await _run_asgi(

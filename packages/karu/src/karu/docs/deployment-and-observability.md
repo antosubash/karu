@@ -82,7 +82,7 @@ docker run --env-file production.env -p 8000:8000 my-app
 1. **Environment and key:**
    - `APP_ENV=production` (the default when unset) and `APP_DEBUG=false`
    - In production, the web server, `reverb:start`, `queue:work`, `schedule:work`, `schedule:run` and your own commands with `with_ticks` don't start without `APP_KEY`. An app with migrations or a database-backed driver also needs `DB_URL`; name `sqlite+aiosqlite:///storage/karu.db` to keep SQLite, on a disk that outlives the container. One-off commands such as `migrate` are not held to this.
-   - `APP_URL=https://example.com` (used by `TrustHosts`, signed URLs, and email links)
+   - `APP_URL=https://example.com` (used by `TrustHosts`, signed URLs, and email links). A wrong one answers `400` to every request and logs `http.untrusted_host`, while `/ready` stays `200`.
    - Generate `APP_KEY` via `karu key:generate --show`. To rotate keys without invalidating existing sessions or encrypted columns, move the old key into comma-separated `APP_PREVIOUS_KEYS`.
 2. **Reverse proxy headers:**
    - `TRUSTED_PROXIES` defaults to empty `()` (fail-closed). Set it to the exact IP addresses or CIDRs of your reverse proxies (e.g. `TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8`). Avoid `*` in production (logs `security.trusted_proxies_wildcard`).

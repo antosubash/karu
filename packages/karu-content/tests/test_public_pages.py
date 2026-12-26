@@ -377,5 +377,5 @@ async def test_videos_play_from_the_hosts_the_builder_allows() -> None:
             response = await client.get(address)
             response.assert_ok()
             policy = response.headers["content-security-policy"]
-            assert "frame-src https://player.vimeo.com;" in policy, address
+            assert "frame-src 'self' https://player.vimeo.com;" in policy, address
             assert response.headers["x-frame-options"] == framed, address

@@ -501,6 +501,9 @@ def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]
             target = key.column
         except NoReferencedTableError:  # the app has no model for that table
             continue
+        # A child model with a table of its own has the key of its parent. That is one record.
+        if target in column.property.columns:
+            continue
         if target.primary_key and target.table in by_table:
             return by_table[target.table]
     return None

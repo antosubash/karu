@@ -195,55 +195,83 @@ def _owned_tables() -> dict[Any, type[Any]]:
     return found
 
 
+@dataclass(frozen=True, slots=True)
+class _Reference:
+    """What a column of one record says about another record that has a tenant."""
+
+    target: sa.Column[Any]
+    beside: frozenset[sa.Column[Any]]
+    """The other columns that are needed to name the record."""
+
+
 def owned_target(column: Any) -> tuple[type[Any], str] | None:  # noqa: ANN401 - an attribute
-    """Return the tenant's model that a foreign key refers to, and the attribute in it.
+    """Return the tenant's model that a column refers to, and the attribute in it.
 
     It finds models that the panel doesn't show, whose records a form can refer to by their key.
     """
     owned = _owned_tables()
-    for key in getattr(column, "foreign_keys", ()):
-        try:
-            target = key.column
-        except NoReferencedTableError:  # the app has no model for that table
-            continue
-        if model := owned.get(target.table):
-            return model, sa.inspect(model).get_property_by_column(target).key
+    for reference in _references(column, owned):
+        model = owned[reference.target.table]
+        return model, sa.inspect(model).get_property_by_column(reference.target).key
     return None
 
 
 def why_unchecked(model: type[Any], column: Any) -> str | None:  # noqa: ANN401 - an attribute
     """Return why the panel can't keep a reference in the tenant of its record, or None if it can.
 
-    The panel compares one column with a record of the tenant. So it can check a foreign key with
-    that column alone, or with the tenant beside it, which the database compares.
+    The panel compares one column with a record of the tenant. So it can check a column that names
+    the record alone, or with the tenant beside it, which the database compares.
     """
-    if (target := owned_target(column)) is None:
+    owned = _owned_tables()
+    if not (references := _references(column, owned)):
         return None
-    own, owned = sa.inspect(model).columns[tenant_of(model)], _owned_tables()
-    keys = [key for key in column.foreign_keys if _refers_to(owned, key)]
-    if len(keys) > 1:
+    if len({reference.target for reference in references}) > 1:
         return "it refers to several models with a tenant"
-    others = [each for each in keys[0].constraint.columns if each is not keys[0].parent]
-    if others not in ([], [own]):
+    own = sa.inspect(model).columns[tenant_of(model)]
+    if not any(reference.beside <= {own} for reference in references):
         return "it is only a part of the key that names a record"
-    theirs = sa.inspect(target[0]).columns[tenant_of(target[0])]
+    target = owned[references[0].target.table]
+    theirs = sa.inspect(target).columns[tenant_of(target)]
     if _python_type(own) is not _python_type(theirs):
         return "its tenant has a key of another type, so it is another kind of tenant"
     return None
 
 
-def _refers_to(tables: Mapping[Any, type[Any]], key: sa.ForeignKey) -> bool:
-    try:
-        return key.column.table in tables
-    except NoReferencedTableError:  # the app has no model for that table
-        return False
+def _references(column: Any, owned: Mapping[Any, type[Any]]) -> list[_Reference]:  # noqa: ANN401
+    """Return what a column refers to, by its foreign keys and by the relations of the models.
+
+    A relation can name a column that has no ``ForeignKey``, from either of its two sides.
+    """
+    mine, found = frozenset(column.property.columns), list[_Reference]()
+    for key in (key for each in mine for key in each.foreign_keys):
+        try:
+            target = key.column
+        except NoReferencedTableError:  # the app has no model for that table
+            continue
+        # A child model with a table of its own has the key of its parent. That is one record.
+        if target.table in owned and target not in mine:
+            constraint = key.constraint
+            beside = () if constraint is None else constraint.columns
+            found.append(_Reference(target, frozenset(beside) - {key.parent}))
+    mappers = {each for model in owned.values() for each in sa.inspect(model).self_and_descendants}
+    for mapper in mappers:
+        for relation in mapper.relationships:
+            for pairs in (relation.synchronize_pairs, relation.secondary_synchronize_pairs):
+                for target, source in pairs or ():
+                    if source in mine and target.table in owned and target not in mine:
+                        beside = {each for _target, each in pairs} - {source}
+                        found.append(_Reference(target, frozenset(beside)))
+    return found
 
 
 def _python_type(column: sa.Column[Any]) -> Any:  # noqa: ANN401 - of a value
+    kind = column.type
+    while isinstance(kind, sa.TypeDecorator):  # it doesn't say what the type below it does
+        kind = kind.impl_instance
     try:
-        return column.type.python_type
+        return kind.python_type
     except NotImplementedError:  # a type of the app that doesn't say
-        return type(column.type)
+        return type(kind)
 
 
 async def save(session: AsyncSession, *, of_tenants: bool) -> None:

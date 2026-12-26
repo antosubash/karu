@@ -8,7 +8,14 @@ import pytest
 import sqlalchemy as sa
 from karu import db, orm
 from karu.validation import Email, MinLen, Unique, field
-from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    column_property,
+    foreign,
+    mapped_column,
+    relationship,
+)
 from tenant_app import (
     COMPANIES,
     Base,
@@ -26,7 +33,7 @@ from tenant_app import (
     rows_of,
 )
 
-from karu_admin import Upload, in_tenant
+from karu_admin import Resource, Upload, anyone, in_tenant
 from karu_admin.resources import sections_of
 
 
@@ -121,6 +128,73 @@ class Either(CompanyOwned, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     ref: Mapped[int] = mapped_column(sa.ForeignKey("customers.id"), sa.ForeignKey("products.id"))
+
+
+class Related(CompanyOwned, Base):
+    """Says what its columns refer to with relations only, once from each side."""
+
+    __tablename__ = "related"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    product_id: Mapped[int]
+    order_id: Mapped[int]
+    product: Mapped[Product] = relationship(
+        primaryjoin=lambda: foreign(Related.product_id) == Product.id, init=False
+    )
+
+
+class RelatedOrder(CompanyOwned, Base):
+    __tablename__ = "related_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    related: Mapped[list[Related]] = relationship(
+        primaryjoin=lambda: foreign(Related.order_id) == RelatedOrder.id, init=False
+    )
+
+
+class Twice(CompanyOwned, Base):
+    """Names one order with two foreign keys, one of them with the company in it."""
+
+    __tablename__ = "twice"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(["company_id", "order_id"], ["orders.company_id", "orders.id"]),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    order_id: Mapped[int] = mapped_column(sa.ForeignKey("orders.id"))
+
+
+class CompanyKey(sa.TypeDecorator[int]):
+    impl = sa.Integer
+    cache_ok = True
+
+
+class Typed(CompanyOwned, Base):
+    """Has a type of the app for the key of the company, over the same one of the database."""
+
+    __tablename__ = "typed"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    company_id: Mapped[int] = mapped_column(CompanyKey, init=False)
+    product_id: Mapped[int] = mapped_column(sa.ForeignKey("products.id"))
+
+
+class Asset(CompanyOwned, Base):
+    """Has a key that people choose."""
+
+    __tablename__ = "assets"
+    __mapper_args__ = {"polymorphic_on": "kind", "polymorphic_identity": "asset"}  # noqa: RUF012
+
+    code: Mapped[str] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(init=False)
+
+
+class Truck(Asset):
+    __tablename__ = "trucks"
+    __mapper_args__ = {"polymorphic_identity": "truck"}  # noqa: RUF012
+
+    code: Mapped[str] = mapped_column(sa.ForeignKey("assets.code"), primary_key=True)
+    wheels: Mapped[int]
 
 
 class Named(orm.TenantOwned, Base):
@@ -457,6 +531,31 @@ def test_a_reference_that_cannot_be_checked_stops_the_app(model: Any, names: Any
     with pytest.raises(ValueError, match=rf"{names[0]} stays in the tenant of the record: .*{why}"):
         sections_of([open_to_all(model)])
     assert sections_of([open_to_all(model, across_tenants=names)])
+
+
+@pytest.mark.parametrize("model", [Twice, Typed])
+def test_a_reference_that_can_be_checked_does_not_stop_the_app(model: Any) -> None:
+    assert sections_of([Resource(model, can_view=anyone, can_edit=anyone)])
+
+
+async def test_a_relation_without_a_foreign_key_is_a_reference_too(database: str) -> None:
+    async with panel(database, COMPANIES, open_to_all(Related)) as client:
+        await _create_tables(Product, RelatedOrder, Related)
+        for company in (1, 2):
+            with in_company(company):
+                async with db.session() as session:
+                    session.add_all([Product(name=f"Product {company}"), RelatedOrder()])
+        for product, order, status in (("2", "1", 422), ("1", "2", 422), ("1", "1", 303)):
+            data = {"company_id": "1", "product_id": product, "order_id": order}
+            (await client.post("/admin/data/related/new", data=data)).assert_status(status)
+
+
+@pytest.mark.parametrize("more", [(), (open_to_all(Asset),)])
+async def test_the_key_of_a_child_model_refers_to_nothing(more: Any, database: str) -> None:
+    async with panel(database, COMPANIES, open_to_all(Truck), *more) as client:
+        await _create_tables(Asset, Truck)
+        data = {"company_id": "1", "code": "a", "wheels": "4"}
+        (await client.post("/admin/data/trucks/new", data=data)).assert_status(303)
 
 
 def test_a_reference_across_tenants_is_one() -> None:

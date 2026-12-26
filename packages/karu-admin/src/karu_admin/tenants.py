@@ -38,6 +38,12 @@ __all__ = [
 
 _UNIQUE_CONSTRAINTS = (sa.PrimaryKeyConstraint, sa.UniqueConstraint)
 
+_KEEP_OPTIONS = ("joined", "selectin")
+"""The ways to load a relation that pass on the options for what comes after it in every case.
+
+``"subquery"`` can drop them. A relation that is loaded in any other way is left out as a whole.
+"""
+
 _MOST_FLUSHES = 100
 """When SQLAlchemy gives up too, on hooks that never stop changing records."""
 
@@ -97,7 +103,8 @@ def _cuts(
     target = relation.mapper
     children = [mapper for mapper in target.self_and_descendants if mapper is not target]
     if (
-        _joins_tenants(relation, owned)
+        relation.lazy not in _KEEP_OPTIONS
+        or _joins_tenants(relation, owned)
         or target in above  # it would go round in a circle
         or relation.entity is not target  # options can't name what an alias leads to
         or any(_leads_to_tenants(child, owned, set()) for child in children)
@@ -214,7 +221,7 @@ def is_same_kind(one: type[Any], other: type[Any]) -> bool:
     """
     if _mixin(one) == _mixin(other):
         return True
-    mine, theirs = _tenants_keys(one), _tenants_keys(other)
+    mine, theirs = _tenants_tables(one), _tenants_tables(other)
     return not mine or not theirs or not mine.isdisjoint(theirs)
 
 
@@ -224,13 +231,13 @@ def _mixin(model: type[Any]) -> list[type[Any]]:
     return [next(cls for cls in model.__mro__ if name in vars(cls)) for name in names]
 
 
-def _tenants_keys(model: type[Any]) -> set[str]:
-    """Follow the foreign keys of the tenant's column to the key of the tenant itself.
+def _tenants_tables(model: type[Any]) -> set[Any]:
+    """Follow the foreign keys of the tenant's column to the table of the tenant itself.
 
     They can take a detour: ``(company_id, order_id)`` can refer to an order, and only the order's
     ``company_id`` to the company. This is empty if they don't end at a column that names one row.
     """
-    found, seen = set[str](), set[Any]()
+    found, seen = set[Any](), set[Any]()
     queue: list[Any] = [sa.inspect(model).columns[tenant_of(model)]]
     while queue:
         column = queue.pop()
@@ -238,7 +245,7 @@ def _tenants_keys(model: type[Any]) -> set[str]:
             continue
         seen.add(column)
         if not column.foreign_keys and _names_one_row(column):
-            found.add(f"{column.table.fullname}.{column.name}")
+            found.add(column.table)  # and not the column: it can have an address beside its id
         for key in column.foreign_keys:
             with suppress(NoReferenceError):  # the app has no model for that table
                 queue.append(key.column)
@@ -248,6 +255,8 @@ def _tenants_keys(model: type[Any]) -> set[str]:
 def _names_one_row(column: sa.Column[Any]) -> bool:
     """Return whether no two rows of its table can have the same value in a column."""
     table = column.table
+    if not isinstance(table, sa.Table):
+        return False
     unique = [c.columns for c in table.constraints if isinstance(c, _UNIQUE_CONSTRAINTS)]
     unique += [index.columns for index in table.indexes if index.unique]
     return any(list(columns) == [column] for columns in unique)

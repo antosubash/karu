@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 from karu import db, orm
 from karu.validation import Email, MinLen, Unique, field
-from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship
 from tenant_app import (
     COMPANIES,
     Base,
@@ -279,6 +279,20 @@ class Match(orm.TenantOwned, Base):
         raise orm.TenantError("No club was chosen.")
 
 
+class Player(orm.TenantOwned, Base):
+    """Belongs to a club by its id."""
+
+    __tablename__ = "players"
+    __tenant_column__ = "club_id"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    club_id: Mapped[int] = mapped_column(sa.ForeignKey("clubs.id"))
+
+    @classmethod
+    def current_tenant(cls) -> int:
+        raise orm.TenantError("No club was chosen.")
+
+
 class Street(Base):
     """A shared row that only brings rows of tenants while it is deleted."""
 
@@ -424,6 +438,7 @@ def test_the_kind_of_a_tenant() -> None:
         (Desk, Office),
         (Unknown, Product),  # nobody knows, so it is checked
         (Unknown, Desk),
+        (Match, Player),  # one names the club by its address
     ]
     for one, other in same:
         assert is_same_kind(one, other)
@@ -478,6 +493,50 @@ async def test_a_shared_record_comes_without_what_leads_to_tenants(database: str
         for key in (1, 2):
             (await client.post(f"/admin/data/areas/delete/{key}")).assert_status(303)
         assert await rows_of(Area) == []
+
+
+@pytest.mark.parametrize("second", ["joined", "selectin", "subquery", "immediate"])
+@pytest.mark.parametrize("first", ["joined", "selectin", "subquery", "immediate"])
+async def test_no_way_to_load_relations_reaches_tenants(first: Any, second: Any) -> None:
+    class Own(orm.Model, DeclarativeBase):
+        pass
+
+    class First(Own):
+        __tablename__ = "first"
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        name: Mapped[str]
+        seconds: Mapped[list[Second]] = relationship(lazy=first, init=False)
+
+    class Second(Own):
+        __tablename__ = "second"
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        first_id: Mapped[int] = mapped_column(sa.ForeignKey("first.id"))
+        thirds: Mapped[list[Third]] = relationship(lazy=second, init=False)
+
+    class Third(Own):
+        __tablename__ = "third"
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        second_id: Mapped[int] = mapped_column(sa.ForeignKey("second.id"))
+        rows: Mapped[list[Row]] = relationship(lazy="selectin", init=False)
+
+    class Row(orm.TenantOwned, Own):
+        __tablename__ = "rows"
+        __tenant_column__ = "owner"
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        owner: Mapped[int]
+        third_id: Mapped[int] = mapped_column(sa.ForeignKey("third.id"))
+
+        @classmethod
+        def current_tenant(cls) -> int:
+            raise orm.TenantError("Nobody was chosen.")
+
+    async with panel("sqlite+aiosqlite:///:memory:", open_to_all(First)) as client:
+        await _create_tables(First, Second, Third, Row)
+        await _add(First(name="a"))
+        await _add(Second(first_id=1))
+        await _add(Third(second_id=1))
+        await _add(Row(owner=1, third_id=1))
+        (await client.get("/admin/data/first/edit/1")).assert_ok()
 
 
 async def test_an_event_keeps_what_only_leads_to_tenants(database: str) -> None:

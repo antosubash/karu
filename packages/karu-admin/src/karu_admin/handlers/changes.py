@@ -38,6 +38,7 @@ from karu_admin.lookup import find_record, find_section, is_outdated
 from karu_admin.pages import page
 from karu_admin.resources import Section
 from karu_admin.settings import Settings
+from karu_admin.tenant_names import TenantName
 from karu_admin.tenants import (
     AcrossTenants,
     ExistsForCurrentTenant,
@@ -204,7 +205,7 @@ async def _needs_tenant_first(section: Section, form: Form) -> bool:
     if not _asks_tenant(section, form):
         return False
     for item in form.inputs:
-        target = await named_target(item.field.points_to)
+        target = await named_target(item.field)
         if target is not None and _shares_tenant(section, item):
             return True
     return False
@@ -399,7 +400,7 @@ async def _owner(section: Section, tenant: Any) -> dict[str, str] | None:  # noq
     field = next((field for field in section.fields if field.name == section.tenant), None)
     if field is None:
         return None
-    target = await named_target(field.points_to)
+    target = await named_target(field)
     names = await titles_of(target, [tenant]) if target else {}
     return {"label": field.label, "text": names.get(tenant) or text_of(tenant)}
 
@@ -411,7 +412,7 @@ async def _offer(
     tenant: Any,  # noqa: ANN401 - of any type
 ) -> None:
     """Let a reference be chosen by name, where there aren't too many to choose from."""
-    target, where = await named_target(item.field.points_to), []
+    target, where = await named_target(item.field), []
     if target is None:
         return
     if target.tenant and _shares_tenant(section, item):
@@ -436,8 +437,13 @@ async def _rules(section: Section, form: Form, tenant: Any) -> list[FieldRule]: 
     return [*rules] + [
         field(item.name, rule)
         for item in form.inputs
-        if (rule := await _exists(section, item, sections.get(item.field.points_to or ""), tenant))
+        if (rule := await _exists(section, item, _referred(sections, item), tenant))
     ]
+
+
+def _referred(sections: Mapping[str, Section], item: Input) -> Section | TenantName | None:
+    """Return what a field refers to, whether or not the user may see it."""
+    return sections.get(item.field.points_to or "") or item.field.named_by
 
 
 def _rules_for(section: Section, form: Form, tenant: Any) -> list[FieldRule]:  # noqa: ANN401
@@ -463,7 +469,7 @@ def _rules_for(section: Section, form: Form, tenant: Any) -> list[FieldRule]:  #
 async def _exists(
     section: Section,
     item: Input,
-    target: Section | None,
+    target: Section | TenantName | None,
     tenant: Any,  # noqa: ANN401 - of any type
 ) -> Rule | None:
     """Return the rule that a record exists, which this one may refer to."""

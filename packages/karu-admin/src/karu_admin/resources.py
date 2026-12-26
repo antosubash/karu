@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, dataclass, field, replace
 from enum import Enum
 from itertools import combinations
 from typing import Any
@@ -22,6 +22,7 @@ from karu_admin.fields import Field, plain_type
 from karu_admin.forms import Form, form_of
 from karu_admin.inheritance import KeysOfParents
 from karu_admin.rules import Rule, ability, anyone, no_one
+from karu_admin.tenant_names import TenantName, tenant_name_of
 from karu_admin.tenants import InTenant, owned_target, reads_tenants, tenant_of, why_unchecked
 from karu_admin.uploads import Upload
 
@@ -185,7 +186,9 @@ class Section:
         return next((f for f in self.listed if f.name == name and f.sortable), None)
 
 
-def sections_of(resources: Iterable[Resource[Any]]) -> dict[str, Section]:
+def sections_of(
+    resources: Iterable[Resource[Any]], tenant_names: Mapping[type[Any], TenantName] | None = None
+) -> dict[str, Section]:
     """Check the resources and return them by name. A mistake raises a ``ValueError``."""
     named: dict[str, Resource[Any]] = {}
     for resource in resources:
@@ -200,7 +203,10 @@ def sections_of(resources: Iterable[Resource[Any]]) -> dict[str, Section]:
         for name, resource in reversed(named.items())
         if not sa.inspect(resource.model).single
     }
-    return {name: _section(name, resource, by_table) for name, resource in named.items()}
+    return {
+        name: _section(name, resource, by_table, tenant_names or {})
+        for name, resource in named.items()
+    }
 
 
 def _table(model: type[Any]) -> sa.Table:
@@ -210,7 +216,12 @@ def _table(model: type[Any]) -> sa.Table:
     return mapper.local_table
 
 
-def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) -> Section:
+def _section(
+    name: str,
+    resource: Resource[Any],
+    by_table: dict[sa.Table, str],
+    tenant_names: Mapping[type[Any], TenantName],
+) -> Section:
     model, mapper = resource.model, sa.inspect(resource.model)
     hidden, tenant, of_tenants = hidden_fields(model), tenant_of(model), reads_tenants(model)
     if of_tenants and resource.can_view is None:
@@ -236,6 +247,9 @@ def _section(name: str, resource: Resource[Any], by_table: dict[sa.Table, str]) 
         for attr in mapper.column_attrs
         if attr.key not in hidden and (attr.key in listed or not _is_secret(attr))
     }
+    named = tenant_name_of(model, tenant_names)
+    if named is not None and tenant in fields and fields[tenant].points_to is None:
+        fields[tenant] = _tenant_field(fields[tenant], named, resource.labels, by_table)
     if unknown := sorted(resource.labels.keys() - fields.keys()):
         raise ValueError(f"labels= names {unknown[0]!r}, which {model.__name__} doesn't show.")
     if unknown_choices := sorted(choices.keys() - fields.keys()):
@@ -503,7 +517,7 @@ def _field(
     points_to = _points_to(column, by_table)
     return Field(
         name=column.key,
-        label=labels.get(column.key) or _field_label(column.key, points_to=points_to),
+        label=labels.get(column.key) or _field_label(column.key, refers=points_to is not None),
         column=column,
         sortable=not isinstance(plain_type(column), sa.JSON | sa.LargeBinary),
         points_to=points_to,
@@ -511,8 +525,18 @@ def _field(
     )
 
 
-def _field_label(name: str, *, points_to: str | None) -> str:
-    if points_to is not None and name.endswith("_id") and len(name) > 3:
+def _tenant_field(
+    field: Field, named: TenantName, labels: Mapping[str, str], by_table: dict[sa.Table, str]
+) -> Field:
+    """Return the tenant's field as a reference to what names the tenants."""
+    label = labels.get(field.name) or _field_label(field.name, refers=True)
+    if section := by_table.get(_table(named.model)):
+        return replace(field, label=label, points_to=section)
+    return replace(field, label=label, named_by=named)
+
+
+def _field_label(name: str, *, refers: bool) -> str:
+    if refers and name.endswith("_id") and len(name) > 3:
         name = name.removesuffix("_id")
     return _label(name)
 

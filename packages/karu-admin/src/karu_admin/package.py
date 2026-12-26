@@ -29,7 +29,7 @@ from karu_admin.commands import (
     RevokeCommand,
     SetupCommand,
 )
-from karu_admin.extensions import AdminPages, checked_pages
+from karu_admin.extensions import AdminPages, checked_pages, names_from
 from karu_admin.migrations import MIGRATIONS
 from karu_admin.resources import Resource, Section, sections_of
 from karu_admin.routes import routes_at
@@ -77,7 +77,7 @@ class AdminPackage:
         settings = Settings(
             can_enter=ability(self.can_enter),
             can_operate=can_operate,
-            sections=sections_of(self.resources),
+            sections=sections_of(self.resources, names_from(self.pages, pages)),
             pages=pages,
             brand=self.brand,
             stylesheet=stylesheet,

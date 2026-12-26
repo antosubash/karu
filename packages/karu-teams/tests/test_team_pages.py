@@ -247,3 +247,19 @@ async def test_the_pages_have_nothing_that_a_content_policy_blocks(client: Brows
 
 def test_the_pages_are_on_by_default() -> None:
     assert PAGES.pages
+
+
+async def test_the_header_has_the_menu_of_the_app(client: Browser) -> None:
+    team, users = await filled_team()
+    with client.acting_as(users["mia"]):
+        page = (await client.get(f"/teams/{team.slug}/members")).assert_ok()
+    page.assert_see('href="/dashboard"').assert_see('action="/logout"')
+    page.assert_see('name="_method" value="DELETE"')
+
+
+async def test_an_app_without_these_routes_gets_no_menu_of_them(database: str) -> None:
+    async with open_pages(database, has_login=False) as client:
+        user = await add_user()
+        with client.acting_as(user):
+            page = (await client.get("/teams")).assert_ok()
+        page.assert_dont_see("/logout").assert_dont_see("/dashboard")

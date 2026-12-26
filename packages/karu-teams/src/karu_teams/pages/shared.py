@@ -69,7 +69,8 @@ def role_text(role: Role | None) -> str:
 
 async def page(name: str, data: dict[str, Any] | None = None, *, status: int = 200) -> Response:
     """Render a page. A layout of the app gets ``my_teams`` too, to show and switch the team."""
-    return view(name, {"my_teams": await teams_of(signed_in()), **(data or {})}, status=status)
+    shared = {"my_teams": await teams_of(signed_in()), "app_menu": _app_menu()}
+    return view(name, {**shared, **(data or {})}, status=status)
 
 
 async def team_page(name: str, rights: Rights, data: dict[str, Any] | None = None) -> Response:
@@ -77,6 +78,25 @@ async def team_page(name: str, rights: Rights, data: dict[str, Any] | None = Non
     team = current_team()
     shared = {"team": team, "rights": rights, "home": _own_home(team)}
     return await page(name, {**shared, **(data or {})})
+
+
+def _app_menu() -> dict[str, str]:
+    """Return what the header links to in the app: its ``dashboard`` and its ``logout`` route.
+
+    Logging out changes something, so it needs a form: ``logout_method`` is what that form sends.
+    An app whose ``logout`` route takes only GET, or has neither route, gets no button.
+    """
+    app = require_app("karu_teams")
+    menu = {}
+    if app.urls.has("dashboard"):
+        menu["dashboard"] = app.urls.route_path("dashboard")
+    if app.urls.has("logout"):
+        methods = next(row.methods for row in app.route_entries() if row.name == "logout")
+        method = next((one for one in ("DELETE", "POST") if one in methods), None)
+        if method is not None:
+            menu["logout"] = app.urls.route_path("logout")
+            menu["logout_method"] = method
+    return menu
 
 
 def home_of(team: Team) -> str:

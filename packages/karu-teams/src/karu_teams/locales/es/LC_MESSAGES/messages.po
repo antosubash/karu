@@ -702,3 +702,18 @@ msgstr "{email} ya estaba en el equipo. No cambió nada."
 msgid "{role} (the app has no such role)"
 msgstr "{role} (la aplicación no tiene ese rol)"
 
+#: views/_menu.html
+msgid "Account"
+msgstr "Cuenta"
+
+#: views/_menu.html
+msgid "Dashboard"
+msgstr "Panel"
+
+#: views/_menu.html
+msgid "Log out"
+msgstr "Cerrar sesión"
+
+#: views/_team.html
+msgid "Overview"
+msgstr "Resumen"

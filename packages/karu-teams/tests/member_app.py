@@ -79,6 +79,11 @@ async def _dashboard(_request: Request) -> Response:
     return _form("Dashboard")
 
 
+async def _log_out(request: Request) -> Response:
+    await request.app.session_guard.logout(request)
+    return redirect("/login", status=303)
+
+
 def _login_routes(router: Router) -> None:
     guests = router.middleware(RedirectIfAuthenticated(redirect_to="/dashboard"))
     guests.get("/login", _login).name("login")
@@ -87,7 +92,8 @@ def _login_routes(router: Router) -> None:
     members = router.middleware(Authenticate())
     members.get("/verify-email", _notice).name("verification.notice")
     members.get("/verify-email/{id}/{hash}", _verify).name("verification.verify")
-    members.get("/dashboard", _dashboard)
+    members.get("/dashboard", _dashboard).name("dashboard")
+    members.delete("/logout", _log_out).name("logout")
 
 
 def _web_routes(router: Router) -> None:

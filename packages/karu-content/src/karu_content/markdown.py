@@ -12,6 +12,7 @@ import re
 from karu_pages.blocks import safe_url
 from karu_pages.urls import on_app_url
 from markdown_it import MarkdownIt
+from markdown_it.rules_block import StateBlock, table
 from markdown_it.rules_core import StateCore
 from markdown_it.token import Token
 from markupsafe import Markup
@@ -19,6 +20,50 @@ from markupsafe import Markup
 _WORD_RE = re.compile(r"\b\w+\b")
 _LANGUAGE_RE = re.compile(r"[A-Za-z0-9_+-]+")
 _PICTURE_PREFIXES = ("http://", "https://", "/")
+_BOLD_RE = re.compile(r"(\*\*(?!\s)[^*\n]+(?<!\s)\*\*)")
+_MAX_CELLS = 5000
+"""Cells of all the tables of one text: a short line is padded to the width of its table."""
+
+
+def _bounded_table(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+    """Read a table, unless the text's tables would get too many cells: then it stays text."""
+    used = state.env.get("cells", 0)
+    if used > _MAX_CELLS:
+        return False
+    before = len(state.tokens)
+    found = table(state, start, end, silent)
+    if found and not silent:
+        used += sum(token.type in ("th_open", "td_open") for token in state.tokens[before:])
+        state.env["cells"] = used
+        if used > _MAX_CELLS:
+            del state.tokens[before:]
+            state.line = start
+            return False
+    return found
+
+
+def _keep_bold(state: StateCore) -> None:
+    """Make ``**Note:**text`` bold, which CommonMark leaves as it is.
+
+    It is how one writes in Chinese or Japanese, and how text written before was shown.
+    """
+    for token in state.tokens:
+        if token.type == "inline" and token.children:
+            token.children = [part for child in token.children for part in _bold_parts(child)]
+
+
+def _bold_parts(token: Token) -> list[Token]:
+    if token.type != "text" or "**" not in token.content:
+        return [token]
+    parts: list[Token] = []
+    for index, piece in enumerate(_BOLD_RE.split(token.content)):
+        text = Token("text", "", 0)
+        text.content = piece[2:-2] if index % 2 else piece
+        if index % 2:
+            parts += [Token("strong_open", "strong", 1), text, Token("strong_close", "strong", -1)]
+        elif piece:
+            parts.append(text)
+    return parts
 
 
 def _make_safe(state: StateCore) -> None:
@@ -57,7 +102,7 @@ def _safe_inline(tokens: list[Token], absolute: bool) -> list[Token]:
             url = safe_url(str(token.attrGet("src") or ""))
             if not url or not url.lower().startswith(_PICTURE_PREFIXES):
                 alt = Token("text", "", 0)
-                alt.content = token.content
+                alt.content = _plain_inline(token.children or [])
                 kept.append(alt)
                 continue
             token.attrSet("src", _on_site(url, absolute))
@@ -73,12 +118,18 @@ def _on_site(url: str, absolute: bool) -> str:
 
 
 def _parser() -> MarkdownIt:
-    parser = MarkdownIt("commonmark", {"html": False, "xhtmlOut": False}).enable("table")
+    options = {"html": False, "xhtmlOut": False, "maxNesting": 50}
+    parser = MarkdownIt("commonmark", options).enable("table")
+    parser.block.ruler.at("table", _bounded_table, {"alt": ["paragraph"]})
     # Indented text and a line of dashes below a paragraph stay text and a rule.
     parser.disable(["code", "lheading"])
+    # Each use of a [name] repeats its whole address: a short text could fill the memory.
+    parser.disable("reference")
     # Addresses stay as written; _make_safe checks each one.
     parser.validateLink = lambda url: True
     parser.normalizeLink = lambda url: url
+    # Before escapes join the text, so that \*\* stays as typed.
+    parser.core.ruler.before("text_join", "karu_bold", _keep_bold)
     parser.core.ruler.push("karu_safe", _make_safe)
     return parser
 
@@ -104,13 +155,16 @@ def render_markdown(text: str, *, absolute: bool = False) -> Markup:
     return Markup(html.rstrip("\n"))  # noqa: S704 - HTML in the text is escaped by the parser
 
 
-def strip_markdown(text: str) -> str:
-    """Return a clean plain-text version of ``text`` for emails, excerpts, and RSS."""
+def strip_markdown(text: str, *, absolute: bool = False) -> str:
+    """Return a clean plain-text version of ``text`` for emails, excerpts, and RSS.
+
+    ``absolute`` is as in ``render_markdown``.
+    """
     if not text:
         return ""
     out: list[str] = []
     cells = 0
-    for token in _MARKDOWN.parse(text.replace("\x00", ""), {}):
+    for token in _MARKDOWN.parse(text.replace("\x00", ""), {"absolute": absolute}):
         if token.type == "inline":
             out.append(_plain_inline(token.children or []))
         elif token.type == "fence":
@@ -133,8 +187,10 @@ def _plain_inline(tokens: list[Token]) -> str:
     out: list[str] = []
     links: list[str] = []
     for token in tokens:
-        if token.type in ("text", "code_inline", "image"):
+        if token.type in ("text", "text_special", "code_inline"):
             out.append(token.content)
+        elif token.type == "image":
+            out.append(_plain_inline(token.children or []))
         elif token.type in ("softbreak", "hardbreak"):
             out.append("\n")
         elif token.type == "link_open":

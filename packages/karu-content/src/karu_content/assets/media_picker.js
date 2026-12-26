@@ -31,7 +31,7 @@
   }
 
   function insert(item) {
-    const alt = (item.alt || "").replace(/[\\[\]]/g, "\\$&").replace(/\s+/g, " ");
+    const alt = (item.alt || "").replace(/[\\`*_[\]<&]/g, "\\$&").replace(/\s+/g, " ");
     body.setRangeText(`![${alt}](${item.url})`, body.selectionStart, body.selectionEnd, "end");
     // Kept in the browser's draft like typed text.
     body.dispatchEvent(new Event("input", { bubbles: true }));
@@ -52,6 +52,7 @@
   }
 
   async function load(next) {
+    part("more").disabled = true;
     try {
       const found = await ask(`${library}?page=${next}`);
       if (next === 1) part("grid").replaceChildren();
@@ -61,6 +62,8 @@
       part("empty").hidden = found.total > 0;
     } catch (error) {
       fail(error);
+    } finally {
+      part("more").disabled = false;
     }
   }
 
@@ -78,7 +81,9 @@
     try {
       // A token is needed for sending, and this page may have none that is still good.
       await session.renew();
-      insert((await ask(library, { method: "POST", body: data })).item);
+      const { item } = await ask(library, { method: "POST", body: data });
+      // Closed while it was on its way: the picture is in the library for later.
+      if (dialog.open) insert(item);
     } catch (error) {
       fail(error);
     }

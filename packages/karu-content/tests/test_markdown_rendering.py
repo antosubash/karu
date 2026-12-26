@@ -26,7 +26,7 @@ def test_markdown_links_keep_their_addresses(render: Any) -> None:
 
 
 @pytest.mark.parametrize("render", [render_markdown, render_richtext, strip_markdown])
-@pytest.mark.parametrize("piece", ["[a](", "[a](/b) ", "`a` ", "[a](()"])
+@pytest.mark.parametrize("piece", ["[a](", "[a](/b) ", "`a` ", "[a](()", "**a:**b "])
 async def test_the_time_for_markdown_grows_with_its_length(render: Any, piece: str) -> None:
     async def seconds(count: int) -> float:
         loop = asyncio.get_running_loop()
@@ -70,3 +70,26 @@ def test_an_unsafe_link_keeps_only_its_text(address: str) -> None:
 
 def test_the_language_of_a_fence_cannot_add_attributes() -> None:
     assert render_markdown('```a"b\nx\n```') == "<pre><code>x\n</code></pre>"
+
+
+def test_short_texts_cannot_grow_without_end() -> None:
+    reference = "[a]: /" + "x" * 10_000 + "\n\n" + "[a] " * 2_500
+    columns = 200
+    table = "|".join("a" * columns) + "\n" + "|".join("-" * columns) + "\n" + "a\n" * 330 + "\n"
+
+    assert len(render_markdown(reference)) < 2 * len(reference)
+    assert render_markdown(table * 40).count("<td") <= 5_000
+
+
+@pytest.mark.parametrize("text", ["**Note:**text", "**注意:**これは"])
+def test_bold_needs_no_space_after_it(text: str) -> None:
+    assert "<strong>" in render_markdown(text)
+    assert "*" not in strip_markdown(text)
+
+
+def test_escaped_stars_stay_stars() -> None:
+    assert render_markdown(r"\*\*a\*\*") == "<p>**a**</p>"
+
+
+def test_a_picture_description_is_plain_text() -> None:
+    assert strip_markdown(r"![map \[1\]](/a.png)") == "map [1]"

@@ -14,7 +14,9 @@ from markupsafe import Markup, escape
 from karu_pages.blocks import safe_url
 
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\(([^)\s]+)\)")
+# An address can hold pairs of parentheses. The possessive "++" and the refused lone "(" keep the
+# time in line with the length of the text.
+_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\(((?:[^()\s]++|\([^()\s]*\))++)\)")
 _BOLD_RE = re.compile(r"\*\*([^*\n]+)\*\*")
 _ITALIC_RE = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 _HEADING_RE = re.compile(r"^(#{2,4})\s+(.+)$")
@@ -25,9 +27,11 @@ _QUOTE_RE = re.compile(r"^>\s?(.*)$")
 
 _EXTERNAL_LINK_ATTRS = Markup(' target="_blank" rel="noopener noreferrer"')
 _EMPTY_MARKUP = Markup("")
+_CODE_MARK_RE = re.compile("\x00CODE([0-9]+)\x00")
+_LINK_MARK_RE = re.compile("\x00LINK([0-9]+)\x00")
 
 
-def _render_inline(raw: str) -> Markup:
+def render_inline(raw: str) -> Markup:
     """Escape ``raw`` and convert safe inline Markdown (code, links, bold, italic)."""
     raw = raw.replace("\x00", "")
 
@@ -63,11 +67,8 @@ def _render_inline(raw: str) -> Markup:
 
     working = _LINK_RE.sub(_stash_link, working)
     formatted = str(_format_emphasis(working))
-
-    for idx, link_markup in enumerate(link_placeholders):
-        formatted = formatted.replace(f"\x00LINK{idx}\x00", str(link_markup))
-    for idx, code_markup in enumerate(code_placeholders):
-        formatted = formatted.replace(f"\x00CODE{idx}\x00", str(code_markup))
+    formatted = _LINK_MARK_RE.sub(lambda mark: str(link_placeholders[int(mark[1])]), formatted)
+    formatted = _CODE_MARK_RE.sub(lambda mark: str(code_placeholders[int(mark[1])]), formatted)
     return Markup(formatted)  # noqa: S704 - pre-escaped via markupsafe.escape
 
 
@@ -76,6 +77,14 @@ def _format_emphasis(text: str) -> Markup:
     escaped = _BOLD_RE.sub(r"<strong>\1</strong>", escaped)
     escaped = _ITALIC_RE.sub(r"<em>\1</em>", escaped)
     return Markup(escaped)  # noqa: S704 - pre-escaped via markupsafe.escape
+
+
+def strip_inline(text: str) -> str:
+    """Return ``text`` without the marks of inline Markdown, and with each link's address."""
+    cleaned = _LINK_RE.sub(r"\1 (\2)", text)
+    cleaned = _INLINE_CODE_RE.sub(r"\1", cleaned)
+    cleaned = _BOLD_RE.sub(r"\1", cleaned)
+    return _ITALIC_RE.sub(r"\1", cleaned)
 
 
 def render_richtext(text: str) -> Markup:
@@ -98,7 +107,7 @@ def render_richtext(text: str) -> Markup:
         if heading_match:
             level = len(heading_match.group(1))
             tag = f"h{level}"
-            out.append(Markup("<{0}>{1}</{0}>").format(tag, _render_inline(heading_match.group(2))))
+            out.append(Markup("<{0}>{1}</{0}>").format(tag, render_inline(heading_match.group(2))))
             idx += 1
             continue
 
@@ -108,7 +117,7 @@ def render_richtext(text: str) -> Markup:
                 m = _UL_RE.match(lines[idx].strip())
                 if not m:
                     break
-                items.append(Markup("<li>{}</li>").format(_render_inline(m.group(1))))
+                items.append(Markup("<li>{}</li>").format(render_inline(m.group(1))))
                 idx += 1
             out.append(Markup("<ul>{}</ul>").format(Markup("").join(items)))
             continue
@@ -119,7 +128,7 @@ def render_richtext(text: str) -> Markup:
                 m = _OL_RE.match(lines[idx].strip())
                 if not m:
                     break
-                items.append(Markup("<li>{}</li>").format(_render_inline(m.group(1))))
+                items.append(Markup("<li>{}</li>").format(render_inline(m.group(1))))
                 idx += 1
             out.append(Markup("<ol>{}</ol>").format(Markup("").join(items)))
             continue
@@ -133,7 +142,7 @@ def render_richtext(text: str) -> Markup:
                 if m.group(1):
                     quote_lines.append(m.group(1))
                 idx += 1
-            body = _render_inline(" ".join(quote_lines))
+            body = render_inline(" ".join(quote_lines))
             out.append(Markup("<blockquote><p>{}</p></blockquote>").format(body))
             continue
 
@@ -150,6 +159,6 @@ def render_richtext(text: str) -> Markup:
                 break
             para_lines.append(cur)
             idx += 1
-        out.append(Markup("<p>{}</p>").format(_render_inline(" ".join(para_lines))))
+        out.append(Markup("<p>{}</p>").format(render_inline(" ".join(para_lines))))
 
     return Markup("\n").join(out)

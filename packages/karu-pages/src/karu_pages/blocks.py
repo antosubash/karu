@@ -117,7 +117,10 @@ def safe_url(value: str) -> str | None:
         return trimmed
     if trimmed.startswith("#"):
         return trimmed
-    parsed = urlsplit(trimmed)
+    try:
+        parsed = urlsplit(trimmed)
+    except ValueError:  # such as an address in brackets that isn't one
+        return None
     if parsed.scheme.lower() in _SAFE_SCHEMES:
         return trimmed
     return None

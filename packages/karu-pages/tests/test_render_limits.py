@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from karu import db
@@ -24,6 +25,13 @@ def test_rich_text_keeps_code_inside_a_link() -> None:
     html = render_richtext("[see `x`](/docs) and `y`")
 
     assert '<a href="/docs">see <code>x</code></a> and <code>y</code>' in html
+
+
+def test_long_rich_text_renders_in_a_moment() -> None:
+    started = time.perf_counter()
+    for part in ("[a](", "`a`"):
+        render_richtext(part * 40_000)
+    assert time.perf_counter() - started < 5
 
 
 def _shows(slug: str) -> dict[str, Any]:

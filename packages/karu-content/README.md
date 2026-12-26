@@ -58,6 +58,8 @@ Open `/content-studio` to manage entries, tags, newsletter issues, and subscribe
 
 In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the studio and the public pages are part of the installed app.
 
+One network gets 20 attempts to sign in to the studio a minute, and 5 for one account. Behind a proxy, set `TRUSTED_PROXIES`, or all visitors count as one network.
+
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, and emphasis. Rendered safely with automatic HTML escaping and URL scheme allowlisting.
@@ -72,6 +74,7 @@ python main.py content:sync --prune
 ## Snapshots, rollback & caching
 
 - **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.
+- **Restoring and publishing:** A restored revision also gets the status it had, so one saved while the entry was live is live again. Unpublishing cancels a planned publication, and a restored plan only counts if its moment is still ahead.
 - **Public SSR caching:** Public entry pages, collection indexes, tag filters, and RSS/Atom feeds are cached in `karu.cache` (`cache_ttl=300` by default; `0` disables) with weak `ETag` / `304 Not Modified` support and O(1) generation invalidation on every write.
 
 ## Newsletter

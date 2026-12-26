@@ -74,6 +74,8 @@ async def test_a_user_makes_a_team_and_invites_another(client: TestClient) -> No
 
         role = await team_role(made.team, guest)
         assert role is not None and role.name == TEAM_MEMBER
+        with client.as_browser(), client.acting_as(owner):
+            (await client.get("/dashboard")).assert_ok().assert_see("Acme")
 '''
 
 _PANEL_TEST = """

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
+from dataclasses import replace
 from typing import Any
 
-from karu import db
+import pytest
+from karu import App, db
 from pages_app import Browser, app_options
 
 from karu_pages import PagesPackage, anyone
-from karu_pages.limits import MAX_RENDERED_BLOCKS, MAX_RENDERED_CHARS
+from karu_pages.limits import MAX_RENDERED_BLOCKS, MAX_RENDERED_CHARS, render_budget
 from karu_pages.models import Page, SyncedBlock
 from karu_pages.richtext import render_richtext
 
@@ -99,3 +102,16 @@ async def test_sections_nest_up_to_a_limit() -> None:
         (await client.post("/pages/_forms/contact/p", data={})).assert_status(404)
 
     assert page.text.count("kp-heading") == 1
+
+
+async def test_a_standard_library_logger_takes_the_warning_about_too_much(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    options = app_options(PagesPackage(can_edit=anyone))
+    options = replace(options, logger=logging.getLogger("pages-limits"))
+    async with App(options).scope():
+        with render_budget() as budget:
+            budget.blocks = 0
+            assert not budget.start_block()
+
+    assert "pages.too_much_to_render" in caplog.text

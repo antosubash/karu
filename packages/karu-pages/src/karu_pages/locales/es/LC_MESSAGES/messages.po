@@ -1847,3 +1847,12 @@ msgstr "Descripción para lectores de pantalla"
 
 msgid "Give this link a label."
 msgstr "Pon un texto a este enlace."
+
+msgid "Choose…"
+msgstr "Elegir…"
+
+msgid "None yet"
+msgstr "Aún no hay ninguno"
+
+msgid "not found"
+msgstr "no encontrado"

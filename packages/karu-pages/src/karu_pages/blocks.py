@@ -128,6 +128,21 @@ def safe_url(value: str) -> str | None:
     return None
 
 
+_PLAYER_HOSTS = {
+    "youtube.com": "www.youtube-nocookie.com",
+    "www.youtube.com": "www.youtube-nocookie.com",
+    "youtu.be": "www.youtube-nocookie.com",
+    "vimeo.com": "player.vimeo.com",
+    "loom.com": "www.loom.com",
+}
+
+
+def player_hosts(allowed_embed_hosts: Sequence[str]) -> set[str]:
+    """Return the hosts that frames of links to ``allowed_embed_hosts`` load from."""
+    hosts = {host.strip().lower() for host in allowed_embed_hosts}
+    return hosts | {_PLAYER_HOSTS[host] for host in hosts if host in _PLAYER_HOSTS}
+
+
 def video_source_info(
     raw_url: str,
     allowed_embed_hosts: Sequence[str],

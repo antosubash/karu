@@ -315,6 +315,7 @@ async def test_swagger_and_scalar_ui_mounting_disable_flags_and_xss_escaping() -
 
         scalar_res = await client.get("/ref")
         scalar_res.assert_ok()
+        assert "could not reach" in scalar_res.text
         assert "text/html" in scalar_res.headers["content-type"]
         assert "@scalar/api-reference" in scalar_res.text
         assert "/schema/openapi.json" in scalar_res.text

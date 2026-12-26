@@ -241,7 +241,7 @@ def test_every_artifact_can_be_uploaded_again() -> None:
 
 
 FAKE_GH = """#!/usr/bin/env bash
-echo "$1 $2 ${3-}" >> "$GH_CALLS"
+if [ "$2" = upload ]; then echo "$*"; else echo "$1 $2 ${3-}"; fi >> "$GH_CALLS"
 case "$*" in
   *isDraft*) [ -n "$GH_DRAFT" ] && echo "$GH_DRAFT" ;;
   *assets*) echo "karu.whl" ;;
@@ -255,7 +255,7 @@ esac
     [
         ("", "abc", ["release create v2"]),  # no release yet
         ("true", "abc", ["release create v2"]),  # only a draft that a failed attempt left
-        ("false", "abc", ["release upload v2"]),  # published, one file missing
+        ("false", "abc", ["release upload v2 dist/karu.tar.gz"]),  # published, one file missing
         ("false", "other", []),  # published from another commit
     ],
 )

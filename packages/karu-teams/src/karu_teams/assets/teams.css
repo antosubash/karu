@@ -81,6 +81,7 @@
 .teams-link, .teams-back a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .teams-page .teams-back { margin: 0; }
 .teams-soft { color: var(--karu-ink-muted); font-weight: 400; }
+.teams-page .teams-about { margin: .5rem 0 0; padding: 0; list-style: none; font-size: .9375rem; }
 .teams-heading {
   display: flex;
   flex-wrap: wrap;

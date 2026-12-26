@@ -741,3 +741,23 @@ msgstr "Iniciar sesión"
 #: views/join/guest.html
 msgid "Sign up"
 msgstr "Registrarse"
+
+#: forms.py
+msgid "Everything, also rename and delete the team."
+msgstr "Todo, incluso cambiar el nombre del equipo y eliminarlo."
+
+#: forms.py
+msgid "Can invite people, and change or remove members who may do no more than this role."
+msgstr "Puede invitar a personas, y cambiar o quitar miembros que no puedan hacer más que este rol."
+
+#: forms.py
+msgid "Can't invite, change or remove members."
+msgstr "No puede invitar, cambiar ni quitar miembros."
+
+#: views/members/edit.html
+msgid "You are the only owner of this team. To get another role or to leave, make someone else an owner first."
+msgstr "Eres la única persona propietaria de este equipo. Para tener otro rol o salir, nombra antes a otra."
+
+#: views/members/index.html
+msgid "To invite someone or to change a role, ask an owner or another person who manages this team."
+msgstr "Para invitar a alguien o cambiar un rol, pídeselo a una persona propietaria o a otra que gestione este equipo."

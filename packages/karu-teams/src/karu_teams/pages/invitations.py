@@ -14,7 +14,7 @@ from pydantic import BaseModel, StringConstraints
 
 from karu_teams.accounts import is_unproven
 from karu_teams.current import current_team
-from karu_teams.forms import checked_role, choices_of, refused, without_nul
+from karu_teams.forms import checked_role, refused, team_role_choices, without_nul
 from karu_teams.invitations import (
     MAX_ADDRESS,
     AlreadyMemberError,
@@ -48,7 +48,7 @@ async def create(_request: Request) -> Response:
         "teams::invitations/create",
         rights,
         {
-            "roles": choices_of(await assignable_roles(team, user)),
+            "roles": team_role_choices(await assignable_roles(team, user)),
             "longest": MAX_ADDRESS,
             "is_unproven": is_unproven(user),
             "verify_at": verification_address(),

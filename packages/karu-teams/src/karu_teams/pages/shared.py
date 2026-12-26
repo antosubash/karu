@@ -15,7 +15,7 @@ from karu.web import Request, Response, redirect
 from karu_teams.accounts import Account, account_of, address_of
 from karu_teams.current import current_team
 from karu_teams.forms import label_of
-from karu_teams.members import members_of, team_role, teams_of
+from karu_teams.members import has_one_owner, team_role, teams_of
 from karu_teams.models import Team
 from karu_teams.roles import MANAGE_MEMBERS, OWNER, Role
 from karu_teams.settings import current_settings
@@ -61,9 +61,7 @@ class Rights:
 
 async def is_only_owner(rights: Rights) -> bool:
     """Whether the member who has these rights is the one owner, who can't leave."""
-    if not rights.is_owner:
-        return False
-    return sum(member.role is OWNER for member in await members_of(current_team())) == 1
+    return rights.is_owner and await has_one_owner(current_team())
 
 
 async def own_rights() -> Rights:

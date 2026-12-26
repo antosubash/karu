@@ -6,6 +6,12 @@
 {% block page %}
 {{ page_heading(member.name or member.address, back, team.name) }}
 {% if member.name %}<p class="teams-soft">{{ member.address }}</p>{% endif %}
+{% if only_owner %}
+<div class="teams-card">
+  <p>{{ _("You are the only owner of this team. To get another role or to leave, make someone else an owner first.") }}</p>
+  <p><a class="teams-link" href="{{ back }}">{{ _("Members") }}</a></p>
+</div>
+{% else %}
 <form class="teams-card" method="post" action="{{ route_path('teams.members.update', team.slug) }}">
   {{ csrf_field() }}
   <input type="hidden" name="user" value="{{ member.user_id }}">
@@ -14,7 +20,9 @@
   {% if member.is_self %}<p class="teams-soft">{{ _("This is you. With another role you may not be able to manage the team any more.") }}</p>{% endif %}
   <div class="teams-buttons"><button class="teams-button">{{ _("Save") }}</button> <a class="teams-link" href="{{ back }}">{{ _("Cancel") }}</a></div>
 </form>
-{% if member.is_self %}
+{% endif %}
+{% if only_owner %}
+{% elif member.is_self %}
 <p><a class="teams-link" href="{{ route_path('teams.departures.create', team.slug) }}">{{ _("Leave the team") }}</a></p>
 {% else %}
 <form class="teams-card" method="post" action="{{ route_path('teams.members.destroy', team.slug) }}">

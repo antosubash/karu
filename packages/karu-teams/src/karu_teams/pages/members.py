@@ -18,9 +18,9 @@ from karu_teams.forms import (
     PER_PAGE,
     AccountForm,
     checked_role,
-    choices_of,
     label_of,
     page_number,
+    team_role_choices,
     without_nul,
 )
 from karu_teams.invitations import Invitation, invitations_of
@@ -31,7 +31,16 @@ from karu_teams.members import (
     remove_member,
 )
 from karu_teams.models import Team, TeamMember, reading
-from karu_teams.pages.shared import Rights, name_of, own_rights, role_text, team_page, tell, to
+from karu_teams.pages.shared import (
+    Rights,
+    is_only_owner,
+    name_of,
+    own_rights,
+    role_text,
+    team_page,
+    tell,
+    to,
+)
 from karu_teams.rows import covers, living, stored_row
 from karu_teams.settings import current_settings
 
@@ -88,8 +97,11 @@ async def edit(request: Request) -> Response:
         raise NotFoundError() if rights.can_manage else ForbiddenError()
     if not member.can_change:
         raise ForbiddenError()
-    roles = choices_of(await assignable_roles(team, signed_in()))
-    return await team_page("teams::members/edit", rights, {"member": member, "roles": roles})
+    roles = team_role_choices(await assignable_roles(team, signed_in()))
+    # Their own role can't change while nobody else owns the team, so the page says that.
+    only_owner = member.is_self and await is_only_owner(rights)
+    data = {"member": member, "roles": roles, "only_owner": only_owner}
+    return await team_page("teams::members/edit", rights, data)
 
 
 async def update(request: Request) -> Response:

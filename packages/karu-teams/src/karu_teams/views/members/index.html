@@ -7,6 +7,7 @@
   <h2 id="members">{{ _("Members") }}</h2>
   {% if rights.can_manage %}<a class="teams-button" href="{{ route_path('teams.invitations.create', team.slug) }}">{{ _("Invite someone") }}</a>{% endif %}
 </div>
+{% if not rights.can_manage %}<p class="teams-soft">{{ _("To invite someone or to change a role, ask an owner or another person who manages this team.") }}</p>{% endif %}
 <ul class="teams-list" role="list" aria-labelledby="members">
   {% for member in members %}
   <li class="teams-row">

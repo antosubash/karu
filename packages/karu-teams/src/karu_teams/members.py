@@ -173,6 +173,11 @@ async def members_of(team: Team) -> tuple[Member, ...]:
     return tuple(Member(user, roles.get(row.role), row.joined_at) for row, user in found)
 
 
+async def has_one_owner(team: Team) -> bool:
+    """Whether one account that exists owns the team, so that this owner can't be changed."""
+    return sum(member.role is OWNER for member in await members_of(team)) == 1
+
+
 async def is_member(team: Team, user: Any) -> bool:  # noqa: ANN401 - whoever is signed in
     """Return whether a user is in a team, whatever the role."""
     return await look_up(team, user) is not None

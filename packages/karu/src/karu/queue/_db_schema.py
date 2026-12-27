@@ -18,8 +18,8 @@ __all__ = ["create_queue_tables", "queue_migration"]
 def _job_indexes(jobs: str) -> dict[str, tuple[tuple[str, ...], str]]:
     """Return the columns and the condition of each index that ``DatabaseDriver.pop`` needs."""
     return {
-        f"{jobs}_waiting_idx": (("queue", "available_at", "id"), "reserved_at IS NULL"),
-        f"{jobs}_reserved_idx": (("queue", "reserved_at"), "reserved_at IS NOT NULL"),
+        f"{jobs}_wait_idx": (("queue", "available_at", "id"), "reserved_at IS NULL"),
+        f"{jobs}_held_idx": (("queue", "reserved_at"), "reserved_at IS NOT NULL"),
     }
 
 
@@ -31,11 +31,12 @@ def _index_jobs(bp: Blueprint, *, existing: Collection[str] = ()) -> None:
 
 async def _upgrade_indexes(schema: Schema, jobs: str) -> None:
     existing = {str(idx["name"]) for idx in await schema.indexes(jobs)}
-    if existing.issuperset(_job_indexes(jobs)):
+    replaced = f"{jobs}_ready_idx"
+    if replaced not in existing and existing.issuperset(_job_indexes(jobs)):
         return
 
     def _change(bp: Blueprint) -> None:
-        if (replaced := f"{jobs}_ready_idx") in existing:
+        if replaced in existing:
             bp.drop_index(replaced)
         _index_jobs(bp, existing=existing)
 

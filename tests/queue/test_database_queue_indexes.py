@@ -37,8 +37,8 @@ def _jobs_of_008(bp: Blueprint) -> None:
     bp.index(("queue", "available_at"), name="jobs_ready_idx", where="reserved_at IS NULL")
 
 
-async def _index_names(db: DB) -> set[str]:
-    return {str(idx["name"]) for idx in await Schema(db).indexes("jobs")}
+async def _index_names(db: DB, table: str = "jobs") -> set[str]:
+    return {str(idx["name"]) for idx in await Schema(db).indexes(table)}
 
 
 def _envelopes(count: int) -> list[JobEnvelope]:
@@ -68,8 +68,8 @@ async def test_taking_a_job_never_reads_the_whole_table(
     explain = "EXPLAIN" if db.dialect.name == "postgresql" else "EXPLAIN QUERY PLAN"
     rows = (await run(f"{explain} {sql}", params)).rows
     plan = "\n".join(str(list(row.values())[-1]) for row in rows)
-    assert "jobs_waiting_idx" in plan
-    assert "jobs_reserved_idx" in plan
+    assert "jobs_wait_idx" in plan
+    assert "jobs_held_idx" in plan
     assert not re.search(r"Seq Scan|SCAN jobs(?! USING)|Sort|TEMP B-TREE", plan), plan
 
 
@@ -100,7 +100,7 @@ async def test_an_older_jobs_table_is_found_and_upgraded_with_its_jobs(db: DB) -
     for _ in range(2):  # the second time changes nothing
         async with Schema(db).transaction():
             await create_queue_tables(Schema(db))
-        assert await _index_names(db) == {"jobs_waiting_idx", "jobs_reserved_idx"}
+        assert await _index_names(db) == {"jobs_wait_idx", "jobs_held_idx"}
     assert await find_problems(db) == []
     assert await DatabaseDriver(db).size() == 3
 
@@ -110,3 +110,24 @@ async def test_an_older_jobs_table_works_before_it_is_upgraded(db: DB) -> None:
     driver = DatabaseDriver(db)
     await driver.bulk(_envelopes(2))
     assert [(await _pop(driver)).payload["n"] for _ in range(2)] == [0, 1]
+
+
+async def test_the_repair_of_a_jobs_table_with_another_name_names_it(db: DB) -> None:
+    def _old(bp: Blueprint) -> None:
+        bp.id()
+        bp.string("queue", 128)
+        bp.float_("reserved_at").nullable()
+        bp.float_("available_at")
+        bp.index(("queue", "available_at"), name="tasks_ready_idx", where="reserved_at IS NULL")
+        # Somebody already made one of the new indexes by hand.
+        bp.index(
+            ("queue", "available_at", "id"), name="tasks_wait_idx", where="reserved_at IS NULL"
+        )
+
+    await Schema(db).create("tasks", _old)
+    [problem] = await find_problems(db)
+    assert "create_queue_tables(schema, jobs_table='tasks', ...)" in problem
+
+    await create_queue_tables(Schema(db), jobs_table="tasks")
+    assert await _index_names(db, "tasks") == {"tasks_wait_idx", "tasks_held_idx"}
+    assert await find_problems(db) == []

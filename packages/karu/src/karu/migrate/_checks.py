@@ -76,10 +76,17 @@ def _slow_queue(_conn: Any, inspector: sa.Inspector, table: str) -> list[str]:
         col["name"] for col in inspector.get_columns(table)
     }:
         return []
+    if table == "jobs":
+        call = "create_queue_tables(schema)"
+    else:
+        call = (
+            f"create_queue_tables(schema, jobs_table={table!r}, ...), with the same table names as "
+            "the first time,"
+        )
     return [
         f"Table {table!r}: its indexes are from Karu 0.0.8 or older, and the queue slows down when "
-        "many jobs wait. Add a migration that calls create_queue_tables(schema) from karu.queue "
-        "again. It keeps the jobs and only changes the indexes."
+        f"many jobs wait. Add a migration that calls {call} from karu.queue again. It keeps the "
+        "jobs and only changes the indexes."
     ]
 
 

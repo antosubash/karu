@@ -41,7 +41,7 @@ locales/es/LC_MESSAGES/frontend.po   text in JavaScript and TypeScript
 locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Karu
 ```
 
-Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
+Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. For a language that an installed package doesn't translate, such as Arabic, `messages.po` also lists the texts of that package, so you can translate them there. `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
 
 `APP_LOCALE` (`"en"`) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add a `locales/en/LC_MESSAGES/` folder with only a `.gitkeep` file, because Git doesn't store empty folders.
 

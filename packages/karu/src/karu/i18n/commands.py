@@ -13,6 +13,7 @@ from karu.i18n._check import (
     collect,
     is_english,
     locales_root,
+    package_gaps,
     package_texts,
     update_file,
 )
@@ -46,8 +47,17 @@ class I18nExtractCommand:
             overrides = package_texts(c.app.translations)
             for locale in locales:
                 english = is_english(locale)
-                for domain, messages in domains.items():
-                    keep = overrides if domain == MESSAGES_DOMAIN else ()
+                for domain, found in domains.items():
+                    messages, keep = found, ()
+                    if domain == MESSAGES_DOMAIN:
+                        keep = overrides
+                        if not english:
+                            wanted = {(m.context, m.msgid) for m in found}
+                            gaps = package_gaps(c.app.translations, locale)
+                            messages = [
+                                *found,
+                                *(m for m in gaps if (m.context, m.msgid) not in wanted),
+                            ]
                     result = update_file(root, locale, domain, messages, keep=keep)
                     if result is not None:
                         if english:

@@ -47,6 +47,7 @@ __all__ = [
     "collect",
     "is_english",
     "locales_root",
+    "package_gaps",
     "package_texts",
     "update_file",
 ]
@@ -115,6 +116,30 @@ def package_texts(translations: Translations) -> set[MessageKey]:
         for path in root.glob(f"*/LC_MESSAGES/{MESSAGES_DOMAIN}.po")
     ]
     return {message_key(m) for path in paths for m in read_po(path) if m.id}
+
+
+def package_gaps(translations: Translations, locale: str) -> list[Message]:
+    """Return the messages that no installed package translates into ``locale``.
+
+    The app's own file is where to translate them, so ``i18n:extract`` lists them there.
+    """
+    own = set(parents(locale))
+    found: dict[MessageKey, Message] = {}
+    translated: set[MessageKey] = set()
+    for root in translations.package_paths:
+        for tag, folder in find_locales(root).items():
+            path = folder / "LC_MESSAGES" / f"{MESSAGES_DOMAIN}.po"
+            if not path.is_file():
+                continue
+            for m in read_po(path):
+                if not m.id:
+                    continue
+                key = message_key(m)
+                plural = m.id[1] if isinstance(m.id, (list, tuple)) else None
+                found.setdefault(key, Message(key[1], plural, key[0]))
+                if tag in own and is_translated(m):
+                    translated.add(key)
+    return [message for key, message in sorted(found.items(), key=str) if key not in translated]
 
 
 def collect(root: Path, views: object) -> tuple[Domains, Extraction]:

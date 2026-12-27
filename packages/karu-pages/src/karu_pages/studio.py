@@ -6,9 +6,10 @@ from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
-from karu import services_of
+from karu import require_app, services_of
 from karu.auth import user
 from karu.i18n import gettext as _
+from karu.i18n import use_locale
 from karu.view import view
 from karu.web import Response
 
@@ -41,6 +42,7 @@ async def editor_view(
         "draft_key": f"karu-pages:draft:{settings.editor_path}:{actor_id}:{kind}:{record['id']}",
         "page": {**record, "blocks": list(blocks)},
         "components": settings.registry.schema_payload(),
+        "defaults": new_block_defaults(record.get("locale") or settings.default_locale),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),
@@ -67,6 +69,19 @@ async def editor_view(
             "extra_scripts": settings.scripts,
         },
     )
+
+
+def new_block_defaults(locale: str) -> dict[str, dict[str, Any]]:
+    """Return the texts of new blocks on a page in ``locale``.
+
+    In a language the app doesn't have, they are as the components wrote them.
+    """
+    registry = services_of(Settings).registry
+    matched = require_app("karu_pages").translations.match(locale)
+    if matched is None:
+        return registry.defaults_payload(str)
+    with use_locale(matched):
+        return registry.defaults_payload(_)
 
 
 def _labels() -> dict[str, str]:

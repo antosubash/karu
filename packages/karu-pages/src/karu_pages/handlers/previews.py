@@ -15,6 +15,7 @@ from karu_pages.blocks import BlockValidationError, payload_locale, validate_blo
 from karu_pages.models import Page
 from karu_pages.renderer import render_blocks, render_page_response
 from karu_pages.settings import Settings
+from karu_pages.studio import new_block_defaults
 from karu_pages.urls import parse_positive_int64
 
 
@@ -42,14 +43,21 @@ async def store(request: Request) -> Response:
         validated = validate_blocks(payload["blocks"], settings.registry, issues=issues)
     except BlockValidationError as exc:
         return json_response({"error": str(exc), "field": exc.field}, status=422)
+    locale = payload_locale(payload)
     html: Markup = await render_blocks(
         validated,
         editing=True,
         registry=settings.registry,
-        locale=payload_locale(payload),
+        locale=locale,
     )
     return json_response(
-        {"blocks": validated, "html": str(html), "errors": [issue.payload() for issue in issues]}
+        {
+            "blocks": validated,
+            "html": str(html),
+            "errors": [issue.payload() for issue in issues],
+            # The editor asks again when the page's language is changed.
+            "defaults": new_block_defaults(locale or settings.default_locale),
+        }
     )
 
 

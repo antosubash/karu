@@ -183,6 +183,8 @@ def register(r: Registrar) -> None:
     extend(r).sitemap(product_addresses)
 ```
 
+A new block gets its texts in the language of the page when the app offers that language (`APP_LOCALE`, or a folder under `locales/`): `karu-pages` ships Spanish and Arabic ones, and other catalogs can add more. Every text default is looked up, so mark the ones of your own components with `gettext_noop`, and set `translate=False` on a prop whose default is a key.
+
 ## Client-side rendered components (maps, charts, interactive widgets)
 
 Static pages ship **0 KB of JavaScript**. When a page includes a client-rendered component—like the built-in `map` or a third-party chart/calendar widget—`karu-pages` automatically loads its tiny `runtime.js` plus only the vendor scripts and stylesheets declared by the components used on that page (and always loads them inside the visual studio so dragging a widget onto the canvas mounts it live).

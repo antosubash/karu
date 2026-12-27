@@ -185,6 +185,13 @@
     return "blk_" + Math.random().toString(16).slice(2, 14);
   }
 
+  // The texts of new blocks in the page's language. The server matches languages.
+  let pageDefaults = data.defaults || {};
+
+  function localDefaults(type) {
+    return pageDefaults[type] || null;
+  }
+
   function makeBlock(type) {
     const schema = componentsByType.get(type);
     if (!schema) return null;
@@ -195,7 +202,7 @@
     return {
       id: newBlockId(),
       type: schema.type,
-      props: deepClone(schema.defaults || {}),
+      props: deepClone((localDefaults(type) || {}).props || schema.defaults || {}),
       slots,
     };
   }
@@ -490,6 +497,7 @@
       if (reqEditSeq === state.editSeq && !(payload.errors || []).length) {
         state.blocks = payload.blocks;
       }
+      if (payload.defaults) pageDefaults = payload.defaults;
       drawCanvas(payload.html);
       setErrors(payload.errors);
       state.canvasStale = false;
@@ -1661,8 +1669,9 @@
       if (!live) return;
       pushHistory();
       const freshItem = {};
+      const local = ((localDefaults(live.block.type) || {}).items || {})[prop.name] || {};
       for (const field of prop.item_fields || []) {
-        freshItem[field.name] = field.default ?? "";
+        freshItem[field.name] = local[field.name] ?? field.default ?? "";
       }
       if (!Array.isArray(live.block.props[prop.name])) live.block.props[prop.name] = [];
       live.block.props[prop.name].push(freshItem);
@@ -2354,6 +2363,7 @@
       state.editSeq += 1;
       state.page.title = payload.title;
       state.page.slug = payload.slug;
+      const oldLocale = state.page.locale;
       state.page.locale = payload.locale || state.page.locale;
       state.page.description = payload.description || "";
       state.page.og_image = payload.og_image || "";
@@ -2388,6 +2398,7 @@
       renderLayers();
       syncPageMetaUI();
       markDirty(false);
+      if (state.page.locale !== oldLocale) syncCanvasFromServer();
       if (saveStateEl) {
         saveStateEl.textContent =
           (payload.has_unpublished_changes && labels.restored_unpublished) ||

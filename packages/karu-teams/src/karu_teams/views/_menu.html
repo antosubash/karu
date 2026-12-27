@@ -4,9 +4,10 @@
 {% if not is_guest %}
 <nav class="teams-menu" aria-label="{{ _('Account') }}">
   {% if app_menu.dashboard %}<a class="teams-link" href="{{ app_menu.dashboard }}">{{ _("Dashboard") }}</a>{% endif %}
+  {% for label, path in app_links %}<a class="teams-link" href="{{ path }}">{{ label }}</a>{% endfor %}
   <a class="teams-link" href="{{ route_path('teams.index') }}"{% if on_team_list %} aria-current="page"{% endif %}>{{ _("Teams") }}</a>
   {% if app_menu.logout %}
-  <form method="post" action="{{ app_menu.logout }}">
+  <form method="post" data-pwa-logout action="{{ app_menu.logout }}">
     {{ csrf_field() }}
     {% if app_menu.logout_method != "POST" %}{{ method_field(app_menu.logout_method) }}{% endif %}
     <button class="teams-logout">{{ _("Log out") }}</button>

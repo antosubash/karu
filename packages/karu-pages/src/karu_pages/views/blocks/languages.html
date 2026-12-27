@@ -1,0 +1,13 @@
+{% if language_versions %}
+<nav class="kp-block kp-container kp-menu" aria-label="{{ _('Languages') }}">
+  <ul class="kp-menu-list">
+    {% for version in language_versions %}
+    <li><a href="{{ version.url }}"{% if version.locale == page_locale %} aria-current="page"{% endif %} hreflang="{{ version.locale }}" lang="{{ version.locale }}">{{ version.name }}</a></li>
+    {% endfor %}
+  </ul>
+</nav>
+{% elif editing %}
+<div class="kp-block kp-container">
+  <p>{{ _("Readers see links to this page's other published languages here.") }}</p>
+</div>
+{% endif %}

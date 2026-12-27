@@ -28,6 +28,28 @@ class EntryUnpublished:
 
 
 @dataclass(frozen=True, slots=True)
+class EntryUpdated:
+    """Dispatched when a stored entry changes: a save in either editor, a sync or a restore.
+
+    It may be a draft. ``title`` and ``slug`` are the new ones.
+    """
+
+    entry_id: int
+    collection_slug: str
+    slug: str
+    title: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntryDeleted:
+    """Dispatched when an entry is deleted, in the studio or by ``content:sync --prune``."""
+
+    entry_id: int
+    collection_slug: str
+    slug: str
+
+
+@dataclass(frozen=True, slots=True)
 class EntriesSynced:
     """Dispatched after ``content:sync`` finishes syncing Markdown files."""
 

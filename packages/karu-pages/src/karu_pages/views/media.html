@@ -43,7 +43,7 @@
         <code class="kp-media-url">{{ item.url }}</code>
       </div>
       <div class="kp-media-actions">
-        <form method="post" action="{{ route_path('pages.media.destroy', item.id) }}" data-confirm="{{ _('Delete this image permanently?') }}">
+        <form method="post" action="{{ route_path('pages.media.destroy', item.id) }}" data-confirm="{{ questions[item.id] }}">
           {{ csrf_field() }}
           <button class="kp-ui-btn kp-ui-btn-danger kp-ui-btn-sm" type="submit">{{ _("Delete") }}</button>
         </form>

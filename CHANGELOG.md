@@ -65,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Content:** collection names, field names, descriptions, placeholders and select options are translated where they are shown. Mark yours with `gettext_noop()` and run `i18n:extract`.
+- **Content:** a mistyped placeholder in a feed description no longer breaks the feed.
 - **Page builder:** restoring a snapshot or rolling back an import no longer publishes unpublished edits.
 - **Content:** an ended session no longer loses what you wrote, and a schedule date or cover address that can't be read is refused at the field instead of dropped.
 - **Content:** videos play, the feed and signup blocks are styled and hide their spam trap, right-to-left pages no longer scroll sideways, newsletter links to your own site work, and mails in a language the app lacks use the default one.

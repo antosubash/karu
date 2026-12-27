@@ -69,8 +69,9 @@ Every command supports:
 
 | Command | Arguments / Flags | Description |
 | --- | --- | --- |
-| `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--shutdown-timeout=<sec>] [--quiet] [--metrics-port=<port>] [--metrics-host=127.0.0.1] [--reload]` | Process queued jobs in priority queue order |
-| `queue:failed` | `[--connection=<name>] [--json]` | List failed jobs |
+| `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--sleep=<sec>] [--shutdown-timeout=<sec>] [--quiet] [--metrics-port=<port>] [--metrics-host=127.0.0.1] [--reload]` | Process queued jobs in priority queue order |
+| `queue:status` | `[--connection=<name>] [--json]` | Show how many jobs wait, are delayed, run and failed |
+| `queue:failed` | `[--connection=<name>] [--limit=50] [--json]` | List the newest failed jobs |
 | `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job's arguments, attempts and traceback, without secrets |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Re-queue one or all failed jobs |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete one failed job record |
@@ -96,8 +97,8 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py` (appended to `MIGRATIONS`); infers `create_<table>` / `add_<col>_to_<table>` |
 | `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`, with `--actions=index,show,...`) |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with fail-closed `auth.Ability` stubs |
-| `make:seeder <Name>` | `app/database/seeders/<snake>.py` (appended to `SEEDERS`) |
-| `make:test <Name>` | `tests/feature/test_<snake>.py` |
+| `make:seeder <Name>` | `app/database/seeders/<snake>_seeder.py` with `<Name>Seeder` (appended to `SEEDERS`) |
+| `make:test <Name>` | `tests/feature/test_<snake>.py`, requesting the GET route of the handler of that name; behind a sign-in it checks that a guest is refused, and signs in with a token or a factory's user |
 | `make:event <Name>` | `app/events/<snake>.py` frozen dataclass |
 | `make:listener <Name> --event=<Event>` | `app/listeners/<snake>.py` (appended to `LISTENERS`; creates missing event too) |
 | `make:job <Name>` | `app/jobs/<snake>.py` (appended to `JOBS`) |
@@ -118,8 +119,9 @@ uv run python main.py make:model Post author:User title body:text 'published_at?
 - `status:enum:draft,paid` writes a `StrEnum` class above the model, such as `OrderStatus`, and a text column for its values. `make:migration` writes only the column.
 - Model relation syntax: `author:User` creates `author_id` (indexed FK to `users`) and `author` relationship. Deleting a user with posts is refused (`on_delete="restrict"`); with `author:User?` their `author_id` becomes empty. Change the rule in the migration if the rows should go too.
 - `make:model --team` makes a model whose rows belong to a team of [karu-teams](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md): it gets `TeamOwned`, and its migration (with `-m`) a `team_id`.
+- A length, precision and `unique` can't be given on the command line: set them in the migration.
 - Suffix `?` marks a nullable field (quote in shells that expand `?`).
-- Omitted types infer from suffix (`*_id` -> a relation to that model, with its foreign key, if the app has it, such as `user_id`, and else `bigint`; `*_at` -> `datetime`, `*_on` -> `date`, `is_*` -> `bool`, `*_count` -> `int`, otherwise `string`).
+- Omitted types infer from suffix (`*_id` -> a relation to that model, with its foreign key, if the app has it, such as `user_id`, and else `string`, so that a `national_id` keeps its leading zeros, except `parent_id`, `owner_id` and `*_by_id`, which are `bigint`; `*_at` -> `datetime`, `*_on` -> `date`, `is_*` -> `bool`, `*_count` -> `int`, otherwise `string`).
 
 ## Environment Variables Reference
 
@@ -184,7 +186,7 @@ All settings are read via `karu.config.read_env()` / `from_env(env)`. Durations 
 | `S3_ALLOW_HTTP` / `S3_FORCE_PATH_STYLE` / `S3_CONNECT_TIMEOUT` / `S3_TIMEOUT` | `false` / unset / `10s` / `30s` | Local MinIO/RustFS flags and HTTP timeouts |
 | `MAIL_MAILER` | `"log"` | `log`, `discard`, `memory`, `smtp` (`karu[mail]`) |
 | `MAIL_HOST` / `MAIL_PORT` / `MAIL_USE_TLS` / `MAIL_START_TLS` | `"127.0.0.1"` / `587` / `false` / `true` | SMTP server and TLS mode |
-| `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `""` / `""` / `"noreply@example.com"` / `"Karu"` | SMTP auth and default sender |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `""` / `""` / `"noreply@example.com"` / the brand's name, or `APP_NAME` | SMTP auth and default sender |
 | `FEATURE_STORE` | `"memory"` | `memory` or `database` (requires `features_migration()`) |
 | `SEARCH_DRIVER` / `SEARCH_QUEUE` | `"null"` / `""` | `null`, `memory`, `database`, `pgvector`; optional async sync queue |
 | `WORKFLOW_STORE` / `WORKFLOW_QUEUE` | `"database"` / `""` | `database` (`workflows_migration()`) or `memory` |
@@ -304,7 +306,7 @@ uv run python main.py migrate
 
 ### Key Features and Commands
 
-- **Visual builder & zero-JS public pages:** 21 built-in components (including responsive `navbar`, `footer`, and `site-menu`), reusable 2-level navigation menus, named site headers & footers with per-page overrides and multi-layer caching, strict CSP, automatic point-in-time snapshots, draft/publish lifecycle, redirects, synced sections, forms, media library, and sitemaps.
+- **Visual builder & zero-JS public pages:** 22 built-in components (including responsive `navbar`, `footer`, and `site-menu`), reusable 2-level navigation menus, named site headers & footers with per-page overrides and multi-layer caching, strict CSP, automatic point-in-time snapshots, draft/publish lifecycle, redirects, synced sections, forms, media library, and sitemaps.
 - **Cross-package extensibility:** Other packages contribute custom components, vendor stylesheets, SVG icons, and presets via `karu_pages.extend(r)` (backed by `karu.builder(r, PageBuilder)`).
 - **Page Builder CLI commands:** `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import [--dry-run] [--as-draft]`, `pages:snapshots`, `pages:snapshot`, `pages:rollback <id>`, `pages:schedule-run`.
 

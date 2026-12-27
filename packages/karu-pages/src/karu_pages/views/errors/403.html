@@ -5,7 +5,7 @@
   <h1>{{ _("No access") }}</h1>
   {% if auth_user() %}
   <p>{{ _("Your account can't use the page builder. Ask an administrator, or sign in with another account.") }}</p>
-  <form method="post" action="{{ route_path('pages.logout') }}">
+  <form method="post" data-pwa-logout action="{{ route_path('pages.logout') }}">
     {{ csrf_field() }}
     <button type="submit" class="kp-ui-btn kp-ui-btn-primary kp-full">{{ _("Sign out") }}</button>
   </form>

@@ -19,6 +19,12 @@ def _texts() -> dict[str, str]:
         "failed": tr(
             "This form was not sent, and is still filled in. Check your connection and try again."
         ),
+        "ended": tr(
+            "You are no longer logged in, so this form was not sent. It is still filled in. "
+            "Log in in a new tab and try again."
+        ),
+        "nothing": tr("There is no connection, so nothing was done."),
+        "login": tr("Log in"),
         "show": tr("Show"),
         "reload": tr("Reload the page"),
         "dismiss": tr("Dismiss"),
@@ -34,6 +40,12 @@ def _texts() -> dict[str, str]:
         "settled": tr(
             "What this corrects has been sent or deleted. Send it only if you need both."
         ),
+        "logOutTitle": tr("Log out?"),
+        "unsent": tr("Something you saved on this device is not sent yet. Logging out deletes it."),
+        "notAll": tr("Not everything could be sent. Logging out deletes the rest."),
+        "sendNow": tr("Send now"),
+        "logOut": tr("Log out and delete"),
+        "cancel": tr("Cancel"),
         "again": tr("Try again"),
         "delete": tr("Delete"),
         "sure": tr("Delete it for good?"),

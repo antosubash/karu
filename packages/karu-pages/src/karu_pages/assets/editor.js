@@ -165,6 +165,7 @@
     form: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
     synced: "M4 12a8 8 0 0 1 13.7-5.6L20 4v6h-6l2.3-2.3A6 6 0 1 0 18 12",
     navbar: "M3 5h18v5H3zM6 7.5h3M12 7.5h6M3 13h18M3 18h12",
+    languages: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
     footer: "M3 13h18v6H3zM6 16h4M12 16h6M3 6h18M3 9.5h12",
     cards: "M3 6h8v12H3zM13 6h8v12h-8z",
     stats: "M4 18V12M10 18V7M16 18V10M21 18H3",
@@ -185,6 +186,13 @@
     return "blk_" + Math.random().toString(16).slice(2, 14);
   }
 
+  // The texts of new blocks in the page's language. The server matches languages.
+  let pageDefaults = data.defaults || {};
+
+  function localDefaults(type) {
+    return pageDefaults[type] || null;
+  }
+
   function makeBlock(type) {
     const schema = componentsByType.get(type);
     if (!schema) return null;
@@ -195,7 +203,7 @@
     return {
       id: newBlockId(),
       type: schema.type,
-      props: deepClone(schema.defaults || {}),
+      props: deepClone((localDefaults(type) || {}).props || schema.defaults || {}),
       slots,
     };
   }
@@ -490,6 +498,7 @@
       if (reqEditSeq === state.editSeq && !(payload.errors || []).length) {
         state.blocks = payload.blocks;
       }
+      if (payload.defaults) pageDefaults = payload.defaults;
       drawCanvas(payload.html);
       setErrors(payload.errors);
       state.canvasStale = false;
@@ -683,19 +692,42 @@
     }
   }
 
-  // The page keeps its dates in UTC; the date fields show the editor's own time.
+  // The page keeps its dates in UTC. The date fields show them in the app's zone, as the
+  // content studio does, whatever zone the browser is in.
+  const timeZone = data.time_zone || "UTC";
+
+  // The clock in the app's zone at `time`, as milliseconds of the same reading in UTC.
+  function wallClock(time) {
+    const parts = {};
+    const format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    for (const part of format.formatToParts(time)) parts[part.type] = Number(part.value);
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+  }
+
   function toLocalInput(instant) {
     if (!instant) return "";
     const date = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(instant) ? instant : instant + "Z");
     if (Number.isNaN(date.getTime())) return "";
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-    return local.toISOString().slice(0, 16);
+    return new Date(wallClock(date)).toISOString().slice(0, 16);
   }
 
   function fromLocalInput(value) {
-    const date = new Date(value);
-    if (!value || Number.isNaN(date.getTime())) return "";
-    return date.toISOString().slice(0, 16) + ":00Z";
+    const wanted = Date.parse(value + "Z");
+    if (!value || Number.isNaN(wanted)) return "";
+    // The zone's offset at the wanted time, which differs on each side of a clock change.
+    const first = wanted - (wallClock(wanted) - wanted);
+    let found = wanted - (wallClock(first) - first);
+    // A time that the clocks skip moves forward, never back.
+    if (wallClock(found) !== wanted) found = Math.max(first, found);
+    return new Date(found).toISOString().slice(0, 16) + ":00Z";
   }
 
   function syncSchedulePill() {
@@ -709,7 +741,7 @@
       .map(([instant, label]) => [new Date(instant), label])
       .sort(([first], [second]) => first - second);
     pill.classList.toggle("kp-hidden", !planned.length);
-    const format = { dateStyle: "medium", timeStyle: "short" };
+    const format = { dateStyle: "medium", timeStyle: "short", timeZone };
     const parts = planned.map(
       ([when, label]) => `${label} ${when.toLocaleString(undefined, format)}`
     );
@@ -1661,8 +1693,9 @@
       if (!live) return;
       pushHistory();
       const freshItem = {};
+      const local = ((localDefaults(live.block.type) || {}).items || {})[prop.name] || {};
       for (const field of prop.item_fields || []) {
-        freshItem[field.name] = field.default ?? "";
+        freshItem[field.name] = local[field.name] ?? field.default ?? "";
       }
       if (!Array.isArray(live.block.props[prop.name])) live.block.props[prop.name] = [];
       live.block.props[prop.name].push(freshItem);
@@ -2354,6 +2387,7 @@
       state.editSeq += 1;
       state.page.title = payload.title;
       state.page.slug = payload.slug;
+      const oldLocale = state.page.locale;
       state.page.locale = payload.locale || state.page.locale;
       state.page.description = payload.description || "";
       state.page.og_image = payload.og_image || "";
@@ -2388,6 +2422,7 @@
       renderLayers();
       syncPageMetaUI();
       markDirty(false);
+      if (state.page.locale !== oldLocale) syncCanvasFromServer();
       if (saveStateEl) {
         saveStateEl.textContent =
           (payload.has_unpublished_changes && labels.restored_unpublished) ||
@@ -2461,10 +2496,7 @@
   renderLayers();
   updateHistoryButtons();
   const zoneEl = document.getElementById("kp-time-zone");
-  if (zoneEl) {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    zoneEl.textContent = `${labels.time_zone || "Times are in your time zone"}: ${zone}`;
-  }
+  if (zoneEl) zoneEl.textContent = `${labels.time_zone || "Times are in"} ${timeZone}`;
   syncPageMetaUI();
   loadChoices("synced", urls.synced_blocks, (item) => item.name);
   loadChoices("menus", urls.menus, (item) => item.name);

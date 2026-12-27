@@ -383,6 +383,8 @@ export default function Index({ posts }: Props) {
 }
 ```
 
+For a signed-in user's form, `useKeptForm("posts.create", …)` from `resources/js/hooks/useKeptForm.ts` in place of `useForm` keeps what was typed when the session ends before it is sent.
+
 In an app that renders its pages on the server, `index` ends with `return view("pages/posts/index", {"posts": ...})` from `karu.view` instead, and the template extends `layouts/base.html`. A form there has `{{ csrf_field() }}`.
 
 ## Work outside the request

@@ -1201,8 +1201,8 @@ msgstr "Se despublica"
 msgid "Overdue: scheduled tasks are not running"
 msgstr "Atrasada: las tareas programadas no se están ejecutando"
 
-msgid "Times are in your time zone"
-msgstr "Las horas están en tu zona horaria"
+msgid "Times are in"
+msgstr "Las horas son de"
 
 msgid "This form can only be sent from its own website."
 msgstr "Este formulario solo se puede enviar desde su propio sitio web."
@@ -1677,9 +1677,6 @@ msgstr "Prueba con otro título o dirección, o muestra todas las páginas."
 msgid "Show all pages"
 msgstr "Ver todas las páginas"
 
-msgid "Send visitors of an old address to the new one. Renaming a published page adds one for you."
-msgstr "Envía a quienes visiten una dirección antigua a la nueva. Al cambiar la dirección de una página publicada se añade una automáticamente."
-
 msgid "Old address"
 msgstr "Dirección antigua"
 
@@ -1922,3 +1919,168 @@ msgid_plural "{n} live pages have unpublished changes: publish to show them."
 msgstr[0] "{n} página publicada tiene cambios sin publicar: publícala para mostrarlos."
 msgstr[1] "{n} páginas publicadas tienen cambios sin publicar: publícalas para mostrarlos."
 msgstr[2] "{n} páginas publicadas tienen cambios sin publicar: publícalas para mostrarlos."
+
+msgid "A published page is at {address}, so a redirect from there would never be used."
+msgstr "Hay una página publicada en {address}, así que una redirección desde allí nunca se usaría."
+
+msgid "There is no page at {address}. Nothing was saved."
+msgstr "No hay ninguna página en {address}. No se ha guardado nada."
+
+msgid "It replaces the one from {old} to {new}."
+msgstr "Sustituye a la de {old} a {new}."
+
+msgid "{address} isn't published yet: visitors get an error there until it is."
+msgstr "{address} aún no está publicada: los visitantes verán un error allí hasta que lo esté."
+
+msgid "Send visitors of an old page address to a page. Both addresses start with {prefix}. Renaming a published page adds one for you."
+msgstr "Envía a una página a quienes visiten una dirección antigua. Las dos direcciones empiezan por {prefix}. Al cambiar la dirección de una página publicada se añade una automáticamente."
+
+msgid "Build pages visually"
+msgstr "Crea páginas visualmente"
+
+msgid "Write clear, focused copy here. Separate paragraphs with a blank line to keep your page easy to scan."
+msgstr "Escribe aquí un texto claro y concreto. Separa los párrafos con una línea en blanco para que la página se lea fácilmente."
+
+msgid "Shipping new landing pages went from two days of deploys to ten minutes."
+msgstr "Publicar nuevas páginas pasó de dos días de despliegues a diez minutos."
+
+msgid "Head of Product"
+msgstr "Responsable de producto"
+
+msgid "Frequently asked questions"
+msgstr "Preguntas frecuentes"
+
+msgid "How does the page builder work?"
+msgstr "¿Cómo funciona el constructor de páginas?"
+
+msgid "Drag components onto the canvas, customize their properties, and publish."
+msgstr "Arrastra componentes al lienzo, ajusta sus propiedades y publica."
+
+msgid "Can we add our own components?"
+msgstr "¿Podemos añadir nuestros propios componentes?"
+
+msgid "Yes. Pass custom Component definitions to PagesPackage in bootstrap.py."
+msgstr "Sí. Pasa tus definiciones de Component a PagesPackage en bootstrap.py."
+
+msgid "Welcome"
+msgstr "Te damos la bienvenida"
+
+msgid "A headline that says what you offer"
+msgstr "Un titular que diga qué ofreces"
+
+msgid "Say in a sentence or two what you offer and who it is for."
+msgstr "Di en una o dos frases qué ofreces y para quién es."
+
+msgid "Get started"
+msgstr "Empezar"
+
+msgid "Learn more"
+msgstr "Más información"
+
+msgid "Why choose us"
+msgstr "Por qué elegirnos"
+
+msgid "First reason"
+msgstr "Primera razón"
+
+msgid "Describe one thing your visitors get."
+msgstr "Describe algo que obtienen tus visitantes."
+
+msgid "Second reason"
+msgstr "Segunda razón"
+
+msgid "Describe another, in a sentence or two."
+msgstr "Describe otra, en una o dos frases."
+
+msgid "Third reason"
+msgstr "Tercera razón"
+
+msgid "Say what sets you apart."
+msgstr "Di qué te distingue."
+
+msgid "Uptime"
+msgstr "Disponibilidad"
+
+msgid "Server render"
+msgstr "Renderizado en el servidor"
+
+msgid "Public page JS"
+msgstr "JS en páginas públicas"
+
+msgid "Ready to publish your next page?"
+msgstr "¿Todo listo para publicar tu próxima página?"
+
+msgid "Start with a template or drag blocks into place in seconds."
+msgstr "Empieza con una plantilla o coloca bloques arrastrando en segundos."
+
+msgid "Start building"
+msgstr "Empezar a crear"
+
+msgid "Card title"
+msgstr "Título de la tarjeta"
+
+msgid "Card copy"
+msgstr "Texto de la tarjeta"
+
+msgid "Metric"
+msgstr "Métrica"
+
+msgid "### Tell your story\n\nUse **bold**, *italics*, `inline code`, and [safe links](/pages/about).\n\n- Crisp semantic HTML\n- Zero raw HTML injection\n- Easy to edit in the Studio"
+msgstr "### Cuenta tu historia\n\nUsa **negrita**, *cursiva*, `código` y [enlaces seguros](/pages/about).\n\n- HTML semántico y limpio\n- Sin inyección de HTML\n- Fácil de editar en el estudio"
+
+msgid "Embedded video"
+msgstr "Vídeo insertado"
+
+msgid "Get in touch"
+msgstr "Ponte en contacto"
+
+msgid "Send us a message and we will get back to you soon."
+msgstr "Envíanos un mensaje y te responderemos pronto."
+
+msgid "Send message"
+msgstr "Enviar mensaje"
+
+msgid "Home"
+msgstr "Inicio"
+
+msgid "Field"
+msgstr "Campo"
+
+msgid "Link"
+msgstr "Enlace"
+
+msgid "Pin"
+msgstr "Marcador"
+
+msgid "That time has passed. Choose a later one."
+msgstr "Esa hora ya ha pasado. Elige una posterior."
+
+msgid "Synced section: {name}"
+msgstr "Sección sincronizada: {name}"
+
+msgid "Header or footer: {name}"
+msgstr "Cabecera o pie: {name}"
+
+msgid "No page, synced section, header or footer of the builder uses it."
+msgstr "Ninguna página, sección sincronizada, cabecera ni pie del constructor la usa."
+
+msgid "Other places, such as articles, are not checked."
+msgstr "No se revisan otros lugares, como los artículos."
+
+msgid "{names} and {count} more"
+msgstr "{names} y {count} más"
+
+msgid "It will go missing from: {names}."
+msgstr "Dejará de verse en: {names}."
+
+msgid "Languages"
+msgstr "Idiomas"
+
+msgid "Language links"
+msgstr "Enlaces de idioma"
+
+msgid "Links to the same page in its other languages. Shows once a second one is published."
+msgstr "Enlaces a la misma página en sus otros idiomas. Aparecen cuando se publica un segundo."
+
+msgid "Readers see links to this page's other published languages here."
+msgstr "Quienes leen ven aquí enlaces a los otros idiomas publicados de esta página."

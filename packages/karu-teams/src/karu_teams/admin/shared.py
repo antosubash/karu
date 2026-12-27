@@ -63,7 +63,7 @@ class GiveForm(BaseModel):
 
 async def find_account(form: GiveForm) -> Any:  # noqa: ANN401 - a user of the app
     """Return the user with this address, or say in the form why they can't get anything."""
-    user = await user_with_address(without_nul(form.email))
+    user = await user_with_address(form.email)
     if user is None:
         raise refused(form, "email", _("No user has this email address."))
     account = await account_of(user)

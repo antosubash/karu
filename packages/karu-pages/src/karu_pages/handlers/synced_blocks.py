@@ -69,7 +69,11 @@ async def create(request: Request) -> Response:
     """Render the form that names a new synced section."""
     return view(
         "pages::synced_block_form",
-        {"error": "", "values": {}, "admin_path": admin_path(request)},
+        {
+            "error": "",
+            "values": {"name": "", "slug": "", "description": ""},
+            "admin_path": admin_path(request),
+        },
     )
 
 

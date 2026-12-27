@@ -847,3 +847,27 @@ msgstr "Noticia"
 
 msgid "Latest {label} from {site}"
 msgstr "Lo último de {label} en {site}"
+
+msgid "It is live: readers see this version now."
+msgstr "Está publicada: los lectores ya ven esta versión."
+
+msgid "It is a draft: publish to put it online."
+msgstr "Es un borrador: publícalo para ponerlo en línea."
+
+msgid "Restore this snapshot? A live entry stays online and readers see this version at once. The entry is saved as it is now first."
+msgstr "¿Restaurar esta instantánea? Una entrada publicada sigue en línea y los lectores ven esta versión al momento. Antes se guarda la entrada como está ahora."
+
+msgid "A restore never takes a live entry offline: readers see the restored version at once."
+msgstr "Restaurar nunca retira una entrada publicada: los lectores ven al momento la versión restaurada."
+
+msgid "Restore every entry of this set? Live entries stay online and readers see these versions at once."
+msgstr "¿Restaurar todas las entradas de este conjunto? Las publicadas siguen en línea y los lectores ven estas versiones al momento."
+
+msgid "Entries that were live still are, with the restored text."
+msgstr "Las entradas publicadas lo siguen estando, con el texto restaurado."
+
+msgid "Not published yet"
+msgstr "Aún sin publicar"
+
+msgid "If the button doesn't work, open this address:"
+msgstr "Si el botón no funciona, abre esta dirección:"

@@ -6,9 +6,16 @@ from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
-from sqlalchemy.exc import DataError, DBAPIError, MultipleResultsFound, NoResultFound
+from sqlalchemy.exc import (
+    DataError,
+    DBAPIError,
+    MultipleResultsFound,
+    NoResultFound,
+    OperationalError,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from karu._internal.errors import ConflictError, HttpError, KaruError
+from karu._internal.errors import BadRequestError, ConflictError, HttpError, KaruError
 from karu._internal.errors import NotFoundError as HttpNotFoundError
 
 __all__ = [
@@ -21,9 +28,11 @@ __all__ = [
     "MultipleRowsError",
     "NotFoundError",
     "NotNullViolationError",
+    "NulCharacterError",
     "TransactionConcurrencyError",
     "UniqueViolationError",
     "is_connection_lost",
+    "is_database_away",
     "is_unusable_value",
     "missing_table_hint",
     "translate_db_error",
@@ -71,17 +80,21 @@ class UniqueViolationError(DBError):
 
     def http_error(self) -> HttpError:
         """What a request answers. ``str(self)`` keeps the database's message, for logs."""
-        return ConflictError()
+        return ConflictError("This already exists.")
 
 
 class ForeignKeyViolationError(DBError):
     """Raised when a foreign key constraint is violated. A request answers 409."""
 
     status_code: int = 409
+    is_foreign_key: bool = True
+    """Lets code that doesn't import this module tell it from other conflicts."""
 
     def http_error(self) -> HttpError:
         """What a request answers. ``str(self)`` keeps the database's message, for logs."""
-        return ConflictError()
+        return ConflictError(
+            "This refers to something that doesn't exist, or something else still refers to it."
+        )
 
 
 class NotNullViolationError(DBError):
@@ -90,6 +103,16 @@ class NotNullViolationError(DBError):
 
 class CheckViolationError(DBError):
     """Raised when a CHECK constraint is violated."""
+
+
+class NulCharacterError(DBError):
+    """Raised when PostgreSQL refuses a text with a NUL character. A request answers 400."""
+
+    status_code: int = 400
+
+    def http_error(self) -> HttpError:
+        """What a request answers. ``str(self)`` keeps the database's message, for logs."""
+        return BadRequestError("The input holds a NUL character.")
 
 
 class ConnectionLostError(DBError):
@@ -176,6 +199,31 @@ def is_connection_lost(exc: BaseException) -> bool:
     return any(marker in msg for marker in _DISCONNECT_SUBSTRINGS)
 
 
+def _is_nul_refusal(exc: BaseException) -> bool:
+    """Whether PostgreSQL has no such text. Its driver refuses a parameter, the server JSONB."""
+    if not isinstance(exc, DataError):
+        return False
+    sqlstate, message = _extract_sqlstate(exc), _message_of(exc)
+    if sqlstate is None:
+        return "cannot contain nul" in message
+    return sqlstate == "22P05" and "\\u0000 cannot be converted" in message
+
+
+def is_database_away(exc: BaseException) -> bool:
+    """Return True if the database can't be reached, has no free connection, or is locked."""
+    if is_connection_lost(exc):
+        return True
+    error = exc.__cause__ if isinstance(exc, DBError) else exc
+    if isinstance(error, PoolTimeoutError):
+        return True
+    if not isinstance(error, OperationalError):
+        return False
+    if isinstance(name := getattr(error.orig, "sqlite_errorname", None), str):
+        return name.startswith(("SQLITE_BUSY", "SQLITE_LOCKED"))
+    # Without an SQLSTATE no server answered. 53300 means too many connections.
+    return _extract_sqlstate(error) in (None, "53300")
+
+
 def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
     if dialect == "postgresql":
         sqlstate = _extract_sqlstate(exc)
@@ -187,6 +235,8 @@ def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
             return NotNullViolationError(str(exc))
         if sqlstate == "23514":
             return CheckViolationError(str(exc))
+        if _is_nul_refusal(exc):
+            return NulCharacterError(str(exc))
     name = getattr(_extract_orig(exc) or exc, "sqlite_errorname", None)
     if name == "SQLITE_CONSTRAINT_TRIGGER" and "foreign key constraint failed" in _message_of(exc):
         name = "SQLITE_CONSTRAINT_FOREIGNKEY"  # how SQLite reports ON DELETE RESTRICT

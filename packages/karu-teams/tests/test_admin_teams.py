@@ -174,7 +174,7 @@ async def test_a_user_is_added(client: Browser) -> None:
     ("email", "role", "problem"),
     [
         ("nobody@example.com", "member", "No user has this email address"),
-        ("a\x00b", "member", "No user has this email address"),
+        ("a\x00b", "member", "must not contain a NUL character"),
         ("", "member", "email-problem"),
         ("x" * 256, "member", "email-problem"),
         ("mia@example.com", "staff", "Choose a role from the list"),  # one in the whole app

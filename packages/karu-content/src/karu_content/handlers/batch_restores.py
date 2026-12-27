@@ -32,12 +32,11 @@ async def store(request: Request) -> Response:
             }
         )
 
-    request.session.flash(
-        "content_status",
-        _(
-            "Rolled back {count} entry(s) from batch {batch}.",
-            count=len(report.restored),
-            batch=report.batch_id,
-        ),
+    message = _(
+        "Rolled back {count} entry(s) from batch {batch}.",
+        count=len(report.restored),
+        batch=report.batch_id,
     )
+    message += " " + _("Entries that were live still are, with the restored text.")
+    request.session.flash("content_status", message)
     return redirect(address("snapshots.index"), status=303)

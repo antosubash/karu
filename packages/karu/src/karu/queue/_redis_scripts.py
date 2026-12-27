@@ -13,23 +13,33 @@ __all__ = [
     "WAITING_SCRIPT",
 ]
 
-# KEYS: [payload_key, ready_list, delayed_zset, attempts_hash, queue_names_set]
-# ARGV: [job_id, payload_json, available_at_str, now_str, attempts_str, queue_name]
+# Adds all jobs of one call, or none of them if the client sends the call again.
+# KEYS: [pushed_key, attempts_hash, queue_names_set], then for each job
+#       [payload_key, ready_list, delayed_zset]
+# ARGV: [now_str], then for each job [job_id, payload_json, available_at_str, attempts_str,
+#       queue_name]
 PUSH_SCRIPT = """
-redis.call('SADD', KEYS[5], ARGV[6])
-redis.call('SET', KEYS[1], ARGV[2])
-local attempts = tonumber(ARGV[5]) or 0
-if attempts > 0 then
-  redis.call('HSET', KEYS[4], ARGV[1], tostring(attempts))
-else
-  redis.call('HDEL', KEYS[4], ARGV[1])
+if not redis.call('SET', KEYS[1], '1', 'NX', 'EX', 60) then
+  return 0
 end
-local available_at = tonumber(ARGV[3])
-local now = tonumber(ARGV[4])
-if available_at <= now then
-  redis.call('RPUSH', KEYS[2], ARGV[1])
-else
-  redis.call('ZADD', KEYS[3], available_at, ARGV[1])
+local now = tonumber(ARGV[1])
+local key = 4
+for arg = 2, #ARGV, 5 do
+  local job_id = ARGV[arg]
+  redis.call('SADD', KEYS[3], ARGV[arg + 4])
+  redis.call('SET', KEYS[key], ARGV[arg + 1])
+  if (tonumber(ARGV[arg + 3]) or 0) > 0 then
+    redis.call('HSET', KEYS[2], job_id, ARGV[arg + 3])
+  else
+    redis.call('HDEL', KEYS[2], job_id)
+  end
+  local available_at = tonumber(ARGV[arg + 2])
+  if available_at <= now then
+    redis.call('RPUSH', KEYS[key + 1], job_id)
+  else
+    redis.call('ZADD', KEYS[key + 2], available_at, job_id)
+  end
+  key = key + 3
 end
 return 1
 """
@@ -106,8 +116,8 @@ while true do
 end
 """
 
-# The client sends a script again when the reply is lost. ACK and FAIL set a key of their own call
-# for a minute, so that the second run doesn't look like a lapsed reservation.
+# The client sends a script again when the reply is lost. Like PUSH, ACK and FAIL set a key of
+# their own call for a minute, so that the second run doesn't look like a lapsed reservation.
 
 # KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key]
 # ARGV: [job_id, owner_token]

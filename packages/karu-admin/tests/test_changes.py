@@ -239,6 +239,8 @@ async def test_wrong_values_come_back_with_a_message(wrong: dict[str, str], said
         sent = {**MINIMAL, "notes": "Kept", **wrong}
         page = (await client.post(NEW, data=sent)).assert_status(422)
         page.assert_see_text(said).assert_see("Kept").assert_see('aria-invalid="true"')
+        # The browser goes to the field, which can be far down a long form.
+        page.assert_see("autofocus")
         assert (await _event()).title == "none"
 
 
@@ -873,4 +875,4 @@ async def test_a_time_that_the_clocks_skip_is_refused() -> None:
     async with _open(url, events, APP_TIMEZONE="Europe/Vienna") as client:
         sent = {**MINIMAL, "starts_at": "2026-03-29T02:30"}
         page = (await client.post(NEW, data=sent)).assert_status(422)
-        page.assert_see_text("can't be read").assert_see("2026-03-29T02:30")
+        page.assert_see_text("02:30 does not exist on 2026-03-29").assert_see("2026-03-29T02:30")

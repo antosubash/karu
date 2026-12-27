@@ -4,8 +4,10 @@ from karu_content.collections import BodyFormat, Collection, Field, FieldKind, d
 from karu_content.events import (
     ContentSnapshotRestored,
     EntriesSynced,
+    EntryDeleted,
     EntryPublished,
     EntryUnpublished,
+    EntryUpdated,
     NewsletterSent,
     SubscriberConfirmed,
     SubscriberUnsubscribed,
@@ -41,6 +43,7 @@ from karu_content.snapshots import (
     snapshot_all_entries,
 )
 from karu_content.sync_markdown import SyncReport, parse_frontmatter, sync_markdown_dir
+from karu_content.urls import entry_url
 
 __all__ = [
     "BatchRestoreReport",
@@ -53,8 +56,10 @@ __all__ = [
     "ContentSnapshotRestored",
     "ContentTag",
     "EntriesSynced",
+    "EntryDeleted",
     "EntryPublished",
     "EntryUnpublished",
+    "EntryUpdated",
     "Field",
     "FieldKind",
     "NewsletterDelivery",
@@ -73,6 +78,7 @@ __all__ = [
     "create_snapshot",
     "default_collections",
     "dispatch_issue",
+    "entry_url",
     "estimate_reading_minutes",
     "list_snapshots",
     "no_one",

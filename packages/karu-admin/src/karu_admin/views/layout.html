@@ -17,7 +17,7 @@
       {% if _brand.name %}<span class="brand-badge">{{ _("Admin") }}</span>{% endif %}
     </a>
   </div>
-  <form class="account" method="post" action="{{ route_path('admin.logout') }}">
+  <form class="account" method="post" data-pwa-logout action="{{ route_path('admin.logout') }}">
     {{ csrf_field() }}
     <button class="quiet" type="submit">{{ _("Sign out") }}</button>
   </form>
@@ -47,7 +47,7 @@
       <li><a href="{{ studio_path }}">{{ _("Content studio") }}</a></li>
       {% endif %}
       {% if can_operate %}
-      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool_here == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
+      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool_here == "jobs" %} aria-current="page"{% endif %}>{{ _("Jobs") }}</a></li>
       <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool_here == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>
       <li><a href="{{ route_path('admin.caches.index') }}"{% if tool_here == "caches" %} aria-current="page"{% endif %}>{{ _("Cache") }}</a></li>
       {% if has_workflows %}

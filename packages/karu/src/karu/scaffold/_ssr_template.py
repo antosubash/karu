@@ -26,6 +26,8 @@ main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
   padding-right: max(1rem, env(safe-area-inset-right, 0px));
 }
 [hidden] { display: none; }
+/* The browser scrolls a field clear of what is at the end of the screen. */
+html { scroll-padding-block-end: calc(5rem + var(--karu-pwa-notice, 0px)); }
 h1, h2, h3 { line-height: 1.25; letter-spacing: -.015em; margin-block: 0 .5rem; }
 h1 { font-size: clamp(1.6rem, 1.3rem + 1.5vw, 2.1rem); }
 p, ul, ol { margin-block: 0 1rem; }
@@ -83,6 +85,11 @@ img { max-width: 100%; height: auto; }
   display: inline-block; margin: 0; margin-inline-start: .4rem; font-weight: 400;
 }
 :where([type="file"]) { display: block; width: 100%; font: inherit; }
+:where(fieldset) {
+  min-width: 0; margin: 1.25rem 0 0; padding: .25rem 1rem .75rem;
+  border: 1px solid var(--karu-border); border-radius: var(--karu-radius);
+}
+:where(legend) { padding-inline: .35rem; margin-inline-start: -.35rem; font-weight: 550; }
 ::file-selector-button {
   min-height: 2.75rem; margin-inline-end: .75rem; padding-inline: 1rem;
   font: inherit; font-weight: 600; color: var(--karu-ink); background: var(--karu-surface);
@@ -125,6 +132,17 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 .warning { color: var(--karu-warning); background: var(--karu-warning-surface); }
 .problem { color: var(--karu-danger); background: var(--karu-danger-surface); }
 
+/* Tables. Put a wide one in <div class="scroll">, so that it scrolls and not the page. */
+:where(table) { width: 100%; margin-block: 0 1rem; border-collapse: collapse; }
+:where(th, td) {
+  padding: .6rem .75rem; text-align: start; vertical-align: top;
+  border-block-end: 1px solid var(--karu-border);
+}
+:where(th, td):first-child { padding-inline-start: 0; }
+:where(th, td):last-child { padding-inline-end: 0; }
+:where(th) { font-weight: 600; color: var(--karu-ink-muted); }
+.scroll { overflow-x: auto; }
+
 /* The installed app. Its button is at the end of the page, so nothing moves when it shows. */
 .install { margin-block: 2rem 0; }
 .install.muted { display: flex; align-items: center; gap: .5rem; }
@@ -147,7 +165,8 @@ _BASE_HTML = """\
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  {% block head %}{{ head().title(app_name | default('{{app_name}}')).render() }}{% endblock %}
+  {% block head %}{{ head().title(title | default(brand.name, true) | striptags).render() }}\
+{% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ asset('css/app.css') }}">
   {{ pwa_head() }}
@@ -190,7 +209,7 @@ _BASE_HTML = """\
 _HOME_HTML = """\
 {% extends "layouts/base.html" %}
 {% block content %}
-  <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>
+  <h1>{{ _("Welcome to {name}", name=brand.name) }}</h1>
   <p class="muted">{{ _("Pages rendered with Jinja2, powered by Karu.") }}</p>
   <div class="card">
     <form method="post" action="/">
@@ -198,7 +217,7 @@ _HOME_HTML = """\
       {% set problem = error("name") %}
       <label for="name">{{ _("Your name") }}</label>
       <input id="name" name="name" value="{{ old('name') }}" autocomplete="name"\
-{% if problem %} aria-invalid="true" aria-describedby="name-error"{% endif %}>
+{% if problem %} aria-invalid="true" aria-describedby="name-error" autofocus{% endif %}>
       {% if problem %}<p class="field-error" id="name-error">{{ problem }}</p>{% endif %}
       <button>{{ _("Say hello") }}</button>
     </form>
@@ -251,7 +270,6 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from pathlib import Path\n\n"
         "from karu import App, Options, Registrar, Routes\n"
         "from karu.config import Config, Env\n"
-        "from karu.head import HeadConfig\n"
         "from karu.i18n import SetLocale\n"
         "from karu.middleware import MiddlewareStacks\n"
         "from karu.pwa import PWA, OncePerSubmission\n"
@@ -299,7 +317,6 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '        routes=Routes(web=web.register, bare=web.register_bare, ready="/ready"),\n'
         "        register=register,\n"
         "        middleware=_configure_middleware,\n"
-        "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
         "        configure_views=_configure_views,\n"
         "    )\n\n\n"
         "def create_app() -> App:\n"
@@ -312,6 +329,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from pathlib import Path\n\n"
         "from karu.config import Config\n"
         "from karu.routing import Router\n"
+        "from karu.storage import mount_storage_routes\n"
         "from karu.web import public_asset_handler\n\n"
         "from app.handlers import home\n\n"
         '_PUBLIC_ROOT = Path(__file__).resolve().parents[2] / "public"\n\n\n'
@@ -324,13 +342,13 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
         '    router.get("/static/{path:path}", public_asset_handler(_PUBLIC_ROOT))\n'
+        '    mount_storage_routes(router, "public")  # what disk("public").url() points to\n'
     ),
     "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
     "app/handlers/home.py": (
         '"""Home page handlers."""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import Annotated\n\n"
-        "from karu import require_app\n"
         "from karu.i18n import gettext as _\n"
         "from karu.session import current_session\n"
         "from karu.validation import validate_request\n"
@@ -343,7 +361,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del request\n"
-        '    return view("pages/home", {"app_name": require_app().config.app.name})\n\n\n'
+        '    return view("pages/home")\n\n\n'
         "async def store(request: Request) -> Response:\n"
         '    """Greet the visitor on the next page."""\n'
         "    form = await validate_request(request, GreetingForm)\n"

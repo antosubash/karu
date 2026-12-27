@@ -316,6 +316,20 @@ class _Array:
         return list(self.numbers)
 
 
+async def test_a_greek_word_is_found_in_any_case_and_inside_a_longer_one(tmp_path: Path) -> None:
+    async with _database_engine(f"sqlite+aiosqlite:///{tmp_path / 'search.db'}") as engine:
+        for searched in (engine, MemorySearchEngine()):
+            await searched.upsert(
+                "items",
+                [
+                    {"id": str(n), "title": title}
+                    for n, title in enumerate(["ΟΔΟΣΤΡΩΜΑ", "ΟΔΟΣ", "οδος"])
+                ],
+            )
+            for query in ("ΟΔΟΣ", "οδος"):
+                assert sorted(await _ids(searched, query=query)) == ["0", "1", "2"]
+
+
 async def test_memory_engine_reads_arrays_as_lists() -> None:
     engine = MemorySearchEngine()
     await engine.upsert("items", [{"id": "1", "embedding": _Array(1.0, 0.0)}])
@@ -419,6 +433,21 @@ class _SchemaCalls:
 
     async def exec(self, sql: str) -> None:
         self.calls.append("sql")
+
+
+@pytest.mark.integration
+async def test_pgvector_lists_every_document_without_a_text_or_vector(pg_schema_url: str) -> None:
+    async with _database_engine(pg_schema_url) as documents:
+        await documents.upsert("items", [{"id": "1", "title": "a"}, {"id": "2", "title": "b"}])
+        db = _open(pg_schema_url)
+        try:  # without a vector it reads only what both tables have
+            engine = PgVectorSearchEngine(db, table="search_documents")
+            for query in ("", "  "):
+                assert await _ids(engine, query=query) == ["1", "2"]
+            with pytest.raises(SearchError, match="embedder"):
+                await _ids(engine, query="text")
+        finally:
+            await db.close()
 
 
 async def test_pgvector_table_enables_the_extension_first() -> None:

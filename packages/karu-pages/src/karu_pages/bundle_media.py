@@ -88,7 +88,7 @@ def named_in(content: Any, addresses: Collection[str]) -> set[str]:  # noqa: ANN
     return found
 
 
-def _references(content: Any) -> dict[int, set[str]]:  # noqa: ANN401 - JSON
+def references(content: Any) -> dict[int, set[str]]:  # noqa: ANN401 - JSON
     """Return the ids of the images that ``content`` names, with the addresses used."""
     found: dict[int, set[str]] = {}
     # This app's own routes only: the id in another path is not one of these rows. Content can
@@ -114,16 +114,16 @@ def _references(content: Any) -> dict[int, set[str]]:  # noqa: ANN401 - JSON
 
 async def export_media(content: Any) -> tuple[list[dict[str, Any]], list[str]]:  # noqa: ANN401
     """Return the images ``content`` uses, and the addresses whose image is gone."""
-    references = _references(content)
-    if not references:
+    used = references(content)
+    if not used:
         return [], []
     async with db.session(read_only=True) as session:
-        stmt = sa.select(MediaAsset).where(MediaAsset.id.in_(references)).order_by(MediaAsset.id)
+        stmt = sa.select(MediaAsset).where(MediaAsset.id.in_(used)).order_by(MediaAsset.id)
         assets = {asset.id: asset for asset in (await session.scalars(stmt)).all()}
     exported: list[dict[str, Any]] = []
     missing: list[str] = []
-    for asset_id in sorted(references):
-        urls = sorted(references[asset_id])
+    for asset_id in sorted(used):
+        urls = sorted(used[asset_id])
         asset = assets.get(asset_id)
         data = None
         if asset is not None:

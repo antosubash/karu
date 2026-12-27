@@ -44,7 +44,10 @@
     }
   }
 
-  async function post(form, token) {
+  /** Ids of forms whose page waits for the answer, to go where it leads. */
+  const awaited = new Set();
+
+  async function post(form, token, isAwaited) {
     try {
       return await fetch(form.url, {
         method: form.method,
@@ -54,8 +57,12 @@
           "Content-Type": form.type,
           "X-CSRF-Token": token,
           "X-Karu-Submission": form.id,
-          "X-Karu-Queued": "1", // nobody sees the answer: StartSession() drops its messages
+          // Mostly nobody sees the answer, and StartSession() drops its messages. Otherwise it
+          // keeps them, and names the page of a redirect in a header that a script can read.
+          "X-Karu-Queued": isAwaited ? "awaited" : "1",
         },
+        // Or it would be this script, and a `back()` of the server would lead to its source.
+        referrer: form.page ?? "about:client",
         redirect: "manual", // to leave the messages of others for the next page
         signal: AbortSignal.timeout(60_000),
       });
@@ -98,6 +105,15 @@
   /** Whether nobody is signed in, so that the session of a form's user must have expired. */
   const isNobody = ({ owners }) => !owners.length || owners.includes("");
 
+  /** The whole address, or null for one that makes no sense. */
+  function addressOf(location, base) {
+    try {
+      return new URL(location, base).href;
+    } catch {
+      return null;
+    }
+  }
+
   /** Send what may be sent now. Returns false if some of it has to be tried again later. */
   async function sendForms() {
     await forgetWhoLeft();
@@ -122,7 +138,9 @@
       }
       const form = await inStore("forms", "readonly", (store) => settled(store.get(id)));
       if (form?.state !== "waiting") continue; // deleted while the others were sent
-      let answer = await post(form, who.token);
+      // Only for this attempt. Later the page may be gone, and nobody would see the message.
+      const isAwaited = awaited.delete(id);
+      let answer = await post(form, who.token, isAwaited);
       if (answer?.status === 419) {
         who = await askWho();
         if (!who) return false;
@@ -130,11 +148,12 @@
           behind.add(place);
           continue;
         }
-        answer = await post(form, who.token);
+        answer = await post(form, who.token, isAwaited);
       }
       if (!answer) return false;
       const state = await conclude(form, answer);
-      await tell({ id, owner, state });
+      const location = answer.headers.get("X-Karu-Location");
+      await tell({ id, owner, state, location: location && addressOf(location, url) });
       if (state === "waiting") {
         all = false;
         behind.add(place);
@@ -159,8 +178,10 @@
       await forget(left);
     },
     /** Keep a form. False without room for it, and "settled" when what it corrects is gone. */
-    async add({ form, corrects }) {
-      await forgetWhoLeft();
+    async add({ form, corrects, isAwaited }) {
+      if ((await forgetWhoLeft()).includes(form.owner)) {
+        throw new Error("The user of this form has just logged out.");
+      }
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
       const kept = { ...form, created: Date.now(), state: "waiting" };
@@ -178,6 +199,7 @@
         return true;
       });
       if (added !== true) return added;
+      if (isAwaited) awaited.add(form.id);
       await tell({ id: form.id, owner: form.owner, state: "waiting" });
       return true;
     },
@@ -202,6 +224,10 @@
     async send() {
       await sendOrWait();
     },
+    /** Only wait until the attempts that are under way are over. */
+    async settled() {
+      await navigator.locks.request(NAME, () => {});
+    },
     who: askWho,
   };
 
@@ -216,6 +242,7 @@
         port.postMessage({ error: String(error) });
       }
       if (["open", "add", "retry"].includes(action)) await sendOrWait();
+      awaited.delete(given.form?.id); // it may still wait behind another one
     };
     event.waitUntil(answer());
   });

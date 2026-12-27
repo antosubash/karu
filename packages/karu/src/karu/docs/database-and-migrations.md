@@ -22,7 +22,7 @@ Key top-level helpers in `karu.db`:
 - Query entrypoints: `table(name)`, `select`, `select_first`, `select_one`, `scalar`, `cursor`, `exec`, `values`, `raw`.
 - Transactions: `transaction()`, `in_transaction()`, `observe_transaction(...)`, `TransactionScope`, `TransactionObserver`, `BaseTransactionObserver`.
 - Replicas & dialects: `writer()`, `get_dialect`, `PostgresDialect`, `SQLiteDialect`, `Dialect`, `DialectCapabilityError`, `normalize_db_url`, `is_sqlite_memory`, `is_connection_lost`.
-- Types & errors: `JSON`, `Vector`, `RawExpr`, `ExecResult`, `QueryEvent`, `QueryListener`, `PasswordProvider`, `TableRegistry`, `DBError`, `ConnectionLostError`, `ForeignKeyViolationError`, `CheckViolationError`, `InvalidIdentifierError`, `MultipleRowsError`, `NotFoundError`, `NotNullViolationError`, `TransactionConcurrencyError`, `UniqueViolationError`, `translate_db_error`, `validate_identifier`.
+- Types & errors: `JSON`, `Vector`, `RawExpr`, `ExecResult`, `QueryEvent`, `QueryListener`, `PasswordProvider`, `TableRegistry`, `DBError`, `ConnectionLostError`, `ForeignKeyViolationError`, `CheckViolationError`, `InvalidIdentifierError`, `MultipleRowsError`, `NotFoundError`, `NotNullViolationError`, `NulCharacterError`, `TransactionConcurrencyError`, `UniqueViolationError`, `translate_db_error`, `validate_identifier`.
 
 ## Query Builder (`db.Query`)
 
@@ -59,6 +59,7 @@ How the builder treats a query:
 - `order_by()` and `having()` accept the name of a `raw("... as total")` column.
 - `count()`, `sum()`, `avg()`, `min()`, `max()` and `exists()` cover the rows of distinct, grouped and union queries. `order_by()`, `limit()` and `offset()` on a union apply to the whole union.
 - `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` on a query with a join, union, `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. To change the first rows only, use `where_in("id", query.select("id").order_by("id").limit(100))`.
+- `where_contains()`, `where_full_text()`, `ilike` and SQLAlchemy's `icontains()` ignore case for every letter. SQLite's own `lower()` and `LIKE` do so only for A to Z, so in raw SQL there use Karu's `karu_lower()`: `karu_lower(name) LIKE '%müller%'`. Only Karu's connections have that function, so don't use it in an index.
 - On SQLite, datetimes with a time zone are stored and compared in UTC, also as parameters of raw SQL.
 
 **Models and the query builder.** `db.table("posts")` works on the table, not on the model. So it also returns rows that `orm.SoftDeletes` marks as deleted, its `delete()` removes rows for good, its writes don't set `updated_at`, and it sends no model events. Add `.where_null("deleted_at")` and set `updated_at` yourself, or use a `select(Post)` or `update(Post)` in a [session](#sqlalchemy-sessions-dbsession), which do both.
@@ -123,7 +124,7 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 - A session joins the open `db.transaction()` or `db.session()` as a savepoint. If it fails, only its own changes are undone.
 - The query builder uses the same transaction inside the block. Call `await session.flush()` first if it must see changes that the session has not sent yet.
 - Loaded values stay readable after the block.
-- The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block. A `UniqueViolationError` or `ForeignKeyViolationError` nobody catches answers `409`, and isn't reported; other database errors answer `500`.
+- The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block. A `UniqueViolationError` or `ForeignKeyViolationError` nobody catches answers `409`, and a `NulCharacterError`, for a text that PostgreSQL can't store, answers `400`. Neither is reported; other database errors answer `500`.
 - To carry on after a failed statement, put it in `async with session.begin_nested():`. If that block raises, its query builder changes and `after_commit` callbacks are dropped too. Catch the error outside that block: after a failed flush, the block refuses more work.
 - `await session.rollback()` undoes the whole block, query builder changes included. Leave the block after it.
 - Query listeners, tracing and sticky reads cover sessions too.
@@ -177,6 +178,61 @@ In a query, use `select(...).with_for_update()`, or `.lock_for_update()` on the 
 
 - **A row that must exist only once** (one order for a cart, one vote for a user) needs a unique index, because there is no row to lock before the first one is written. The second write raises `UniqueViolationError`, which answers `409` if nobody catches it.
 - **Work that is more than a database change**, such as a call to a payment service, needs a [cache lock](async-and-operations.md) (`app.cache.lock`), with a cache store that all processes share.
+
+**Two people who edit the same record.** Minutes can pass between opening a form and sending it, and days if it [waits for a connection](pwa.md#forms-that-wait-for-a-connection). The later one then replaces what the other has saved. If that matters, count the versions of the record. SQLAlchemy does it with a column of the model, `NOT NULL` with a default of `1` in the migration:
+
+```python
+from sqlalchemy.orm import Mapped, mapped_column
+
+from karu import orm
+
+
+class Visit(orm.Uuid7Key, Base):
+    __tablename__ = "visits"
+
+    notes: Mapped[str]
+    version: Mapped[int] = mapped_column(init=False)
+
+    __mapper_args__ = {"version_id_col": version}
+```
+
+It goes up when you load a visit and change it. An `update()` in the database, with `db.table()` or `sqlalchemy.update()`, has to raise it itself. Send the version with the form:
+
+```html
+<input type="hidden" name="version" value="{{ visit.version if error('version') else old('version', visit.version) }}">
+{% if error("version") %}<p role="alert">{{ error("version") }} Saved now: {{ visit.notes }}</p>{% endif %}
+```
+
+After an error in another field, this keeps the version that the person began with. They take on the new one only after they have been told about it. Compare it before you save:
+
+```python
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from karu import db
+from karu.validation import ValidationError
+
+from app.models import Visit
+
+
+class EditVisit(BaseModel):
+    notes: str
+    version: int
+
+
+async def update_visit(visit_id: UUID, form: EditVisit) -> None:
+    async with db.session() as session:
+        visit = await session.get_one(Visit, visit_id, with_for_update=True)
+        if visit.version != form.version:
+            message = "Somebody else has changed this visit. Compare it with yours, then save."
+            raise ValidationError({"version": [message]}, old_input=form.model_dump())
+        visit.notes = form.notes
+```
+
+The person gets back to the form with what they typed, the message and what is saved now, and a second click saves theirs. Lock the record as here wherever you change it. Otherwise the later of two changes at the same moment fails with SQLAlchemy's `StaleDataError`.
+
+A form that has waited is refused with the same message, and what was typed stays in the list on the device. "Correct" then opens the page of the record as it is now, without filling in the form, because it is for another version. There, the person takes over from the list what they still want, saves, and deletes the old entry. A page that is still open has to be loaded again first.
 
 **Test it outside `RefreshDatabase`.** That keeps everything on one connection, so the two requests take turns and the unsafe code passes. Use a real database, and give each attempt its own scope:
 
@@ -257,7 +313,7 @@ What `using=` gives must fit the new type, too. But `CAST` in SQLite itself turn
 
 Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes (Karu shortens it when it has more than 63 characters). `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
 
-**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables made before Karu 0.0.1 have no such rules: see [below](#correcting-values-stored-on-sqlite).
+**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. A `string` column gets one that refuses a longer text, as PostgreSQL does; only PostgreSQL cuts spaces at the end to make a text fit. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables made before Karu 0.0.1, and `string` columns made before 0.0.10, have no such rules: see [below](#correcting-values-stored-on-sqlite).
 
 **The id of a deleted row isn't given again.** `t.id()` counts on, also after the newest row was deleted, so a link, a job or a stored id never points to a later row. PostgreSQL always does this. On SQLite, some tables give the id of a deleted last row to the next one: those made before Karu 0.0.8, also when they come from a dump of that time, and those whose integer key was made without `t.id()` or is also a foreign key. An upgrade doesn't change them. Declare the id again in a migration to change that from then on: `await s.alter("posts", lambda t: t.id().change())`.
 
@@ -306,13 +362,13 @@ For `index`, use `drop_index("b")` and `index("a", "b")`.
 
 ### Correcting values stored on SQLite
 
-Before 0.0.1, Karu let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
+Before 0.0.1, Karu let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. Before 0.0.10 it stored a text of any length in a `string` column. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
 
 ```sql
 SELECT id, price FROM orders WHERE typeof(price) = 'text' OR price <> round(price, 2);
 ```
 
-Then declare the column again in a migration. `change()` rounds the numbers, as on PostgreSQL, and adds the rule, so that SQLite refuses such values from now on:
+Then declare the column again in a migration. `change()` rounds the numbers, as on PostgreSQL, stops at a text that is too long, and adds the rule, so that SQLite refuses such values from now on:
 
 ```python
 from karu.schema import Schema
@@ -331,13 +387,13 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 | --- | --- | --- |
 | `migrate` | — | Run pending database migrations |
 | `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
-| `migrate:check` | — | Find rules that an earlier version of Karu made wrongly, and on SQLite values that don't fit the type of their column; exits with 1 if there are any |
+| `migrate:check` | — | Find rules that an earlier version of Karu made wrongly, a jobs table with its old index, and on SQLite values that don't fit the type of their column; exits with 1 if there are any |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run all migrations (in `production` it asks first; without a TTY it refuses unless `--force`) |
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or a file (default `app/database/schema/schema.sql`, or `database/schema.sql` when the app has no `app/database/`) |
 
 To run registered seeders (`seeder(name, fn)` passes `db` positionally as `fn(db)`), use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).
 
-> **Built-in driver tables:** When using `CACHE_DRIVER=database` or database-backed queues, create their tables inside a migration by calling `await create_cache_tables(schema)` (from `karu.cache`, creating `cache` and `cache_locks`) and/or `await create_queue_tables(schema)` (from `karu.queue`, creating `jobs`, `failed_jobs`, and `job_batches`).
+> **Built-in driver tables:** `make:migration` writes the migration of one of Karu's own tables when it is named after the function that makes it and gets no fields: `create_queue_tables`, `create_cache_tables`, `create_sessions_table`, `create_notifications_table` (which `make:notification` also adds), `create_features_table`, `create_workflow_tables`, `create_conversation_tables`, `create_push_subscriptions_table`, `create_search_documents_table` and `create_pgvector_documents_table`. When using `CACHE_DRIVER=database` or database-backed queues, create their tables inside a migration by calling `await create_cache_tables(schema)` (from `karu.cache`, creating `cache` and `cache_locks`) and/or `await create_queue_tables(schema)` (from `karu.queue`, creating `jobs`, `failed_jobs`, and `job_batches`). Calling `create_queue_tables(schema)` again in a later migration, with the same table names, gives a jobs table from Karu 0.0.9 or older its new indexes.
 
 `app.commands` contains only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()` automatically.

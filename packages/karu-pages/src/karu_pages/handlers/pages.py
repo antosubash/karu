@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import sqlalchemy as sa
 from karu import db, orm, services_of
 from karu.auth import user
+from karu.dates import app_timezone
 from karu.db import NotFoundError, UniqueViolationError
 from karu.i18n import gettext as _
 from karu.validation import ValidationError
@@ -97,6 +98,15 @@ async def index(request: Request) -> Response:
     )
 
 
+def _clock_text(moment: datetime) -> str:
+    """Write ``moment`` in ``APP_TIMEZONE``, or as stored when that zone has no such year."""
+    try:
+        shown = moment.astimezone(app_timezone())
+    except OverflowError:
+        shown = moment
+    return f"{shown:%Y-%m-%d %H:%M} {shown.tzinfo}"
+
+
 def _schedule(page: Page) -> list[dict[str, Any]]:
     """Return what is planned for ``page``, for the list of pages."""
     planned = ((_("Publishes"), page.publish_at), (_("Unpublishes"), page.unpublish_at))
@@ -104,7 +114,7 @@ def _schedule(page: Page) -> list[dict[str, Any]]:
         {
             "label": label,
             "instant": format_instant(moment),
-            "text": f"{moment.astimezone(UTC):%Y-%m-%d %H:%M} UTC",
+            "text": _clock_text(moment),
             "overdue": is_overdue(moment),
         }
         for label, moment in planned
@@ -510,6 +520,12 @@ def _parse_update_fields(
             dt_val, dt_err = _parse_optional_dt(payload[dt_field])
             if dt_err:
                 return {}, {"error": dt_err, "field": dt_field}
+            stored = format_instant(getattr(page, dt_field))
+            if dt_val is not None and format_instant(dt_val) != stored and is_overdue(dt_val):
+                return {}, {
+                    "error": _("That time has passed. Choose a later one."),
+                    "field": dt_field,
+                }
             result[dt_field] = dt_val
 
     if "blocks" in payload:

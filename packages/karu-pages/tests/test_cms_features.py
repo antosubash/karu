@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import html
+import json
 import struct
 import zlib
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 import sqlalchemy as sa
 from karu import Options, Registrar, dates, db
 from karu.config import read_testing_env
@@ -38,6 +42,8 @@ from karu_pages import (
 )
 from karu_pages.blocks import is_valid_slug, video_source_info
 from karu_pages.csp import page_csp
+from karu_pages.models import MediaAsset, PageRedirect
+from karu_pages.navigation import MenuValidationError, validate_menu_items
 from karu_pages.settings import DEFAULT_ALLOWED_EMBED_HOSTS
 
 
@@ -640,7 +646,7 @@ async def test_scheduling_multilocale_nested_slugs_pagination_and_events() -> No
         assert "PageUnpublished" in events_seen
         assert "PagesImported" in events_seen
         assert "SnapshotRestored" in events_seen
-        assert len(builtin_components()) == 21
+        assert len(builtin_components()) == 22
 
 
 def test_a_short_video_host_allows_the_frame_of_its_player() -> None:
@@ -653,3 +659,181 @@ def test_a_short_video_host_allows_the_frame_of_its_player() -> None:
         assert video is not None
         assert f"https://{urlsplit(video['src']).hostname}" in policy.split("frame-src ")[1]
     assert "https://www.loom.com" in policy
+
+
+async def test_the_redirect_form_only_saves_redirects_that_work() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+        client.app.scope(),
+    ):
+        await create_user(client)
+        await sign_in(client)
+        token = (
+            (await client.get("/builder/redirects"))
+            .text.split('name="_token" value="')[1]
+            .split('"')[0]
+        )
+        async with db.session() as session:
+            for slug, status in (("lisbon", "published"), ("porto", "draft")):
+                session.add(Page(title=slug, slug=slug, status=status, blocks=[]))
+
+        async def add(old: str, new: str) -> str:
+            sent = {"_token": token, "from_slug": old, "to_slug": new, "locale": "en"}
+            response = await client.post("/builder/redirects", data=sent)
+            response.assert_redirect("/builder/redirects")
+            return html.unescape((await client.get("/builder/redirects")).text)
+
+        assert "There is no page at /pages/guides/lisbon." in await add("old", "guides/lisbon")
+        assert "A published page is at /pages/lisbon" in await add("lisbon", "porto")
+        # Typed with the path shown beside the box, and saved without it.
+        listed = await add("/pages/old-lisbon", "/pages/lisbon")
+        assert "Redirect saved." in listed
+        assert "<code>/pages/old-lisbon</code>" in listed
+        moved = await client.get("/pages/old-lisbon")
+        moved.assert_redirect("/pages/lisbon")
+
+        replaced = await add("old-lisbon", "porto")
+        assert "replaces the one from /pages/old-lisbon to /pages/lisbon." in replaced
+        assert "/pages/porto isn't published yet" in replaced
+
+
+async def test_redirects_are_checked_where_they_end_and_shown_with_the_app_path() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_URL="https://example.com/cms/")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        text = (await client.get("/builder/redirects")).text
+        token = text.split('name="_token" value="')[1].split('"')[0]
+        async with db.session() as session:
+            session.add(Page(title="About", slug="about", status="published", blocks=[]))
+            session.add(PageRedirect(locale="en", from_slug="a", to_slug="gone"))
+
+        async def add(old: str, new: str, locale: str = "en") -> str:
+            sent = {"_token": token, "from_slug": old, "to_slug": new, "locale": locale}
+            await client.post("/builder/redirects", data=sent)
+            return html.unescape((await client.get("/builder/redirects")).text)
+
+        assert "There is no page at /cms/pages/gone." in await add("x", "a")
+        assert "There is no page at /cms/pages/about." in await add("sobre", "about", "es")
+        assert "There is no page at /cms/pages/pages/about." in await add("y", "pages/about")
+        assert "Redirect saved." in await add("/cms/pages/old", "/pages/about")
+
+
+@pytest.mark.parametrize("driver", ["memory", "file"])
+async def test_a_command_says_when_a_running_server_keeps_the_old_page(
+    driver: str, tmp_path: Path
+) -> None:
+    options = app_options(CACHE_DRIVER=driver, CACHE_PATH=str(tmp_path))
+    async with Browser(options) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            session.add(Page(title="About", slug="about", blocks=[]))
+
+        result = await client.command().run("pages:publish", "about")
+
+        result.assert_success()
+        assert ("keeps its own copy" in result.output) == (driver == "memory")
+
+
+async def test_the_editor_gets_a_zone_name_that_a_browser_knows() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_TIMEZONE="Z")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        async with db.session() as session:
+            page = Page(title="About", slug="about", blocks=[])
+            session.add(page)
+
+        editor = (await client.get(f"/builder/{page.id}/edit")).text
+        data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
+        assert data["time_zone"] == "UTC"
+
+
+async def test_schedule_times_are_in_the_app_zone_and_a_past_one_is_refused() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_TIMEZONE="Europe/Vienna")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        async with db.session() as session:
+            page = Page(title="About", slug="about", blocks=[])
+            page.publish_at = dates.now().replace(year=2040, month=7, day=1, hour=10, minute=0)
+            session.add(page)
+            # A date that stands for "never" has no year in a zone ahead of UTC.
+            never = dates.now().replace(year=9999, month=12, day=31, hour=23, minute=30)
+            session.add(Page(title="Never", slug="never", blocks=[], unpublish_at=never))
+
+        listed = (await client.get("/builder")).text
+        assert "2040-07-01 12:00 Europe/Vienna" in listed
+        assert "9999-12-31 23:30 UTC" in listed
+        editor = (await client.get(f"/builder/{page.id}/edit")).text
+        data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
+        assert data["time_zone"] == "Europe/Vienna"
+
+        refused = await client.put(
+            f"/builder/{page.id}",
+            json={"version": 1, "unpublish_at": "2020-01-01T00:00:00Z"},
+            headers={"x-csrf-token": extract_meta_csrf(editor)},
+        )
+        refused.assert_status(422)
+        assert refused.json()["field"] == "unpublish_at"
+
+
+def test_a_refused_sublink_names_the_link_it_is_under() -> None:
+    items = [
+        {"label": "Home", "url": "/"},
+        {
+            "label": "More",
+            "children": [{"label": "Bad", "url": "javascript:alert(1)"}],
+        },
+    ]
+    with pytest.raises(MenuValidationError) as refused:
+        validate_menu_items(items)
+    assert refused.value.field == "items.1.children.0.url"
+
+
+async def test_the_new_synced_section_form_renders_without_warnings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    options = app_options(PagesPackage(can_edit=anyone))
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        (await client.get("/builder/synced-blocks/new")).assert_status(200)
+    assert "view.undefined" not in caplog.text
+
+
+async def test_deleting_an_image_says_where_it_is_used() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_URL="http://testserver")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        async with db.session() as session:
+            shared = MediaAsset(
+                filename="shared.png",
+                storage_path="shared.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
+            used = MediaAsset(
+                filename="used.png",
+                storage_path="used.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
+            unused = MediaAsset(
+                filename="unused.png",
+                storage_path="unused.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
+            session.add_all([shared, used, unused])
+        async with db.session() as session:
+            image = {"id": "i", "type": "image", "props": {"src": f"/builder/media/{used.id}/file"}}
+            session.add(Page(title="About us", slug="about", blocks=[image]))
+            session.add(SyncedBlock(name="Banner", slug="banner", blocks=[image]))
+            # The same number in an address that is not one of this app's images.
+            other = {"src": f"https://cdn.example.com/builder/media/{unused.id}/file"}
+            elsewhere = {"id": "j", "type": "image", "props": other}
+            session.add(Page(title="Links", slug="links", blocks=[elsewhere]))
+            social = f"http://testserver/pages/_media/{shared.id}"
+            session.add(Page(title="News", slug="news", blocks=[], og_image=social))
+
+        listed = html.unescape((await client.get("/builder/media")).text)
+        assert "It will go missing from: About us (/about), Synced section: Banner." in listed
+        assert "It will go missing from: News (/news)." in listed
+        assert "No page, synced section, header or footer of the builder uses it." in listed

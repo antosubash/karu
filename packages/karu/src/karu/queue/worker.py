@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -89,8 +90,12 @@ class Worker:
     def stop(self) -> None:
         self._stop_event.set()
 
-    async def _run_one(self, driver: Any, receipt_id: str, envelope: JobEnvelope) -> None:
-        run = JobRun(self._manager, envelope, driver, receipt_id, self._connection, self._log_jobs)
+    async def _run_one(
+        self, driver: Any, receipt_id: str, envelope: JobEnvelope, popped_at: float
+    ) -> None:
+        run = JobRun(
+            self._manager, envelope, driver, receipt_id, self._connection, self._log_jobs, popped_at
+        )
         try:
             await run.execute()
         except asyncio.CancelledError as exc:
@@ -127,6 +132,7 @@ class Worker:
             while not self._stop_event.is_set():
                 max_delay = self._max_sleep
                 while _wants_more() and not self._stop_event.is_set():
+                    popped_at = time.monotonic()
                     try:
                         popped = await driver.pop(self._queues)
                     except Exception as exc:
@@ -144,7 +150,7 @@ class Worker:
                         break
                     claimed += 1
                     delay = self._min_sleep
-                    in_flight.add(asyncio.create_task(self._run_one(driver, *popped)))
+                    in_flight.add(asyncio.create_task(self._run_one(driver, *popped, popped_at)))
                 if not in_flight and (one_shot or not _wants_more()):
                     break
                 # With a free slot, look for new jobs again even while others are running.

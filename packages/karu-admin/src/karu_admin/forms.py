@@ -42,6 +42,14 @@ _EMPTY = "(empty)"
 """Stands for a choice that is an empty text, which would mean that nothing was chosen."""
 
 
+class _SkippedTimeError(ValueError):
+    """A time that the clocks of the app's zone skip when they go forward."""
+
+    def __init__(self, value: datetime) -> None:
+        super().__init__(value)
+        self.value = value
+
+
 @dataclass(frozen=True, slots=True)
 class Input:
     """A field of the form."""
@@ -125,7 +133,10 @@ class Input:
 
     def _moment(self, value: datetime) -> datetime:
         """Read a time without a zone as the page shows it, in the time zone of the app."""
-        moment = from_wall_time(value).astimezone(UTC)
+        try:
+            moment = from_wall_time(value).astimezone(UTC)
+        except ValueError:
+            raise _SkippedTimeError(value) from None
         kind = plain_type(self.field.column)
         return (
             moment
@@ -221,6 +232,14 @@ class Form:
                 continue
             try:
                 value = item.read(sent.get(item.name, ""))
+            except _SkippedTimeError as skipped:
+                errors[item.name] = [
+                    _(
+                        "{time} does not exist on {date}, because the clocks go forward.",
+                        time=f"{skipped.value:%H:%M}",
+                        date=skipped.value.date().isoformat(),
+                    )
+                ]
             except (ValueError, OverflowError):
                 errors[item.name] = [_("This value can't be read.")]
             else:

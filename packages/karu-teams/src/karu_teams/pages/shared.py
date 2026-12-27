@@ -77,7 +77,10 @@ def role_text(role: Role | None) -> str:
 async def page(name: str, data: dict[str, Any] | None = None, *, status: int = 200) -> Response:
     """Render a page. A layout of the app gets ``my_teams`` too, to show and switch the team."""
     user = signed_in()
+    settings = current_settings()
     shared = {
+        "app_links": [(_(label), path) for label, path in settings.links],
+        "home_label": _(settings.home_label) if settings.home_label else "",
         "my_teams": await teams_of(user),
         "app_menu": _app_menu(),
         "is_guest": user is None,

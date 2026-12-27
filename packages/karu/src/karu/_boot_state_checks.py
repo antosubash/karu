@@ -62,8 +62,9 @@ async def _check_database(app: Any) -> None:
                 log_app_warning(
                     app.logger,
                     "database.missing_table",
-                    f"{setting} needs the {table!r} table, which does not exist. Call "
-                    f"{create}(schema) in a migration, then run `karu migrate`.",
+                    f"{setting} needs the {table!r} table, which does not exist. Run "
+                    f"`karu make:migration {create.rsplit('.', 1)[1]}`, or call {create}(schema) "
+                    "in a migration of yours, then run `karu migrate`.",
                 )
 
 

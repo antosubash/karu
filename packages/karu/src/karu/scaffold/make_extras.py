@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -94,7 +95,7 @@ from karu import auth
 
 
 def _may_change(user: User, {target}: {model}) -> bool:
-    """Nobody, until you say who, e.g. ``{example}``."""
+    """Nobody, until you say who{example}"""
     del user, {target}
     return False
 
@@ -265,6 +266,27 @@ class MakePolicyCommand(SimpleMake):
     def _models(self, c: ConsoleContext) -> Path:
         return resolve_app_root(c.app) / "app" / "models"
 
+    def _example(self, c: ConsoleContext, model: str, module: str, about_user: bool) -> str:
+        if about_user:
+            return ", e.g. ``other.id == user.id``."
+        if self._is_team_owned(c, model):
+            # A team's row has no owner: what a member may do is what their role says.
+            use = f'``team_can("{module}.update")``'
+            return f".\n\n    For what a role in the team allows, use {use} of karu_teams.\n    "
+        return f", e.g. ``{module}.user_id == user.id``."
+
+    def _is_team_owned(self, c: ConsoleContext, model: str) -> bool:
+        module = module_defining(self._models(c), model)
+        if module is None:
+            return False
+        tree = ast.parse((self._models(c) / f"{module}.py").read_text(encoding="utf-8"))
+        return any(
+            isinstance(node, ast.ClassDef)
+            and node.name == model
+            and any(ast.unparse(base).endswith("TeamOwned") for base in node.bases)
+            for node in tree.body
+        )
+
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         module, model = snake.removesuffix("_policy"), name.removesuffix("Policy")
         about_user = model == "User"  # what may one user do with another user?
@@ -284,7 +306,7 @@ class MakePolicyCommand(SimpleMake):
             module=module,
             imports="\n".join(imports),
             target=target,
-            example="other.id == user.id" if about_user else f"{module}.user_id == user.id",
+            example=self._example(c, model, module, about_user),
             resource=module.replace("_", " "),
             # "a user", "a unit": there the u sounds like "you".
             article="an" if module[0] in "aeiou" and not module.startswith(("us", "uni")) else "a",

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import contextvars
 import inspect
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -137,6 +138,21 @@ class _FinishEntry:
     fn: FinishCallback
 
 
+def leave_held_test_tx(context: contextvars.Context) -> None:
+    """Take a test's transaction out of ``context`` if the current task has one open on it.
+
+    Call it before awaiting work in ``context``: that work would wait for its turn on the
+    transaction, and the task that has the turn would wait for the work.
+    """
+    tx_mod = sys.modules.get("karu.db.tx_context")  # Not imported: apps may have no database.
+    if tx_mod is None:
+        return
+    entries = context.get(tx_mod._test_tx_map, ())
+    if any(tx._has_turn() for _, tx in entries):
+        free = tuple(entry for entry in entries if not entry[1]._has_turn())
+        context.run(tx_mod._test_tx_map.set, free)
+
+
 class Finisher:
     """Ordered unit-of-work finish callbacks executing outside inner DB transactions."""
 
@@ -211,6 +227,7 @@ class Finisher:
 
         while self._entries:
             entry = self._entries.pop(next(iter(self._entries)))
+            leave_held_test_tx(entry.values_ctx)
             task = asyncio.create_task(
                 _invoke_finish(entry.fn, reporter),
                 context=entry.values_ctx,

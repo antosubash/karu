@@ -55,6 +55,14 @@ class TeamsPackage:
     """Where the pages send people who made, chose or joined a team, such as
     ``"/teams/{team}/projects"``. The slug of the team replaces ``{team}``."""
 
+    links: Sequence[tuple[str, str]] = ()
+    """The app's own links for the menu at the top of these pages, each a label and a path, such
+    as ``(("Notifications", "/notifications"),)``. Mark a label with ``gettext_noop()`` to have it
+    translated."""
+
+    home_label: str = ""
+    """What the tab to ``home`` is called on a team's pages. By default "Overview"."""
+
     session: StartSession = field(default_factory=StartSession)
     """The same as in the app's own middleware, if that gives ``StartSession`` a store."""
 
@@ -65,6 +73,8 @@ class TeamsPackage:
             invitation_url=checked_invitation_url(self.invitation_url),
             home=_checked_home(self.home),
             can_create=_ability(self.can_create),
+            links=tuple((label, _checked_path(path)) for label, path in self.links),
+            home_label=self.home_label,
         )
         r.services(settings)
         r.migrations(*MIGRATIONS)
@@ -82,9 +92,22 @@ def _ability(rule: Rule) -> Ability[Any]:
     return rule if isinstance(rule, Ability) else Ability(rule)
 
 
+def _is_path(address: str) -> bool:
+    return re.fullmatch(r"/(?![/\\])[^\s\\{}]*", address) is not None
+
+
+def _checked_path(path: str) -> str:
+    """Return a link of the menu, or raise if it isn't a path of this app."""
+    if not _is_path(path):
+        raise ValueError(
+            f"TeamsPackage(links=...) takes paths of the app that begin with '/', not {path!r}."
+        )
+    return path
+
+
 def _checked_home(home: str) -> str:
     """Return the address to go to, or raise if it isn't one of this app."""
-    if not re.fullmatch(r"/(?![/\\])[^\s\\{}]*", home.replace("{team}", "x")):
+    if not _is_path(home.replace("{team}", "x")):
         raise ValueError(
             f"TeamsPackage(home={home!r}) must be a path of the app that begins with '/', such as "
             "'/teams/{team}/projects'."

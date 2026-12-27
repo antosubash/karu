@@ -61,6 +61,9 @@ async def contract_search_engine(
         check(res.total == 2, f"expected 2 hits for 'python', got {res.total}")
         check({h.id for h in res.hits} == {"1", "2"}, "unexpected hit IDs for 'python'")
 
+    everything = await engine.search(SearchQuery(index=index))
+    check(everything.total == 3, "a query without text or vector must list every document")
+
     # Exact filter + facets
     filtered = await engine.search(
         SearchQuery(

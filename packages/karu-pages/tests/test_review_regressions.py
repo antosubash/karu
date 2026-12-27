@@ -215,6 +215,8 @@ async def test_manual_redirect_chaining_loop_rejection_and_cross_locale_rename()
     ):
         await create_user(client, email="editor@example.com")
         await sign_in(client, email="editor@example.com")
+        async with db.session() as session:  # the form only saves redirects to a page
+            session.add(Page(title="C", slug="c", blocks=[]))
 
         csrf = _csrf((await client.get("/builder/redirects")).text)
         (

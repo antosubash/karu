@@ -16,6 +16,7 @@
   {% endif %}
   {% if rss_url %}<link rel="alternate" type="application/rss+xml" title="{{ _(collection.label) }} RSS" href="{{ rss_url }}">{% endif %}
   {% if atom_url %}<link rel="alternate" type="application/atom+xml" title="{{ _(collection.label) }} Atom" href="{{ atom_url }}">{% endif %}
+  {% if page_head %}{{ page_head.render() }}{% endif %}
   {% block head %}{% endblock %}
 </head>
 <body{% if builder_styles %} class="kp-public-body"{% endif %}>

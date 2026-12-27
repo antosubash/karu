@@ -149,7 +149,7 @@ def _row(run: WorkflowRun) -> dict[str, str]:
         "status": _("Stopped halfway") if run.is_abandoned(now()) else _status_text(run.status),
         "waits_for": waits_for if run.status == "waiting" else "",
         "error": str(without_secrets(run.error or "")),
-        "updated_at": text_of(run.updated_at),
+        "created_at": text_of(run.created_at),
     }
 
 

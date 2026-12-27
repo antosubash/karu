@@ -143,8 +143,6 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
   width: fit-content; max-width: calc(100% - 2rem); margin: 1rem auto; text-align: center;
   pointer-events: none;
 }
-/* Karu's own notice about a form says it too, so there is only one thing over the page. */
-[style*="--karu-pwa-notice"] .offline { display: none; }
 """
 
 _BASE_HTML = """\

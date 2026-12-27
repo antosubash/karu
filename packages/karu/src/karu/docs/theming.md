@@ -60,7 +60,7 @@ A token is named after what it is for, not after how it looks. That is why one c
 
 - Do give every field a visible `<label>`. A placeholder disappears as soon as someone types.
 - Do show an error next to its field, say how to fix it, and keep what was typed.
-- Do link the error to its field with `aria-invalid="true"` and `aria-describedby`, so that a screen reader reads it. Give each field with an error `autofocus` too: the browser goes to the first one, which can be far down a long form on a phone.
+- Do link the error to its field with `aria-invalid="true"` and `aria-describedby`, so that a screen reader reads it. In a template, give each field with an error `autofocus` too: the browser goes to the first one, which can be far down a long form on a phone.
 - Do keep the text of fields at 16px or more on phones. Below that, iPhones zoom in.
 - Don't use `border` for the edge of a field. Use `field_border`, which is darker.
 

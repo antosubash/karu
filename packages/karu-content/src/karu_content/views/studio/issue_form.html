@@ -5,7 +5,7 @@
 <button type="submit" form="issue-form" class="kc-default-submit" tabindex="-1" aria-hidden="true"></button>
 <div class="kc-toolbar">
   <div>
-    <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
+    <p class="kc-back"><a href="{{ route('content.issues.index') }}"><span class="kc-back-arrow" aria-hidden="true"></span> {{ _("All issues") }}</a></p>
     <h1>{{ issue.subject if issue else _("New Issue") }}</h1>
   </div>
   {% if issue %}

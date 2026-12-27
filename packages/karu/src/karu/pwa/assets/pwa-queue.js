@@ -41,7 +41,7 @@
   let owner = meta && {
     mark: meta.getAttribute("content"),
     session: meta.dataset.session,
-    since: performance.timeOrigin, // when they were last known to be signed in
+    since: Number(meta.dataset.at), // when the server last knew that they were signed in
   };
 
   // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
@@ -74,7 +74,7 @@
     if (!hasSession || (await currentMark()) !== null) return;
     const who = await ask("who");
     if (!who?.owners.length) return; // until it is known, nothing is kept
-    owner = { mark: who.owners[0], session: who.session, since: Date.now() };
+    owner = { mark: who.owners[0], session: who.session, since: who.at };
     guestSession = null;
     sessions = new Set([who.session]);
     sent = failed = false; // that was somebody else's
@@ -86,15 +86,15 @@
   async function followSession() {
     if (!owner || (await currentMark()) !== null || (await isExpired())) return;
     const who = await ask("who");
-    if (who?.owners.includes(owner.mark)) seen(who.session);
+    if (who?.owners.includes(owner.mark)) seen(who);
   }
 
-  /** The user of this page is signed in with this session now. */
-  const seen = (session) => Object.assign(owner, { session, since: Date.now() });
+  /** The user of this page is still signed in, maybe with another session. */
+  const seen = ({ session, at }) => Object.assign(owner, { session, since: at });
 
   async function forgetWhoLeft() {
     const left = cookies().filter(([name]) => name.startsWith(LEFT));
-    await ask("open", { left: left.map(([name]) => name.slice(LEFT.length)) });
+    await ask("open", { left: left.map(([name, at]) => [name.slice(LEFT.length), at]) });
     for (const [name] of left) document.cookie = `${name}=; Max-Age=0; Path=/`;
   }
 
@@ -368,7 +368,6 @@
   /** Put the token of the user's new session into a form that has the one of an older session. */
   async function renewToken({ session, token }) {
     if (sessions.has(session)) return;
-    seen(session);
     for (const field of document.querySelectorAll('input[type="hidden"][name="_token"]')) {
       if (sessions.has(await printOf(encodeURIComponent(field.value)))) field.value = token;
     }
@@ -383,6 +382,7 @@
       const late = new Promise((resolve) => setTimeout(resolve, 5_000, null));
       const who = await Promise.race([ask("who"), late]).catch(() => null);
       if (who?.owners.includes(owner.mark)) {
+        seen(who);
         await renewToken(who);
         return "ready";
       }
@@ -510,7 +510,8 @@
     try {
       id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
-      if (isReady) return pass(form, button); // there is no room to queue behind the others
+      // There is no room to queue behind the others, or nothing would tell that it isn't sent.
+      if (isReady || (answer === "ended" && !canTell())) return pass(form, button);
       throw error;
     }
     leave(form, { id, url, data });

@@ -52,12 +52,14 @@ const karuStore = (() => {
       return entries.filter(stays);
     });
 
-  /** Delete the forms of these users, and remember that they left: a page of theirs can still be
-   *  open in another tab, and must not store another one. Shared files name no user, so any logout deletes them. */
-  async function forget(owners) {
+  /** Delete the forms of users who logged out: pairs of a mark and the server's time of that.
+   *  The time is kept, because a page of theirs can still be open in another tab, and must not
+   *  store another form. Shared files name no user, so any logout deletes them. */
+  async function forget(left) {
+    const owners = left.map(([mark]) => mark);
     if (owners.length) {
       await inStore("left", "readwrite", (store) => {
-        for (const id of owners) store.put({ id, at: Date.now() });
+        for (const [id, at] of left) store.put({ id, at: Number(at) });
       });
       await keep("forms", ({ owner }) => !owners.includes(owner));
     }
@@ -68,11 +70,11 @@ const karuStore = (() => {
   async function forgetWhoLeft() {
     const all = self.cookieStore ? await cookieStore.getAll() : [];
     const left = all.filter(({ name }) => name.startsWith(LEFT));
-    await forget(left.map(({ name }) => name.slice(LEFT.length)));
+    await forget(left.map(({ name, value }) => [name.slice(LEFT.length), value]));
     for (const { name } of left) await cookieStore.delete(name);
   }
 
-  /** Whether this user has logged out since then. */
+  /** Whether this user has logged out after `since`, a time of the server. */
   const hasLeft = async (owner, since) => {
     const last = await inStore("left", "readonly", (store) => settled(store.get(owner)));
     return last !== undefined && last.at > since;

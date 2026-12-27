@@ -138,6 +138,20 @@ async def test_nothing_is_kept_after_a_logout_while_the_server_is_asked(
         assert await _stored(page) == []
 
 
+async def test_a_new_login_is_not_taken_for_the_logout_before_it(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        for path in ("/login/ada", "/logout"):  # no page with the scripts opens after these
+            assert (await page.context.request.get(server.url + path)).ok
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        await page.context.set_offline(True)
+        await _order(page, "milk")
+        await page.get_by_text("It is sent when you are online again.").wait_for()
+
+
 async def test_without_the_notice_a_form_is_kept_too(
     tmp_path: Path, browser_page: BrowserPage
 ) -> None:

@@ -162,7 +162,6 @@
      *  when its user has logged out after `since`, when they were last known to be there. */
     async add({ form, corrects, since }) {
       await forgetWhoLeft();
-      if (await hasLeft(form.owner, since)) return "left";
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
       const kept = { ...form, created: Date.now(), state: "waiting" };
@@ -180,6 +179,11 @@
         return true;
       });
       if (added !== true) return added;
+      // Looked up after it is stored, so a logout in between either finds the form or is found.
+      if (await hasLeft(form.owner, since)) {
+        await settle(form.id, null);
+        return "left";
+      }
       await tell({ id: form.id, owner: form.owner, state: "waiting" });
       return true;
     },

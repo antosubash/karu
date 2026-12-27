@@ -297,7 +297,8 @@ class ShopPackage:
         async def addresses() -> list[SitemapEntry]:
             path = require_app("test").urls.route_path("pages.public.show", "from-the-shop")
             moment = datetime(2026, 5, 4, 12, tzinfo=timezone(timedelta(hours=2)))
-            return [SitemapEntry(path, moment), SitemapEntry("/a?b=1&c=2")]
+            naive = datetime(2026, 5, 4, 12)  # read as UTC
+            return [SitemapEntry(path, moment), SitemapEntry("/a?b=1&c=2", naive)]
 
         extend(r).sitemap(addresses)
 
@@ -313,4 +314,13 @@ async def test_another_package_adds_addresses_to_the_sitemap() -> None:
                 "<url><loc>https://example.com/pages/from-the-shop</loc>"
                 "<lastmod>2026-05-04T10:00:00Z</lastmod></url>"
             ) in sitemap.text
-            assert "<loc>https://example.com/a?b=1&amp;c=2</loc>" in sitemap.text
+            assert (
+                "<loc>https://example.com/a?b=1&amp;c=2</loc><lastmod>2026-05-04T12:00:00Z</lastmod>"
+            ) in sitemap.text
+
+
+def test_what_the_sitemap_cannot_list_is_refused() -> None:
+    with pytest.raises(ValueError, match="start with '/'"):
+        SitemapEntry("products/1")
+    with pytest.raises(TypeError, match="async function"):
+        PageBuilder().sitemap([SitemapEntry("/a")])  # ty: ignore[invalid-argument-type]

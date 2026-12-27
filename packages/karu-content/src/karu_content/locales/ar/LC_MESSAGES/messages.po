@@ -824,3 +824,9 @@ msgstr "هل تريد استعادة هذه اللقطة؟ يبقى المحتو
 
 msgid "A restore never takes a live entry offline: readers see the restored version at once."
 msgstr "الاستعادة لا تُخفي محتوى منشورًا أبدًا: يرى القراء النسخة المستعادة فورًا."
+
+msgid "Restore every entry of this set? Live entries stay online and readers see these versions at once."
+msgstr "هل تريد استعادة كل محتوى هذه المجموعة؟ يبقى المنشور متاحًا ويرى القراء هذه النسخ فورًا."
+
+msgid "Entries that were live still are, with the restored text."
+msgstr "ما كان منشورًا بقي منشورًا، بالنص المستعاد."

@@ -859,3 +859,9 @@ msgstr "¿Restaurar esta instantánea? Una entrada publicada sigue en línea y l
 
 msgid "A restore never takes a live entry offline: readers see the restored version at once."
 msgstr "Restaurar nunca retira una entrada publicada: los lectores ven al momento la versión restaurada."
+
+msgid "Restore every entry of this set? Live entries stay online and readers see these versions at once."
+msgstr "¿Restaurar todas las entradas de este conjunto? Las publicadas siguen en línea y los lectores ven estas versiones al momento."
+
+msgid "Entries that were live still are, with the restored text."
+msgstr "Las entradas publicadas lo siguen estando, con el texto restaurado."

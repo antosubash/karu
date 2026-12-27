@@ -50,7 +50,7 @@
       <p class="kc-muted">{{ batch.count }} {{ _("entry(s)") }}: {{ batch.slugs | join(", ") }}</p>
       <div class="kc-actions">
         <a class="kc-btn" href="{{ route('content.snapshots.index') }}?batch={{ batch.batch_id | urlencode }}">{{ _("Inspect") }}</a>
-        <form method="post" action="{{ route('content.batch_restores.store', batch.batch_id) }}" class="kc-inline-form">
+        <form method="post" action="{{ route('content.batch_restores.store', batch.batch_id) }}" class="kc-inline-form" data-confirm="{{ _('Restore every entry of this set? Live entries stay online and readers see these versions at once.') }}">
           <input type="hidden" name="_token" value="{{ csrf_token() }}">
           <button type="submit" class="kc-btn kc-btn-primary">{{ _("Roll back batch") }}</button>
         </form>
@@ -101,7 +101,7 @@
       <td>
         <div class="kc-actions">
           <a class="kc-btn" href="{{ row.preview_url }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
-          <form method="post" action="{{ route('content.restores.store', row.snapshot.id) }}" class="kc-inline-form">
+          <form method="post" action="{{ route('content.restores.store', row.snapshot.id) }}" class="kc-inline-form" data-confirm="{{ confirm_restore }}">
             <input type="hidden" name="_token" value="{{ csrf_token() }}">
             <button type="submit" class="kc-btn kc-btn-primary">{{ _("Restore") }}</button>
           </form>

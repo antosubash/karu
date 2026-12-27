@@ -366,6 +366,8 @@ async def test_restoring_a_draft_copy_never_takes_a_live_entry_offline() -> None
         async with client.app.scope(), db.session() as session:
             draft_copy = (await session.scalars(sa.select(ContentSnapshot))).one()
         assert draft_copy.status == "draft"
+        listed = await client.get("/content-studio/snapshots")
+        listed.assert_see('data-confirm="Restore this snapshot?')
 
         restored = await client.post(
             f"/content-studio/snapshots/{draft_copy.id}/restore", data={"_token": token}

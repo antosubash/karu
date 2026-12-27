@@ -299,6 +299,7 @@ class RollbackSnapshotCommand:
             else:
                 report = await restore_batch(target)
                 c.info(f"Rolled back {len(report.restored)} entry(s) from batch {report.batch_id}.")
+            c.info("Entries that were live still are. To take one offline, unpublish it.")
         except (NotFoundError, SnapshotRestoreError) as exc:
             raise click.ClickException(str(exc)) from exc
         return 0

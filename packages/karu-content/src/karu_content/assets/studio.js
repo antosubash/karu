@@ -7,6 +7,11 @@
     safety.draft(key).clear();
   }
 
+  document.addEventListener("submit", (event) => {
+    const question = event.target.getAttribute("data-confirm");
+    if (question && !window.confirm(question)) event.preventDefault();
+  });
+
   const form = document.querySelector("form[data-kc-guard]");
   if (!form) return;
 

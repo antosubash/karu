@@ -501,7 +501,10 @@ async def _upsert_markdown_entry(
             existing.fields = cleaned_fields
             existing.cover_image = cover_image
             existing.status = status
-            existing.published_at = published_at or existing.published_at
+            # A file without a date keeps the day the entry was published.
+            existing.published_at = (
+                _parse_datetime(meta.get("published_at")) or existing.published_at or published_at
+            )
             existing.publish_at = publish_at
             existing.source_path = rel_path
             existing.source_hash = digest

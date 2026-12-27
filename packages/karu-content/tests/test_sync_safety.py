@@ -168,3 +168,17 @@ async def test_a_new_file_takes_the_slug_that_another_gives_up(tmp_path: Path) -
         folder.joinpath("apple.md").write_text("---\nslug: news\n---\nNew")
         report = await sync_markdown_dir()
         assert (report.created, report.updated, report.errors) == (1, 1, ())
+
+
+async def test_a_changed_file_without_a_date_keeps_its_publication_date(tmp_path: Path) -> None:
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    folder.joinpath("post.md").write_text("---\nstatus: published\n---\nOne")
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        await sync_markdown_dir()
+        async with db.session() as session:
+            first = (await session.scalars(sa.select(ContentEntry.published_at))).one()
+        folder.joinpath("post.md").write_text("---\nstatus: published\n---\nTwo")
+        assert (await sync_markdown_dir()).updated == 1
+        async with db.session() as session:
+            assert (await session.scalars(sa.select(ContentEntry.published_at))).one() == first

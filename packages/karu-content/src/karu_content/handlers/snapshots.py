@@ -39,9 +39,9 @@ async def index(request: Request) -> Response:
         except ValueError:
             entry_id = -1
 
-    col_filter = request.query_params.get("collection", "").strip()
-    slug_filter = request.query_params.get("slug", "").strip()
-    batch_filter = request.query_params.get("batch", "").strip()
+    col_filter = request.query_params.get("collection", "").replace("\x00", "").strip()
+    slug_filter = request.query_params.get("slug", "").replace("\x00", "").strip()
+    batch_filter = request.query_params.get("batch", "").replace("\x00", "").strip()
 
     if request.expects_json():
         snapshots = await list_snapshots(
@@ -162,14 +162,14 @@ async def _read_note_and_collection(request: Request) -> tuple[str, str]:
             raw_note = data.get("note")
             raw_col = data.get("collection")
             return (
-                raw_note.strip()[:255] if isinstance(raw_note, str) else "",
-                raw_col.strip() if isinstance(raw_col, str) else "",
+                raw_note.replace("\x00", "").strip()[:255] if isinstance(raw_note, str) else "",
+                raw_col.replace("\x00", "").strip() if isinstance(raw_col, str) else "",
             )
         return "", ""
     form = await request.form()
     raw_form_note = form.get("note")
     raw_form_col = form.get("collection")
     return (
-        raw_form_note.strip()[:255] if isinstance(raw_form_note, str) else "",
-        raw_form_col.strip() if isinstance(raw_form_col, str) else "",
+        raw_form_note.replace("\x00", "").strip()[:255] if isinstance(raw_form_note, str) else "",
+        raw_form_col.replace("\x00", "").strip() if isinstance(raw_form_col, str) else "",
     )

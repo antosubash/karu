@@ -57,9 +57,9 @@ async def create(request: Request) -> Response:
 async def store(request: Request) -> Response:
     """Create a draft newsletter issue."""
     form = await request.form()
-    subject = str(form.get("subject") or "").strip()
-    preview_text = str(form.get("preview_text") or "").strip()[:300]
-    body_markdown = str(form.get("body_markdown") or "")
+    subject = str(form.get("subject") or "").replace("\x00", "").strip()
+    preview_text = str(form.get("preview_text") or "").replace("\x00", "").strip()[:300]
+    body_markdown = str(form.get("body_markdown") or "").replace("\x00", "")
     if not subject:
         return view(
             "content::studio/issue_form",
@@ -139,9 +139,9 @@ async def update(request: Request) -> Response:
     """Update a draft newsletter issue."""
     issue_id = parse_positive_int64(request, "issue", _("Newsletter issue not found."))
     form = await request.form()
-    subject = str(form.get("subject") or "").strip()
-    preview_text = str(form.get("preview_text") or "").strip()[:300]
-    body_markdown = str(form.get("body_markdown") or "")
+    subject = str(form.get("subject") or "").replace("\x00", "").strip()
+    preview_text = str(form.get("preview_text") or "").replace("\x00", "").strip()[:300]
+    body_markdown = str(form.get("body_markdown") or "").replace("\x00", "")
 
     async with db.session() as session:
         issue = await session.get(NewsletterIssue, issue_id, with_for_update=True)

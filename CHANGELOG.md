@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Page builder (`karu-pages`):** `form` blocks now support `select` (`Dropdown`) fields with comma-separated choices validated on submission.
+
 - **Docs:** `docs:search` and `karu.docs.read_doc` cover the guides of installed add-on packages.
 - **Packages:** `r.packages(..., fallback=True)`, for a package that yours adds only if the app has none.
 - **Content:** write entries in several languages, linked with `hreflang`. Pictures and tables in article and newsletter Markdown, with an **Insert picture** button. A confirmation page and a test mail before an issue is sent. `Collection(show_author=...)`. Arabic texts for the studio, public pages and mails.
@@ -62,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AI:** errors of an invalid chat request name the fields that were sent.
 
 ### Fixed
+
+- **Content (`karu-content`):** Content Studio search escapes SQL `LIKE` wildcards (`%`, `_`), strips NUL bytes (`\x00`) across Studio forms and custom fields, hardens subscriber CSV export against whitespace/newline-prefixed formula injection, and reports duplicate-slug collisions across `.md` files during `content:sync` instead of silently overwriting.
+- **Page builder (`karu-pages`):** `submit_form_block()` now normalizes declared `fields` with the same schema fallback used during rendering, preventing silent `422` mismatches.
 
 - **Page builder:** restoring a snapshot or rolling back an import no longer publishes unpublished edits.
 - **Content:** an ended session no longer loses what you wrote, and a schedule date or cover address that can't be read is refused at the field instead of dropped.

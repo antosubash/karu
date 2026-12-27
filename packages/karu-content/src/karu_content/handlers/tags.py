@@ -29,8 +29,8 @@ async def index(request: Request) -> Response:
 async def store(request: Request) -> Response:
     """Create a new tag."""
     form = await request.form()
-    name = str(form.get("name") or "").strip()
-    description = str(form.get("description") or "").strip()[:300]
+    name = str(form.get("name") or "").replace("\x00", "").strip()
+    description = str(form.get("description") or "").replace("\x00", "").strip()[:300]
     new_slug = clean_slug(name, 100)
     if not new_slug:
         async with db.session(read_only=True) as session:

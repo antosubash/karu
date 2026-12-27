@@ -187,11 +187,21 @@ async def submit_form_block(
     from karu import db
     from karu.web import TooManyAttemptsError, json_response
 
+    from karu_pages.blocks import BlockValidationError, validate_prop_value
     from karu_pages.events import FormSubmitted, emit
     from karu_pages.models import FormSubmission
 
     raw_props = block.get("props")
-    props: Mapping[str, Any] = raw_props if isinstance(raw_props, Mapping) else {}
+    raw_map: Mapping[str, Any] = raw_props if isinstance(raw_props, Mapping) else {}
+    props: dict[str, Any] = dict(raw_map)
+    form_comp = services_of(Settings).registry.get("form")
+    if form_comp is not None and "fields" in raw_map:
+        fields_prop = next((p for p in form_comp.props if p.name == "fields"), None)
+        if fields_prop is not None:
+            try:
+                props["fields"] = validate_prop_value(fields_prop, raw_map["fields"], "form")
+            except BlockValidationError:
+                props["fields"] = fields_prop.default_value()
 
     async def accept(req: Request) -> Response:
         success_msg = str(
@@ -216,6 +226,15 @@ async def submit_form_block(
                 errors[key] = _("{field} is required.").format(field=label)
             elif spec.get("kind") == "email" and value and not _EMAIL_RE.fullmatch(value):
                 errors[key] = _("{field} must be a valid email address.").format(field=label)
+            elif spec.get("kind") == "select" and value:
+                allowed = [
+                    o.strip() for o in str(spec.get("options") or "").split(",") if o.strip()
+                ]
+                if value not in allowed:
+                    errors[key] = _("{field} has an invalid choice.").format(field=label)
+                else:
+                    cleaned[key] = value
+                    labelled.append((label, value))
             else:
                 cleaned[key] = value
                 labelled.append((label, value))

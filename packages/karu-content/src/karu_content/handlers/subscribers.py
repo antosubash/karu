@@ -18,19 +18,24 @@ from karu_content.models import Subscriber
 from karu_content.newsletter import clean_address, hash_token
 from karu_content.urls import address, parse_positive_int64
 
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 _PER_PAGE = 50
 
 
 def _csv_safe(value: str) -> str:
     """Prefix spreadsheet formula triggers so exported CSV cells cannot execute formulas."""
-    return f"'{value}" if value and value[0] in _FORMULA_PREFIXES else value
+    if not value:
+        return value
+    stripped = value.lstrip(" \t\r\n")
+    if value[0] in _FORMULA_PREFIXES or (stripped and stripped[0] in ("=", "+", "-", "@")):
+        return f"'{value}"
+    return value
 
 
 async def index(request: Request) -> Response:
     """List subscribers with status/search filtering and optional CSV export."""
     status_filter = request.query_params.get("status", "").strip()
-    q = request.query_params.get("q", "").strip()
+    q = request.query_params.get("q", "").replace("\x00", "").strip()
     export_fmt = request.query_params.get("format", "").strip().lower()
 
     stmt = sa.select(Subscriber)
@@ -39,8 +44,12 @@ async def index(request: Request) -> Response:
     else:
         status_filter = ""
     if q:
-        like = f"%{q}%"
-        stmt = stmt.where(sa.or_(Subscriber.email.ilike(like), Subscriber.name.ilike(like)))
+        stmt = stmt.where(
+            sa.or_(
+                Subscriber.email.icontains(q, autoescape=True),
+                Subscriber.name.icontains(q, autoescape=True),
+            )
+        )
 
     stmt = stmt.order_by(Subscriber.created_at.desc(), Subscriber.id.desc())
 

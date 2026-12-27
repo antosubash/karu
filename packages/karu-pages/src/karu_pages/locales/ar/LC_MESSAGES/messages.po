@@ -49,3 +49,15 @@ msgstr "يجب أن يحتوي حقل «{field}» على عنوان بريد إ�
 
 msgid "New message from the page {page}"
 msgstr "رسالة جديدة من الصفحة {page}"
+
+msgid "Dropdown"
+msgstr "قائمة منسدلة"
+
+msgid "Choices (comma-separated)"
+msgstr "الخيارات (مفصولة بفواصل)"
+
+msgid "Select an option"
+msgstr "اختر خياراً"
+
+msgid "{field} has an invalid choice."
+msgstr "{field} يحتوي على خيار غير صالح."

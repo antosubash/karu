@@ -118,7 +118,7 @@ def default_collections() -> tuple[Collection, ...]:
 
 def cover_image_url(raw: object) -> str:
     """Return ``raw`` if it is a safe URL that fits its column, or ``""``."""
-    checked = safe_url(str(raw or "")) or ""
+    checked = safe_url(str(raw or "").replace("\x00", "")) or ""
     return checked if len(checked) <= 500 else ""
 
 
@@ -138,7 +138,7 @@ def validate_custom_fields(
                 cleaned[spec.name] = str(val or "").strip().lower() in ("1", "true", "on", "yes")
             continue
 
-        text = "" if val is None else str(val).strip()
+        text = "" if val is None else str(val).replace("\x00", "").strip()
         if not text:
             if spec.required:
                 errors[f"field_{spec.name}"] = _("{label} is required.").format(label=spec.label)

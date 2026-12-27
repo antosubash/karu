@@ -101,8 +101,13 @@ async def index(request: Request) -> Response:
         status_filter = ""
 
     if q:
-        like = f"%{q}%"
-        stmt = stmt.where(sa.or_(ContentEntry.title.ilike(like), ContentEntry.slug.ilike(like)))
+        q = q.replace("\x00", "")
+        stmt = stmt.where(
+            sa.or_(
+                ContentEntry.title.icontains(q, autoescape=True),
+                ContentEntry.slug.icontains(q, autoescape=True),
+            )
+        )
 
     async with db.session(read_only=True) as session:
         ordered = stmt.order_by(ContentEntry.updated_at.desc(), ContentEntry.id.desc())
@@ -203,18 +208,18 @@ async def store(request: Request) -> Response:
     async with db.session(read_only=True) as session:
         source = await source_of_translation(session, str(form.get("translation_of") or ""))
     draft_key = new_draft_key(collection, source)
-    title = str(form.get("title") or "").strip()
-    raw_slug = str(form.get("slug") or "").strip() or title
+    title = str(form.get("title") or "").replace("\x00", "").strip()
+    raw_slug = str(form.get("slug") or "").replace("\x00", "").strip() or title
     new_slug = typed_slug(raw_slug, keep=source)
-    summary = str(form.get("summary") or "").strip()
+    summary = str(form.get("summary") or "").replace("\x00", "").strip()
     body_format = str(form.get("body_format") or collection.default_format).strip()
     if body_format not in ("markdown", "blocks"):
         body_format = collection.default_format
-    body_markdown = str(form.get("body_markdown") or "")
-    cover_raw = str(form.get("cover_image") or "").strip()
+    body_markdown = str(form.get("body_markdown") or "").replace("\x00", "")
+    cover_raw = str(form.get("cover_image") or "").replace("\x00", "").strip()
     publish_now = str(form.get("action") or "").strip() == "publish"
-    publish_at_raw = str(form.get("publish_at") or "").strip()
-    raw_tags = str(form.get("tags") or "")
+    publish_at_raw = str(form.get("publish_at") or "").replace("\x00", "").strip()
+    raw_tags = str(form.get("tags") or "").replace("\x00", "")
     tag_names = split_tags(raw_tags)
 
     raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
@@ -380,21 +385,21 @@ async def update(request: Request) -> Response:
                 raise NotFoundError(_("Entry not found."))
             collection = settings.collection(entry.collection_slug) or settings.collections[0]
 
-            title = str(form.get("title") or "").strip()
-            raw_slug = str(form.get("slug") or "").strip() or title
+            title = str(form.get("title") or "").replace("\x00", "").strip()
+            raw_slug = str(form.get("slug") or "").replace("\x00", "").strip() or title
             new_slug = typed_slug(raw_slug, keep=entry)
-            summary = str(form.get("summary") or "").strip()
-            raw_locale = str(form.get("locale") or "").strip()
+            summary = str(form.get("summary") or "").replace("\x00", "").strip()
+            raw_locale = str(form.get("locale") or "").replace("\x00", "").strip()
             # A language stored before it was checked doesn't stop a save.
             unchanged = raw_locale in ("", entry.locale)
             locale = entry.locale if unchanged else read_locale(raw_locale)
             body_format = str(form.get("body_format") or entry.body_format).strip()
             if body_format not in ("markdown", "blocks"):
                 body_format = entry.body_format
-            body_markdown = str(form.get("body_markdown") or "")
-            cover_raw = str(form.get("cover_image") or "").strip()
-            publish_at_raw = str(form.get("publish_at") or "").strip()
-            raw_tags = str(form.get("tags") or "")
+            body_markdown = str(form.get("body_markdown") or "").replace("\x00", "")
+            cover_raw = str(form.get("cover_image") or "").replace("\x00", "").strip()
+            publish_at_raw = str(form.get("publish_at") or "").replace("\x00", "").strip()
+            raw_tags = str(form.get("tags") or "").replace("\x00", "")
             tag_names = split_tags(raw_tags)
 
             raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}

@@ -79,7 +79,7 @@ async def test_a_role_is_given(client: Browser) -> None:
     [
         ("nobody@example.com", "staff", "No user has this email address"),
         ("ada@example.com", "viewer", "Choose a role from the list"),  # one inside a team
-        ("ada@example.com", "\x00", "Choose a role from the list"),
+        ("ada@example.com", "\x00", "must not contain a NUL character"),
         ("", "staff", "email-problem"),
     ],
 )

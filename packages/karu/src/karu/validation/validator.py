@@ -26,12 +26,13 @@ from karu.validation._blank import Keys, replaced, with_defaults
 from karu.validation._format import (
     extract_pydantic_errors,
     model_rules,
-    moment_message,
     path_has_failed,
+    problem_message,
     run_phase_0,
 )
 from karu.validation._items import ReceivedItems, may_change_input, too_many_items
 from karu.validation._moments import Problem, read_moments
+from karu.validation._nul import may_have_nul, nul_problems
 from karu.validation._typed import (
     UNRESOLVED,
     FieldTarget,
@@ -230,6 +231,8 @@ class _Input:
     """The zone of dates and times that name none; ``None`` leaves them as they are."""
     zone_required: bool = False
     """Whether the client has to name the zone, as an API client does."""
+    without_nul: bool = False
+    """Whether no text is known to have a NUL character."""
 
     @classmethod
     def of(cls, data: Any) -> _Input:
@@ -237,6 +240,8 @@ class _Input:
             data = data.encode("utf-8", "surrogatepass")
         elif isinstance(data, bytearray):
             data = bytes(data)
+        if isinstance(data, bytes):
+            return cls(data, without_nul=not may_have_nul(data))
         return data if isinstance(data, _Input) else cls(data)
 
     def moments(self, cls: Any) -> tuple[Any, list[Problem]]:
@@ -397,18 +402,23 @@ async def validate[T](
     used, validated, failure = _run_phase_1(cls, adapter_for(cls), given)
     rules = [*model_rules(cls), *inline_rules]
     _, unusable = used.moments(cls)
-    if failure is None and not rules and not precognitive and not unusable:
+    has_checks = rules or precognitive or unusable or not used.without_nul
+    if failure is None and not has_checks:
         return validated
     data = used.content
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
     for problem in unusable:
-        errors[problem.path] = [moment_message(cls, problem.path, problem.kind, problem.value)]
+        errors[problem.path] = [problem_message(cls, problem)]
 
     submitted = data
     if isinstance(data, bytes):
-        submitted = _decode_or_none(data) if rules or errors else None
+        submitted = _decode_or_none(data) if rules or errors or not used.without_nul else None
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
+    if not used.without_nul and not isinstance(submitted, Source):  # which no client sent
+        for problem in nul_problems(submitted):
+            if not path_has_failed(problem.path, errors):
+                errors[problem.path] = [problem_message(cls, problem)]
     old_input = submitted if isinstance(submitted, Mapping) else {}
     if used.dropped and isinstance(submitted, Mapping):
         old_input = replaced(old_input, dict.fromkeys(used.dropped))
@@ -499,6 +509,7 @@ async def validate_request[T](
 
     payload: Any
     repeatable: Collection[str] = ()
+    without_nul = False
     if query_only:
         from karu.web.form import multidict_to_dict
 
@@ -515,6 +526,7 @@ async def validate_request[T](
             raw, limits.max_values if limits is not None else _DEFAULT_MAX_JSON_VALUES
         )
         raw_query = getattr(request, "raw_query", None)
+        without_nul = not (_has_custom_transform(request) or may_have_nul(raw))
         has_query = bool(raw_query) if isinstance(raw_query, bytes) else bool(request.query_params)
         if not raw:
             payload = await request.all_input()
@@ -524,6 +536,7 @@ async def validate_request[T](
         elif isinstance(body := await request.json(), Mapping):
             payload = await request.all_input()
             repeatable = payload.keys() - body.keys()
+            without_nul = without_nul and not repeatable
         else:
             payload = body
     else:
@@ -547,6 +560,7 @@ async def validate_request[T](
                 _blank_paths(request),
                 zone=app_timezone(),
                 zone_required=not from_page,
+                without_nul=without_nul,
             ),
             *inline_rules,
             bag=bag,

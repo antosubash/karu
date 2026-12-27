@@ -56,6 +56,11 @@
   box-sizing: border-box;
 }
 
+/* A link in a block of the app's own, not the browser's blue. No weight: any other rule wins. */
+:where(.kp-page a) {
+  color: var(--kp-accent);
+}
+
 .kp-page :focus-visible {
   outline: 3px solid var(--kp-ring);
   outline-offset: 2px;

@@ -14,8 +14,31 @@ type UserId = number | string;
 type Kept = { user: UserId; sent: boolean; data: Record<string, unknown> };
 
 const PREFIX = "karu:form:";
-const SECRET =
-  /password|passwd|secret|token|api_?key|card|cvc|cvv|iban|otp|one_?time|(^|_)pin($|_)|^code$/i;
+// Whole words of a name, so that "discard_reason" or "secretary" are ordinary fields.
+const SECRET_WORDS = new Set(
+  ["password", "passwd", "pwd", "passphrase", "passcode", "secret", "token", "key", "pin"].concat(
+    ["card", "cvc", "cvv", "iban", "otp", "ssn"],
+  ),
+);
+/** What makes a "code" a secret one, as in "recovery_code" but not "postal_code". */
+const CODE_WORDS = ["access", "auth", "backup", "factor", "recovery", "reset", "security"].concat(
+  ["verification"],
+);
+const RUN_TOGETHER = /password|passwd|passphrase|passcode|apikey|privatekey|onetime/;
+
+/** Whether a field's name says that it holds a secret. */
+function isSecret(name: string): boolean {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .map((word) => (word.endsWith("s") && word !== "pass" ? word.slice(0, -1) : word));
+  if (words.some((word) => SECRET_WORDS.has(word)) || RUN_TOGETHER.test(words.join(""))) {
+    return true;
+  }
+  const code = words.includes("code");
+  return code && (words.length === 1 || words.some((word) => CODE_WORDS.includes(word)));
+}
 
 function read(key: string): Kept | null {
   try {
@@ -49,15 +72,31 @@ export function forgetKeptForms(): void {
 
 /** The values without secrets and files. */
 function safe(value: unknown, except: readonly string[]): unknown {
-  if (Array.isArray(value)) return value.map((item) => safe(item, except));
+  if (Array.isArray(value)) {
+    return value.map((item) => safe(item, except)).filter((item) => item !== undefined);
+  }
   if (value === null || typeof value !== "object") return value;
   if (Object.getPrototypeOf(value) !== Object.prototype) return undefined; // a File, say
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([name]) => !SECRET.test(name) && !except.includes(name))
+      .filter(([name]) => !isSecret(name) && !except.includes(name))
       .map(([name, item]) => [name, safe(item, except)]),
   );
 }
+
+/** The kept values over the form's own, which still has the fields that weren't kept. */
+function merged(current: unknown, kept: unknown): unknown {
+  if (Array.isArray(kept)) {
+    const items = Array.isArray(current) ? current : [];
+    return kept.map((item, index) => merged(items[index], item));
+  }
+  if (kept === null || typeof kept !== "object") return kept;
+  const result = { ...(current as Record<string, unknown> | undefined) };
+  for (const [name, item] of Object.entries(kept)) result[name] = merged(result[name], item);
+  return result;
+}
+
+const isLogout = (url: URL) => url.pathname.endsWith("/logout");
 
 let watching = false;
 
@@ -80,9 +119,16 @@ function watch(): void {
       }
     }
   };
+  // Whichever button logs out, nothing stays behind for whoever uses the tab next.
+  router.on("before", (event) => {
+    if (isLogout(event.detail.visit.url)) forgetKeptForms();
+  });
   router.on("success", answered);
   router.on("error", answered); // a page with validation errors: the form still has the text
 }
+
+// As soon as the app loads, so that a logout is seen before any such form was shown.
+if (typeof window !== "undefined") watch();
 
 export function useKeptForm<T extends FormDataType<T>>(
   /** What the form is for, such as `"posts.create"`. */
@@ -99,18 +145,20 @@ export function useKeptForm<T extends FormDataType<T>>(
 
   useEffect(() => {
     if (user === undefined) return;
-    watch();
     // With the address, so that the forms of two records don't share what was typed.
     const key = `${PREFIX}${name}:${window.location.pathname}`;
     const kept = read(key);
     if (kept && !kept.sent && kept.user === user) {
       write(key, null);
-      form.setData((current) => ({ ...current, ...(kept.data as Partial<T>) }));
+      form.setData((current) => merged(current, kept.data) as T);
       setRestored(true);
     }
     return router.on("before", (event) => {
       const { data, isDirty, except: hidden } = latest.current;
-      if (event.detail.visit.method !== "get" && isDirty) {
+      const { method, url } = event.detail.visit;
+      if (method === "get" || isLogout(url)) return;
+      setRestored(false); // it is being sent again
+      if (isDirty) {
         write(key, { user, sent: true, data: safe(data, hidden) as Record<string, unknown> });
       }
     });

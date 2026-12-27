@@ -1,6 +1,5 @@
 import { Link, usePage } from "@inertiajs/react";
 import { useI18n } from "../hooks/useI18n";
-import { forgetKeptForms } from "../hooks/useKeptForm";
 
 const LINK = "inline-flex min-h-11 min-w-11 items-center font-medium text-accent hover:underline";
 
@@ -16,13 +15,7 @@ export function AccountMenu() {
           <Link href="/dashboard" className={LINK}>
             {_("Dashboard")}
           </Link>
-          <Link
-            href="/logout"
-            method="delete"
-            as="button"
-            className={`${LINK} cursor-pointer`}
-            onClick={forgetKeptForms}
-          >
+          <Link href="/logout" method="delete" as="button" className={`${LINK} cursor-pointer`}>
             {_("Log out")}
           </Link>
         </>

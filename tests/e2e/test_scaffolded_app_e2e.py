@@ -455,13 +455,17 @@ async def _signed_up(page: Any, url: str, output: Path) -> None:
 
 
 _KEPT_PAGE = """import { KeptNotice } from "../../components/KeptNotice";
+import { AccountMenu } from "../../components/AccountMenu";
 import { TextField } from "../../components/TextField";
 import { useKeptForm } from "../../hooks/useKeptForm";
 
 export default function Index() {
-  const form = useKeptForm("note", { title: "", password: "" });
+  const form = useKeptForm("note", {
+    title: "", password: "", recovery_code: "hidden-code", account: { pin: "" }, tags: ["a"],
+  });
   return (
     <form onSubmit={(e) => { e.preventDefault(); form.post("/dashboard"); }}>
+      <AccountMenu />
       <KeptNotice show={form.restored} />
       <TextField label="Title" value={form.data.title}
         onChange={(e) => form.setData("title", e.target.value)} />
@@ -483,11 +487,11 @@ async def test_a_react_form_keeps_its_text_over_an_expired_session(
     routes = target / "app" / "routes" / "web.py"
     routes.write_text(
         routes.read_text(encoding="utf-8").replace(
-            '''    router.get("/dashboard", dashboard.index).name("dashboard")
-''',
-            '''    router.get("/dashboard", dashboard.index).name("dashboard")
+            """    router.get("/dashboard", dashboard.index).name("dashboard")
+""",
+            """    router.get("/dashboard", dashboard.index).name("dashboard")
     router.post("/dashboard", dashboard.index)
-''',
+""",
         ),
         encoding="utf-8",
     )
@@ -510,7 +514,9 @@ async def test_a_react_form_keeps_its_text_over_an_expired_session(
         await page.context.clear_cookies()
         await page.get_by_role("button", name="Send").click()
         await page.get_by_role("heading", name="Log in").wait_for()
-        assert "hunter2" not in await page.evaluate("JSON.stringify(sessionStorage)")
+        stored = await page.evaluate("JSON.stringify(sessionStorage)")
+        assert "Yoga at nine" in stored
+        assert "hunter2" not in stored and "hidden-code" not in stored
         await log_in()
         await notice.wait_for()
         assert await title.input_value() == "Yoga at nine"
@@ -520,8 +526,15 @@ async def test_a_react_form_keeps_its_text_over_an_expired_session(
         await page.get_by_role("button", name="Send").click()
         kept = "Object.keys(sessionStorage).some((key) => key.startsWith('karu:form:'))"
         await page.wait_for_function(f"!{kept}")
+        await notice.wait_for(state="hidden")
         await page.reload()
         await title.wait_for()
         assert await title.input_value() == ""
         assert not await notice.is_visible()
+
+        # Logging out with something typed keeps nothing.
+        await title.fill("Not sent")
+        await page.get_by_role("button", name="Log out").click()
+        await page.get_by_role("link", name="Log in").wait_for()
+        assert not await page.evaluate(kept)
     assert not page_errors

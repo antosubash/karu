@@ -14,7 +14,6 @@
   const pwa = window.karuPwa;
   const { worker: workerUrl } = document.currentScript.dataset;
   const LEFT = "karu-pwa-left-"; // cookies that name who has logged out
-  const NOBODY = "This page doesn't say who is signed in.";
   const METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 
   let registration = null;
@@ -72,7 +71,9 @@
   async function noteLeft(marks) {
     if (!owner?.mark || !marks.includes(owner.mark)) return;
     const hasSession = cookies().some(([name]) => name === "XSRF-TOKEN");
-    if (!hasSession || !(await isStill(owner.session))) hasLeft = true;
+    if (hasSession && (await isStill(owner.session))) return;
+    hasLeft = true;
+    sent = false; // of forms that are gone
   }
 
   /** In an Inertia app, people sign in and out without a new page. */
@@ -228,10 +229,9 @@
     Object.assign(form, encode(data));
     await forgetWhoLeft();
     const mark = await currentMark();
-    if (mark === null) throw new Error(NOBODY);
+    if (mark === null) throw new Error("This page doesn't say who is signed in.");
     const own = { ...form, owner: mark, session: owner.session };
     const added = await ask("add", { form: own, corrects, isAwaited });
-    if (added === "left") throw new Error(NOBODY);
     if (!added) throw new Error("There is no room for another form.");
     if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;

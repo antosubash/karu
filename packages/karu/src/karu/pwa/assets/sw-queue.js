@@ -177,10 +177,11 @@
     async open({ left }) {
       await forget(left);
     },
-    /** Keep a form. False without room for it, "left" when its user has just logged out, and
-     *  "settled" when what it corrects is gone. */
+    /** Keep a form. False without room for it, and "settled" when what it corrects is gone. */
     async add({ form, corrects, isAwaited }) {
-      if ((await forgetWhoLeft()).includes(form.owner)) return "left";
+      if ((await forgetWhoLeft()).includes(form.owner)) {
+        throw new Error("The user of this form has just logged out.");
+      }
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
       const kept = { ...form, created: Date.now(), state: "waiting" };

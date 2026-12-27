@@ -83,10 +83,32 @@ async def test_a_refused_form_holds_up_the_logout_too(
         question = page.get_by_role("dialog", name="Log out?")
         await question.get_by_role("button", name="Send now").click()
         await page.get_by_text("Not everything could be sent.").wait_for()
+        assert await question.get_by_role("button", name="Send now").is_hidden()
+        assert await page.evaluate(
+            "document.activeElement.shadowRoot.activeElement.textContent"
+        ) == ("Show")
         await question.get_by_role("button", name="Show").click()
         listed = page.get_by_role("dialog", name="Saved on this device")
         await listed.get_by_text("There is no tea left.").wait_for()
         assert page.url == f"{server.url}/form"
+
+
+async def test_a_cancelled_logout_can_be_tried_again(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    # A usual guard against a second click.
+    await page.add_init_script(
+        "addEventListener('submit', ({ submitter }) => "
+        "setTimeout(() => { if (submitter) submitter.disabled = true; }), true);"
+    )
+    async with _site(tmp_path, page, shop) as server:
+        await _with_a_waiting_form(page, server, shop, "milk")
+        for _ in range(2):
+            await page.get_by_role("button", name="Cancel").click()
+            await page.get_by_role("button", name="Leave", disabled=False).click()
+            await page.get_by_text("Logging out deletes it.").wait_for()
 
 
 def test_the_logout_forms_of_karu_ask() -> None:

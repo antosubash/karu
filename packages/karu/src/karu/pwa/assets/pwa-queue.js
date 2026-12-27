@@ -536,7 +536,7 @@
     const canStay = form.isConnected && (answer === null || (answer === "ended" && needsLogin));
     if (!canStay) {
       const isLogout = answer === "ready" && form.matches("[data-pwa-logout]");
-      if (isLogout && pwa.confirmLogout && !(await pwa.confirmLogout())) return;
+      if (isLogout && pwa.confirmLogout && !(await pwa.confirmLogout())) return STAYS;
       return submit(form, button, data);
     }
     if (answer === null) held.add(form);
@@ -544,6 +544,7 @@
     setFailed(true);
   }
   const held = new WeakSet();
+  const STAYS = "stays"; // the person has changed their mind, so nothing was sent or has failed
 
   /** Whether the page would say that a form was held. Otherwise its button would seem dead. */
   const canTell = () =>
@@ -573,15 +574,16 @@
     checking.add(form);
     setFailed(false);
     const enabled = Array.from(form.elements).filter((field) => !field.disabled);
+    let result;
     try {
       // What is in the form now. While the server is asked, the person may go on typing.
       const data = dataAt(form, button);
-      await (waits ? keepOrPass : holdOrPass)(form, button, data);
+      result = await (waits ? keepOrPass : holdOrPass)(form, button, data);
     } catch (error) {
       console.debug("Karu PWA:", error); // the page shows it as "failed"
     }
     checking.delete(form);
-    if (!pwa.state.queue.failed) return;
+    if (!pwa.state.queue.failed && result !== STAYS) return;
     // The form stays, to be sent again. Some pages disable one that is sent, against a second click.
     for (const field of enabled) field.disabled = false;
   }

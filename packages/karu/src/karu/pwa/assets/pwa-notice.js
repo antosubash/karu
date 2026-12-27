@@ -77,19 +77,31 @@
       if (!(await pwa.queued()).length) return question.close("yes");
     } finally {
       sendNow.disabled = false;
+      sendNow.hidden = !(await countForms()).waiting; // a refused one needs a correction
       unsent.textContent = texts.notAll;
+      // A disabled button loses the focus.
+      (sendNow.hidden ? look : sendNow).focus();
     }
+  }
+
+  /** How many forms there are now. Without an answer in time, how many this page knows of. */
+  async function countForms() {
+    const late = new Promise((resolve) => setTimeout(resolve, 3_000));
+    const forms = await Promise.race([pwa.queued().catch(() => null), late]);
+    if (!forms) return pwa.state.queue;
+    const count = (name) => forms.filter(({ state }) => state === name).length;
+    return { waiting: count("waiting"), refused: count("refused") };
   }
 
   const hasForms = ({ waiting, refused }) => waiting > 0 || refused > 0;
 
   /** Ask before a logout, if it would delete forms. Resolves to whether to log out. */
   pwa.confirmLogout = async () => {
+    const counted = await countForms();
     if (question.open) return false;
-    const { queue } = pwa.state;
-    if (!hasForms(queue)) return true;
+    if (!hasForms(counted)) return true;
     unsent.textContent = texts.unsent;
-    sendNow.hidden = !queue.waiting;
+    sendNow.hidden = !counted.waiting;
     question.returnValue = "";
     question.showModal();
     await new Promise((closed) => question.addEventListener("close", closed, { once: true }));
@@ -100,7 +112,8 @@
   host.dataset.karuPwaNotice = "";
   host.hidden = true; // until its styles are there
   const styles = make("link", { rel: "stylesheet", href: dataset.styles });
-  styles.addEventListener("load", () => (host.hidden = false));
+  // Also without them, or an open question would block the page unseen.
+  for (const event of ["load", "error"]) styles.addEventListener(event, () => (host.hidden = false));
   host.attachShadow({ mode: "open" }).append(styles, notice, dialog, question);
 
   // What to say

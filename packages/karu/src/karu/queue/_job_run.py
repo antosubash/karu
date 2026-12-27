@@ -68,6 +68,7 @@ class JobRun:
     receipt_id: str | None = None
     connection: str = "default"
     log_lifecycle: bool = False
+    popped_at: float = field(default_factory=time.monotonic)
     outcome: Outcome = "succeeded"
     settled: bool = False
     result: Any = None
@@ -77,7 +78,7 @@ class JobRun:
     _ending: Callable[[], Awaitable[None]] | None = None
 
     def __post_init__(self) -> None:
-        self._note_renewed(time.monotonic())
+        self._note_renewed(self.popped_at)
 
     def _note_renewed(self, at: float) -> None:
         if self._renews:
@@ -124,10 +125,13 @@ class JobRun:
         if self.envelope.locale is not None:
             unit.locale = self.manager.app.translations.match(self.envelope.locale)
         error = await self._attempt(unit)
+        self._record_outcome()
+        return error
+
+    def _record_outcome(self) -> None:
         if self.outcome != "released":
             label = "processed" if self.outcome == "succeeded" else "failed"
             record_queue_job(self.manager.app, self.envelope.queue, label)
-        return error
 
     async def _attempt(self, unit: Any) -> BaseException | None:
         envelope = self.envelope
@@ -135,7 +139,7 @@ class JobRun:
             job_obj = self.manager.registry.deserialize(envelope.job_name, envelope.payload)
         except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
             if isinstance(exc, UnknownJobError) and self._may_be_deployed_soon():
-                await self._leave_to_newer_worker(exc)
+                await self._end(self._leave_to_newer_worker, exc)
                 return exc
             await self._end(self._fail, exc)
             await self._emit_processed(None, exc)
@@ -250,7 +254,9 @@ class JobRun:
 
     async def _succeed(self) -> None:
         duration_ms = self._elapsed_ms()
-        if not await self._ack():
+        held = await self._ack()
+        self.outcome = "succeeded"  # also after a crash, which counted it as failed
+        if not held:
             return
         if self.log_lifecycle:
             self._log("info", "queue.job.processed", duration_ms=duration_ms)
@@ -396,8 +402,7 @@ class JobRun:
                 await self._contained(step, self._retry_or_fail, error)
             if not self.settled and self._renews:
                 self.outcome = "released"  # a worker takes it again once its reservation lapses
-        if self.outcome == "failed":
-            record_queue_job(self.manager.app, self.envelope.queue, "failed")
+        self._record_outcome()
 
     async def _was_cancelled(self) -> bool:
         """Ack (without running) a job whose batch was cancelled; True when it was settled."""

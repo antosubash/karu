@@ -195,3 +195,25 @@ async def test_only_an_unreachable_database_counts_as_an_outage(url: str, away: 
         assert is_unreachable(caught.value) is away
     finally:
         await db.close()
+
+
+@pytest.mark.parametrize("taken", [False, True])
+async def test_a_job_settled_by_the_last_call_counts_as_done(
+    taken: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = _AwayDriver(1, retry_after=0.1)  # too short for a second call
+    manager = _manager(driver)
+    await manager.dispatch(work())
+    if taken:
+
+        async def _not_held(receipt_id: str) -> bool:
+            if driver.away == 0:
+                return False
+            driver.away -= 1
+            raise driver.error
+
+        monkeypatch.setattr(driver, "ack", _not_held)
+    worker = Worker(manager, once=True)
+    await worker.run()
+    assert RAN == ["ran"]
+    assert (worker.succeeded_count, worker.failed_count, worker.released_count) == (1, 0, 0)

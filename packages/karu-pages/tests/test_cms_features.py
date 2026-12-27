@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import struct
 import zlib
 from datetime import timedelta
@@ -38,6 +39,7 @@ from karu_pages import (
 )
 from karu_pages.blocks import is_valid_slug, video_source_info
 from karu_pages.csp import page_csp
+from karu_pages.models import PageRedirect
 from karu_pages.settings import DEFAULT_ALLOWED_EMBED_HOSTS
 
 
@@ -653,3 +655,61 @@ def test_a_short_video_host_allows_the_frame_of_its_player() -> None:
         assert video is not None
         assert f"https://{urlsplit(video['src']).hostname}" in policy.split("frame-src ")[1]
     assert "https://www.loom.com" in policy
+
+
+async def test_the_redirect_form_only_saves_redirects_that_work() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+        client.app.scope(),
+    ):
+        await create_user(client)
+        await sign_in(client)
+        token = (
+            (await client.get("/builder/redirects"))
+            .text.split('name="_token" value="')[1]
+            .split('"')[0]
+        )
+        async with db.session() as session:
+            for slug, status in (("lisbon", "published"), ("porto", "draft")):
+                session.add(Page(title=slug, slug=slug, status=status, blocks=[]))
+
+        async def add(old: str, new: str) -> str:
+            sent = {"_token": token, "from_slug": old, "to_slug": new, "locale": "en"}
+            response = await client.post("/builder/redirects", data=sent)
+            response.assert_redirect("/builder/redirects")
+            return html.unescape((await client.get("/builder/redirects")).text)
+
+        assert "There is no page at /pages/guides/lisbon." in await add("old", "guides/lisbon")
+        assert "A published page is at /pages/lisbon" in await add("lisbon", "porto")
+        # Typed with the path shown beside the box, and saved without it.
+        listed = await add("/pages/old-lisbon", "/pages/lisbon")
+        assert "Redirect saved." in listed
+        assert "<code>/pages/old-lisbon</code>" in listed
+        moved = await client.get("/pages/old-lisbon")
+        moved.assert_redirect("/pages/lisbon")
+
+        replaced = await add("old-lisbon", "porto")
+        assert "replaces the one from /pages/old-lisbon to /pages/lisbon." in replaced
+        assert "/pages/porto isn't published yet" in replaced
+
+
+async def test_redirects_are_checked_where_they_end_and_shown_with_the_app_path() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_URL="https://example.com/cms/")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        text = (await client.get("/builder/redirects")).text
+        token = text.split('name="_token" value="')[1].split('"')[0]
+        async with db.session() as session:
+            session.add(Page(title="About", slug="about", status="published", blocks=[]))
+            session.add(PageRedirect(locale="en", from_slug="a", to_slug="gone"))
+
+        async def add(old: str, new: str, locale: str = "en") -> str:
+            sent = {"_token": token, "from_slug": old, "to_slug": new, "locale": locale}
+            await client.post("/builder/redirects", data=sent)
+            return html.unescape((await client.get("/builder/redirects")).text)
+
+        assert "There is no page at /cms/pages/gone." in await add("x", "a")
+        assert "There is no page at /cms/pages/about." in await add("sobre", "about", "es")
+        assert "There is no page at /cms/pages/pages/about." in await add("y", "pages/about")
+        assert "Redirect saved." in await add("/cms/pages/old", "/pages/about")

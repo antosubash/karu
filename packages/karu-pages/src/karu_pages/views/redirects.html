@@ -6,7 +6,7 @@
   <div class="kp-dash-header">
     <div>
       <h1>{{ _("Redirects") }}</h1>
-      <p class="kp-muted">{{ _("Send visitors of an old address to the new one. Renaming a published page adds one for you.") }}</p>
+      <p class="kp-muted">{{ _("Send visitors of an old page address to a page. Both addresses start with {prefix}. Renaming a published page adds one for you.", prefix=prefix) }}</p>
     </div>
   </div>
 
@@ -21,11 +21,11 @@
     {{ csrf_field() }}
     <label class="kp-field">
       <span>{{ _("Old address") }}</span>
-      <input type="text" name="from_slug" required maxlength="160" placeholder="old-promo">
+      <span class="kp-prefixed"><code dir="ltr">{{ prefix }}</code><input type="text" name="from_slug" required maxlength="160" placeholder="old-promo"></span>
     </label>
     <label class="kp-field">
       <span>{{ _("New address") }}</span>
-      <input type="text" name="to_slug" required maxlength="160" placeholder="new-promo">
+      <span class="kp-prefixed"><code dir="ltr">{{ prefix }}</code><input type="text" name="to_slug" required maxlength="160" placeholder="new-promo"></span>
     </label>
     <label class="kp-field kp-field-short">
       <span>{{ _("Language") }}</span>
@@ -57,8 +57,8 @@
         {% for item in paginator.items %}
         <tr>
           <td data-label="{{ _('Language') }}"><code>{{ item.locale }}</code></td>
-          <td data-label="{{ _('Old address') }}"><code>/{{ item.from_slug }}</code></td>
-          <td data-label="{{ _('New address') }}"><code>/{{ item.to_slug }}</code></td>
+          <td data-label="{{ _('Old address') }}"><code>{{ prefix }}{{ item.from_slug }}</code></td>
+          <td data-label="{{ _('New address') }}"><code>{{ prefix }}{{ item.to_slug }}</code></td>
           <td data-label="{{ _('Kind') }}">{{ _("Permanent (301)") if item.status_code == 301 else _("Temporary (302)") }}</td>
           <td class="kp-col-actions">
             <form method="post" action="{{ route_path('pages.redirects.destroy', item.id) }}" data-confirm="{{ _('Delete this redirect?') }}">

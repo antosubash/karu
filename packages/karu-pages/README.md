@@ -260,6 +260,8 @@ You can also run the full workflow from the web UI under `/builder/import` (**Im
 
 A slug holds the letters and digits of any script, so a page titled `من نحن` gets `/pages/من-نحن`. Latin accents are dropped as before (`Café` becomes `cafe`). Slugs are stored in Unicode form NFC, and an address typed in another form finds the same page.
 
+Renaming a published page redirects its old address. The **Redirects** screen adds others, from one page address to another, under `public_path`. It saves a redirect only to a page that exists, and says when it replaces one or when the target isn't published yet.
+
 ## Serve pages on your own routes
 
 Set `public_path=None` to disable the built-in `/pages/{slug}` route and render published pages from your own handlers:

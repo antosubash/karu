@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
-from karu import services_of
+from karu import require_app, services_of
 from karu.auth import user
 from karu.i18n import gettext as _
+from karu.i18n import use_locale
 from karu.view import view
 from karu.web import Response
 
-from karu_pages.forms import in_language
 from karu_pages.mounts import safe_json
 from karu_pages.renderer import render_blocks
 from karu_pages.scheduling import OVERDUE_AFTER
@@ -41,9 +41,8 @@ async def editor_view(
         # Unsaved work is kept in the browser under this name, apart for each person and record.
         "draft_key": f"karu-pages:draft:{settings.editor_path}:{actor_id}:{kind}:{record['id']}",
         "page": {**record, "blocks": list(blocks)},
-        "components": settings.registry.schema_payload(
-            _translation_to(record.get("locale") or settings.default_locale)
-        ),
+        "components": settings.registry.schema_payload(),
+        "defaults": _new_block_defaults(settings),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),
@@ -72,12 +71,17 @@ async def editor_view(
     )
 
 
-def _translation_to(locale: str) -> Callable[[str], str]:
-    def translate(text: str) -> str:
-        with in_language(locale):
-            return _(text)
+def _new_block_defaults(settings: Settings) -> dict[str, dict[str, Any]]:
+    """Return the texts of new blocks in each language of the app, by language.
 
-    return translate
+    A page in another language gets the texts as the components wrote them, and the editor can
+    change the language of the page it has open.
+    """
+    result = {}
+    for locale in require_app("karu_pages").translations.locales:
+        with use_locale(locale):
+            result[locale] = settings.registry.defaults_payload(_)
+    return result
 
 
 def _labels() -> dict[str, str]:

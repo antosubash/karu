@@ -156,6 +156,7 @@ def chrome_components() -> tuple[Component, ...]:
                     kind="text",
                     default="main",
                     placeholder="main",
+                    translate=False,
                 ),
                 Prop(
                     name="brand_mode",

@@ -126,10 +126,14 @@ async def test_a_new_block_gets_its_texts_in_the_language_of_the_page(tmp_path: 
         editor = (await client.get(f"/builder/{page.id}/edit")).text
 
         data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
-        form = next(c for c in data["components"] if c["type"] == "form")
-        assert form["defaults"]["heading"] == "تواصل معنا"
+        arabic = data["defaults"]["ar"]["form"]
+        assert arabic["props"]["heading"] == "تواصل معنا"
         # A field's key stays, and its label is in the page's language.
-        assert form["defaults"]["fields"][0]["name"] == "name"
-        assert form["defaults"]["fields"][0]["label"] == "الاسم"
-        # The palette stays in the editor's language.
+        assert arabic["props"]["fields"][0]["name"] == "name"
+        assert arabic["props"]["fields"][0]["label"] == "الاسم"
+        assert arabic["items"]["fields"]["label"] == "حقل"
+        # The palette stays in the editor's language, and so do a page in any other language.
+        form = next(c for c in data["components"] if c["type"] == "form")
         assert form["label"] == "Contact form"
+        assert form["defaults"]["heading"] == "Get in touch"
+        assert "fr" not in data["defaults"]

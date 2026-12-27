@@ -236,22 +236,33 @@ class ComponentRegistry:
         component = self._by_type.get(component_type)
         return component is None or component.cache
 
-    def schema_payload(
-        self, translation: Callable[[str], str] | None = None
-    ) -> list[dict[str, Any]]:
-        """Serialize registered components with translated labels for the visual editor.
+    def schema_payload(self) -> list[dict[str, Any]]:
+        """Serialize registered components with translated labels for the visual editor."""
+        return [_serialize_component(component) for component in self._ordered]
 
-        ``translation`` turns the default texts into the language of the page being edited.
-        """
-        return [_serialize_component(component, translation) for component in self._ordered]
+    def defaults_payload(self, translation: Callable[[str], str]) -> dict[str, dict[str, Any]]:
+        """Return the default texts of new blocks and list items, put through ``translation``."""
+        return {
+            component.type: {
+                "props": component.default_props(translation),
+                "items": {
+                    prop.name: {
+                        sub.name: sub.default_value(translation) for sub in prop.item_fields
+                    }
+                    for prop in component.props
+                    if prop.kind == "items"
+                },
+            }
+            for component in self._ordered
+        }
 
 
-def _serialize_prop(prop: Prop, translation: Callable[[str], str] | None) -> dict[str, Any]:
+def _serialize_prop(prop: Prop) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "name": prop.name,
         "label": _(prop.label),
         "kind": prop.kind,
-        "default": prop.default_value(translation),
+        "default": prop.default_value(),
         "placeholder": _(prop.placeholder) if prop.placeholder else "",
         "required": prop.required,
         "max_length": prop.max_length,
@@ -259,7 +270,7 @@ def _serialize_prop(prop: Prop, translation: Callable[[str], str] | None) -> dic
     if prop.options:
         payload["options"] = [{"value": val, "label": _(label)} for val, label in prop.options]
     if prop.item_fields:
-        payload["item_fields"] = [_serialize_prop(sub, translation) for sub in prop.item_fields]
+        payload["item_fields"] = [_serialize_prop(sub) for sub in prop.item_fields]
     if prop.min_value is not None:
         payload["min_value"] = prop.min_value
     if prop.max_value is not None:
@@ -267,18 +278,16 @@ def _serialize_prop(prop: Prop, translation: Callable[[str], str] | None) -> dic
     return payload
 
 
-def _serialize_component(
-    component: Component, translation: Callable[[str], str] | None
-) -> dict[str, Any]:
+def _serialize_component(component: Component) -> dict[str, Any]:
     return {
         "type": component.type,
         "label": _(component.label),
         "category": _(component.category),
         "icon": component.icon,
         "description": _(component.description) if component.description else "",
-        "props": [_serialize_prop(prop, translation) for prop in component.props],
+        "props": [_serialize_prop(prop) for prop in component.props],
         "slots": [{"name": slot.name, "label": _(slot.label)} for slot in component.slots],
-        "defaults": component.default_props(translation),
+        "defaults": component.default_props(),
     }
 
 

@@ -185,6 +185,17 @@
     return "blk_" + Math.random().toString(16).slice(2, 14);
   }
 
+  // The texts of a new block of this type in the page's language, where the app has it.
+  function localDefaults(type) {
+    const all = data.defaults || {};
+    const wanted = String(state.page.locale || "").toLowerCase();
+    const names = Object.keys(all);
+    const found =
+      names.find((name) => name.toLowerCase() === wanted) ||
+      names.find((name) => name.toLowerCase() === wanted.split("-")[0]);
+    return (found && all[found][type]) || null;
+  }
+
   function makeBlock(type) {
     const schema = componentsByType.get(type);
     if (!schema) return null;
@@ -195,7 +206,7 @@
     return {
       id: newBlockId(),
       type: schema.type,
-      props: deepClone(schema.defaults || {}),
+      props: deepClone((localDefaults(type) || {}).props || schema.defaults || {}),
       slots,
     };
   }
@@ -1661,8 +1672,9 @@
       if (!live) return;
       pushHistory();
       const freshItem = {};
+      const local = ((localDefaults(live.block.type) || {}).items || {})[prop.name] || {};
       for (const field of prop.item_fields || []) {
-        freshItem[field.name] = field.default ?? "";
+        freshItem[field.name] = local[field.name] ?? field.default ?? "";
       }
       if (!Array.isArray(live.block.props[prop.name])) live.block.props[prop.name] = [];
       live.block.props[prop.name].push(freshItem);

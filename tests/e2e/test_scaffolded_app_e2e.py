@@ -162,9 +162,12 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await under_a_notch(page)
         if not ssr:  # a "no" to the question about unsent forms keeps the user logged in
             await page.evaluate(_REFUSE_LOGOUT)
+            sent: list[str] = []
+            page.on("request", lambda request: sent.append(request.method))
             await page.get_by_role("button", name="Log out").click()
             await page.wait_for_function("window.asked === true")
-            await page.get_by_text("You are logged in as Ada.").wait_for()
+            await page.wait_for_timeout(500)
+            assert "DELETE" not in sent
             await page.reload()
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").click()

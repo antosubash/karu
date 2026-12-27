@@ -15,18 +15,23 @@ type DateTimeProps = {
 
 const subscribe = () => () => {};
 
-/** `APP_TIMEZONE`, if the app shares it as `app_timezone` and the browser knows it. */
+/** `APP_TIMEZONE`, if the app shares it as `app_timezone`. */
 export function useTimeZone(): string | undefined {
   const shared = usePage().props.app_timezone;
   if (typeof shared !== "string") {
     return undefined;
   }
+  return shared === "Z" ? "UTC" : shared; // Karu takes "Z" for UTC, which browsers don't
+}
+
+/** Whether this browser can show times in a zone. It may not know a very new name. */
+function isKnown(timeZone: string): boolean {
   try {
-    new Intl.DateTimeFormat("en", { timeZone: shared });
+    new Intl.DateTimeFormat("en", { timeZone });
+    return true;
   } catch {
-    return undefined; // a name this browser doesn't know
+    return false;
   }
-  return shared;
 }
 
 /** The short name of a zone at a moment, such as "CEST" or "GMT+2". */
@@ -54,11 +59,14 @@ export function DateTime({ value, options, zone = "app" }: DateTimeProps) {
     timeStyle: dateOnly ? undefined : "short",
   };
   // A date without a time is the same day everywhere.
-  const wanted = zone === "app" ? appZone : undefined;
+  const wanted = zone === "app" && appZone && isKnown(appZone) ? appZone : undefined;
   const timeZone = dateOnly ? "UTC" : (shown.timeZone ?? wanted ?? (inBrowser ? undefined : "UTC"));
   const text = new Intl.DateTimeFormat(locale, { ...shown, timeZone }).format(moment);
-  const hasTime = Boolean(shown.timeStyle ?? shown.hour ?? shown.minute);
-  const named = !dateOnly && hasTime && !shown.timeZoneName;
+  const parts = ["hour", "minute", "second", "dayPeriod", "fractionalSecondDigits"] as const;
+  const hasTime = Boolean(shown.timeStyle) || parts.some((part) => shown[part]);
+  // The "long" and "full" styles name the zone themselves.
+  const namesItself = shown.timeStyle === "long" || shown.timeStyle === "full";
+  const named = !dateOnly && hasTime && !namesItself && !shown.timeZoneName;
   const name = named ? zoneName(moment, locale, timeZone) : undefined;
   return <time dateTime={value}>{name ? `${text} ${name}` : text}</time>;
 }

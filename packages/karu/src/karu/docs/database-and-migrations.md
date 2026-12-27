@@ -59,6 +59,7 @@ How the builder treats a query:
 - `order_by()` and `having()` accept the name of a `raw("... as total")` column.
 - `count()`, `sum()`, `avg()`, `min()`, `max()` and `exists()` cover the rows of distinct, grouped and union queries. `order_by()`, `limit()` and `offset()` on a union apply to the whole union.
 - `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` on a query with a join, union, `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. To change the first rows only, use `where_in("id", query.select("id").order_by("id").limit(100))`.
+- `where_contains()`, `where_full_text()`, `ilike` and SQLAlchemy's `icontains()` ignore case for every letter. SQLite's own `lower()` and `LIKE` do so only for A to Z, so in raw SQL there use Karu's `karu_lower()`: `karu_lower(name) LIKE '%müller%'`. Only Karu's connections have that function, so don't use it in an index.
 - On SQLite, datetimes with a time zone are stored and compared in UTC, also as parameters of raw SQL.
 
 **Models and the query builder.** `db.table("posts")` works on the table, not on the model. So it also returns rows that `orm.SoftDeletes` marks as deleted, its `delete()` removes rows for good, its writes don't set `updated_at`, and it sends no model events. Add `.where_null("deleted_at")` and set `updated_at` yourself, or use a `select(Post)` or `update(Post)` in a [session](#sqlalchemy-sessions-dbsession), which do both.

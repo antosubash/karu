@@ -12,6 +12,7 @@ __all__ = [
     "bounded_key",
     "decode_redis_text",
     "escape_redis_glob",
+    "lower_text",
     "simple_singularize",
     "validate_sql_identifier",
 ]
@@ -59,3 +60,14 @@ def simple_singularize(word: str, *, normalize_segment: bool = False) -> str:
     if len(cleaned) <= min_len:
         return cleaned
     return singular(cleaned)
+
+
+def lower_text(text: str) -> str:
+    """Lowercase ``text`` for a comparison that ignores case.
+
+    ``str.lower()`` writes a Greek sigma at the end of a word in another way than inside one. Both
+    become the same letter here, so that a part of a word is found inside it.
+    """
+    return text.lower().replace(
+        "\N{GREEK SMALL LETTER FINAL SIGMA}", "\N{GREEK SMALL LETTER SIGMA}"
+    )

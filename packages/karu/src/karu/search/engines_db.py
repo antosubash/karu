@@ -223,6 +223,12 @@ class SqlSearchEngine:
             facets=facets,
         )
 
+    async def _every_document(self, query: SearchQuery, matches: Any) -> SearchResult:
+        """Answer a query without a text or vector, which leaves nothing to rank by."""
+        from karu.db.types import raw
+
+        return await self._page(query, matches, score=raw("NULL AS score"), rank=lambda q: q)
+
     async def _table_status(self) -> dict[str, Any]:
         from karu.db.errors import DBError
 
@@ -256,7 +262,7 @@ class DatabaseSearchEngine(SqlSearchEngine):
         matches = self._documents(query.index)
         text = query.query.strip()
         if not text:
-            return await self._page(query, matches, score=raw("NULL AS score"), rank=lambda q: q)
+            return await self._every_document(query, matches)
         return await self._page(
             query,
             self._matching_text(matches, text),

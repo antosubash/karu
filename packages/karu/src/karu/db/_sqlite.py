@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from karu._internal.strings import lower_text
 from karu.db._decimal import DecimalSQLiteCompiler, fit_expressions
 from karu.db.types import to_sqlite_value
 
@@ -70,11 +71,23 @@ def _to_sqlite_params(params: Any) -> Any:
 
 
 def _lower(value: Any) -> str | None:
-    return None if value is None else str(value).lower()
+    return None if value is None else lower_text(str(value))
+
+
+class _SQLiteCompiler(DecimalSQLiteCompiler):
+    """Ignore case in ``icontains()``, ``ilike()`` and the like for every letter.
+
+    SQLite's own ``lower()`` stays as it is, because an index on it would no longer match its rows.
+    """
+
+    def visit_ilike_case_insensitive_operand(self, element: Any, **kw: Any) -> str:
+        if self.statement is None:  # An index or rule in the schema, which other programs use too.
+            return super().visit_ilike_case_insensitive_operand(element, **kw)
+        return f"karu_lower({self.process(element.element, **kw)})"
 
 
 def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
-    engine.sync_engine.dialect.statement_compiler = DecimalSQLiteCompiler
+    engine.sync_engine.dialect.statement_compiler = _SQLiteCompiler
 
     @event.listens_for(engine.sync_engine, "before_execute", retval=True)
     def _on_statement(

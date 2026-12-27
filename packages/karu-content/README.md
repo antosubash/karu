@@ -66,11 +66,13 @@ One network gets 20 attempts to sign in to the studio a minute, and 5 for one ac
 
 ## Saving
 
-Every button beside an entry (**Publish**, **Unpublish**, **Save snapshot**, **Send as Newsletter**, the visual page builder) and **Preview & Send** beside a newsletter issue save the form first. The studio warns before you leave a page with unsaved changes. **Unpublish** takes the entry offline even when a field can't be saved.
+Every button beside an entry (**Preview**, **Publish**, **Unpublish**, **Save snapshot**, **Send as Newsletter**, the visual page builder) and **Preview & Send** beside a newsletter issue save the form first. The studio warns before you leave a page with unsaved changes. **Unpublish** takes the entry offline even when a field can't be saved.
 
 What you type in an entry or issue form is also kept in this browser until it is saved. If your session has ended when you save, the studio keeps the form open: sign in again in a new tab and press the button again. After a closed tab or a crash, the form offers to restore your changes.
 
 Deleting an entry, an issue, a tag or a subscriber asks first.
+
+**Preview** shows an entry that isn't published on its public page, to signed-in editors only. There is no link to share it with others.
 
 ## Scheduling
 

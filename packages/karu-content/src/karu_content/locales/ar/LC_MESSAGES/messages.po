@@ -830,3 +830,6 @@ msgstr "هل تريد استعادة كل محتوى هذه المجموعة؟ �
 
 msgid "Entries that were live still are, with the restored text."
 msgstr "ما كان منشورًا بقي منشورًا، بالنص المستعاد."
+
+msgid "Not published yet"
+msgstr "لم يُنشر بعد"

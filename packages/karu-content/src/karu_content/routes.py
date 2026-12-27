@@ -21,6 +21,7 @@ from karu_content.handlers import (
     entries,
     entry_blocks,
     entry_issues,
+    entry_previews,
     feeds,
     issue_dispatches,
     issue_trials,
@@ -107,6 +108,7 @@ def _private_studio_routes(router: Router, *, enable_newsletter: bool) -> None:
         "entries.delete"
     )
     router.post("/entries/{entry}/delete", entries.destroy).name("entries.destroy")
+    router.get("/entries/{entry}/preview", entry_previews.show).name("entry_previews.show")
     router.get("/entries/{entry}/blocks", entry_blocks.edit).name("entries.blocks.edit")
     router.put("/entries/{entry}/blocks", entry_blocks.update).name("entries.blocks.update")
     router.post("/entries/{entry}/snapshots", snapshots.store).name("entries.snapshots.store")

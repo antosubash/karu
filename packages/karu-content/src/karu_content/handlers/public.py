@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence, Set
+from collections.abc import Set
 from email.utils import format_datetime
-from typing import Any
-from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from karu import db, services_of
@@ -15,8 +13,6 @@ from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
-from karu_pages import render_blocks
-from karu_pages.renderer import recording_types
 from karu_pages.settings import Settings as PagesSettings
 
 from karu_content.caching import (
@@ -29,15 +25,12 @@ from karu_content.caching import (
     put_cached_payload,
 )
 from karu_content.collections import Collection
-from karu_content.languages import asked_locale, in_content_language, listing_locale
-from karu_content.markdown import render_markdown
+from karu_content.entry_page import public_chrome, render_entry_response, visible_fields
+from karu_content.languages import asked_locale, listing_locale
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
 from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import (
-    address,
-    collection_index_url,
-    entry_absolute_url,
     entry_public_url,
     lookup_slug,
 )
@@ -51,32 +44,6 @@ def _collection_from_route(request: Request, collection_slug: str) -> Collection
     if col is None:
         raise NotFoundError(_("Collection not found."))
     return col
-
-
-def _public_chrome(request: Request, collection: Collection, locale: str = "") -> dict[str, Any]:
-    """Return what every public page shows. ``locale`` is the language its feeds are in."""
-    settings = services_of(Settings)
-    return {
-        "brand": services_of(Settings).brand_of(request.app),
-        "collections": settings.collections,
-        "collection": collection,
-        "enable_newsletter": settings.enable_newsletter,
-        "newsletter_action": (
-            address("public.newsletter.subscribe") if settings.enable_newsletter else None
-        ),
-        "rss_url": _feed_address(collection, "rss", locale),
-        "atom_url": _feed_address(collection, "atom", locale),
-        "collection_url": collection_index_url(collection),
-    }
-
-
-def _feed_address(collection: Collection, kind: str, locale: str) -> str | None:
-    if not collection.feeds:
-        return None
-    path = address(f"public.{collection.slug}.{kind}")
-    if locale and locale != services_of(Settings).default_locale:
-        return f"{path}?{urlencode({'locale': locale})}"
-    return path
 
 
 async def index(request: Request, *, collection_slug: str, fresh: bool = False) -> Response:
@@ -185,7 +152,7 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
             "entry": entry,
             "url": entry_public_url(entry, collection),
             "tags": entry_tags_map.get(entry.id, []),
-            "card_fields": _visible_fields(collection, entry.fields or {}, card_only=True),
+            "card_fields": visible_fields(collection, entry.fields or {}, card_only=True),
         }
         for entry in entries
     ]
@@ -196,7 +163,7 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
     resp = view(
         "content::public/index",
         {
-            **_public_chrome(request, collection, language or ""),
+            **public_chrome(request, collection, language or ""),
             "asked_locale": asked,
             "list_locale": asked,
             **chrome,
@@ -270,7 +237,7 @@ async def show(request: Request, *, collection_slug: str) -> Response:
             ).all()
         )
 
-    resp, types = await _render_entry_response(request, collection, entry, tags)
+    resp, types = await render_entry_response(request, collection, entry, tags)
     cacheable = _cacheable(types)
     html = resp.body.decode("utf-8")
     etag = compute_etag(html)
@@ -305,103 +272,3 @@ async def show(request: Request, *, collection_slug: str) -> Response:
 def _cacheable(types: Set[str]) -> bool:
     registry = services_of(PagesSettings).registry
     return all(registry.cacheable(name) for name in types)
-
-
-async def _render_entry_response(
-    request: Request,
-    collection: Collection,
-    entry: ContentEntry,
-    tags: Sequence[ContentTag],
-) -> tuple[Response, set[str]]:
-    """Render a public ``ContentEntry`` view with ``form_action`` wired for embedded forms.
-
-    The whole page is in the language of the entry, as a builder page is in its own. Also returns
-    the types of the builder blocks on it, the site header and footer included.
-    """
-    async with db.session(read_only=True) as session:
-        translations = list(
-            await session.scalars(
-                ContentEntry.published(collection_slug=collection.slug)
-                .where(ContentEntry.slug == entry.slug)
-                .with_only_columns(ContentEntry.locale)
-                .order_by(ContentEntry.locale)
-            )
-        )
-    alternates = [
-        (locale, entry_absolute_url(entry, collection, locale=locale))
-        for locale in translations
-        if len(translations) > 1
-    ]
-
-    with in_content_language(entry.locale):
-        form_action = forms_of(collection, entry.slug, locale=entry.locale)
-        types: set[str] = set()
-        if entry.is_visual:
-            pages_settings = services_of(PagesSettings)
-            with recording_types() as types:
-                body_html = await render_blocks(
-                    entry.blocks or [],
-                    editing=False,
-                    registry=pages_settings.registry,
-                    locale=entry.locale,
-                    form_action=form_action,
-                )
-        else:
-            body_html = render_markdown(entry.body_markdown)
-
-        chrome, chrome_types = await site_chrome(
-            request, locale=entry.locale, form_action=form_action
-        )
-        types = types | chrome_types
-        assets = builder_assets(types)
-        response = view(
-            "content::public/show",
-            {
-                **_public_chrome(request, collection, entry.locale),
-                "alternates": alternates,
-                # The lists this page links show its language, so that they have this entry.
-                "list_locale": entry.locale,
-                **chrome,
-                **assets,
-                "builder_styles": assets["builder_styles"] or entry.is_visual,
-                "entry": entry,
-                "page_locale": entry.locale,
-                "tags": tags,
-                "body_html": body_html,
-                "custom_fields": _visible_fields(collection, entry.fields or {}, card_only=False),
-                "canonical_url": entry_absolute_url(entry, collection),
-            },
-        )
-    return response, types
-
-
-def _visible_fields(
-    collection: Collection,
-    values: dict[str, Any],
-    *,
-    card_only: bool,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for spec in collection.fields:
-        if card_only and not spec.show_in_card:
-            continue
-        val = values.get(spec.name)
-        if val in (None, "", False):
-            continue
-        display = val
-        if spec.kind == "select":
-            option_map = dict(spec.options)
-            chosen = option_map.get(str(val))
-            display = _(chosen) if chosen else val
-        elif spec.kind == "checkbox":
-            display = _("Yes")
-        rows.append(
-            {
-                "name": spec.name,
-                "label": _(spec.label),
-                "kind": spec.kind,
-                "value": val,
-                "display": display,
-            }
-        )
-    return rows

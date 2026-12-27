@@ -489,7 +489,10 @@ def test_a_package_that_loses_no_settings_is_skipped(
     ("packages", "message"),
     [
         (lambda log: (_BundlingPkg(log), _SettingsPkg("own", log)), "before _BundlingPkg"),
-        (lambda log: (_BundlingPkg(log), _WrappingPkg(log)), "before _BundlingPkg"),
+        (
+            lambda log: (_BundlingPkg(log), _WrappingPkg(log)),
+            "List _WrappingPkg before _BundlingPkg",
+        ),
         (
             lambda log: (_BundlingPkg(log, fallback=False), _SettingsPkg("own", log)),
             "before _BundlingPkg",

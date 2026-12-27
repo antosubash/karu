@@ -29,12 +29,19 @@ class Hook:
     framework: bool = False  # Karu's own, which runs even when a command skips the app's hooks
 
 
-def _ignored_package(pkg_type: type[Any], ran_by: type[Any]) -> ValueError:
+def _ignored_package(
+    pkg_type: type[Any], ran_by: type[Any], added_by: type[Any] | None
+) -> ValueError:
     name = pkg_type.__name__
+    # The package to move to the front: the ignored one, or the one that brings it.
+    later, whose = (
+        (f"your {name}", "your settings")
+        if added_by is None
+        else (added_by.__name__, f"those of {added_by.__name__}")
+    )
     return ValueError(
-        f"{ran_by.__name__} added its own {name} before yours was reached, so your settings "
-        f"would be ignored. List your {name} before {ran_by.__name__} in "
-        f"Options(packages=...)."
+        f"{ran_by.__name__} added its own {name} first, so {whose} for {name} would be "
+        f"ignored. List {later} before {ran_by.__name__} in Options(packages=...)."
     )
 
 
@@ -118,7 +125,7 @@ class Registrar:
             ran, ran_by, ran_as_fallback = self._seen_packages[pkg_type]
             lost = not fallback and pkg != ran and (added_by is None or ran_as_fallback)
             if ran_by is not None and lost:
-                self.problems.append(_ignored_package(pkg_type, ran_by))
+                self.problems.append(_ignored_package(pkg_type, ran_by, added_by))
             return
         register_fn = getattr(pkg, "register", None)
         if not callable(register_fn):

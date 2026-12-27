@@ -105,7 +105,7 @@ class BillingPackage:
         r.services(builder(r, BillingService))
 ```
 
-A package can add another with `r.packages(...)`. Only the first package of each type runs. Add one that is only there in case the app has none with `r.packages(PagesPackage(), fallback=True)`: the app's own, listed earlier, takes its place. If the app's comes later and differs, the app doesn't start, because its settings would be ignored.
+A package can add another with `r.packages(...)`. Only the first package of each type runs. Add one that is only there in case the app has none with `r.packages(PagesPackage(), fallback=True)`: the app's own, listed earlier, takes its place. If the app's comes later and differs, the app doesn't start, because its settings would be ignored. In other cases the first one wins without a word: two of one type in your own list, or two packages that each add one without `fallback=True`.
 
 All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`. Env errors are deduplicated (the same bad variable read twice is listed once) and prefixed with the declaring package (`[Package LedgerPackage] Invalid integer for LEDGER_PSP_RATE: 'abc'`).
 

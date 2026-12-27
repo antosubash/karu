@@ -147,7 +147,7 @@ _BASE_HTML = """\
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  {% block head %}{{ head().title(app_name | default('{{app_name}}')).render() }}{% endblock %}
+  {% block head %}{{ head().title(title | default(brand.name, true)).render() }}{% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ asset('css/app.css') }}">
   {{ pwa_head() }}
@@ -190,7 +190,7 @@ _BASE_HTML = """\
 _HOME_HTML = """\
 {% extends "layouts/base.html" %}
 {% block content %}
-  <h1>{{ _("Welcome to {name}", name=app_name) }}</h1>
+  <h1>{{ _("Welcome to {name}", name=brand.name) }}</h1>
   <p class="muted">{{ _("Pages rendered with Jinja2, powered by Karu.") }}</p>
   <div class="card">
     <form method="post" action="/">
@@ -251,7 +251,6 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from pathlib import Path\n\n"
         "from karu import App, Options, Registrar, Routes\n"
         "from karu.config import Config, Env\n"
-        "from karu.head import HeadConfig\n"
         "from karu.i18n import SetLocale\n"
         "from karu.middleware import MiddlewareStacks\n"
         "from karu.pwa import PWA, OncePerSubmission\n"
@@ -299,7 +298,6 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '        routes=Routes(web=web.register, bare=web.register_bare, ready="/ready"),\n'
         "        register=register,\n"
         "        middleware=_configure_middleware,\n"
-        "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
         "        configure_views=_configure_views,\n"
         "    )\n\n\n"
         "def create_app() -> App:\n"
@@ -332,7 +330,6 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '"""Home page handlers."""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import Annotated\n\n"
-        "from karu import require_app\n"
         "from karu.i18n import gettext as _\n"
         "from karu.session import current_session\n"
         "from karu.validation import validate_request\n"
@@ -345,7 +342,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del request\n"
-        '    return view("pages/home", {"app_name": require_app().config.app.name})\n\n\n'
+        '    return view("pages/home")\n\n\n'
         "async def store(request: Request) -> Response:\n"
         '    """Greet the visitor on the next page."""\n'
         "    form = await validate_request(request, GreetingForm)\n"

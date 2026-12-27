@@ -316,6 +316,13 @@ class _Array:
         return list(self.numbers)
 
 
+async def test_a_greek_word_is_found_inside_a_longer_one(tmp_path: Path) -> None:
+    async with _database_engine(f"sqlite+aiosqlite:///{tmp_path / 'search.db'}") as engine:
+        for searched in (engine, MemorySearchEngine()):
+            await searched.upsert("items", [{"id": "1", "title": "ΟΔΟΣΤΡΩΜΑ"}])
+            assert await _ids(searched, query="ΟΔΟΣ") == ["1"]
+
+
 async def test_memory_engine_reads_arrays_as_lists() -> None:
     engine = MemorySearchEngine()
     await engine.upsert("items", [{"id": "1", "embedding": _Array(1.0, 0.0)}])

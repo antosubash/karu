@@ -42,6 +42,8 @@ async def newest_failed(
     found: list[tuple[str, FailedJob]] = []
     total = 0
     for name in keeping_connections():
+        if away and name in away:
+            continue  # asking again would only wait for it again
         with _unless_away(name, away):
             jobs = await queue.failed_jobs(limit=limit, connection=name)
             if {job.uuid for job in jobs} & {job.uuid for _name, job in found}:

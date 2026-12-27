@@ -112,17 +112,21 @@ async def store_all(request: Request) -> Response:
     await remember("job.retry_all", "")
     until = time.monotonic() + _RETRY_SECONDS
     queued, problem = 0, ""
+    stuck: set[str] = set()
     for connection, job in reversed(found):  # the oldest first, as they were queued
         if time.monotonic() > until:
             break
-        if connection in away:
+        if connection in stuck:
             continue
         try:
             await _queue().retry_failed(job.uuid, connection=connection)
         except QueueError as exc:
             problem = problem or str(exc)
-        except Exception as exc:  # it doesn't answer, so its other jobs would fail too
-            away[connection] = exc
+        except Exception as exc:  # its other jobs would most likely fail too
+            # It may be the cache or the queue the job goes to that is away, not this one.
+            await require_app("karu_admin").error_reporter.report(exc, phase="admin.jobs")
+            problem = problem or type(exc).__name__
+            stuck.add(connection)
         else:
             queued += 1
     _jobs, left = await newest_failed(1, away)

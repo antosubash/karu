@@ -201,7 +201,8 @@ async def test_a_queue_that_goes_away_while_running_all_again(
         (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
         page = await client.get(PAGE)
         page.assert_see_text("1 job is back on its queue. 1 failed job is left.")
-        page.assert_see_text("These connections don't answer: memory (ConnectionError)")
+        page.assert_see_text("The first reason: ConnectionError")
+        page.assert_dont_see("These connections don&#39;t answer")
 
 
 async def test_a_connection_that_is_away_leaves_the_others_usable() -> None:

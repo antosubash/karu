@@ -40,6 +40,7 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 {{ csrf_field() }}<input name="note" aria-label="Note">
 <input type="file" name="photo" aria-label="Photo">
 <button>Add photo</button></form>
+<form method="post" action="/clear">{{ csrf_field() }}<button>Clear</button></form>
 {% if lines %}<form method="post" action="/orders" data-pwa-queue="New line">
 <input name="item" aria-label="New line"></form>
 {% for line in lines %}<form method="post" action="/orders" data-pwa-queue="Line">
@@ -75,6 +76,10 @@ class _Shop:
         self.got.append(f"{data['note']} {(await photo.read()).decode()}")
         return redirect("/form")
 
+    async def clear(self, _request: Request) -> Response:
+        self.got.append("cleared")
+        return redirect("/form")
+
     async def store(self, request: Request) -> Response:
         item = str((await request.form())["item"])
         if item in self.sold_out:
@@ -100,6 +105,7 @@ async def _site(
         group.post("/orders", shop.store)
         group.post("/raw", raw)
         group.post("/photos", shop.photo)
+        group.post("/clear", shop.clear)
 
     options = Options(
         pwa=pwa or PWA(),
@@ -565,7 +571,8 @@ async def test_a_photo_can_be_sent_when_only_the_check_fails(
     async with _site(tmp_path, page, shop) as server:
         await page.goto(f"{server.url}/form?photo")
         await page.evaluate("navigator.serviceWorker.ready")
-        await page.evaluate("karuPwa.connected = async () => false")  # as behind some proxies
+        # As behind some proxies.
+        await page.evaluate("karuPwa.connected = karuPwa.ask = async () => null")
         file = {"name": "a.txt", "mimeType": "text/plain", "buffer": b"photo"}
         await page.get_by_label("Photo").set_input_files(file)
         await page.get_by_role("button", name="Add photo").click()

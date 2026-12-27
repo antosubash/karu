@@ -40,6 +40,9 @@
   // The mark is null when the server couldn't tell, as before it has checked a remember cookie.
   let owner = meta && { mark: meta.getAttribute("content"), session: meta.dataset.session };
 
+  // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
+  let sessions = new Set([owner?.session]);
+
   const cookies = () => document.cookie.split("; ").map((pair) => pair.split("="));
 
   async function printOf(token) {
@@ -69,6 +72,7 @@
     if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
+    sessions = new Set([who.session]);
     sent = failed = false; // that was somebody else's
     pwa.update({ correcting: null });
     await wake();
@@ -96,8 +100,11 @@
   let guestSession = null;
   const isExpired = async () => guestSession !== null && isStill(guestSession);
 
+  /** The mark of this page's user, also after their session has expired. */
+  const pageMark = async () => (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
+
   async function forms() {
-    const mark = (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
+    const mark = await pageMark();
     return mark === null ? [] : ask("list", { owner: mark });
   }
 
@@ -203,7 +210,7 @@
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
     const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
     Object.assign(form, encode(data));
-    const mark = await currentMark();
+    const mark = await pageMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
     const own = { ...form, owner: mark, session: owner.session };
@@ -234,7 +241,8 @@
   }
 
   Object.assign(pwa, {
-    /** For Karu's own notice: the form that could not be sent, and its button. */
+    /** For Karu's own notice: the form that could not be sent, its button, and the reason:
+     *  "failed", "ended" (the login) or "nothing" (there is nothing to fill in, so none is lost). */
     lastForm: null,
 
     /** Keep a form and send it as soon as the server answers. Resolves to its id.
@@ -341,20 +349,63 @@
     );
   }
 
+  const NO_INPUT = ["hidden", "submit", "button", "reset", "image"];
+
+  /** Whether a person can have filled in something. "Log out" is a form without that. */
+  const hasInput = (form) =>
+    Array.from(form.elements).some(
+      (field) => field.matches("input, select, textarea") && !NO_INPUT.includes(field.type),
+    );
+
+  /** Put the token of the user's new session into a form that has the one of an older session. */
+  async function renewToken({ session, token }) {
+    if (sessions.has(session)) return;
+    owner.session = session;
+    for (const field of document.querySelectorAll('input[type="hidden"][name="_token"]')) {
+      if (sessions.has(await printOf(encodeURIComponent(field.value)))) field.value = token;
+    }
+    sessions.add(session);
+  }
+
+  /** Ask the server whether a form can be sent now. Null without an answer, "ended" when the
+   *  login of this page is over, and otherwise "ready". */
+  async function askServer() {
+    if (registration?.active && typeof owner?.mark === "string") {
+      const known = await currentMark();
+      const late = new Promise((resolve) => setTimeout(resolve, 5_000, null));
+      const who = await Promise.race([ask("who"), late]).catch(() => null);
+      if (who?.owners.includes(owner.mark)) {
+        await renewToken(who);
+        return "ready";
+      }
+      if (who && owner.mark) {
+        // Without `known`, somebody may have logged out in another tab, and wants nothing kept.
+        const isNobody = !who.owners.length || who.owners.includes("");
+        if (isNobody && known !== null) guestSession = who.session ?? owner.session;
+        return "ended";
+      }
+      if (who) return "ready";
+    }
+    return (await pwa.connected()) ? "ready" : null;
+  }
+
   const checking = new Set();
   const passing = new Set();
 
   /** Let the browser submit the form itself, with its redirect and its messages. */
   function pass(form, button) {
     passing.add(form);
+    const isOff = button?.disabled; // by a script of the page, against a second click
+    if (isOff) button.disabled = false; // or its name and value would not be sent
     try {
       HTMLFormElement.prototype.requestSubmit.call(form, button?.isConnected ? button : null);
     } finally {
+      if (isOff) button.disabled = true;
       passing.delete(form);
     }
   }
 
-  const NO_TEXT = ["hidden", "submit", "button", "reset", "image", "checkbox", "radio", "range"];
+  const NO_TEXT = [...NO_INPUT, "checkbox", "radio", "range"];
 
   /** Whether a form is blank after a reset. One that changes something would show old values. */
   const isBlankAfterReset = (form) =>
@@ -378,7 +429,7 @@
     const pairs = [];
     for (const field of form.elements) {
       if (!field.name || field.matches(":disabled, button, fieldset, output, object")) continue;
-      if (["hidden", "submit", "button", "reset", "image"].includes(field.type)) continue;
+      if (NO_INPUT.includes(field.type)) continue;
       const own = field.getAttribute("aria-label") || plain(field.labels?.[0]) || field.name;
       if (field.type === "checkbox" || field.type === "radio") {
         if (!field.checked) continue;
@@ -420,7 +471,7 @@
     const url = new URL(target, document.baseURI).href;
     const label = form.dataset.pwaQueue || document.title;
     const page = location.href;
-    pwa.lastForm = { form, button };
+    pwa.lastForm = { form, button, reason: "failed" };
     const about = pwa.aboutOf(form);
     // A message about an earlier correction would hide what comes of this form.
     if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
@@ -440,13 +491,19 @@
       return pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
     }
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
-    const connected = await pwa.connected();
-    if (connected && !(await isBehind(url).catch(() => false))) return pass(form, button);
+    const answer = await askServer();
+    const isReady = answer === "ready";
+    if (isReady && !(await isBehind(url).catch(() => false))) return pass(form, button);
+    if (answer === "ended") {
+      if (!canTell()) return pass(form, button);
+      pwa.lastForm.reason = "ended";
+      if ((await pageMark()) === null) return setFailed(true);
+    }
     let id;
     try {
       id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
-      if (connected) return pass(form, button); // there is no room to queue behind the others
+      if (isReady) return pass(form, button); // there is no room to queue behind the others
       throw error;
     }
     leave(form, { id, url, data });
@@ -464,7 +521,8 @@
   }
 
   /** A form that is never kept, as one with a photo or a password. Without a connection the
-   *  browser would show its error page in place of it, so it stays as it is, to be sent again. */
+   *  browser would show its error page in place of it, and without a login the server would refuse
+   *  it. So it stays as it is, to be sent again. */
   async function holdOrPass(form, button) {
     // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
     if (held.delete(form) && navigator.onLine) {
@@ -472,9 +530,11 @@
       setTimeout(pass, 0, form, button);
       return;
     }
-    if (await pwa.connected()) return pass(form, button);
-    held.add(form);
-    pwa.lastForm = { form, button };
+    const answer = await askServer();
+    const isFilled = hasInput(form);
+    if (answer === "ready" || (answer === "ended" && !isFilled)) return pass(form, button);
+    if (answer === null) held.add(form);
+    pwa.lastForm = { form, button, reason: answer ?? (isFilled ? "failed" : "nothing") };
     setFailed(true);
   }
   const held = new WeakSet();
@@ -488,12 +548,11 @@
   const skip = (event) => passing.has(event.target) && event.stopImmediatePropagation();
   addEventListener("submit", skip, true);
 
-  document.addEventListener("submit", (event) => {
+  // On the window, so that the listeners of the document have had their say too.
+  addEventListener("submit", (event) => {
     const { target: form, submitter } = event;
     if (event.defaultPrevented || !isOurs(form, submitter)) return;
     const waits = canWait(form);
-    // Asking the server first takes time, so for other forms only when the browser is offline.
-    if (!waits && navigator.onLine && !form.matches("[data-pwa-queue]")) return;
     if (!waits && !canTell()) return;
     event.preventDefault();
     if (checking.has(form)) return; // a second click

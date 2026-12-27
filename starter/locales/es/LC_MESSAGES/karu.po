@@ -421,6 +421,9 @@ msgstr "El parámetro signature no tiene el formato correcto."
 msgid "Malformed signed storage query parameter."
 msgstr "Un parámetro firmado no tiene el formato correcto."
 
+msgid "Log in"
+msgstr "Iniciar sesión"
+
 msgid "Method Not Allowed"
 msgstr "Método no permitido"
 
@@ -836,6 +839,9 @@ msgstr "Este formulario ya no está en su página. Lo que escribiste sigue en la
 msgid "This form is still being handled."
 msgstr "Este formulario todavía se está procesando."
 
+msgid "There is no connection, so nothing was done."
+msgstr "No hay conexión, así que no se ha hecho nada."
+
 msgid "This form was not sent, and is still filled in. Check your connection and try again."
 msgstr "Este formulario no se envió y sigue relleno. Comprueba tu conexión e inténtalo de nuevo."
 
@@ -957,6 +963,9 @@ msgstr "Lo que guardaste sin conexión se ha enviado."
 
 msgid "What you typed"
 msgstr "Lo que escribiste"
+
+msgid "You are no longer logged in, so this form was not sent. It is still filled in. Log in in a new tab and try again."
+msgstr "Ya no tienes la sesión iniciada, así que este formulario no se ha enviado. Sigue relleno. Inicia sesión en otra pestaña e inténtalo de nuevo."
 
 msgid "You are offline"
 msgstr "No tienes conexión"

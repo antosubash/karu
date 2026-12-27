@@ -19,6 +19,12 @@ def _texts() -> dict[str, str]:
         "failed": tr(
             "This form was not sent, and is still filled in. Check your connection and try again."
         ),
+        "ended": tr(
+            "You are no longer logged in, so this form was not sent. It is still filled in. "
+            "Log in in a new tab and try again."
+        ),
+        "nothing": tr("There is no connection, so nothing was done."),
+        "login": tr("Log in"),
         "show": tr("Show"),
         "reload": tr("Reload the page"),
         "dismiss": tr("Dismiss"),

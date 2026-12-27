@@ -249,7 +249,8 @@ class RedisDriver:
         stale = now - self._retry_after
         names = await self._client.smembers(self._queue_names_k())
         queues = sorted(decode_redis_text(name) for name in names)
-        async with self._client.pipeline(transaction=False) as pipe:
+        # In a transaction, because a job that moves between two reads would count twice or below 0.
+        async with self._client.pipeline(transaction=True) as pipe:
             for queue in queues:
                 pipe.llen(self._ready_k(queue))
                 pipe.zcount(self._delayed_k(queue), "-inf", now)

@@ -11,6 +11,7 @@ import click
 
 from karu._boot_state_checks import warn_about_state
 from karu._internal.json import encode_json_str
+from karu._internal.outage import service_errors
 from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
 from karu.console._click import ValueOption
@@ -184,48 +185,62 @@ class QueueStatusCommand:
         names = manager.driver_names() if only is None else (only,)
         queues: list[dict[str, Any]] = []
         failed: dict[str, int] = {}
+        problems: dict[str, str] = {}
         for name in names:
-            driver = manager.use(name)
-            if isinstance(driver, Failer):
-                failed[name] = await manager.failed_count(connection=name)
-            if not callable(getattr(driver, "counts", None)):
-                continue
-            since = await manager.waiting_since(connection=name)
-            counts = await manager.counts(connection=name)
-            if name == manager.default_connection:
-                counts.setdefault(manager.default_queue, QueueCounts())
-            for queue, count in sorted(counts.items()):
-                oldest = since.get(queue)
-                waits = None if oldest is None else max(0, int((now() - oldest).total_seconds()))
-                queues.append(
-                    {"connection": name, "queue": queue, **asdict(count), "oldest_seconds": waits}
-                )
+            try:
+                queues += await _queues_of(manager, name)
+                if isinstance(manager.use(name), Failer):
+                    failed[name] = await manager.failed_count(connection=name)
+            except service_errors() as exc:
+                problems[name] = f"{type(exc).__name__}: {printable(str(exc))}"
         if c.params["json"]:
-            c.echo_raw(encode_json_str({"queues": queues, "failed": failed}))
-            return 0
-        if not queues:
-            c.info("No queue connection can tell what waits. The sync queue runs jobs at once.")
-            return 0
-        c.table(
-            ("Connection", "Queue", "Waiting", "Delayed", "Running", "Oldest waits for"),
-            [
-                (
-                    printable(row["connection"]),
-                    printable(row["queue"]),
-                    str(row["waiting"]),
-                    str(row["delayed"]),
-                    str(row["running"]),
-                    "-"
-                    if row["oldest_seconds"] is None
-                    else str(timedelta(seconds=row["oldest_seconds"])),
-                )
-                for row in queues
-            ],
-            title="Queues",
+            c.echo_raw(encode_json_str({"queues": queues, "failed": failed, "problems": problems}))
+            return 1 if problems else 0
+        if queues:
+            c.table(
+                ("Connection", "Queue", "Waiting", "Delayed", "Running", "Oldest waits for"),
+                [_status_row(row) for row in queues],
+                title="Queues",
+            )
+        elif not problems:
+            c.info("No jobs are waiting. The sync queue runs jobs at once.")
+        for name, count in failed.items():
+            if count:
+                command = "queue:failed"
+                if name != manager.default_connection:
+                    command += f" --connection={name}"
+                c.warning(f"{count} failed job(s) on {name}. Run {command} to see them.")
+        for name, problem in problems.items():
+            c.error(f"The connection {name} doesn't answer: {problem}")
+        return 1 if problems else 0
+
+
+async def _queues_of(manager: Any, connection: str) -> list[dict[str, Any]]:
+    """What each queue of a connection has to do. Empty if its driver can't tell."""
+    if not callable(getattr(manager.use(connection), "counts", None)):
+        return []
+    since = await manager.waiting_since(connection=connection)
+    counts = await manager.counts(connection=connection)
+    if connection == manager.default_connection:
+        counts.setdefault(manager.default_queue, QueueCounts())
+    rows = []
+    for queue, count in sorted(counts.items()):
+        oldest = since.get(queue)
+        waits = None if oldest is None else max(0, int((now() - oldest).total_seconds()))
+        rows.append(
+            {"connection": connection, "queue": queue, **asdict(count), "oldest_seconds": waits}
         )
-        if total := sum(failed.values()):
-            c.warning(f"{total} failed job(s). Run queue:failed to see them.")
-        return 0
+    return rows
+
+
+def _status_row(row: dict[str, Any]) -> tuple[str, ...]:
+    waits = row["oldest_seconds"]
+    return (
+        printable(row["connection"]),
+        printable(row["queue"]),
+        *(str(row[kind]) for kind in ("waiting", "delayed", "running")),
+        "-" if waits is None else str(timedelta(seconds=waits)),
+    )
 
 
 class QueueFailedCommand:

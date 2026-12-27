@@ -125,11 +125,6 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
     builtin.known_queues.add(manager.default_queue)
     with contextlib.suppress(Exception):
         drv = manager.use()
-        mem_queues = getattr(drv, "_queues", None)
-        if isinstance(mem_queues, dict):
-            for qname in mem_queues:
-                if isinstance(qname, str) and qname:
-                    builtin.known_queues.add(qname)
         pending_fn = getattr(drv, "pending_count", None)
         size_fn = getattr(drv, "size", None)
         depth_fn = pending_fn if callable(pending_fn) else size_fn if callable(size_fn) else None

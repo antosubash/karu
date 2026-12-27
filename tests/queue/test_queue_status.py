@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 from typing import Any
@@ -52,7 +53,7 @@ async def test_the_status_lists_every_queue() -> None:
         result = await tester.run("queue:status")
         assert result.exit_code == 0
         assert "0:01:30" in result.output
-        assert "1 failed job(s)" in result.output
+        assert "1 failed job(s) on memory. Run queue:failed to" in result.output
 
         shown = json.loads((await tester.run("queue:status", "--json")).output)
         assert [(row["connection"], row["queue"]) for row in shown["queues"]] == [
@@ -101,3 +102,47 @@ async def test_the_failed_jobs_are_limited_to_the_newest(monkeypatch: pytest.Mon
         assert len(json.loads((await tester.run("queue:failed", "--json")).output)) == 3
         limited = json.loads((await tester.run("queue:failed", "--json", "--limit=1")).output)
         assert [row["exception"] for row in limited] == ["RuntimeError: broken 2"]
+
+
+async def test_the_status_of_an_empty_connection_still_names_its_failed_jobs() -> None:
+    app = _app(queue_connections={"audit": MemoryDriver()})
+    async with app:
+        await app.queue.dispatch(fail_once(1), connection="audit")
+        await Worker(app.queue, connection="audit", stop_when_empty=True).run()
+        shown = (await CommandTester(app).run("queue:status", "--connection=audit")).output
+        assert "No jobs are waiting." in shown
+        assert "1 failed job(s) on audit. Run queue:failed --connection=audit" in shown
+
+
+async def test_a_connection_that_does_not_answer_does_not_hide_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _away() -> dict[str, QueueCounts]:
+        raise ConnectionError("refused")
+
+    broken = MemoryDriver()
+    app = _app(queue_connections={"audit": broken})
+    async with app:
+        monkeypatch.setattr(broken, "counts", _away)
+        await app.queue.dispatch(work(), queue="mail")
+        result = await CommandTester(app).run("queue:status")
+        assert result.exit_code == 1
+        assert "mail" in result.output
+        assert "The connection audit doesn't answer: ConnectionError: refused" in result.output
+
+
+async def test_the_depth_is_left_out_while_the_store_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _hangs() -> dict[str, QueueCounts]:
+        await asyncio.sleep(60)
+        return {}
+
+    app = _app()
+    async with app:
+        assert app.metrics is not None
+        await app.queue.dispatch(work(), queue="mail")
+        assert 'karu_queue_depth{queue="mail"} 1' in await app.metrics.render_async()
+        monkeypatch.setattr("karu.metrics.collectors._STORE_TIMEOUT", 0.01)
+        monkeypatch.setattr(app.queue.use("memory"), "counts", _hangs)
+        assert "karu_queue_depth{" not in await app.metrics.render_async()

@@ -178,6 +178,11 @@ async def contract_lapsed_jobs(driver: Any, *, queue: str = "contract_lapse") ->
     latest = now_ts() + driver.retry_after
     check(await driver.waiting_since() == {}, "waiting_since() must leave out running jobs")
     await asyncio.sleep(latest - now_ts() + 0.05)
+    if hasattr(driver, "counts"):
+        counts = (await driver.counts()).get(queue)
+        check(
+            counts == QueueCounts(waiting=2), f"counts() must have lapsed jobs wait, not {counts}"
+        )
     since = (await driver.waiting_since()).get(queue, 0.0)
     check(
         earliest <= since <= latest, f"waiting_since() must be the time of the lapse, not {since}"

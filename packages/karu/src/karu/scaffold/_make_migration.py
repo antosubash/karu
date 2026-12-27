@@ -47,6 +47,21 @@ _MIGRATION_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 _CREATE_RE = re.compile(r"^create_(\w+?)(?:_table)?$")
 _ALTER_RE = re.compile(r"^add_(\w+?)_to_(\w+?)(?:_table)?$")
 
+# Karu's own tables: what make:migration writes when it is named after one, without fields.
+# The name is the function that makes the table: (module, the ready-made migration).
+_OWN_TABLES = {
+    "create_cache_tables": ("karu.cache", "cache_migration"),
+    "create_conversation_tables": ("karu.ai", "conversations_migration"),
+    "create_features_table": ("karu.feature", "features_migration"),
+    "create_notifications_table": ("karu.notification", "notifications_migration"),
+    "create_pgvector_documents_table": ("karu.search", "pgvector_documents_migration"),
+    "create_push_subscriptions_table": ("karu.notification", "push_subscriptions_migration"),
+    "create_queue_tables": ("karu.queue", "queue_migration"),
+    "create_search_documents_table": ("karu.search", "search_documents_migration"),
+    "create_sessions_table": ("karu.session", None),
+    "create_workflow_tables": ("karu.workflow", "workflows_migration"),
+}
+
 
 def _render(snake: str, full_name: str, fields: Sequence[Field], columns: str) -> str:
     created = _CREATE_RE.match(snake)
@@ -176,7 +191,32 @@ class MakeMigrationCommand:
             return 1
         app_dir = resolve_app_root(c.app) / "app"
         directory = c.params["directory"] or database_dir(app_dir, "migrations")
-        return generate_migration(c, directory, snake, _now(c), fields=fields)
+        source = None
+        if snake in _OWN_TABLES and not fields:
+            module, ready_made = _OWN_TABLES[snake]
+            if _app_uses(app_dir, snake, ready_made):
+                c.error(f"The app makes these tables already: its code uses {snake}().")
+                return 1
+            source = _tables_source(module, snake)
+            c.info(f"This makes Karu's own tables. For a table of yours, give fields to {snake}.")
+        return generate_migration(c, directory, snake, _now(c), fields=fields, source=source)
+
+
+def _app_uses(app_dir: Path, function: str, ready_made: str | None) -> bool:
+    names = {name for name in (function, ready_made) if name}
+    return any(_uses(path, names) for path in app_dir.rglob("*.py"))
+
+
+def _tables_source(module: str, function: str) -> str:
+    title = function.replace("_", " ").capitalize()
+    imports = import_lines(
+        [
+            "from karu.migrate import Migration",
+            "from karu.schema import Schema",
+            f"from {module} import {function}",
+        ]
+    )
+    return _stubs.MIGRATION_TABLES.format(title=title, imports=imports, function=function)
 
 
 def add_table_migration(c: ConsoleContext, module: str, function: str, ready_made: str) -> None:
@@ -186,17 +226,9 @@ def add_table_migration(c: ConsoleContext, module: str, function: str, ready_mad
     Karu's ``ready_made`` migration.
     """
     app_dir = resolve_app_root(c.app) / "app"
-    if any(_uses(path, {function, ready_made}) for path in app_dir.rglob("*.py")):
+    if _app_uses(app_dir, function, ready_made):
         return
-    title = function.replace("_", " ").capitalize()
-    imports = import_lines(
-        [
-            "from karu.migrate import Migration",
-            "from karu.schema import Schema",
-            f"from {module} import {function}",
-        ]
-    )
-    source = _stubs.MIGRATION_TABLES.format(title=title, imports=imports, function=function)
+    source = _tables_source(module, function)
     directory = database_dir(app_dir, "migrations")
     generate_migration(c, directory, function, _now(c), source=source)
 

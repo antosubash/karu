@@ -734,3 +734,23 @@ async def test_an_order_is_saved(client: TestClient) -> None:
         order = await OrderFactory().create()
         assert order.status is OrderStatus.DRAFT
 """
+
+
+def test_a_migration_named_after_a_table_of_karu_makes_it(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for name in ("create_queue_tables", "create_notifications_table", "create_sessions_table"):
+        made = cli(target, "make:migration", name)
+        assert made.returncode == 0, made.stdout + made.stderr
+    migrations = target / "app" / "database" / "migrations"
+    (queue,) = migrations.glob("*_create_queue_tables.py")
+    assert "await create_queue_tables(schema)" in queue.read_text(encoding="utf-8")
+    migrated = cli(target, "migrate")
+    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+
+    again = cli(target, "make:migration", "create_queue_tables")
+    assert again.returncode == 1
+    assert "already" in again.stdout + again.stderr
+    own = cli(target, "make:migration", "create_cache_tables", "key:string")
+    assert own.returncode == 0, own.stdout + own.stderr
+    (cache,) = migrations.glob("*_create_cache_tables.py")
+    assert "karu.cache" not in cache.read_text(encoding="utf-8")

@@ -77,48 +77,31 @@ class DatabaseDriver:
         job_id, attempts, created_at = split_receipt(receipt_id, 3, label="Database receipt_id")
         return {"id": int(job_id), "held": int(attempts), "created_at": float(created_at)}
 
-    async def _reserve_postgres(
-        self, queue: str, now: float, stale: float
-    ) -> dict[str, Any] | None:
-        """Reserve a job; the caller opens the transaction that holds the row lock."""
-        tbl = self._jobs_table
-        select_sql = (
-            f"SELECT id FROM {tbl} "  # noqa: S608
-            f"WHERE queue = :queue "
-            f"AND ((reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale) "
-            f"ORDER BY available_at ASC, id ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
-        )
-        candidate = await self._db.select_first(
-            select_sql, {"queue": queue, "now": now, "stale": stale}, force_writer=True
-        )
-        if candidate is None:
-            return None
-        update_sql = (
-            f"UPDATE {tbl} "  # noqa: S608
-            f"SET reserved_at = :now, attempts = attempts + 1 "
-            f"WHERE id = :id RETURNING id, queue, payload, attempts, created_at"
-        )
-        return await self._db.select_first(
-            update_sql, {"now": now, "id": int(candidate["id"])}, force_writer=True
-        )
+    async def _reserve(self, queue: str, now: float) -> dict[str, Any] | None:
+        """Reserve the job whose turn it is: a lapsed one first, as it has waited the longest.
 
-    async def _reserve_sqlite(self, queue: str, now: float, stale: float) -> dict[str, Any] | None:
+        Each kind has a query and an index of its own. One query for both would have to read and
+        sort every waiting job. The second one only runs when the first finds nothing.
+        """
         tbl = self._jobs_table
-        update_sql = (
+        lock = "FOR UPDATE SKIP LOCKED" if self._db.dialect.name == "postgresql" else ""
+        sql = (
             f"UPDATE {tbl} SET reserved_at = :now, attempts = attempts + 1 "  # noqa: S608
-            f"WHERE id = ("
-            f"SELECT id FROM {tbl} WHERE queue = :queue "
-            f"AND ((reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale) "
-            f"ORDER BY available_at ASC, id ASC LIMIT 1"
-            f") AND (reserved_at IS NULL OR reserved_at <= :stale) "
+            f"WHERE id = COALESCE("
+            f"(SELECT id FROM {tbl} WHERE queue = :queue AND reserved_at <= :stale "
+            f"ORDER BY reserved_at LIMIT 1 {lock}), "
+            f"(SELECT id FROM {tbl} WHERE queue = :queue AND reserved_at IS NULL "
+            f"AND available_at <= :now ORDER BY available_at, id LIMIT 1 {lock})) "
             f"RETURNING id, queue, payload, attempts, created_at"
         )
+        params = {"queue": queue, "now": now, "stale": now - self._retry_after}
         for attempt in range(8):
             try:
-                res = await self._db.exec(update_sql, {"queue": queue, "now": now, "stale": stale})
+                res = await self._db.exec(sql, params)
             except Exception as exc:
                 msg = str(exc).lower()
-                if attempt == 7 or not ("locked" in msg or "busy" in msg):
+                busy = self._db.dialect.name == "sqlite" and ("locked" in msg or "busy" in msg)
+                if attempt == 7 or not busy:
                     raise
                 await asyncio.sleep(0.005 * (attempt + 1))
                 continue
@@ -127,18 +110,11 @@ class DatabaseDriver:
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
         now = now_ts(self._clock)
-        stale = now - self._retry_after
         row: dict[str, Any] | None = None
         # One query for each queue, so that an earlier queue always goes first.
-        if self._db.dialect.name == "postgresql":
-            async with self._db.transaction():
-                for queue in queues:
-                    if (row := await self._reserve_postgres(queue, now, stale)) is not None:
-                        break
-        else:
-            for queue in queues:
-                if (row := await self._reserve_sqlite(queue, now, stale)) is not None:
-                    break
+        for queue in queues:
+            if (row := await self._reserve(queue, now)) is not None:
+                break
         if row is None:
             return None
         attempts = int(row["attempts"])

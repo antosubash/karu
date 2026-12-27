@@ -331,13 +331,13 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 | --- | --- | --- |
 | `migrate` | — | Run pending database migrations |
 | `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
-| `migrate:check` | — | Find rules that an earlier version of Karu made wrongly, and on SQLite values that don't fit the type of their column; exits with 1 if there are any |
+| `migrate:check` | — | Find rules that an earlier version of Karu made wrongly, a jobs table with its old index, and on SQLite values that don't fit the type of their column; exits with 1 if there are any |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run all migrations (in `production` it asks first; without a TTY it refuses unless `--force`) |
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or a file (default `app/database/schema/schema.sql`, or `database/schema.sql` when the app has no `app/database/`) |
 
 To run registered seeders (`seeder(name, fn)` passes `db` positionally as `fn(db)`), use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).
 
-> **Built-in driver tables:** When using `CACHE_DRIVER=database` or database-backed queues, create their tables inside a migration by calling `await create_cache_tables(schema)` (from `karu.cache`, creating `cache` and `cache_locks`) and/or `await create_queue_tables(schema)` (from `karu.queue`, creating `jobs`, `failed_jobs`, and `job_batches`).
+> **Built-in driver tables:** When using `CACHE_DRIVER=database` or database-backed queues, create their tables inside a migration by calling `await create_cache_tables(schema)` (from `karu.cache`, creating `cache` and `cache_locks`) and/or `await create_queue_tables(schema)` (from `karu.queue`, creating `jobs`, `failed_jobs`, and `job_batches`). Calling `create_queue_tables(schema)` again in a later migration, with the same table names, gives a jobs table from Karu 0.0.9 or older its new indexes.
 
 `app.commands` contains only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()` automatically.

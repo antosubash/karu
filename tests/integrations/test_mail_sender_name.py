@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
 from karu import App, Options
 from karu.brand import Brand
 from karu.config import read_testing_env

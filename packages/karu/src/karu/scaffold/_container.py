@@ -29,7 +29,7 @@ storage
 _ASSETS_STAGE = """\
 FROM node:22-trixie-slim AS assets
 WORKDIR /app
-RUN npm install --global pnpm@10
+RUN npm install --global --no-update-notifier pnpm@10
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* ./
 RUN pnpm install
 COPY . .
@@ -48,7 +48,7 @@ _DOCKERFILE = """\
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 # An app that installs karu from a git address needs git to fetch it.
-RUN apt-get update && apt-get install -y --no-install-recommends git
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git
 # uv.lock* also builds an app that has no lock file yet; commit one to pin what you deploy.
 COPY pyproject.toml uv.lock* ./
 RUN uv sync --no-dev

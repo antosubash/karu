@@ -127,6 +127,39 @@ async def test_a_guests_form_is_sent_with_the_token_of_the_new_session(
         assert shop.got == ["dent photo"]
 
 
+async def test_a_page_can_remove_its_button_at_the_submit(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop):
+        await _ready(page)
+        await page.evaluate("""() => {
+          const form = document.querySelector("form[action='/photos']");
+          form.addEventListener("submit", ({ submitter }) => submitter.replaceWith("Sending"));
+        }""")
+        async with page.expect_navigation():
+            await _add_photo(page)
+        assert shop.got == ["dent photo"]
+
+
+async def test_what_a_page_disables_once_a_form_is_stored_stays_disabled(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await _ready(page)
+        await page.evaluate("""() => document.addEventListener("karu:queued", (event) => {
+          event.preventDefault();
+          event.target.querySelector("[type=submit]").disabled = true;
+        })""")
+        await page.context.set_offline(True)
+        await _order(page, "milk")
+        await page.get_by_text("It is sent when").wait_for()
+        await page.evaluate("karuPwa.queued()")
+        assert await page.get_by_role("button", name="Order", exact=True).is_disabled()
+
+
 async def test_a_button_without_a_form_to_fill_in_says_that_nothing_was_done(
     tmp_path: Path, browser_page: BrowserPage
 ) -> None:

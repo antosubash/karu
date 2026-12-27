@@ -42,6 +42,7 @@
 
   // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
   let sessions = new Set([owner?.session]);
+  let newToken = null; // of the latest one
 
   const cookies = () => document.cookie.split("; ").map((pair) => pair.split("="));
 
@@ -73,6 +74,7 @@
     owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
     sessions = new Set([who.session]);
+    newToken = null;
     sent = failed = false; // that was somebody else's
     pwa.update({ correcting: null });
     await wake();
@@ -354,8 +356,6 @@
       (field) => field.matches("input, select, textarea") && !NO_INPUT.includes(field.type),
     );
 
-  let newToken = null; // of the session that this user has by now
-
   /** Note the new session of this page's user. Its forms still have the token of an older one. */
   function renew({ session, token }) {
     owner.session = session;
@@ -381,7 +381,7 @@
   const checking = new Set();
 
   /** Submit what was in the form when the person sent it, as the browser would have done then. By
-   *  now, the page may have disabled, emptied or removed the form. Resolves to true. */
+   *  now, the page may have disabled, emptied or removed the form. */
   async function submit(form, button, data) {
     const token = data.get("_token");
     if (newToken !== null && token && sessions.has(await printOf(encodeURIComponent(token)))) {
@@ -410,7 +410,6 @@
     document.body.append(copy);
     HTMLFormElement.prototype.submit.call(copy); // without another "submit" event
     copy.remove();
-    return true;
   }
 
   const NO_TEXT = [...NO_INPUT, "checkbox", "radio", "range"];
@@ -557,21 +556,28 @@
     void send(form, submitter, waits);
   });
 
+  /** What the browser would send. A listener of the page may have removed the button by now. */
+  function dataAt(form, button) {
+    if (!button || button.form === form) return new FormData(form, button);
+    const data = new FormData(form);
+    if (button.name) data.append(button.name, button.value);
+    return data;
+  }
+
   async function send(form, button, waits) {
     checking.add(form);
     setFailed(false);
-    // What is in the form now. While the server is asked, the person may go on typing.
-    const data = new FormData(form, button);
     const enabled = Array.from(form.elements).filter((field) => !field.disabled);
-    let isSubmitted = false;
     try {
-      isSubmitted = (await (waits ? keepOrPass : holdOrPass)(form, button, data)) === true;
+      // What is in the form now. While the server is asked, the person may go on typing.
+      const data = dataAt(form, button);
+      await (waits ? keepOrPass : holdOrPass)(form, button, data);
     } catch (error) {
       console.debug("Karu PWA:", error); // the page shows it as "failed"
     }
     checking.delete(form);
-    if (isSubmitted) return;
-    // The form stays. Some pages disable one that is sent, against a second click.
+    if (!pwa.state.queue.failed) return;
+    // The form stays, to be sent again. Some pages disable one that is sent, against a second click.
     for (const field of enabled) field.disabled = false;
   }
 

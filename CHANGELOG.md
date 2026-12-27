@@ -1,11 +1,75 @@
 # Changelog
 
-All notable changes to **Karu** are documented in this file. That includes the `karu-admin`, `karu-pages` and `karu-teams` packages, which share the same version.
+All notable changes to **Karu** are documented in this file. That includes the `karu-admin`, `karu-content`, `karu-pages` and `karu-teams` packages, which share the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Upgrading from 0.0.8
+
+1. Upgrade Karu and every `karu-*` package together, for example `uv lock --upgrade-package karu --upgrade-package karu-pages` (name each one you use), then `uv sync`.
+2. Run `migrate`. `karu-pages` (which `karu-content` includes) adds four columns to `pages_snapshots`. A snapshot taken before holds one copy, usually the draft, so restoring it still publishes that copy.
+3. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one), then your tests.
+4. **Check your public pages, they look different.** Blocks of `karu-pages` keep to the page's margins and spacing, headings sit closer to their text, call-to-action banners have a thin edge, a logo is no longer followed by the brand's name, image and video blocks without a file are left out, and a natural-size picture is no longer enlarged. Article and list pages of `karu-content` use your brand, and the builder's site header and footer when there is one, which then replaces their own header.
+5. **Dates and times from forms** without a time zone are now read in `APP_TIMEZONE`. An API route or plain JSON must name the zone and gets a 422 otherwise (`NaiveDatetime` keeps the clock time). In the content studio, a posted `publish_at` without an offset means `APP_TIMEZONE`, not UTC.
+6. **Articles and newsletters are read by CommonMark's rules.** Look over older Markdown: lists can nest, `_x_` is emphasis, backslashes and `&…;` entities are read as such, a list right after a paragraph must start at `1.`, and, unlike in full CommonMark, indented code blocks, underlined headings and `[name]: address` references are still not read.
+7. **Lists, feeds and the Content Feed block show one language.** Readers of another one subscribe to the feed with `?locale=`.
+8. **If you sync `.md` files,** `content:sync` now refuses a `locale:` that isn't a language code. Like other refused files, it is named and makes the command exit with status 1.
+9. **If you translate Karu's texts,** add the new sentences for wrong values, error pages and the team pages to your catalogs. `karu-pages` renamed `is required.`, `is too long.` and `must be a valid email address.` to `{field} is required.` and so on. `i18n:extract` lists what has no translation.
+10. **If your app shows refused offline forms itself,** it now shows them twice: every page with `pwa_head()` has its own notice and list. `PWA(form_notice=False)` leaves them out.
+11. **If you use `karu-content` collections without `singular`,** they are now called "<label> entry".
+12. **If you watch the logs,** a refused WebSocket `Origin` is now `websocket.untrusted_origin` in the app's log, and that and `csrf.session_cookie_missing` are written at most once a minute.
+13. **If you published the `layout.html` of `karu-teams`,** check that it works without a signed-in user: a guest who opens an invitation now sees it.
+14. Files that `karu new` wrote are yours and don't change. To get the new offline notice, iPhone tip and error page in an existing React app, copy `FlashBanner.tsx`, `InstallApp.tsx`, `usePwa.ts`, `karuPwa.ts`, `pages/Error.tsx` and the `body` rule of `app.css` from a new app.
+
+### Added
+
+- **Docs:** `docs:search` and `karu.docs.read_doc` cover the guides of installed add-on packages.
+- **Content:** write entries in several languages, linked with `hreflang`. Pictures and tables in article and newsletter Markdown, with an **Insert picture** button. A confirmation page and a test mail before an issue is sent. `Collection(show_author=...)`. Arabic texts for the studio, public pages and mails.
+- **Offline forms:** a notice and a list of the forms that wait or were refused, where a refused one can be opened and corrected. `data-pwa-keep`, `karuPwa.showQueue()`, `data-pwa-queue-open`, `karuPwa.toCorrect()` and `karuPwa.correct()`.
+- **Installed apps:** the `data-pwa-push` button says whether notifications are on, off or blocked (`data-pwa-push-status` moves the text). People can close the iPhone install tip.
+- **Generators:** `make:model --team` for `karu-teams`, and an `enum` field type, as in `status:enum:draft,paid`.
+- **Views:** `asset()` gives a file in `public/` an address that changes with its content.
+- **Live updates:** a plain JavaScript client for channels, for pages without a build step.
+- **Routing:** `resource()` and `singleton()` on route groups.
+- **Dates and numbers:** `karu.dates.from_wall_time()` and `to_datetime_local()`, the `datetime_local` template filter, and `karu.number.file_size(..., decimal=True)`.
+- **Strings:** `karu.strings.slug(allow_unicode=True)`.
+- **Mail and errors:** `karu.mail.branded_html` and `notice_html`, and `karu.web.BUILT_IN_STYLE_SOURCE` for apps with their own content policy.
+- **Admin:** `AdminPages(tenant_names=...)` names the tenants of records. With `karu-teams`, the panel shows team names and offers a list of teams.
+- **Teams:** `Role(description=...)`, shown where a role is chosen.
+- **Translations:** `i18n:extract` lists the texts of installed packages that lack a translation.
+- **OpenAPI:** routes that answer with `ai.chat()` are described.
+
+### Changed
+
+- **Slugs** of pages, menus, synced sections, entries and tags keep the letters of every script. A title mixing Latin and another script now gives a slug with both, also when such a page bundle is imported.
+- **Studio:** Publish and the other buttons save the form first, leaving with unsaved changes warns, schedule dates are picked in `APP_TIMEZONE`, and deleting asks first. The tags field also splits at Arabic and East Asian commas.
+- **Newsletter mails** use the site's brand, and issues the content's default language.
+- **Messages and error pages** are written in plain words, and a locked-out login keeps the typed email.
+- **Page builder:** menus and synced sections are picked from lists (their JSON endpoints also return `last_page`), phone navigation and screens are clearer, and images linked from menus travel with an export.
+- **Admin and teams:** clearer empty, error and system pages, menus that match the app's, invitations in the app's brand, and roles that say what they allow. A guest who opens an invitation is told which team and address it is for, so a published `karu-teams` `layout.html` is now also rendered without a signed-in user.
+- **Admin and studio** link to each other, and the builder links to the studio.
+- **New apps:** React apps look and behave like server-rendered ones, signed-in users start on a dashboard, and headings, lists and file inputs are styled, with `secondary` and `danger` buttons.
+- **Generators:** `*_id` fields get a foreign key when the model exists, `make:test` requests the handler's own route, and factories name only people like people.
+- **CLI:** `karu new` prints the app's address and says what Redis and agents need. `karu new` refuses `karu-content` as an app name.
+- **`TrustHosts`** logs `http.untrusted_host` when it refuses a host.
+- **API reference pages** follow a dark system, and Scalar's developer tools and telemetry are off.
+- **AI:** errors of an invalid chat request name the fields that were sent.
+
+### Fixed
+
+- **Page builder:** restoring a snapshot or rolling back an import no longer publishes unpublished edits.
+- **Content:** an ended session no longer loses what you wrote, and a schedule date or cover address that can't be read is refused at the field instead of dropped.
+- **Content:** videos play, the feed and signup blocks are styled and hide their spam trap, right-to-left pages no longer scroll sideways, newsletter links to your own site work, and mails in a language the app lacks use the default one.
+- **Offline forms:** a form with a file or password stays on screen with "Try again", a queued edit form keeps its values, nothing is queued twice, forms are sent in order as soon as the server is back, and their "Saved." no longer appears on a later page.
+- **Phones and right-to-left languages:** the screens of the admin, studio, builder and published pages fit and point the reading way.
+- **Dates:** a `datetime-local` value in a `timestamp_tz` column is no longer a 500, and the admin refuses a time that the clocks skip.
+- **Admin:** deleted records show their name, an expired page offers "Try again", and a delete says it can be refused.
+- **Teams:** the only owner is no longer offered a change that would be refused.
+- **Page builder:** with a standard-library logger, the warning for a page that is too large to render no longer fails.
+- **Models:** `mypy` accepts an app's models.
 
 ## [0.0.8] - 2026-12-26
 

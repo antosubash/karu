@@ -234,7 +234,7 @@ You can also run the full workflow from the web UI under `/builder/import` (**Im
 **Automatic content protection:**
 - Every save (`before_update`), publish/unpublish (`before_publish` / `before_unpublish`), deletion (`before_delete`), import overwrite (`before_import`), and rollback (`before_restore`) automatically records a point-in-time snapshot in `pages_snapshots` first.
 - Restoring a snapshot always snapshots the current live state first, so even a rollback is reversible—and deleted pages can be restored cleanly with their history intact.
-- A restore never takes a live page offline. A snapshot of a draft, or one made by an earlier version (which holds only one copy, usually the draft), comes back to a live page as unpublished changes, with the address and layout left as they are, and to any other page as a draft. The builder says which before you confirm.
+- A restore never takes a live page offline. A snapshot of a draft, or one made by an earlier version (which holds only one copy, usually the draft), comes back to a live page as unpublished changes, with the address and layout left as they are, and to any other page as a draft. A scheduled publication of such a page is cancelled, so that the old copy never goes online by itself. The builder says which before you confirm.
 - Use `--as-draft` (CLI) or **Import all as draft for review** (UI) to stage synced changes in production before making them live.
 
 ## Page addresses
@@ -323,6 +323,6 @@ Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `Pa
 ## What it brings
 
 - **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Menus, Headers & Footers, Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
-- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0004`).
+- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0005`).
 - **Assets:** `pages.css`, `editor.css`, `editor.js`, `editor_safety.js`, `menu_editor.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
 - **Languages:** English and Spanish (`locales/`). In an app that offers Arabic, the header, footer and contact form texts of published pages are in Arabic too.

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from karu import App, StartupError, db
+from karu import App, StartupError, dates, db
 from pages_app import Browser, app_options, create_user, sign_in
 
 from karu_pages import (
@@ -25,6 +26,7 @@ from karu_pages import (
     restore_batch,
     restore_snapshot,
 )
+from karu_pages.models import PageRedirect
 
 
 def _csrf(html: str) -> str:
@@ -605,6 +607,7 @@ async def test_restoring_a_draft_copy_never_takes_a_live_page_offline(
             current = await session.get_one(Page, page.id)
             current.status, current.title, current.blocks = "published", "New", new
             current.slug = "home"
+            current.publish_at = dates.now() + timedelta(days=1)
             if legacy:  # published, with the one copy an earlier version kept
                 kept = await session.get_one(PageSnapshot, snapshot.id)
                 kept.status = "published"
@@ -622,6 +625,24 @@ async def test_restoring_a_draft_copy_never_takes_a_live_page_offline(
         assert restored.blocks[0]["props"]["text"] == "old"
         assert restored.live_blocks[0]["props"]["text"] == "new"
         assert restored.has_unpublished_changes
+        assert restored.publish_at is None
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_a_restore_that_moves_a_live_page_redirects_its_address(batch: bool) -> None:
+    async with Browser(app_options()) as client, client.refresh_database(), client.app.scope():
+        async with db.session() as session:
+            page = Page(title="About", slug="old", status="published", blocks=[])
+            session.add(page)
+        snapshot = await create_snapshot(page.id, batch_id="b1")
+        async with db.session() as session:
+            (await session.get_one(Page, page.id)).slug = "new"
+
+        await (restore_batch("b1") if batch else restore_snapshot(snapshot.id))
+
+        async with db.session(read_only=True) as session:
+            redirect = (await session.scalars(sa.select(PageRedirect))).one()
+        assert (redirect.from_slug, redirect.to_slug) == ("new", "old")
 
 
 async def test_a_copy_from_before_an_upgrade_recreates_a_deleted_page_as_a_draft() -> None:

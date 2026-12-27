@@ -91,28 +91,36 @@ async def report_end(
     call: Callable[..., Awaitable[Any]],
     *args: Any,
     held_until: float,
+    wait_until: float,
+    unanswered: list[BaseException],
     **kwargs: Any,
 ) -> bool:
     """Tell the driver how a job ended, and return whether its worker still held the job.
 
     Giving up would run a finished job again, so an outage is waited out until the reservation
     lapses (``held_until``, in ``time.monotonic()``). From then on another worker may have the job.
+    A stopping worker waits only until ``wait_until``. ``unanswered`` collects the calls that may
+    have arrived although no answer did, also for when this is called again after an interruption.
     """
     delay = _FIRST_REPORT_DELAY
-    retried = False
     while True:
         try:
             held = bool(await call(*args, **kwargs))
+        except asyncio.CancelledError as exc:
+            unanswered.append(exc)
+            raise
         except Exception as exc:
-            if time.monotonic() + delay >= held_until or not is_unreachable(exc):
+            if not is_unreachable(exc):
                 raise
-            if not retried:
+            unanswered.append(exc)
+            if time.monotonic() + delay >= wait_until:
+                raise
+            if len(unanswered) == 1:
                 log_job_event(
                     manager, "warning", "queue.job.settle_retrying", envelope, error=str(exc)
                 )
-            retried = True
         else:
             # While no other worker can have the job, an earlier call arrived without an answer.
-            return held or (retried and time.monotonic() < held_until)
+            return held or (bool(unanswered) and time.monotonic() < held_until)
         await asyncio.sleep(delay)
         delay = min(delay * 2, _MAX_REPORT_DELAY)

@@ -136,6 +136,21 @@ async def test_a_job_whose_answer_was_lost_still_continues_its_chain() -> None:
     assert await driver.size() == 0
 
 
+async def test_a_worker_stopped_after_a_lost_answer_still_continues_the_chain() -> None:
+    driver = _AwayDriver(1, retry_after=60, arrives=True)
+    manager = _manager(driver)
+    await manager.dispatch_chain([work(), work()])
+    worker = Worker(manager, shutdown_timeout=0.05)
+    running = asyncio.create_task(worker.run())
+    async with asyncio.timeout(5):
+        while driver.away:
+            await asyncio.sleep(0.01)
+        worker.stop()
+        await running
+    await Worker(manager, stop_when_empty=True).run()
+    assert RAN == ["ran", "ran"]
+
+
 @pytest.mark.parametrize("fails", [False, True])
 async def test_an_error_that_waiting_cannot_repair_does_not_hold_up_the_worker(
     fails: bool,

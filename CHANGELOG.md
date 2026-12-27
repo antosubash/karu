@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Queues:** a chain goes on when a worker stops just as the answer to the report of a finished job is lost.
 - **Content:** `content:sync` writes a slash in a front matter `slug` as a hyphen, so `2026/hello` is at `2026-hello`. Before, the entry had no working address. An entry synced that way gets the new slug at the next sync. That sync writes the entry from its file again.
 - **Content:** `content:sync` no longer moves the publication date of a published file without `published_at` to the time of the sync.
 - **Content:** `content:sync` lists a file whose path is longer than 500 characters instead of failing on it, and a new file can take the slug that another file gives up in the same run.

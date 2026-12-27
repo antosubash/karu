@@ -585,3 +585,55 @@ async def test_restoring_a_snapshot_does_not_publish_unpublished_edits(deleted: 
         assert restored.blocks[0]["props"]["text"] == "draft"
         assert restored.live_blocks[0]["props"]["text"] == "live"
         assert restored.has_unpublished_changes
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("batch", [False, True])
+async def test_restoring_a_draft_copy_never_takes_a_live_page_offline(
+    legacy: bool, batch: bool
+) -> None:
+    async with Browser(app_options()) as client, client.refresh_database(), client.app.scope():
+        old, new = (
+            [{"id": text, "type": "heading", "props": {"text": text, "level": "h1"}}]
+            for text in ("old", "new")
+        )
+        async with db.session() as session:
+            page = Page(title="Old", slug="start", status="draft", blocks=old)
+            session.add(page)
+        snapshot = await create_snapshot(page.id, batch_id="b1")
+        async with db.session() as session:
+            current = await session.get_one(Page, page.id)
+            current.status, current.title, current.blocks = "published", "New", new
+            current.slug = "home"
+            if legacy:  # published, with the one copy an earlier version kept
+                kept = await session.get_one(PageSnapshot, snapshot.id)
+                kept.status = "published"
+
+        if batch:
+            report = await restore_batch("b1")
+            assert report.unpublished == ("home",)
+        else:
+            await restore_snapshot(snapshot.id)
+
+        async with db.session(read_only=True) as session:
+            restored = await session.get_one(Page, page.id)
+        assert (restored.status, restored.slug) == ("published", "home")
+        assert (restored.title, restored.live_title) == ("Old", "New")
+        assert restored.blocks[0]["props"]["text"] == "old"
+        assert restored.live_blocks[0]["props"]["text"] == "new"
+        assert restored.has_unpublished_changes
+
+
+async def test_a_copy_from_before_an_upgrade_recreates_a_deleted_page_as_a_draft() -> None:
+    async with Browser(app_options()) as client, client.refresh_database(), client.app.scope():
+        async with db.session() as session:
+            page = Page(title="About", slug="about", status="published", blocks=[])
+            session.add(page)
+        snapshot = await create_snapshot(page.id)
+        async with db.session() as session:
+            (await session.get_one(PageSnapshot, snapshot.id)).published_title = None
+            await session.delete(await session.get_one(Page, page.id))
+
+        restored, _ = await restore_snapshot(snapshot.id)
+
+        assert restored.status == "draft"

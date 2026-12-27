@@ -118,7 +118,7 @@ Mark a form with `data-pwa-queue`, and it is kept on the device when the server 
 
 Give it a label that people know, here "New order". Without one, the title of the page is used.
 
-With a connection, nothing changes: the browser submits the form itself, with your redirect and messages. Karu only asks first whether the server answers.
+With a connection, the browser submits the form itself, with your redirect and messages. Karu only asks first whether the server answers and the person is still logged in. If their login is over, the form [stays filled in](#whose-form-it-is), and can be sent after a new one. What is sent is what was in the form at the click, whatever your own script does with the form after that.
 
 New apps have `OncePerSubmission()` in the middleware of their pages. In an app you have, add it to the routes of your forms, after the session and the CSRF check:
 
@@ -136,7 +136,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 `pwa_head()` also brings a small notice at the end of the screen, on every page that knows its user. (The offline page and [`shareable()`](http-and-routing.md) pages are the same for everyone, so they can't tell.) The notice says that a form is saved on the device, that the session has expired and people have to log in again, that everything is sent, or that something was not accepted. Its button opens a list of the forms that wait or were refused, with what was typed, the reason of a refusal, and buttons to correct, to try again and to delete. You add nothing for this. The notice has the colors and font of your `Brand`, and its texts are in the `karu` domain of your [translations](localization.md).
 
 - `<button type="button" data-pwa-queue-open hidden>Waiting forms</button>` opens the list from your own menu. It shows while there is something in the list. Scripts call `karuPwa.showQueue()`.
-- To show a message in your page and not in the notice, add an element with `hidden` and `data-pwa-queue-status`, which is `waiting`, `expired`, `sent`, `refused` or `failed` (a form was neither sent nor saved, and is still filled in). The notice still shows for a refused form and an expired session, because people have to do something then.
+- To show a message in your page and not in the notice, add an element with `hidden` and `data-pwa-queue-status`, which is `waiting`, `expired`, `sent`, `refused` or `failed` (a form was neither sent nor saved, because there is no connection or the login is over, and is still filled in). The notice still shows for a refused form and an expired session, because people have to do something then.
 - While the notice shows, the CSS property `--karu-pwa-notice` on `<html>` is its height, with a small gap. Use it to keep what you have at the end of the screen clear of it, such as `bottom: calc(1rem + var(--karu-pwa-notice, 0px))`.
 - `PWA(form_notice=False)` leaves out the notice and the list. Then show both yourself, with [`karuPwa.queued()`](#from-your-own-scripts), or people take a form for lost and type it again.
 
@@ -179,7 +179,9 @@ A person has room for 50 forms of up to 1 MB each. After 7 days, a form is delet
 - This works with logins in the session, from `SessionGuard`. A [`shareable()`](http-and-routing.md) page doesn't know its user, so it keeps no forms.
 - The forms are not encrypted on the device. Someone who can use the browser's developer tools there can read them.
 
-A form with a password, a file, or a field for a card number or a one-time code is **never stored**, also when a "show password" button has made a text field of the password. It is submitted as usual. Without a connection it stays on the screen as it is, also with the chosen file, and the notice says so and has a button to try again. When the device is on a network that has no internet, the second try leaves it to the browser. Karu does the same for your forms without `data-pwa-queue` when the browser is offline, so nobody loses what they typed to the browser's error page. It leaves alone a form whose `submit` event your own script has prevented, and with `PWA(form_notice=False)`, all of them unless the page has a `data-pwa-queue-status="failed"` element. Mark other fields that must not stay on the device with `data-pwa-private`, or the whole form.
+A form with a password, a file, or a field for a card number or a one-time code is **never stored**, also when a "show password" button has made a text field of the password. It is submitted as usual. Without a connection it stays on the screen as it is, also with the chosen file, and the notice says so and has a button to try again. When the device is on a network that has no internet, the second try leaves it to the browser.
+
+Karu does the same for your forms without `data-pwa-queue`: it asks the server before a form leaves the page, so nobody loses what they typed to the browser's error page. When the login of the page is over, any form with a `csrf_field()` stays filled in, also one with `data-pwa-queue`. It is not stored, because the person may have logged out in another tab. The notice then has a button to log in in a new tab, and after that "Try again" sends the form with the CSRF token of the new session. A form without anything to fill in, such as "Log out", only says that nothing was done when there is no connection. Karu leaves alone a form whose `submit` event your own script has prevented. With `PWA(form_notice=False)` it lets all of these go to the server, unless the page has a `data-pwa-queue-status="failed"` element. Mark other fields that must not stay on the device with `data-pwa-private`, or the whole form.
 
 ### From Your Own Scripts
 

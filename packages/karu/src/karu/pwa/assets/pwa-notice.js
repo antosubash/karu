@@ -39,9 +39,11 @@
     "main",
   );
   const reload = button(texts.reload, () => location.reload(), "main");
+  // In a new tab, so that the form of this page stays filled in.
+  const login = button(texts.login, () => open(location.href, "_blank", "noopener"), "main");
   const close = button("×", () => dismiss(), "close");
   close.setAttribute("aria-label", texts.dismiss);
-  const notice = make("div", { className: "notice", hidden: true }, message, reasons, resend, show, reload, close);
+  const notice = make("div", { className: "notice", hidden: true }, message, reasons, login, resend, show, reload, close);
 
   // The list
 
@@ -99,12 +101,14 @@
     notice.hidden = !visible;
     notice.dataset.kind = name ?? "";
     // A screen reader reads what changes in here.
-    const text = visible ? texts[name] : "";
+    const why = (name === "failed" && pwa.lastForm?.reason) || name;
+    const text = visible ? texts[why] : "";
     if (message.textContent !== text) message.textContent = text;
     // Reasons that people need while they type, and not the button that would hide the form.
-    const why = name === "open" ? correcting.reasons : [];
-    reasons.replaceChildren(...why.map((text) => make("li", {}, text)));
-    reasons.hidden = !why.length;
+    const wrong = name === "open" ? correcting.reasons : [];
+    reasons.replaceChildren(...wrong.map((text) => make("li", {}, text)));
+    reasons.hidden = !wrong.length;
+    login.hidden = why !== "ended";
     resend.hidden = name !== "failed" || !pwa.lastForm?.form.isConnected;
     const isOwn = ["sent", "open", "settled", "failed"].includes(name);
     show.hidden = isOwn || !(queue.waiting || queue.refused);

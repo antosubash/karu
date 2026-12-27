@@ -1,13 +1,13 @@
-"""The failed jobs of every queue connection together."""
+"""The failed jobs of every queue connection together, and what its queues have to do."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
 from karu import require_app
-from karu.queue import FailedJob, Failer
+from karu.queue import FailedJob, Failer, QueueCounts
 
-__all__ = ["keeping_connections", "newest_failed"]
+__all__ = ["delete_all_failed", "keeping_connections", "newest_failed", "queue_counts"]
 
 _LONG_AGO = datetime.min.replace(tzinfo=UTC)
 
@@ -31,3 +31,22 @@ async def newest_failed(limit: int) -> tuple[list[tuple[str, FailedJob]], int]:
         total += await queue.failed_count(connection=name)
     found.sort(key=lambda pair: pair[1].failed_at or _LONG_AGO, reverse=True)
     return found[:limit], total
+
+
+async def delete_all_failed() -> int:
+    """Delete the failed jobs of every connection, and return how many there were."""
+    queue = require_app("karu_admin").queue
+    deleted = 0
+    for name in keeping_connections():
+        deleted += await queue.use(name).flush_failed()
+    return deleted
+
+
+async def queue_counts() -> list[tuple[str, str, QueueCounts]]:
+    """Return the connection, the name and the jobs of each queue that has any."""
+    queue = require_app("karu_admin").queue
+    return [
+        (connection, name, counts)
+        for connection in queue.driver_names()
+        for name, counts in sorted((await queue.counts(connection=connection)).items())
+    ]

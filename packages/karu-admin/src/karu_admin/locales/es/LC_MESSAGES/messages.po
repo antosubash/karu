@@ -95,10 +95,6 @@ msgstr "Cambiar"
 msgid "Changed a record"
 msgstr "Cambió un registro"
 
-#: views/workflows/index.html
-msgid "Changed at"
-msgstr "Modificado el"
-
 #: views/caches/index.html
 msgid "Clear"
 msgstr "Vaciar"
@@ -1104,3 +1100,88 @@ msgstr "La ejecución falló"
 
 msgid "Content studio"
 msgstr "Estudio de contenido"
+
+#: views/jobs/index.html
+msgid "Connection"
+msgstr "Conexión"
+
+#: views/jobs/index.html
+msgid "Delayed"
+msgstr "Aplazados"
+
+#: views/jobs/index.html
+msgid "Delete all"
+msgstr "Eliminar todos"
+
+#: views/jobs/index.html
+msgid "Delete all failed jobs"
+msgstr "Eliminar todos los trabajos fallidos"
+
+#: handlers/history.py
+msgid "Deleted all failed jobs"
+msgstr "Eliminó todos los trabajos fallidos"
+
+#: views/jobs/index.html
+msgid "Every failed job goes back on its queue. Check first that the cause is gone, and that running a job twice does no harm."
+msgstr "Cada trabajo fallido vuelve a su cola. Comprueba antes que la causa ya no existe y que ejecutar un trabajo dos veces no hace daño."
+
+#: views/jobs/index.html views/jobs/show.html views/layout.html
+msgid "Jobs"
+msgstr "Trabajos"
+
+#: views/jobs/index.html
+msgid "No jobs are waiting."
+msgstr "No hay trabajos en espera."
+
+#: views/jobs/index.html
+msgid "Queues"
+msgstr "Colas"
+
+#: handlers/history.py
+msgid "Ran the failed jobs again"
+msgstr "Ejecutó de nuevo los trabajos fallidos"
+
+#: views/jobs/index.html
+msgid "Run all again"
+msgstr "Ejecutar todos de nuevo"
+
+#: views/jobs/index.html
+msgid "Run all failed jobs again"
+msgstr "Ejecutar de nuevo todos los trabajos fallidos"
+
+#: handlers/jobs.py
+#, python-brace-format
+msgid "Some jobs can't run again. The first reason: {reason}"
+msgstr "Algunos trabajos no se pueden ejecutar de nuevo. El primer motivo: {reason}"
+
+#: views/jobs/show.html
+msgid "Traceback"
+msgstr "Traza"
+
+#: views/jobs/index.html
+msgid "Work that queue workers do in the background."
+msgstr "Trabajo que los procesos de las colas hacen en segundo plano."
+
+#: handlers/jobs.py
+#, python-brace-format
+msgid "{n} failed job is deleted."
+msgid_plural "{n} failed jobs are deleted."
+msgstr[0] "Se ha eliminado {n} trabajo fallido."
+msgstr[1] "Se han eliminado {n} de trabajos fallidos."
+msgstr[2] "Se han eliminado {n} trabajos fallidos."
+
+#: handlers/jobs.py
+#, python-brace-format
+msgid "{n} failed job is left."
+msgid_plural "{n} failed jobs are left."
+msgstr[0] "Queda {n} trabajo fallido."
+msgstr[1] "Quedan {n} de trabajos fallidos."
+msgstr[2] "Quedan {n} trabajos fallidos."
+
+#: handlers/jobs.py
+#, python-brace-format
+msgid "{n} job is back on its queue."
+msgid_plural "{n} jobs are back on their queues."
+msgstr[0] "{n} trabajo ha vuelto a su cola."
+msgstr[1] "{n} de trabajos han vuelto a sus colas."
+msgstr[2] "{n} trabajos han vuelto a sus colas."

@@ -14,7 +14,7 @@
       <tr>
         <th scope="col">{{ _("Workflow") }}</th>
         <th scope="col">{{ _("Status") }}</th>
-        <th scope="col">{{ _("Changed at") }}</th>
+        <th scope="col">{{ _("Started at") }}</th>
       </tr>
     </thead>
     <tbody>
@@ -22,7 +22,7 @@
       <tr>
         <td data-label="{{ _('Workflow') }}"><a href="{{ row.url }}">{{ row.name }}</a></td>
         <td class="text" data-label="{{ _('Status') }}">{{ row.status }}{% if row.waits_for %} · {{ row.waits_for }}{% endif %}{% if row.error %}<div class="wrong">{{ row.error }}</div>{% endif %}</td>
-        <td class="when" data-label="{{ _('Changed at') }}">{{ row.updated_at }}</td>
+        <td class="when" data-label="{{ _('Started at') }}">{{ row.created_at }}</td>
       </tr>
       {% endfor %}
     </tbody>

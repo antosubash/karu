@@ -60,10 +60,11 @@ async def test_a_failed_job_is_listed_and_shown_without_secrets() -> None:
         page = (await client.get(PAGE)).assert_ok().assert_see(f'href="{address}"')
         page.assert_see_text("1 failed job").assert_see("send_invoice").assert_see("no invoice 7")
         page.assert_dont_see("hunter2").assert_dont_see("12345").assert_see(
-            'aria-current="page">Failed jobs'
+            'aria-current="page">Jobs'
         )
         page = (await client.get(address)).assert_ok().assert_see("no invoice 7")
         page.assert_see("&#34;number&#34;: 7")
+        page.assert_see_text_in_order(["Error", "ValueError: no invoice 7", "Traceback"])
         for secret in ("hunter2", "12345", "t0ps3cret"):
             page.assert_dont_see(secret)
 
@@ -143,9 +144,57 @@ async def test_nobody_sees_them_until_the_app_says_so() -> None:
             (await client.get(gone)).assert_forbidden()
         for action in ("retry", "delete"):
             (await client.post(f"{address}/{action}")).assert_forbidden()
+            (await client.post(f"{PAGE}/{action}")).assert_forbidden()
         assert await client.app.queue.failed_count(connection="memory") == 1
 
 
 async def test_an_app_whose_queue_keeps_no_failed_jobs() -> None:
     async with _open(driver="sync") as client:
         (await client.get(PAGE)).assert_see_text("The sync queue connection doesn't keep")
+
+
+async def test_what_the_queues_have_to_do_is_shown() -> None:
+    async with _open() as client:
+        (await client.get(PAGE)).assert_see_text("No jobs are waiting.")
+        for number in range(3):
+            await client.app.queue.dispatch(send_invoice(number), queue="mail")
+        await client.app.queue.dispatch(send_invoice(4), queue="mail", delay=60)
+        await _driver(client).pop(("mail",))
+        page = await client.get(PAGE)
+        page.assert_see_text_in_order(["mail", "memory", "2", "1", "1"])
+
+
+async def test_all_failed_jobs_run_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("karu_admin.handlers.jobs._RETRY_BATCH", 2)
+    async with _open() as client:
+        for _number in range(3):
+            await _fail(client)
+        (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
+        page = await client.get(PAGE)
+        page.assert_see_text("2 jobs are back on their queues. 1 failed job is left.")
+        assert await client.app.queue.pending_count(connection="memory") == 2
+        (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
+        (await client.get(PAGE)).assert_see_text("1 job is back on its queue.")
+        (await client.get("/admin/history")).assert_see_text("Ran the failed jobs again")
+
+
+async def test_a_job_that_cannot_run_again_does_not_stop_the_others() -> None:
+    async with _open() as client:
+        await _fail(client)
+        address = await _fail(client)
+        _driver(client)._failed[address.rsplit("/", 1)[1]]["payload"] = "{"
+        (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
+        page = await client.get(PAGE)
+        page.assert_see_text("1 job is back on its queue. 1 failed job is left.")
+        page.assert_see_text("Some jobs can't run again. The first reason:")
+
+
+async def test_all_failed_jobs_are_deleted() -> None:
+    async with _open() as client:
+        for _number in range(2):
+            await _fail(client)
+        (await client.post(f"{PAGE}/delete")).assert_redirect(PAGE)
+        page = await client.get(PAGE)
+        page.assert_see_text("2 failed jobs are deleted.").assert_see_text("0 failed jobs")
+        page.assert_dont_see("Delete all")
+        (await client.get("/admin/history")).assert_see_text("Deleted all failed jobs")

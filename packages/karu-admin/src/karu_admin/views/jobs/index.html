@@ -1,6 +1,37 @@
 {% extends "admin::layout" %}
-{% block title %}{{ _("Failed jobs") }}{% endblock %}
+{% block title %}{{ _("Jobs") }}{% endblock %}
 {% block content %}
+<p class="hint">{{ _("Work that queue workers do in the background.") }}</p>
+{% if queues %}
+<h2>{{ _("Queues") }}</h2>
+<div class="scroll" role="region" aria-label="{{ _('Queues') }}" tabindex="0">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Queue") }}</th>
+        <th scope="col">{{ _("Connection") }}</th>
+        <th scope="col">{{ _("Waiting") }}</th>
+        <th scope="col">{{ _("Delayed") }}</th>
+        <th scope="col">{{ _("Running") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for connection, name, counts in queues %}
+      <tr>
+        <td data-label="{{ _('Queue') }}">{{ name }}</td>
+        <td data-label="{{ _('Connection') }}">{{ connection }}</td>
+        <td data-label="{{ _('Waiting') }}">{{ counts.waiting }}</td>
+        <td data-label="{{ _('Delayed') }}">{{ counts.delayed }}</td>
+        <td data-label="{{ _('Running') }}">{{ counts.running }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">{{ _("No jobs are waiting.") }}</p>
+{% endif %}
+<h2>{{ _("Failed jobs") }}</h2>
 <p class="hint">{{ _("Background work that failed for good. Open a job to see why, and to run it again or delete it.") }}</p>
 {% if forgets %}
 <p>{{ _("The {name} queue connection doesn't keep the jobs that fail. Use the database or Redis to see them here.", name=forgets) }}</p>
@@ -29,5 +60,21 @@
     </tbody>
   </table>
 </div>
+<form class="actions" method="post" action="{{ retry_url }}">
+  {{ csrf_field() }}
+  <details>
+    <summary>{{ _("Run all again") }}</summary>
+    <p>{{ _("Every failed job goes back on its queue. Check first that the cause is gone, and that running a job twice does no harm.") }}</p>
+    <button type="submit">{{ _("Run all failed jobs again") }}</button>
+  </details>
+</form>
+<form class="actions" method="post" action="{{ forget_url }}">
+  {{ csrf_field() }}
+  <details>
+    <summary>{{ _("Delete all") }}</summary>
+    <p>{{ _("This can't be undone.") }}</p>
+    <button class="danger" type="submit">{{ _("Delete all failed jobs") }}</button>
+  </details>
+</form>
 {% endif %}
 {% endblock %}

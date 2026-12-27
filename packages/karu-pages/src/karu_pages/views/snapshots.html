@@ -53,7 +53,7 @@
         </div>
         <div class="kp-batch-actions">
           <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ route_path('pages.snapshots.index') }}?batch={{ batch.batch_id | urlencode }}">{{ _("Show these") }}</a>
-          <form method="post" action="{{ route_path('pages.batch_restores.store', batch.batch_id) }}">
+          <form method="post" action="{{ route_path('pages.batch_restores.store', batch.batch_id) }}" data-confirm="{{ batch.confirm }}">
             {{ csrf_field() }}
             <button class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" type="submit">{{ _("Restore all") }}</button>
           </form>
@@ -99,7 +99,7 @@
           <td class="kp-col-actions">
             <div class="kp-row-actions">
               <a class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm" href="{{ row.preview_url }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
-              <form method="post" action="{{ route_path('pages.restores.store', row.snapshot.id) }}">
+              <form method="post" action="{{ route_path('pages.restores.store', row.snapshot.id) }}" data-confirm="{{ row.confirm }}">
                 {{ csrf_field() }}
                 <button class="kp-ui-btn kp-ui-btn-primary kp-ui-btn-sm" type="submit">{{ _("Restore") }}</button>
               </form>

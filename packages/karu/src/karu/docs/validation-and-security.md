@@ -88,7 +88,7 @@ A field that is missing, or empty where a value is needed, says `The {field} fie
 - A moment that falls outside the years 1 to 9999 in UTC is refused too.
 - The `messages()` keys are `timezone_aware`, `skipped_time` and `datetime_out_of_range`.
 
-To fill the input again, write the stored moment as the input wants it, in `APP_TIMEZONE` and to the minute. A template has the `datetime_local` filter, which leaves old input as it is: `value="{{ old('starts_at', booking.starts_at)|datetime_local }}"`. For a React page, pass `karu.dates.to_datetime_local(booking.starts_at)` as the prop. To read such a value yourself, `karu.dates.from_wall_time(value)` gives a naive `datetime` the app's zone, and raises a `ValueError` for a time that the clocks skip.
+To fill the input again, write the stored moment as the input wants it, in `APP_TIMEZONE` and to the minute. A template has the `datetime_local` filter, which leaves old input as it is: `value="{{ old('starts_at', booking.starts_at)|datetime_local }}"`. For a React page, pass `karu.dates.to_datetime_local(booking.starts_at)` as the prop. Name the zone beside the input; see [localization](localization.md#react). To read such a value yourself, `karu.dates.from_wall_time(value)` gives a naive `datetime` the app's zone, and raises a `ValueError` for a time that the clocks skip.
 
 `request.validate()` on a `POST`, `PUT`, `PATCH` or `DELETE` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`. When the query of a `GET` fails and there is no page to go back to (an address that was typed or linked to), the answer is a `422` page instead of a redirect.
 

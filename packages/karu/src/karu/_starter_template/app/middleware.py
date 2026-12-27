@@ -27,4 +27,6 @@ class ShareInertiaProps:
         inertia.share_request("auth", _auth_props)
         if request.app is not None:
             inertia.share_request("brand", request.app.brand.public_dict())
+            # The zone that forms are read in, so that pages show times in it too.
+            inertia.share_request("app_timezone", request.app.config.app.timezone)
         return await next(request)

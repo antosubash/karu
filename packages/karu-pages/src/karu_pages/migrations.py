@@ -156,9 +156,21 @@ async def _add_menus_and_chrome(schema: Schema) -> None:
     await schema.create("pages_chrome", _define_pages_chrome)
 
 
+def _alter_pages_snapshots_published(t: Blueprint) -> None:
+    t.string("published_title", 255).nullable()
+    t.text("published_description").nullable()
+    t.string("published_og_image", 500).nullable()
+    t.json("published_blocks").nullable()
+
+
+async def _add_snapshot_published_copy(schema: Schema) -> None:
+    await schema.alter("pages_snapshots", _alter_pages_snapshots_published)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(name="pages_0001_create_pages", up=_create_pages),
     Migration(name="pages_0002_create_pages_snapshots", up=_create_pages_snapshots),
     Migration(name="pages_0003_cms_features", up=_add_cms_features),
     Migration(name="pages_0004_menus_and_chrome", up=_add_menus_and_chrome),
+    Migration(name="pages_0005_snapshot_published_copy", up=_add_snapshot_published_copy),
 )

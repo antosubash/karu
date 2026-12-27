@@ -355,7 +355,7 @@ async def _write_site(
                 existing = existing_by_key.get(key)
                 target_status = _effective_status(entry["status"], status_policy)
                 if existing is not None:
-                    snapshot = await record_snapshot(
+                    await record_snapshot(
                         session,
                         existing,
                         reason="before_import",
@@ -366,12 +366,6 @@ async def _write_site(
                         flush=False,
                         prune=False,
                     )
-                    if existing.has_unpublished_changes and _same_content(existing, entry):
-                        # The import carries the draft on, so keep what visitors see instead.
-                        snapshot.title = existing.live_title
-                        snapshot.description = existing.live_description
-                        snapshot.og_image = existing.live_og_image
-                        snapshot.blocks = copy.deepcopy(existing.live_blocks)
                     snapshots_created += 1
                     snapshotted_page_ids.append(existing.id)
                 page = existing or Page(

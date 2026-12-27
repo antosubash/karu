@@ -17,6 +17,7 @@ from karu_pages import (
     PageSnapshot,
     PagesPackage,
     anyone,
+    create_snapshot,
     dumps_bundle,
     export_bundle,
     import_bundle,
@@ -552,3 +553,35 @@ async def test_cli_export_import_snapshot_and_rollback_commands(tmp_path: Path) 
             assert page is not None
             assert page.title == "Launch v1"
             assert page.status == "published"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_restoring_a_snapshot_does_not_publish_unpublished_edits(deleted: bool) -> None:
+    async with Browser(app_options()) as client, client.refresh_database(), client.app.scope():
+        async with db.session() as session:
+            draft, live = (
+                [{"id": text, "type": "heading", "props": {"text": text, "level": "h1"}}]
+                for text in ("draft", "live")
+            )
+            page = Page(title="Draft title", slug="about", status="published", blocks=draft)
+            page.published_title = "Live title"
+            page.published_description = "Live description"
+            page.published_og_image = ""
+            page.published_blocks = live
+            session.add(page)
+        snapshot = await create_snapshot(page.id)
+        async with db.session() as session:
+            current = await session.get_one(Page, page.id)
+            if deleted:
+                await session.delete(current)
+            else:
+                current.title = current.published_title = "Later title"
+
+        restored, _ = await restore_snapshot(snapshot.id)
+
+        assert restored.title == "Draft title"
+        assert restored.live_title == "Live title"
+        assert restored.live_description == "Live description"
+        assert restored.blocks[0]["props"]["text"] == "draft"
+        assert restored.live_blocks[0]["props"]["text"] == "live"
+        assert restored.has_unpublished_changes

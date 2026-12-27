@@ -12,6 +12,7 @@ from karu_pages.builder import (
     Preset,
     SitemapEntry,
     SitemapSource,
+    VendorStylesheet,
     extend,
 )
 from karu_pages.builtins import builtin_components

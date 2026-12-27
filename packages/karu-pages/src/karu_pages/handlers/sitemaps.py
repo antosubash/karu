@@ -65,5 +65,7 @@ def _url(path: str | None, updated_at: datetime | None) -> str:
         return ""
     lastmod = ""
     if updated_at is not None:
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=UTC)
         lastmod = f"<lastmod>{updated_at.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}</lastmod>"
     return f"  <url><loc>{xml_escape(address)}</loc>{lastmod}</url>\n"

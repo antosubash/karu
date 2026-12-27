@@ -18,7 +18,7 @@ def _page_cache_key(generation: int, locale: str, slug: str) -> str:
 
 
 def _sitemap_cache_key(generation: int) -> str:
-    return f"karu_pages:v{generation}:sitemap"
+    return f"karu_pages:v{generation}:sitemap-entries"
 
 
 async def current_generation() -> int:

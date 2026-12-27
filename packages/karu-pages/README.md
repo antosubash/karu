@@ -167,11 +167,16 @@ class BillingPackage:
 Other addresses join the pages in `sitemap.xml` through a function, awaited each time the sitemap is asked for. List only what anyone may read:
 
 ```python
+from karu import Registrar, require_app
 from karu_pages import SitemapEntry, extend
 
 
 async def product_addresses() -> list[SitemapEntry]:
-    return [SitemapEntry(route_path("products.show", p.slug), p.updated_at) for p in await ...]
+    urls = require_app("products").urls
+    return [
+        SitemapEntry(urls.route_path("products.show", p.slug), p.updated_at)
+        for p in await products_on_sale()
+    ]
 
 
 def register(r: Registrar) -> None:

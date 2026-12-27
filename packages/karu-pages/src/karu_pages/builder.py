@@ -48,6 +48,11 @@ class SitemapEntry:
     """The path on this app, as ``app.urls.route_path`` returns it."""
 
     updated_at: datetime | None = None
+    """When it last changed. A value without a time zone is UTC."""
+
+    def __post_init__(self) -> None:
+        if not self.path.startswith("/"):
+            raise ValueError(f"SitemapEntry path {self.path!r} must start with '/'.")
 
 
 type SitemapSource = Callable[[], Awaitable[Iterable[SitemapEntry]]]
@@ -154,6 +159,8 @@ class PageBuilder:
         List only what anyone may read and search engines should show.
         """
         self._ensure_mutable("sitemap()")
+        if not callable(source):
+            raise TypeError(f"Expected an async function, got {source!r}.")
         self._sitemap_sources.append(source)
         return self
 

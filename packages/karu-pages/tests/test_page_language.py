@@ -13,7 +13,7 @@ from karu.testing import TestClient
 from markupsafe import Markup
 from pages_app import Browser, app_options, create_user, sign_in
 
-from karu_pages import BlockContext, Component, Page, PagesPackage, anyone
+from karu_pages import BlockContext, Component, Page, PagesPackage, SiteChrome, anyone
 
 _HEADING = {"id": "h1", "type": "heading", "props": {"text": "Hello", "level": "h1"}}
 
@@ -147,3 +147,72 @@ async def test_a_new_block_gets_its_texts_in_the_language_of_the_page(tmp_path: 
             )
             drawn.assert_ok()
             assert drawn.json()["defaults"]["form"]["props"]["heading"] == heading
+
+
+async def test_a_page_links_its_published_languages() -> None:
+    options = app_options(
+        PagesPackage(can_edit=anyone, mount_homepage=True), APP_URL="http://testserver"
+    )
+    async with TestClient(options) as client, client.refresh_database(), client.app.scope():
+        switcher = [{"id": "l", "type": "languages", "props": {}}]
+        async with db.session() as session:
+            session.add(Page(title="About", slug="about", status="published", blocks=switcher))
+            session.add(Page(title="Draft", slug="about", locale="de", blocks=switcher))
+            session.add(
+                Page(
+                    title="Home",
+                    slug="home",
+                    status="published",
+                    is_homepage=True,
+                    blocks=switcher,
+                )
+            )
+            session.add(
+                Page(
+                    title="Start",
+                    slug="start",
+                    locale="de",
+                    status="published",
+                    is_homepage=True,
+                    blocks=switcher,
+                )
+            )
+
+        # A draft is not a version, so there is nothing to link.
+        alone = (await client.get("/pages/about")).text
+        assert "hreflang" not in alone
+        assert "Languages" not in alone
+
+        home = (await client.get("/?locale=de")).text
+        assert '<link rel="alternate" hreflang="en" href="http://testserver/">' in home
+        assert '<link rel="alternate" hreflang="de" href="http://testserver/?locale=de">' in home
+        # The default language is named too, or the browser's language would win.
+        assert 'href="/?locale=en"' in home
+        assert ">Deutsch</a>" in home
+
+
+async def test_language_links_in_the_site_header_belong_to_the_page_shown() -> None:
+    options = app_options(PagesPackage(can_edit=anyone))
+    async with TestClient(options) as client, client.refresh_database(), client.app.scope():
+        async with db.session() as session:
+            switcher = [{"id": "l", "type": "languages", "props": {}}]
+            session.add(
+                SiteChrome(
+                    name="Header",
+                    slug="site-header",
+                    kind="header",
+                    blocks=switcher,
+                    is_default=True,
+                )
+            )
+            for slug in ("one", "two"):
+                for locale in ("en", "de"):
+                    session.add(
+                        Page(title=slug, slug=slug, locale=locale, status="published", blocks=[])
+                    )
+
+        # The header is cached and shared, but not these links.
+        for slug, other in (("one", "two"), ("two", "one")):
+            html = (await client.get(f"/pages/{slug}")).text
+            assert f"/pages/{slug}?locale=de" in html
+            assert f"/pages/{other}" not in html

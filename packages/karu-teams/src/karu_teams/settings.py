@@ -29,6 +29,12 @@ class Settings:
     can_create: Ability[Any]
     """Who may make a team on the pages."""
 
+    links: tuple[tuple[str, str], ...] = ()
+    """The app's own menu links, each a label and a path."""
+
+    home_label: str = ""
+    """The name of the tab to ``home``, if not "Overview"."""
+
     def role(self, name: str) -> Role:
         """Return an app-wide role by its name, or raise if the app doesn't define it."""
         return _find(self.roles, name, "in this app")

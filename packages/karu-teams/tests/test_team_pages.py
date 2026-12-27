@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 
 import pytest
-from karu import db
+from karu import StartupError, db
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.web import Request, Response, html
 from member_app import PAGES, filled_team, open_pages, outsider, send
-from teams_app import Browser, add_user
+from teams_app import Browser, add_user, app_options
 from teams_models import TEAM_ROLES, add_project, delete_user, forget_created_at, routes
 
 from karu_teams import (
@@ -126,6 +126,30 @@ async def test_the_app_says_where_people_go(database: str) -> None:
             home = f'href="/teams/{mine.team.slug}/projects"'
             for page in ("/teams", f"/teams/{mine.team.slug}/members"):
                 (await client.get(page)).assert_see(home)
+
+
+async def test_the_app_adds_its_links_and_names_its_tab(database: str) -> None:
+    package = TeamsPackage(
+        team_roles=TEAM_ROLES,
+        home="/teams/{team}/projects",
+        home_label="Projects",
+        links=(("Notifications", "/notifications"),),
+    )
+    async with open_pages(database, package) as client:
+        user = await add_user()
+        with client.acting_as(user):
+            await send(client, "/teams/new", "/teams/new", name="Blue")
+            (mine,) = await teams_of(user)
+            page = await client.get(f"/teams/{mine.team.slug}/members")
+            page.assert_see('href="/notifications">Notifications</a>')
+            page.assert_see(">Projects</a>").assert_dont_see(">Overview</a>")
+
+
+@pytest.mark.parametrize("path", ["notifications", "//elsewhere.example", "https://a.example"])
+async def test_a_link_is_a_path_of_the_app(path: str) -> None:
+    with pytest.raises(StartupError, match="takes paths of the app"):
+        async with Browser(app_options(TeamsPackage(links=(("Out", path),)))):
+            pass
 
 
 PAGES_OF_A_TEAM = (

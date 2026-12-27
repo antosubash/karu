@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import validate_custom_fields
-from karu_content.events import ContentSnapshotRestored, emit
+from karu_content.events import ContentSnapshotRestored, EntryUpdated, emit
 from karu_content.models import ContentEntry, ContentEntryTag, ContentSnapshot, ContentTag
 from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
@@ -350,12 +350,14 @@ async def restore_snapshot(
                 await session.flush()
             await sync_entry_tags(session, entry.id, snapshot.tags or [])
             restored_key = f"{entry.collection_slug}/{entry.slug}"
+            updated = EntryUpdated(entry.id, entry.collection_slug, entry.slug, entry.title)
     except UniqueViolationError as exc:
         raise SnapshotRestoreError(
             "Cannot restore snapshot because another entry already uses its slug."
         ) from exc
 
     await bump_content_cache_generation()
+    await emit(updated)
     await emit(ContentSnapshotRestored(snapshot_id, None, (restored_key,), actor_id=actor_id))
     return entry, safety
 
@@ -463,6 +465,7 @@ async def restore_batch(
                 await session.flush()
 
             restored_keys: list[str] = []
+            changed: list[ContentEntry] = []
             for snapshot, entry in resolved:
                 val_blocks, val_fields = validated[snapshot.id]
                 if entry is not None:
@@ -471,6 +474,7 @@ async def restore_batch(
                     await sync_entry_tags(session, entry.id, snapshot.tags or [])
                     await remember_move(session, entry, old_addresses[entry.id])
                     restored_keys.append(f"{entry.collection_slug}/{entry.slug}")
+                    changed.append(entry)
                 else:
                     recreated = _build_entry_from_snapshot(
                         snapshot, val_blocks, val_fields, actor_id=actor_id
@@ -479,11 +483,16 @@ async def restore_batch(
                     await session.flush()
                     await sync_entry_tags(session, recreated.id, snapshot.tags or [])
                     restored_keys.append(f"{recreated.collection_slug}/{recreated.slug}")
+                    changed.append(recreated)
 
             if safety_entry_ids and settings.max_snapshots_per_entry > 0:
                 await prune_snapshots_for_entries(
                     session, safety_entry_ids, keep=settings.max_snapshots_per_entry
                 )
+            updates = [
+                EntryUpdated(item.id, item.collection_slug, item.slug, item.title)
+                for item in changed
+            ]
             report = BatchRestoreReport(
                 batch_id=clean_batch,
                 restored=tuple(restored_keys),
@@ -495,6 +504,8 @@ async def restore_batch(
         ) from exc
 
     await bump_content_cache_generation()
+    for update in updates:
+        await emit(update)
     await emit(
         ContentSnapshotRestored(
             snapshot_id=None,

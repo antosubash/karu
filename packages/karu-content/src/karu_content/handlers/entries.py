@@ -28,7 +28,7 @@ from karu_content.entry_fields import (
     taken_slug,
     typed_slug,
 )
-from karu_content.events import EntryPublished, emit
+from karu_content.events import EntryDeleted, EntryPublished, EntryUpdated, emit
 from karu_content.languages import read_locale, translations_of, used_locales
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.media import media_context
@@ -475,6 +475,7 @@ async def update(request: Request) -> Response:
             await sync_entry_tags(session, entry.id, tag_names)
             await session.flush()
             await remember_move(session, entry, old_address)
+            updated = EntryUpdated(entry.id, entry.collection_slug, entry.slug, entry.title)
     except UniqueViolationError:
         async with db.session(read_only=True) as session:
             entry = await session.get(ContentEntry, entry_id)
@@ -501,6 +502,7 @@ async def update(request: Request) -> Response:
 
     mark_saved(request, f"entry:{entry_id}")
     await bump_content_cache_generation()
+    await emit(updated)
     return await _after_saving(request, entry_id, action)
 
 
@@ -542,9 +544,11 @@ async def destroy(request: Request) -> Response:
             max_snapshots=settings.max_snapshots_per_entry,
             detach_entry=True,
         )
+        deleted = EntryDeleted(entry.id, entry.collection_slug, entry.slug)
         await session.delete(entry)
         await session.flush()
     await bump_content_cache_generation()
+    await emit(deleted)
     request.session.flash(
         "studio_notice",
         _("Entry deleted. A backup snapshot was saved in Snapshots."),

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
+from karu import db
 from karu.testing import TestClient
 from markupsafe import Markup
 from pages_app import Browser, app_options, create_user, sign_in
@@ -100,3 +104,32 @@ async def test_the_editor_opens_with_the_language_of_the_page() -> None:
             page = (await session.scalars(sa.select(Page))).one()
 
         (await client.get(f"/builder/{page.id}/edit")).assert_ok().assert_see("language:ar")
+
+
+async def test_a_new_block_gets_its_texts_in_the_language_of_the_page(tmp_path: Path) -> None:
+    # The app offers Arabic; the texts themselves are the package's.
+    folder = tmp_path / "ar" / "LC_MESSAGES"
+    folder.mkdir(parents=True)
+    header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n'
+    (folder / "messages.po").write_text(header, encoding="utf-8")
+    options = replace(app_options(PagesPackage(can_edit=anyone)), locales_path=str(tmp_path))
+    async with (
+        Browser(options) as client,
+        client.refresh_database(),
+        client.app.scope(),
+    ):
+        client.acting_as(await create_user(client))
+        async with db.session() as session:
+            page = Page(title="Home", slug="home", locale="ar", blocks=[])
+            session.add(page)
+
+        editor = (await client.get(f"/builder/{page.id}/edit")).text
+
+        data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
+        form = next(c for c in data["components"] if c["type"] == "form")
+        assert form["defaults"]["heading"] == "تواصل معنا"
+        # A field's key stays, and its label is in the page's language.
+        assert form["defaults"]["fields"][0]["name"] == "name"
+        assert form["defaults"]["fields"][0]["label"] == "الاسم"
+        # The palette stays in the editor's language.
+        assert form["label"] == "Contact form"

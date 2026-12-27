@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -12,6 +12,7 @@ from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Response
 
+from karu_pages.forms import in_language
 from karu_pages.mounts import safe_json
 from karu_pages.renderer import render_blocks
 from karu_pages.scheduling import OVERDUE_AFTER
@@ -40,7 +41,9 @@ async def editor_view(
         # Unsaved work is kept in the browser under this name, apart for each person and record.
         "draft_key": f"karu-pages:draft:{settings.editor_path}:{actor_id}:{kind}:{record['id']}",
         "page": {**record, "blocks": list(blocks)},
-        "components": settings.registry.schema_payload(),
+        "components": settings.registry.schema_payload(
+            _translation_to(record.get("locale") or settings.default_locale)
+        ),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),
@@ -67,6 +70,14 @@ async def editor_view(
             "extra_scripts": settings.scripts,
         },
     )
+
+
+def _translation_to(locale: str) -> Callable[[str], str]:
+    def translate(text: str) -> str:
+        with in_language(locale):
+            return _(text)
+
+    return translate
 
 
 def _labels() -> dict[str, str]:

@@ -79,7 +79,12 @@ def map_component() -> Component:
                     },
                 ),
                 item_fields=(
-                    Prop(name="title", label=gettext_noop("Title"), kind="text", default="Pin"),
+                    Prop(
+                        name="title",
+                        label=gettext_noop("Title"),
+                        kind="text",
+                        default=gettext_noop("Pin"),
+                    ),
                     Prop(
                         name="description",
                         label=gettext_noop("Description"),

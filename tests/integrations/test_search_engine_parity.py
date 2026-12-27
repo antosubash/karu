@@ -421,6 +421,21 @@ class _SchemaCalls:
         self.calls.append("sql")
 
 
+@pytest.mark.integration
+async def test_pgvector_lists_every_document_without_a_text_or_vector(pg_schema_url: str) -> None:
+    async with _database_engine(pg_schema_url) as documents:
+        await documents.upsert("items", [{"id": "1", "title": "a"}, {"id": "2", "title": "b"}])
+        db = _open(pg_schema_url)
+        try:  # without a vector it reads only what both tables have
+            engine = PgVectorSearchEngine(db, table="search_documents")
+            for query in ("", "  "):
+                assert await _ids(engine, query=query) == ["1", "2"]
+            with pytest.raises(SearchError, match="embedder"):
+                await _ids(engine, query="text")
+        finally:
+            await db.close()
+
+
 async def test_pgvector_table_enables_the_extension_first() -> None:
     schema = _SchemaCalls()
     await create_pgvector_documents_table(schema)

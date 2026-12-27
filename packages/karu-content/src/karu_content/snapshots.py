@@ -22,6 +22,7 @@ from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import validate_custom_fields
 from karu_content.events import ContentSnapshotRestored, emit
 from karu_content.models import ContentEntry, ContentEntryTag, ContentSnapshot, ContentTag
+from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.sync_markdown import sync_entry_tags
 
@@ -337,8 +338,10 @@ async def restore_snapshot(
                     author_id=actor_id,
                     max_snapshots=settings.max_snapshots_per_entry,
                 )
+                old_address = public_address(entry)
                 _apply_fields_from_snapshot(entry, snapshot, validated_blocks, validated_fields)
                 await session.flush()
+                await remember_move(session, entry, old_address)
             else:
                 entry = _build_entry_from_snapshot(
                     snapshot, validated_blocks, validated_fields, actor_id=actor_id
@@ -430,6 +433,9 @@ async def restore_batch(
             safety_entry_ids: list[int] = []
 
             parked = False
+            old_addresses = {
+                entry.id: public_address(entry) for _, entry in resolved if entry is not None
+            }
             for snapshot, entry in resolved:
                 if entry is None:
                     continue
@@ -463,6 +469,7 @@ async def restore_batch(
                     _apply_fields_from_snapshot(entry, snapshot, val_blocks, val_fields)
                     await session.flush()
                     await sync_entry_tags(session, entry.id, snapshot.tags or [])
+                    await remember_move(session, entry, old_addresses[entry.id])
                     restored_keys.append(f"{entry.collection_slug}/{entry.slug}")
                 else:
                     recreated = _build_entry_from_snapshot(

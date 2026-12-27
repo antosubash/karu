@@ -126,6 +126,8 @@ A newsletter made from an entry is in the entry's language, when the app has tha
 
 Entry and tag slugs hold the letters and digits of any script, so an Arabic title needs no Latin slug. Latin accents are dropped as before. The studio's tags field also splits at Arabic and East Asian commas.
 
+When the slug or language of a published entry changes, in the studio, by a sync or by a restore, its old address redirects to the new one. After upgrading, run `migrate`, which adds the table for this.
+
 ## Snapshots, rollback & caching
 
 - **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.

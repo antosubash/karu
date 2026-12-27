@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable
 from typing import Any
@@ -45,6 +46,7 @@ def _app(
     stacks: Callable[[MiddlewareStacks], Any] | None = None,
     other: tuple[Any, ...] = (),
     env: dict[str, str] | None = None,
+    configure: Any = None,
 ) -> App:
     """An app whose pages run ``pages``, with a page of another area that runs ``other``."""
     (tmp_path / "page.html").write_text("<head>{{ pwa_head() }}</head>", "utf-8")
@@ -61,6 +63,7 @@ def _app(
     return App(
         Options(
             env=read_testing_env(env or {}),
+            configure=configure,
             pwa=PWA(),
             views_path=str(tmp_path),
             users=People(),
@@ -136,8 +139,13 @@ async def test_a_session_with_settings_of_its_own(
 
 
 async def test_the_address_is_where_the_cookie_is_sent(tmp_path: Any) -> None:
-    env = {"SESSION_PATH": "/app"}
-    app = _app(tmp_path, (EncryptCookies(), StartSession()), env=env)
+    app = _app(
+        tmp_path,
+        (EncryptCookies(), StartSession()),
+        configure=lambda cfg, _: dataclasses.replace(
+            cfg, session=dataclasses.replace(cfg.session, path="/app")
+        ),
+    )
     await _check(app)
     async with TestClient(app) as client:
         assert '"session":"/app/_karu/pwa/session"' in (await client.get("/sw.js")).text

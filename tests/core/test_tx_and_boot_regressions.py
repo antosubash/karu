@@ -179,9 +179,7 @@ async def test_session_store_isolation_falsey_store_and_clock_proxy(tmp_path: Pa
             self.scope = scope
 
     file_dir = tmp_path / "sessions"
-    env = read_testing_env(
-        {"APP_KEY": generate_key(), "SESSION_FILES_PATH": str(file_dir), "CACHE_DRIVER": "memory"}
-    )
+    env = read_testing_env({"APP_KEY": generate_key(), "CACHE_DRIVER": "memory"})
 
     def web(router: Any) -> None:
         async def mem_h(request: Request) -> Response:
@@ -193,11 +191,25 @@ async def test_session_store_isolation_falsey_store_and_clock_proxy(tmp_path: Pa
             return text("f")
 
         mem_cfg = SessionConfig(driver="memory", cookie="mem_sess", secure=False, lifetime=60.0)
-        file_cfg = SessionConfig(driver="file", cookie="file_sess", secure=False, lifetime=60.0)
+        file_cfg = SessionConfig(
+            driver="file",
+            cookie="file_sess",
+            secure=False,
+            lifetime=60.0,
+            files_path=str(file_dir),
+        )
         router.middleware(StartSession(cfg=mem_cfg)).group(lambda rt: rt.get("/mem", mem_h))
         router.middleware(StartSession(cfg=file_cfg)).group(lambda rt: rt.get("/file", file_h))
 
-    app = App(Options(env=env, routes=Routes(web=web)))
+    app = App(
+        Options(
+            env=env,
+            routes=Routes(web=web),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, session=dataclasses.replace(cfg.session, files_path=str(file_dir))
+            ),
+        )
+    )
     try:
         falsey = _FalseyStore()
         dummy: Any = _DummyReq(app, {SESSION_STORE_SCOPE_KEY: falsey})
@@ -284,7 +296,7 @@ async def test_previous_url_preserves_percent_encoding() -> None:
 
 
 def test_dataclass_positional_field_order_preserved() -> None:
-    assert [f.name for f in dataclasses.fields(Options)][-14:] == [
+    assert [f.name for f in dataclasses.fields(Options)][-16:] == [
         "log_secret_keys",
         "log_extra_processors",
         "configure_views",
@@ -299,5 +311,7 @@ def test_dataclass_positional_field_order_preserved() -> None:
         "workflow_store",
         "ai_model",
         "ai_conversation_store",
+        "settings",
+        "settings_store",
     ]
     assert [f.name for f in dataclasses.fields(FilesystemsConfig)][-4] == "s3_force_path_style"

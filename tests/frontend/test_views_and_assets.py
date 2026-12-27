@@ -65,7 +65,9 @@ async def test_public_asset_handler_mounted_at_prefix_dir(tmp_path: Path) -> Non
 # --- polls#12: WebSocket handshakes check Origin ------------------------------------------------
 
 
-def _ws_app(env: dict[str, str] | None = None) -> Options:
+def _ws_app(allowed_origins: tuple[str, ...] = ()) -> Options:
+    from dataclasses import replace
+
     def routes(r: Any) -> None:
         async def echo(ws: Any) -> None:
             await ws.accept()
@@ -78,8 +80,13 @@ def _ws_app(env: dict[str, str] | None = None) -> Options:
 
         r.get("/", ok)
 
-    base = {"APP_URL": "https://app.test", **(env or {})}
-    return Options(env=read_testing_env(base), routes=Routes(web=routes))
+    return Options(
+        env=read_testing_env({"APP_URL": "https://app.test"}),
+        configure=lambda cfg, _: replace(
+            cfg, broadcast=replace(cfg.broadcast, allowed_origins=allowed_origins)
+        ),
+        routes=Routes(web=routes),
+    )
 
 
 async def _connect(client: TestClient, headers: dict[str, str]) -> str:
@@ -99,10 +106,9 @@ async def test_websocket_rejects_cross_site_origin() -> None:
 
 
 async def test_websocket_allowed_origins_option() -> None:
-    env = {"BROADCAST_ALLOWED_ORIGINS": "https://embed.example"}
-    async with TestClient(_ws_app(env)) as client:
+    async with TestClient(_ws_app(("https://embed.example",))) as client:
         assert await _connect(client, {"Origin": "https://embed.example"}) == "hi"
         with pytest.raises(WebSocketClosed):
             await _connect(client, {"Origin": "https://evil.example"})
-    async with TestClient(_ws_app({"BROADCAST_ALLOWED_ORIGINS": "*"})) as client:
+    async with TestClient(_ws_app(("*",))) as client:
         assert await _connect(client, {"Origin": "https://evil.example"}) == "hi"

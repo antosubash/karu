@@ -135,16 +135,10 @@ async def test_http_fake_records_transport_errors_for_assertions() -> None:
 
 
 async def test_access_log_includes_scope_attrs_without_leaking_and_exposes_request_id() -> None:
-    cfg = from_env(
-        Env(
-            {
-                "APP_ENV": "local",
-                "LOG_LEVEL": "INFO",
-                "LOG_FORMAT": "json",
-                "LOG_ACCESS_LEVEL": "info",
-            }
-        )
-    )
+    from dataclasses import replace
+
+    base_cfg = from_env(Env({"APP_ENV": "local", "LOG_LEVEL": "INFO"}))
+    cfg = replace(base_cfg, log=replace(base_cfg.log, format="json", access_level="info"))
     buf = io.StringIO()
     logger = create_logger(cfg.log, env=cfg.app.env, stream=buf)
 

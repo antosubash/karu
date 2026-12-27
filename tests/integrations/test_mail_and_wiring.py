@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import os
 import subprocess
@@ -296,11 +297,20 @@ async def test_queued_mailable_through_worker_to_live_mailpit(tmp_path: Path) ->
             "MAIL_PORT": str(SMTP_PORT),
             "MAIL_START_TLS": "false",
             "MAIL_USE_TLS": "false",
-            "MAIL_FROM_ADDRESS": "queue@karu.test",
-            "MAIL_FROM_NAME": "Karu Queue",
         }
     )
-    app = App(Options(env=env, views_path=str(tmp_path)))
+    app = App(
+        Options(
+            env=env,
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg,
+                mail=dataclasses.replace(
+                    cfg.mail, from_address="queue@karu.test", from_name="Karu Queue"
+                ),
+            ),
+            views_path=str(tmp_path),
+        )
+    )
     async with app:
         assert app.queue.registry.is_registered(SendMailJob.__karu_job_name__)
         await app.mail.to(rcpt).queue(_WelcomeMail(name=tag, recipient=rcpt))
@@ -456,16 +466,12 @@ async def test_config_options_registrar_testclient_and_shutdown(tmp_path: Path) 
             "DB_URL": "sqlite+aiosqlite:///:memory:",
             "LOG_CHANNEL": "discard",
             "FILESYSTEM_DISK": "custom",
-            "STORAGE_LOCAL_ROOT": str(tmp_path / "local"),
-            "STORAGE_PUBLIC_ROOT": str(tmp_path / "public"),
             "S3_BUCKET": "my-bucket",
             "S3_ENDPOINT": "http://127.0.0.1:9000",
             "S3_ALLOW_HTTP": "true",
             "MAIL_MAILER": "custom_mail",
             "MAIL_HOST": "smtp.internal",
             "MAIL_PORT": "2525",
-            "MAIL_FROM_ADDRESS": "hello@acme.test",
-            "MAIL_FROM_NAME": "Acme",
         }
     )
     cfg = from_env(env)
@@ -474,7 +480,7 @@ async def test_config_options_registrar_testclient_and_shutdown(tmp_path: Path) 
     assert cfg.filesystems.s3_allow_http is True
     assert cfg.mail.mailer == "custom_mail"
     assert cfg.mail.port == 2525
-    assert cfg.mail.from_address == "hello@acme.test"
+    assert cfg.mail.from_address == "noreply@example.com"
 
     class _FakeHttpClient:
         def __init__(self) -> None:
@@ -494,14 +500,31 @@ async def test_config_options_registrar_testclient_and_shutdown(tmp_path: Path) 
             r.disk("pkg_disk", reg_disk)
             r.mailer("pkg_mail", reg_mail)
 
+    def _configure(c: Any, _: Any) -> Any:
+        return dataclasses.replace(
+            c,
+            filesystems=dataclasses.replace(
+                c.filesystems,
+                local_root=str(tmp_path / "local"),
+                public_root=str(tmp_path / "public"),
+            ),
+            mail=dataclasses.replace(
+                c.mail,
+                from_address="hello@acme.test",
+                from_name="Acme",
+            ),
+        )
+
     opts = Options(
         env=env,
+        configure=_configure,
         packages=(_Pkg(),),
         disks={"custom": custom_disk},
         mailers={"custom_mail": custom_mail},
         http_client=fake_http_client,
     )
     async with TestClient(opts) as client:
+        assert client.app.config.mail.from_address == "hello@acme.test"
         assert client.app.storage.disk("pkg_disk") is reg_disk
         assert client.app.storage.disk("custom") is custom_disk
         assert client.app.storage.has("s3")

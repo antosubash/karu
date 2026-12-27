@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 from datetime import timedelta
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 from starlette.datastructures import Headers, UploadFile
 
 from karu import App, Options, Routes, StartupError
+from karu.config import Config
 from karu.config.env import read_testing_env
 from karu.storage import MemoryDisk, S3Config, S3Disk, mount_storage_routes, store_upload
 from karu.storage._s3_helpers import s3_errors, s3_not_found
@@ -74,15 +76,26 @@ async def test_store_upload_finds_a_disk_of_the_app() -> None:
         assert await app.storage.disk("public").exists(path)
 
 
-def _app(mounts: Any, **env: str) -> App:
-    return App(Options(env=read_testing_env(env), routes=Routes(bare=mounts)))
+def _app(mounts: Any, *, filesystems: dict[str, Any] | None = None, **env: str) -> App:
+    def _configure(cfg: Config, _: Any) -> Config:
+        return dataclasses.replace(
+            cfg, filesystems=dataclasses.replace(cfg.filesystems, **(filesystems or {}))
+        )
+
+    return App(
+        Options(
+            env=read_testing_env(env),
+            configure=_configure if filesystems else None,
+            routes=Routes(bare=mounts),
+        )
+    )
 
 
 def test_a_private_disk_mounted_elsewhere_than_its_urls_stops_startup() -> None:
     with pytest.raises(StartupError, match="mounted at '/files'"):
         _app(lambda r: mount_storage_routes(r, "local", prefix="/files"))
     with pytest.raises(StartupError, match="mounted at '/storage'"):
-        _app(lambda r: mount_storage_routes(r, "local"), STORAGE_LOCAL_URL="/files")
+        _app(lambda r: mount_storage_routes(r, "local"), filesystems={"local_url": "/files"})
 
 
 def test_a_private_disk_without_signed_routes_stops_startup() -> None:
@@ -98,7 +111,7 @@ async def test_a_signed_link_works_on_a_matching_mount(group: str, tmp_path: Pat
         else:
             mount_storage_routes(router, "local", prefix="/f")
 
-    app = _app(mounts, STORAGE_LOCAL_URL=f"{group}/f", STORAGE_LOCAL_ROOT=str(tmp_path))
+    app = _app(mounts, filesystems={"local_url": f"{group}/f", "local_root": str(tmp_path)})
     async with TestClient(app) as client:
         async with app.scope():
             disk = app.storage.disk("local")
@@ -110,17 +123,18 @@ async def test_a_signed_link_works_on_a_matching_mount(group: str, tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("env", "expected"),
+    ("fs", "expected"),
     [
         ({}, "public, max-age=3600"),
-        ({"STORAGE_PUBLIC_CACHE_CONTROL": "public, max-age=60"}, "public, max-age=60"),
+        ({"public_cache_control": "public, max-age=60"}, "public, max-age=60"),
     ],
 )
 async def test_public_files_say_how_long_to_keep_them(
-    env: dict[str, str], expected: str, tmp_path: Path
+    fs: dict[str, str], expected: str, tmp_path: Path
 ) -> None:
     app = _app(
-        lambda r: mount_storage_routes(r, "public"), STORAGE_PUBLIC_ROOT=str(tmp_path), **env
+        lambda r: mount_storage_routes(r, "public"),
+        filesystems={"public_root": str(tmp_path), **fs},
     )
     async with TestClient(app) as client:
         async with app.scope():

@@ -183,15 +183,10 @@ async def test_chain_and_batch_after_commit_override(tmp_path: Path) -> None:
 
 
 async def test_log_format_and_access_level() -> None:
-    env = Env(
-        {
-            "APP_ENV": "production",
-            "LOG_LEVEL": "INFO",
-            "LOG_FORMAT": "json",
-            "LOG_ACCESS_LEVEL": "info",
-        }
-    )
-    cfg = from_env(env)
+    from dataclasses import replace
+
+    base_cfg = from_env(Env({"APP_ENV": "production", "LOG_LEVEL": "INFO"}))
+    cfg = replace(base_cfg, log=replace(base_cfg.log, format="json", access_level="info"))
     assert cfg.log.format == "json"
     assert cfg.log.access_level == "info"
 
@@ -219,16 +214,8 @@ async def test_log_format_and_access_level() -> None:
 
     # access_level="off" suppresses access logs completely.
     off_buf = io.StringIO()
-    off_cfg = from_env(
-        Env(
-            {
-                "APP_ENV": "local",
-                "LOG_LEVEL": "INFO",
-                "LOG_FORMAT": "console",
-                "LOG_ACCESS_LEVEL": "off",
-            }
-        )
-    )
+    off_base = from_env(Env({"APP_ENV": "local", "LOG_LEVEL": "INFO"}))
+    off_cfg = replace(off_base, log=replace(off_base.log, format="console", access_level="off"))
     off_logger = create_logger(off_cfg.log, env="local", stream=off_buf)
     opts_off = Options(config=off_cfg, logger=off_logger, routes=Routes(api=_api))
     async with TestClient(opts_off) as client:

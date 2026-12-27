@@ -163,8 +163,16 @@ async def test_auth_emails_have_the_name_and_light_colors_of_the_brand(
 
 
 async def _mail_of(brand: Brand, locale: str = "en", subject: str | None = None) -> str:
+    import dataclasses
+
     async with TestClient(
-        Options(env=read_testing_env({"APP_LOCALE": locale}), brand=brand)
+        Options(
+            env=read_testing_env({}),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, app=dataclasses.replace(cfg.app, locale=locale)
+            ),
+            brand=brand,
+        )
     ) as client:
         with client.fake_mail() as mail:
             async with client.app.scope():

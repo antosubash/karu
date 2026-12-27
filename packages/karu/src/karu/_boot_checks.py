@@ -114,6 +114,8 @@ def database_tables(
         yield "CACHE_DRIVER=database", "cache", "karu.cache.create_cache_tables"
     if opts.feature_store is None and cfg.features.store == "database":
         yield "FEATURE_STORE=database", "features", "karu.feature.create_features_table"
+    if opts.settings_store is None and cfg.settings.store == "database":
+        yield "SETTINGS_STORE=database", "settings", "karu.settings.create_settings_table"
     if opts.search_engine is None and cfg.search.driver == "database":
         create = "karu.search.create_search_documents_table"
         yield "SEARCH_DRIVER=database", "search_documents", create

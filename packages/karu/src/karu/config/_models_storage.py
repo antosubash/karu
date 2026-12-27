@@ -70,12 +70,12 @@ def filesystems_from_env(env: Env) -> FilesystemsConfig:
         )
     return FilesystemsConfig(
         public_driver=public_driver,
-        s3_public_prefix=env.string("S3_PUBLIC_PREFIX", base.s3_public_prefix),
-        public_cache_control=env.string("STORAGE_PUBLIC_CACHE_CONTROL", base.public_cache_control),
+        s3_public_prefix=base.s3_public_prefix,
+        public_cache_control=base.public_cache_control,
         default=env.string("FILESYSTEM_DISK", base.default),
-        local_root=env.string("STORAGE_LOCAL_ROOT", base.local_root),
-        public_root=env.string("STORAGE_PUBLIC_ROOT", base.public_root),
-        local_url=_storage_url(env, "STORAGE_LOCAL_URL", base.local_url),
+        local_root=base.local_root,
+        public_root=base.public_root,
+        local_url=base.local_url,
         public_url=public_url,
         s3_bucket=env.string("S3_BUCKET", base.s3_bucket),
         s3_region=env.string("S3_REGION", base.s3_region),
@@ -85,6 +85,6 @@ def filesystems_from_env(env: Env) -> FilesystemsConfig:
         s3_session_token=env.secret("S3_SESSION_TOKEN", ""),
         s3_allow_http=env.bool_("S3_ALLOW_HTTP", base.s3_allow_http),
         s3_force_path_style=_optional_bool(env, "S3_FORCE_PATH_STYLE"),
-        s3_connect_timeout=env.duration("S3_CONNECT_TIMEOUT", base.s3_connect_timeout),
-        s3_timeout=env.duration("S3_TIMEOUT", base.s3_timeout),
+        s3_connect_timeout=base.s3_connect_timeout,
+        s3_timeout=base.s3_timeout,
     )

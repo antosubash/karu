@@ -39,6 +39,7 @@ async def frame() -> dict[str, Any]:
         "can_operate": can_operate,
         "has_workflows": bool(app.workflows.registered_workflows()),
         "has_features": bool(app.features.defined_names()),
+        "has_settings": bool(app.settings.defined_keys()),
         "builder_path": _package_path("pages.index", "pages.synced_blocks.index"),
         "studio_path": _package_path("content.index", "content.session.show"),
         "added_pages": added,

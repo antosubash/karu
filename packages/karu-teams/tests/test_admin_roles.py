@@ -235,15 +235,27 @@ async def test_an_app_with_teams_only(database: str, leaves_out: bool) -> None:
 
 
 async def test_the_pages_are_translated(database: str) -> None:
-    async with open_panel(database, APP_LOCALE="es") as (client, boss):
-        team = await create_team(boss, "Acme")
-        ada = await add_user()
-        await client.post(f"{PAGE}/new", data={"email": ada.email, "role": "staff"})
-        shown = (await client.get(PAGE)).assert_ok()
-        for words in ("Personas y roles", "tiene ahora el rol", "sí", "Dar un rol a alguien"):
-            shown.assert_see_text(words)
-        (await client.get(f"/admin/teams/{team.slug}")).assert_see_text("Propietario")
-        (await client.get("/admin/history")).assert_see_text("Dio un rol a alguien")
+    from dataclasses import replace
+
+    from panel_app import panel_options
+
+    options = replace(
+        panel_options(DB_URL=database),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, locale="es")),
+    )
+    async with Browser(options) as client, client.refresh_database():
+        boss = await add_user("boss@example.com")
+        await grant_role(boss, "staff")
+        client.acting_as(boss)
+        with client.without_csrf():
+            team = await create_team(boss, "Acme")
+            ada = await add_user()
+            await client.post(f"{PAGE}/new", data={"email": ada.email, "role": "staff"})
+            shown = (await client.get(PAGE)).assert_ok()
+            for words in ("Personas y roles", "tiene ahora el rol", "sí", "Dar un rol a alguien"):
+                shown.assert_see_text(words)
+            (await client.get(f"/admin/teams/{team.slug}")).assert_see_text("Propietario")
+            (await client.get("/admin/history")).assert_see_text("Dio un rol a alguien")
 
 
 def test_every_text_is_translated() -> None:

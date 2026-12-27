@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import logging
 import sys
@@ -19,13 +20,21 @@ from karu.view import ViewEngine
 _MOMENT = dt.datetime(2026, 3, 1, 23, 30)
 
 
-def _app(tmp_path: Path, **env: str) -> App:
+def _app(tmp_path: Path, timezone: str = "UTC", **env: str) -> App:
     (tmp_path / "locales" / "de" / "LC_MESSAGES").mkdir(parents=True)
-    return App(Options(env=read_testing_env(env), locales_path=str(tmp_path / "locales")))
+    return App(
+        Options(
+            env=read_testing_env(env),
+            locales_path=str(tmp_path / "locales"),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, app=dataclasses.replace(cfg.app, timezone=timezone)
+            ),
+        )
+    )
 
 
 async def test_formats_follow_the_language_and_the_app_timezone(tmp_path: Path) -> None:
-    app = _app(tmp_path, APP_TIMEZONE="Europe/Berlin")
+    app = _app(tmp_path, timezone="Europe/Berlin")
     async with app.scope():
         assert format_date(_MOMENT) == "Mar 2, 2026"
         assert format_date(_MOMENT.date()) == "Mar 1, 2026"
@@ -47,7 +56,7 @@ async def test_formats_follow_the_language_and_the_app_timezone(tmp_path: Path) 
 async def test_a_moment_at_the_end_of_the_calendar_is_shown(
     tmp_path: Path, moment: dt.datetime, zone: str, day: str
 ) -> None:
-    app = _app(tmp_path, APP_TIMEZONE=zone)
+    app = _app(tmp_path, timezone=zone)
     template = app.views.env.from_string("{{ at|strftime('%d.%m. %H:%M') }}")
     async with app.scope():
         assert format_date(moment) == day
@@ -60,7 +69,7 @@ async def test_strftime_shows_the_apps_time_without_babel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(sys.modules, "babel", None)
-    app = _app(tmp_path, APP_TIMEZONE="Europe/Berlin")
+    app = _app(tmp_path, timezone="Europe/Berlin")
     template = app.views.env.from_string(
         "{{ at|strftime('%d.%m.%Y %H:%M') }}{{ typo|strftime('') }}"
     )

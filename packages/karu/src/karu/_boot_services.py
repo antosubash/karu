@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from karu.notification.manager import NotificationManager
     from karu.notification.push.manager import PushManager
     from karu.search.manager import SearchManager
+    from karu.settings.manager import SettingsManager
     from karu.storage.manager import StorageManager
     from karu.storage.s3 import S3Config
 
@@ -31,6 +32,7 @@ _BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "r
 _BUILTIN_MAILERS = frozenset({"log", "discard", "memory", "smtp"})
 _BUILTIN_FILESYSTEM_DISKS = frozenset({"local", "public", "memory", "s3"})
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
+_BUILTIN_SETTINGS_STORES = frozenset({"memory", "database"})
 _BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
 _BUILTIN_AI_STORES = frozenset({"memory", "database"})
 
@@ -40,6 +42,7 @@ __all__ = [
     "build_mail",
     "build_notifications",
     "build_search",
+    "build_settings_manager",
     "build_storage",
     "init_services_state",
     "shutdown_services",
@@ -188,6 +191,15 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
                     f"Use one of: {one_of(_BUILTIN_FEATURE_STORES)}."
                 )
             )
+    if opts.settings_store is None:
+        settings_store = cfg.settings.store
+        if settings_store not in _BUILTIN_SETTINGS_STORES:
+            errors.append(
+                ValueError(
+                    f"Unsupported SETTINGS_STORE: {settings_store!r}. "
+                    f"Use one of: {one_of(_BUILTIN_SETTINGS_STORES)}."
+                )
+            )
     _validate_search_config(opts, cfg, registrar, errors)
     _validate_ai_config(opts, cfg, errors)
 
@@ -223,6 +235,7 @@ def init_services_state(app: Any, registrar: Any) -> None:
     app._ai = None
     app._http = None
     app._features = None
+    app._settings = None
     if app._searchable_models:
         from karu.search.sync import wire_searchable_models
 
@@ -331,13 +344,18 @@ def build_mail(app: Any) -> Any:
     transports.update(app._mailers)
 
     default_mailer = _resolve_backend_name(str(cfg.mailer), set(app._mailers), _BUILTIN_MAILERS)
+    fallback_name = app.brand.name if cfg.from_name is None else cfg.from_name
+
+    async def _runtime_from() -> Address:
+        email = str(await app.settings.get("mail.from_address"))
+        name = str(await app.settings.get("mail.from_name"))
+        return Address(email=email, name=name if name else fallback_name)
+
     return Mailer(
         transports,
         default=default_mailer,
-        default_from=Address(
-            email=cfg.from_address,
-            name=app.brand.name if cfg.from_name is None else cfg.from_name,
-        ),
+        default_from=Address(email=cfg.from_address, name=fallback_name),
+        from_resolver=_runtime_from,
         views=app.views,
         queue_resolver=lambda: app.queue,
     )
@@ -402,6 +420,22 @@ def build_feature_manager(app: Any) -> Any:
     return FeatureManager(store=store, definitions=app._feature_defs)
 
 
+def build_settings_manager(app: Any) -> Any:
+    """Create the per-App SettingsManager lazily from Options or SettingsConfig."""
+    from karu.settings.manager import SettingsManager
+    from karu.settings.store import DatabaseSettingsStore, MemorySettingsStore
+
+    clock = AppClockProxy(app)
+    opt = app.options.settings_store
+    if opt is not None:
+        store = resolve_option_or_factory(opt, app)
+    elif app.config.settings.store == "database":
+        store = DatabaseSettingsStore(app, clock=clock)
+    else:
+        store = MemorySettingsStore()
+    return SettingsManager(store=store, definitions=app._setting_defs, clock=clock)
+
+
 async def shutdown_services(app: Any) -> None:
     """Close ``app.ai`` and the ``app.http`` client the app built, and reset the managers."""
     app._mail = None
@@ -428,7 +462,7 @@ async def shutdown_services(app: Any) -> None:
                 await close_fn()
             except Exception:
                 _logger.exception("Error closing app.http during shutdown.")
-    app._features = app._storage = None
+    app._features = app._settings = app._storage = None
 
 
 class ServicesAppMixin:
@@ -443,6 +477,7 @@ class ServicesAppMixin:
     _search: Any
     _ai: Any
     _features: Any
+    _settings: Any
 
     @property
     def storage(self) -> StorageManager:
@@ -524,4 +559,16 @@ class ServicesAppMixin:
         """Replace this App's FeatureManager and return the previous one."""
         previous = self.features
         self._features = manager
+        return previous
+
+    @property
+    def settings(self) -> SettingsManager:
+        if self._settings is None:
+            self._settings = build_settings_manager(self)
+        return self._settings
+
+    def swap_settings(self, manager: SettingsManager) -> SettingsManager:
+        """Replace this App's SettingsManager and return the previous one."""
+        previous = self.settings
+        self._settings = manager
         return previous

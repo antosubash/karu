@@ -307,7 +307,12 @@ async def test_check_knows_folder_names_and_the_default_language(root: Path) -> 
     await _run(root, "i18n:extract", "es_MX")
     report = check_app(_app(root), ["es_MX"])
     assert any("not translated: 'Paid'" in p for p in report.problems)
-    german = dataclasses.replace(_options(root), env=_env(root, APP_LOCALE="de"))
+    german = dataclasses.replace(
+        _options(root),
+        configure=lambda cfg, _: dataclasses.replace(
+            cfg, app=dataclasses.replace(cfg.app, locale="de")
+        ),
+    )
     assert any("APP_LOCALE is 'de'" in p for p in check_app(App(german)).problems)
 
 

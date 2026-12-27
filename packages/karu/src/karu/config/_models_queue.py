@@ -23,11 +23,11 @@ class QueueConfig:
 
 
 def queue_from_env(env: Env, base: QueueConfig) -> QueueConfig:
-    """Read QUEUE_* settings (validated at App boot)."""
+    """Read QUEUE_DRIVER from the environment (tuning options live on QueueConfig)."""
     return QueueConfig(
         driver=env.string("QUEUE_DRIVER", base.driver),
-        default_queue=env.string("QUEUE_DEFAULT", base.default_queue),
-        retry_after=env.duration("QUEUE_RETRY_AFTER", base.retry_after),
-        timeout=env.duration("QUEUE_TIMEOUT", base.timeout),
-        prefix=env.string("QUEUE_PREFIX", base.prefix),
+        default_queue=base.default_queue,
+        retry_after=base.retry_after,
+        timeout=base.timeout,
+        prefix=base.prefix,
     )

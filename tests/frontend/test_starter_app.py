@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from app.bootstrap import create_options
@@ -15,15 +16,17 @@ from karu.testing import TestClient
 
 async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> None:
     db_file = tmp_path / "starter.db"
-    opts = create_options(
-        env=read_testing_env(
-            {
-                "APP_NAME": "Karu Starter",
-                "APP_KEY": generate_key(),
-                "DB_URL": f"sqlite+aiosqlite:///{db_file}",
-                "SESSION_SECURE_COOKIE": "false",
-            }
-        )
+    opts = replace(
+        create_options(
+            env=read_testing_env(
+                {
+                    "APP_KEY": generate_key(),
+                    "DB_URL": f"sqlite+aiosqlite:///{db_file}",
+                    "SESSION_SECURE_COOKIE": "false",
+                }
+            )
+        ),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="Karu Starter")),
     )
     async with TestClient(opts) as client:
         mig_res = await client.command().run("migrate")
@@ -101,18 +104,21 @@ def test_a_users_email_is_stored_in_lower_case() -> None:
 
 async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) -> None:
     db_file = tmp_path / "starter_auth.db"
-    opts = create_options(
-        env=read_testing_env(
-            {
-                "APP_NAME": "Karu Starter",
-                "APP_KEY": generate_key(),
-                "DB_URL": f"sqlite+aiosqlite:///{db_file}",
-                "SESSION_SECURE_COOKIE": "false",
-                "HASH_TIME_COST": "1",
-                "HASH_MEMORY_COST": "16384",
-                "HASH_PARALLELISM": "1",
-            }
-        )
+    opts = replace(
+        create_options(
+            env=read_testing_env(
+                {
+                    "APP_KEY": generate_key(),
+                    "DB_URL": f"sqlite+aiosqlite:///{db_file}",
+                    "SESSION_SECURE_COOKIE": "false",
+                }
+            )
+        ),
+        configure=lambda cfg, _: replace(
+            cfg,
+            app=replace(cfg.app, name="Karu Starter"),
+            hashing=replace(cfg.hashing, time_cost=1, memory_cost=16384, parallelism=1),
+        ),
     )
     async with TestClient(opts) as client:
         mig_res = await client.command().run("migrate")

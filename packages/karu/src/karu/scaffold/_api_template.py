@@ -8,7 +8,6 @@ __all__ = ["API_TEMPLATE_FILES"]
 
 API_TEMPLATE_FILES: dict[str, str] = {
     ".env.example": (
-        "APP_NAME={{app_name}}\n"
         "APP_ENV=local\n"
         "APP_DEBUG=true\n"
         "APP_URL=http://localhost:8000\n"
@@ -17,20 +16,17 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "# SERVER_PORT=8000\n"
         "# DB_URL=sqlite+aiosqlite:///storage/karu.db  # default; relative to the app root\n"
         "# TRUSTED_PROXIES=127.0.0.1,::1  # default is (); set explicit proxy IPs/CIDRs\n"
-        "# LOG_FORMAT=json\n"
-        "# LOG_ACCESS_LEVEL=info\n"
         "# OPENAPI_ENABLED=false  # serves /openapi.json and /docs, to anyone who can reach them\n"
         "# CACHE_DRIVER=memory\n"
         "# QUEUE_DRIVER=sync\n"
         "# SESSION_DRIVER=cookie\n"
+        "# SETTINGS_STORE=memory  # memory | database (needs settings_migration())\n"
         "# REDIS_URL=redis://127.0.0.1:6379/0  # requires karu[redis]\n"
         "# S3_FORCE_PATH_STYLE=true  # required for MinIO/RustFS path-style endpoints\n"
         "# MAIL_MAILER=log  # smtp requires karu[mail]\n"
         "# MAIL_HOST=127.0.0.1\n"
         "# MAIL_PORT=587\n"
         "# MAIL_START_TLS=false  # local Mailpit/SMTP catchers (default: true)\n"
-        "# MAIL_FROM_ADDRESS=noreply@example.com\n"
-        "# MAIL_FROM_NAME={{app_name}}\n"
         "# Optional extras: karu[sqlite,redis,mail,schedule,testing]\n"
     ),
     ".gitignore": GITIGNORE,

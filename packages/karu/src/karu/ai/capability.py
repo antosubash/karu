@@ -30,8 +30,11 @@ for _setting in ("PYDANTIC_AI_NO_BANNER", "PYDANTIC_AI_NO_VERSION_CHECK"):
     os.environ.setdefault(_setting, "1")
 
 
-def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
-    return require_app("ai.Karu()").ai.select_model(ctx.model)
+async def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
+    app = require_app("ai.Karu()")
+    if ctx.model is None and app.options.ai_model is None:
+        await app.settings.get("ai.model")
+    return app.ai.select_model(ctx.model)
 
 
 def _has_own_timeout(model: Model) -> bool:
@@ -71,7 +74,10 @@ class Karu(AbstractCapability[Any]):
         return None if app is None else app.ai.resolve_model(model_id)
 
     async def for_run(self, ctx: RunContext[Any]) -> AbstractCapability[Any]:
-        settings = require_app("ai.Karu()").ai.instrumentation
+        app = require_app("ai.Karu()")
+        await app.settings.get("ai.model")
+        trace_content = bool(await app.settings.get("ai.trace_content"))
+        settings = app.ai.instrumentation_for(trace_content)
         if settings is None:
             return self
         tracing = await Instrumentation(settings).for_run(ctx)
@@ -102,7 +108,7 @@ class Karu(AbstractCapability[Any]):
     ) -> ModelRequestContext:
         """Bound how long the request may take, and send it to the test fake while one is active."""
         app = require_app("ai.Karu()")
-        timeout = app.config.ai.timeout
+        timeout = float(await app.settings.get("ai.timeout"))
         settings = request_context.model_settings or {}
         if (
             timeout > 0

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import tomllib
 from datetime import UTC, datetime, timedelta
@@ -106,9 +107,11 @@ def test_tracing_config_env_auto_wires_otel_tracer(monkeypatch: pytest.MonkeyPat
         Options(
             env=_test_env(
                 TRACING_ENABLED="true",
-                TRACING_SERVICE_NAME="orders-api",
                 TRACING_ENDPOINT="http://127.0.0.1:4318/v1/traces",
-            )
+            ),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, tracing=dataclasses.replace(cfg.tracing, service_name="orders-api")
+            ),
         )
     )
     assert len(captured) == 1
@@ -123,10 +126,26 @@ def test_tracing_config_env_auto_wires_otel_tracer(monkeypatch: pytest.MonkeyPat
     assert app2.tracer is explicit
     assert captured == []
 
-    # An invalid setting fails fast with StartupError; a blank name means the default.
+    # Invalid settings fail fast with StartupError; omitting service_name uses the default.
     with pytest.raises(StartupError, match="sample_ratio"):
-        App(Options(env=_test_env(TRACING_ENABLED="true", TRACING_SAMPLE_RATIO="2")))
-    App(Options(env=_test_env(TRACING_ENABLED="true", TRACING_SERVICE_NAME="   ")))
+        App(
+            Options(
+                env=_test_env(TRACING_ENABLED="true"),
+                configure=lambda cfg, _: dataclasses.replace(
+                    cfg, tracing=dataclasses.replace(cfg.tracing, sample_ratio=2.0)
+                ),
+            )
+        )
+    with pytest.raises(StartupError, match="service_name"):
+        App(
+            Options(
+                env=_test_env(TRACING_ENABLED="true"),
+                configure=lambda cfg, _: dataclasses.replace(
+                    cfg, tracing=dataclasses.replace(cfg.tracing, service_name="   ")
+                ),
+            )
+        )
+    App(Options(env=_test_env(TRACING_ENABLED="true")))
     assert captured[0].service_name == "karu"
 
 
@@ -226,7 +245,10 @@ async def test_ignore_incoming_traceparent_headers_config() -> None:
 
     app = App(
         Options(
-            env=_test_env(TRACING_IGNORE_INCOMING_HEADERS="true"),
+            env=_test_env(),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, tracing=dataclasses.replace(cfg.tracing, ignore_incoming_headers=True)
+            ),
             routes=Routes(web=web_routes),
             tracer=tracer,
         )

@@ -108,6 +108,7 @@ class Mailer:
         *,
         default: str = "log",
         default_from: Address | None = None,
+        from_resolver: Callable[[], Any] | None = None,
         views: Any = None,
         queue_resolver: Callable[[], Any] | None = None,
     ) -> None:
@@ -118,6 +119,7 @@ class Mailer:
             if default_from is not None
             else Address(email="noreply@example.com", name="Karu")
         )
+        self._from_resolver = from_resolver
         self.views = views
         self._queue_resolver = queue_resolver
         self.interceptor: MailInterceptorFn | None = None
@@ -164,16 +166,23 @@ class Mailer:
         to: Sequence[Address | str] = (),
         cc: Sequence[Address | str] = (),
         bcc: Sequence[Address | str] = (),
+        default_from: Address | None = None,
     ) -> Message:
         """Build and render a Mailable or Email into an immutable Message."""
         email = _unwrap_email(mailable_or_email)
         return email.to_message(
-            default_from=self.default_from,
+            default_from=self.default_from if default_from is None else default_from,
             views=self.views,
             extra_to=tuple(coerce_address(a) for a in to),
             extra_cc=tuple(coerce_address(a) for a in cc),
             extra_bcc=tuple(coerce_address(a) for a in bcc),
         )
+
+    async def _resolve_default_from(self) -> Address:
+        if self._from_resolver is None:
+            return self.default_from
+        resolved: Address = await self._from_resolver()
+        return resolved
 
     def render(self, mailable_or_email: Mailable | Email) -> str:
         """Render a Mailable or Email and return its HTML body (falling back to text)."""
@@ -215,7 +224,8 @@ class Mailer:
         bcc: Sequence[Address | str] = (),
     ) -> Message:
         """Resolve and deliver a Mailable or Email through the selected transport."""
-        message = self.resolve(mailable_or_email, to=to, cc=cc, bcc=bcc)
+        default_from = await self._resolve_default_from()
+        message = self.resolve(mailable_or_email, to=to, cc=cc, bcc=bcc, default_from=default_from)
         target = self._default if mailer is None else mailer
         return await self.send_message(message, mailer=target, _mailable=mailable_or_email)
 
@@ -230,7 +240,8 @@ class Mailer:
         bcc: Sequence[Address | str] = (),
     ) -> Any:
         """Resolve a Mailable or Email and enqueue an allowlisted JSON SendMailJob."""
-        message = self.resolve(mailable_or_email, to=to, cc=cc, bcc=bcc)
+        default_from = await self._resolve_default_from()
+        message = self.resolve(mailable_or_email, to=to, cc=cc, bcc=bcc, default_from=default_from)
         target = self._default if mailer is None else mailer
         if self.interceptor is not None:
             self.interceptor(

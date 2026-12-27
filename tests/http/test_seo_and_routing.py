@@ -6,6 +6,7 @@ import base64
 import secrets
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,7 @@ from karu.web import Request, Response
 from karu.web.response import text
 
 # ---------------------------------------------------------------------------
-# BLOG-001: CACHE_DRIVER=file and CACHE_DRIVER=failover support + CACHE_PATH
+# BLOG-001: CACHE_DRIVER=file and CACHE_DRIVER=failover support + CacheConfig.path
 # ---------------------------------------------------------------------------
 
 
@@ -52,10 +53,14 @@ async def test_cache_driver_file_and_cache_path(tmp_path: Path) -> None:
     finally:
         await app.close()
 
-    custom_rel = read_testing_env(
-        {"CACHE_DRIVER": "file", "CACHE_PATH": "custom/cache-dir"}, root=tmp_path
+    app_rel = App(
+        Options(
+            env=read_testing_env({"CACHE_DRIVER": "file"}, root=tmp_path),
+            configure=lambda cfg, _: replace(
+                cfg, cache=replace(cfg.cache, path="custom/cache-dir")
+            ),
+        )
     )
-    app_rel = App(Options(env=custom_rel))
     try:
         await app_rel.cache.put("rel", "ok", ttl=60.0)
         assert (tmp_path / "custom" / "cache-dir").is_dir()
@@ -64,10 +69,12 @@ async def test_cache_driver_file_and_cache_path(tmp_path: Path) -> None:
         await app_rel.close()
 
     abs_dir = tmp_path / "abs_cache"
-    custom_abs = read_testing_env(
-        {"CACHE_DRIVER": "file", "CACHE_PATH": str(abs_dir)}, root=tmp_path
+    app_abs = App(
+        Options(
+            env=read_testing_env({"CACHE_DRIVER": "file"}, root=tmp_path),
+            configure=lambda cfg, _: replace(cfg, cache=replace(cfg.cache, path=str(abs_dir))),
+        )
     )
-    app_abs = App(Options(env=custom_abs))
     try:
         await app_abs.cache.put("abs", "yes", ttl=60.0)
         assert abs_dir.is_dir()
@@ -231,9 +238,13 @@ def test_scaffold_ssr_mode_and_cli_flag(tmp_path: Path) -> None:
         "from karu.testing import TestClient\n"
         "from app.bootstrap import create_options\n"
         "async def run():\n"
-        "    values = {'APP_KEY': generate_key(), 'APP_NAME': 'My Blog'}\n"
+        "    values = {'APP_KEY': generate_key()}\n"
         "    env = read_testing_env(values, root=root)\n"
-        "    opts = replace(create_options(), env=env)\n"
+        "    opts = replace(\n"
+        "        create_options(),\n"
+        "        env=env,\n"
+        "        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name='My Blog')),\n"
+        "    )\n"
         "    async with TestClient(opts) as client:\n"
         "        (await client.get('/up')).assert_ok()\n"
         "        home = await client.get('/', headers={'Accept': 'text/html'})\n"
@@ -278,10 +289,11 @@ def test_scaffold_ssr_mode_and_cli_flag(tmp_path: Path) -> None:
 
 
 def test_options_head_factory_and_static() -> None:
-    env = read_testing_env({"APP_NAME": "SEO Blog", "APP_URL": "https://blog.example"})
+    env = read_testing_env({"APP_URL": "https://blog.example"})
     app_fn = App(
         Options(
             env=env,
+            configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="SEO Blog")),
             head=lambda cfg: HeadConfig(
                 site_name=cfg.app.name,
                 default_image=f"{cfg.app.url}/static/og.png",
@@ -299,7 +311,7 @@ def test_options_head_factory_and_static() -> None:
 
 
 # ---------------------------------------------------------------------------
-# BLOG-010: SESSION_FILES_PATH overrides FileSessionStore directory
+# BLOG-010: SessionConfig.files_path overrides FileSessionStore directory
 # ---------------------------------------------------------------------------
 
 
@@ -309,8 +321,6 @@ async def test_session_files_path_override_keeps_cookie_path(tmp_path: Path) -> 
         {
             "APP_KEY": generate_key(),
             "SESSION_DRIVER": "file",
-            "SESSION_PATH": "/app",
-            "SESSION_FILES_PATH": "custom/sessions",
         },
         root=tmp_path,
     )
@@ -326,7 +336,15 @@ async def test_session_files_path_override_keeps_cookie_path(tmp_path: Path) -> 
     def _web(router: Router) -> None:
         router.get("/app/ping", _set)
 
-    async with TestClient(Options(env=env, middleware=_mw, routes=Routes(web=_web))) as client:
+    opts = Options(
+        env=env,
+        configure=lambda cfg, _: replace(
+            cfg, session=replace(cfg.session, path="/app", files_path="custom/sessions")
+        ),
+        middleware=_mw,
+        routes=Routes(web=_web),
+    )
+    async with TestClient(opts) as client:
         res = await client.get("/app/ping", headers={"Accept": "text/html"})
         res.assert_ok()
         assert custom_rel.is_dir()

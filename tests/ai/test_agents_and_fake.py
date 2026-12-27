@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncGenerator, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -58,8 +59,18 @@ async def make_app() -> AsyncGenerator[AppFactory]:
 
 async def test_two_apps_share_an_agent_but_not_a_model() -> None:
     async with (
-        TestClient(_app({"APP_NAME": "A"}, ai_model=TestModel())) as a,
-        TestClient(_app({"APP_NAME": "B"}, ai_model=lambda app: TestModel())) as b,
+        TestClient(
+            _app(
+                configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="A")),
+                ai_model=TestModel(),
+            )
+        ) as a,
+        TestClient(
+            _app(
+                configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="B")),
+                ai_model=lambda app: TestModel(),
+            )
+        ) as b,
     ):
 
         async def ask(client: TestClient) -> str:
@@ -86,7 +97,7 @@ async def test_model_factory_runs_once(make_app: AppFactory) -> None:
 async def test_missing_model_says_what_to_set(make_app: AppFactory) -> None:
     app = make_app()
     async with app.scope():
-        with pytest.raises(ai.AIError, match="AI_MODEL"):
+        with pytest.raises(ai.AIError, match=r"ai\.model"):
             await support.run("hi")
 
 
@@ -101,7 +112,7 @@ async def test_unknown_model_name_is_a_clear_error(make_app: AppFactory) -> None
 @pytest.mark.parametrize("model", ["antropic:claude-sonnet-5-6", "anthropic:", ":gpt"])
 def test_boot_refuses_a_model_it_could_not_build(model: str) -> None:
     with pytest.raises(StartupError, match="AI_MODEL"):
-        _app({"AI_MODEL": model})
+        _app(configure=lambda cfg, _: replace(cfg, ai=replace(cfg.ai, model=model)))
     with pytest.raises(StartupError, match=r"Options\.ai_model"):
         _app(ai_model=model)
 
@@ -114,7 +125,7 @@ def test_boot_refuses_a_provider_that_is_not_installed(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(providers, "infer_provider_class", missing)
     with pytest.raises(StartupError, match="Please install `anthropic`"):
-        _app({"AI_MODEL": "anthropic:claude-sonnet-5-6"})
+        _app(ai_model="anthropic:claude-sonnet-5-6")
 
 
 def test_boot_does_not_build_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,13 +136,22 @@ def test_boot_does_not_build_the_provider(monkeypatch: pytest.MonkeyPatch) -> No
         raise AssertionError("built at boot")
 
     monkeypatch.setattr(providers, "infer_provider_class", lambda name: build)
-    _app({"AI_MODEL": "openai:gpt-6"})
+    _app(ai_model="openai:gpt-6")
 
 
-@pytest.mark.parametrize("timeout", ["-1", "nan", "inf"])
-def test_boot_validates_the_model_timeout(timeout: str) -> None:
-    with pytest.raises(StartupError, match="AI_TIMEOUT"):
-        _app({"AI_TIMEOUT": timeout})
+@pytest.mark.parametrize(
+    ("timeout", "exc_type", "match"),
+    [
+        (-1.0, StartupError, "AI_TIMEOUT"),
+        (float("nan"), ValueError, "finite"),
+        (float("inf"), ValueError, "finite"),
+    ],
+)
+def test_boot_validates_the_model_timeout(
+    timeout: float, exc_type: type[Exception], match: str
+) -> None:
+    with pytest.raises(exc_type, match=match):
+        _app(configure=lambda cfg, _: replace(cfg, ai=replace(cfg.ai, timeout=timeout)))
 
 
 async def _hang(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -140,7 +160,10 @@ async def _hang(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
 
 
 async def test_a_hanging_model_times_out(make_app: AppFactory) -> None:
-    app = make_app({"AI_TIMEOUT": "0.05"}, ai_model=FunctionModel(_hang))
+    app = make_app(
+        configure=lambda cfg, _: replace(cfg, ai=replace(cfg.ai, timeout=0.05)),
+        ai_model=FunctionModel(_hang),
+    )
     async with app.scope():
         with pytest.raises(ModelRequestTimeout):
             await support.run("hi")
@@ -165,10 +188,10 @@ def test_boot_validates_ai_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(StartupError, match="AI_CONVERSATION_STORE"):
         _app({"AI_CONVERSATION_STORE": "bogus"})
     with pytest.raises(StartupError, match="provider:model"):
-        _app({"AI_MODEL": "claude-sonnet-5-6"})
+        _app(ai_model="claude-sonnet-5-6")
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
     with pytest.raises(StartupError, match=r"karu\[ai\]"):
-        _app({"AI_MODEL": "anthropic:claude-sonnet-5-6"})
+        _app(ai_model="anthropic:claude-sonnet-5-6")
 
 
 async def test_the_timeout_of_a_fallback_models_own_models_wins(make_app: AppFactory) -> None:
@@ -178,7 +201,10 @@ async def test_the_timeout_of_a_fallback_models_own_models_wins(make_app: AppFac
 
     own: Any = {"request_timeout": 5}
     both = FallbackModel(FunctionModel(slow, settings=own), FunctionModel(slow, settings=own))
-    app = make_app({"AI_TIMEOUT": "0.05"}, ai_model=both)
+    app = make_app(
+        configure=lambda cfg, _: replace(cfg, ai=replace(cfg.ai, timeout=0.05)),
+        ai_model=both,
+    )
     async with app.scope():
         assert (await support.run("hi")).output == "ok"
 
@@ -215,8 +241,8 @@ async def test_provider_key_comes_from_the_apps_environment(
             raise RuntimeError("constructed")
 
     monkeypatch.setattr(providers, "infer_provider_class", lambda name: Provider)
-    env = {"AI_MODEL": "acme:one", "ACME_API_KEY": "k-1", "ACME_BASE_URL": "http://localhost:1"}
-    app = make_app(env)
+    env = {"ACME_API_KEY": "k-1", "ACME_BASE_URL": "http://localhost:1"}
+    app = make_app(env, ai_model="acme:one")
     with pytest.raises(RuntimeError, match="constructed"):
         _ = app.ai.model
     assert Provider.seen == {"api_key": "k-1", "base_url": "http://localhost:1"}
@@ -273,7 +299,7 @@ async def test_opentelemetry_spans_hold_text_only_when_asked(
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     app = make_app(
-        {"AI_TRACE_CONTENT": str(trace_content).lower()},
+        configure=lambda cfg, _: replace(cfg, ai=replace(cfg.ai, trace_content=trace_content)),
         ai_model=TestModel(),
         tracer=OTelTracer(provider=provider),
     )

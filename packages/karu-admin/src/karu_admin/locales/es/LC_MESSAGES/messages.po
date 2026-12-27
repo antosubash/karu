@@ -1195,3 +1195,65 @@ msgstr "Estas conexiones no pueden decir qué hay en espera: {names}"
 #, python-brace-format
 msgid "These connections don't answer: {names}"
 msgstr "Estas conexiones no responden: {names}"
+
+#: views/settings/index.html
+msgid "A change here is lost when the app restarts, and other processes don't see it. Set SETTINGS_STORE=database."
+msgstr "Un cambio aquí se pierde al reiniciar la aplicación y otros procesos no lo ven. Configura SETTINGS_STORE=database."
+
+#: views/settings/index.html
+msgid "Change runtime settings without restarting the app."
+msgstr "Cambia la configuración en tiempo de ejecución sin reiniciar la aplicación."
+
+#: handlers/history.py
+msgid "Changed a runtime setting"
+msgstr "Cambió un ajuste en tiempo de ejecución"
+
+#: views/settings/index.html
+msgid "Default"
+msgstr "Predeterminado"
+
+#: handlers/settings.py
+msgid "Empty"
+msgstr "Vacío"
+
+#: views/settings/index.html
+msgid "Enabled"
+msgstr "Activado"
+
+#: views/settings/index.html
+msgid "Reset"
+msgstr "Restablecer"
+
+#: handlers/history.py
+msgid "Reset a runtime setting to its default"
+msgstr "Restableció un ajuste a su valor predeterminado"
+
+#: handlers/settings.py
+#, python-brace-format
+msgid "Reset {setting} to its default."
+msgstr "Se restableció {setting} a su valor predeterminado."
+
+#: handlers/settings.py
+#, python-brace-format
+msgid "Saved {setting}."
+msgstr "Se guardó {setting}."
+
+#: handlers/settings.py
+msgid "Set"
+msgstr "Configurado"
+
+#: views/settings/index.html
+msgid "Setting"
+msgstr "Ajuste"
+
+#: views/layout.html views/settings/index.html
+msgid "Settings"
+msgstr "Ajustes"
+
+#: views/settings/index.html
+msgid "The app has no runtime settings."
+msgstr "La aplicación no tiene ajustes en tiempo de ejecución."
+
+#: views/settings/index.html
+msgid "Value"
+msgstr "Valor"

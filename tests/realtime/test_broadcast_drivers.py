@@ -235,9 +235,12 @@ async def test_log_and_null_drivers_and_boot_validation() -> None:
         )
     with pytest.raises(StartupError, match="Redis connection 'default' is not configured"):
         _app({"BROADCAST_DRIVER": "redis"})
+    from dataclasses import replace
+
     with pytest.raises(StartupError, match="BROADCAST_PREFIX"):
         _app(
-            {"BROADCAST_DRIVER": "redis", "REDIS_URL": _DUMMY_REDIS_URL, "BROADCAST_PREFIX": "a b"}
+            {"BROADCAST_DRIVER": "redis", "REDIS_URL": _DUMMY_REDIS_URL},
+            configure=lambda cfg, _: replace(cfg, broadcast=replace(cfg.broadcast, prefix="a b")),
         )
     ok = _app({"BROADCAST_DRIVER": "redis", "REDIS_URL": _DUMMY_REDIS_URL, "SERVER_WORKERS": "4"})
     assert isinstance(ok.broadcaster.driver, RedisDriver)

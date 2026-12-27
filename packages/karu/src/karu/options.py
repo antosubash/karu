@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from karu.openapi.config import OpenAPIConfig
     from karu.pwa.config import PWA
     from karu.search.types import SearchEngine
+    from karu.settings.types import Setting, SettingStore
     from karu.tracing.otel import OTelConfig
     from karu.view.engine import ViewEngine
     from karu.workflow.store import WorkflowStore
@@ -137,3 +138,5 @@ class Options:
     workflow_store: WorkflowStore | Callable[[Any], WorkflowStore] | None = None
     ai_model: Model | str | Callable[[Any], Model | str] | None = None
     ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None
+    settings: Sequence[Setting[Any]] = ()
+    settings_store: SettingStore | Callable[[Any], SettingStore] | None = None

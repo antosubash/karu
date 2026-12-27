@@ -30,6 +30,7 @@ from karu_admin.handlers import (
     setups,
     workflows,
 )
+from karu_admin.handlers import settings as settings_handler
 from karu_admin.middleware import (
     ApplyAdminBrand,
     CheckSetupReadiness,
@@ -166,6 +167,9 @@ def _operator_pages(router: Router) -> None:
     router.post("/features/{flag}/on", features.store).name("features.store")
     router.post("/features/{flag}/off", features.update).name("features.update")
     router.post("/features/{flag}/clear", features.destroy).name("features.destroy")
+    router.get("/settings", settings_handler.index).name("settings.index")
+    router.post("/settings/{setting}", settings_handler.update).name("settings.update")
+    router.post("/settings/{setting}/reset", settings_handler.destroy).name("settings.destroy")
     router.get("/workflows", workflows.index).name("workflows.index")
     router.get("/workflows/{run}", workflows.show).name("workflows.show")
     router.post("/workflows/{run}/retry", workflows.store).name("workflows.store")

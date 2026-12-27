@@ -152,11 +152,21 @@ async def test_scheduled_task_timezone_controls_cron_matching() -> None:
 
 
 async def test_schedule_defaults_to_app_timezone() -> None:
+    import dataclasses
+
     def sched(s: Schedule) -> None:
         s.call(_fine).daily_at("08:00").name("morning")
 
-    env = Env({"APP_TIMEZONE": "Asia/Kolkata"})
-    async with TestClient(Options(env=env, schedule=sched)) as c:
+    env = Env({})
+    async with TestClient(
+        Options(
+            env=env,
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, app=dataclasses.replace(cfg.app, timezone="Asia/Kolkata")
+            ),
+            schedule=sched,
+        )
+    ) as c:
         [task] = c.app.schedule.events()
         assert await task.is_due(datetime(2026, 1, 5, 2, 30, tzinfo=UTC))  # 08:00 IST
         listed = json.loads((await c.command().run("schedule:list", "--json")).output)
@@ -165,15 +175,33 @@ async def test_schedule_defaults_to_app_timezone() -> None:
 
 
 def test_invalid_app_timezone_fails_at_boot() -> None:
+    import dataclasses
+
     with pytest.raises(StartupError, match="APP_TIMEZONE"):
-        App(Options(env=Env({"APP_TIMEZONE": "Not/AZone"})))
+        App(
+            Options(
+                env=Env({}),
+                configure=lambda cfg, _: dataclasses.replace(
+                    cfg, app=dataclasses.replace(cfg.app, timezone="Not/AZone")
+                ),
+            )
+        )
 
 
 async def test_karu_date_today_and_local_use_app_timezone() -> None:
+    import dataclasses
+
     from karu import dates as kdate
 
-    env = Env({"APP_TIMEZONE": "America/New_York"})
-    async with TestClient(Options(env=env)) as c:
+    env = Env({})
+    async with TestClient(
+        Options(
+            env=env,
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, app=dataclasses.replace(cfg.app, timezone="America/New_York")
+            ),
+        )
+    ) as c:
         c.freeze_time(datetime(2026, 1, 6, 2, 0, tzinfo=UTC))  # 21:00 Jan 5 in New York
         async with c.scope():
             assert kdate.now() == datetime(2026, 1, 6, 2, 0, tzinfo=UTC)  # storage stays UTC

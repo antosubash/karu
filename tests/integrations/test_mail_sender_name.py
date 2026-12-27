@@ -1,7 +1,8 @@
-"""The name that mail is sent from when ``MAIL_FROM_NAME`` is not set."""
+"""The name that mail is sent from when ``mail.from_name`` is not set."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -12,16 +13,27 @@ from karu.config import read_testing_env
 
 
 @pytest.mark.parametrize(
-    ("env", "brand", "name"),
+    ("app_name", "from_name", "brand", "name"),
     [
-        ({"APP_NAME": "Atlas"}, None, "Atlas"),
-        ({"APP_NAME": "atlas"}, Brand(name="Atlas Guides"), "Atlas Guides"),
-        ({"APP_NAME": "Atlas", "MAIL_FROM_NAME": "Post"}, None, "Post"),
-        ({"APP_NAME": "Atlas", "MAIL_FROM_NAME": ""}, None, ""),
+        ("Atlas", None, None, "Atlas"),
+        ("atlas", None, Brand(name="Atlas Guides"), "Atlas Guides"),
+        ("Atlas", "Post", None, "Post"),
+        ("Atlas", "", None, ""),
     ],
 )
 def test_the_default_sender_is_named_after_the_app(
-    env: dict[str, str], brand: Brand | None, name: str, tmp_path: Path
+    app_name: str, from_name: str | None, brand: Brand | None, name: str, tmp_path: Path
 ) -> None:
-    app = App(Options(env=read_testing_env(env, root=tmp_path), base_path=tmp_path, brand=brand))
+    app = App(
+        Options(
+            env=read_testing_env({}, root=tmp_path),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg,
+                app=dataclasses.replace(cfg.app, name=app_name),
+                mail=dataclasses.replace(cfg.mail, from_name=from_name),
+            ),
+            base_path=tmp_path,
+            brand=brand,
+        )
+    )
     assert app.mail.default_from.name == name

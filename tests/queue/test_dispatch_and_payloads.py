@@ -501,10 +501,11 @@ async def on_order(event: OrderPlaced) -> None:
     ran.append(event)
 
 
-def _app(env: dict[str, str]) -> App:
+def _app(env: dict[str, str], *, configure: Any = None) -> App:
     return App(
         Options(
             env=read_testing_env({"QUEUE_DRIVER": "memory", **env}),
+            configure=configure,
             register=lambda r: r.listen(OrderPlaced, on_order, queued=True),
             jobs=(Step,),
         )
@@ -563,17 +564,27 @@ def test_a_queued_listeners_timeout_must_be_finite() -> None:
 
 
 async def test_jobs_follow_the_default_queue_and_timeout_settings() -> None:
-    app = _app({"QUEUE_DEFAULT": "work", "QUEUE_TIMEOUT": "7"})
+    app = _app(
+        {},
+        configure=lambda cfg, _: replace(
+            cfg, queue=replace(cfg.queue, default_queue="work", timeout=7.0)
+        ),
+    )
     async with app:
         envelope = await app.queue.dispatch(Step("a"))
         assert envelope is not None
         assert (envelope.queue, envelope.timeout) == ("work", 7.0)
 
 
-@pytest.mark.parametrize("key", ["QUEUE_TIMEOUT", "QUEUE_RETRY_AFTER"])
-def test_queue_seconds_must_be_positive(key: str) -> None:
-    with pytest.raises(StartupError, match=key):
-        _app({key: "0"})
+@pytest.mark.parametrize(
+    ("field_name", "match"), [("timeout", "QUEUE_TIMEOUT"), ("retry_after", "QUEUE_RETRY_AFTER")]
+)
+def test_queue_seconds_must_be_positive(field_name: str, match: str) -> None:
+    with pytest.raises(StartupError, match=match):
+        _app(
+            {},
+            configure=lambda cfg, _: replace(cfg, queue=replace(cfg.queue, **{field_name: 0.0})),
+        )
 
 
 def test_job_timeouts_and_connection_reservations_must_be_positive() -> None:

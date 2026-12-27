@@ -106,7 +106,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:notification <Name>` | `app/notifications/<snake>.py` |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` (appended to `WORKFLOWS`) |
 | `make:mail <Name>` | `app/mails/<snake>.py` |
-| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`; adds `AI_MODEL` to `.env.example` if the file doesn't name it) |
+| `make:agent <Name>` | `app/agents/<snake>.py` (needs `karu[ai]`; configure via `Options(ai_model=...)` or `"ai.model"` runtime setting) |
 | `make:package <name>` | New sibling distribution `karu-<name>/` (never overwrites) |
 
 ### Field Syntax for `make:model` and `make:migration`
@@ -125,26 +125,19 @@ uv run python main.py make:model Post author:User title body:text 'published_at?
 
 ## Environment Variables Reference
 
-All settings are read via `karu.config.read_env()` / `from_env(env)`. Durations accept numbers in seconds (`60`) or suffixed strings (`30s`, `5m`, `2h`, `24h`).
+Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs, host/port, driver/store selection, and deployment toggles). Static application options live on `Config` / `Options` in `app/bootstrap.py`, and operator-editable values live in [`karu.settings`](structure-and-config.md#runtime-settings-karusettings). All env vars are read via `karu.config.read_env()` / `from_env(env)`.
 
 ### App & Server
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `APP_NAME` | `"Karu"` | Application display name |
 | `APP_ENV` | `"production"` | `"local"`, `"testing"`, `"staging"`, `"production"` |
 | `APP_DEBUG` | `false` | Enables debug error pages and `X-Karu-Reason` headers |
 | `APP_URL` | `"http://localhost"` | Base URL for `TrustHosts`, signed URLs, and email links |
 | `APP_KEY` | `""` | 256-bit base64 key (`karu key:generate`) |
 | `APP_PREVIOUS_KEYS` | `""` | Comma-separated older keys for decryption rotation |
-| `APP_TIMEZONE` | `"UTC"` | IANA timezone for scheduler and `karu.dates.today()`/`local()` |
-| `APP_LOCALE` | `"en"` | Default fallback locale for `karu.i18n` |
 | `SERVER_HOST` / `SERVER_PORT` | `"127.0.0.1"` / `8000` | Bind address for `serve` |
 | `SERVER_WORKERS` / `WEB_CONCURRENCY` | `1` | Worker count checked by startup validation |
-| `SERVER_BODY_TIMEOUT` | `60s` | Request body read timeout |
-| `SERVER_SHUTDOWN_TIMEOUT` | `30s` | Graceful drain timeout |
-| `SERVER_MAX_BODY_BYTES` | `10485760` (10 MiB) | Default max non-upload request body |
-| `SERVER_MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Default max multipart upload body |
 | `TRUSTED_PROXIES` | `""` *(empty, fail-closed)* | Comma-separated proxy IPs/CIDRs (or `*` with warning) |
 
 ### Database, Cache, Redis & Session
@@ -153,61 +146,40 @@ All settings are read via `karu.config.read_env()` / `from_env(env)`. Durations 
 | --- | --- | --- |
 | `DB_URL` | `"sqlite+aiosqlite:///storage/karu.db"` | Relative SQLite paths resolve against `base_path` |
 | `DB_READ_URLS` | `""` | Comma-separated read replica URLs |
-| `DB_STICKY` | `true` | Pin reads to primary after a write in the same `UnitScope` |
-| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `5` / `10` | SQLAlchemy pool limits |
 | `REDIS_URL` | `""` | Default Redis URL (`karu[redis]`) |
-| `REDIS_MAX_CONNECTIONS` / `REDIS_POOL_TIMEOUT` | `50` / `5` | Blocking pool cap and wait timeout (seconds) |
-| `CACHE_DRIVER` | `"memory"` | `memory`, `database`, `file`, `failover`, `discard`, `redis` |
-| `CACHE_PREFIX` / `CACHE_URL` / `CACHE_PATH` | `"karu_cache"` / `""` / `<root>/storage/cache` | Cache namespace, Redis override, and file store path |
-| `SESSION_DRIVER` | `"cookie"` | `cookie`, `database`, `memory`, `file`, `redis` |
-| `SESSION_COOKIE` / `SESSION_LIFETIME` | `"karu_session"` / `7200s` | Cookie name and TTL |
-| `SESSION_SECURE_COOKIE` / `SESSION_HTTP_ONLY` / `SESSION_SAME_SITE` | `true` / `true` / `"lax"` | Cookie security attributes (`lax`, `strict`, `none`) |
-| `SESSION_DOMAIN` / `SESSION_PATH` | `""` / `"/"` | Cookie scope |
-| `SESSION_PREFIX` / `SESSION_FILES_PATH` | `"karu_sess:"` / `<root>/storage/sessions` | Redis prefix and file store directory |
+| `CACHE_DRIVER` / `CACHE_URL` | `"memory"` / `""` | `memory`, `database`, `file`, `failover`, `discard`, `redis`; optional Redis URL override |
+| `SESSION_DRIVER` / `SESSION_SECURE_COOKIE` | `"cookie"` / `true` | `cookie`, `database`, `memory`, `file`, `redis`; set `false` for local HTTP |
 
-### Queues, Broadcast, Storage, Mail, Features, Search, Workflows & AI
+### Drivers, Stores, Storage, Mail & Subsystems
 
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `QUEUE_DRIVER` | `"sync"` | `sync`, `memory`, `database`, `redis`, `discard` |
-| `QUEUE_DEFAULT` / `QUEUE_RETRY_AFTER` / `QUEUE_TIMEOUT` / `QUEUE_PREFIX` | `"default"` / `90s` / `60s` / `"karu_q:"` | Queue defaults and Redis prefix |
 | `BROADCAST_DRIVER` | `"local"` | `local`, `redis`, `log`, `null` |
-| `BROADCAST_REDIS_CONNECTION` / `BROADCAST_PREFIX` | `"default"` / `"karu_broadcast"` | Redis pub/sub connection and channel prefix |
-| `BROADCAST_OUTBOX_SIZE` / `BROADCAST_ALLOWED_ORIGINS` | `1024` / `""` | Per-socket frame cap and extra allowed WS origins |
-| `BROADCAST_HISTORY` / `BROADCAST_HISTORY_TTL` | `0` / `24h` | Per-channel replay buffer size (`0` = off) and TTL |
-| `BROADCAST_PRESENCE_TTL` / `BROADCAST_PRESENCE_HEARTBEAT` | `30s` / `10s` | Multi-node presence expiry and heartbeat interval |
-| `BROADCAST_QUEUE` / `BROADCAST_QUEUE_CONNECTION` | `""` | Queue settings for `broadcast_queued` events |
 | `FILESYSTEM_DISK` | `"local"` | Default disk (`local`, `public`, `s3`) |
-| `STORAGE_LOCAL_ROOT` / `STORAGE_PUBLIC_ROOT` | `"storage/app"` / `"storage/app/public"` | Local disk roots |
-| `STORAGE_LOCAL_URL` / `STORAGE_PUBLIC_URL` | `"/storage"` / `"/storage"` | URL prefixes or full CDN base URLs |
-| `STORAGE_PUBLIC_DRIVER` / `S3_PUBLIC_PREFIX` / `STORAGE_PUBLIC_CACHE_CONTROL` | `"local"` / `"public"` / `"public, max-age=3600"` | Public disk backend (`local` or `s3`) and cache header |
+| `STORAGE_PUBLIC_DRIVER` / `STORAGE_PUBLIC_URL` | `"local"` / `"/storage"` | Public disk backend (`local` or `s3`) and public/CDN base URL |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | `""` / `"us-east-1"` / `""` | S3-compatible bucket config (`karu[storage]`) |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_SESSION_TOKEN` | `""` | Explicit credentials (or ambient/IAM role if omitted) |
-| `S3_ALLOW_HTTP` / `S3_FORCE_PATH_STYLE` / `S3_CONNECT_TIMEOUT` / `S3_TIMEOUT` | `false` / unset / `10s` / `30s` | Local MinIO/RustFS flags and HTTP timeouts |
+| `S3_ALLOW_HTTP` / `S3_FORCE_PATH_STYLE` | `false` / unset | Local MinIO/RustFS flags |
 | `MAIL_MAILER` | `"log"` | `log`, `discard`, `memory`, `smtp` (`karu[mail]`) |
 | `MAIL_HOST` / `MAIL_PORT` / `MAIL_USE_TLS` / `MAIL_START_TLS` | `"127.0.0.1"` / `587` / `false` / `true` | SMTP server and TLS mode |
-| `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `""` / `""` / `"noreply@example.com"` / the brand's name, or `APP_NAME` | SMTP auth and default sender |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | `""` / `""` | SMTP credentials (sender name/address are runtime settings) |
+| `SETTINGS_STORE` | `"memory"` | `memory` or `database` (requires `settings_migration()`) |
 | `FEATURE_STORE` | `"memory"` | `memory` or `database` (requires `features_migration()`) |
-| `SEARCH_DRIVER` / `SEARCH_QUEUE` | `"null"` / `""` | `null`, `memory`, `database`, `pgvector`; optional async sync queue |
-| `WORKFLOW_STORE` / `WORKFLOW_QUEUE` | `"database"` / `""` | `database` (`workflows_migration()`) or `memory` |
-| `AI_MODEL` / `AI_CONVERSATION_STORE` / `AI_TRACE_CONTENT` / `AI_TIMEOUT` | `""` / `"database"` / `false` / `100.0` | Default Pydantic AI model, store (`conversations_migration()`), tracing, and timeout |
+| `SEARCH_DRIVER` | `"null"` | `null`, `memory`, `database`, `pgvector` |
+| `WORKFLOW_STORE` | `"database"` | `database` (`workflows_migration()`) or `memory` |
+| `AI_CONVERSATION_STORE` | `"database"` | `database` (`conversations_migration()`) or `memory` (`ai.model`, `ai.timeout`, `ai.trace_content` are runtime settings) |
 
-### Views, Inertia, CORS, Hashing, Logging, Metrics, Tracing & OpenAPI
+### Inertia SSR, CORS, Logging, Metrics, Tracing & OpenAPI
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `VIEWS_PATH` / `PUBLIC_PATH` | `"resources/views"` / `"public"` | Template and static asset directories |
-| `INERTIA_ROOT_VIEW` / `INERTIA_ENCRYPT_HISTORY` | `"app"` / unset | Root Jinja template and browser history encryption policy |
-| `INERTIA_SSR_ENABLED` / `INERTIA_SSR_URL` / `INERTIA_SSR_TIMEOUT` | `false` / `"http://127.0.0.1:13714/render"` / `2s` | React server-side rendering daemon |
-| `INERTIA_DEVTOOLS_HOSTS` | `""` | Allowed hosts for Inertia DevTools |
-| `CORS_ALLOWED_ORIGINS` / `CORS_ALLOWED_ORIGIN_PATTERNS` | `""` | Allowed origins (never `*` with `CORS_ALLOW_CREDENTIALS=true`) |
-| `CORS_ALLOWED_METHODS` / `CORS_ALLOWED_HEADERS` / `CORS_EXPOSED_HEADERS` / `CORS_ALLOW_CREDENTIALS` / `CORS_MAX_AGE` | `*` / `*` / `""` / `false` / `0` | CORS policy |
-| `HASH_DRIVER` / `HASH_MAX_CONCURRENCY` | `"argon2id"` / `4` | `argon2id` (`argon2`) or `bcrypt` (`karu[bcrypt]`) |
-| `HASH_TIME_COST` / `HASH_MEMORY_COST` / `HASH_PARALLELISM` / `HASH_BCRYPT_ROUNDS` | `3` / `65536` / `1` / `12` | Password hashing work factors |
-| `LOG_CHANNEL` / `LOG_LEVEL` / `LOG_PATH` / `LOG_DAYS` / `LOG_FORMAT` / `LOG_ACCESS_LEVEL` | `"stderr"` / `"INFO"` / `"storage/logs/karu.log"` / `14` / `""` / `""` | Structured logging settings |
-| `METRICS_ENABLED` / `METRICS_PATH` / `METRICS_AUTH_TOKEN` | `false` / `"/metrics"` / `""` | Prometheus exposition |
-| `TRACING_ENABLED` / `TRACING_SERVICE_NAME` / `TRACING_ENDPOINT` / `TRACING_SAMPLE_RATIO` / `TRACING_IGNORE_INCOMING_HEADERS` / `TRACING_HEADERS` | `false` / `"karu"` / `""` / `1.0` / `false` / `""` | OpenTelemetry tracing (`karu[otel]`) |
-| `OPENAPI_ENABLED` / `OPENAPI_TITLE` / `OPENAPI_VERSION` / `OPENAPI_PATH` / `OPENAPI_DOCS_PATH` / `OPENAPI_SCALAR_PATH` | `false` / `""` / `"1.0.0"` / `"/openapi.json"` / `"/docs"` / `"/scalar"` | OpenAPI 3.1 spec and interactive UIs |
+| `INERTIA_SSR_ENABLED` / `INERTIA_SSR_URL` | `false` / `"http://127.0.0.1:13714/render"` | React server-side rendering daemon |
+| `CORS_ALLOWED_ORIGINS` | `""` | Allowed browser origins (other CORS options live on `CORSConfig`) |
+| `LOG_CHANNEL` / `LOG_LEVEL` | `"stderr"` / `"INFO"` | Structured logging sink and minimum level |
+| `METRICS_ENABLED` / `METRICS_AUTH_TOKEN` | `false` / `""` | Prometheus exposition toggle and bearer token |
+| `TRACING_ENABLED` / `TRACING_ENDPOINT` / `TRACING_HEADERS` | `false` / `""` / `""` | OpenTelemetry tracing (`karu[otel]`) |
+| `OPENAPI_ENABLED` | `false` | Opt-in OpenAPI 3.1 spec and interactive UIs |
 
 ## Admin Panel (`karu-admin`)
 
@@ -256,7 +228,7 @@ uv run python main.py admin:setup
 
 - **First-run setup wizard:** While no admin exists (with the default `is_member` rule), `/admin` leads to `/admin/setup`. Run `admin:setup` to print a 30-minute signed link that creates or claims the first admin account, signs you in, and permanently closes `/admin/setup` (`404` thereafter).
 - **Model CRUD:** Search, sort, paginate, create, edit, soft-delete, and restore listed `Resource` models. Columns marked `info=orm.HIDDEN` and `orm.EncryptedText` are never queried, shown, or edited.
-- **Operational pages (`can_operate`):** "Needs attention" overview, failed queue jobs (inspect/retry/delete), scheduled tasks (next run, late detection, run now), durable workflows (inspect/retry/cancel), cache stores (clear), feature flags (override/reset), and audit history.
+- **Operational pages (`can_operate`):** "Needs attention" overview, failed queue jobs (inspect/retry/delete), scheduled tasks (next run, late detection, run now), durable workflows (inspect/retry/cancel), cache stores (clear), feature flags (override/reset), runtime settings (edit/reset), and audit history.
 - **Admin CLI commands:**
   - `admin:setup` — print a 30-minute one-time signed link to create or claim the first admin in the browser
   - `admin:grant <email>` — grant panel access (offers to create the user if missing, for `orm.Model` apps)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -117,10 +118,7 @@ async def test_env_config_wiring_for_features_workflow_and_search(tmp_path: Path
             "DB_URL": f"sqlite+aiosqlite:///{db_path}",
             "FEATURE_STORE": "database",
             "WORKFLOW_STORE": "database",
-            "WORKFLOW_QUEUE": "workflows",
             "SEARCH_DRIVER": "memory",
-            "SEARCH_QUEUE": "indexing",
-            "TRACING_SAMPLE_RATIO": "0.25",
             "TRACING_HEADERS": "Authorization=Bearer tok, X-Env=prod",
         }
     )
@@ -128,10 +126,10 @@ async def test_env_config_wiring_for_features_workflow_and_search(tmp_path: Path
     assert isinstance(cfg.features, FeaturesConfig)
     assert isinstance(cfg.search, SearchConfig)
     assert isinstance(cfg.workflow, WorkflowConfig)
-    assert cfg.tracing.sample_ratio == 0.25
+    assert cfg.tracing.sample_ratio == 1.0
     assert cfg.tracing.headers == {"Authorization": "Bearer tok", "X-Env": "prod"}
-    assert cfg.search.queue == "indexing"
-    assert cfg.workflow.queue == "workflows"
+    assert cfg.search.queue == ""
+    assert cfg.workflow.queue == ""
 
     app = App(
         Options(
@@ -192,13 +190,19 @@ def test_tracing_env_passes_sample_ratio_and_headers_to_otel_config(
     env = read_testing_env(
         {
             "TRACING_ENABLED": "true",
-            "TRACING_SERVICE_NAME": "billing",
             "TRACING_ENDPOINT": "https://otel.example.com/v1/traces",
-            "TRACING_SAMPLE_RATIO": "0.5",
             "TRACING_HEADERS": "x-api-key=secret123",
         }
     )
-    app = App(Options(env=env))
+    app = App(
+        Options(
+            env=env,
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg,
+                tracing=dataclasses.replace(cfg.tracing, service_name="billing", sample_ratio=0.5),
+            ),
+        )
+    )
     assert len(captured) == 1
     assert captured[0].service_name == "billing"
     assert captured[0].otlp_endpoint == "https://otel.example.com/v1/traces"
@@ -391,7 +395,10 @@ async def test_workflow_queue_default_and_subclass_override() -> None:
     mem_queue = MemoryDriver()
     app = App(
         Options(
-            env=read_testing_env({"QUEUE_DRIVER": "memory", "WORKFLOW_QUEUE": "workflows"}),
+            env=read_testing_env({"QUEUE_DRIVER": "memory"}),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, workflow=dataclasses.replace(cfg.workflow, queue="workflows")
+            ),
             queue_connections={"memory": mem_queue},
             workflows=(_DefaultQueueWf, _PriorityQueueWf),
         )

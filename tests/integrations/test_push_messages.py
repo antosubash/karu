@@ -98,8 +98,15 @@ def test_messages_that_cannot_be_sent_are_refused() -> None:
 
 
 async def test_a_browser_can_read_it_and_the_push_service_can_check_who_sent_it(url: str) -> None:
+    import dataclasses
+
     browser = Browser("phone")
-    async with push_site(url, {"MAIL_FROM_ADDRESS": "shop@orders.dev"}) as site:
+    async with push_site(
+        url,
+        configure=lambda cfg, _: dataclasses.replace(
+            cfg, mail=dataclasses.replace(cfg.mail, from_address="shop@orders.dev")
+        ),
+    ) as site:
         await site.app.push.subscribe(site.ann, browser.data)
         earliest = int(now().timestamp()) + 12 * 3600
         with site.client.fake_http() as http:
@@ -138,19 +145,32 @@ def _coordinates(public: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("env", "contact"),
+    ("env", "from_address", "contact"),
     [
-        ({}, "https://shop.test"),
-        ({"MAIL_FROM_ADDRESS": "me@localhost"}, "https://shop.test"),
-        ({"APP_URL": "http://localhost:8000"}, None),
+        ({}, None, "https://shop.test"),
+        ({}, "me@localhost", "https://shop.test"),
+        ({"APP_URL": "http://localhost:8000"}, None, None),
     ],
 )
-def test_the_contact_is_a_real_address(env: dict[str, str], contact: str | None) -> None:
+def test_the_contact_is_a_real_address(
+    env: dict[str, str], from_address: str | None, contact: str | None
+) -> None:
+    import dataclasses
+
     from push_helpers import push_options
 
     from karu.notification.push.manager import _contact
 
-    assert _contact(App(push_options(env))) == contact
+    configure = (
+        (
+            lambda cfg, _: dataclasses.replace(
+                cfg, mail=dataclasses.replace(cfg.mail, from_address=from_address)
+            )
+        )
+        if from_address is not None
+        else None
+    )
+    assert _contact(App(push_options(env, configure=configure))) == contact
 
 
 async def test_devices_that_are_gone_are_deleted_and_the_others_get_it(url: str) -> None:

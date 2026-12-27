@@ -32,16 +32,25 @@ MANIFEST_PATH = STARTER_ROOT / "public" / "build" / "manifest.json"
 
 
 def _starter_opts(db_file: Path):
-    return create_options(
+    import dataclasses
+
+    opts = create_options(
         env=read_testing_env(
             {
-                "APP_NAME": "Karu Starter",
                 "APP_KEY": generate_key(),
                 "DB_URL": f"sqlite+aiosqlite:///{db_file}",
                 "SESSION_SECURE_COOKIE": "false",
             }
         )
     )
+    prev = opts.configure
+
+    def _configure(cfg, env):
+        updated = prev(cfg, env) if prev is not None else None
+        base = updated if updated is not None else cfg
+        return dataclasses.replace(base, app=dataclasses.replace(base.app, name="Karu Starter"))
+
+    return dataclasses.replace(opts, configure=_configure)
 
 
 def _is_valid_app_key(raw: str | None) -> bool:

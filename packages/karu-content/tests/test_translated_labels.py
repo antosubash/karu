@@ -48,7 +48,11 @@ def _app(locales: Path) -> Options:
         encoding="utf-8",
     )
     package = ContentPackage(can_edit=anyone, collections=(_GUIDES,), subscribe_throttle=None)
-    return replace(app_options(package), locales_path=str(locales))
+    return replace(
+        app_options(package),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="Karu Test")),
+        locales_path=str(locales),
+    )
 
 
 async def test_public_pages_and_feeds_show_translated_names(tmp_path: Path) -> None:

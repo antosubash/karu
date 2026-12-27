@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import socket
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
@@ -54,7 +55,10 @@ async def test_concurrent_multi_app_isolation() -> None:
 
         app = App(
             Options(
-                env=read_testing_env({"APP_NAME": name, "APP_KEY": key}),
+                env=read_testing_env({"APP_KEY": key}),
+                configure=lambda cfg, _: dataclasses.replace(
+                    cfg, app=dataclasses.replace(cfg.app, name=name)
+                ),
                 routes=Routes(web=web),
                 services=(_TenantTag(f"svc-{name}"),),
                 logger=create_logger(LogConfig(channel="stderr"), env="testing", stream=stream),
@@ -99,7 +103,10 @@ async def test_streaming_body_overflow_returns_413() -> None:
 
     app = App(
         Options(
-            env=read_testing_env({"SERVER_MAX_BODY_BYTES": "10"}),
+            env=read_testing_env(),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, server=dataclasses.replace(cfg.server, max_body_bytes=10)
+            ),
             routes=Routes(api=api),
         )
     )
@@ -123,7 +130,10 @@ async def test_slowloris_per_chunk_timeout_returns_408() -> None:
 
     app = App(
         Options(
-            env=read_testing_env({"SERVER_BODY_TIMEOUT": "0.05"}),
+            env=read_testing_env(),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, server=dataclasses.replace(cfg.server, body_timeout=0.05)
+            ),
             routes=Routes(api=api),
         )
     )

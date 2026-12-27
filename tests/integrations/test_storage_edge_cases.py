@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 from collections.abc import AsyncIterator, Callable
 from datetime import timedelta
@@ -41,14 +42,28 @@ _MINUTE = timedelta(minutes=1)
 _HUGE_NUMBER = "9" * 5000
 
 
-def _app(routes: Callable[[Router], object], tmp_path: Path, **env: str) -> App:
-    values = {
-        "APP_KEY": generate_key(),
-        "STORAGE_LOCAL_ROOT": str(tmp_path / "private"),
-        "STORAGE_PUBLIC_ROOT": str(tmp_path / "public"),
-        **env,
+def _app(
+    routes: Callable[[Router], object],
+    tmp_path: Path,
+    filesystems: dict[str, Any] | None = None,
+    /,
+    **env: str,
+) -> App:
+    values = {"APP_KEY": generate_key(), **env}
+    fs_overrides: dict[str, Any] = {
+        "local_root": str(tmp_path / "private"),
+        "public_root": str(tmp_path / "public"),
+        **(filesystems or {}),
     }
-    return App(Options(env=read_testing_env(values), routes=Routes(api=routes, api_prefix="")))
+    return App(
+        Options(
+            env=read_testing_env(values),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, filesystems=dataclasses.replace(cfg.filesystems, **fs_overrides)
+            ),
+            routes=Routes(api=routes, api_prefix=""),
+        )
+    )
 
 
 class Wrapper:
@@ -114,7 +129,7 @@ async def test_storage_url_settings_set_the_prefix_and_the_host(tmp_path: Path) 
     app = _app(
         routes,
         tmp_path,
-        STORAGE_LOCAL_URL="/private",
+        {"local_url": "/private"},
         STORAGE_PUBLIC_URL="https://files.example.com/storage/",
     )
     async with TestClient(app) as client:

@@ -15,7 +15,15 @@ from karu import App, Options
 from karu.config import read_env
 from karu.console import Console
 
-_CLEAN_KEYS = ("APP_NAME", "APP_ENV", "APP_DEBUG", "APP_KEY", "DB_URL", "KARU_APP")
+_CLEAN_KEYS = (
+    "APP_URL",
+    "APP_ENV",
+    "APP_DEBUG",
+    "APP_KEY",
+    "CACHE_DRIVER",
+    "DB_URL",
+    "KARU_APP",
+)
 
 
 @pytest.fixture
@@ -26,7 +34,9 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _write_app(root: Path, name: str = "ledgerish") -> None:
     root.mkdir(parents=True, exist_ok=True)
-    (root / ".env").write_text(f"APP_NAME={name}\nAPP_ENV=local\n", encoding="utf-8")
+    (root / ".env").write_text(
+        f"APP_URL=https://{name}.example\nAPP_ENV=local\nCACHE_DRIVER=file\n", encoding="utf-8"
+    )
     (root / "main.py").write_text(
         "import karu\n\nraise SystemExit(karu.run(karu.Options()))\n", encoding="utf-8"
     )
@@ -41,7 +51,7 @@ def test_options_base_path_selects_the_env_file(
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     app = App(Options(base_path=str(app_root)))
-    assert app.config.app.name == "ledgerish"
+    assert app.config.app.url == "https://ledgerish.example"
     assert app.env.root == app_root.resolve()
     assert app.env.dotenv_path == (app_root / ".env").resolve()
 
@@ -57,7 +67,7 @@ def test_relative_sqlite_url_is_anchored_at_the_app_root(tmp_path: Path, clean_e
     url = app.config.database.url.get_secret_value()
     assert url == f"sqlite+aiosqlite:///{tmp_path.resolve()}/storage/x.db"
     # The framework default is anchored too.
-    (tmp_path / ".env").write_text("APP_NAME=x\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("APP_ENV=local\n", encoding="utf-8")
     default_url = App(Options(base_path=str(tmp_path))).config.database.url.get_secret_value()
     assert default_url == f"sqlite+aiosqlite:///{tmp_path.resolve()}/storage/karu.db"
 
@@ -78,7 +88,7 @@ def test_run_from_another_directory_reads_the_entry_scripts_env(tmp_path: Path) 
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60, check=False,
     )  # fmt: skip
     assert proc.returncode == 0, proc.stderr
-    assert "ledgerish" in proc.stdout
+    assert "file" in proc.stdout
     assert "local" in proc.stdout
     assert str((app_root / ".env").resolve()) in proc.stdout.replace("\n", "")
 

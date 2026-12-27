@@ -9,13 +9,12 @@ uv add 'karu[ai]' 'pydantic-ai-slim[anthropic]'
 ```
 
 ```dotenv
-AI_MODEL=anthropic:claude-sonnet-5-6
 ANTHROPIC_API_KEY=...
 ```
 
-The app refuses to start when the model's provider is unknown or its package is not installed. A missing key, or a model name the provider doesn't have, is only found when the first request is made.
+Set the model via `Options(ai_model="anthropic:claude-sonnet-5-6")` or the `"ai.model"` runtime setting (e.g. via `karu.settings` or `/admin/settings`). The app refuses to start when the configured model's provider is unknown or its package is not installed. A missing key, or a model name the provider doesn't have, is only found when the first request is made.
 
-A model on your own machine works too, for example `AI_MODEL=ollama:qwen3` with `OLLAMA_BASE_URL=http://localhost:11434/v1` (install `pydantic-ai-slim[openai]`).
+A model on your own machine works too, for example `Options(ai_model="ollama:qwen3")` (or `"ai.model"` set to `"ollama:qwen3"`) with `OLLAMA_BASE_URL=http://localhost:11434/v1` (install `pydantic-ai-slim[openai]`).
 
 ## Agents
 
@@ -55,11 +54,11 @@ print(result.output)
 
 What `ai.Karu()` does:
 
-- **Model.** The agent uses `AI_MODEL`, or `Options(ai_model=...)`, which takes a name, a Pydantic AI model, or a function of the app that returns either. An agent that names a model of its own keeps it.
+- **Model.** The agent uses `Options(ai_model=...)` (a name, a Pydantic AI model, or a function of the app that returns either) or the `"ai.model"` runtime setting. An agent that names a model of its own keeps it.
 - **Keys.** API keys and base URLs come from the app's environment, including `.env`. Providers that need more than a key and a URL (Azure, Bedrock, Vertex AI) read the process environment. Build such a model yourself in `Options(ai_model=...)` to configure it in code.
-- **Time limit.** One request to a model may take `AI_TIMEOUT` seconds, streaming included (100 by default, `0` for no limit). A request that takes longer raises `pydantic_ai.ModelRequestTimeout`. A `request_timeout` in the agent's or a model's own settings wins. With a `FallbackModel`, set it on every model or on none; a mix raises `AIError` unless `AI_TIMEOUT` is `0` or the agent sets one. A run makes one request for each round of tool calls, so bound the whole run with `timeout=` when that matters. A queue worker runs one job at a time by default, so give it `--concurrency` when jobs wait for models.
+- **Time limit.** One request to a model may take `"ai.timeout"` seconds (default `100.0`, `0` for no limit), streaming included. A request that takes longer raises `pydantic_ai.ModelRequestTimeout`. A `request_timeout` in the agent's or a model's own settings wins. With a `FallbackModel`, set it on every model or on none; a mix raises `AIError` unless `"ai.timeout"` is `0` or the agent sets one. A run makes one request for each round of tool calls, so bound the whole run with `timeout=` when that matters. A queue worker runs one job at a time by default, so give it `--concurrency` when jobs wait for models.
 - **Transactions.** When a run starts inside an open transaction, its tools run one after another, because they share one connection.
-- **Tracing.** Runs, model requests, and tool calls become spans of the app's own OpenTelemetry tracer. Prompts, answers and the text of errors are left out unless you set `AI_TRACE_CONTENT=true`, which sends them without redaction. Any other tracer gets one `ai.run` span for each run.
+- **Tracing.** Runs, model requests, and tool calls become spans of the app's own OpenTelemetry tracer. Prompts, answers and the text of errors are left out unless you set the `"ai.trace_content"` runtime setting to `True` (or `AIConfig(trace_content=True)`), which sends them without redaction. Any other tracer gets one `ai.run` span for each run.
 
 The agent looks these up when a run starts, so it can live at module level and be shared by several apps.
 

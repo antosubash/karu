@@ -7,6 +7,7 @@ import base64
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -429,7 +430,10 @@ async def test_the_providers_response_never_reaches_the_browser(
 
 
 async def test_debug_mode_says_why_a_request_got_no_response(start: ClientFactory) -> None:
-    client = await start({"APP_DEBUG": "true", "AI_TIMEOUT": "0.05"})
+    client = await start(
+        {"APP_DEBUG": "true"},
+        configure=lambda cfg, _: replace(cfg, ai=replace(cfg.ai, timeout=0.05)),
+    )
     with client.fake_ai(FunctionModel(stream_function=_slow)):
         failed = await client.post("/chat", json=_body("hi"), headers=ADA)
     [error] = [e for e in _events(failed.text) if e["type"] == "error"]

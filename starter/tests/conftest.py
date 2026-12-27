@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import AsyncGenerator
 
 import pytest
 
 from app.bootstrap import STARTER_ROOT, create_options
-from karu.config import read_testing_env
+from karu.config import Config, Env, read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient
 
@@ -17,10 +18,17 @@ async def client() -> AsyncGenerator[TestClient]:
     """A client for the real application, configured for testing."""
     values = {
         "APP_KEY": generate_key(),
-        # Not UTC, so that a test notices a time that is not converted to local time.
-        "APP_TIMEZONE": "Asia/Kolkata",
         "SESSION_SECURE_COOKIE": "false",
     }
     env = read_testing_env(values, root=STARTER_ROOT)
-    async with TestClient(create_options(env)) as test_client:
+    opts = create_options(env)
+    prev = opts.configure
+
+    def _configure(cfg: Config, env_: Env) -> Config:
+        updated = prev(cfg, env_) if prev is not None else None
+        base = updated if updated is not None else cfg
+        # Not UTC, so that a test notices a time that is not converted to local time.
+        return dataclasses.replace(base, app=dataclasses.replace(base.app, timezone="Asia/Kolkata"))
+
+    async with TestClient(dataclasses.replace(opts, configure=_configure)) as test_client:
         yield test_client

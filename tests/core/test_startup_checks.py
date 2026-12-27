@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import logging
 import re
@@ -78,14 +79,14 @@ def test_misspelled_settings_are_named() -> None:
             "API_TIMEOUT_MS": "5000",
             "API_TIMEOUT": "5",
             "DDB_URL": "x",
-            "AI_TIMOUT": "5",
+            "MAIL_POR": "25",
         }
     )
     assert dict(misspelled_settings(env)) == {
         "QUEUE_DRVER": "QUEUE_DRIVER",
         "DB_URl": "DB_URL",
         "APP_URI": "APP_URL",
-        "AI_TIMOUT": "AI_TIMEOUT",
+        "MAIL_POR": "MAIL_PORT",
     }
 
 
@@ -125,23 +126,35 @@ def test_an_app_env_of_its_own_is_left_alone(app_env: str, tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize(
-    ("setting", "module"),
+    ("setting", "module", "options"),
     [
-        ({"CACHE_DRIVER": "redis", "REDIS_URL": "redis://localhost"}, "redis"),
-        ({"MAIL_MAILER": "smtp"}, "aiosmtplib"),
-        ({"HASH_DRIVER": "bcrypt"}, "bcrypt"),
-        ({"DB_URL": "postgresql://localhost/app"}, "psycopg"),
+        ({"CACHE_DRIVER": "redis", "REDIS_URL": "redis://localhost"}, "redis", {}),
+        ({"MAIL_MAILER": "smtp"}, "aiosmtplib", {}),
+        (
+            {},
+            "bcrypt",
+            {
+                "configure": lambda cfg, _: dataclasses.replace(
+                    cfg, hashing=dataclasses.replace(cfg.hashing, driver="bcrypt")
+                )
+            },
+        ),
+        ({"DB_URL": "postgresql://localhost/app"}, "psycopg", {}),
     ],
 )
 def test_a_missing_extra_stops_the_app(
-    setting: dict[str, str], module: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    setting: dict[str, str],
+    module: str,
+    options: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     find = importlib.util.find_spec
     monkeypatch.setattr(
         importlib.util, "find_spec", lambda name, *a: None if name == module else find(name, *a)
     )
     with pytest.raises(StartupError, match=rf"needs the '{module}' package.*karu\["):
-        _app(setting, tmp_path)
+        _app(setting, tmp_path, **options)
 
 
 def test_risky_production_settings_warn(tmp_path: Path) -> None:

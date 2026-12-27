@@ -165,8 +165,8 @@ async def test_config_env_aggregation_immutability_and_scope(
                 "KARU_ONLY_DOTENV=from-file",
                 "KARU_OVERRIDE_ME=from-file",
                 "SERVER_PORT=not-an-int",
-                "SERVER_BODY_TIMEOUT=bad-dur",
-                "DB_STICKY=maybe",
+                "APP_DEBUG=maybe",
+                "METRICS_ENABLED=maybe",
                 "QUEUE_RETRY_AFTER=2.5m",
                 "QUEUE_TIMEOUT=500ms",
                 "CORS_ALLOWED_ORIGINS=https://a.example, https://b.example",
@@ -196,7 +196,8 @@ async def test_config_env_aggregation_immutability_and_scope(
     cfg = config.from_env(env)
     assert len(env.errors) == 3
     assert cfg.server.port == 8000
-    assert cfg.server.body_timeout == 60.0
+    assert cfg.app.debug is False
+    assert cfg.metrics.enabled is False
     assert cfg.server.trusted_proxies == ()
     assert cfg.database.sticky is True
     assert cfg.hashing.max_concurrency == 4
@@ -204,9 +205,9 @@ async def test_config_env_aggregation_immutability_and_scope(
     assert isinstance(cfg.app.key, SecretStr)
     assert "super-secret-placeholder" not in repr(cfg.app.key)
 
-    test_env = config.read_testing_env({"APP_NAME": "TestApp"})
+    test_env = config.read_testing_env({"APP_URL": "https://test.example"})
     test_cfg = config.from_env(test_env)
-    assert test_cfg.app.name == "TestApp"
+    assert test_cfg.app.url == "https://test.example"
     assert test_cfg.app.env == "testing"
     assert test_cfg.log.channel == "discard"
 

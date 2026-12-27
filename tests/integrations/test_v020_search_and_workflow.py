@@ -244,6 +244,8 @@ async def test_search_model_auto_sync_direct_and_without_syncing(tmp_path: Path)
 
 
 async def test_search_model_auto_sync_queued(tmp_path: Path) -> None:
+    import dataclasses
+
     db_path = tmp_path / "search_sync_q.db"
     mem_queue = MemoryDriver()
     app = App(
@@ -253,8 +255,10 @@ async def test_search_model_auto_sync_queued(tmp_path: Path) -> None:
                     "DB_URL": f"sqlite+aiosqlite:///{db_path}",
                     "QUEUE_DRIVER": "memory",
                     "SEARCH_DRIVER": "memory",
-                    "SEARCH_QUEUE": "search-idx",
                 }
+            ),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, search=dataclasses.replace(cfg.search, queue="search-idx")
             ),
             queue_connections={"memory": mem_queue},
             migrations=(Migration("001_products", up=_products_up),),
@@ -399,6 +403,8 @@ async def test_search_direct_sync_defers_until_commit_and_honors_rollback(tmp_pa
 
 @pytest.mark.parametrize("queue_name", ["", "search-restore"])
 async def test_search_soft_delete_and_restore_auto_sync(tmp_path: Path, queue_name: str) -> None:
+    import dataclasses
+
     db_path = tmp_path / f"search_soft_{queue_name or 'direct'}.db"
     mem_queue = MemoryDriver()
     env_overrides: dict[str, str] = {
@@ -406,11 +412,18 @@ async def test_search_soft_delete_and_restore_auto_sync(tmp_path: Path, queue_na
         "QUEUE_DRIVER": "memory",
         "SEARCH_DRIVER": "memory",
     }
-    if queue_name:
-        env_overrides["SEARCH_QUEUE"] = queue_name
     app = App(
         Options(
             env=read_testing_env(env_overrides),
+            configure=(
+                (
+                    lambda cfg, _: dataclasses.replace(
+                        cfg, search=dataclasses.replace(cfg.search, queue=queue_name)
+                    )
+                )
+                if queue_name
+                else None
+            ),
             queue_connections={"memory": mem_queue},
             migrations=(Migration("001_soft_products", up=_soft_products_up),),
             searchable_models=(_SoftProduct,),

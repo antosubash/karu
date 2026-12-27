@@ -180,6 +180,7 @@
           if (match) {
             item.label = match.title;
             labelInput.value = match.title;
+            labelInput.dispatchEvent(new Event("input"));
           }
         }
         setDirty(true);

@@ -22,7 +22,8 @@ class MailConfig:
     use_tls: bool = False
     start_tls: bool = True
     from_address: str = "noreply@example.com"
-    from_name: str = "Karu"
+    #: ``None``: the name of the app's brand, which is ``APP_NAME`` unless the brand has its own.
+    from_name: str | None = None
 
 
 def mail_from_env(env: Env) -> MailConfig:

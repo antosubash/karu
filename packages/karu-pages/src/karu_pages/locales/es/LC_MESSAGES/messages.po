@@ -2054,3 +2054,18 @@ msgstr "Marcador"
 
 msgid "That time has passed. Choose a later one."
 msgstr "Esa hora ya ha pasado. Elige una posterior."
+
+msgid "Synced section: {name}"
+msgstr "Sección sincronizada: {name}"
+
+msgid "Header or footer: {name}"
+msgstr "Cabecera o pie: {name}"
+
+msgid "No page, synced section, header or footer of the builder uses it. Other places, such as articles, are not checked."
+msgstr "Ninguna página, sección sincronizada, cabecera ni pie del constructor la usa. No se revisan otros lugares, como los artículos."
+
+msgid "{names} and {count} more"
+msgstr "{names} y {count} más"
+
+msgid "It will go missing from: {names}."
+msgstr "Dejará de verse en: {names}."

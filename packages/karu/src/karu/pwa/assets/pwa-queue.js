@@ -3,6 +3,7 @@
  *   <form method="post" data-pwa-queue>             is kept when the server can't be reached
  *   <form method="post" data-pwa-queue="New order"> the same, with a label for your own list
  *   <form method="post" data-pwa-queue data-pwa-keep> is not emptied once it is kept
+ *   <form method="post" data-pwa-logout>            asks before it deletes forms that wait
  *   <input data-pwa-private>                        a form with this is never kept
  *   <p data-pwa-queue-status="waiting" hidden>      shows while forms are waiting; also "expired",
  *                                                   "sent", "refused" and "failed"
@@ -527,13 +528,17 @@
    *  does any form when the login of its page is over, because the server would refuse it. */
   async function holdOrPass(form, button, data, known) {
     // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
-    if (held.delete(form) && navigator.onLine && !known) return submit(form, button, data);
-    const answer = known ?? (await askServer());
+    const isSecond = held.delete(form) && navigator.onLine && !known;
+    const answer = isSecond ? "ready" : (known ?? (await askServer()));
     const isFilled = hasInput(form);
     // A form without a token needs no login, and one without input has nothing to lose.
     const needsLogin = isFilled && canTell() && form.elements.namedItem("_token") !== null;
     const canStay = form.isConnected && (answer === null || (answer === "ended" && needsLogin));
-    if (!canStay) return submit(form, button, data);
+    if (!canStay) {
+      const isLogout = answer === "ready" && form.matches("[data-pwa-logout]");
+      if (isLogout && pwa.confirmLogout && !(await pwa.confirmLogout())) return;
+      return submit(form, button, data);
+    }
     if (answer === null) held.add(form);
     pwa.lastForm = { form, button, reason: answer ?? (isFilled ? "failed" : "nothing") };
     setFailed(true);

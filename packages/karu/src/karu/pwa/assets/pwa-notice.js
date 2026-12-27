@@ -54,12 +54,54 @@
   const dialog = make("dialog", {}, title, nothing, items, done);
   dialog.setAttribute("aria-labelledby", "title");
 
+  // The question before a logout, which deletes the forms
+
+  const unsent = make("p", { id: "unsent", role: "status" });
+  const sendNow = button(texts.sendNow, () => quietly(sendAll), "main");
+  const look = button(texts.show, () => {
+    question.close();
+    quietly(pwa.showQueue);
+  });
+  const leave = button(texts.logOut, () => question.close("yes"));
+  const stay = button(texts.cancel, () => question.close());
+  const choices = make("div", { className: "actions" }, sendNow, look, leave, stay);
+  const heading = make("h2", { id: "question" }, texts.logOutTitle);
+  const question = make("dialog", {}, heading, unsent, choices);
+  question.setAttribute("aria-labelledby", "question");
+  question.setAttribute("aria-describedby", "unsent");
+
+  async function sendAll() {
+    sendNow.disabled = true;
+    try {
+      await pwa.ask({ type: "karu:queue", action: "send" });
+      if (!(await pwa.queued()).length) return question.close("yes");
+    } finally {
+      sendNow.disabled = false;
+      unsent.textContent = texts.notAll;
+    }
+  }
+
+  const hasForms = ({ waiting, refused }) => waiting > 0 || refused > 0;
+
+  /** Ask before a logout, if it would delete forms. Resolves to whether to log out. */
+  pwa.confirmLogout = async () => {
+    if (question.open) return false;
+    const { queue } = pwa.state;
+    if (!hasForms(queue)) return true;
+    unsent.textContent = texts.unsent;
+    sendNow.hidden = !queue.waiting;
+    question.returnValue = "";
+    question.showModal();
+    await new Promise((closed) => question.addEventListener("close", closed, { once: true }));
+    return question.returnValue === "yes";
+  };
+
   const host = make("div");
   host.dataset.karuPwaNotice = "";
   host.hidden = true; // until its styles are there
   const styles = make("link", { rel: "stylesheet", href: dataset.styles });
   styles.addEventListener("load", () => (host.hidden = false));
-  host.attachShadow({ mode: "open" }).append(styles, notice, dialog);
+  host.attachShadow({ mode: "open" }).append(styles, notice, dialog, question);
 
   // What to say
 
@@ -111,10 +153,10 @@
     login.hidden = why !== "ended";
     resend.hidden = name !== "failed" || !pwa.lastForm?.form.isConnected;
     const isOwn = ["sent", "open", "settled", "failed"].includes(name);
-    show.hidden = isOwn || !(queue.waiting || queue.refused);
+    show.hidden = isOwn || !hasForms(queue);
     reload.hidden = !["sent", "expired"].includes(name);
     for (const element of document.querySelectorAll("[data-pwa-queue-open]")) {
-      element.hidden = !(queue.waiting || queue.refused);
+      element.hidden = !hasForms(queue);
     }
     if (dialog.open) quietly(fill);
   }

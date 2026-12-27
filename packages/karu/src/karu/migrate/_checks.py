@@ -84,7 +84,7 @@ def _slow_queue(_conn: Any, inspector: sa.Inspector, table: str) -> list[str]:
             "the first time,"
         )
     return [
-        f"Table {table!r}: its indexes are from Karu 0.0.8 or older, and the queue slows down when "
+        f"Table {table!r}: its indexes are from Karu 0.0.9 or older, and the queue slows down when "
         f"many jobs wait. Add a migration that calls {call} from karu.queue again. It keeps the "
         "jobs and only changes the indexes."
     ]

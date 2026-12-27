@@ -25,8 +25,8 @@ async def db(db_url: str) -> AsyncGenerator[DB]:
         await database.close()
 
 
-def _jobs_of_008(bp: Blueprint) -> None:
-    """The table as Karu 0.0.8 made it."""
+def _jobs_of_009(bp: Blueprint) -> None:
+    """The table as Karu 0.0.9 made it."""
     bp.id()
     bp.string("queue", 128)
     bp.text("payload")
@@ -50,7 +50,7 @@ async def test_taking_a_job_never_reads_the_whole_table(
     db: DB, upgraded: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if upgraded:
-        await Schema(db).create("jobs", _jobs_of_008)
+        await Schema(db).create("jobs", _jobs_of_009)
     await create_queue_tables(Schema(db))
     driver = DatabaseDriver(db)
     await driver.bulk(_envelopes(5000))  # they all become available at the same moment
@@ -92,7 +92,7 @@ async def _pop(driver: DatabaseDriver) -> JobEnvelope:
 
 
 async def test_an_older_jobs_table_is_found_and_upgraded_with_its_jobs(db: DB) -> None:
-    await Schema(db).create("jobs", _jobs_of_008)
+    await Schema(db).create("jobs", _jobs_of_009)
     await DatabaseDriver(db).bulk(_envelopes(3))
     [problem] = await find_problems(db)
     assert "create_queue_tables(schema)" in problem
@@ -106,7 +106,7 @@ async def test_an_older_jobs_table_is_found_and_upgraded_with_its_jobs(db: DB) -
 
 
 async def test_an_older_jobs_table_works_before_it_is_upgraded(db: DB) -> None:
-    await Schema(db).create("jobs", _jobs_of_008)
+    await Schema(db).create("jobs", _jobs_of_009)
     driver = DatabaseDriver(db)
     await driver.bulk(_envelopes(2))
     assert [(await _pop(driver)).payload["n"] for _ in range(2)] == [0, 1]

@@ -52,7 +52,7 @@ async def create_queue_tables(
 ) -> None:
     """Create the jobs, failed_jobs and job_batches tables, or what is missing of them.
 
-    Tables that exist keep their rows. A jobs table from Karu 0.0.8 or older gets the indexes that
+    Tables that exist keep their rows. A jobs table from Karu 0.0.9 or older gets the indexes that
     keep a long queue fast.
     """
     jobs = validate_identifier(jobs_table)

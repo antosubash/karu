@@ -67,6 +67,8 @@ export interface KaruPwa extends EventTarget {
     id?: string;
   }): Promise<string>;
   /** The forms of this person that wait or were refused. */
+  /** Ask before a logout deletes forms that aren't sent. Resolves to whether to go on. */
+  confirmLogout?(): Promise<boolean>;
   queued(): Promise<QueuedForm[]>;
   discard(id: string): Promise<void>;
   retry(id: string): Promise<void>;

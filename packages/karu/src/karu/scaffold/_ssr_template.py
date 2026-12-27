@@ -132,6 +132,17 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 .warning { color: var(--karu-warning); background: var(--karu-warning-surface); }
 .problem { color: var(--karu-danger); background: var(--karu-danger-surface); }
 
+/* Tables. Put a wide one in <div class="scroll">, so that it scrolls and not the page. */
+:where(table) { width: 100%; margin-block: 0 1rem; border-collapse: collapse; }
+:where(th, td) {
+  padding: .6rem .75rem; text-align: start; vertical-align: top;
+  border-block-end: 1px solid var(--karu-border);
+}
+:where(th, td):first-child { padding-inline-start: 0; }
+:where(th, td):last-child { padding-inline-end: 0; }
+:where(th) { font-weight: 600; color: var(--karu-ink-muted); }
+.scroll { overflow-x: auto; }
+
 /* The installed app. Its button is at the end of the page, so nothing moves when it shows. */
 .install { margin-block: 2rem 0; }
 .install.muted { display: flex; align-items: center; gap: .5rem; }

@@ -12,7 +12,7 @@ import pytest
 
 from karu import App, Options
 from karu._boot_checks import misspelled_settings, warn_risky_settings, warn_setting_names
-from karu._boot_state_checks import warn_about_state
+from karu._boot_state_checks import _reason, warn_about_state
 from karu._internal.errors import StartupError
 from karu.config._known import KNOWN_SETTINGS
 from karu.config.env import Env, read_testing_env
@@ -270,3 +270,9 @@ def test_a_driver_on_the_default_database_or_failover_needs_its_extra(
 
 def test_openai_variables_are_not_typos() -> None:
     assert not list(misspelled_settings(Env({"OPENAI_API_VERSION": "x", "OPENAI_VERSION": "x"})))
+
+
+def test_the_unreachable_warning_says_why_without_passwords() -> None:
+    said = _reason(RuntimeError("could not connect to redis://user:secret@host:6379\n refused"))
+    assert said == "RuntimeError: could not connect to redis://***@host:6379 refused"
+    assert _reason(RuntimeError()) == "RuntimeError"

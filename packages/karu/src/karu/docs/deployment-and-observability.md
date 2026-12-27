@@ -60,6 +60,16 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 | `2` | Invalid CLI argument or option |
 | `130` | `SIGINT` before startup completed |
 
+### Replacing Instances Without Lost Requests
+
+On `SIGTERM`, Uvicorn stops listening at once. Requests that a proxy sends or has queued for that instance at that moment fail with `502`, and some that were on their way can too, however long `SERVER_SHUTDOWN_TIMEOUT` is. So take an instance out of the load balancer before you stop it:
+
+1. Stop new requests to it, such as with `set server <backend>/<server> state drain` in HAProxy, or a `preStop` hook that sleeps a few seconds in Kubernetes.
+2. Wait until the balancer has noticed and the requests in flight have finished.
+3. Send `SIGTERM`, start the new version, and put it back once `/ready` answers `200`.
+
+Run `migrate` before the first new instance starts, and replace one instance at a time. Queue workers and the scheduler need no balancer: they finish what they run and exit.
+
 ## Containers
 
 `karu new` writes a `Dockerfile` and a `.dockerignore`. The image installs the app's dependencies, builds the React assets where the app has any, and runs `serve` as an unprivileged user.

@@ -142,7 +142,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.
 
-"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
+"Correct" is there for a form that was refused for what is in it, and not when the answer was 403, 404 or 410. It opens the page of the form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. With a connection, a correction then goes on like any other form: the person gets to the page of your redirect with its message, or sees the new reasons in the form. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
 
 ### What Stays in the Form
 
@@ -163,7 +163,7 @@ When someone sends such a form again without a change, while it waits, there is 
 | No answer, 429 or 5xx | Waits for the next attempt, and the later ones for the same address wait behind it |
 | 500 for the fifth time | Is refused, because the app itself fails with it |
 
-Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
+Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. For a correction, whose page waits for the answer, the header is `awaited`. Then the message stays, and a redirect is answered as a 204 with its address in `X-Karu-Location`. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
 
 Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again. While a page is open and forms wait, it also asks now and then whether the server is back.
 
@@ -210,7 +210,7 @@ form.post("/orders", {
 - `karuPwa.queued()` resolves to the forms of this user. Each has `id`, `url`, `method`, `label`, `data`, `created`, and a `state` of `waiting` or `refused`. One from a form in a page also has `fields`, pairs of a label and a text as the person saw them. When its `isOfThisVisit` is false, another guest may have typed it, so don't show its `data`. A refused one also has `status`, `message` and `errors`.
 - `karuPwa.discard(id)` deletes one, and `karuPwa.retry(id)` sends a refused one again as it is.
 - To let people correct a refused form, give `queue()` the `page` that has your form, such as `"/orders/new"`. The button "Correct" in Karu's list then opens it. Your page asks `await karuPwa.toCorrect()` for the refused form, or `null`, and fills in its `data`. Ask each time the page opens, and give its `id` to `queue()` as `corrects`: the correction then takes its place. When the refused form was sent or deleted meanwhile, `queue()` throws an error with the `name` `"SettledError"` and stores nothing.
-- `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`), whether all have been sent (`sent`), and whether the last one was neither sent nor stored (`failed`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`.
+- `karuPwa.state.queue` has the numbers `waiting` and `refused`, and says whether the waiting ones need a new login (`expired`), whether all have been sent (`sent`), and whether the last one was neither sent nor stored (`failed`). The `queue` event of `karuPwa` tells about one form, with `id` and `state` in its `detail`. When a page waits for the answer to a correction, `opens` in there is the address that the server redirects to. Otherwise it is `null`.
 - To do something else with a form of the page once it is stored, listen to its `karu:queued` event and call `preventDefault()`. Then it isn't emptied.
 
 ## Sharing Into the App

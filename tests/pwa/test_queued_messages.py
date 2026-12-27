@@ -71,6 +71,16 @@ async def test_a_form_that_the_person_sends_keeps_its_message() -> None:
         assert (await _seen(client))["status"] == "Saved."
 
 
+async def test_a_form_whose_page_waits_keeps_its_message_and_names_the_next_page() -> None:
+    async with TestClient(_app("memory")) as client:
+        headers = {**_QUEUED, "X-Karu-Queued": "awaited"}
+        res = await client.without_csrf().post("/orders", headers=headers)
+        assert (res.status_code, res.text) == (204, "")
+        assert res.headers["x-karu-location"] == "/page"
+        assert "location" not in res.headers
+        assert (await _seen(client))["status"] == "Saved."
+
+
 async def test_the_message_of_another_page_waits_for_the_next_page() -> None:
     async with TestClient(_app("memory")) as client:
         await client.get("/welcome")

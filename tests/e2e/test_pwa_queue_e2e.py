@@ -469,8 +469,8 @@ async def test_scripts_queue_forms_of_their_own(tmp_path: Path, browser_page: Br
         )
         await page.wait_for_function("heard.length === 2")
         assert await page.evaluate("heard") == [
-            {"id": form_id, "state": "waiting"},
-            {"id": form_id, "state": "sent"},
+            {"id": form_id, "state": "waiting", "opens": None},
+            {"id": form_id, "state": "sent", "opens": None},
         ]
         refused = "form => karuPwa.queue(form).then(() => null, error => error.message)"
         assert "this site" in await page.evaluate(refused, {"url": "https://example.com/"})

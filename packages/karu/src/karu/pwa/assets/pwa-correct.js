@@ -27,9 +27,13 @@
     );
   }
 
-  const marked = []; // fields of the form that were refused
+  const marked = new Set(); // fields of the form that were refused
   function unmark(form) {
-    for (const field of marked) if (field.form === form) field.removeAttribute("aria-invalid");
+    for (const field of marked) {
+      if (field.form !== form) continue;
+      field.removeAttribute("aria-invalid");
+      marked.delete(field);
+    }
   }
 
   /** Put back what was typed. Returns the fields that it was for. */
@@ -56,7 +60,7 @@
       filled.push(field);
       if (isWrong) {
         field.setAttribute("aria-invalid", "true");
-        marked.push(field);
+        marked.add(field);
       }
     }
     return filled;
@@ -96,6 +100,7 @@
   function open(refused) {
     const form = find(refused);
     if (!form) return false;
+    unmark(form); // it may be refused again, for something else
     const fields = fill(form, refused);
     form.dataset.pwaCorrects = refused.id;
     announce(form, fields);

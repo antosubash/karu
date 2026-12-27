@@ -210,7 +210,7 @@ The app checks its setup when it starts, so that a mistake is not first seen by 
 
 It refuses to start when a setting needs a package that is not installed, such as `CACHE_DRIVER=redis` without `karu[redis]`. In production, a server or worker also refuses to start without `APP_KEY`, and without `DB_URL` when the app needs a database (see [Production Security Checklist](deployment-and-observability.md#production-security-checklist)). It warns, and carries on, about:
 
-- a variable that is nearly the name of a setting, such as `QUEUE_DRVER`, and an `APP_ENV` such as `dev`
+- a variable that is nearly the name of a setting, such as `QUEUE_DRVER`, and an `APP_ENV` such as `dev`, or a near miss of `local`, `testing`, `staging` or `production` (another name, such as `qa`, is fine)
 - an empty `APP_KEY`, outside production
 - metrics with several workers, because each process counts only its own requests
 - outside `local` and `testing`: `SESSION_SECURE_COOKIE=false` and a mailer that delivers nothing

@@ -147,7 +147,8 @@ _BASE_HTML = """\
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  {% block head %}{{ head().title(title | default(brand.name, true) | striptags).render() }}{% endblock %}
+  {% block head %}{{ head().title(title | default(brand.name, true) | striptags).render() }}\
+{% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ asset('css/app.css') }}">
   {{ pwa_head() }}

@@ -6,10 +6,11 @@ No database column holds them: PostgreSQL answered with an error, and SQLite did
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field, RootModel, model_validator
 
 from karu import Options, Routes
 from karu.config import DatabaseConfig, SecretStr
@@ -36,6 +37,12 @@ class _Order(BaseModel):
     names: dict[str, str] = {}
     meta: Any = None
     code: int | str = ""
+    root: str = ""
+    decimals: Decimal = Decimal(0)
+    either: list[int] | str = ""
+    cleaned: Annotated[str, BeforeValidator(lambda text: text.strip("\x00"))] = ""
+    number_of_the_model: int = 2**64
+    separator: str = "\x00"
     checksum: int = Field(0, le=2**128)
     checksums: list[Annotated[int, Field(lt=2**128)]] = []
     secret: SecretStr = SecretStr("")
@@ -56,10 +63,11 @@ async def _errors(data: Any) -> dict[str, list[str]]:
     [
         (rb'{"name": "a\u0000b"}', "name"),
         (rb'{"lines": [{}, {"lineLabel": "\u0000"}]}', "lines.1.lineLabel"),
-        (rb'{"tags": ["\u0000"]}', "tags"),
+        (rb'{"tags": ["\u0000"]}', "tags.0"),
         (rb'{"names": {"a.b": "\u0000"}}', "names.a.b"),
         (rb'{"names": {"a\u0000b": "x"}}', "names.ab"),
         (rb'{"meta": {"a": ["\u0000"]}}', "meta.a.0"),
+        (rb'{"root": "\u0000"}', "root"),
         (rb'{"secret": "\u0000"}', "secret"),
     ],
 )
@@ -79,6 +87,7 @@ async def test_a_nul_is_refused_under_the_name_that_was_sent(raw: bytes, path: s
         ({"lines": [{"count": -_BIG - 1}]}, "lines.0.count"),
         ({"ids": [1, _BIG]}, "ids.1"),
         ({"code": _BIG}, "code"),
+        ({"either": [_BIG]}, "either.0"),
         ({"checksum": -_BIG - 1}, "checksum"),
     ],
 )
@@ -95,9 +104,42 @@ async def test_what_a_column_can_hold_is_accepted() -> None:
 
 
 async def test_a_field_may_set_a_higher_limit_and_json_has_none() -> None:
-    data = {"checksum": _BIG, "checksums": [_BIG], "meta": {"n": _BIG}}
+    data = {"checksum": _BIG, "checksums": [_BIG], "meta": {"n": _BIG}, "decimals": str(_BIG)}
     order = await validate(_Order, data)
+    assert order.decimals == _BIG
     assert (order.checksum, order.checksums, order.meta) == (_BIG, [_BIG], {"n": _BIG})
+
+
+async def test_what_the_model_ignores_or_cleans_is_accepted() -> None:
+    data = {"unknown": "\x00", "a\x00b": 1, "cleaned": "a\x00", "code": "9" * 20}
+    order = await validate(_Order, data)
+    assert (order.cleaned, order.code) == ("a", "9" * 20)
+
+
+async def test_only_what_was_sent_is_searched() -> None:
+    class Tree(BaseModel):
+        name: str
+        parent: Any = None
+        kids: list[Tree] = []
+
+        @model_validator(mode="after")
+        def _link(self) -> Tree:
+            for kid in self.kids:
+                kid.parent = self
+            return self
+
+    tree = await validate(Tree, {"name": "a", "kids": [{"name": "b"}]})
+    assert tree.kids[0].parent is tree
+    with pytest.raises(ValidationError) as caught:
+        await validate(Tree, {"name": "a", "kids": [{"name": "\x00"}]})
+    assert list(caught.value.errors) == ["kids.0.name"]
+
+
+async def test_input_without_an_object_is_checked_too() -> None:
+    for data, path in (([1, _BIG], "1"), ([_BIG], "0")):
+        with pytest.raises(ValidationError) as caught:
+            await validate(RootModel[list[int]], data)
+        assert list(caught.value.errors) == [path]
 
 
 async def test_the_message_can_be_replaced() -> None:

@@ -415,10 +415,8 @@ async def validate[T](
         submitted = _decode_or_none(data) if rules or errors or not used.storable else None
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
-    if not used.storable:
-        for problem in unstorable_values(
-            cls, validated if failure is None else submitted, submitted
-        ):
+    if not used.storable and not isinstance(submitted, Source):  # which no client sent
+        for problem in unstorable_values(cls, validated, Source(submitted, from_json)):
             if not path_has_failed(problem.path, errors):
                 errors[problem.path] = [problem_message(cls, problem)]
     old_input = submitted if isinstance(submitted, Mapping) else {}

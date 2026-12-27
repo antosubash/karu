@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 0.0.9
+
+1. Upgrade Karu and every `karu-*` package together, for example `uv lock --upgrade-package karu --upgrade-package karu-pages` (name each one you use), then `uv sync`.
+2. **With `QUEUE_DRIVER=database`,** add a migration that calls `create_queue_tables(schema)` again, with the table names that you used the first time. `uv run karu make:migration faster_queue` writes an empty one. It keeps the jobs and replaces an index. Without it the queue still works, but slows down as jobs wait, and `migrate:check` reports it.
+3. Run `migrate`. It also creates `content_redirects` for `karu-content`, which keeps the old addresses of articles that move.
+4. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one). If it updates `AGENTS.md`, or finds it up to date, it also writes `.agents/.karu-agents.sha256`: commit that file with the guides. Then run your tests.
+5. **If your site has a header made in the page builder,** add links to Articles, News and their feeds to its menu. Article and list pages of `karu-content` show that header in place of their own (since 0.0.9).
+6. **On SQLite, existing tables still accept a text that is longer than its column.** `migrate:check` lists such texts. To add the rule, shorten them and declare the column again with `change()` in a migration.
+7. **Files that `karu new` wrote are yours and don't change.** An app that shows files from the `public` disk adds `mount_storage_routes(router, "public")` to `app/routes/web.py`, unless it already mounts one at `/storage` (a second mount stops startup).
+8. **Server-rendered logout forms of your own** get `data-pwa-logout`, so that they ask before forms that are not sent are deleted.
+9. **In a React app,** copy these files of `resources/js/` from a new app to get the same: `lib/focus.ts` with the `keepFocus()` call in `app.tsx`, and `lib/karuPwa.ts`. An app made with `--auth` also copies `components/LogoutButton.tsx`, `components/AccountMenu.tsx`, `components/AppHeader.tsx` and `pages/EmailVerifications/Create.tsx`. For forms that keep their text over an expired session, copy `hooks/useKeptForm.ts` and `components/KeptNotice.tsx` and use them in the form: no form does so by itself. An app made before 0.0.9 also copies `components/DateTime.tsx` (and, with `--auth`, `components/TextField.tsx`) and adds `inertia.share_request("app_timezone", request.app.config.app.timezone)` to `ShareInertiaProps`.
+10. **If you don't set `MAIL_FROM_NAME`,** mails are now sent in the name of your brand, or `APP_NAME`, instead of "Karu".
+11. **If you translate Karu's texts,** run `i18n:extract` and add the new ones, such as those of the offline notice and the logout question.
+12. **If your code or tests expect the old answers:** a text with a NUL character is a `422`, the `409` of a duplicate or broken reference has a new message, and an Inertia write that gets a `409` is redirected back with it.
+13. **If you have a queue driver of your own,** `release()` must store the envelope that it gets. A search engine of your own must list every document for an empty query, as the contract tests now check. If you watch queues, `karu_queue_depth` now covers every queue of a connection, and `queue:failed` lists the newest 50.
+
+### Added
+
+- **Queues:** `queue:status`, and `counts()` on the queue manager, show how many jobs wait, are delayed and run in each queue. `queue:work --sleep` sets how long an idle worker pauses.
+- **Admin:** the Jobs page shows what waits in each queue, and can run again or delete all failed jobs at once.
+- **Content:** preview a draft on its public page before publishing it. `entry_url()` links to an entry from app code, and the new events `EntryUpdated` and `EntryDeleted` say when one changes or goes.
+- **Content:** published articles and their lists are in `/pages/sitemap.xml` and link to their other languages. Articles carry Open Graph, Twitter and JSON-LD data, and lists a description and canonical address.
+- **Page builder:** a *Language links* block links a page's other published languages, which also name each other with `hreflang`. `extend(r).sitemap()` and `SitemapEntry` add other addresses to the sitemap, and `Prop(translate=False)` keeps a default that is a key, not a text.
+- **React apps:** `useKeptForm` keeps a signed-in user's form over an expired session.
+- **Installable apps:** a logout asks before it deletes forms that are not sent yet.
+- **Teams:** `TeamsPackage(links=..., home_label=...)` adds links to the menu of its pages and names the tab to your home page.
+- **Generators:** `make:migration create_queue_tables`, and the other names of Karu's table functions, write the migration that makes those tables. `make:test` writes a sign-in test for a guarded route (`ViaGuard` has `is_optional` and `uses()`).
+- **Mail:** `notice_html()` accepts `link_hint`.
+- **Docs:** how to refuse an edit of an older version of a record.
+- **New apps:** server-rendered apps have styles for tables and groups of fields.
+
+### Changed
+
+- **Database:** on SQLite, a new `string()` column refuses a text that is longer than the column, as on PostgreSQL. Existing tables stay as they are, `migrate:check` lists the texts that are too long, and `change()` adds the rule to a column.
+- **Installable apps:** on pages with `pwa_head()` and its notice, Karu's script now asks the server before each posted form, and sends what was in the form at the click. It listens on `window`, so your own listeners on `document` can still cancel a form.
+- **Errors:** the `409` for a duplicate value or a broken foreign key says what happened instead of "Conflict".
+- **Inertia:** a `409` from a write redirects back with a message instead of showing the error page, and a reload of an open page that gets a `403` or `404` says that access is gone or the page was removed.
+- **Queues:** `queue:failed` lists the newest jobs first and at most 50 (`--limit` for more), the `karu_queue_depth` metric covers every queue of a connection, and many jobs dispatched at once on Redis are sent together, which is several times faster. A queue driver of your own must store the envelope that `release()` gets; the driver contract tests check it.
+- **Admin:** a failed job's page starts with the error, and the workflow list shows "Started at".
+- **Mail:** the default sender's name is the brand's name, or `APP_NAME`, instead of "Karu". `config.mail.from_name` is `None` unless `MAIL_FROM_NAME` is set.
+- **New apps:** React and server-rendered apps serve the `public` disk under `/storage`, server-rendered pages are titled with the brand, `make:handler` pages set their own title, and after a validation error on a server-rendered login page the focus goes to the field, as in the record form of `karu-admin`.
+- **Generators:** an untyped `*_id` with no such model is a `string` column, except `parent_id`, `owner_id` and `*_by_id`, and `make:seeder <Name>` writes `<Name>Seeder` in `<name>_seeder.py`.
+- **CLI:** `agents:update` updates an unchanged `AGENTS.md` in place (new apps record what Karu wrote in `.agents/.karu-agents.sha256`), and console tables wrap long values instead of cutting them.
+- **Startup:** the `startup.service_unreachable` warning includes the database server's reply.
+
+### Fixed
+
+- **Queues:** the database queue no longer slows down when many jobs wait. Jobs whose worker died now go before the waiting ones.
+- **Queues:** a job that finished while the queue was away for a short time doesn't run again, and a Redis client with retries doesn't add a job twice when an answer is lost.
+- **Queues:** a worker with older code puts a job or queued listener that it doesn't know back in the queue for up to 10 minutes, so another worker can run it. Every failed job is logged as `queue.job.failed`.
+- **Offline forms:** what was typed is kept when the login has expired or only the server is down, after a corrected form people get to the next page as usual, "Correct" is no longer offered where it can't work, and all open pages follow a logout at once. A new React app also asks before a logout deletes forms that aren't sent.
+- **Content:** changing the address of a published entry redirects the old address to the new one.
+- **Content:** restoring a snapshot never takes a live entry offline, and asks first. To take an entry offline, unpublish it.
+- **Content:** tags on right-to-left pages, an untranslated line in the confirmation mail and the wrapping of the studio header. A Markdown sync also reports a file with an invalid `locale:` when the file has not changed.
+- **Page builder:** schedule times are shown and entered in `APP_TIMEZONE`, which the screen names, and a newly chosen time that has passed is refused.
+- **Page builder:** the Redirects screen shows where addresses start, refuses a redirect that would not work and says when it replaces one. The menu editor shows what is wrong under the refused link (`MenuValidationError.field` of a sublink names its parent).
+- **Page builder:** a new block gets its texts in the language of the page, links in your own blocks take the theme's color, deleting an image says where it is used, `pages:*` commands say when a running server keeps the old page, and the new synced section form logs no warnings.
+- **Search:** `ilike`, `icontains()`, `where_contains()` and the like ignore the case of every letter on SQLite, not only of A to Z, and an empty query on `PgVectorSearchEngine` lists every document.
+- **Validation:** a text with a NUL character is a `422` that names the field, instead of a `500` on PostgreSQL. A `NulCharacterError` from the database answers `400`.
+- **Testing:** under `refresh_database()`, `karu.on_finish()` and `request.after_response()` use the transaction of the test instead of waiting on a second connection.
+- **Admin:** a time that the clocks skip is refused with the reason.
+- **React apps:** new apps keep the keyboard focus over a visit, and `--auth` apps have a "Skip to the content" link.
+
 ## [0.0.9] - 2026-12-27
 
 ### Upgrading from 0.0.8
@@ -45,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Teams:** `Role(description=...)`, shown where a role is chosen.
 - **Translations:** `i18n:extract` lists the texts of installed packages that lack a translation.
 - **OpenAPI:** routes that answer with `ai.chat()` are described.
+- **Startup:** a warning for an `APP_ENV` that is nearly `local`, `testing`, `staging` or `production`, such as `prodution`.
 
 ### Changed
 
@@ -77,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Teams:** the only owner is no longer offered a change that would be refused.
 - **Page builder:** with a standard-library logger, the warning for a page that is too large to render no longer fails.
 - **Models:** `mypy` accepts an app's models.
+- **Page builder:** restoring a snapshot never takes a live page offline: a copy of a draft comes back as unpublished changes. A restore that changes a live page's address redirects the old one.
+- **React apps:** new apps show times in `APP_TIMEZONE`, the zone forms are read in, and name the zone.
 
 ## [0.0.8] - 2026-12-26
 

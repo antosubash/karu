@@ -54,7 +54,7 @@ def render_rss(
     ET.SubElement(channel, "description").text = (
         _(collection.description)
         if collection.description
-        else _("Latest {label} from {site}").format(label=_(collection.label), site=site_name)
+        else _("Latest {label} from {site}", label=_(collection.label), site=site_name)
     )
     ET.SubElement(
         channel,

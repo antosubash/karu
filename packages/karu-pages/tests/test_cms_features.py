@@ -711,4 +711,4 @@ async def test_redirects_are_checked_where_they_end_and_shown_with_the_app_path(
 
         assert "There is no page at /cms/pages/gone." in await add("x", "a")
         assert "There is no page at /cms/pages/about." in await add("sobre", "about", "es")
-        assert "Redirect saved." in await add("/cms/pages/old", "pages/about")
+        assert "Redirect saved." in await add("/cms/pages/old", "/pages/about")

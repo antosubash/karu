@@ -110,13 +110,16 @@ def _prefix() -> str:
 
 
 def _typed_slug(value: str) -> str:
-    """Return the slug in ``value``, which may be typed with the start of a page address."""
-    typed = value.strip().lstrip("/")
+    """Return the slug in ``value``, which may be typed as a whole page address.
+
+    Without a leading slash it is all slug: ``pages/faq`` can be one.
+    """
+    typed = value.strip()
     public_path = services_of(Settings).public_path
-    for start in (_prefix(), f"{public_path}/" if public_path else "/"):
-        start = start.lstrip("/")
-        if start and typed.startswith(start):
-            return normalize_slug(typed.removeprefix(start))
+    if public_path is not None:
+        for start in (_prefix(), f"{public_path}/"):
+            if typed.startswith(start):
+                return normalize_slug(typed.removeprefix(start))
     return normalize_slug(typed)
 
 

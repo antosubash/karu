@@ -10,18 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading from 0.0.8
 
 1. Upgrade Karu and every `karu-*` package together, for example `uv lock --upgrade-package karu --upgrade-package karu-pages` (name each one you use), then `uv sync`.
-2. Run `migrate`. `karu-pages` (which `karu-content` includes) adds four columns to `pages_snapshots`. A snapshot taken before holds only the draft, so restoring it still publishes that draft.
+2. Run `migrate`. `karu-pages` (which `karu-content` includes) adds four columns to `pages_snapshots`. A snapshot taken before holds one copy, usually the draft, so restoring it still publishes that copy.
 3. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one), then your tests.
 4. **Check your public pages, they look different.** Blocks of `karu-pages` keep to the page's margins and spacing, headings sit closer to their text, call-to-action banners have a thin edge, a logo is no longer followed by the brand's name, image and video blocks without a file are left out, and a natural-size picture is no longer enlarged. Article and list pages of `karu-content` use your brand, and the builder's site header and footer when there is one, which then replaces their own header.
 5. **Dates and times from forms** without a time zone are now read in `APP_TIMEZONE`. An API route or plain JSON must name the zone and gets a 422 otherwise (`NaiveDatetime` keeps the clock time). In the content studio, a posted `publish_at` without an offset means `APP_TIMEZONE`, not UTC.
-6. **Articles and newsletters are read by CommonMark's rules.** Look over older Markdown: lists can nest, `_x_` is emphasis, backslashes and `&…;` entities are read as such, a list right after a paragraph must start at `1.`, and indented code blocks, underlined headings and `[name]: address` references are no longer read.
+6. **Articles and newsletters are read by CommonMark's rules.** Look over older Markdown: lists can nest, `_x_` is emphasis, backslashes and `&…;` entities are read as such, a list right after a paragraph must start at `1.`, and, unlike in full CommonMark, indented code blocks, underlined headings and `[name]: address` references are still not read.
 7. **Lists, feeds and the Content Feed block show one language.** Readers of another one subscribe to the feed with `?locale=`.
-8. **If you sync `.md` files,** `content:sync` now refuses a `locale:` that isn't a language code, and exits with status 1 and names each file it refused.
+8. **If you sync `.md` files,** `content:sync` now refuses a `locale:` that isn't a language code. Like other refused files, it is named and makes the command exit with status 1.
 9. **If you translate Karu's texts,** add the new sentences for wrong values, error pages and the team pages to your catalogs. `karu-pages` renamed `is required.`, `is too long.` and `must be a valid email address.` to `{field} is required.` and so on. `i18n:extract` lists what has no translation.
 10. **If your app shows refused offline forms itself,** it now shows them twice: every page with `pwa_head()` has its own notice and list. `PWA(form_notice=False)` leaves them out.
 11. **If you use `karu-content` collections without `singular`,** they are now called "<label> entry".
 12. **If you watch the logs,** a refused WebSocket `Origin` is now `websocket.untrusted_origin` in the app's log, and that and `csrf.session_cookie_missing` are written at most once a minute.
-13. Files that `karu new` wrote are yours and don't change. To get the new offline notice, iPhone tip and error page in an existing React app, copy `FlashBanner.tsx`, `InstallApp.tsx`, `usePwa.ts`, `karuPwa.ts`, `pages/Error.tsx` and the `body` rule of `app.css` from a new app.
+13. **If you published the `layout.html` of `karu-teams`,** check that it works without a signed-in user: a guest who opens an invitation now sees it.
+14. Files that `karu new` wrote are yours and don't change. To get the new offline notice, iPhone tip and error page in an existing React app, copy `FlashBanner.tsx`, `InstallApp.tsx`, `usePwa.ts`, `karuPwa.ts`, `pages/Error.tsx` and the `body` rule of `app.css` from a new app.
 
 ### Added
 
@@ -53,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **New apps:** React apps look and behave like server-rendered ones, signed-in users start on a dashboard, and headings, lists and file inputs are styled, with `secondary` and `danger` buttons.
 - **Generators:** `*_id` fields get a foreign key when the model exists, `make:test` requests the handler's own route, and factories name only people like people.
 - **CLI:** `karu new` prints the app's address and says what Redis and agents need. `karu new` refuses `karu-content` as an app name.
+- **`TrustHosts`** logs `http.untrusted_host` when it refuses a host.
 - **API reference pages** follow a dark system, and Scalar's developer tools and telemetry are off.
 - **AI:** errors of an invalid chat request name the fields that were sent.
 
@@ -66,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dates:** a `datetime-local` value in a `timestamp_tz` column is no longer a 500, and the admin refuses a time that the clocks skip.
 - **Admin:** deleted records show their name, an expired page offers "Try again", and a delete says it can be refused.
 - **Teams:** the only owner is no longer offered a change that would be refused.
-- **Web:** `TrustHosts` logs `http.untrusted_host` when it refuses a host, and a standard-library logger no longer makes that request fail.
+- **Page builder:** with a standard-library logger, the warning for a page that is too large to render no longer fails.
 - **Models:** `mypy` accepts an app's models.
 
 ## [0.0.8] - 2026-12-26

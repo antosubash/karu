@@ -434,6 +434,7 @@ async def test_the_entry_list_keeps_its_filters_across_pages_and_says_what_was_d
                 )
 
         first = await client.get("/content-studio?collection=articles&status=draft&q=Story")
+        first.assert_see('<bdi dir="ltr">/articles/s-')
         first.assert_see("collection=articles&amp;status=draft&amp;q=Story&amp;page=2")
         entry_id = await create_entry_via_studio(
             client, token, collection_slug="articles", title="Gone", publish=False

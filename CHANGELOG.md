@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Search in the studios:** `%` and `_` in the search of the content entries, subscribers and pages lists match themselves instead of any text.
 - **Content:** the subscriber CSV export also escapes a formula that follows a space or a line break, and `content:sync` reports two files with the same slug and language instead of letting one overwrite the other.
 - **Page builder:** a *Form* block without stored fields, or with an invalid one, accepts the default fields that it shows.
+- **Page builder:** what a block shows for a setting that it doesn't store, such as the labels of a *Form* block, is in the language of the page, not in English.
+- **Page builder:** a required dropdown of a *Form* block without choices no longer shows the `*`, as nobody can fill it in.
 
 ## [0.0.10] - 2026-12-27
 

@@ -185,15 +185,11 @@
     return "blk_" + Math.random().toString(16).slice(2, 14);
   }
 
-  // The texts of a new block of this type in the page's language, where the app has it.
+  // The texts of new blocks in the page's language. The server matches languages.
+  let pageDefaults = data.defaults || {};
+
   function localDefaults(type) {
-    const all = data.defaults || {};
-    const wanted = String(state.page.locale || "").toLowerCase();
-    const names = Object.keys(all);
-    const found =
-      names.find((name) => name.toLowerCase() === wanted) ||
-      names.find((name) => name.toLowerCase() === wanted.split("-")[0]);
-    return (found && all[found][type]) || null;
+    return pageDefaults[type] || null;
   }
 
   function makeBlock(type) {
@@ -501,6 +497,7 @@
       if (reqEditSeq === state.editSeq && !(payload.errors || []).length) {
         state.blocks = payload.blocks;
       }
+      if (payload.defaults) pageDefaults = payload.defaults;
       drawCanvas(payload.html);
       setErrors(payload.errors);
       state.canvasStale = false;
@@ -2366,6 +2363,7 @@
       state.editSeq += 1;
       state.page.title = payload.title;
       state.page.slug = payload.slug;
+      const oldLocale = state.page.locale;
       state.page.locale = payload.locale || state.page.locale;
       state.page.description = payload.description || "";
       state.page.og_image = payload.og_image || "";
@@ -2400,6 +2398,7 @@
       renderLayers();
       syncPageMetaUI();
       markDirty(false);
+      if (state.page.locale !== oldLocale) syncCanvasFromServer();
       if (saveStateEl) {
         saveStateEl.textContent =
           (payload.has_unpublished_changes && labels.restored_unpublished) ||

@@ -183,7 +183,7 @@ def register(r: Registrar) -> None:
     extend(r).sitemap(product_addresses)
 ```
 
-A new block gets its texts in the language of the page when the app offers that language (it has a folder under `locales/`): `karu-pages` ships Spanish and Arabic ones, and other catalogs can add more. Every text default is looked up, so mark the ones of your own components with `gettext_noop`, and set `translate=False` on a prop whose default is a key.
+A new block gets its texts in the language of the page when the app offers that language (`APP_LOCALE`, or a folder under `locales/`): `karu-pages` ships Spanish and Arabic ones, and other catalogs can add more. Every text default is looked up, so mark the ones of your own components with `gettext_noop`, and set `translate=False` on a prop whose default is a key.
 
 ## Client-side rendered components (maps, charts, interactive widgets)
 

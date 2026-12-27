@@ -126,14 +126,24 @@ async def test_a_new_block_gets_its_texts_in_the_language_of_the_page(tmp_path: 
         editor = (await client.get(f"/builder/{page.id}/edit")).text
 
         data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
-        arabic = data["defaults"]["ar"]["form"]
+        arabic = data["defaults"]["form"]
         assert arabic["props"]["heading"] == "تواصل معنا"
         # A field's key stays, and its label is in the page's language.
         assert arabic["props"]["fields"][0]["name"] == "name"
         assert arabic["props"]["fields"][0]["label"] == "الاسم"
         assert arabic["items"]["fields"]["label"] == "حقل"
-        # The palette stays in the editor's language, and so do a page in any other language.
+        # The palette stays in the editor's language.
         form = next(c for c in data["components"] if c["type"] == "form")
         assert form["label"] == "Contact form"
-        assert form["defaults"]["heading"] == "Get in touch"
-        assert "fr" not in data["defaults"]
+
+        # When the page's language is changed in the editor, the server answers for that one:
+        # a regional language gets its parent's texts, and one the app lacks gets no other.
+        token = editor.split('name="csrf-token" content="', 1)[1].split('"', 1)[0]
+        for locale, heading in (("ar-EG", "تواصل معنا"), ("fr", "Get in touch")):
+            drawn = await client.post(
+                "/builder/render",
+                json={"blocks": [], "locale": locale},
+                headers={"x-csrf-token": token},
+            )
+            drawn.assert_ok()
+            assert drawn.json()["defaults"]["form"]["props"]["heading"] == heading

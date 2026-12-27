@@ -42,7 +42,7 @@ async def editor_view(
         "draft_key": f"karu-pages:draft:{settings.editor_path}:{actor_id}:{kind}:{record['id']}",
         "page": {**record, "blocks": list(blocks)},
         "components": settings.registry.schema_payload(),
-        "defaults": _new_block_defaults(settings),
+        "defaults": new_block_defaults(record.get("locale") or settings.default_locale),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),
@@ -71,17 +71,17 @@ async def editor_view(
     )
 
 
-def _new_block_defaults(settings: Settings) -> dict[str, dict[str, Any]]:
-    """Return the texts of new blocks in each language of the app, by language.
+def new_block_defaults(locale: str) -> dict[str, dict[str, Any]]:
+    """Return the texts of new blocks on a page in ``locale``.
 
-    A page in another language gets the texts as the components wrote them, and the editor can
-    change the language of the page it has open.
+    In a language the app doesn't have, they are as the components wrote them.
     """
-    result = {}
-    for locale in require_app("karu_pages").translations.locales:
-        with use_locale(locale):
-            result[locale] = settings.registry.defaults_payload(_)
-    return result
+    registry = services_of(Settings).registry
+    matched = require_app("karu_pages").translations.match(locale)
+    if matched is None:
+        return registry.defaults_payload(str)
+    with use_locale(matched):
+        return registry.defaults_payload(_)
 
 
 def _labels() -> dict[str, str]:

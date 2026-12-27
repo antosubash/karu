@@ -79,14 +79,14 @@
       sendNow.disabled = false;
       sendNow.hidden = !(await countForms()).waiting; // a refused one needs a correction
       unsent.textContent = texts.notAll;
-      // A disabled button loses the focus.
-      (sendNow.hidden ? look : sendNow).focus();
+      // A disabled button loses the focus. Leave it where the person has moved it meanwhile.
+      if (!host.shadowRoot.activeElement) (sendNow.hidden ? look : sendNow).focus();
     }
   }
 
   /** How many forms there are now. Without an answer in time, how many this page knows of. */
   async function countForms() {
-    const late = new Promise((resolve) => setTimeout(resolve, 3_000));
+    const late = new Promise((resolve) => setTimeout(resolve, 1_000));
     const forms = await Promise.race([pwa.queued().catch(() => null), late]);
     if (!forms) return pwa.state.queue;
     const count = (name) => forms.filter(({ state }) => state === name).length;

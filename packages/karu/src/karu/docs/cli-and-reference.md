@@ -118,8 +118,9 @@ uv run python main.py make:model Post author:User title body:text 'published_at?
 - `status:enum:draft,paid` writes a `StrEnum` class above the model, such as `OrderStatus`, and a text column for its values. `make:migration` writes only the column.
 - Model relation syntax: `author:User` creates `author_id` (indexed FK to `users`) and `author` relationship. Deleting a user with posts is refused (`on_delete="restrict"`); with `author:User?` their `author_id` becomes empty. Change the rule in the migration if the rows should go too.
 - `make:model --team` makes a model whose rows belong to a team of [karu-teams](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md): it gets `TeamOwned`, and its migration (with `-m`) a `team_id`.
+- A length, precision and `unique` can't be given on the command line: set them in the migration.
 - Suffix `?` marks a nullable field (quote in shells that expand `?`).
-- Omitted types infer from suffix (`*_id` -> a relation to that model, with its foreign key, if the app has it, such as `user_id`, and else `bigint`; `*_at` -> `datetime`, `*_on` -> `date`, `is_*` -> `bool`, `*_count` -> `int`, otherwise `string`).
+- Omitted types infer from suffix (`*_id` -> a relation to that model, with its foreign key, if the app has it, such as `user_id`, and else `string`, so that a `national_id` keeps its leading zeros; `*_at` -> `datetime`, `*_on` -> `date`, `is_*` -> `bool`, `*_count` -> `int`, otherwise `string`).
 
 ## Environment Variables Reference
 

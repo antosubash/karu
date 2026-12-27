@@ -648,11 +648,11 @@ def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
     migrations = target / "app" / "database" / "migrations"
     added = next(migrations.glob("*_add_user_id_and_shop_id_*.py")).read_text(encoding="utf-8")
     assert 't.foreign_id("user_id").nullable().index().constrained("users"' in added
-    assert 't.big_integer("shop_id").nullable()' in added
+    assert 't.string("shop_id", 255).nullable()' in added
     order = (target / "app" / "models" / "order.py").read_text(encoding="utf-8")
     assert 'ForeignKey("ticket_types.id")' in order
     assert "ticket_type: Mapped[TicketType]" in order
-    assert "shop_id: Mapped[int]" in order
+    assert "shop_id: Mapped[str]" in order
     # A required key to its own table would leave no way to save the first row.
     device = (target / "app" / "models" / "device.py").read_text(encoding="utf-8")
     assert "ForeignKey" not in device
@@ -797,3 +797,20 @@ def test_a_test_for_a_members_page_creates_the_user(tmp_path: Path) -> None:
     assert "UserFactory().create()" in written
     checked = run([sys.executable, "-m", "pytest", "-q", "tests/feature/test_reports.py"], target)
     assert checked.returncode == 0, checked.stdout[-3000:]
+
+
+def test_factory_values_and_types_follow_the_field_s_name(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    made = cli(target, "make:model", "Patient", "-f", "-m", "national_id", "dob", "currency")
+    assert made.returncode == 0, made.stdout + made.stderr
+    model = (target / "app" / "models" / "patient.py").read_text(encoding="utf-8")
+    assert "national_id: Mapped[str]" in model and "dob: Mapped[date]" in model
+    factory = target / "app" / "database" / "factories" / "patient_factory.py"
+    values = factory.read_text(encoding="utf-8")
+    assert '"national_id": fake.numerify("########")' in values
+    assert '"dob": fake.date_of_birth()' in values
+    assert '"currency": fake.currency_code()' in values
+    refused = cli(target, "make:model", "Tag", "name:string:unique")
+    assert refused.returncode == 1
+    assert "in the migration" in refused.stdout + refused.stderr
+    assert_checks_pass(target)

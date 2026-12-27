@@ -90,6 +90,12 @@ _OFFER_TO_INSTALL = """() => {
 }"""
 
 
+_REFUSE_LOGOUT = """() => {
+  window.karuPwa ??= new EventTarget();
+  window.karuPwa.confirmLogout = async () => { window.asked = true; return false; };
+}"""
+
+
 def _run(target: Path, *command: str) -> None:
     done = subprocess.run(  # noqa: S603
         command, cwd=target, capture_output=True, text=True, timeout=120, check=False
@@ -154,6 +160,15 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         home = page.get_by_role("banner").get_by_role("link").first
         assert (await home.bounding_box())["y"] >= 47
         await under_a_notch(page)
+        if not ssr:  # a "no" to the question about unsent forms keeps the user logged in
+            await page.evaluate(_REFUSE_LOGOUT)
+            sent: list[str] = []
+            page.on("request", lambda request: sent.append(request.method))
+            await page.get_by_role("button", name="Log out").click()
+            await page.wait_for_function("window.asked === true")
+            await page.wait_for_timeout(500)
+            assert "DELETE" not in sent
+            await page.reload()
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").click()
 

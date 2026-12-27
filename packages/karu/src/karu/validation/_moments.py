@@ -44,8 +44,7 @@ class Problem:
 
     path: str
     kind: str
-    """``timezone_aware``, ``skipped_time``, ``datetime_out_of_range``, ``int_out_of_range`` or
-    ``nul_character``."""
+    """``timezone_aware``, ``skipped_time``, ``datetime_out_of_range`` or ``nul_character``."""
     value: Any
 
 

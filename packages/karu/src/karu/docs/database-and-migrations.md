@@ -258,7 +258,7 @@ What `using=` gives must fit the new type, too. But `CAST` in SQLite itself turn
 
 Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes (Karu shortens it when it has more than 63 characters). `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
 
-**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables made before Karu 0.0.1 have no such rules: see [below](#correcting-values-stored-on-sqlite).
+**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. A `string` column gets one that refuses a longer text, as PostgreSQL does; only PostgreSQL cuts spaces at the end to make a text fit. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables made before Karu 0.0.1, and `string` columns made before 0.0.10, have no such rules: see [below](#correcting-values-stored-on-sqlite).
 
 **The id of a deleted row isn't given again.** `t.id()` counts on, also after the newest row was deleted, so a link, a job or a stored id never points to a later row. PostgreSQL always does this. On SQLite, some tables give the id of a deleted last row to the next one: those made before Karu 0.0.8, also when they come from a dump of that time, and those whose integer key was made without `t.id()` or is also a foreign key. An upgrade doesn't change them. Declare the id again in a migration to change that from then on: `await s.alter("posts", lambda t: t.id().change())`.
 
@@ -307,13 +307,13 @@ For `index`, use `drop_index("b")` and `index("a", "b")`.
 
 ### Correcting values stored on SQLite
 
-Before 0.0.1, Karu let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
+Before 0.0.1, Karu let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. Before 0.0.10 it stored a text of any length in a `string` column. An upgrade changes no stored values. `migrate:check` counts the values that don't fit their column. Look at them first:
 
 ```sql
 SELECT id, price FROM orders WHERE typeof(price) = 'text' OR price <> round(price, 2);
 ```
 
-Then declare the column again in a migration. `change()` rounds the numbers, as on PostgreSQL, and adds the rule, so that SQLite refuses such values from now on:
+Then declare the column again in a migration. `change()` rounds the numbers, as on PostgreSQL, stops at a text that is too long, and adds the rule, so that SQLite refuses such values from now on:
 
 ```python
 from karu.schema import Schema

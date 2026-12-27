@@ -121,7 +121,7 @@ def _foreign_keys(conn: Any, table: str) -> dict[int, _StoredKey]:
 
 
 #: The name of a rule from ``ColumnDef.sqlite_check()``.
-_TYPE_CHECK = re.compile(r"karu_\w+_is_(integer|boolean|float|decimal_\d+_\d+)")
+_TYPE_CHECK = re.compile(r"karu_\w+_is_(integer|boolean|float|decimal_\d+_\d+|string_\d+)")
 
 
 def _never_reuses_ids(
@@ -279,7 +279,7 @@ def _rebuild(
         rule = re.search(r"karu_(\w+)_is_(\w+)", str(exc.orig))
         if rule is None or rule[1] not in changed:
             raise
-        raise invalid_values(table, rule[1], changes[rule[1]].kind) from exc
+        raise invalid_values(table, rule[1], changes[rule[1]].described) from exc
     finally:
         conn.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
     if last_id is not None:

@@ -195,7 +195,21 @@ class ColumnDef:
                 f"(typeof({col}) = 'real' AND {col} = round({col}, {scale}))) "
                 f"AND abs({col}) < 1e{precision - scale}"
             )
+        elif self.kind == "string":
+            kind, rule = f"string_{self.max_length}", f"length({col}) <= {self.max_length}"
         return CheckDef(rule, f"karu_{self.name}_is_{kind}") if rule else None
+
+    @property
+    def max_length(self) -> int:
+        """How many characters a string has at most."""
+        return self.length or 255
+
+    @property
+    def described(self) -> str:
+        """The type as messages name it, such as ``decimal(10, 2)``."""
+        if self.kind == "decimal":
+            return f"decimal({', '.join(map(str, self.digits))})"
+        return f"string({self.max_length})" if self.kind == "string" else self.kind
 
     @property
     def digits(self) -> tuple[int, int]:
@@ -227,7 +241,7 @@ class ColumnDef:
         if kind == "ulid":
             return sa.String(26)
         if kind == "string":
-            return sa.String(self.length or 255)
+            return sa.String(self.max_length)
         if kind == "text":
             return sa.Text()
         if kind == "integer":

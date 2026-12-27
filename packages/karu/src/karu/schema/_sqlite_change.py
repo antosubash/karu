@@ -45,7 +45,7 @@ def converted(conn: Any, table: str, old: sa.Column[Any], col: ColumnDef, value:
     example = sa.type_coerce(plain, sa.types.NullType())  # its own type may not read it
     invalid = sa.select(example).select_from(sa.table(table)).where(function(plain).is_(None))
     if (found := conn.execute(invalid.where(plain.is_not(None)).limit(1)).first()) is not None:
-        raise invalid_values(table, old.name, col.kind, f", such as {found[0]!r}")
+        raise invalid_values(table, old.name, col.described, f", such as {found[0]!r}")
     return function(value)
 
 

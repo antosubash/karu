@@ -119,10 +119,11 @@ async def test_the_repair_of_a_jobs_table_with_another_name_names_it(db: DB) -> 
         bp.float_("reserved_at").nullable()
         bp.float_("available_at")
         bp.index(("queue", "available_at"), name="tasks_ready_idx", where="reserved_at IS NULL")
-        # Somebody already made one of the new indexes by hand.
+        # Somebody already made the new indexes by hand.
         bp.index(
             ("queue", "available_at", "id"), name="tasks_wait_idx", where="reserved_at IS NULL"
         )
+        bp.index(("queue", "reserved_at"), name="tasks_held_idx", where="reserved_at IS NOT NULL")
 
     await Schema(db).create("tasks", _old)
     [problem] = await find_problems(db)

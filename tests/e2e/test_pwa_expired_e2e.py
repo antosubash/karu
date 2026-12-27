@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import until
 from test_pwa_notice_e2e import BrowserPage, _Shop, _site
 from test_pwa_queue_e2e import _stored
 
@@ -122,15 +123,12 @@ async def test_an_offline_form_is_not_kept_after_a_logout_in_another_tab(
         assert (await _stored(page), shop.got) == ([], [])
 
         # The page belongs to its user again once the server has said so.
+        shop.busy = True
         await page.context.set_offline(False)
         await other.goto(f"{server.url}/login/ada")
         await page.evaluate("dispatchEvent(new Event('online'))")
-        await page.wait_for_function("document.cookie.includes('XSRF-TOKEN')")
-        await _ready(page)
-        shop.busy = True
-        await page.context.set_offline(True)
-        await page.get_by_role("button", name="Try again").click()
-        await page.get_by_text("It is sent when").wait_for()
+        form = "{url: '/orders', data: {item: 'tea'}}"
+        await until(page, f"karuPwa.queue({form}).then(() => true, () => false)")
         assert len(await _stored(page)) == 1
 
 

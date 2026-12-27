@@ -14,6 +14,7 @@
   const pwa = window.karuPwa;
   const { worker: workerUrl } = document.currentScript.dataset;
   const LEFT = "karu-pwa-left-"; // cookies that name who has logged out
+  const NOBODY = "This page doesn't say who is signed in.";
   const METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 
   let registration = null;
@@ -227,9 +228,10 @@
     Object.assign(form, encode(data));
     await forgetWhoLeft();
     const mark = await currentMark();
-    if (mark === null) throw new Error("This page doesn't say who is signed in.");
+    if (mark === null) throw new Error(NOBODY);
     const own = { ...form, owner: mark, session: owner.session };
     const added = await ask("add", { form: own, corrects, isAwaited });
+    if (added === "left") throw new Error(NOBODY);
     if (!added) throw new Error("There is no room for another form.");
     if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
@@ -661,7 +663,12 @@
   pwa.update({ queue: Object.freeze(nothing) });
   pwa.addEventListener("change", render);
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {
-    if (data?.type === "karu:left") return quietly(() => noteLeft(data.owners))();
+    if (data?.type === "karu:left") {
+      return quietly(async () => {
+        await noteLeft(data.owners);
+        if (hasLeft) await refresh(); // the list may be open
+      })();
+    }
     if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;
     if ("expired" in data) {
       // Without a session, the server can't read the one of this page.

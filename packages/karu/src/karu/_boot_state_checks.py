@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import re
 from typing import Any
 
 from karu._boot_checks import database_tables
@@ -73,6 +74,17 @@ async def _check_redis(app: Any) -> None:
             await app.redis.from_(name).ping()
 
 
+def _reason(exc: Exception) -> str:
+    """The error's name, and what the database server said when it refused the connection.
+
+    Nothing else of the message: a driver that can't read a URL quotes parts of it, and those
+    may be parts of a password.
+    """
+    name = type(exc).__name__
+    said = re.search(r"FATAL:\s*([^\n]+)", str(exc))
+    return f"{name}: {said[1][:200]}" if said else name
+
+
 async def warn_about_state(app: Any) -> None:
     """Warn about unreachable services, migrations not run and missing driver tables."""
     config = getattr(app, "config", None)  # a stand-in app, in a command's own test, has none
@@ -91,7 +103,7 @@ async def warn_about_state(app: Any) -> None:
         try:
             await check(app)
         except Exception as exc:
-            reason = "no answer in time" if isinstance(exc, TimeoutError) else type(exc).__name__
+            reason = "no answer in time" if isinstance(exc, TimeoutError) else _reason(exc)
             log_app_warning(
                 app.logger,
                 "startup.service_unreachable",

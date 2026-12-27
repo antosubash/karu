@@ -12,7 +12,7 @@ import pytest
 
 from karu import App, Options
 from karu._boot_checks import misspelled_settings, warn_risky_settings, warn_setting_names
-from karu._boot_state_checks import warn_about_state
+from karu._boot_state_checks import _reason, warn_about_state
 from karu._internal.errors import StartupError
 from karu.config._known import KNOWN_SETTINGS
 from karu.config.env import Env, read_testing_env
@@ -270,3 +270,20 @@ def test_a_driver_on_the_default_database_or_failover_needs_its_extra(
 
 def test_openai_variables_are_not_typos() -> None:
     assert not list(misspelled_settings(Env({"OPENAI_API_VERSION": "x", "OPENAI_VERSION": "x"})))
+
+
+def test_the_unreachable_warning_says_what_the_server_said() -> None:
+    refused = 'connection to server failed: FATAL:  database "shop" does not exist\nmore'
+    assert _reason(RuntimeError(refused)) == 'RuntimeError: database "shop" does not exist'
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "failed to resolve host 'HUNTER2@localhost'",
+        "Port could not be cast to integer value as 'HUNTER2'",
+        "netloc 'u:HUNTER2@h' contains invalid characters",
+    ],
+)
+def test_the_unreachable_warning_never_quotes_a_url(message: str) -> None:
+    assert _reason(ValueError(message)) == "ValueError"

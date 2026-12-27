@@ -10,6 +10,7 @@ from pathlib import Path
 
 from karu._internal.fs import resolve_app_root
 from karu.console.command import ConsoleContext
+from karu.scaffold._agents_record import is_unchanged, record_agents
 from karu.scaffold._common import SKIP_NAMES, app_kind, walk_files
 from karu.scaffold.generator import GUIDE_PATHS, REACT_SKILL, app_replacements, read_template
 
@@ -62,7 +63,8 @@ def update_guides(root: Path, *, force: bool = False) -> list[tuple[str, str]]:
     """Write the guides that are missing or old and return ``(what, path)`` for each.
 
     The skills Karu ships are replaced. ``AGENTS.md`` is where an app keeps its own rules, so
-    a different one is left alone and the new text goes to ``AGENTS.md.new``, unless ``force``.
+    one that was changed is left alone and the new text goes to ``AGENTS.md.new``, unless
+    ``force``.
     ``CLAUDE.md`` is only written when it is missing.
     """
     changes: list[tuple[str, str]] = []
@@ -71,11 +73,12 @@ def update_guides(root: Path, *, force: bool = False) -> list[tuple[str, str]]:
         exists = target.exists()
         what = "Updated" if exists else "Added"
         if rel == _AGENTS:
-            if exists and not force and not _holds(target, content):
+            if exists and not force and not _holds(target, content) and not is_unchanged(root):
                 rel, target, what = _NEW, root / _NEW, "Wrote"
             else:
                 # Nothing is left to merge into AGENTS.md.
                 (root / _NEW).unlink(missing_ok=True)
+                record_agents(root, content)
         if _holds(target, content) or (rel == "CLAUDE.md" and exists):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)

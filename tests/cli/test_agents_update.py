@@ -10,6 +10,7 @@ from click.testing import CliRunner
 
 from karu.cli import main
 from karu.scaffold import guides
+from karu.scaffold._agents_record import record_agents
 from karu.scaffold.generator import scaffold_app
 from karu.scaffold.guides import update_guides
 
@@ -133,4 +134,16 @@ def test_line_endings_of_the_templates_do_not_count(
 
     monkeypatch.setattr(guides, "read_template", crlf)
 
+    assert update_guides(app) == []
+
+
+def test_an_agents_md_that_nobody_changed_is_replaced(tmp_path: Path) -> None:
+    app = _app(tmp_path, "api")
+    shipped = (app / "AGENTS.md").read_bytes()
+    (app / "AGENTS.md").write_bytes(b"# My-Shop\n\nAs an older Karu wrote it.\n")
+    record_agents(app)
+
+    assert update_guides(app) == [("Updated", "AGENTS.md")]
+    assert (app / "AGENTS.md").read_bytes() == shipped
+    assert not (app / "AGENTS.md.new").exists()
     assert update_guides(app) == []

@@ -12,6 +12,7 @@ from pathlib import Path
 from karu.crypt.encrypter import generate_key
 from karu.docs import ADDON_PACKAGES
 from karu.scaffold._admin import USER_FILES_FROM_REACT, add_admin, readme_admin
+from karu.scaffold._agents_record import record_agents
 from karu.scaffold._api_template import API_TEMPLATE_FILES
 from karu.scaffold._auth import AUTH_FILES_FROM_REACT, add_auth, readme_accounts
 from karu.scaffold._common import (
@@ -256,6 +257,7 @@ def scaffold_app(
         if admin:
             readme.write(readme_admin())
         readme.write(readme_services(valid_name, db=db, redis=redis))
+    record_agents(target)
     env = env_file_content(valid_name, generate_key(), db=db, redis=redis, extra=extra)
     _write_env_file(target / ".env", env, force=force)
     return target

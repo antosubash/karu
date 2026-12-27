@@ -55,6 +55,35 @@ async def test_finish_callbacks_and_after_response_hooks(url: str) -> None:
         assert await client.app.db.table("finish_notes").count() == 0
 
 
+@pytest.mark.parametrize("url", ["file", "postgresql"], indirect=True)  # They need a connection.
+async def test_work_that_an_open_transaction_waits_for_does_not_wait_for_it(url: str) -> None:
+    seen: list[str] = []
+
+    async def show(request: Request) -> Response:
+        notes = request.app.db.table("finish_notes")
+
+        def count(name: str) -> Any:
+            async def run() -> None:
+                await notes.count()
+                seen.append(name)
+
+            return run
+
+        karu.on_finish(count("finish"))
+        request.after_response(count("after_response"))
+        return json_response({})
+
+    options = Options(
+        env=read_testing_env({"DB_URL": url}),
+        routes=Routes(web=lambda r: r.get("/notes", show)),
+        migrations=(Migration(name="0001_finish_notes", up=_notes),),
+    )
+    async with TestClient(options) as client, client.refresh_database():
+        async with client.app.db.transaction():
+            (await client.get("/notes")).assert_ok()
+        assert sorted(seen) == ["after_response", "finish"]
+
+
 async def test_a_logout_forgets_the_device(url: str) -> None:
     app = App(push_options({"DB_URL": url}))
     async with TestClient(app) as client, client.refresh_database():

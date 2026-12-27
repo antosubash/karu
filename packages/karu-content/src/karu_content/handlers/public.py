@@ -187,7 +187,8 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         # A search is not a page of its own.
         url="" if q else f"{base}?{query}" if query else base,
         site=settings.site_name(request.app),
-        languages=languages,
+        # Only the first pages of the whole list are translations of each other.
+        languages=() if tag_slug or q or page > 1 else languages,
     )
     resp = view(
         "content::public/index",

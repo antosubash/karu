@@ -36,3 +36,13 @@ async def test_an_article_links_its_languages_and_describes_itself() -> None:
         listing.assert_see('hreflang="en"').assert_see("Deutsch</a>")
         listing.assert_see('<meta property="og:type" content="website">')
         (await client.get("/articles?q=x")).assert_ok().assert_dont_see('rel="canonical"')
+
+
+async def test_a_summary_of_two_lines_is_one_line_in_the_head() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        summary = {"summary": "First line\r\nsecond\x0bline"}
+        await create_entry_via_studio(client, token, title="Guide", slug="guide", extra=summary)
+        page = (await client.get("/articles/guide")).assert_ok()
+        page.assert_see('<meta name="description" content="First line second line">')

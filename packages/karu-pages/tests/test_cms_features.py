@@ -42,7 +42,7 @@ from karu_pages import (
 )
 from karu_pages.blocks import is_valid_slug, video_source_info
 from karu_pages.csp import page_csp
-from karu_pages.models import PageRedirect
+from karu_pages.models import MediaAsset, PageRedirect
 from karu_pages.navigation import MenuValidationError, validate_menu_items
 from karu_pages.settings import DEFAULT_ALLOWED_EMBED_HOSTS
 
@@ -796,3 +796,44 @@ async def test_the_new_synced_section_form_renders_without_warnings(
         client.acting_as(await create_user(client))
         (await client.get("/builder/synced-blocks/new")).assert_status(200)
     assert "view.undefined" not in caplog.text
+
+
+async def test_deleting_an_image_says_where_it_is_used() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_URL="http://testserver")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        async with db.session() as session:
+            shared = MediaAsset(
+                filename="shared.png",
+                storage_path="shared.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
+            used = MediaAsset(
+                filename="used.png",
+                storage_path="used.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
+            unused = MediaAsset(
+                filename="unused.png",
+                storage_path="unused.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
+            session.add_all([shared, used, unused])
+        async with db.session() as session:
+            image = {"id": "i", "type": "image", "props": {"src": f"/builder/media/{used.id}/file"}}
+            session.add(Page(title="About us", slug="about", blocks=[image]))
+            session.add(SyncedBlock(name="Banner", slug="banner", blocks=[image]))
+            # The same number in an address that is not one of this app's images.
+            other = {"src": f"https://cdn.example.com/builder/media/{unused.id}/file"}
+            elsewhere = {"id": "j", "type": "image", "props": other}
+            session.add(Page(title="Links", slug="links", blocks=[elsewhere]))
+            social = f"http://testserver/pages/_media/{shared.id}"
+            session.add(Page(title="News", slug="news", blocks=[], og_image=social))
+
+        listed = html.unescape((await client.get("/builder/media")).text)
+        assert "It will go missing from: About us (/about), Synced section: Banner." in listed
+        assert "It will go missing from: News (/news)." in listed
+        assert "No page, synced section, header or footer of the builder uses it." in listed

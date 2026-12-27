@@ -18,9 +18,13 @@ from karu_pages.media import (
     save_media_bytes,
     serialize_media,
 )
+from karu_pages.media_usage import media_usage
 from karu_pages.models import MediaAsset
 from karu_pages.settings import Settings
 from karu_pages.urls import address, admin_path
+
+# A confirmation stays readable: the rest of a long list is counted.
+_NAMED_USES = 8
 
 
 async def index(request: Request) -> Response:
@@ -41,14 +45,32 @@ async def index(request: Request) -> Response:
                 "total": paged.total,
             }
         )
+    usage = await media_usage([item["id"] for item in serialized])
     return view(
         "pages::media",
         {
             "items": serialized,
+            "questions": {asset_id: _delete_question(names) for asset_id, names in usage.items()},
             "paginator": paged,
             "admin_path": admin_path(request),
         },
     )
+
+
+def _delete_question(used_on: list[str]) -> str:
+    """Return what to ask before an image is deleted, saying where it is used."""
+    question = _("Delete this image permanently?")
+    unchecked = _("Other places, such as articles, are not checked.")
+    if not used_on:
+        unused = _("No page, synced section, header or footer of the builder uses it.")
+        return f"{question} {unused} {unchecked}"
+    listed = ", ".join(used_on[:_NAMED_USES])
+    if len(used_on) > _NAMED_USES:
+        listed = _("{names} and {count} more").format(
+            names=listed, count=len(used_on) - _NAMED_USES
+        )
+    missing = _("It will go missing from: {names}.").format(names=listed)
+    return f"{question} {missing} {unchecked}"
 
 
 async def store(request: Request) -> Response:

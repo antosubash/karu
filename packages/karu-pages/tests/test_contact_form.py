@@ -315,6 +315,8 @@ async def test_select_field_choices_and_fallback_validation() -> None:
         rendered = await client.get("/pages/pitch")
         rendered.assert_ok()
         assert "<select" in rendered.text
+        # The dropdown with choices and the three fields of the other form, not the empty one.
+        assert rendered.text.count('<span aria-hidden="true">*</span>') == 1 + 3
         assert '<option value="Architecture" >Architecture</option>' in rendered.text
 
         # Rejects invalid choice and rejects non-empty value when select has no choices
@@ -359,3 +361,24 @@ async def test_a_form_without_stored_fields_takes_the_ones_it_shows() -> None:
         (await client.post("/pages/_forms/bare/bare", data=FILLED)).assert_status(303)
         async with client.app.scope():
             assert [sent.data for sent in await _stored(client)] == [FILLED]
+
+
+async def test_the_default_fields_are_named_in_the_language_of_the_page(tmp_path: Path) -> None:
+    folder = tmp_path / "ar" / "LC_MESSAGES"
+    folder.mkdir(parents=True)
+    header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n'
+    (folder / "messages.po").write_text(header, encoding="utf-8")
+    options = replace(app_options(), locales_path=str(tmp_path))
+    blocks = [{"id": "bare", "type": "form", "props": {}}]
+    async with Browser(options) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            page = Page(title="Bare", slug="bare", locale="ar", status="published", blocks=blocks)
+            page.published_blocks = blocks
+            session.add(page)
+
+        shown = await client.get("/pages/bare?locale=ar")
+        refused = await client.post("/pages/_forms/bare/bare?locale=ar", data={})
+
+        shown.assert_ok().assert_see("البريد الإلكتروني")
+        refused.assert_status(422)
+        assert "حقل «البريد الإلكتروني» مطلوب." in refused.text

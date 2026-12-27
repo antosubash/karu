@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from karu import strings
+from karu.i18n import gettext as _
 
 from karu_pages.components import Component, ComponentRegistry, Prop
 
@@ -449,9 +450,12 @@ def split_choices(raw: str) -> list[str]:
 
 
 def sanitize_props(component: Component, raw_props: Any) -> dict[str, Any]:  # noqa: ANN401
-    """Return the values that a block shows: each invalid or absent one is its default."""
+    """Return the values that a block shows: each invalid or absent one is its default.
+
+    The texts of a default are in the current language.
+    """
     if not isinstance(raw_props, Mapping):
-        return component.default_props()
+        return component.default_props(_)
     cleaned: dict[str, Any] = {}
     for prop in component.props:
         if prop.name in raw_props:
@@ -460,7 +464,7 @@ def sanitize_props(component: Component, raw_props: Any) -> dict[str, Any]:  # n
                 continue
             except BlockValidationError:
                 pass
-        cleaned[prop.name] = prop.default_value()
+        cleaned[prop.name] = prop.default_value(_)
     return cleaned
 
 

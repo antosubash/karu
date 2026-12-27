@@ -23,7 +23,7 @@
     {% set error = state.errors.get(field.name) %}
     <div class="kp-form-field">
       <label for="{{ fid }}">
-        {{ field.label }}{% if field.required %} <span aria-hidden="true">*</span>{% endif %}
+        {{ field.label }}{% if field.required and (field.kind != 'select' or split_choices(field.options or '')) %} <span aria-hidden="true">*</span>{% endif %}
       </label>
       {% if field.kind == 'textarea' %}
       <textarea

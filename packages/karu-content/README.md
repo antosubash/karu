@@ -86,6 +86,8 @@ Article, list and newsletter pages use the app's brand (`Options(brand=...)`) fo
 
 An entry page is in the language of the entry, and links its translations (the entries with the same slug). Lists, feeds and the Content Feed block show one language: the reader's, or the default one while the collection has nothing in theirs. `?locale=` asks a list or feed for another.
 
+Published entries and their lists are in the page builder's sitemap, `/pages/sitemap.xml`, unless `PagesPackage` has it turned off.
+
 A page of an entry names the editor who wrote it. For a collection with a byline field of its own, turn that off with `Collection(..., show_author=False)`.
 
 The video block plays from the hosts in `PagesPackage(allowed_embed_hosts=...)`: YouTube, Vimeo and Loom unless you set it. To change the list, register your own `PagesPackage` before `ContentPackage`.

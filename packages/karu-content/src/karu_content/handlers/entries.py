@@ -515,6 +515,8 @@ async def _after_saving(request: Request, entry_id: int, action: str) -> Respons
         return redirect(address("issues.edit", issue.id), status=303)
     elif action == "visual":
         return redirect(address("entries.blocks.edit", entry_id), status=303)
+    elif action == "preview":
+        return redirect(address("entry_previews.show", entry_id), status=303)
     return redirect(address("entries.edit", entry_id), status=303)
 
 

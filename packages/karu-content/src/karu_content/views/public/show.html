@@ -1,6 +1,7 @@
 {% extends "content::public/layout" %}
 {% block title %}{{ entry.title }} — {{ brand.name }}{% endblock %}
 {% block head %}
+  {% if preview %}<meta name="robots" content="noindex">{% endif %}
   {% if entry.summary %}<meta name="description" content="{{ entry.summary }}">{% endif %}
   {% if canonical_url %}<link rel="canonical" href="{{ canonical_url }}">{% endif %}
   {% for language, url in alternates %}<link rel="alternate" hreflang="{{ language }}" href="{{ url }}">{% endfor %}
@@ -8,9 +9,9 @@
 {% block content %}
 {% set in_list = '?locale=' ~ (list_locale | urlencode) if list_locale else '' %}
 <article class="kc-narrow">
-  {% if snapshot_preview %}
-  <div class="kc-alert kc-alert-ok" role="status">
-    <strong>{{ _("Snapshot preview") }} #{{ snapshot_preview.id }}</strong> · {{ snapshot_preview.reason_label }} · <a href="{{ snapshot_preview.back_url }}">{{ _("Back to snapshots") }}</a>
+  {% if preview %}
+  <div class="kc-alert kc-alert-ok" role="status" lang="{{ preview.language }}" dir="{{ text_direction(preview.language) }}">
+    <strong>{{ preview.title }}</strong> · {{ preview.detail }} · <a href="{{ preview.back_url }}">{{ preview.back_label }}</a>
   </div>
   {% endif %}
   <p class="kc-back"><a href="{{ collection_url }}{{ in_list }}"><span class="kc-back-arrow" aria-hidden="true"></span> {{ _(collection.label) }}</a></p>

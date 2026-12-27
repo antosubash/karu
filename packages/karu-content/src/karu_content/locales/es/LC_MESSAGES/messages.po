@@ -865,3 +865,6 @@ msgstr "¿Restaurar todas las entradas de este conjunto? Las publicadas siguen e
 
 msgid "Entries that were live still are, with the restored text."
 msgstr "Las entradas publicadas lo siguen estando, con el texto restaurado."
+
+msgid "Not published yet"
+msgstr "Aún sin publicar"

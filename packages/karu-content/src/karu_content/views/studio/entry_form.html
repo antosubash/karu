@@ -18,6 +18,7 @@
       {% if public_url %}<a class="kc-btn" href="{{ public_url }}">{{ _("View live") }}</a>{% endif %}
       <button type="submit" form="entry-form" name="action" value="unpublish" formnovalidate class="kc-btn">{{ _("Unpublish") }}</button>
     {% else %}
+      <button type="submit" form="entry-form" name="action" value="preview" class="kc-btn">{{ _("Preview") }}</button>
       <button type="submit" form="entry-form" name="action" value="publish" class="kc-btn kc-btn-primary">{{ _("Publish") }}</button>
     {% endif %}
     <a class="kc-btn" href="{{ route('content.snapshots.index') }}?entry_id={{ entry.id }}">{{ _("Snapshots") }}</a>

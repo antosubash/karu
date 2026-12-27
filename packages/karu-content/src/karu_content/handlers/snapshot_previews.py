@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from karu import db, services_of
 from karu.db import NotFoundError
+from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.view import view
 from karu.web import Request, Response
@@ -11,7 +12,7 @@ from karu_pages import render_blocks
 from karu_pages.renderer import recording_types
 from karu_pages.settings import Settings as PagesSettings
 
-from karu_content.handlers.public import _public_chrome, _visible_fields
+from karu_content.entry_page import public_chrome, visible_fields
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentSnapshot
 from karu_content.settings import Settings
@@ -46,18 +47,20 @@ async def show(request: Request) -> Response:
     return view(
         "content::public/show",
         {
-            **_public_chrome(request, collection),
+            **public_chrome(request, collection),
             **builder_assets(types),
             "entry": snapshot,
             "body_html": body_html,
             "tags": [{"name": t, "slug": clean_slug(t, 100)} for t in (snapshot.tags or [])],
-            "custom_fields": _visible_fields(collection, snapshot.fields or {}, card_only=False),
+            "custom_fields": visible_fields(collection, snapshot.fields or {}, card_only=False),
             "canonical_url": "",
             "enable_newsletter": False,
-            "snapshot_preview": {
-                "id": snapshot.id,
-                "reason_label": _(SNAPSHOT_REASON_LABELS.get(snapshot.reason, snapshot.reason)),
+            "preview": {
+                "title": _("Snapshot preview") + f" #{snapshot.id}",
+                "detail": _(SNAPSHOT_REASON_LABELS.get(snapshot.reason, snapshot.reason)),
                 "back_url": address("snapshots.index"),
+                "back_label": _("Back to snapshots"),
+                "language": current_locale() or settings.default_locale,
             },
         },
     )

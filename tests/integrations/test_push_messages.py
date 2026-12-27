@@ -101,6 +101,7 @@ async def test_a_browser_can_read_it_and_the_push_service_can_check_who_sent_it(
     browser = Browser("phone")
     async with push_site(url, {"MAIL_FROM_ADDRESS": "shop@orders.dev"}) as site:
         await site.app.push.subscribe(site.ann, browser.data)
+        earliest = int(now().timestamp()) + 12 * 3600
         with site.client.fake_http() as http:
             http.fake(browser.endpoint, _status(201))
             await site.app.notifications.send([site.ann, site.bob], Shipped())
@@ -125,7 +126,7 @@ async def test_a_browser_can_read_it_and_the_push_service_can_check_who_sent_it(
         claims = jwt.decode(token.removeprefix("t="), jwk, algorithms=["ES256"]).claims
         assert claims["aud"] == PUSH_SERVICE
         assert claims["sub"] == "mailto:shop@orders.dev"
-        assert claims["exp"] == int(now().timestamp()) + 12 * 3600
+        assert earliest <= claims["exp"] <= int(now().timestamp()) + 12 * 3600
 
 
 def _coordinates(public: str) -> tuple[str, str]:

@@ -13,7 +13,7 @@
 <body{% if saved_drafts %} data-kc-saved="{% for name in saved_drafts %}kc-draft:{{ editor_id }}:{{ name }} {% endfor %}"{% endif %}>
   <a class="kc-skip" href="#kc-main">{{ _("Skip to content") }}</a>
   <header class="kc-header">
-    <div class="kc-container kc-header-inner">
+    <div class="kc-container kc-header-inner kc-wide">
       <div class="kc-actions">
         <a class="kc-brand" href="{{ route('content.index') }}">{{ brand.name }} · {{ _("Content Studio") }}</a>
         <nav class="kc-nav" aria-label="{{ _('Studio navigation') }}">

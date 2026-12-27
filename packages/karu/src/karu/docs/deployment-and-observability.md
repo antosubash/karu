@@ -209,7 +209,7 @@ def record_checkout() -> None:
         metrics.counter("app_checkouts_total", "Completed checkouts").inc()
 ```
 
-- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, `karu_queue_jobs_total` (by `queue` and `status`: `dispatched`, `processed`, `failed`), `karu_queue_depth`, and `karu_queue_failed_jobs`, the number of failed jobs that a queue connection has stored.
+- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, `karu_queue_jobs_total` (by `queue` and `status`: `dispatched`, `processed`, `failed`), `karu_queue_depth` (the waiting and delayed jobs of each queue on the default connection), and `karu_queue_failed_jobs`, the number of failed jobs that a queue connection has stored.
 - When `auth_token` is set, `/metrics` requires `Authorization: Bearer <token>`.
 - `/metrics` is excluded from OpenAPI schemas.
 - **Queue workers:** Each process counts its own work, so the `processed` and `failed` counts are in the `queue:work` process and not in the web server's `/metrics`. Start the worker with `--metrics-port=9100` (and `--metrics-host=0.0.0.0` if Prometheus runs on another host), and let Prometheus scrape it as a second target. The path and token are the same as for the web server, so set `METRICS_AUTH_TOKEN` before you open the port to other hosts. Give each worker on one host its own port.

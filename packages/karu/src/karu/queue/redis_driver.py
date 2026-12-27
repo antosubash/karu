@@ -22,6 +22,7 @@ from karu.queue._redis_scripts import (
 )
 from karu.queue.contracts import (
     JobEnvelope,
+    QueueCounts,
     decode_reserved,
     escape_redis_glob,
     failed_record,
@@ -241,6 +242,28 @@ class RedisDriver:
             if times and (since := min(times)) <= now:
                 waiting[queue] = since
         return waiting
+
+    async def counts(self) -> dict[str, QueueCounts]:
+        """Return how many jobs each queue has. See ``Sizer``."""
+        now = now_ts(self._clock)
+        stale = now - self._retry_after
+        names = await self._client.smembers(self._queue_names_k())
+        queues = sorted(decode_redis_text(name) for name in names)
+        async with self._client.pipeline(transaction=False) as pipe:
+            for queue in queues:
+                pipe.llen(self._ready_k(queue))
+                pipe.zcount(self._delayed_k(queue), "-inf", now)
+                pipe.zcard(self._delayed_k(queue))
+                pipe.zcount(self._reserved_k(queue), "-inf", stale)
+                pipe.zcard(self._reserved_k(queue))
+            replies = await pipe.execute()
+        found = {}
+        for index, queue in enumerate(queues):
+            ready, due, scheduled, lapsed, reserved = replies[index * 5 : index * 5 + 5]
+            counts = QueueCounts(ready + due + lapsed, scheduled - due, reserved - lapsed)
+            if counts != QueueCounts():
+                found[queue] = counts
+        return found
 
     async def clear(self, queue: str = "default") -> int:
         """Delete the jobs that no worker is running; return how many there were."""

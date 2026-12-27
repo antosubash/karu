@@ -136,8 +136,28 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
         if depth_fn is None:
             return
         deadline = asyncio.get_running_loop().time() + _STORE_TIMEOUT
+        if callable(getattr(drv, "counts", None)):
+            await _report_all_depths(manager, builtin, builtin.queue_depth, deadline)
+            return
         for qname in tuple(sorted(builtin.known_queues)):
             await _report_count(builtin.queue_depth, depth_fn(qname), deadline, queue=qname)
+
+
+async def _report_all_depths(
+    manager: Any, builtin: BuiltinMetrics, gauge: Gauge, deadline: float
+) -> None:
+    """Report every queue that has jobs, also those that this process never used."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            counts = await manager.counts()
+    except Exception:
+        for queue in builtin.known_queues:
+            gauge.remove(queue=queue)  # the last number may be wrong by now
+        return
+    builtin.known_queues.update(counts)
+    for queue in builtin.known_queues:
+        found = counts.get(queue)
+        gauge.set(float(found.waiting + found.delayed) if found else 0.0, queue=queue)
 
 
 async def _collect_failed_jobs(app: Any, builtin: BuiltinMetrics) -> None:

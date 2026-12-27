@@ -184,7 +184,7 @@ Drivers exported by `karu.queue`:
 `QueueManager` (`app.queue`) supports:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
-- What waits: `pending_count(queue)`, and `waiting_since()`, which returns since when each queue has had a job that no worker took, for example `{"mail": datetime(...)}`. A time long ago means that `queue:work` doesn't run for that queue or can't keep up. Jobs delayed until later, and queues where nothing waits, are left out. On Redis, a queue counts from the first job that this version of Karu puts on it.
+- What waits: `pending_count(queue)`, `counts()`, which returns the `QueueCounts` (`waiting`, `delayed`, `running`) of each queue that has jobs, and `waiting_since()`, which returns since when each queue has had a job that no worker took, for example `{"mail": datetime(...)}`. A time long ago means that `queue:work` doesn't run for that queue or can't keep up. Jobs delayed until later, and queues where nothing waits, are left out. On Redis, a queue counts from the first job that this version of Karu puts on it.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
 - Batch lookup: `await app.queue.batches.find(batch_id)` returns the `Batch` (or `None`) with `total_jobs`, `pending_jobs`, `failed_jobs`, `progress()`, `finished()`, `cancelled()`; `await app.queue.batches.cancel(batch_id)` cancels it.
 - The `sync` queue runs each job of a `bulk` or batch, then raises the first error. A batch with `allow_failures=True` doesn't raise.
@@ -218,7 +218,8 @@ Queue console commands:
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
 | `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--shutdown-timeout=<sec>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
-| `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
+| `queue:status` | `[--connection=<name>] [--json]` | Show for each queue how many jobs wait, are delayed and run, how long the oldest has waited, and how many jobs failed |
+| `queue:failed` | `[--connection=<name>] [--limit=50] [--json]` | List the newest failed queue jobs, or all of them with `--json` and no limit (UUID, job, connection, queue, exception summary, timestamp) |
 | `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job and its whole traceback |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. A second retry at the same moment is refused, which works across processes only with a shared cache such as Redis. A job that can't be read can't be retried. `all` goes on past a unique job that is already queued, and then exits 1 |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |

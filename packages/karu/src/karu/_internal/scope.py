@@ -56,7 +56,6 @@ __all__ = [
     "is_after_commit",
     "is_tx_suppressed",
     "isolate_task_tx",
-    "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
     "override_locale",
     "reading_from_primary",
@@ -343,21 +342,6 @@ def _clear_app_tx_state() -> None:
         turns_var.set(())
 
 
-def iter_loaded_tx_map_vars() -> list[contextvars.ContextVar[Any]]:
-    """Return loaded DB transaction-map ContextVars without importing sqlalchemy."""
-    tx_mod = sys.modules.get("karu.db.tx_context")
-    if tx_mod is None:
-        return []
-    return [
-        v for n in ("_db_tx_map", "_test_tx_map") if (v := getattr(tx_mod, n, None)) is not None
-    ]
-
-
-def _clear_tx_maps() -> None:
-    for var in iter_loaded_tx_map_vars():
-        var.set(())
-
-
 def _lookup_test_tx(app: Any) -> TransactionScopeProtocol | None:
     db, tx_mod = getattr(app, "_db", None), sys.modules.get("karu.db.tx_context")
     var = getattr(tx_mod, "_test_tx_map", None) if tx_mod is not None else None
@@ -385,12 +369,16 @@ def isolate_task_tx() -> Generator[None]:
 
 
 def snapshot_for_finish() -> contextvars.Context:
-    """Copy the current ContextVar mapping with active and test DB tx maps cleared."""
+    """Copy the current context without the app's transactions, which are over by then.
+
+    The one that wraps a test stays: another connection wouldn't see the test's rows, and SQLite
+    in memory has no other.
+    """
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
     snap.run(_committed.set, False)
     snap.run(_all_tenants.set, False)
-    snap.run(_clear_tx_maps)
+    snap.run(_clear_app_tx_state)
     return snap
 
 

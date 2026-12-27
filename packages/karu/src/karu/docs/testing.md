@@ -89,7 +89,7 @@ async with TestClient(app) as client:
 
 ## `RefreshDatabase`
 
-Use `async with client.refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True):` or `RefreshDatabase(app_or_db, ..., migrations=None, seeders=None, fresh=False, scope=True)`. On first entry per database it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit.
+Use `async with client.refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True):` or `RefreshDatabase(app_or_db, ..., migrations=None, seeders=None, fresh=False, scope=True)`. On first entry per database it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit. What a request leaves for later, with `karu.background()`, `karu.on_finish()` or `request.after_response()`, uses that transaction too.
 
 - **Scope included:** with a `TestClient`/`App` target the block also enters `client.scope()` (unless a scope is already active, or `scope=False`), so models, factories and `services_of()` work directly in the test body; `client.get(...)` requests inside still run in their own request scopes, against the same test transaction.
 - **It does not wipe existing data.** Plain `refresh_database()` only applies *pending* migrations, so a database that already holds rows (e.g. `db:seed` demo data) leaks them into tests. `fresh=True` drops every table and re-runs all migrations the first time each database object is used (once per `TestClient`/`App`); it refuses `APP_ENV=production`.

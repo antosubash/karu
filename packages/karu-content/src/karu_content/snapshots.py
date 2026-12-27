@@ -623,9 +623,11 @@ def _apply_fields_from_snapshot(
     entry.blocks = validated_blocks
     entry.fields = validated_fields
     entry.cover_image = snapshot.cover_image
-    entry.status = snapshot.status
-    entry.published_at = snapshot.published_at
-    entry.publish_at = _publication_ahead(snapshot)
+    # A restore never takes a live entry offline: a copy of a draft gives it back its text only.
+    if not (entry.is_published and snapshot.status != "published"):
+        entry.status = snapshot.status
+        entry.published_at = snapshot.published_at
+        entry.publish_at = _publication_ahead(snapshot)
     entry.author_name = snapshot.author_name
     entry.reading_minutes = snapshot.reading_minutes
 

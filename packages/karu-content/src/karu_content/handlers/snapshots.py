@@ -95,6 +95,7 @@ async def index(request: Request) -> Response:
         {
             **_studio_nav(request, "snapshots"),
             "rows": rows,
+            "confirm_restore": _restore_confirmation(),
             "batches": batches,
             "paginator": paged,
             "collection_filter": col_filter,
@@ -144,10 +145,18 @@ async def store(request: Request) -> Response:
     return redirect(address("snapshots.index"), status=303)
 
 
+def _restore_confirmation() -> str:
+    return _(
+        "Restore this snapshot? A live entry stays online and readers see this version at once. "
+        "The entry is saved as it is now first."
+    )
+
+
 def _snapshot_payload(snap: ContentSnapshot) -> dict[str, Any]:
     data = serialize_snapshot(snap)
     data["reason_label"] = _(SNAPSHOT_REASON_LABELS.get(snap.reason, snap.reason))
     data["restore_url"] = address("restores.store", snap.id)
+    data["restore_confirm"] = _restore_confirmation()
     data["preview_url"] = address("snapshot_previews.show", snap.id)
     return data
 

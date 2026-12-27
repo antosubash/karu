@@ -127,7 +127,7 @@ Entry and tag slugs hold the letters and digits of any script, so an Arabic titl
 ## Snapshots, rollback & caching
 
 - **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.
-- **Restoring and publishing:** A restored revision also gets the status it had, so one saved while the entry was live is live again. Unpublishing cancels a planned publication, and a restored plan only counts if its moment is still ahead.
+- **Restoring and publishing:** A restore never takes a live entry offline. Restored onto a live entry, any revision is shown to readers at once, also one saved while it was a draft. An entry that is offline or deleted gets the status the revision had, so one saved while it was live is live again. Unpublishing cancels a planned publication, and a restored plan only counts if its moment is still ahead.
 - **Public SSR caching:** Public entry pages, collection indexes, tag filters, and RSS/Atom feeds are cached in `karu.cache` (`cache_ttl=300` by default; `0` disables) with weak `ETag` / `304 Not Modified` support and O(1) generation invalidation on every write, also of synced sections. An entry that shows a component with `cache=False` is not kept.
 
 ## Newsletter

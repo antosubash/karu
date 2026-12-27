@@ -315,7 +315,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `form_throttle` | `Throttle(10, 600, ...)` | How often one network may send contact forms (`None` for no limit) |
 | `form_notify` | `None` | Email address told about each contact form message |
 
-**More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, an hour or more for menus, headers and footers), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`), `redis` or `file`, so that every process sees a change at once.
+**More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, `chrome_cache_ttl` for menus, headers and footers, an hour or more by default), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`) or `redis`, so that every process sees a change at once. `file` does too, but only for processes on one host that share `CACHE_PATH`.
 
 ## Contact form
 

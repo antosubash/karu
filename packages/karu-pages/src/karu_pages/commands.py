@@ -145,6 +145,7 @@ class CreatePageCommand:
         if should_publish:
             await emit(PagePublished(page.id, page.slug, page.locale))
         c.info(f"Created page '{title}' ({slug}, {loc}) [{page.status}].")
+        warn_if_the_cache_is_not_shared(c)
         return 0
 
 

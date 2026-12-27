@@ -54,9 +54,9 @@ def warn_if_the_cache_is_not_shared(c: ConsoleContext) -> None:
     if ttl <= 0 or app.options.cache_stores is not None or app.config.cache.driver != "memory":
         return
     c.warning(
-        f"A running server keeps its own copy of the pages for up to {ttl} seconds, because "
-        "CACHE_DRIVER is 'memory'. Set CACHE_DRIVER=database (with cache_migration()), redis or "
-        "file, or restart the server."
+        f"A running server can show what it had for up to {ttl} seconds: it keeps its own copy, "
+        "because CACHE_DRIVER is 'memory'. Set CACHE_DRIVER=database (with cache_migration()) or "
+        "redis, or restart the server."
     )
 
 

@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
-from karu import Options, Routes
+from karu import Options, Routes, db
 from karu.routing import Router
 from karu.web import Request, Response
 from karu_admin import AdminPackage, is_member
@@ -21,7 +21,7 @@ from pages_app import (
     sign_in,
 )
 
-from karu_pages import PagesPackage, anyone, render_page
+from karu_pages import Page, PagesPackage, anyone, render_page
 
 
 async def test_access_is_fail_closed_by_default() -> None:
@@ -463,6 +463,27 @@ def test_editor_css_supports_mobile_search_wrap_and_desktop_sidebar_collapse() -
     assert both_hidden in css
     assert "flex-wrap: wrap;" in css
     assert "min-width: 0;" in css
+
+
+async def test_the_pages_search_reads_like_wildcards_as_text() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+        async with client.app.scope(), db.session() as session:
+            session.add_all(
+                [
+                    Page(title="Save 100% today", slug="sale"),
+                    Page(title="Save 100 things", slug="things"),
+                ]
+            )
+
+        found = (await client.get("/builder?q=100%25")).text
+        assert "Save 100% today" in found
+        assert "Save 100 things" not in found
+        assert "No pages match" in (await client.get("/builder?q=th_ngs")).text
 
 
 async def test_a_search_without_matches_does_not_ask_for_a_first_page() -> None:

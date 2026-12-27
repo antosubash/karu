@@ -35,6 +35,21 @@
         {% if error and field.name == first_bad %}autofocus{% endif %}
         {% if editing %}disabled{% endif %}
       >{{ state.values.get(field.name, '') }}</textarea>
+      {% elif field.kind == 'select' %}
+      {% set choices = split_choices(field.options or '') %}
+      <select
+        id="{{ fid }}"
+        name="{{ field.name }}"
+        {% if field.required and choices %}required{% endif %}
+        {% if error %}aria-invalid="true" aria-describedby="{{ fid }}-err"{% endif %}
+        {% if error and field.name == first_bad %}autofocus{% endif %}
+        {% if editing %}disabled{% endif %}
+      >
+        <option value="">{{ _("Select an option") }}</option>
+        {% for choice in choices %}
+        <option value="{{ choice }}" {% if state.values.get(field.name, '') == choice %}selected{% endif %}>{{ choice }}</option>
+        {% endfor %}
+      </select>
       {% else %}
       <input
         id="{{ fid }}"

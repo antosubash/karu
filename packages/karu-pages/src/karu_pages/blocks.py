@@ -440,6 +440,30 @@ def validate_prop_value(prop: Prop, value: Any, context: str) -> Any:  # noqa: A
     raise BlockValidationError(f"Unsupported prop kind {prop.kind!r}.")
 
 
+_COMMAS = re.compile("[,\u060c\u3001\uff0c]")  # Latin, Arabic and East Asian commas
+
+
+def split_choices(raw: str) -> list[str]:
+    """Split a typed list, such as a dropdown's choices, at commas of any script."""
+    return [part.strip() for part in _COMMAS.split(raw) if part.strip()]
+
+
+def sanitize_props(component: Component, raw_props: Any) -> dict[str, Any]:  # noqa: ANN401
+    """Return the values that a block shows: each invalid or absent one is its default."""
+    if not isinstance(raw_props, Mapping):
+        return component.default_props()
+    cleaned: dict[str, Any] = {}
+    for prop in component.props:
+        if prop.name in raw_props:
+            try:
+                cleaned[prop.name] = validate_prop_value(prop, raw_props[prop.name], component.type)
+                continue
+            except BlockValidationError:
+                pass
+        cleaned[prop.name] = prop.default_value()
+    return cleaned
+
+
 def _validate_number(prop: Prop, value: Any, context: str) -> int | float:  # noqa: ANN401
     if isinstance(value, bool):
         raise BlockValidationError(f"{prop.label} on {context!r} must be a number.")

@@ -292,7 +292,13 @@ def extra_components() -> tuple[Component, ...]:
                                 ("text", gettext_noop("Text")),
                                 ("email", gettext_noop("Email")),
                                 ("textarea", gettext_noop("Long text")),
+                                ("select", gettext_noop("Dropdown")),
                             ),
+                        ),
+                        Prop(
+                            name="options",
+                            label=gettext_noop("Choices (comma-separated)"),
+                            default="",
                         ),
                         Prop(
                             name="required",

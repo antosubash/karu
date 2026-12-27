@@ -673,6 +673,7 @@
 .kp-form-field { display: flex; flex-direction: column; gap: 0.3rem; }
 .kp-form-field label { font-size: 0.9rem; font-weight: 600; }
 .kp-form-field input,
+.kp-form-field select,
 .kp-form-field textarea {
   width: 100%;
   min-height: 2.75rem;

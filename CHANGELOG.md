@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Page builder:** a field of the *Form* block can be a dropdown, with choices that you write separated by commas.
+
 ### Changed
 
 - **New apps:** building the image of the `Dockerfile` that `karu new` writes no longer prints `debconf` warnings or a notice about a newer npm.
+
+### Fixed
+
+- **Search in the studios:** `%` and `_` in the search of the content entries, subscribers and pages lists match themselves instead of any text.
+- **Content:** the subscriber CSV export also escapes a formula that follows a space or a line break, and `content:sync` reports two files with the same slug and language instead of letting one overwrite the other.
+- **Page builder:** a *Form* block without stored fields, or with an invalid one, accepts the default fields that it shows.
 
 ## [0.0.10] - 2026-12-27
 

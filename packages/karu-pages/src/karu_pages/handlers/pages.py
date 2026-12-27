@@ -68,8 +68,12 @@ async def index(request: Request) -> Response:
     if locale_filter:
         stmt = stmt.where(Page.locale == locale_filter)
     if query_text:
-        pattern = f"%{query_text}%"
-        stmt = stmt.where(sa.or_(Page.title.ilike(pattern), Page.slug.ilike(pattern)))
+        stmt = stmt.where(
+            sa.or_(
+                Page.title.icontains(query_text, autoescape=True),
+                Page.slug.icontains(query_text, autoescape=True),
+            )
+        )
 
     async with db.session(read_only=True) as session:
         paged = await orm.paginate(session, stmt, page=page_num, per_page=settings.per_page)

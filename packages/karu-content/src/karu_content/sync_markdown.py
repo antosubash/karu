@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-import re
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,7 +16,7 @@ from karu import dates, db, services_of
 from karu.db import UniqueViolationError
 from karu.strings import slug as ascii_slug
 from karu_pages import normalize_locale, normalize_slug
-from karu_pages.blocks import is_valid_locale
+from karu_pages.blocks import is_valid_locale, split_choices
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, cover_image_url, validate_custom_fields
@@ -215,12 +214,9 @@ def _parse_datetime(raw: object) -> datetime | None:
         return None
 
 
-_COMMAS_RE = re.compile("[,\u060c\u3001\uff0c]")  # Latin, Arabic and East Asian commas
-
-
 def split_tags(raw: str) -> list[str]:
     """Split what was typed into a tags field, at commas of any script."""
-    return [name.strip() for name in _COMMAS_RE.split(raw) if name.strip()]
+    return split_choices(raw)
 
 
 def unusable_tags(names: list[str]) -> list[str]:
@@ -355,6 +351,7 @@ async def sync_markdown_dir(
                 meta=meta,
                 body=body,
                 existing=existing,
+                seen_paths=seen_paths,
                 default_locale=settings.default_locale,
                 now=now,
                 errors=errors,
@@ -434,6 +431,7 @@ async def _upsert_markdown_entry(
     meta: dict[str, Any],
     body: str,
     existing: ContentEntry | None,
+    seen_paths: set[str],
     default_locale: str,
     now: datetime,
     errors: list[str],
@@ -494,6 +492,17 @@ async def _upsert_markdown_entry(
                 )
             )
         ).first()
+        if (
+            existing is not None
+            and existing.source_path
+            and existing.source_path != rel_path
+            and existing.source_path in seen_paths
+        ):
+            errors.append(
+                f"{rel_path}: slug {new_slug!r} ({locale}) collides with "
+                f"another synced file ({existing.source_path})"
+            )
+            return None
     if existing is not None:
         # The snapshot below must hold what the studio saved until now.
         existing = await session.get(

@@ -102,8 +102,12 @@ async def index(request: Request) -> Response:
         status_filter = ""
 
     if q:
-        like = f"%{q}%"
-        stmt = stmt.where(sa.or_(ContentEntry.title.ilike(like), ContentEntry.slug.ilike(like)))
+        stmt = stmt.where(
+            sa.or_(
+                ContentEntry.title.icontains(q, autoescape=True),
+                ContentEntry.slug.icontains(q, autoescape=True),
+            )
+        )
 
     async with db.session(read_only=True) as session:
         ordered = stmt.order_by(ContentEntry.updated_at.desc(), ContentEntry.id.desc())

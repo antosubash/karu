@@ -1884,6 +1884,18 @@ msgstr[2] "Se restauraron {n} páginas."
 msgid "Content studio"
 msgstr "Estudio de contenido"
 
+msgid "Dropdown"
+msgstr "Lista desplegable"
+
+msgid "Choices (comma-separated)"
+msgstr "Opciones (separadas por comas)"
+
+msgid "Select an option"
+msgstr "Selecciona una opción"
+
+msgid "{field} has an invalid choice."
+msgstr "{field} tiene una opción no válida."
+
 msgid "It has unpublished changes: publish to show them."
 msgstr "Tiene cambios sin publicar: publícala para mostrarlos."
 

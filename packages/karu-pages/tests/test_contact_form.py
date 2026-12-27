@@ -269,3 +269,93 @@ async def test_an_arabic_page_refuses_a_message_in_arabic(tmp_path: Path) -> Non
 
         refused.assert_status(422)
         assert "حقل «Email» مطلوب." in refused.text
+
+
+async def test_select_field_choices_and_fallback_validation() -> None:
+    blocks = [
+        {
+            "id": "pitch",
+            "type": "form",
+            "props": {
+                "fields": [
+                    {
+                        "name": "topic",
+                        "label": "Topic",
+                        "kind": "select",
+                        "options": "Architecture، Performance",
+                        "required": True,
+                    },
+                    {
+                        "name": "empty_sel",
+                        "label": "Empty",
+                        "kind": "select",
+                        "options": "",
+                        "required": True,
+                    },
+                ]
+            },
+        },
+        {
+            "id": "fallback",
+            "type": "form",
+            "props": {
+                "fields": [
+                    {"name": "bad", "label": "Bad", "kind": "unknown-kind", "required": True}
+                ]
+            },
+        },
+    ]
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            page = Page(title="Pitch", slug="pitch", status="published", blocks=blocks)
+            page.published_title = page.title
+            page.published_blocks = blocks
+            session.add(page)
+
+        rendered = await client.get("/pages/pitch")
+        rendered.assert_ok()
+        assert "<select" in rendered.text
+        assert '<option value="Architecture" >Architecture</option>' in rendered.text
+
+        # Rejects invalid choice and rejects non-empty value when select has no choices
+        (
+            await client.post("/pages/_forms/pitch/pitch", data={"topic": "Bogus"})
+        ).assert_unprocessable()
+        (
+            await client.post(
+                "/pages/_forms/pitch/pitch",
+                data={"topic": "Performance", "empty_sel": "anything"},
+            )
+        ).assert_unprocessable()
+
+        # Accepts valid choice with empty optional select
+        (
+            await client.post(
+                "/pages/_forms/pitch/pitch",
+                data={"topic": "Performance", "empty_sel": ""},
+            )
+        ).assert_status(303)
+
+        # Fallback form validates against the same default fields that were rendered
+        (
+            await client.post(
+                "/pages/_forms/fallback/pitch",
+                data={"name": "Ada", "email": "ada@example.com", "message": "Hi"},
+            )
+        ).assert_status(303)
+
+
+async def test_a_form_without_stored_fields_takes_the_ones_it_shows() -> None:
+    blocks = [{"id": "bare", "type": "form", "props": {}}]
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            page = Page(title="Bare", slug="bare", status="published", blocks=blocks)
+            page.published_title = page.title
+            page.published_blocks = blocks
+            session.add(page)
+
+        (await client.get("/pages/bare")).assert_ok().assert_see('name="email"')
+        (await client.post("/pages/_forms/bare/bare", data={})).assert_unprocessable()
+        (await client.post("/pages/_forms/bare/bare", data=FILLED)).assert_status(303)
+        async with client.app.scope():
+            assert [sent.data for sent in await _stored(client)] == [FILLED]

@@ -20,9 +20,9 @@ from karu.web import Request, Response, redirect
 from markupsafe import Markup
 
 from karu_pages.blocks import (
-    BlockValidationError,
     normalize_locale,
-    validate_prop_value,
+    sanitize_props,
+    split_choices,
     video_source_info,
 )
 from karu_pages.caching import (
@@ -589,7 +589,7 @@ async def _render_known_block(
 
     raw_id = raw_block.get("id")
     block_id = raw_id if isinstance(raw_id, str) and raw_id else ""
-    clean_props: Mapping[str, Any] = _sanitize_render_props(component, raw_block.get("props"))
+    clean_props: Mapping[str, Any] = sanitize_props(component, raw_block.get("props"))
     raw_slots = raw_block.get("slots")
     clean_slots: Mapping[str, Any] = raw_slots if isinstance(raw_slots, Mapping) else {}
 
@@ -696,6 +696,7 @@ async def _invoke_component(
             "embed_video_info": _embed_video_helper,
             "form_action_url": _form_action_url,
             "form_state": form_state,
+            "split_choices": split_choices,
             "home_url": _home_url(),
             "current_paths": _CURRENT_PAGE_PATHS.get(),
             "language_versions": _CURRENT_VERSIONS.get(),
@@ -714,18 +715,3 @@ def _split_paragraphs(text: str) -> list[str]:
     return (
         [chunk.strip() for chunk in normalized.split("\n\n") if chunk.strip()] if normalized else []
     )
-
-
-def _sanitize_render_props(component: Component, raw_props: Any) -> dict[str, Any]:  # noqa: ANN401
-    if not isinstance(raw_props, Mapping):
-        return component.default_props()
-    cleaned: dict[str, Any] = {}
-    for prop in component.props:
-        if prop.name in raw_props:
-            try:
-                cleaned[prop.name] = validate_prop_value(prop, raw_props[prop.name], component.type)
-                continue
-            except BlockValidationError:
-                pass
-        cleaned[prop.name] = prop.default_value()
-    return cleaned

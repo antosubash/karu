@@ -187,11 +187,16 @@ async def submit_form_block(
     from karu import db
     from karu.web import TooManyAttemptsError, json_response
 
+    from karu_pages.blocks import sanitize_props, split_choices
     from karu_pages.events import FormSubmitted, emit
     from karu_pages.models import FormSubmission
 
     raw_props = block.get("props")
-    props: Mapping[str, Any] = raw_props if isinstance(raw_props, Mapping) else {}
+    props: dict[str, Any] = dict(raw_props) if isinstance(raw_props, Mapping) else {}
+    form_comp = services_of(Settings).registry.get("form")
+    if form_comp is not None:
+        # The fields that the form shows are the ones that it accepts.
+        props["fields"] = sanitize_props(form_comp, raw_props).get("fields")
 
     async def accept(req: Request) -> Response:
         success_msg = str(
@@ -212,10 +217,16 @@ async def submit_form_block(
             value = values[key].strip()
             if len(value) > _MAX_FIELD_LEN:
                 errors[key] = _("{field} is too long.").format(field=label)
-            elif spec.get("required") and not value:
+            elif spec.get("required") and not value and _can_be_filled(spec):
                 errors[key] = _("{field} is required.").format(field=label)
             elif spec.get("kind") == "email" and value and not _EMAIL_RE.fullmatch(value):
                 errors[key] = _("{field} must be a valid email address.").format(field=label)
+            elif spec.get("kind") == "select" and value:
+                if value not in split_choices(str(spec.get("options") or "")):
+                    errors[key] = _("{field} has an invalid choice.").format(field=label)
+                else:
+                    cleaned[key] = value
+                    labelled.append((label, value))
             else:
                 cleaned[key] = value
                 labelled.append((label, value))
@@ -272,6 +283,13 @@ async def submit_form_block(
         for name, value in exc.headers.items():
             resp = resp.with_header(name, value)
         return resp
+
+
+def _can_be_filled(spec: Mapping[str, Any]) -> bool:
+    """Return False for a dropdown without choices, which nobody can fill in."""
+    from karu_pages.blocks import split_choices
+
+    return spec.get("kind") != "select" or bool(split_choices(str(spec.get("options") or "")))
 
 
 def _declared_fields(props: Mapping[str, Any]) -> list[tuple[str, str, Mapping[str, Any]]]:

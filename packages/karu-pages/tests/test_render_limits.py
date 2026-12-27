@@ -88,7 +88,8 @@ async def test_a_form_is_found_in_nested_sections() -> None:
     async with Browser(app) as client, client.refresh_database():
         await _publish(client, [_shows("s4")], *sections)
         async with asyncio.timeout(60):
-            (await client.post("/pages/_forms/contact/p", data={})).assert_status(303)
+            filled = {"name": "Ada", "email": "ada@example.com", "message": "Hi"}
+            (await client.post("/pages/_forms/contact/p", data=filled)).assert_status(303)
             (await client.post("/pages/_forms/other/p", data={})).assert_status(404)
 
 

@@ -12,7 +12,7 @@ import sys
 import textwrap
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -99,8 +99,8 @@ class Notify:
 JOBS = (Work, Notify, on_then, on_catch, on_finally, on_chain_catch)
 
 
-def _app(env: dict[str, str], db: Any = None) -> App:
-    return App(Options(env=Env(env), jobs=JOBS, db=db))
+def _app(env: dict[str, str], db: Any = None, *, configure: Any = None) -> App:
+    return App(Options(env=Env(env), jobs=JOBS, db=db, configure=configure))
 
 
 async def _run_until_empty(app: App, *, concurrency: int = 4) -> int:
@@ -321,15 +321,18 @@ async def test_two_apps_redis_driver_supports_batches_and_prefix(
 ) -> None:
     prefix, redis_url = redis_prefix
     token = f"rd-{uuid.uuid4().hex}"
-    env = {"QUEUE_DRIVER": "redis", "REDIS_URL": redis_url, "QUEUE_PREFIX": prefix}
-    apps = [_app(env) for _ in range(3)]
+    env = {"QUEUE_DRIVER": "redis", "REDIS_URL": redis_url}
+    apps = [
+        _app(env, configure=lambda c, _: replace(c, queue=replace(c.queue, prefix=prefix)))
+        for _ in range(3)
+    ]
     try:
         assert isinstance(apps[0].queue.batches, RedisBatchStore)
         assert apps[0].queue.use("redis").prefix == prefix
         await _dispatch_and_work(apps[0], apps[1:], token, n_jobs=40)
         client = apps[0].redis.from_()
         keys = [k async for k in client.scan_iter(match=f"{prefix}batch:*")]
-        assert keys, "batch state must live under QUEUE_PREFIX"
+        assert keys, "batch state must live under queue.prefix"
     finally:
         for app in apps:
             await app.close()

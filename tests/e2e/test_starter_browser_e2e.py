@@ -22,6 +22,7 @@ from app.models import Note, User
 from app.routes import api, web
 from karu import App, Routes, broadcast, db, inertia
 from karu.auth import Authenticate
+from karu.config import Config, Env
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.inertia import broadcast_live, live
@@ -94,7 +95,6 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
     db_path = tmp_path / "starter_e2e.db"
     env = read_testing_env(
         {
-            "APP_NAME": "Karu E2E Starter",
             "APP_ENV": "local",
             "APP_DEBUG": "true",
             "APP_KEY": generate_key(),
@@ -105,6 +105,15 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
         root=STARTER_ROOT,
     )
     base_opts = create_options(env)
+    prev_configure = base_opts.configure
+
+    def _configure(cfg: Config, env_: Env) -> Config:
+        updated = prev_configure(cfg, env_) if prev_configure is not None else None
+        base = updated if updated is not None else cfg
+        return dataclasses.replace(
+            base,
+            app=dataclasses.replace(base.app, name="Karu E2E Starter"),
+        )
 
     def _web_with_ws(router: Router, cfg: Any) -> None:
         async def ws_endpoint(ws: WebSocket) -> None:
@@ -117,6 +126,7 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
     opts = dataclasses.replace(
         base_opts,
         routes=Routes(web=_web_with_ws, api=api.register),
+        configure=_configure,
     )
 
     sigint_before = signal.getsignal(signal.SIGINT)

@@ -435,8 +435,24 @@ async def test_a_react_app_shows_times_in_its_zone_and_names_it(
 ) -> None:
     target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
     (target / "resources/js/pages/Dashboard/Index.tsx").write_text(_TIMES_PAGE, encoding="utf-8")
-    with (target / ".env").open("a", encoding="utf-8") as env:
-        env.write("\nAPP_TIMEZONE=Europe/Vienna\n")
+    bootstrap_path = target / "app/bootstrap.py"
+    bootstrap_src = bootstrap_path.read_text(encoding="utf-8")
+    updated = bootstrap_src.replace(
+        "from pathlib import Path\n",
+        "import dataclasses\nfrom pathlib import Path\n",
+        1,
+    ).replace(
+        "        env=env,\n",
+        (
+            "        env=env,\n"
+            "        configure=lambda c, _: dataclasses.replace(\n"
+            '            c, app=dataclasses.replace(c.app, timezone="Europe/Vienna")\n'
+            "        ),\n"
+        ),
+        1,
+    )
+    assert "import dataclasses" in updated and "configure=" in updated
+    bootstrap_path.write_text(updated, encoding="utf-8")
     await asyncio.to_thread(_build_react, target)
     await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
     page, _, page_errors = browser_page

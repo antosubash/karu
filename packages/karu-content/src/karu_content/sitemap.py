@@ -31,7 +31,8 @@ async def sitemap_entries() -> list[SitemapEntry]:
     entries: list[SitemapEntry] = []
     newest: dict[str, datetime | None] = {}
     for collection, slug, locale, updated_at in rows:
-        if settings.collection(collection) is None:
+        # The page of an entry is /{slug}, so a slug with "/" has no address to list.
+        if settings.collection(collection) is None or "/" in slug:
             continue
         entries.append(SitemapEntry(entry_url(collection, slug, locale=locale), updated_at))
         latest = newest.get(collection)

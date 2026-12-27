@@ -452,3 +452,76 @@ async def _signed_up(page: Any, url: str, output: Path) -> None:
     await page.get_by_role("heading", name="Check your mail").wait_for()
     await page.goto(await _mailed_link(output, "/verify-email/"))
     await page.wait_for_url("**/dashboard")
+
+
+_KEPT_PAGE = """import { KeptNotice } from "../../components/KeptNotice";
+import { TextField } from "../../components/TextField";
+import { useKeptForm } from "../../hooks/useKeptForm";
+
+export default function Index() {
+  const form = useKeptForm("note", { title: "", password: "" });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); form.post("/dashboard"); }}>
+      <KeptNotice show={form.restored} />
+      <TextField label="Title" value={form.data.title}
+        onChange={(e) => form.setData("title", e.target.value)} />
+      <TextField label="Secret word" type="password" value={form.data.password}
+        onChange={(e) => form.setData("password", e.target.value)} />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+"""
+
+
+@pytest.mark.e2e
+async def test_a_react_form_keeps_its_text_over_an_expired_session(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
+    (target / "resources/js/pages/Dashboard/Index.tsx").write_text(_KEPT_PAGE, encoding="utf-8")
+    routes = target / "app" / "routes" / "web.py"
+    routes.write_text(
+        routes.read_text(encoding="utf-8").replace(
+            '''    router.get("/dashboard", dashboard.index).name("dashboard")
+''',
+            '''    router.get("/dashboard", dashboard.index).name("dashboard")
+    router.post("/dashboard", dashboard.index)
+''',
+        ),
+        encoding="utf-8",
+    )
+    await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    title = page.get_by_label("Title")
+    notice = page.get_by_text("We kept what you typed.")
+
+    async def log_in() -> None:
+        await page.get_by_label("Email", exact=True).fill("ada@example.com")
+        await page.get_by_label("Password", exact=True).fill("correct horse")
+        await page.get_by_role("main").get_by_role("button", name="Log in").click()
+        await title.wait_for()
+
+    async with _served(target) as (url, output):
+        await _signed_up(page, url, output)
+        await title.fill("Yoga at nine")
+        await page.get_by_label("Secret word").fill("hunter2")
+        await page.context.clear_cookies()
+        await page.get_by_role("button", name="Send").click()
+        await page.get_by_role("heading", name="Log in").wait_for()
+        assert "hunter2" not in await page.evaluate("JSON.stringify(sessionStorage)")
+        await log_in()
+        await notice.wait_for()
+        assert await title.input_value() == "Yoga at nine"
+        assert await page.get_by_label("Secret word").input_value() == ""
+
+        # Once it has arrived, nothing is kept.
+        await page.get_by_role("button", name="Send").click()
+        kept = "Object.keys(sessionStorage).some((key) => key.startsWith('karu:form:'))"
+        await page.wait_for_function(f"!{kept}")
+        await page.reload()
+        await title.wait_for()
+        assert await title.input_value() == ""
+        assert not await notice.is_visible()
+    assert not page_errors

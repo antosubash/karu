@@ -322,6 +322,8 @@ In `app/routes/api.py`, where the name keeps it apart from the pages:
 
 `resources/js/pages/Posts/Index.tsx`
 
+For a signed-in user's form, `useKeptForm("posts.create", …)` from `resources/js/hooks/useKeptForm.ts` in place of `useForm` keeps what was typed when the session ends before it is sent.
+
 ```tsx
 import { useForm } from "@inertiajs/react";
 

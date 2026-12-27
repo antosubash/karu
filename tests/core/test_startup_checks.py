@@ -272,7 +272,18 @@ def test_openai_variables_are_not_typos() -> None:
     assert not list(misspelled_settings(Env({"OPENAI_API_VERSION": "x", "OPENAI_VERSION": "x"})))
 
 
-def test_the_unreachable_warning_says_why_without_passwords() -> None:
-    said = _reason(RuntimeError("could not connect to redis://user:secret@host:6379\n refused"))
-    assert said == "RuntimeError: could not connect to redis://***@host:6379 refused"
-    assert _reason(RuntimeError()) == "RuntimeError"
+def test_the_unreachable_warning_says_what_the_server_said() -> None:
+    refused = 'connection to server failed: FATAL:  database "shop" does not exist\nmore'
+    assert _reason(RuntimeError(refused)) == 'RuntimeError: database "shop" does not exist'
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "failed to resolve host 'HUNTER2@localhost'",
+        "Port could not be cast to integer value as 'HUNTER2'",
+        "netloc 'u:HUNTER2@h' contains invalid characters",
+    ],
+)
+def test_the_unreachable_warning_never_quotes_a_url(message: str) -> None:
+    assert _reason(ValueError(message)) == "ValueError"

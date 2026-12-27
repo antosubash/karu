@@ -74,11 +74,14 @@ async def _check_redis(app: Any) -> None:
 
 
 def _reason(exc: Exception) -> str:
-    """The error's name and what it says, so that a wrong password and a missing database
-    read differently. Passwords in addresses are left out."""
-    said = re.sub(r"//[^/\s]*@", "//***@", " ".join(str(exc).split()))
+    """The error's name, and what the database server said when it refused the connection.
+
+    Nothing else of the message: a driver that can't read a URL quotes parts of it, and those
+    may be parts of a password.
+    """
     name = type(exc).__name__
-    return f"{name}: {said[:300]}" if said else name
+    said = re.search(r"FATAL:\s*([^\n]+)", str(exc))
+    return f"{name}: {said[1][:200]}" if said else name
 
 
 async def warn_about_state(app: Any) -> None:

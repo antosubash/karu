@@ -68,7 +68,7 @@ On `SIGTERM`, Uvicorn stops listening at once. Requests that a proxy sends or ha
 2. Wait until the balancer has noticed and the requests in flight have finished.
 3. Send `SIGTERM`, start the new version, and put it back once `/ready` answers `200`.
 
-Run `migrate` before the first new instance starts, and replace one instance at a time. Queue workers and the scheduler need no balancer: they finish what they run and exit.
+Run `migrate` before the first new instance starts, and replace one instance at a time. Queue workers and the scheduler need no balancer. The scheduler finishes what it runs and exits. A queue worker waits for its jobs for `SERVER_SHUTDOWN_TIMEOUT` (30 seconds, or its `--shutdown-timeout`), then cancels those still running and gives them back to the queue, so allow for your longest job.
 
 ## Containers
 

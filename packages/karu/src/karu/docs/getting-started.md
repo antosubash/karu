@@ -90,7 +90,7 @@ uv run pytest
 
 Read the [release notes](https://github.com/antosubash/karu/releases) for every version you skip; a change that needs something from your app says so there.
 
-`uv` upgrades the packages, and `agents:update` brings the guides your coding agent reads up to the same version. It replaces the skills that Karu ships, so put your own rules in `AGENTS.md` or in a skill folder of your own. If your `AGENTS.md` differs from the new one, it is kept and the new text is written to `AGENTS.md.new` for you to merge; `--force` replaces it instead.
+`uv` upgrades the packages, and `agents:update` brings the guides your coding agent reads up to the same version. It replaces the skills that Karu ships, so put your own rules in `AGENTS.md` or in a skill folder of your own. An `AGENTS.md` that you never changed is replaced too; Karu knows from `.agents/.karu-agents.sha256`, which you commit with the guides. One you changed is kept, as is one from an app made before that file existed, and the new text is written to `AGENTS.md.new` for you to merge; `--force` replaces it instead.
 
 ## How Karu Works
 

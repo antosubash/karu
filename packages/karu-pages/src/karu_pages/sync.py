@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
 from functools import partial
 from typing import Any
 
@@ -49,6 +47,16 @@ from karu_pages.models import Page, PageMenu, SiteChrome, SyncedBlock
 from karu_pages.redirects import clear_redirect_for_slug
 from karu_pages.settings import Settings
 from karu_pages.snapshots import new_batch_id, prune_snapshots_for_pages, record_snapshot
+from karu_pages.sync_plan import (
+    apply,
+    effective_published_at,
+    effective_status,
+    homepage_claims,
+    load_existing_by_key,
+    plan_report,
+    with_takeovers,
+    written,
+)
 
 __all__ = [
     "BUNDLE_FORMAT",
@@ -303,12 +311,12 @@ async def _write_site(
     batch = new_batch_id("imp")
     if dry_run:
         async with db.session(read_only=True) as session:
-            entries, takeovers = await _homepage_claims(
+            entries, takeovers = await homepage_claims(
                 session, entries, mode=mode, status_policy=status_policy
             )
-            report = _plan_report(
+            report = plan_report(
                 entries,
-                await _load_existing_by_key(session, slugs),
+                await load_existing_by_key(session, slugs),
                 mode=mode,
                 status_policy=status_policy,
                 dry_run=True,
@@ -330,17 +338,17 @@ async def _write_site(
             menus = await menus_to_write(
                 session, site.menus, mode=mode, status_policy=status_policy
             )
-            content = _written(entries, site.synced_blocks, [*chrome, *menus], report)
-            return _with_takeovers(report, entries, takeovers), content
+            content = written(entries, site.synced_blocks, [*chrome, *menus], report)
+            return with_takeovers(report, entries, takeovers), content
 
     now = dates.now()
     try:
         async with db.session() as session:
-            entries, takeovers = await _homepage_claims(
+            entries, takeovers = await homepage_claims(
                 session, entries, mode=mode, status_policy=status_policy
             )
-            existing_by_key = await _load_existing_by_key(session, slugs)
-            planned = _plan_report(
+            existing_by_key = await load_existing_by_key(session, slugs)
+            planned = plan_report(
                 entries,
                 existing_by_key,
                 mode=mode,
@@ -358,7 +366,7 @@ async def _write_site(
                     continue
                 key = (entry["locale"], entry["slug"])
                 existing = existing_by_key.get(key)
-                target_status = _effective_status(entry["status"], status_policy)
+                target_status = effective_status(entry["status"], status_policy)
                 if existing is not None:
                     await record_snapshot(
                         session,
@@ -379,10 +387,10 @@ async def _write_site(
                     locale=entry["locale"],
                     author_id=actor_id,
                 )
-                published_at = _effective_published_at(
+                published_at = effective_published_at(
                     target_status, entry["published_at"], existing, now=now
                 )
-                _apply(page, entry, target_status, published_at)
+                apply(page, entry, target_status, published_at)
                 if existing is None:
                     session.add(page)
                     await clear_redirect_for_slug(
@@ -420,7 +428,7 @@ async def _write_site(
                 saved=[] if saved_chrome is None else saved_chrome,
             )
             # The site changed since the plan, so an entry it skipped is written after all.
-            if named_in(_written(entries, site.synced_blocks, chrome, planned), unstored):
+            if named_in(written(entries, site.synced_blocks, chrome, planned), unstored):
                 raise BundleError("Import conflicted with a concurrent page change; please retry.")
             await session.flush()
             if snapshotted_page_ids and settings.max_snapshots_per_page > 0:
@@ -431,215 +439,5 @@ async def _write_site(
         raise BundleError("Import conflicted with a concurrent page change; please retry.") from exc
 
     planned = replace(planned, batch_id=batch_id, snapshots_created=snapshots_created)
-    content = _written(entries, site.synced_blocks, chrome, planned)
-    return _with_takeovers(planned, entries, takeovers), content
-
-
-def _written(
-    pages: Sequence[Mapping[str, Any]],
-    sections: Sequence[Mapping[str, Any]],
-    chrome_and_menus: Sequence[Mapping[str, Any]],
-    report: ImportReport,
-) -> list[Any]:
-    """Return the entries of a bundle that an import writes, by its report."""
-    saved = {*report.synced_created, *report.synced_updated}
-    return [
-        *(
-            entry
-            for entry, diff in zip(pages, report.diffs, strict=True)
-            if diff.action in ("create", "update")
-        ),
-        *(item for item in sections if item["slug"] in saved),
-        *chrome_and_menus,
-    ]
-
-
-def _apply(
-    page: Page,
-    entry: Mapping[str, Any],
-    status: str,
-    published_at: datetime | None,
-) -> None:
-    """Set on ``page`` what the bundle entry says."""
-    live = status == "published"
-    page.title = entry["title"]
-    page.description = entry["description"]
-    page.og_image = entry["og_image"]
-    page.noindex = entry["noindex"]
-    # A canonical URL belongs to its site and no snapshot holds it: fill in, never replace.
-    if entry["canonical_url"] and not page.canonical_url:
-        page.canonical_url = entry["canonical_url"]
-    if entry["is_homepage"]:
-        page.is_homepage = True
-    if entry.get("header_slug_set"):
-        page.header_slug = entry["header_slug"]
-    if entry.get("footer_slug_set"):
-        page.footer_slug = entry["footer_slug"]
-    page.status = status
-    page.blocks = entry["blocks"]
-    page.published_at = published_at
-    page.published_title = entry["title"] if live else None
-    page.published_description = entry["description"] if live else None
-    page.published_og_image = entry["og_image"] if live else None
-    page.published_blocks = copy.deepcopy(entry["blocks"]) if live else None
-
-
-async def _homepage_claims(
-    session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
-    entries: Sequence[dict[str, Any]],
-    *,
-    mode: str,
-    status_policy: str,
-) -> tuple[list[dict[str, Any]], set[tuple[str, str]]]:
-    """Settle which entries become a homepage, and which of those take it from another page.
-
-    An import only gives the mark. It takes it from a page only for one that goes live, and
-    not with ``create_only``, which changes no existing page.
-    """
-    stmt = sa.select(Page.locale, Page.slug).where(Page.is_homepage.is_(True))
-    holders: dict[str, set[str]] = {}
-    for locale, slug in (await session.execute(stmt)).all():
-        holders.setdefault(locale, set()).add(slug)
-    settled: list[dict[str, Any]] = []
-    takeovers: set[tuple[str, str]] = set()
-    for entry in entries:
-        claims = bool(entry["is_homepage"])
-        if claims and holders.get(entry["locale"], set()) - {entry["slug"]}:
-            live = _effective_status(entry["status"], status_policy) == "published"
-            claims = live and mode != "create_only"
-            if claims:
-                takeovers.add((entry["locale"], entry["slug"]))
-        settled.append({**entry, "is_homepage": claims})
-    return settled, takeovers
-
-
-def _with_takeovers(
-    report: ImportReport,
-    entries: Sequence[Mapping[str, Any]],
-    takeovers: set[tuple[str, str]],
-) -> ImportReport:
-    """Add to ``report`` the homepages that this import moves."""
-    moved = {
-        entry["slug"]
-        for entry, diff in zip(entries, report.diffs, strict=True)
-        if diff.action in ("create", "update") and (entry["locale"], entry["slug"]) in takeovers
-    }
-    return replace(report, homepages=tuple(sorted(moved)))
-
-
-async def _load_existing_by_key(
-    session: Any,  # noqa: ANN401 - SQLAlchemy AsyncSession
-    slugs: Sequence[str],
-) -> dict[tuple[str, str], Page]:
-    rows = list((await session.scalars(sa.select(Page).where(Page.slug.in_(slugs)))).all())
-    return {(page.locale, page.slug): page for page in rows}
-
-
-def _effective_status(incoming: str, status_policy: str) -> str:
-    return "draft" if status_policy == "draft" else incoming
-
-
-def _effective_published_at(
-    target_status: str,
-    incoming_published_at: datetime | None,
-    existing: Page | None,
-    *,
-    now: datetime,
-) -> datetime | None:
-    if target_status != "published":
-        return existing.published_at if existing is not None else incoming_published_at
-    if incoming_published_at is not None:
-        return incoming_published_at
-    if existing is not None and existing.published_at is not None:
-        return existing.published_at
-    return now
-
-
-def _same_content(page: Page, entry: Mapping[str, Any]) -> bool:
-    """Return whether the draft of ``page`` reads as the bundle entry does."""
-    return (page.title, page.description, page.og_image, page.blocks or []) == (
-        entry["title"],
-        entry["description"],
-        entry["og_image"],
-        entry["blocks"],
-    )
-
-
-def _page_changed(page: Page, entry: Mapping[str, Any], target_status: str) -> bool:
-    return (
-        not _same_content(page, entry)
-        or page.noindex != entry["noindex"]
-        or bool(entry["canonical_url"] and not page.canonical_url)
-        or bool(entry["is_homepage"] and not page.is_homepage)
-        or bool(entry.get("header_slug_set") and page.header_slug != entry["header_slug"])
-        or bool(entry.get("footer_slug_set") and page.footer_slug != entry["footer_slug"])
-        or page.status != target_status
-        # The draft matches, but visitors still see the copy published before it.
-        or (target_status == "published" and page.has_unpublished_changes)
-    )
-
-
-def _plan_report(
-    entries: Sequence[dict[str, Any]],
-    existing_by_key: Mapping[tuple[str, str], Page],
-    *,
-    mode: str,
-    status_policy: str,
-    dry_run: bool,
-    batch_id: str | None,
-    snapshots_created: int,
-) -> ImportReport:
-    created: list[str] = []
-    updated: list[str] = []
-    unchanged: list[str] = []
-    skipped: list[str] = []
-    diffs: list[PageDiff] = []
-
-    for entry in entries:
-        slug, title, blocks = entry["slug"], entry["title"], entry["blocks"]
-        target_status = _effective_status(entry["status"], status_policy)
-        existing = existing_by_key.get((entry["locale"], slug))
-
-        if existing is None:
-            if mode == "update_only":
-                bucket, action, reason = (
-                    skipped,
-                    "skip",
-                    "Page does not exist in target environment",
-                )
-            else:
-                bucket, action, reason = created, "create", ""
-        elif mode == "create_only":
-            bucket, action, reason = skipped, "skip", "Page already exists"
-        elif not _page_changed(existing, entry, target_status):
-            bucket, action, reason = unchanged, "unchanged", "Already matches bundle"
-        else:
-            bucket, action, reason = updated, "update", ""
-
-        bucket.append(slug)
-        diffs.append(
-            PageDiff(
-                slug=slug,
-                title=title,
-                action=action,
-                status=target_status,
-                block_count=len(blocks),
-                current_title=existing.title if existing is not None else None,
-                current_status=existing.status if existing is not None else None,
-                current_block_count=len(existing.blocks or ()) if existing is not None else 0,
-                reason=reason,
-            )
-        )
-
-    return ImportReport(
-        dry_run=dry_run,
-        mode=mode,
-        status_policy=status_policy,
-        batch_id=batch_id,
-        created=tuple(created),
-        updated=tuple(updated),
-        unchanged=tuple(unchanged),
-        skipped=tuple(skipped),
-        snapshots_created=snapshots_created,
-        diffs=tuple(diffs),
-    )
+    content = written(entries, site.synced_blocks, chrome, planned)
+    return with_takeovers(planned, entries, takeovers), content

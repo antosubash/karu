@@ -10,6 +10,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
+from karu.docs import ADDON_PACKAGES
 from karu.scaffold._admin import USER_FILES_FROM_REACT, add_admin, readme_admin
 from karu.scaffold._api_template import API_TEMPLATE_FILES
 from karu.scaffold._auth import AUTH_FILES_FROM_REACT, add_auth, readme_accounts
@@ -38,7 +39,7 @@ __all__ = [
 ]
 
 APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
-_OWN_NAMES = frozenset({"karu", "karu-admin", "karu-pages", "karu-teams"})
+_OWN_NAMES = frozenset({"karu", *ADDON_PACKAGES})
 
 # What every kind of app starts with, copied from the full-stack template.
 # The files a coding agent reads; ``agents:update`` refreshes these.

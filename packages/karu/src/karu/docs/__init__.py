@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, metadata
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 
-__all__ = ["DocSearchHit", "docs_dir", "list_docs", "read_doc", "search_docs"]
+__all__ = ["ADDON_PACKAGES", "DocSearchHit", "docs_dir", "list_docs", "read_doc", "search_docs"]
+
+# The optional packages that come with Karu. The guide of each is its README, which an
+# installed package carries in its metadata.
+ADDON_PACKAGES = ("karu-admin", "karu-content", "karu-pages", "karu-teams")
 
 _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s|$)")
 _FENCE_RE = re.compile(r"^(?:```|~~~)")
@@ -39,8 +44,20 @@ def list_docs() -> tuple[str, ...]:
     )
 
 
+def _addon_guide(package: str) -> str | None:
+    """The README of an installed add-on package, or ``None`` if it isn't installed."""
+    try:
+        return metadata(package).get("Description")
+    except PackageNotFoundError:
+        return None
+
+
 def read_doc(name: str) -> str:
-    """Read a bundled Markdown guide by plain filename (e.g. ``documentation.md``)."""
+    """Read a guide by plain filename.
+
+    Takes a bundled guide, such as ``documentation.md``, or the guide of an installed
+    add-on package, such as ``karu-content.md``.
+    """
     if (
         not name
         or not name.endswith(".md")
@@ -51,6 +68,12 @@ def read_doc(name: str) -> str:
         or "\x00" in name
     ):
         raise ValueError(f"Invalid documentation filename: {name!r}.")
+    package = name.removesuffix(".md")
+    if package in ADDON_PACKAGES:
+        guide = _addon_guide(package)
+        if guide is None:
+            raise FileNotFoundError(f"{package} isn't installed. Add it with `uv add {package}`.")
+        return guide
     if name not in list_docs():
         raise FileNotFoundError(f"Documentation file not found: {name!r}.")
     target = docs_dir().joinpath(name)
@@ -67,16 +90,23 @@ def _truncate_snippet(line: str, max_len: int = 160) -> str:
 
 
 def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
-    """Case-insensitively search all bundled docs and return ranked ``DocSearchHit`` matches."""
+    """Case-insensitively search the guides and return ranked ``DocSearchHit`` matches.
+
+    Searches the bundled guides and those of the installed add-on packages.
+    """
     phrase = " ".join(query.strip().lower().split())
     if not phrase or limit <= 0:
         return []
     terms = phrase.split()
     scored: list[tuple[int, str, int, DocSearchHit]] = []
 
-    base_dir = docs_dir()
-    for doc_name in list_docs():
-        text = base_dir.joinpath(doc_name).read_text(encoding="utf-8")
+    guides = [(name, read_doc(name)) for name in list_docs()]
+    guides += [
+        (f"{package}.md", guide)
+        for package in ADDON_PACKAGES
+        if (guide := _addon_guide(package)) is not None
+    ]
+    for doc_name, text in guides:
         current_heading = ""
         in_fence = False
         for lineno, raw_line in enumerate(text.splitlines(), start=1):

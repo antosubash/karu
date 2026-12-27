@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import io
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from rich.console import Console as RichConsole
 
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.runner import Console
-from karu.docs import search_docs
+from karu.docs import read_doc, search_docs
 
 
 async def _run_console(args: list[str], *, standalone: bool = False) -> tuple[int, str]:
@@ -133,3 +134,20 @@ def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> N
     help_query_res = runner.invoke(main, ["docs:search", "--", "--help"])
     assert help_query_res.exit_code == 0, help_query_res.output
     assert "Usage: docs:search" not in help_query_res.output
+
+
+@pytest.mark.docs
+def test_installed_add_on_guides_are_searched_and_read() -> None:
+    assert read_doc("karu-content.md").startswith("# karu-content")
+    assert any(hit.doc == "karu-content.md" for hit in search_docs("content:sync", limit=50))
+
+
+@pytest.mark.docs
+def test_add_on_guide_of_a_missing_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> None:
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("karu.docs.metadata", missing)
+    with pytest.raises(FileNotFoundError, match="uv add karu-teams"):
+        read_doc("karu-teams.md")
+    assert all(not hit.doc.startswith("karu-") for hit in search_docs("teams", limit=50))

@@ -79,6 +79,8 @@ class ForeignKeyViolationError(DBError):
     """Raised when a foreign key constraint is violated. A request answers 409."""
 
     status_code: int = 409
+    is_foreign_key: bool = True
+    """Lets code that doesn't import this module tell it from other conflicts."""
 
     def http_error(self) -> HttpError:
         """What a request answers. ``str(self)`` keeps the database's message, for logs."""

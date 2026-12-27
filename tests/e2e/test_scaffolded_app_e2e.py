@@ -393,3 +393,62 @@ async def test_an_iphone_is_told_how_to_install_a_new_app(
     await page.wait_for_function("window.karuPwa?.state.installByHand === false")
     assert await help_text.is_hidden()
     assert not page_errors
+
+
+_TIMES_PAGE = """import { DateTime } from "../../components/DateTime";
+import { TextField } from "../../components/TextField";
+
+export default function Index() {
+  return (
+    <main>
+      <p id="starts">
+        <DateTime value="2027-05-01T07:00:00+00:00" />
+      </p>
+      <p id="day">
+        <DateTime value="2027-05-01" />
+      </p>
+      <TextField label="Starts" type="datetime-local" />
+    </main>
+  );
+}
+"""
+
+
+@pytest.mark.e2e
+async def test_a_react_app_shows_times_in_its_zone_and_names_it(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
+    (target / "resources/js/pages/Dashboard/Index.tsx").write_text(_TIMES_PAGE, encoding="utf-8")
+    with (target / ".env").open("a", encoding="utf-8") as env:
+        env.write("\nAPP_TIMEZONE=Europe/Vienna\n")
+    await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    device = await page.context.new_cdp_session(page)
+    await device.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+
+    async with _served(target) as (url, output):
+        await _signed_up(page, url, output)
+        assert await page.locator("#starts").inner_text() == "May 1, 2027, 9:00 AM GMT+2"
+        assert await page.locator("#day").inner_text() == "May 1, 2027"
+        field = page.get_by_label("Starts")
+        await page.get_by_text("Time in Europe/Vienna").wait_for()
+        assert await field.get_attribute("aria-describedby")
+    assert not page_errors
+
+
+async def _signed_up(page: Any, url: str, output: Path) -> None:
+    """Sign up and follow the mailed link, which ends on the dashboard."""
+    await page.goto(f"{url}/register")
+    for label, value in (
+        ("Name", "Ada"),
+        ("Email", "ada@example.com"),
+        ("Password", "correct horse"),
+        ("Password again", "correct horse"),
+    ):
+        await page.get_by_label(label, exact=True).fill(value)
+    await page.get_by_role("main").get_by_role("button", name="Sign up", exact=True).click()
+    await page.get_by_role("heading", name="Check your mail").wait_for()
+    await page.goto(await _mailed_link(output, "/verify-email/"))
+    await page.wait_for_url("**/dashboard")

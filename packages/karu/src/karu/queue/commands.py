@@ -86,7 +86,8 @@ class QueueWorkCommand:
             ["--sleep"],
             type=parse_duration,
             metavar="DURATION",
-            help="Longest pause between looks at an empty queue, such as 3 or 500ms. Default 0.5.",
+            help="Longest pause between looks at an empty queue, such as 3 or 500ms. Default 0.5, "
+            "at least 20ms.",
         ),
         click.Option(["--once"], is_flag=True, help="Process one job, then stop."),
         click.Option(["--stop-when-empty"], is_flag=True, help="Stop when the queue is empty."),

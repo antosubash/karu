@@ -34,7 +34,7 @@ from karu.queue.contracts import (
 
 __all__ = ["RedisDriver"]
 
-# Jobs deleted per script call, so that clearing a long queue doesn't block Redis.
+# Jobs added or deleted per script call, so that one call never blocks Redis for long.
 _PUSH_BATCH = 500
 _CLEAR_BATCH = 500
 
@@ -107,42 +107,35 @@ class RedisDriver:
         return f"{self._prefix}failed_times"
 
     async def push(self, envelope: JobEnvelope) -> str:
-        receipt, args = self._push_call(envelope)
-        await self._client.eval(PUSH_SCRIPT, 5, *args)
-        return receipt
+        return (await self.bulk((envelope,)))[0]
 
     async def bulk(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
         receipts: list[str] = []
         for batch in batched(envelopes, _PUSH_BATCH):
-            async with self._client.pipeline(transaction=False) as pipe:
-                for envelope in batch:
-                    receipt, args = self._push_call(envelope)
-                    pipe.eval(PUSH_SCRIPT, 5, *args)
-                    receipts.append(receipt)
-                await pipe.execute()
+            receipts += await self._push_batch(batch)
         return receipts
 
-    def _push_call(self, envelope: JobEnvelope) -> tuple[str, tuple[str, ...]]:
-        """Return the receipt of a new job, and the keys and arguments of ``PUSH_SCRIPT``."""
+    async def _push_batch(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
+        """Add the jobs in one atomic script call, which is safe to send twice."""
         now = now_ts(self._clock)
-        job_id = envelope.id or uuid.uuid4().hex
-        available_at = envelope.available_at if envelope.available_at > 0 else now
-        created_at = envelope.created_at if envelope.created_at > 0 else now
-        stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
-        args = (
-            self._payload_k(job_id),
-            self._ready_k(stored.queue),
-            self._delayed_k(stored.queue),
+        keys = [
+            f"{self._prefix}pushed:{uuid.uuid4().hex}",
             self._attempts_k(),
             self._queue_names_k(),
-            job_id,
-            stored.to_json(),
-            str(available_at),
-            str(now),
-            str(stored.attempts),
-            stored.queue,
-        )
-        return make_receipt(stored.queue, job_id, ""), args
+        ]
+        args = [str(now)]
+        receipts: list[str] = []
+        for envelope in envelopes:
+            job_id = envelope.id or uuid.uuid4().hex
+            available_at = envelope.available_at if envelope.available_at > 0 else now
+            created_at = envelope.created_at if envelope.created_at > 0 else now
+            stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
+            queue = stored.queue
+            keys += (self._payload_k(job_id), self._ready_k(queue), self._delayed_k(queue))
+            args += (job_id, stored.to_json(), str(available_at), str(stored.attempts), queue)
+            receipts.append(make_receipt(queue, job_id, ""))
+        await self._client.eval(PUSH_SCRIPT, len(keys), *keys, *args)
+        return receipts
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
         if not queues:

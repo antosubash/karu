@@ -37,26 +37,34 @@ async def test_many_jobs_are_sent_to_redis_together(monkeypatch: pytest.MonkeyPa
 
     client = Redis.from_url(require_redis())
     driver = RedisDriver(client, prefix="bulk_test:")
+    calls = 0
+    send = client.eval
+
+    async def _send_twice(*args: Any) -> Any:
+        """Do what the client does when the first reply is lost."""
+        nonlocal calls
+        calls += 1
+        await send(*args)
+        return await send(*args)
+
     try:
         await driver.clear("bulk")
         sent = [
             JobEnvelope(id=str(n), job_name="noop", payload={"n": n}, queue="bulk")
             for n in range(1201)
         ]
-
-        async def _one_by_one(*_args: Any) -> None:
-            raise AssertionError("each job made a round trip")
-
         with monkeypatch.context() as patch:
-            patch.setattr(client, "eval", _one_by_one)
+            patch.setattr(client, "eval", _send_twice)
             receipts = await driver.bulk(sent)
+        assert calls == 3
         assert len(set(receipts)) == 1201
-        assert await driver.size("bulk") == 1201
-        for number in range(3):
-            popped = await driver.pop(("bulk",))
-            assert popped is not None
-            assert popped[1].payload == {"n": number}
-            await driver.ack(popped[0])
+        ready = await client.lrange("bulk_test:queue:bulk", 0, -1)
+        assert [int(job_id) for job_id in ready] == list(range(1201))
+        popped = await driver.pop(("bulk",))
+        assert popped is not None
+        assert popped[1].payload == {"n": 0}
+        await driver.ack(popped[0])
+        assert await driver.bulk([]) == []
     finally:
         for key in await driver.scan_keys():
             await client.delete(key)

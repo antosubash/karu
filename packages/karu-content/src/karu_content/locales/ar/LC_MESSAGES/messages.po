@@ -833,3 +833,6 @@ msgstr "ما كان منشورًا بقي منشورًا، بالنص المست
 
 msgid "Not published yet"
 msgstr "لم يُنشر بعد"
+
+msgid "If the button doesn't work, open this address:"
+msgstr "إذا لم يعمل الزر، فافتح هذا العنوان:"

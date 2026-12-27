@@ -6,7 +6,7 @@
  * waits. If the user changes after that, the token no longer fits and the server refuses it. */
 
 (() => {
-  const { settled, inStore, forget, forgetWhoLeft, hasLeft } = karuStore;
+  const { settled, inStore, forget, forgetWhoLeft } = karuStore;
   const NAME = "karu-pwa-queue"; // of the lock and of the background sync
   const MAX_AGE = 7 * 86_400_000; // the same as KEEP_FORMS_FOR in owner.py
   const MAX_FORMS = 50; // for each user
@@ -158,9 +158,8 @@
     async open({ left }) {
       await forget(left);
     },
-    /** Keep a form. False without room for it, "settled" when what it corrects is gone, and "left"
-     *  when its user has logged out after `since`, when they were last known to be there. */
-    async add({ form, corrects, since }) {
+    /** Keep a form. False without room for it, and "settled" when what it corrects is gone. */
+    async add({ form, corrects }) {
       await forgetWhoLeft();
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
@@ -179,11 +178,6 @@
         return true;
       });
       if (added !== true) return added;
-      // Looked up after it is stored, so a logout in between either finds the form or is found.
-      if (await hasLeft(form.owner, since)) {
-        await settle(form.id, null);
-        return "left";
-      }
       await tell({ id: form.id, owner: form.owner, state: "waiting" });
       return true;
     },

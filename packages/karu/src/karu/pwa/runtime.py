@@ -22,7 +22,7 @@ from karu.pwa.config import PWA
 from karu.pwa.icons import ICON_SIZES, DrawnIcons
 from karu.pwa.manifest import SHARE_PATH, app_names, build_manifest
 from karu.pwa.notice import notice_script, push_texts
-from karu.pwa.owner import logout_cookies, owner_marks, server_time, session_print, signed_in_key
+from karu.pwa.owner import logout_cookies, owner_marks, session_print, signed_in_key
 from karu.pwa.session import SESSION_PATH, MountedPwa, PageSession
 from karu.session._encrypt import queue_readable_cookie
 from karu.session.middleware import (
@@ -212,7 +212,7 @@ class PwaRuntime:
         key = signed_in_key(request) if known else None
         content = "" if key is None else f' content="{owner_marks(self._app, key)[0]}"'
         login = session_print(request.session)
-        return f'<meta name="karu-user"{content} data-session="{login}" data-at="{server_time()}">'
+        return f'<meta name="karu-user"{content} data-session="{login}">'
 
     def forget_forms(self, user_key: str) -> None:
         """Have the browser delete what it keeps for this user, who has just logged out."""
@@ -368,7 +368,6 @@ async def _session(request: Request) -> Response:
         "owners": owner_marks(app, key),
         "token": session.token(),
         "session": session_print(session),
-        "at": server_time(),
     }
     if session.is_stored and not session.is_dirty:
         leave_session_alone()

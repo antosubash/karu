@@ -118,7 +118,7 @@ Mark a form with `data-pwa-queue`, and it is kept on the device when the server 
 
 Give it a label that people know, here "New order". Without one, the title of the page is used.
 
-With a connection, the browser submits the form itself, with your redirect and messages. Karu only asks first whether the server answers and the person is still logged in. If their session has expired, the form is kept too, and is sent after the next login of the same user.
+With a connection, the browser submits the form itself, with your redirect and messages. Karu only asks first whether the server answers and the person is still logged in. If their login is over, the form [stays filled in](#whose-form-it-is), and can be sent after a new one.
 
 New apps have `OncePerSubmission()` in the middleware of their pages. In an app you have, add it to the routes of your forms, after the session and the CSRF check:
 
@@ -181,7 +181,7 @@ A person has room for 50 forms of up to 1 MB each. After 7 days, a form is delet
 
 A form with a password, a file, or a field for a card number or a one-time code is **never stored**, also when a "show password" button has made a text field of the password. It is submitted as usual. Without a connection it stays on the screen as it is, also with the chosen file, and the notice says so and has a button to try again. When the device is on a network that has no internet, the second try leaves it to the browser.
 
-Karu does the same for your forms without `data-pwa-queue`: it asks the server before a form leaves the page, so nobody loses what they typed to the browser's error page. When the login of the page is over, such a form with a `csrf_field()` stays filled in too. The notice then has a button to log in in a new tab, and after that "Try again" sends the form with the CSRF token of the new session. A form without anything to fill in, such as "Log out", only says that nothing was done when there is no connection. Karu leaves alone a form whose `submit` event your own script has prevented, and with `PWA(form_notice=False)`, all of them unless the page has a `data-pwa-queue-status="failed"` element. Mark other fields that must not stay on the device with `data-pwa-private`, or the whole form.
+Karu does the same for your forms without `data-pwa-queue`: it asks the server before a form leaves the page, so nobody loses what they typed to the browser's error page. When the login of the page is over, any form with a `csrf_field()` stays filled in, also one with `data-pwa-queue`. It is not stored, because the person may have logged out in another tab. The notice then has a button to log in in a new tab, and after that "Try again" sends the form with the CSRF token of the new session. A form without anything to fill in, such as "Log out", only says that nothing was done when there is no connection. Karu leaves alone a form whose `submit` event your own script has prevented, and with `PWA(form_notice=False)`, all of them unless the page has a `data-pwa-queue-status="failed"` element. Mark other fields that must not stay on the device with `data-pwa-private`, or the whole form.
 
 ### From Your Own Scripts
 

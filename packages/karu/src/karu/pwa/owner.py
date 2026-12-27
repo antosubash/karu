@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING, Any, Final
 
-from karu import dates
 from karu._internal.signing import sign_message
 from karu.cookie import Cookie
 
@@ -23,7 +22,6 @@ __all__ = [
     "LEFT_COOKIE",
     "logout_cookies",
     "owner_marks",
-    "server_time",
     "session_print",
     "signed_in_key",
 ]
@@ -79,27 +77,15 @@ def session_print(session: Any) -> str:
     return hashlib.sha256(session.token().encode()).hexdigest()[:16]
 
 
-def server_time() -> int:
-    """Now, in milliseconds. The scripts compare such times, and never the device's own clock."""
-    return int(dates.now().timestamp() * 1000)
-
-
 def logout_cookies(app: App, key: str) -> list[Cookie]:
     """Cookies that tell the scripts of the browser whose forms to delete.
 
-    The value is the time, for pages of the user that are still open in another tab. An expired
-    session sets none, so its forms stay. The scripts delete the cookies again. Each
+    An expired session sets none, so its forms stay. The scripts delete the cookies again. Each
     user has a cookie of their own, so that a second logout doesn't replace the first one's.
     """
     secure = bool(app.config.session.secure)
     return [
-        Cookie(
-            LEFT_COOKIE + mark,
-            str(server_time()),
-            max_age=KEEP_FORMS_FOR,
-            secure=secure,
-            httponly=False,
-        )
+        Cookie(LEFT_COOKIE + mark, "1", max_age=KEEP_FORMS_FOR, secure=secure, httponly=False)
         for mark in owner_marks(app, key)
         if mark
     ]

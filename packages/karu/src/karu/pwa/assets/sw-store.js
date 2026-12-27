@@ -14,10 +14,10 @@ const karuStore = (() => {
     });
 
   const openDatabase = () => {
-    const request = indexedDB.open("karu-pwa", 3);
+    const request = indexedDB.open("karu-pwa", 2);
     request.onupgradeneeded = () => {
       const database = request.result;
-      for (const name of ["forms", "files", "left"]) {
+      for (const name of ["forms", "files"]) {
         if (!database.objectStoreNames.contains(name)) {
           database.createObjectStore(name, { keyPath: "id" });
         }
@@ -52,17 +52,9 @@ const karuStore = (() => {
       return entries.filter(stays);
     });
 
-  /** Delete the forms of users who logged out: pairs of a mark and the server's time of that.
-   *  The time is kept, because a page of theirs can still be open in another tab, and must not
-   *  store another form. Shared files name no user, so any logout deletes them. */
-  async function forget(left) {
-    const owners = left.map(([mark]) => mark);
-    if (owners.length) {
-      await inStore("left", "readwrite", (store) => {
-        for (const [id, at] of left) store.put({ id, at: Number(at) });
-      });
-      await keep("forms", ({ owner }) => !owners.includes(owner));
-    }
+  /** Delete the forms of these users. Shared files name no user, so any logout deletes them. */
+  async function forget(owners) {
+    if (owners.length) await keep("forms", ({ owner }) => !owners.includes(owner));
     await keep("files", ({ created }) => !owners.length && created > Date.now() - FILES_AGE);
   }
 
@@ -70,15 +62,9 @@ const karuStore = (() => {
   async function forgetWhoLeft() {
     const all = self.cookieStore ? await cookieStore.getAll() : [];
     const left = all.filter(({ name }) => name.startsWith(LEFT));
-    await forget(left.map(({ name, value }) => [name.slice(LEFT.length), value]));
+    await forget(left.map(({ name }) => name.slice(LEFT.length)));
     for (const { name } of left) await cookieStore.delete(name);
   }
 
-  /** Whether this user has logged out after `since`, a time of the server. */
-  const hasLeft = async (owner, since) => {
-    const last = await inStore("left", "readonly", (store) => settled(store.get(owner)));
-    return last !== undefined && last.at > since;
-  };
-
-  return { settled, inStore, keep, forget, forgetWhoLeft, hasLeft };
+  return { settled, inStore, keep, forget, forgetWhoLeft };
 })();

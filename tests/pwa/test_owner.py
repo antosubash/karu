@@ -21,9 +21,7 @@ from karu.view import view
 from karu.web import Request, Response
 
 SESSION = "/_karu/pwa/session"
-_META = re.compile(
-    r'<meta name="karu-user" content="([^"]*)" data-session="(\w{16})" data-at="\d{13}">'
-)
+_META = re.compile(r'<meta name="karu-user" content="([^"]*)" data-session="(\w{16})">')
 
 
 async def _show(_request: Request) -> Response:
@@ -153,9 +151,7 @@ async def test_a_remembered_user_is_no_guest_before_the_cookie_is_checked(tmp_pa
         ada = await _mark(client)
         await client.get("/expire")
         res = await client.get("/form")
-        assert re.search(
-            r'<meta name="karu-user" data-session="\w{16}" data-at="\d{13}">', res.text
-        )
+        assert re.search(r'<meta name="karu-user" data-session="\w{16}">', res.text)
         assert "private" in res.headers["cache-control"]
         assert (await client.get(SESSION)).json()["owners"] == [ada]
         assert await _mark(client) == ada
@@ -198,7 +194,7 @@ async def test_only_a_logout_tells_the_browser_to_delete(tmp_path: Any) -> None:
         assert left(await client.get("/logout")) == []  # nobody was signed in any more
         await client.get("/login/ada")
         [cookie] = left(await client.get("/logout"))
-        assert cookie.startswith(f"{LEFT_COOKIE}{ada}=1")  # readable, not encrypted
+        assert cookie.startswith(f"{LEFT_COOKIE}{ada}=1;")  # readable, not encrypted
         assert "httponly" not in cookie.lower()
         assert f"max-age={KEEP_FORMS_FOR}" in cookie.lower()
     for pwa in (None, PWA(enabled=False)):

@@ -38,11 +38,7 @@
 
   const meta = document.querySelector('meta[name="karu-user"]');
   // The mark is null when the server couldn't tell, as before it has checked a remember cookie.
-  let owner = meta && {
-    mark: meta.getAttribute("content"),
-    session: meta.dataset.session,
-    since: Number(meta.dataset.at), // when the server last knew that they were signed in
-  };
+  let owner = meta && { mark: meta.getAttribute("content"), session: meta.dataset.session };
 
   // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
   let sessions = new Set([owner?.session]);
@@ -74,7 +70,7 @@
     if (!hasSession || (await currentMark()) !== null) return;
     const who = await ask("who");
     if (!who?.owners.length) return; // until it is known, nothing is kept
-    owner = { mark: who.owners[0], session: who.session, since: who.at };
+    owner = { mark: who.owners[0], session: who.session };
     guestSession = null;
     sessions = new Set([who.session]);
     sent = failed = false; // that was somebody else's
@@ -86,15 +82,12 @@
   async function followSession() {
     if (!owner || (await currentMark()) !== null || (await isExpired())) return;
     const who = await ask("who");
-    if (who?.owners.includes(owner.mark)) seen(who);
+    if (who?.owners.includes(owner.mark)) owner.session = who.session;
   }
-
-  /** The user of this page is still signed in, maybe with another session. */
-  const seen = ({ session, at }) => Object.assign(owner, { session, since: at });
 
   async function forgetWhoLeft() {
     const left = cookies().filter(([name]) => name.startsWith(LEFT));
-    await ask("open", { left: left.map(([name, at]) => [name.slice(LEFT.length), at]) });
+    await ask("open", { left: left.map(([name]) => name.slice(LEFT.length)) });
     for (const [name] of left) document.cookie = `${name}=; Max-Age=0; Path=/`;
   }
 
@@ -107,11 +100,8 @@
   let guestSession = null;
   const isExpired = async () => guestSession !== null && isStill(guestSession);
 
-  /** The mark of this page's user, also after their session has expired. */
-  const pageMark = async () => (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
-
   async function forms() {
-    const mark = await pageMark();
+    const mark = (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
     return mark === null ? [] : ask("list", { owner: mark });
   }
 
@@ -217,12 +207,11 @@
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
     const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
     Object.assign(form, encode(data));
-    const mark = await pageMark();
+    const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
     const own = { ...form, owner: mark, session: owner.session };
-    const added = await ask("add", { form: own, corrects, since: owner.since });
-    if (added === "left") throw new Error("The user of this page has logged out.");
+    const added = await ask("add", { form: own, corrects });
     if (!added) throw new Error("There is no room for another form.");
     if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
@@ -367,6 +356,7 @@
 
   /** Put the token of the user's new session into a form that has the one of an older session. */
   async function renewToken({ session, token }) {
+    owner.session = session;
     if (sessions.has(session)) return;
     for (const field of document.querySelectorAll('input[type="hidden"][name="_token"]')) {
       if (sessions.has(await printOf(encodeURIComponent(field.value)))) field.value = token;
@@ -378,21 +368,13 @@
    *  login of this page is over, and otherwise "ready". */
   async function askServer() {
     if (registration?.active && typeof owner?.mark === "string") {
-      const known = await currentMark();
       const late = new Promise((resolve) => setTimeout(resolve, 5_000, null));
       const who = await Promise.race([ask("who"), late]).catch(() => null);
       if (who?.owners.includes(owner.mark)) {
-        seen(who);
         await renewToken(who);
         return "ready";
       }
-      if (who && owner.mark) {
-        // Without `known`, somebody may have logged out in another tab, and wants nothing kept.
-        const isNobody = !who.owners.length || who.owners.includes("");
-        if (isNobody && known !== null) guestSession = who.session ?? owner.session;
-        return "ended";
-      }
-      if (who) return "ready";
+      if (who) return owner.mark ? "ended" : "ready";
     }
     return (await pwa.connected()) ? "ready" : null;
   }
@@ -502,16 +484,13 @@
     const answer = await askServer();
     const isReady = answer === "ready";
     if (isReady && !(await isBehind(url).catch(() => false))) return pass(form, button);
-    if (answer === "ended") {
-      pwa.lastForm.reason = "ended";
-      if ((await pageMark()) === null) return canTell() ? setFailed(true) : pass(form, button);
-    }
+    // It isn't stored: maybe they have logged out in another tab, which deletes their forms.
+    if (answer === "ended") return holdOrPass(form, button, answer);
     let id;
     try {
       id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
-      // There is no room to queue behind the others, or nothing would tell that it isn't sent.
-      if (isReady || (answer === "ended" && !canTell())) return pass(form, button);
+      if (isReady) return pass(form, button); // there is no room to queue behind the others
       throw error;
     }
     leave(form, { id, url, data });
@@ -529,19 +508,19 @@
   }
 
   /** A form that is never kept, as one with a photo or a password. Without a connection the
-   *  browser would show its error page in place of it, and without a login the server would refuse
-   *  it. So it stays as it is, to be sent again. */
-  async function holdOrPass(form, button) {
+   *  browser would show its error page in place of it, so it stays as it is, to be sent again. So
+   *  does any form when the login of its page is over, because the server would refuse it. */
+  async function holdOrPass(form, button, known) {
     // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
     if (held.delete(form) && navigator.onLine) {
       // A form can't be submitted again while its "submit" event is still going on.
       setTimeout(pass, 0, form, button);
       return;
     }
-    const answer = await askServer();
+    const answer = known ?? (await askServer());
     const isFilled = hasInput(form);
     // A form without a token needs no login, and one without input has nothing to lose.
-    const needsLogin = isFilled && form.elements.namedItem("_token") !== null;
+    const needsLogin = isFilled && canTell() && form.elements.namedItem("_token") !== null;
     if (answer === "ready" || (answer === "ended" && !needsLogin)) return pass(form, button);
     if (answer === null) held.add(form);
     pwa.lastForm = { form, button, reason: answer ?? (isFilled ? "failed" : "nothing") };

@@ -1,11 +1,11 @@
-import { Link, usePage } from "@inertiajs/react";
+import { Link } from "@inertiajs/react";
 import { useI18n } from "../hooks/useI18n";
 import { focusOn } from "../lib/focus";
 import { AccountMenu } from "./AccountMenu";
+import { BrandLogo } from "./BrandLogo";
 
 /** The bar on top of the login pages and the pages for users. */
 export function AppHeader() {
-  const { brand } = usePage<{ brand: { name: string } }>().props;
   const { _ } = useI18n();
 
   return (
@@ -21,13 +21,7 @@ export function AppHeader() {
         {_("Skip to the content")}
       </button>
       <Link href="/" className="inline-flex min-h-11 min-w-11 items-center gap-2.5 font-bold text-ink">
-        <span
-          aria-hidden="true"
-          className="grid size-7 shrink-0 place-items-center rounded-md bg-accent text-on-accent"
-        >
-          {Array.from(brand.name)[0]?.toUpperCase()}
-        </span>
-        {brand.name}
+        <BrandLogo />
       </Link>
       <AccountMenu />
     </header>

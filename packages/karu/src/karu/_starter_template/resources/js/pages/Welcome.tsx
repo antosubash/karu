@@ -1,4 +1,5 @@
 import { Head, useForm } from "@inertiajs/react";
+import { BrandLogo } from "../components/BrandLogo";
 import { InstallApp } from "../components/InstallApp";
 import { useI18n } from "../hooks/useI18n";
 
@@ -16,13 +17,7 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
       <Head title={app_name} />
       <header className="flex min-h-15 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]">
         <span className="flex items-center gap-2.5 font-bold text-ink">
-          <span
-            aria-hidden="true"
-            className="grid size-7 place-items-center rounded-md bg-accent text-on-accent"
-          >
-            {Array.from(app_name)[0]?.toUpperCase()}
-          </span>
-          {app_name}
+          <BrandLogo />
         </span>
       </header>
       <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-16">

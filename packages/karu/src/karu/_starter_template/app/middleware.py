@@ -6,6 +6,7 @@ from typing import Any
 
 from karu import inertia
 from karu.auth import user as auth_user
+from karu.brand import theme_mode
 from karu.middleware import Next
 from karu.web import Request, Response
 
@@ -26,7 +27,10 @@ class ShareInertiaProps:
             await request.app.session_guard.authenticate_request(request)
         inertia.share_request("auth", _auth_props)
         if request.app is not None:
-            inertia.share_request("brand", request.app.brand.public_dict())
+            brand = request.app.brand
+            scheme = brand.tokens.color_scheme
+            mode = theme_mode() or (scheme if scheme != "light dark" else "")
+            inertia.share_request("brand", brand.public_dict() | {"mode": mode})
             # The zone that forms are read in, so that pages show times in it too.
             inertia.share_request("app_timezone", request.app.config.app.timezone)
         return await next(request)

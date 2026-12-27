@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **New apps:** the React headers of a new app show the brand's logo (`logo`, and `logo_dark` for a dark page), as the `--jinja` layout does.
 - **New apps:** building the image of the `Dockerfile` that `karu new` writes no longer prints `debconf` warnings or a notice about a newer npm.
 
 ### Fixed

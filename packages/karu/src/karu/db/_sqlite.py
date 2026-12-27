@@ -73,8 +73,18 @@ def _lower(value: Any) -> str | None:
     return None if value is None else str(value).lower()
 
 
+class _SQLiteCompiler(DecimalSQLiteCompiler):
+    """Ignore case in ``icontains()``, ``ilike()`` and the like for every letter.
+
+    SQLite's own ``lower()`` stays as it is, because an index on it would no longer match its rows.
+    """
+
+    def visit_ilike_case_insensitive_operand(self, element: Any, **kw: Any) -> str:
+        return f"karu_lower({self.process(element.element, **kw)})"
+
+
 def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
-    engine.sync_engine.dialect.statement_compiler = DecimalSQLiteCompiler
+    engine.sync_engine.dialect.statement_compiler = _SQLiteCompiler
 
     @event.listens_for(engine.sync_engine, "before_execute", retval=True)
     def _on_statement(

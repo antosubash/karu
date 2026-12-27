@@ -317,6 +317,8 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 
 **More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, `chrome_cache_ttl` for menus, headers and footers, an hour or more by default), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`) or `redis`, so that every process sees a change at once. `file` does too, but only for processes on one host that share `CACHE_PATH`.
 
+Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that passed more than two minutes ago is refused: publish or unpublish the page instead.
+
 ## Contact form
 
 A published page with a `form` block is the same for every visitor, like any other: it sets no cookie, and browsers and proxies can cache it. There is no CSRF token. Instead, a submission is refused (`403`) when the browser says that it comes from another website. Forms are sent to the built-in pages, so they need `public_path`; with `public_path=None` they go nowhere. A form on a route of your own that uses `render_page` is sent there too, and a refused one is shown on the built-in page, in `public_template`.

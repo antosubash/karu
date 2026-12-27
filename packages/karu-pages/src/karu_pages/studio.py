@@ -43,6 +43,7 @@ async def editor_view(
         "page": {**record, "blocks": list(blocks)},
         "components": settings.registry.schema_payload(),
         "defaults": new_block_defaults(record.get("locale") or settings.default_locale),
+        "time_zone": str(require_app("karu_pages").config.app.timezone),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),
@@ -91,7 +92,7 @@ def _labels() -> dict[str, str]:
         "publishes": _("Publishes"),
         "unpublishes": _("Unpublishes"),
         "overdue": _("Overdue: scheduled tasks are not running"),
-        "time_zone": _("Times are in your time zone"),
+        "time_zone": _("Times are in"),
         "unsaved": _("Unsaved changes"),
         "save_failed": _("Could not save changes"),
         "published": _("Published"),

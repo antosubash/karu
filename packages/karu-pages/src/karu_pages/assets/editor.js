@@ -691,19 +691,40 @@
     }
   }
 
-  // The page keeps its dates in UTC; the date fields show the editor's own time.
+  // The page keeps its dates in UTC. The date fields show them in the app's zone, as the
+  // content studio does, whatever zone the browser is in.
+  const timeZone = data.time_zone || "UTC";
+
+  // The clock in the app's zone at `time`, as milliseconds of the same reading in UTC.
+  function wallClock(time) {
+    const parts = {};
+    const format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    for (const part of format.formatToParts(time)) parts[part.type] = Number(part.value);
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+  }
+
   function toLocalInput(instant) {
     if (!instant) return "";
     const date = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(instant) ? instant : instant + "Z");
     if (Number.isNaN(date.getTime())) return "";
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-    return local.toISOString().slice(0, 16);
+    return new Date(wallClock(date)).toISOString().slice(0, 16);
   }
 
   function fromLocalInput(value) {
-    const date = new Date(value);
-    if (!value || Number.isNaN(date.getTime())) return "";
-    return date.toISOString().slice(0, 16) + ":00Z";
+    const wanted = Date.parse(value + "Z");
+    if (!value || Number.isNaN(wanted)) return "";
+    // The zone's offset at the wanted time, which differs on each side of a clock change.
+    let found = wanted - (wallClock(wanted) - wanted);
+    found = wanted - (wallClock(found) - found);
+    return new Date(found).toISOString().slice(0, 16) + ":00Z";
   }
 
   function syncSchedulePill() {
@@ -717,7 +738,7 @@
       .map(([instant, label]) => [new Date(instant), label])
       .sort(([first], [second]) => first - second);
     pill.classList.toggle("kp-hidden", !planned.length);
-    const format = { dateStyle: "medium", timeStyle: "short" };
+    const format = { dateStyle: "medium", timeStyle: "short", timeZone };
     const parts = planned.map(
       ([when, label]) => `${label} ${when.toLocaleString(undefined, format)}`
     );
@@ -2472,10 +2493,7 @@
   renderLayers();
   updateHistoryButtons();
   const zoneEl = document.getElementById("kp-time-zone");
-  if (zoneEl) {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    zoneEl.textContent = `${labels.time_zone || "Times are in your time zone"}: ${zone}`;
-  }
+  if (zoneEl) zoneEl.textContent = `${labels.time_zone || "Times are in"} ${timeZone}`;
   syncPageMetaUI();
   loadChoices("synced", urls.synced_blocks, (item) => item.name);
   loadChoices("menus", urls.menus, (item) => item.name);

@@ -1201,8 +1201,8 @@ msgstr "Se despublica"
 msgid "Overdue: scheduled tasks are not running"
 msgstr "Atrasada: las tareas programadas no se están ejecutando"
 
-msgid "Times are in your time zone"
-msgstr "Las horas están en tu zona horaria"
+msgid "Times are in"
+msgstr "Las horas son de"
 
 msgid "This form can only be sent from its own website."
 msgstr "Este formulario solo se puede enviar desde su propio sitio web."
@@ -2051,3 +2051,6 @@ msgstr "Enlace"
 
 msgid "Pin"
 msgstr "Marcador"
+
+msgid "That time has passed. Choose a later one."
+msgstr "Esa hora ya ha pasado. Elige una posterior."

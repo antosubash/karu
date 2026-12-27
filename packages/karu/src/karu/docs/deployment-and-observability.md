@@ -91,6 +91,7 @@ docker run --env-file production.env -p 8000:8000 my-app
    - Enable HSTS and tighten CSP on `SecurityHeaders` once the whole site is on HTTPS (see [Middleware](http-and-routing.md#middleware-karumiddleware)).
 4. **Migrations before traffic:**
    - Run `python main.py migrate` before routing traffic to new containers. Karu holds a concurrency lock during migrations so simultaneous deploy hooks do not race.
+   - Restart the `queue:work` processes together with the web processes. A queued job that the old workers don't know yet waits up to 10 minutes for a worker with the new code. Restart the workers first when a deploy adds a [workflow](workflows.md), or an argument to a job that they already know.
 5. **Startup warnings:**
    - Karu refuses to boot on missing extras or invalid settings, and logs warnings for typos in env var names, empty `APP_KEY` outside production, `SESSION_SECURE_COOKIE=false` outside local/testing, `MAIL_MAILER=log`/`discard` in production, public `/docs` or `/metrics`, and unreachable DB/Redis or pending migrations.
 

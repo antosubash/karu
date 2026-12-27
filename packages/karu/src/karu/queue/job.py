@@ -239,7 +239,9 @@ class JobRegistry:
         cls = self._jobs.get(job_name)
         if cls is None:
             raise UnknownJobError(
-                f"Unknown job {job_name!r}; register it in the QueueManager allowlist."
+                f"Unknown job {job_name!r}: this process has no job with that name. List it in "
+                "Options(jobs=[...]) or registrar.jobs(...). If the code is newer than this "
+                "process, restart the process."
             )
         return cls
 

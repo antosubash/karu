@@ -87,8 +87,9 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         receipt2, got2 = popped2
         check(got2.payload != got1.payload, "second pop() returned duplicate of acked job")
         first_attempts = got2.attempts
+        changed = replace(got2, unknown_since=12.5)
         check(
-            await driver.release(receipt2, got2, delay=0.0) is True,
+            await driver.release(receipt2, changed, delay=0.0) is True,
             "release() must return True while reserved",
         )
         check(
@@ -102,6 +103,7 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
             raise AssertionError("released job must be re-poppable")
         receipt_again, got_again = popped_again
         check(got_again.payload == got2.payload, "released job payload mismatch")
+        check(got_again.unknown_since == 12.5, "release() must store the envelope it is given")
         check(
             got_again.attempts > first_attempts,
             f"re-popped job attempts must increase ({got_again.attempts} <= {first_attempts})",

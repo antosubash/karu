@@ -754,3 +754,46 @@ def test_a_migration_named_after_a_table_of_karu_makes_it(tmp_path: Path) -> Non
     assert own.returncode == 0, own.stdout + own.stderr
     (cache,) = migrations.glob("*_create_cache_tables.py")
     assert "karu.cache" not in cache.read_text(encoding="utf-8")
+
+
+def test_a_test_for_a_guarded_route_signs_in(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    made = cli(target, "make:handler", "ApiWidgets")
+    assert made.returncode == 0, made.stdout + made.stderr
+    routes = target / "app" / "routes" / "api.py"
+    text = routes.read_text(encoding="utf-8").replace(
+        "from app.handlers import current_tokens, ping",
+        "from app.handlers import api_widgets, current_tokens, ping",
+    )
+    routes.write_text(
+        text.rstrip() + '\n    router.get("/widgets", api_widgets.index)\n', encoding="utf-8"
+    )
+    test = cli(target, "make:test", "ApiWidgets")
+    assert test.returncode == 0, test.stdout + test.stderr
+    written = (target / "tests" / "feature" / "test_api_widgets.py").read_text(encoding="utf-8")
+    assert 'client.get("/api/widgets")).assert_unauthorized()' in written
+    assert "acting_as(ApiToken(" in written
+    assert_checks_pass(target)
+
+
+def test_a_test_for_a_members_page_creates_the_user(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, ssr=True, auth=True)
+    made = cli(target, "make:handler", "Reports")
+    assert made.returncode == 0, made.stdout + made.stderr
+    routes = target / "app" / "routes" / "web.py"
+    text = routes.read_text(encoding="utf-8")
+    assert "def _member_routes(" in text
+    text = text.replace("from app.handlers import ", "from app.handlers import reports, ", 1)
+    head, _, tail = text.partition("def _member_routes(router: Router) -> None:\n")
+    docstring, newline, rest = tail.partition("\n")
+    routes.write_text(
+        f"{head}def _member_routes(router: Router) -> None:\n{docstring}{newline}"
+        f'    router.get("/reports", reports.index)\n{rest}',
+        encoding="utf-8",
+    )
+    test = cli(target, "make:test", "Reports")
+    assert test.returncode == 0, test.stdout + test.stderr
+    written = (target / "tests" / "feature" / "test_reports.py").read_text(encoding="utf-8")
+    assert "UserFactory().create()" in written
+    checked = run([sys.executable, "-m", "pytest", "-q", "tests/feature/test_reports.py"], target)
+    assert checked.returncode == 0, checked.stdout[-3000:]

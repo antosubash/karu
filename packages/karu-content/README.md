@@ -145,6 +145,10 @@ In the studio, **Send me a test** mails an issue to your own address as readers 
 - **No mail twice:** A delivery that fails, takes longer than 60 seconds or is interrupted counts as `failed` and is not sent again, because the mail may have arrived. If a worker is killed, the mail it was sending counts as failed after five minutes, and the issue then ends.
 - **Queue driver:** Use `QUEUE_DRIVER=database` or `redis` and run `queue:work`. The default `sync` driver sends the whole issue during the request, for at most an hour, and doesn't go on after a restart. If an issue stays `sending`, because its job failed for good or was lost, continue it with `queue:retry` or by dispatching `send_newsletter_issue(issue_id)` again. On `sync`, nothing looks again on its own: if the issue is still `sending` afterwards, dispatch it once more after five minutes.
 
+## Events
+
+`EntryPublished`, `EntryUnpublished`, `EntryUpdated` (a stored entry changed, also a draft), `EntryDeleted`, `EntriesSynced`, `ContentSnapshotRestored`, `SubscriberConfirmed`, `SubscriberUnsubscribed` and `NewsletterSent` are dispatched through the app's events. To keep a search index or another copy current, listen to the first four, and read the entry by its id to see whether it is published.
+
 ## CLI commands
 
 | Command | What it does |

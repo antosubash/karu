@@ -12,6 +12,7 @@ from karu_pages.settings import Settings as PagesSettings
 from karu_pages.studio import editor_view
 
 from karu_content.caching import bump_content_cache_generation
+from karu_content.events import EntryUpdated, emit
 from karu_content.models import ContentEntry
 from karu_content.settings import Settings
 from karu_content.snapshots import record_snapshot
@@ -113,6 +114,8 @@ async def update(request: Request) -> Response:
             entry.summary = payload["description"].strip()
         await session.flush()
         record = _entry_record(entry)
+        updated = EntryUpdated(entry.id, entry.collection_slug, entry.slug, entry.title)
 
     await bump_content_cache_generation()
+    await emit(updated)
     return json_response({"ok": True, "blocks": validated, **record})

@@ -16,7 +16,7 @@ from karu.pwa import PWA
 from karu.routing import Router
 from karu.testing import LiveServer, live_server
 from karu.view import view
-from karu.web import Request, Response, redirect
+from karu.web import Request, Response, json_response, redirect
 
 pytestmark = pytest.mark.e2e
 
@@ -41,6 +41,7 @@ _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <input type="file" name="photo" aria-label="Photo">
 <button>Add photo</button></form>
 <form method="post" action="/clear">{{ csrf_field() }}<button>Clear</button></form>
+<form method="post" action="/leave" data-pwa-logout>{{ csrf_field() }}<button>Leave</button></form>
 {% if lines %}<form method="post" action="/orders" data-pwa-queue="New line">
 <input name="item" aria-label="New line"></form>
 {% for line in lines %}<form method="post" action="/orders" data-pwa-queue="Line">
@@ -60,6 +61,7 @@ class _Shop:
         self.sold_out = {"tea"}
         self.for_users = False
         self.lines = ["one", "two"]
+        self.busy = False
 
     async def show(self, request: Request) -> Response:
         if self.for_users and request.session.user_id is None:
@@ -80,7 +82,13 @@ class _Shop:
         self.got.append("cleared")
         return redirect("/form")
 
+    async def leave(self, request: Request) -> Response:
+        await request.app.session_guard.logout(request)
+        return redirect("/form?left")
+
     async def store(self, request: Request) -> Response:
+        if self.busy:  # a form that waits goes on waiting
+            return json_response({"message": "Busy"}, status=503)
         item = str((await request.form())["item"])
         if item in self.sold_out:
             raise ValidationError({"item": [f"There is no {item} left."]})
@@ -106,6 +114,7 @@ async def _site(
         group.post("/raw", raw)
         group.post("/photos", shop.photo)
         group.post("/clear", shop.clear)
+        group.post("/leave", shop.leave)
 
     options = Options(
         pwa=pwa or PWA(),

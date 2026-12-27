@@ -17,7 +17,7 @@
       {% if _brand.name %}<span class="brand-badge">{{ _("Admin") }}</span>{% endif %}
     </a>
   </div>
-  <form class="account" method="post" action="{{ route_path('admin.logout') }}">
+  <form class="account" method="post" data-pwa-logout action="{{ route_path('admin.logout') }}">
     {{ csrf_field() }}
     <button class="quiet" type="submit">{{ _("Sign out") }}</button>
   </form>

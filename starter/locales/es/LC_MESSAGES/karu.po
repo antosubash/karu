@@ -40,6 +40,9 @@ msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión
 msgid "CSRF token mismatch: no active session."
 msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
 
+msgid "Cancel"
+msgstr "Cancelar"
+
 msgid "Chat requests must be application/json."
 msgstr "Los mensajes del chat deben enviarse como application/json."
 
@@ -406,6 +409,12 @@ msgstr "El JSON debe ser un texto o bytes"
 msgid "Keys should be strings"
 msgstr "Las claves deben ser textos"
 
+msgid "Log out and delete"
+msgstr "Cerrar sesión y borrar"
+
+msgid "Log out?"
+msgstr "¿Cerrar sesión?"
+
 msgid "Malformed cursor payload."
 msgstr "El contenido del cursor no es válido."
 
@@ -453,6 +462,9 @@ msgstr "No encontrado"
 
 msgid "Not accepted"
 msgstr "No aceptado"
+
+msgid "Not everything could be sent. Logging out deletes the rest."
+msgstr "No se ha podido enviar todo. Al cerrar sesión se borra el resto."
 
 msgid "Nothing is waiting."
 msgstr "No hay nada pendiente."
@@ -607,6 +619,9 @@ msgstr "Guardado en este dispositivo. Se envía cuando vuelvas a tener conexión
 msgid "Saved on this device. Log in again to send it."
 msgstr "Guardado en este dispositivo. Inicia sesión de nuevo para enviarlo."
 
+msgid "Send now"
+msgstr "Enviar ahora"
+
 msgid "Service Unavailable"
 msgstr "Servicio no disponible"
 
@@ -630,6 +645,9 @@ msgstr "Algo ha ido mal al responder. Vuelve a intentarlo."
 
 msgid "Something you saved offline was not accepted."
 msgstr "Algo que guardaste sin conexión no fue aceptado."
+
+msgid "Something you saved on this device is not sent yet. Logging out deletes it."
+msgstr "Algo que guardaste en este dispositivo aún no se ha enviado. Al cerrar sesión se borra."
 
 msgid "Storage URL signature has expired."
 msgstr "La firma de la URL del archivo ha caducado."

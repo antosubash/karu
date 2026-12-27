@@ -147,21 +147,57 @@ async def test_a_button_without_a_form_to_fill_in_says_that_nothing_was_done(
     await page.get_by_text("There is no connection, so nothing was done.").wait_for()
 
 
-async def test_a_button_that_is_disabled_by_its_page_is_still_sent(
-    tmp_path: Path, browser_page: BrowserPage
+@pytest.mark.parametrize(
+    "change",
+    ["button.disabled = true", "fieldset.disabled = true", "form.remove()", "form.reset()"],
+)
+async def test_what_the_page_does_after_the_submit_changes_nothing(
+    change: str, tmp_path: Path, browser_page: BrowserPage
 ) -> None:
     page, _, _ = browser_page
     shop = _Shop()
-    async with _site(tmp_path, page, shop):
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/login/ada")
         await _ready(page)
-        await page.evaluate("""() => {
-          const form = document.querySelector("form[action='/photos']");
-          form.elements.note.remove();
-          const button = form.querySelector("button");
-          Object.assign(button, { name: "note", value: "from the button" });
-          form.addEventListener("submit", () => setTimeout(() => (button.disabled = true)));
-        }""")
+        await page.evaluate(
+            """change => {
+              const form = document.querySelector("form[action='/photos']");
+              const button = form.querySelector("button");
+              const fieldset = document.createElement("fieldset");
+              fieldset.append(...form.childNodes);
+              form.append(fieldset);
+              form.elements.note.setAttribute("form", "");
+              Object.assign(button, { name: "note", value: "from the button" });
+              const after = new Function("form", "button", "fieldset", change);
+              form.addEventListener("submit", () => setTimeout(after, 0, form, button, fieldset));
+            }""",
+            change,
+        )
         await page.get_by_label("Photo").set_input_files(_FILE)
         async with page.expect_navigation():
             await page.get_by_role("button", name="Add photo").click()
         assert shop.got == ["from the button photo"]
+
+
+@pytest.mark.parametrize("query", ["", "?photo"])
+async def test_a_form_that_its_page_disables_can_be_sent_again(
+    query: str, tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/form{query}")
+        await _ready(page)
+        await page.evaluate("""() => {
+          const form = document.querySelector("form[action='/photos']");
+          form.addEventListener("submit", () => setTimeout(() => {
+            for (const field of form.elements) field.disabled = true;
+          }));
+        }""")
+        await page.context.set_offline(True)
+        await _add_photo(page)
+        await page.get_by_text("This form was not sent").wait_for()
+        await page.context.set_offline(False)
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Try again").click()
+        assert shop.got == ["dent photo"]

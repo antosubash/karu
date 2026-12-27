@@ -354,14 +354,13 @@
       (field) => field.matches("input, select, textarea") && !NO_INPUT.includes(field.type),
     );
 
-  /** Put the token of the user's new session into a form that has the one of an older session. */
-  async function renewToken({ session, token }) {
+  let newToken = null; // of the session that this user has by now
+
+  /** Note the new session of this page's user. Its forms still have the token of an older one. */
+  function renew({ session, token }) {
     owner.session = session;
-    if (sessions.has(session)) return;
-    for (const field of document.querySelectorAll('input[type="hidden"][name="_token"]')) {
-      if (sessions.has(await printOf(encodeURIComponent(field.value)))) field.value = token;
-    }
     sessions.add(session);
+    newToken = token;
   }
 
   /** Ask the server whether a form can be sent now. Null without an answer, "ended" when the
@@ -371,7 +370,7 @@
       const late = new Promise((resolve) => setTimeout(resolve, 5_000, null));
       const who = await Promise.race([ask("who"), late]).catch(() => null);
       if (who?.owners.includes(owner.mark)) {
-        await renewToken(who);
+        renew(who);
         return "ready";
       }
       if (who) return owner.mark ? "ended" : "ready";
@@ -380,19 +379,38 @@
   }
 
   const checking = new Set();
-  const passing = new Set();
 
-  /** Let the browser submit the form itself, with its redirect and its messages. */
-  function pass(form, button) {
-    passing.add(form);
-    const isOff = button?.disabled; // by a script of the page, against a second click
-    if (isOff) button.disabled = false; // or its name and value would not be sent
-    try {
-      HTMLFormElement.prototype.requestSubmit.call(form, button?.isConnected ? button : null);
-    } finally {
-      if (isOff) button.disabled = true;
-      passing.delete(form);
+  /** Submit what was in the form when the person sent it, as the browser would have done then. By
+   *  now, the page may have disabled, emptied or removed the form. Resolves to true. */
+  async function submit(form, button, data) {
+    const token = data.get("_token");
+    if (newToken !== null && token && sessions.has(await printOf(encodeURIComponent(token)))) {
+      data.set("_token", newToken);
     }
+    const copy = document.createElement("form");
+    copy.hidden = true;
+    copy.setAttribute("method", "post");
+    copy.setAttribute("action", setting(form, button, "action") || location.href);
+    for (const name of ["enctype", "target"]) {
+      const value = setting(form, button, name);
+      if (value) copy.setAttribute(name, value);
+    }
+    for (const [name, value] of data) {
+      const field = document.createElement("input");
+      field.type = value instanceof File ? "file" : "hidden";
+      field.name = name;
+      if (typeof value === "string") field.value = value;
+      else if (value.name || value.size) {
+        const files = new DataTransfer();
+        files.items.add(value);
+        field.files = files.files;
+      }
+      copy.append(field);
+    }
+    document.body.append(copy);
+    HTMLFormElement.prototype.submit.call(copy); // without another "submit" event
+    copy.remove();
+    return true;
   }
 
   const NO_TEXT = [...NO_INPUT, "checkbox", "radio", "range"];
@@ -453,9 +471,7 @@
     return (await forms()).some((other) => other.state === "waiting" && other.url === url);
   }
 
-  async function keepOrPass(form, button) {
-    // What is in the form now. While the server is asked, the person may go on typing.
-    const data = new FormData(form, button);
+  async function keepOrPass(form, button, data) {
     const fields = visibleFields(form);
     const target = setting(form, button, "action") || location.href;
     const url = new URL(target, document.baseURI).href;
@@ -483,14 +499,14 @@
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
     const answer = await askServer();
     const isReady = answer === "ready";
-    if (isReady && !(await isBehind(url).catch(() => false))) return pass(form, button);
+    if (isReady && !(await isBehind(url).catch(() => false))) return submit(form, button, data);
     // It isn't stored: maybe they have logged out in another tab, which deletes their forms.
-    if (answer === "ended") return holdOrPass(form, button, answer);
+    if (answer === "ended") return holdOrPass(form, button, data, answer);
     let id;
     try {
       id = await queue({ url, data, label, page, about }, fields);
     } catch (error) {
-      if (isReady) return pass(form, button); // there is no room to queue behind the others
+      if (isReady) return submit(form, button, data); // there is no room to queue behind the others
       throw error;
     }
     leave(form, { id, url, data });
@@ -510,18 +526,15 @@
   /** A form that is never kept, as one with a photo or a password. Without a connection the
    *  browser would show its error page in place of it, so it stays as it is, to be sent again. So
    *  does any form when the login of its page is over, because the server would refuse it. */
-  async function holdOrPass(form, button, known) {
+  async function holdOrPass(form, button, data, known) {
     // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
-    if (held.delete(form) && navigator.onLine) {
-      // A form can't be submitted again while its "submit" event is still going on.
-      setTimeout(pass, 0, form, button);
-      return;
-    }
+    if (held.delete(form) && navigator.onLine && !known) return submit(form, button, data);
     const answer = known ?? (await askServer());
     const isFilled = hasInput(form);
     // A form without a token needs no login, and one without input has nothing to lose.
     const needsLogin = isFilled && canTell() && form.elements.namedItem("_token") !== null;
-    if (answer === "ready" || (answer === "ended" && !needsLogin)) return pass(form, button);
+    const canStay = form.isConnected && (answer === null || (answer === "ended" && needsLogin));
+    if (!canStay) return submit(form, button, data);
     if (answer === null) held.add(form);
     pwa.lastForm = { form, button, reason: answer ?? (isFilled ? "failed" : "nothing") };
     setFailed(true);
@@ -533,10 +546,6 @@
     pwa.showQueue !== undefined ||
     document.querySelector('[data-pwa-queue-status="failed"]') !== null;
 
-  // The page's own listeners have already seen a form that is passed on.
-  const skip = (event) => passing.has(event.target) && event.stopImmediatePropagation();
-  addEventListener("submit", skip, true);
-
   // On the window, so that the listeners of the document have had their say too.
   addEventListener("submit", (event) => {
     const { target: form, submitter } = event;
@@ -545,12 +554,26 @@
     if (!waits && !canTell()) return;
     event.preventDefault();
     if (checking.has(form)) return; // a second click
+    void send(form, submitter, waits);
+  });
+
+  async function send(form, button, waits) {
     checking.add(form);
     setFailed(false);
-    (waits ? keepOrPass : holdOrPass)(form, submitter)
-      .catch((error) => console.debug("Karu PWA:", error)) // the page shows it as "failed"
-      .finally(() => checking.delete(form));
-  });
+    // What is in the form now. While the server is asked, the person may go on typing.
+    const data = new FormData(form, button);
+    const enabled = Array.from(form.elements).filter((field) => !field.disabled);
+    let isSubmitted = false;
+    try {
+      isSubmitted = (await (waits ? keepOrPass : holdOrPass)(form, button, data)) === true;
+    } catch (error) {
+      console.debug("Karu PWA:", error); // the page shows it as "failed"
+    }
+    checking.delete(form);
+    if (isSubmitted) return;
+    // The form stays. Some pages disable one that is sent, against a second click.
+    for (const field of enabled) field.disabled = false;
+  }
 
   // When to look
 

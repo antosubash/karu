@@ -359,6 +359,7 @@ async def sync_markdown_dir(
                 now=now,
                 errors=errors,
                 newly_published=newly_published,
+                changes=changes,
                 sync_batch_id=sync_batch_id,
                 max_snapshots=settings.max_snapshots_per_entry,
             )
@@ -367,12 +368,6 @@ async def sync_markdown_dir(
             elif res == "updated":
                 updated += 1
                 snapshotted_any = True
-                if existing is not None:
-                    changes.append(
-                        EntryUpdated(
-                            existing.id, existing.collection_slug, existing.slug, existing.title
-                        )
-                    )
 
         if prune:
             synced = await session.execute(
@@ -443,6 +438,7 @@ async def _upsert_markdown_entry(
     now: datetime,
     errors: list[str],
     newly_published: list[EntryPublished],
+    changes: list[EntryUpdated | EntryDeleted],
     sync_batch_id: str,
     max_snapshots: int,
 ) -> str | None:
@@ -581,4 +577,5 @@ async def _upsert_markdown_entry(
         return None
     if status == "published" and not was_published:
         newly_published.append(EntryPublished(existing.id, collection.slug, new_slug, title))
+    changes.append(EntryUpdated(existing.id, collection.slug, new_slug, title))
     return "updated"

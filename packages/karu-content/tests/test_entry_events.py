@@ -73,3 +73,19 @@ async def test_an_unchanged_file_with_an_unusable_language_is_reported(tmp_path:
             report = await sync_markdown_dir(tmp_path)
         assert report.skipped == 0
         assert "invalid locale" in report.errors[0]
+
+
+async def test_a_sync_that_takes_over_a_studio_entry_announces_it(tmp_path: Path) -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        updated: list[EntryUpdated] = []
+        client.app.events.listen(EntryUpdated, updated.append)
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(client, token, title="Studio", slug="lisbon")
+        article = tmp_path / "articles" / "lisbon.md"
+        article.parent.mkdir()
+        article.write_text("---\ntitle: File\n---\nText\n", encoding="utf-8")
+        async with client.app.scope():
+            await sync_markdown_dir(tmp_path)
+
+        assert [(event.entry_id, event.title) for event in updated] == [(entry_id, "File")]

@@ -502,8 +502,11 @@ async def update(request: Request) -> Response:
 
     mark_saved(request, f"entry:{entry_id}")
     await bump_content_cache_generation()
-    await emit(updated)
-    return await _after_saving(request, entry_id, action)
+    try:
+        return await _after_saving(request, entry_id, action)
+    finally:
+        # Last, so that a listener that fails never stops what the button asked for.
+        await emit(updated)
 
 
 async def _after_saving(request: Request, entry_id: int, action: str) -> Response:

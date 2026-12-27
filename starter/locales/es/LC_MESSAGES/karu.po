@@ -692,6 +692,15 @@ msgstr "El identificador de la conversación no es válido."
 msgid "This clashes with what is already saved, so it wasn't done."
 msgstr "Esto choca con lo que ya está guardado, así que no se ha hecho."
 
+msgid "The input holds a NUL character."
+msgstr "Los datos contienen un carácter NUL."
+
+msgid "This already exists."
+msgstr "Esto ya existe."
+
+msgid "This refers to something that doesn't exist, or something else still refers to it."
+msgstr "Esto se refiere a algo que no existe, o algo todavía se refiere a esto."
+
 msgid "Use one of {values}."
 msgstr "Usa uno de estos valores: {values}."
 

@@ -80,7 +80,7 @@ class UniqueViolationError(DBError):
 
     def http_error(self) -> HttpError:
         """What a request answers. ``str(self)`` keeps the database's message, for logs."""
-        return ConflictError()
+        return ConflictError("This already exists.")
 
 
 class ForeignKeyViolationError(DBError):
@@ -92,7 +92,9 @@ class ForeignKeyViolationError(DBError):
 
     def http_error(self) -> HttpError:
         """What a request answers. ``str(self)`` keeps the database's message, for logs."""
-        return ConflictError()
+        return ConflictError(
+            "This refers to something that doesn't exist, or something else still refers to it."
+        )
 
 
 class NotNullViolationError(DBError):

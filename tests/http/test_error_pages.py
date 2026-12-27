@@ -140,7 +140,7 @@ async def test_database_errors_answer_with_their_status() -> None:
         first = await client.get("/missing", headers=_JSON)
         first.assert_status(404).assert_json({"message": "Not Found"})
         second = await client.get("/duplicate", headers=_JSON)
-        second.assert_status(409).assert_json({"message": "Conflict"})
+        second.assert_status(409).assert_json({"message": "This already exists."})
     assert str(UniqueViolationError("users.email")) == "users.email"
 
 
@@ -290,7 +290,7 @@ async def test_a_themed_page_never_sees_the_database_message(tmp_path: Path) -> 
     async with TestClient(options) as client:
         client.app._views = ViewEngine(tmp_path)
         page = await client.get("/duplicate", headers=_HTML)
-    page.assert_status(409).assert_see("themed: Conflict")
+    page.assert_status(409).assert_see("themed: This already exists.")
     assert "secret_column" not in page.text
 
 

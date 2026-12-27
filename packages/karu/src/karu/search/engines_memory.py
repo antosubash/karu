@@ -54,7 +54,7 @@ def count_facet(values: Iterable[tuple[Any, int]]) -> dict[str, int]:
 def _sort_key_value(val: Any) -> tuple[int, Any]:
     if isinstance(val, (int, float)):
         return (0, val)
-    return (1, str(val).lower())
+    return (1, lower_text(str(val)))
 
 
 def _sort_scored_rows(

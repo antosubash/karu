@@ -63,8 +63,11 @@ def simple_singularize(word: str, *, normalize_segment: bool = False) -> str:
 
 
 def lower_text(text: str) -> str:
-    """Lowercase ``text`` letter by letter, so that a part of it stays a part of it.
+    """Lowercase ``text`` for a comparison that ignores case.
 
-    ``str.lower()`` writes a Greek sigma at the end of a word in another way than inside one.
+    ``str.lower()`` writes a Greek sigma at the end of a word in another way than inside one. Both
+    become the same letter here, so that a part of a word is found inside it.
     """
-    return text.replace("\N{GREEK CAPITAL LETTER SIGMA}", "\N{GREEK SMALL LETTER SIGMA}").lower()
+    return text.lower().replace(
+        "\N{GREEK SMALL LETTER FINAL SIGMA}", "\N{GREEK SMALL LETTER SIGMA}"
+    )

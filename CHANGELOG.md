@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Content:** `content:sync` writes a slash in a front matter `slug` as a hyphen, so `2026/hello` is at `2026-hello`. Before, the entry had no working address. An entry synced that way gets the new slug at the next sync. That sync writes the entry from its file again.
+- **Content:** `content:sync` no longer moves the publication date of a published file without `published_at` to the time of the sync.
+- **Content:** `content:sync` lists a file whose path is longer than 500 characters instead of failing on it, and a new file can take the slug that another file gives up in the same run.
 - **Search in the studios:** `%` and `_` in the search of the content entries, subscribers and pages lists match themselves instead of any text.
 - **Content:** the subscriber CSV export also escapes a formula that follows a space or a line break, and `content:sync` reports two files with the same slug and language instead of letting one overwrite the other.
 - **Page builder:** a *Form* block without stored fields, or with an invalid one, accepts the default fields that it shows.

@@ -77,7 +77,7 @@ async def test_an_older_tag_and_synced_file_keep_their_address(tmp_path: Path) -
 
 @pytest.mark.parametrize(
     ("written", "stored"),
-    [("guides/東京-setup", "guides/setup"), ("guides / 東京-setup", "guides-setup")],
+    [("Über 東京", "uber"), ("guides / 東京-setup", "guides-setup")],
 )
 async def test_an_older_slug_of_a_synced_file_stays(
     tmp_path: Path, written: str, stored: str

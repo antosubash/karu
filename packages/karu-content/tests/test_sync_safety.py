@@ -129,3 +129,56 @@ async def test_a_custom_field_outside_fields_is_explained(tmp_path: Path) -> Non
     assert report.errors == (
         "assets/tool.md: Download URL is required. Move download_url under `fields:`.",
     )
+
+
+async def test_a_slash_in_a_slug_leaves_the_entry_with_an_address(tmp_path: Path) -> None:
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    folder.joinpath("hello.md").write_text("---\nslug: 2026/hello\nstatus: published\n---\nText")
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        await sync_markdown_dir()
+        (await client.get("/articles/2026-hello")).assert_ok()
+        # As 0.0.10 stored it, with the file unchanged since.
+        async with db.session() as session:
+            (await session.scalars(sa.select(ContentEntry))).one().slug = "2026/hello"
+        assert (await sync_markdown_dir()).updated == 1
+        (await client.get("/articles/2026-hello")).assert_ok()
+
+
+async def test_a_path_too_long_to_store_is_listed(tmp_path: Path) -> None:
+    folder = tmp_path / "articles"
+    deep = folder.joinpath(*["d" * 200] * 3)
+    deep.mkdir(parents=True)
+    deep.joinpath("long.md").write_text("Text")
+    folder.joinpath("short.md").write_text("Text")
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        report = await sync_markdown_dir()
+        assert report.created == 1
+        (error,) = report.errors
+        assert error.endswith("long.md: has a path of more than 500 characters")
+
+
+async def test_a_new_file_takes_the_slug_that_another_gives_up(tmp_path: Path) -> None:
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    folder.joinpath("zebra.md").write_text("---\nslug: news\n---\nOld")
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        await sync_markdown_dir()
+        folder.joinpath("zebra.md").write_text("---\nslug: archive\n---\nOld")
+        folder.joinpath("apple.md").write_text("---\nslug: news\n---\nNew")
+        report = await sync_markdown_dir()
+        assert (report.created, report.updated, report.errors) == (1, 1, ())
+
+
+async def test_a_changed_file_without_a_date_keeps_its_publication_date(tmp_path: Path) -> None:
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    folder.joinpath("post.md").write_text("---\nstatus: published\n---\nOne")
+    async with Browser(app_options(content_dir=tmp_path)) as client, client.refresh_database():
+        await sync_markdown_dir()
+        async with db.session() as session:
+            first = (await session.scalars(sa.select(ContentEntry.published_at))).one()
+        folder.joinpath("post.md").write_text("---\nstatus: published\n---\nTwo")
+        assert (await sync_markdown_dir()).updated == 1
+        async with db.session() as session:
+            assert (await session.scalars(sa.select(ContentEntry.published_at))).one() == first

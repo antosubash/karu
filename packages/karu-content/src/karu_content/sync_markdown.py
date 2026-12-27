@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -27,11 +26,15 @@ from karu_content.events import (
     EntryUpdated,
     emit,
 )
+from karu_content.frontmatter import parse_frontmatter
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.urls import clean_slug
+
+_MAX_PATH_LENGTH = 500
+"""The length of the ``source_path`` column of ``content_entries``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +74,9 @@ def _scan_markdown_files(
     for col_slug in collection_slugs:
         for md_file in _markdown_files(root, root / col_slug, refused):
             rel_path = md_file.relative_to(root).as_posix()
+            if len(rel_path) > _MAX_PATH_LENGTH:
+                refused[rel_path] = f"has a path of more than {_MAX_PATH_LENGTH} characters"
+                continue
             try:
                 if not md_file.resolve(strict=True).is_relative_to(real_root):
                     refused[rel_path] = "links to a file outside the content directory"
@@ -116,89 +122,6 @@ def _markdown_files(root: Path, directory: Path, refused: dict[str, str]) -> lis
             elif path.suffix == ".md":
                 found.append(path)
     return sorted(found)
-
-
-def _without_nul(value: Any) -> Any:  # noqa: ANN401 - any TOML value
-    """Return ``value`` without NUL characters, which TOML can escape and PostgreSQL refuses."""
-    if isinstance(value, str):
-        return value.replace("\x00", "")
-    if isinstance(value, dict):
-        return {_without_nul(key): _without_nul(item) for key, item in value.items()}
-    return [_without_nul(item) for item in value] if isinstance(value, list) else value
-
-
-def parse_frontmatter(raw: str) -> tuple[dict[str, Any], str]:
-    """Parse ``---`` (YAML subset) or ``+++`` (TOML) frontmatter from a Markdown document."""
-    text = raw.replace("\r\n", "\n").replace("\x00", "")
-    for delim, is_toml in (("+++", True), ("---", False)):
-        prefix = f"{delim}\n"
-        if not text.startswith(prefix):
-            continue
-        end = text.find(f"\n{delim}\n", len(prefix))
-        if end != -1:
-            block, rest = text[len(prefix) : end], text[end + len(delim) + 2 :].lstrip("\n")
-        elif text.endswith(f"\n{delim}"):
-            block, rest = text[len(prefix) : -len(delim) - 1], ""
-        else:
-            continue
-        meta = _without_nul(tomllib.loads(block)) if is_toml else _parse_simple_yaml(block)
-        return meta, rest
-    return {}, text
-
-
-def _parse_yaml_scalar(value: str) -> object:
-    val = value.strip()
-    if not val:
-        return ""
-    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-        return val[1:-1]
-    lower = val.lower()
-    if lower == "true":
-        return True
-    if lower == "false":
-        return False
-    if lower in ("null", "none", "~"):
-        return None
-    if val.startswith("[") and val.endswith("]"):
-        inner = val[1:-1].strip()
-        if not inner:
-            return []
-        return [_parse_yaml_scalar(item) for item in inner.split(",") if item.strip()]
-    return val
-
-
-def _parse_simple_yaml(block: str) -> dict[str, Any]:
-    """Parse a clean YAML frontmatter subset (scalars, inline/indented lists, nested maps)."""
-    result: dict[str, Any] = {}
-    current_key: str | None = None
-    for raw_line in block.split("\n"):
-        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        stripped = raw_line.strip()
-        if indent > 0 and current_key is not None:
-            if stripped.startswith("- "):
-                existing = result.get(current_key)
-                if not isinstance(existing, list):
-                    existing = []
-                    result[current_key] = existing
-                existing.append(_parse_yaml_scalar(stripped[2:]))
-                continue
-            if ":" in stripped:
-                sub_k, _, sub_v = stripped.partition(":")
-                existing = result.get(current_key)
-                if not isinstance(existing, dict):
-                    existing = {}
-                    result[current_key] = existing
-                existing[sub_k.strip()] = _parse_yaml_scalar(sub_v)
-                continue
-        if ":" in stripped:
-            key, _, val = stripped.partition(":")
-            clean_key = key.strip()
-            clean_val = val.strip()
-            current_key = clean_key
-            result[clean_key] = _parse_yaml_scalar(clean_val) if clean_val else {}
-    return result
 
 
 def _parse_datetime(raw: object) -> datetime | None:
@@ -315,7 +238,13 @@ async def sync_markdown_dir(
     snapshotted_any = False
 
     async with db.session() as session:
-        for item in scanned:
+        synced_paths = set(
+            await session.scalars(
+                sa.select(ContentEntry.source_path).where(ContentEntry.source_path.is_not(None))
+            )
+        )
+        # Files of known entries go first: one that leaves a slug frees it for a new file.
+        for item in sorted(scanned, key=lambda item: item.rel_path not in synced_paths):
             collection = settings.collection(item.collection_slug)
             if collection is None:
                 continue
@@ -329,6 +258,8 @@ async def sync_markdown_dir(
                 existing is not None
                 and existing.source_hash == item.digest
                 and is_valid_locale(existing.locale)
+                # 0.0.10 and earlier kept a slash, and such an entry has no address.
+                and "/" not in existing.slug
             ):
                 skipped += 1
                 continue
@@ -442,8 +373,10 @@ async def _upsert_markdown_entry(
 ) -> str | None:
     title = str(meta.get("title") or stem.replace("-", " ").title()).strip()[:255]
     raw_slug = str(meta.get("slug") or stem).strip()
-    new_slug = (normalize_slug(raw_slug) or normalize_slug(stem))[:180].rstrip("-/")
-    if existing is not None and existing.slug == (_old_slug(raw_slug) or _old_slug(stem)):
+    # An entry is at /{slug}, so a slash can't be part of it.
+    new_slug = normalize_slug(raw_slug.replace("/", "-")) or normalize_slug(stem)
+    old_slug = _old_slug(raw_slug) or _old_slug(stem)
+    if existing is not None and existing.slug == old_slug and "/" not in old_slug:
         new_slug = existing.slug  # synced before other scripts were kept: the address stays
     if not new_slug:
         errors.append(f"{rel_path}: invalid slug")
@@ -568,7 +501,10 @@ async def _upsert_markdown_entry(
             existing.fields = cleaned_fields
             existing.cover_image = cover_image
             existing.status = status
-            existing.published_at = published_at or existing.published_at
+            # A file without a date keeps the day the entry was published.
+            existing.published_at = (
+                _parse_datetime(meta.get("published_at")) or existing.published_at or published_at
+            )
             existing.publish_at = publish_at
             existing.source_path = rel_path
             existing.source_hash = digest

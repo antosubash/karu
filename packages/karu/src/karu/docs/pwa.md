@@ -282,7 +282,7 @@ A click asks the person, and stores the device. The next click turns notificatio
 
 In your own scripts, use `karuPwa.state.push` (`"unsupported"`, `"off"`, `"on"` or `"blocked"`) and the methods `karuPwa.enablePush()` and `karuPwa.disablePush()`. Call `enablePush()` from a click, because browsers refuse to ask otherwise. It resolves to whether notifications are on, and throws when your server or the push service doesn't answer.
 
-The keys come from `APP_KEY`, so there is nothing to generate. When you change it, keep the old one in `APP_PREVIOUS_KEYS`: the devices stay subscribed, and change to the new key by themselves. Set `APP_URL` to the `https` address of your site, and `MailConfig.from_address` (or the `"mail.from_address"` runtime setting) to an address that somebody reads, because push services want to know whom to ask about a problem.
+The keys come from `APP_KEY`, so there is nothing to generate. When you change it, keep the old one in `APP_PREVIOUS_KEYS`: the devices stay subscribed, and change to the new key by themselves. Set `APP_URL` to the `https` address of your site, and `MailConfig.from_address` to an address that somebody reads, because push services want to know whom to ask about a problem.
 
 Addresses of devices are secrets, so they are encrypted in the database and never logged. A user can have 10 devices, and another one takes the place of the one that was stored longest ago.
 

@@ -139,6 +139,12 @@ async def test_settings_snapshot_cache_and_ttl_expiry() -> None:
         async with app.scope():
             assert await settings.get("site.tagline") == "From Worker 2"
 
+        # Writing inside a DB transaction without a UnitScope still invalidates snapshot on commit
+        async with app.db.transaction():
+            await app.settings.set("site.tagline", "From Tx")
+        async with app.scope():
+            assert await settings.get("site.tagline") == "From Tx"
+
 
 async def test_package_and_options_setting_registration_and_validation() -> None:
     class BillingPackage:

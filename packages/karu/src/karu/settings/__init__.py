@@ -76,5 +76,5 @@ async def reset(key: str) -> None:
 
 
 def flush_cache() -> None:
-    """Clear the active UnitScope's settings memoization cache."""
+    """Clear both the active UnitScope's memo and the App's settings TTL snapshot."""
     _manager("karu.settings.flush_cache()").flush_cache()

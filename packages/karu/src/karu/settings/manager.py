@@ -22,7 +22,6 @@ from karu.settings.types import (
 __all__ = ["SettingsManager"]
 
 _SETTINGS_MEMO_KEY = "karu.settings.memo"
-_SETTINGS_TX_KEY = "karu.settings.tx_observers"
 _UNSET: Any = object()
 _IMMUTABLE_TYPES = (str, int, float, bool, type(None))
 
@@ -86,6 +85,8 @@ class SettingsManager:
         self._clock: Clock | None = clock
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_at: datetime | None = None
+        self._snapshot_gen: int = 0
+        self._watched_txs: set[int] = set()
         if definitions is not None:
             items = definitions.values() if isinstance(definitions, Mapping) else definitions
             for setting in items:
@@ -99,6 +100,7 @@ class SettingsManager:
         return self._clock.now() if self._clock is not None else karu_dates.now()
 
     def _invalidate_snapshot(self) -> None:
+        self._snapshot_gen += 1
         self._snapshot = None
         self._snapshot_at = None
 
@@ -115,8 +117,9 @@ class SettingsManager:
         snap = self._fresh_snapshot()
         if snap is not None:
             return snap
+        gen = self._snapshot_gen
         loaded = await self._store.get_all()
-        if self._cache_ttl > 0:
+        if self._cache_ttl > 0 and self._snapshot_gen == gen:
             self._snapshot = loaded
             self._snapshot_at = self._now()
         return loaded
@@ -176,13 +179,10 @@ class SettingsManager:
         add_observer = getattr(tx, "add_observer", None)
         if not callable(add_observer):
             return
-        watched = self._unit_bucket(_SETTINGS_TX_KEY, set, create=True)
-        if watched is None:
-            return
         tx_id = id(tx)
-        if tx_id not in watched:
-            watched.add(tx_id)
-            add_observer(_TxCacheObserver(self, tx_id, watched))
+        if tx_id not in self._watched_txs:
+            self._watched_txs.add(tx_id)
+            add_observer(_TxCacheObserver(self, tx_id, self._watched_txs))
 
     def _record_read(self, key: str, value: Any) -> None:
         if self._on_read is not None:
@@ -277,8 +277,9 @@ class SettingsManager:
 
     async def overrides(self) -> dict[str, Any]:
         """Return ``{key: stored_value}`` for defined settings that currently have an override."""
+        gen = self._snapshot_gen
         stored = await self._store.get_all()
-        if current_tx() is None and self._cache_ttl > 0:
+        if current_tx() is None and self._cache_ttl > 0 and self._snapshot_gen == gen:
             self._snapshot = stored
             self._snapshot_at = self._now()
         return {key: _maybe_copy(stored[key]) for key in sorted(self._definitions) if key in stored}
@@ -293,9 +294,8 @@ class SettingsManager:
         await self._store.set(cleaned, normalized)
         if current_tx() is not None:
             self._watch_tx()
-        elif self._snapshot is not None:
-            self._snapshot[cleaned] = _maybe_copy(normalized)
-            self._snapshot_at = self._now()
+        else:
+            self._invalidate_snapshot()
         memo = self._memo(create=False)
         if memo is not None:
             memo[cleaned] = _maybe_copy(normalized)
@@ -309,7 +309,6 @@ class SettingsManager:
         await self._store.delete(cleaned)
         if current_tx() is not None:
             self._watch_tx()
-        elif self._snapshot is not None:
-            self._snapshot.pop(cleaned, None)
-            self._snapshot_at = self._now()
+        else:
+            self._invalidate_snapshot()
         self.drop_memo(cleaned)

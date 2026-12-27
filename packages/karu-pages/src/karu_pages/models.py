@@ -124,7 +124,8 @@ class PageSnapshot(orm.Timestamps, Base):
     blocks: Mapped[list[dict[str, Any]]] = mapped_column(orm.Json, default_factory=list)
     published_at: Mapped[datetime | None] = mapped_column(orm.UtcDateTime, default=None)
     author_id: Mapped[str | None] = mapped_column(default=None)
-    # What visitors saw, kept only where it differed from the draft above.
+    # What visitors saw. The title, description and image are set for every published page, which
+    # tells a restore that the copy is known; the blocks only where they differ from the draft.
     published_title: Mapped[str | None] = mapped_column(default=None)
     published_description: Mapped[str | None] = mapped_column(default=None)
     published_og_image: Mapped[str | None] = mapped_column(default=None)

@@ -107,6 +107,8 @@ def _labels() -> dict[str, str]:
         "preview": _("Preview"),
         "restoring": _("Restoring…"),
         "restored": _("Restored from snapshot"),
+        "restored_unpublished": _("Restored as unpublished changes"),
+        "restored_draft": _("Restored as a draft"),
         "snapshot_saved": _("Snapshot saved"),
         "confirm_restore": _(
             "Restore this snapshot? Your current page state will be snapshotted first."

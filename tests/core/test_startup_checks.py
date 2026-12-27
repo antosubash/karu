@@ -95,11 +95,33 @@ def test_a_setting_the_app_reads_itself_is_not_a_typo() -> None:
     assert not list(misspelled_settings(env))
 
 
-@pytest.mark.parametrize("app_env", ["dev", "development"])
-def test_a_mistyped_app_env_is_pointed_out(app_env: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("app_env", "meant"),
+    [
+        ("dev", "local"),
+        ("development", "local"),
+        ("lcoal", "local"),
+        ("stagging", "staging"),
+        ("prodution", "production"),
+        ("Producton", "production"),
+        ("prd", "production"),
+    ],
+)
+def test_a_mistyped_app_env_is_pointed_out(app_env: str, meant: str, tmp_path: Path) -> None:
     app, logger = _app({"APP_ENV": app_env}, tmp_path)
     warn_setting_names(app)
-    assert ("config.unknown_env") in [event for event, _ in logger.events]
+    details = [str(data) for event, data in logger.events if event == "config.unknown_env"]
+    assert len(details) == 1
+    assert f"Did you mean {meant}?" in details[0]
+
+
+@pytest.mark.parametrize(
+    "app_env", ["qa", "uat", "demo", "preview", "preprod", "preproduction", "stage", "PROD"]
+)
+def test_an_app_env_of_its_own_is_left_alone(app_env: str, tmp_path: Path) -> None:
+    app, logger = _app({"APP_ENV": app_env}, tmp_path)
+    warn_setting_names(app)
+    assert "config.unknown_env" not in [event for event, _ in logger.events]
 
 
 @pytest.mark.parametrize(

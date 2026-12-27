@@ -786,3 +786,13 @@ def test_a_refused_sublink_names_the_link_it_is_under() -> None:
     with pytest.raises(MenuValidationError) as refused:
         validate_menu_items(items)
     assert refused.value.field == "items.1.children.0.url"
+
+
+async def test_the_new_synced_section_form_renders_without_warnings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    options = app_options(PagesPackage(can_edit=anyone))
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        (await client.get("/builder/synced-blocks/new")).assert_status(200)
+    assert "view.undefined" not in caplog.text

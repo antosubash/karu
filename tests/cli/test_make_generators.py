@@ -814,3 +814,21 @@ def test_factory_values_and_types_follow_the_field_s_name(tmp_path: Path) -> Non
     assert refused.returncode == 1
     assert "in the migration" in refused.stdout + refused.stderr
     assert_checks_pass(target)
+
+
+def test_a_seeder_and_a_team_model_s_policy_say_the_right_things(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, ssr=True, auth=True, teams=True)
+    for step in (
+        ("make:model", "ClassSession", "-m", "--team"),
+        ("make:seeder", "ClassSession"),
+        ("make:policy", "ClassSession"),
+    ):
+        done = cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    seeder = target / "app" / "database" / "seeders" / "class_session_seeder.py"
+    assert 'ClassSessionSeeder = seeder("class_session"' in seeder.read_text(encoding="utf-8")
+    policy = (target / "app" / "models" / "class_session_policy.py").read_text(encoding="utf-8")
+    assert 'team_can("class_session.update")' in policy
+    assert "user_id" not in policy
+    checked = run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
+    assert checked.returncode == 0, checked.stdout

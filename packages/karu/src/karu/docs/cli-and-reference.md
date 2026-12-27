@@ -96,7 +96,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py` (appended to `MIGRATIONS`); infers `create_<table>` / `add_<col>_to_<table>` |
 | `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`, with `--actions=index,show,...`) |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with fail-closed `auth.Ability` stubs |
-| `make:seeder <Name>` | `app/database/seeders/<snake>.py` (appended to `SEEDERS`) |
+| `make:seeder <Name>` | `app/database/seeders/<snake>_seeder.py` with `<Name>Seeder` (appended to `SEEDERS`) |
 | `make:test <Name>` | `tests/feature/test_<snake>.py`, requesting the GET route of the handler of that name; behind a sign-in it checks that a guest is refused, and signs in with a token or a factory's user |
 | `make:event <Name>` | `app/events/<snake>.py` frozen dataclass |
 | `make:listener <Name> --event=<Event>` | `app/listeners/<snake>.py` (appended to `LISTENERS`; creates missing event too) |

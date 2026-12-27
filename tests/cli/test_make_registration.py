@@ -107,25 +107,24 @@ def test_migration_alias_avoids_names_the_registry_already_uses(tmp_path: Path) 
 
 def test_clashing_names_are_refused_and_the_app_still_starts(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
-    for args, clash, rel in (
-        (
-            ("make:command", "SendMail"),
-            ("make:command", "SendMailCommand"),
-            "commands/send_mail.py",
-        ),
-        (("make:seeder", "Post"), ("make:seeder", "PostSeeder"), "database/seeders/post.py"),
-    ):
-        first = cli(target, *args)
-        assert first.returncode == 0, first.stdout + first.stderr
-        refused = cli(target, *clash)
-        assert refused.returncode == 1
-        assert "already registered" in refused.stdout + refused.stderr
-        elsewhere = cli(target, *clash, "--dir=lib")
-        assert elsewhere.returncode == 0, elsewhere.stdout + elsewhere.stderr
-        single = target / "app" / rel
-        single.write_text(single.read_text("utf-8").replace('"', "'"), encoding="utf-8")
-        again = cli(target, *args, "--force")
-        assert again.returncode == 0, again.stdout + again.stderr
+    args = ("make:command", "SendMail")
+    clash = ("make:command", "SendMailCommand")
+    first = cli(target, *args)
+    assert first.returncode == 0, first.stdout + first.stderr
+    refused = cli(target, *clash)
+    assert refused.returncode == 1
+    assert "already registered" in refused.stdout + refused.stderr
+    elsewhere = cli(target, *clash, "--dir=lib")
+    assert elsewhere.returncode == 0, elsewhere.stdout + elsewhere.stderr
+    single = target / "app" / "commands" / "send_mail.py"
+    single.write_text(single.read_text("utf-8").replace('"', "'"), encoding="utf-8")
+    again = cli(target, *args, "--force")
+    assert again.returncode == 0, again.stdout + again.stderr
+    for name in ("Post", "PostSeeder"):  # one seeder, whichever way it is written
+        cli(target, "make:seeder", name)
+    assert [p.name for p in (target / "app" / "database" / "seeders").glob("post*")] == [
+        "post_seeder.py"
+    ]
     keyword = cli(target, "make:command", "Import")
     assert keyword.returncode == 1
     assert "keyword" in keyword.stdout + keyword.stderr

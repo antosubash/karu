@@ -549,6 +549,10 @@ class MakeSeederCommand(SimpleMake):
     def default_dir(self, app_root: Path) -> Path:
         return database_dir(app_root / "app", "seeders")
 
+    def full_name(self, name: str) -> str:
+        # Not the model's own name, which the module imports to make its rows.
+        return f"{name.removesuffix('Seeder') or name}Seeder"
+
     def runtime_name(self, c: ConsoleContext, snake: str) -> str:
         del c
         return snake.removesuffix("_seeder")

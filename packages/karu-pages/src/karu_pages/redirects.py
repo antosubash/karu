@@ -67,23 +67,9 @@ async def record_manual_redirect(
     if not from_slug or not to_slug or from_slug == to_slug:
         raise ValueError("Source and target slugs must be distinct.")
 
-    final_target = to_slug
-    seen = {from_slug, to_slug}
-    for _ in range(_MAX_CHAIN_HOPS):
-        nxt = (
-            await session.scalars(
-                sa.select(PageRedirect).where(
-                    PageRedirect.locale == locale,
-                    PageRedirect.from_slug == final_target,
-                )
-            )
-        ).first()
-        if nxt is None:
-            break
-        if nxt.to_slug in seen:
-            raise ValueError("Redirect would create a loop.")
-        seen.add(nxt.to_slug)
-        final_target = nxt.to_slug
+    final_target = await redirect_target(
+        session, locale=locale, from_slug=from_slug, to_slug=to_slug
+    )
 
     # Flatten any existing redirects pointing to from_slug so they target final_target directly.
     await session.execute(
@@ -119,6 +105,26 @@ async def clear_redirect_for_slug(
             PageRedirect.from_slug == slug,
         )
     )
+
+
+async def redirect_target(
+    session: AsyncSession, *, locale: str, from_slug: str, to_slug: str
+) -> str:
+    """Return where a redirect from ``from_slug`` to ``to_slug`` ends, past further redirects.
+
+    Raises ``ValueError`` if it would lead round in a circle.
+    """
+    final_target = to_slug
+    seen = {from_slug, to_slug}
+    for _ in range(_MAX_CHAIN_HOPS):
+        nxt = await redirect_from(session, locale=locale, from_slug=final_target)
+        if nxt is None:
+            break
+        if nxt.to_slug in seen:
+            raise ValueError("Redirect would create a loop.")
+        seen.add(nxt.to_slug)
+        final_target = nxt.to_slug
+    return final_target
 
 
 async def redirect_from(

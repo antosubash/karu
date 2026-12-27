@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from karu_pages.blocks import is_valid_locale, is_valid_slug, normalize_locale, normalize_slug
 from karu_pages.caching import bump_page_cache_generation
 from karu_pages.models import Page, PageRedirect
-from karu_pages.redirects import record_manual_redirect, redirect_from
+from karu_pages.redirects import record_manual_redirect, redirect_from, redirect_target
 from karu_pages.settings import Settings
 from karu_pages.urls import address, admin_path, parse_positive_int64
 
@@ -30,7 +30,7 @@ async def index(request: Request) -> Response:
         {
             "paginator": paged,
             "default_locale": settings.default_locale,
-            "prefix": _shown("", settings),
+            "prefix": _prefix(),
             "admin_path": admin_path(request),
         },
     )
@@ -40,8 +40,8 @@ async def store(request: Request) -> Response:
     """Create or update a manual redirect from one page address to an existing one."""
     settings = services_of(Settings)
     form = await request.form()
-    from_slug = _typed_slug(str(form.get("from_slug") or ""), settings)
-    to_slug = _typed_slug(str(form.get("to_slug") or ""), settings)
+    from_slug = _typed_slug(str(form.get("from_slug") or ""))
+    to_slug = _typed_slug(str(form.get("to_slug") or ""))
     loc = normalize_locale(str(form.get("locale") or ""), default=settings.default_locale)
     raw_code = str(form.get("status_code") or "301").strip()
     status_code = 302 if raw_code == "302" else 301
@@ -53,13 +53,13 @@ async def store(request: Request) -> Response:
         request.session.flash("pages_error", _("Enter a valid locale tag like 'en' or 'es'."))
         return redirect(address("redirects.index"), status=303)
 
-    old, new = _shown(from_slug, settings), _shown(to_slug, settings)
+    old = _shown(from_slug)
     try:
         async with db.session() as session:
-            pages = await _page_statuses(
-                session, (from_slug, to_slug), (loc, settings.default_locale)
-            )
-            if pages.get((loc, from_slug)) == "published":
+            final = await redirect_target(session, locale=loc, from_slug=from_slug, to_slug=to_slug)
+            pages = await _page_statuses(session, loc, (from_slug, final))
+            new = _shown(final)
+            if pages.get(from_slug) == "published":
                 request.session.flash(
                     "pages_error",
                     _(
@@ -69,19 +69,16 @@ async def store(request: Request) -> Response:
                     ),
                 )
                 return redirect(address("redirects.index"), status=303)
-            status = pages.get((loc, to_slug)) or pages.get((settings.default_locale, to_slug))
-            previous = await redirect_from(session, locale=loc, from_slug=from_slug)
-            if (
-                status is None
-                and await redirect_from(session, locale=loc, from_slug=to_slug) is None
-            ):
+            status = pages.get(final)
+            if status is None:
                 request.session.flash(
                     "pages_error",
                     _("There is no page at {address}. Nothing was saved.", address=new),
                 )
                 return redirect(address("redirects.index"), status=303)
+            previous = await redirect_from(session, locale=loc, from_slug=from_slug)
             replaced = None if previous is None else previous.to_slug
-            final = await record_manual_redirect(
+            await record_manual_redirect(
                 session,
                 locale=loc,
                 from_slug=from_slug,
@@ -95,9 +92,9 @@ async def store(request: Request) -> Response:
     message = _("Redirect saved.")
     if replaced is not None and replaced != final:
         message += " " + _(
-            "It replaces the one from {old} to {new}.", old=old, new=_shown(replaced, settings)
+            "It replaces the one from {old} to {new}.", old=old, new=_shown(replaced)
         )
-    if status is not None and status != "published":
+    if status != "published":
         message += " " + _(
             "{address} isn't published yet: visitors get an error there until it is.", address=new
         )
@@ -105,27 +102,35 @@ async def store(request: Request) -> Response:
     return redirect(address("redirects.index"), status=303)
 
 
-def _typed_slug(value: str, settings: Settings) -> str:
-    """Return the slug in ``value``, which may be typed with the path pages are served under."""
-    value = value.strip()
-    if settings.public_path and value.startswith(f"{settings.public_path}/"):
-        value = value.removeprefix(settings.public_path)
-    return normalize_slug(value)
+def _prefix() -> str:
+    """Return what every page address starts with, with the path of ``APP_URL``."""
+    if services_of(Settings).public_path is None:  # the app serves the pages itself
+        return "/"
+    return address("public.show", "-").removesuffix("-")
 
 
-def _shown(slug: str, settings: Settings) -> str:
-    return f"{settings.public_path or ''}/{slug}"
+def _typed_slug(value: str) -> str:
+    """Return the slug in ``value``, which may be typed with the start of a page address."""
+    typed = value.strip().lstrip("/")
+    public_path = services_of(Settings).public_path
+    for start in (_prefix(), f"{public_path}/" if public_path else "/"):
+        start = start.lstrip("/")
+        if start and typed.startswith(start):
+            return normalize_slug(typed.removeprefix(start))
+    return normalize_slug(typed)
+
+
+def _shown(slug: str) -> str:
+    return f"{_prefix()}{slug}"
 
 
 async def _page_statuses(
-    session: AsyncSession, slugs: tuple[str, ...], locales: tuple[str, ...]
-) -> dict[tuple[str, str], str]:
+    session: AsyncSession, locale: str, slugs: tuple[str, ...]
+) -> dict[str, str]:
     rows = await session.execute(
-        sa.select(Page.locale, Page.slug, Page.status).where(
-            Page.slug.in_(slugs), Page.locale.in_(locales)
-        )
+        sa.select(Page.slug, Page.status).where(Page.slug.in_(slugs), Page.locale == locale)
     )
-    return {(locale, slug): status for locale, slug, status in rows}
+    return {slug: status for slug, status in rows}
 
 
 async def destroy(request: Request) -> Response:

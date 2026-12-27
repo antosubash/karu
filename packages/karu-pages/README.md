@@ -319,7 +319,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 
 Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that passed more than two minutes ago is refused: publish or unpublish the page instead.
 
-**Other languages.** Published pages with the same slug are versions of each other. With `mount_homepage`, the homepages of the languages are versions of each other instead, so mark each as the homepage. Such a page names its versions with `hreflang`, and the *Language links* block (in a page, or in the site header or footer) lets a reader switch. A draft is not a version, and a `noindex` page or one with its own canonical URL is linked but not named with `hreflang`. A template of your own gets them as `alternates`.
+**Other languages.** Published pages with the same slug are versions of each other. With `mount_homepage`, the homepages of the languages are versions of each other instead, so mark each as the homepage. Such a page names its versions with `hreflang`, and the *Language links* block (in a page, or in the site header or footer) lets a reader switch. A draft is not a version, and a `noindex` page or one whose canonical URL points elsewhere is linked but not named with `hreflang`. A template of your own gets them as `alternates`.
 
 ## Contact form
 

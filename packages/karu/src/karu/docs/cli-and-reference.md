@@ -338,7 +338,7 @@ options = Options(
 uv run python main.py migrate
 ```
 
-`can_edit` works as for the page builder above. The package registers `PagesPackage` itself, with the same `can_edit`, unless your app already did. So to give the page builder its own options or its own `can_edit`, list your `PagesPackage` **before** `ContentPackage`: one listed after it is skipped without a word. The newsletter needs `MAIL_TRANSPORT` and, for more than a few readers, a queue (`QUEUE_DRIVER=database` or `redis` with `queue:work`). Scheduled entries need `schedule:work` with `karu[schedule]`.
+`can_edit` works as for the page builder above. The package registers `PagesPackage` itself, with the same `can_edit`, unless your app already did. So to give the page builder its own options or its own `can_edit`, list your `PagesPackage` **before** `ContentPackage`: listed after it, the app doesn't start. The newsletter needs `MAIL_TRANSPORT` and, for more than a few readers, a queue (`QUEUE_DRIVER=database` or `redis` with `queue:work`). Scheduled entries need `schedule:work` with `karu[schedule]`.
 
 Commands: `content:sync [path] [--prune]`, `content:entries`, `content:publish <collection> <slug>`, `content:schedule-run`, `content:snapshots`, `content:snapshot`, `content:rollback <id>`, `content:subscribers`, `content:send-issue <issue_id>`.
 

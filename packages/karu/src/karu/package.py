@@ -29,14 +29,34 @@ class Hook:
     framework: bool = False  # Karu's own, which runs even when a command skips the app's hooks
 
 
+def _ignored_package(
+    pkg_type: type[Any], ran_by: type[Any], added_by: type[Any] | None
+) -> ValueError:
+    name = pkg_type.__name__
+    # The package to move to the front: the ignored one, or the one that brings it.
+    later, whose = (
+        (f"your {name}", "your settings")
+        if added_by is None
+        else (added_by.__name__, f"those of {added_by.__name__}")
+    )
+    message = (
+        f"{ran_by.__name__} added its own {name} first, so {whose} for {name} would be "
+        f"ignored. List {later} before {ran_by.__name__} in Options(packages=...)."
+    )
+    if added_by is not None:
+        message += f" If {added_by.__name__} adds both, put {name} first in its r.packages(...)."
+    return ValueError(message)
+
+
 class Registrar:
     """Collects registrations from packages and application hooks during boot."""
 
     def __init__(self, env: Env, config: Config) -> None:
         self._env = env
         self._config = config
-        self._seen_packages: set[type[Any]] = set()
-        self._pending_stack: list[list[Any]] = []
+        # By type: the instance that ran, the package that added it, and whether it was a fallback.
+        self._seen_packages: dict[type[Any], tuple[Any, type[Any] | None, bool]] = {}
+        self._pending_stack: list[list[tuple[Any, bool]]] = []
         self.web_hooks: list[Callable[..., Any]] = []
         self.api_hooks: list[Callable[..., Any]] = []
         self.bare_hooks: list[Callable[..., Any]] = []
@@ -78,18 +98,37 @@ class Registrar:
     def config(self) -> Config:
         return self._config
 
-    def packages(self, *pkgs: Package) -> None:
-        """Register child packages deduplicated by type, running parent before children."""
+    def packages(self, *pkgs: Package, fallback: bool = False) -> None:
+        """Register child packages deduplicated by type, running parent before children.
+
+        Only the first package of a type runs. ``fallback=True`` adds one that is only meant
+        to be there if the app has none, so it is skipped without a word. It is a startup
+        error when the app's own package would be skipped because another package had
+        already added a different one.
+        """
         if self._pending_stack:
-            self._pending_stack[-1].extend(pkgs)
+            self._pending_stack[-1].extend((pkg, fallback) for pkg in pkgs)
             return
         for pkg in pkgs:
-            self.run_package(pkg)
+            self.run_package(pkg, fallback=fallback)
 
-    def run_package(self, pkg: Any) -> None:
-        """Execute a package's register() then immediately process its declared children."""
+    def run_package(
+        self,
+        pkg: Any,
+        *,
+        fallback: bool = False,
+        added_by: type[Any] | None = None,
+    ) -> None:
+        """Execute a package's register() then immediately process its declared children.
+
+        ``added_by`` is the package that declared this one, ``None`` for one the app lists.
+        """
         pkg_type = type(pkg)
         if pkg_type in self._seen_packages:
+            ran, ran_by, ran_as_fallback = self._seen_packages[pkg_type]
+            lost = not fallback and pkg != ran and (added_by is None or ran_as_fallback)
+            if ran_by is not None and lost:
+                self.problems.append(_ignored_package(pkg_type, ran_by, added_by))
             return
         register_fn = getattr(pkg, "register", None)
         if not callable(register_fn):
@@ -97,8 +136,8 @@ class Registrar:
                 TypeError(f"Package {pkg_type.__qualname__} must define a callable register().")
             )
             return
-        self._seen_packages.add(pkg_type)
-        children: list[Any] = []
+        self._seen_packages[pkg_type] = (pkg, added_by, fallback)
+        children: list[tuple[Any, bool]] = []
         self._pending_stack.append(children)
         outer_owner, self._hook_owner = self._hook_owner, pkg_type
         try:
@@ -109,8 +148,8 @@ class Registrar:
         finally:
             self._hook_owner = outer_owner
             self._pending_stack.pop()
-        for child in children:
-            self.run_package(child)
+        for child, child_fallback in children:
+            self.run_package(child, fallback=child_fallback, added_by=pkg_type)
 
     def web(self, fn: Callable[..., Any]) -> None:
         self.web_hooks.append(fn)

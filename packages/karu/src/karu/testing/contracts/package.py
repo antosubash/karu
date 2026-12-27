@@ -87,8 +87,8 @@ class _RecordedValues(dict[str, str]):
 class _OwnItems(Registrar):
     """What one package registers, without the packages that it brings along."""
 
-    def packages(self, *pkgs: Package) -> None:
-        del pkgs
+    def packages(self, *pkgs: Package, fallback: bool = False) -> None:
+        del pkgs, fallback
 
 
 def _class_problems(package: Package, module: str, name: str) -> Iterator[str]:

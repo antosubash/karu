@@ -1,6 +1,6 @@
 # CLI, Generators, Environment & Admin Reference
 
-Quick lookup for every Karu CLI command, code generator, environment variable, and the companion `karu-admin` package.
+Quick lookup for every Karu CLI command, code generator, environment variable, and the companion packages `karu-admin`, `karu-pages`, `karu-content` and `karu-teams`.
 
 ## Standalone vs App CLI Commands
 
@@ -309,6 +309,40 @@ uv run python main.py migrate
 - **Page Builder CLI commands:** `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import [--dry-run] [--as-draft]`, `pages:snapshots`, `pages:snapshot`, `pages:rollback <id>`, `pages:schedule-run`.
 
 See `packages/karu-pages/README.md` for full options, custom components, client-rendered widgets, and lifecycle events.
+
+## Content and Newsletter (`karu-content`)
+
+`karu-content` is a companion package (versioned alongside Karu) for articles, news and other collections of your own, with feeds and a self-hosted newsletter. Entries are written in Markdown or in the page builder, and can have translations. The studio is at `/content-studio`, and it needs no frontend build.
+
+```bash
+uv add karu-content
+```
+
+```python
+from karu import Options
+from karu.auth import ModelUsers
+from karu_content import Collection, ContentPackage
+
+options = Options(
+    users=ModelUsers(User, remember_token_col="remember_token_hash"),
+    packages=(
+        ContentPackage(
+            can_edit=lambda user: user.is_staff,  # defaults to no_one; or an Ability
+            collections=(Collection(slug="articles", label="Articles", path="/articles"),),
+        ),
+    ),
+)
+```
+
+```bash
+uv run python main.py migrate
+```
+
+`can_edit` works as for the page builder above. The package registers `PagesPackage` itself unless your app already does. The newsletter needs `MAIL_TRANSPORT` and, for more than a few readers, a queue (`QUEUE_DRIVER=database` or `redis` with `queue:work`). Scheduled entries need `schedule:work` with `karu[schedule]`.
+
+Commands: `content:sync [path] [--prune]`, `content:entries`, `content:publish <collection> <slug>`, `content:schedule-run`, `content:snapshots`, `content:snapshot`, `content:rollback <id>`, `content:subscribers`, `content:send-issue <issue_id>`.
+
+See [its README](https://github.com/antosubash/karu/blob/main/packages/karu-content/README.md) (`docs:search` and `read_doc("karu-content.md")` once it is installed) for custom fields, Markdown files, languages, caching and the newsletter.
 
 ## Teams and Roles (`karu-teams`)
 

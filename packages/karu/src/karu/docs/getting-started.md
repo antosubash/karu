@@ -66,20 +66,23 @@ uv add "karu[bcrypt]"       # bcrypt password hashing (Argon2id is built in)
 uv add "karu[testing]"      # Faker helpers for factories (usually in dev dependencies)
 ```
 
-For optional companion packages, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin) (server-rendered admin panel), [`karu-pages`](cli-and-reference.md#page-builder-karu-pages) (drag-and-drop visual page builder) or [`karu-teams`](validation-and-security.md#teams-karu-teams) (teams, invitations and roles):
+For optional companion packages, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin) (server-rendered admin panel), [`karu-pages`](cli-and-reference.md#page-builder-karu-pages) (drag-and-drop visual page builder), [`karu-content`](cli-and-reference.md#content-and-newsletter-karu-content) (articles, news and other collections, feeds and a newsletter) or [`karu-teams`](validation-and-security.md#teams-karu-teams) (teams, invitations and roles):
 
 ```bash
 uv add karu-admin
+uv add karu-content   # brings karu-pages with it
 uv add karu-pages
 uv add karu-teams
 ```
 
 They have the same version as Karu and require exactly that version. Upgrade them together with Karu, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
 
+Each package's full guide is its README, and it comes with the package. Once one is installed, `docs:search` searches it too, and `read_doc("karu-content.md")` (or `karu-admin.md`, `karu-pages.md`, `karu-teams.md`) prints it.
+
 ### Upgrading
 
 ```bash
-uv lock --upgrade-package karu   # add --upgrade-package for karu-admin, karu-pages and karu-teams
+uv lock --upgrade-package karu   # add --upgrade-package for karu-admin, karu-content, karu-pages and karu-teams
 uv sync
 uv run karu agents:update        # AGENTS.md and the agent skills
 uv run pytest

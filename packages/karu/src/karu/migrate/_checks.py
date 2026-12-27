@@ -112,12 +112,10 @@ def _invalid_values(conn: Any, inspector: sa.Inspector, table: str) -> list[str]
     found: list[str] = []
     for (name, (column, _)), count in zip(rules.items(), counts, strict=True):
         if count:
-            kind = f"decimal({column.precision}, {column.scale})"
-            kind = kind if column.kind == "decimal" else column.kind
             found.append(
-                f"Table {table!r}: {int(count)} value(s) of {name!r} are not a valid {kind}. "
-                "An earlier version of Karu stored such values without an error. The guide "
-                '"Database and Migrations" shows how to find and correct them.'
+                f"Table {table!r}: {int(count)} value(s) of {name!r} are not a valid "
+                f"{column.described}. An earlier version of Karu stored such values without "
+                'an error. The guide "Database and Migrations" shows how to find and correct them.'
             )
     return found
 
@@ -135,4 +133,6 @@ def _column(reflected: Any) -> ColumnDef | None:
         return ColumnDef(name, "float")
     if isinstance(kind, sa.Numeric) and kind.precision is not None and kind.scale is not None:
         return ColumnDef(name, "decimal", precision=kind.precision, scale=kind.scale)
+    if isinstance(kind, sa.String) and kind.length:
+        return ColumnDef(name, "string", length=kind.length)
     return None

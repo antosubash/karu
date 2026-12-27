@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from karu.dates import now
-from karu.db import DB, DialectCapabilityError
+from karu.db import DB, DBError, DialectCapabilityError
 from karu.migrate import Migration, Migrator
 from karu.schema import Schema, dump_schema, load_schema_dump
 from karu.testing.contracts._helpers import require_capability
@@ -87,6 +87,13 @@ async def contract_schema_and_migrations(db: DB) -> None:
     require_capability(
         not await schema.has_column("contract_children", "temp_col"), "drop_column failed"
     )
+
+    too_long = False
+    try:
+        await db.table("contract_children").insert({"parent_id": 3, "title": "x" * 181})
+    except DBError:
+        too_long = True
+    require_capability(too_long, "a text longer than its column must be refused")
 
     # Dump & reload round-trip
     ddl = await dump_schema(db)

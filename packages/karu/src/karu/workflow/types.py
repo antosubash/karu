@@ -129,7 +129,7 @@ def _storable(text: str) -> str:
 def clean_name(name: str, *, label: str, limit: int | None = None) -> str:
     """Return ``name`` without surrounding spaces, refusing an empty or unstorable one.
 
-    ``limit`` is the length of its database column: SQLite would accept a longer one.
+    ``limit`` is the length of its database column. An old SQLite table would accept a longer one.
     """
     cleaned = name.strip()
     if not cleaned:

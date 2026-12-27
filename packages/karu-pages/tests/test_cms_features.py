@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import struct
 import zlib
 from datetime import timedelta
@@ -653,3 +654,40 @@ def test_a_short_video_host_allows_the_frame_of_its_player() -> None:
         assert video is not None
         assert f"https://{urlsplit(video['src']).hostname}" in policy.split("frame-src ")[1]
     assert "https://www.loom.com" in policy
+
+
+async def test_the_redirect_form_only_saves_redirects_that_work() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+        client.app.scope(),
+    ):
+        await create_user(client)
+        await sign_in(client)
+        token = (
+            (await client.get("/builder/redirects"))
+            .text.split('name="_token" value="')[1]
+            .split('"')[0]
+        )
+        async with db.session() as session:
+            for slug, status in (("lisbon", "published"), ("porto", "draft")):
+                session.add(Page(title=slug, slug=slug, status=status, blocks=[]))
+
+        async def add(old: str, new: str) -> str:
+            sent = {"_token": token, "from_slug": old, "to_slug": new, "locale": "en"}
+            response = await client.post("/builder/redirects", data=sent)
+            response.assert_redirect("/builder/redirects")
+            return html.unescape((await client.get("/builder/redirects")).text)
+
+        assert "There is no page at /pages/guides/lisbon." in await add("old", "guides/lisbon")
+        assert "A published page is at /pages/lisbon" in await add("lisbon", "porto")
+        # Typed with the path shown beside the box, and saved without it.
+        listed = await add("/pages/old-lisbon", "/pages/lisbon")
+        assert "Redirect saved." in listed
+        assert "<code>/pages/old-lisbon</code>" in listed
+        moved = await client.get("/pages/old-lisbon")
+        moved.assert_redirect("/pages/lisbon")
+
+        replaced = await add("old-lisbon", "porto")
+        assert "replaces the one from /pages/old-lisbon to /pages/lisbon." in replaced
+        assert "/pages/porto isn't published yet" in replaced

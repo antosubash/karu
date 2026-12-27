@@ -57,12 +57,12 @@ async def record_manual_redirect(
     from_slug: str,
     to_slug: str,
     status_code: int = 301,
-) -> None:
+) -> str:
     """Record a manual ``from_slug -> to_slug`` redirect without deleting target rules.
 
     Follows any existing redirect chain starting at ``to_slug`` so ``A -> B`` when ``B -> C``
     exists flattens cleanly to ``A -> C`` while preserving ``B -> C``. Raises ``ValueError``
-    if the redirect would form a cycle.
+    if the redirect would form a cycle. Returns the slug the redirect now leads to.
     """
     if not from_slug or not to_slug or from_slug == to_slug:
         raise ValueError("Source and target slugs must be distinct.")
@@ -101,6 +101,7 @@ async def record_manual_redirect(
         to_slug=final_target,
         status_code=status_code,
     )
+    return final_target
 
 
 async def clear_redirect_for_slug(
@@ -120,6 +121,16 @@ async def clear_redirect_for_slug(
     )
 
 
+async def redirect_from(
+    session: AsyncSession, *, locale: str, from_slug: str
+) -> PageRedirect | None:
+    """Return the redirect that starts at ``(locale, from_slug)``."""
+    stmt = sa.select(PageRedirect).where(
+        PageRedirect.locale == locale, PageRedirect.from_slug == from_slug
+    )
+    return (await session.scalars(stmt)).first()
+
+
 async def _upsert_redirect(
     session: AsyncSession,
     *,
@@ -128,14 +139,7 @@ async def _upsert_redirect(
     to_slug: str,
     status_code: int,
 ) -> None:
-    existing = (
-        await session.scalars(
-            sa.select(PageRedirect).where(
-                PageRedirect.locale == locale,
-                PageRedirect.from_slug == from_slug,
-            )
-        )
-    ).first()
+    existing = await redirect_from(session, locale=locale, from_slug=from_slug)
     if existing is not None:
         existing.to_slug = to_slug
         existing.status_code = status_code

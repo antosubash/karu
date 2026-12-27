@@ -1276,3 +1276,7 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   .kp-menu-editor-grid { grid-template-columns: minmax(0, 1fr); }
   .kp-menu-item-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The fixed start of an address beside the box for the rest, which reads left to right. */
+.kp-field > .kp-prefixed { display: flex; align-items: center; gap: 0.35rem; margin: 0; direction: ltr; }
+.kp-prefixed > input { flex: 1; min-width: 0; }

@@ -1677,9 +1677,6 @@ msgstr "Prueba con otro título o dirección, o muestra todas las páginas."
 msgid "Show all pages"
 msgstr "Ver todas las páginas"
 
-msgid "Send visitors of an old address to the new one. Renaming a published page adds one for you."
-msgstr "Envía a quienes visiten una dirección antigua a la nueva. Al cambiar la dirección de una página publicada se añade una automáticamente."
-
 msgid "Old address"
 msgstr "Dirección antigua"
 
@@ -1922,3 +1919,18 @@ msgid_plural "{n} live pages have unpublished changes: publish to show them."
 msgstr[0] "{n} página publicada tiene cambios sin publicar: publícala para mostrarlos."
 msgstr[1] "{n} páginas publicadas tienen cambios sin publicar: publícalas para mostrarlos."
 msgstr[2] "{n} páginas publicadas tienen cambios sin publicar: publícalas para mostrarlos."
+
+msgid "A published page is at {address}, so a redirect from there would never be used."
+msgstr "Hay una página publicada en {address}, así que una redirección desde allí nunca se usaría."
+
+msgid "There is no page at {address}. Nothing was saved."
+msgstr "No hay ninguna página en {address}. No se ha guardado nada."
+
+msgid "It replaces the one from {old} to {new}."
+msgstr "Sustituye a la de {old} a {new}."
+
+msgid "{address} isn't published yet: visitors get an error there until it is."
+msgstr "{address} aún no está publicada: los visitantes verán un error allí hasta que lo esté."
+
+msgid "Send visitors of an old page address to a page. Both addresses start with {prefix}. Renaming a published page adds one for you."
+msgstr "Envía a una página a quienes visiten una dirección antigua. Las dos direcciones empiezan por {prefix}. Al cambiar la dirección de una página publicada se añade una automáticamente."

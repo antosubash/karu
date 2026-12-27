@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 1. Upgrade Karu and every `karu-*` package together, for example `uv lock --upgrade-package karu --upgrade-package karu-pages` (name each one you use), then `uv sync`.
 2. **With `QUEUE_DRIVER=database`,** add a migration that calls `create_queue_tables(schema)` again, with the table names that you used the first time. `uv run karu make:migration faster_queue` writes an empty one. It keeps the jobs and replaces an index. Without it the queue still works, but slows down as jobs wait, and `migrate:check` reports it.
 3. Run `migrate`. It also creates `content_redirects` for `karu-content`, which keeps the old addresses of articles that move.
-4. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one). If it writes `.agents/.karu-agents.sha256`, commit that file with the guides. Then run your tests.
+4. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one). It also writes `.agents/.karu-agents.sha256`: commit that file with the guides. Then run your tests.
 5. **If your site has a header made in the page builder,** add links to Articles, News and their feeds to its menu. Article and list pages of `karu-content` show that header in place of their own (since 0.0.9).
 6. **On SQLite, existing tables still accept a text that is longer than its column.** `migrate:check` lists such texts. To add the rule, shorten them and declare the column again with `change()` in a migration.
 7. **Files that `karu new` wrote are yours and don't change.** An app that shows files from the `public` disk adds `mount_storage_routes(router, "public")` to `app/routes/web.py`, unless it already mounts one at `/storage` (a second mount stops startup).

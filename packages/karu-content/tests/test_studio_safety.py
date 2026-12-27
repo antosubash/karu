@@ -130,7 +130,8 @@ async def test_a_restored_draft_keeps_only_a_publication_that_is_ahead(
                 entries = (await session.scalars(sa.select(ContentEntry))).all()
         planned = {entry.title: entry.publish_at for entry in entries}
         assert planned["2025"] is None
-        assert planned["9000"] is not None
+        # Published by hand meanwhile, the entry stays live, so there is nothing left to plan.
+        assert (planned["9000"] is not None) is deleted
 
 
 async def test_edits_at_the_same_moment_are_all_kept(monkeypatch: pytest.MonkeyPatch) -> None:

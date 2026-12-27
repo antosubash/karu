@@ -148,6 +148,10 @@ def _snapshot_payload(snap: ContentSnapshot) -> dict[str, Any]:
     data = serialize_snapshot(snap)
     data["reason_label"] = _(SNAPSHOT_REASON_LABELS.get(snap.reason, snap.reason))
     data["restore_url"] = address("restores.store", snap.id)
+    data["restore_confirm"] = _(
+        "Restore this snapshot? A live entry stays online and readers see this version at once. "
+        "The entry is saved as it is now first."
+    )
     data["preview_url"] = address("snapshot_previews.show", snap.id)
     return data
 

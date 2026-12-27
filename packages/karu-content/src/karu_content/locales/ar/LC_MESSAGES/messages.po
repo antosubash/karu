@@ -812,3 +812,15 @@ msgstr "خبر"
 
 msgid "Latest {label} from {site}"
 msgstr "أحدث ما في {label} على {site}"
+
+msgid "It is live: readers see this version now."
+msgstr "المحتوى منشور: يرى القراء هذه النسخة الآن."
+
+msgid "It is a draft: publish to put it online."
+msgstr "هذه مسودة: انشرها لتظهر للقراء."
+
+msgid "Restore this snapshot? A live entry stays online and readers see this version at once. The entry is saved as it is now first."
+msgstr "هل تريد استعادة هذه اللقطة؟ يبقى المحتوى المنشور متاحًا ويرى القراء هذه النسخة فورًا. يُحفظ المحتوى بحالته الحالية أولًا."
+
+msgid "A restore never takes a live entry offline: readers see the restored version at once."
+msgstr "الاستعادة لا تُخفي محتوى منشورًا أبدًا: يرى القراء النسخة المستعادة فورًا."

@@ -5,6 +5,7 @@
   <div>
     <h1>{{ _("Snapshots & Rollback") }}</h1>
     <p class="kc-muted">{{ _("Automatic point-in-time backups taken before edits, publishes, deletes, syncs, and restores. Restoring always takes a safety snapshot first.") }}</p>
+    <p class="kc-muted">{{ _("A restore never takes a live entry offline: readers see the restored version at once.") }}</p>
   </div>
   <form class="kc-search" method="post" action="{{ route('content.snapshots.store_all') }}">
     <input type="hidden" name="_token" value="{{ csrf_token() }}">

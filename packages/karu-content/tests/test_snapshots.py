@@ -352,3 +352,25 @@ async def test_restore_snapshot_raises_on_slug_collision() -> None:
             alpha_snap = (await list_snapshots(entry_id=e1_id))[0]
             with pytest.raises(SnapshotRestoreError, match="already uses its slug"):
                 await restore_snapshot(alpha_snap.id)
+
+
+async def test_restoring_a_draft_copy_never_takes_a_live_entry_offline() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(
+            client, token, title="Guide", body_markdown="First text.", publish=False
+        )
+        publish = f"/content-studio/entries/{entry_id}/publish"
+        (await client.post(publish, data={"_token": token})).assert_status(303)
+        async with client.app.scope(), db.session() as session:
+            draft_copy = (await session.scalars(sa.select(ContentSnapshot))).one()
+        assert draft_copy.status == "draft"
+
+        restored = await client.post(
+            f"/content-studio/snapshots/{draft_copy.id}/restore", data={"_token": token}
+        )
+        restored.assert_status(303)
+        (await client.get("/articles/guide")).assert_ok().assert_see("First text.")
+        edit = await client.get(f"/content-studio/entries/{entry_id}/edit")
+        edit.assert_see("readers see this version now")

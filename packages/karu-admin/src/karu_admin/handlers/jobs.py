@@ -31,7 +31,8 @@ _RETRY_SECONDS = 10.0
 
 async def index(_request: Request) -> Response:
     """List the newest failed jobs of every connection that stores them."""
-    found, total = await newest_failed(_LIST_LENGTH)
+    away: dict[str, Exception] = {}
+    found, total = await newest_failed(_LIST_LENGTH, away)
     rows = [
         {
             "url": address("jobs.show", name, job.uuid),
@@ -44,13 +45,14 @@ async def index(_request: Request) -> Response:
     ]
     default = _queue().default_connection
     forgets = default if default not in keeping_connections() else ""
-    queues, silent = await queue_counts()
+    queues, silent = await queue_counts(away)
     return await page(
         "jobs/index",
         {
             "tool": "jobs",
             "queues": queues,
             "silent": ", ".join(silent),
+            "away": await _report_away(away),
             "rows": rows,
             "total": total,
             "forgets": forgets,
@@ -105,41 +107,58 @@ async def destroy(request: Request) -> Response:
 
 async def store_all(request: Request) -> Response:
     """Put the failed jobs on their queues again, as many as one request can."""
-    found, _total = await newest_failed(_RETRY_BATCH)
+    away: dict[str, Exception] = {}
+    found, _total = await newest_failed(_RETRY_BATCH, away)
     await remember("job.retry_all", "")
     until = time.monotonic() + _RETRY_SECONDS
     queued, problem = 0, ""
     for connection, job in reversed(found):  # the oldest first, as they were queued
         if time.monotonic() > until:
             break
+        if connection in away:
+            continue
         try:
             await _queue().retry_failed(job.uuid, connection=connection)
         except QueueError as exc:
             problem = problem or str(exc)
-        except Exception as exc:  # the queue doesn't answer, so the others would fail too
-            await require_app("karu_admin").error_reporter.report(exc, phase="admin.jobs")
-            problem = type(exc).__name__
-            break
+        except Exception as exc:  # it doesn't answer, so its other jobs would fail too
+            away[connection] = exc
         else:
             queued += 1
-    _jobs, left = await newest_failed(1)
+    _jobs, left = await newest_failed(1, away)
     text = ngettext("{n} job is back on its queue.", "{n} jobs are back on their queues.", queued)
     if left:
         text += " " + ngettext("{n} failed job is left.", "{n} failed jobs are left.", left)
     request.session.flash("admin_status", text)
     if problem:
         problem = _("Some jobs can't run again. The first reason: {reason}", reason=problem)
-        request.session.flash("admin_problem", problem)
+    problems = [problem, await _report_away(away)]
+    if any(problems):
+        request.session.flash("admin_problem", " ".join(filter(None, problems)))
     return redirect(address("jobs.index"), status=303)
 
 
 async def destroy_all(request: Request) -> Response:
     """Delete the records of all failures."""
     await remember("job.delete_all", "")
-    count = await delete_all_failed()
+    away: dict[str, Exception] = {}
+    count = await delete_all_failed(away)
     text = ngettext("{n} failed job is deleted.", "{n} failed jobs are deleted.", count)
     request.session.flash("admin_status", text)
+    if problem := await _report_away(away):
+        request.session.flash("admin_problem", problem)
     return redirect(address("jobs.index"), status=303)
+
+
+async def _report_away(away: dict[str, Exception]) -> str:
+    """Report why connections didn't answer, and return the sentence that names them, if any."""
+    if not away:
+        return ""
+    for exc in away.values():
+        await require_app("karu_admin").error_reporter.report(exc, phase="admin.jobs")
+    # The type only: the message of an error can hold the address of a server with its password.
+    names = ", ".join(f"{name} ({type(exc).__name__})" for name, exc in away.items())
+    return _("These connections don't answer: {names}", names=names)
 
 
 def _name_of(job: FailedJob) -> str:

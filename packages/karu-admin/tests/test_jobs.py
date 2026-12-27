@@ -181,7 +181,7 @@ async def test_a_connection_that_cannot_count_is_named() -> None:
         page.assert_dont_see("No jobs are waiting")
 
 
-async def test_a_queue_that_goes_away_stops_running_all_again(
+async def test_a_queue_that_goes_away_while_running_all_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with _open() as client:
@@ -201,7 +201,35 @@ async def test_a_queue_that_goes_away_stops_running_all_again(
         (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
         page = await client.get(PAGE)
         page.assert_see_text("1 job is back on its queue. 1 failed job is left.")
-        page.assert_see_text("The first reason: ConnectionError")
+        page.assert_see_text("These connections don't answer: memory (ConnectionError)")
+
+
+async def test_a_connection_that_is_away_leaves_the_others_usable() -> None:
+    class _Away(MemoryDriver):
+        async def failed_jobs(self) -> list[dict[str, Any]]:
+            raise ConnectionError("redis://:s3cret@host refused")
+
+        async def latest_failed(self, limit: int) -> list[dict[str, Any]]:
+            return await self.failed_jobs()
+
+        async def flush_failed(self) -> int:
+            raise ConnectionError("refused")
+
+        async def counts(self) -> dict[str, Any]:
+            raise ConnectionError("refused")
+
+    async with _open(queue_connections={"audit": _Away()}) as client:
+        await _fail(client)
+        named = "These connections don't answer: audit (ConnectionError)"
+        page = (await client.get(PAGE)).assert_ok().assert_see_text(named)
+        page.assert_see_text("1 failed job").assert_dont_see("s3cret")
+        (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
+        page = await client.get(PAGE)
+        page.assert_see_text("1 job is back on its queue.")
+        await _fail(client)
+        (await client.post(f"{PAGE}/delete")).assert_redirect(PAGE)
+        page = await client.get(PAGE)
+        page.assert_see_text("1 failed job is deleted.").assert_see_text(named)
 
 
 async def test_all_failed_jobs_run_again(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1190,3 +1190,8 @@ msgstr[2] "{n} trabajos han vuelto a sus colas."
 #, python-brace-format
 msgid "These connections can't tell what waits: {names}"
 msgstr "Estas conexiones no pueden decir qué hay en espera: {names}"
+
+#: handlers/jobs.py
+#, python-brace-format
+msgid "These connections don't answer: {names}"
+msgstr "Estas conexiones no responden: {names}"

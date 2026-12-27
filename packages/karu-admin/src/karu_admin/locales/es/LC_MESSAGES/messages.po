@@ -630,6 +630,11 @@ msgid "This field can't be empty."
 msgstr "Este campo no puede estar vacío."
 
 #: forms.py
+#, python-brace-format
+msgid "{time} does not exist on {date}, because the clocks go forward."
+msgstr "Las {time} no existen el {date}, porque se adelanta la hora."
+
+#: forms.py
 msgid "This value can't be read."
 msgstr "Este valor no se puede leer."
 

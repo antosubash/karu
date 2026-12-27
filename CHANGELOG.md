@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 1. Upgrade Karu and every `karu-*` package together, for example `uv lock --upgrade-package karu --upgrade-package karu-pages` (name each one you use), then `uv sync`.
 2. **With `QUEUE_DRIVER=database`,** add a migration that calls `create_queue_tables(schema)` again, with the table names that you used the first time. `uv run karu make:migration faster_queue` writes an empty one. It keeps the jobs and replaces an index. Without it the queue still works, but slows down as jobs wait, and `migrate:check` reports it.
 3. Run `migrate`. It also creates `content_redirects` for `karu-content`, which keeps the old addresses of articles that move.
-4. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one). It also writes `.agents/.karu-agents.sha256`: commit that file with the guides. Then run your tests.
+4. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one). If it updates `AGENTS.md`, or finds it up to date, it also writes `.agents/.karu-agents.sha256`: commit that file with the guides. Then run your tests.
 5. **If your site has a header made in the page builder,** add links to Articles, News and their feeds to its menu. Article and list pages of `karu-content` show that header in place of their own (since 0.0.9).
 6. **On SQLite, existing tables still accept a text that is longer than its column.** `migrate:check` lists such texts. To add the rule, shorten them and declare the column again with `change()` in a migration.
 7. **Files that `karu new` wrote are yours and don't change.** An app that shows files from the `public` disk adds `mount_storage_routes(router, "public")` to `app/routes/web.py`, unless it already mounts one at `/storage` (a second mount stops startup).
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 10. **If you don't set `MAIL_FROM_NAME`,** mails are now sent in the name of your brand, or `APP_NAME`, instead of "Karu".
 11. **If you translate Karu's texts,** run `i18n:extract` and add the new ones, such as those of the offline notice and the logout question.
 12. **If your code or tests expect the old answers:** a text with a NUL character is a `422`, the `409` of a duplicate or broken reference has a new message, and an Inertia write that gets a `409` is redirected back with it.
-13. **If you have a queue driver of your own,** `release()` must store the envelope that it gets. If you watch queues, `karu_queue_depth` now covers every queue of a connection, and `queue:failed` lists the newest 50.
+13. **If you have a queue driver of your own,** `release()` must store the envelope that it gets. A search engine of your own must list every document for an empty query, as the contract tests now check. If you watch queues, `karu_queue_depth` now covers every queue of a connection, and `queue:failed` lists the newest 50.
 
 ### Added
 
@@ -41,12 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Database:** on SQLite, a new `string()` column refuses a text that is longer than the column, as on PostgreSQL. Existing tables stay as they are, `migrate:check` lists the texts that are too long, and `change()` adds the rule to a column.
+- **Installable apps:** on pages with `pwa_head()` and its notice, Karu's script now asks the server before each posted form, and sends what was in the form at the click. It listens on `window`, so your own listeners on `document` can still cancel a form.
 - **Errors:** the `409` for a duplicate value or a broken foreign key says what happened instead of "Conflict".
 - **Inertia:** a `409` from a write redirects back with a message instead of showing the error page, and a reload of an open page that gets a `403` or `404` says that access is gone or the page was removed.
 - **Queues:** `queue:failed` lists the newest jobs first and at most 50 (`--limit` for more), the `karu_queue_depth` metric covers every queue of a connection, and many jobs dispatched at once on Redis are sent together, which is several times faster. A queue driver of your own must store the envelope that `release()` gets; the driver contract tests check it.
 - **Admin:** a failed job's page starts with the error, and the workflow list shows "Started at".
 - **Mail:** the default sender's name is the brand's name, or `APP_NAME`, instead of "Karu". `config.mail.from_name` is `None` unless `MAIL_FROM_NAME` is set.
-- **New apps:** React and server-rendered apps serve the `public` disk under `/storage`, server-rendered pages are titled with the brand, `make:handler` pages set their own title, and after a failed login the focus goes to the field with the error, as in the record form of `karu-admin`.
+- **New apps:** React and server-rendered apps serve the `public` disk under `/storage`, server-rendered pages are titled with the brand, `make:handler` pages set their own title, and after a validation error on a server-rendered login page the focus goes to the field, as in the record form of `karu-admin`.
 - **Generators:** an untyped `*_id` with no such model is a `string` column, except `parent_id`, `owner_id` and `*_by_id`, and `make:seeder <Name>` writes `<Name>Seeder` in `<name>_seeder.py`.
 - **CLI:** `agents:update` updates an unchanged `AGENTS.md` in place (new apps record what Karu wrote in `.agents/.karu-agents.sha256`), and console tables wrap long values instead of cutting them.
 - **Startup:** the `startup.service_unreachable` warning includes the database server's reply.
@@ -67,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Validation:** a text with a NUL character is a `422` that names the field, instead of a `500` on PostgreSQL. A `NulCharacterError` from the database answers `400`.
 - **Testing:** under `refresh_database()`, `karu.on_finish()` and `request.after_response()` use the transaction of the test instead of waiting on a second connection.
 - **Admin:** a time that the clocks skip is refused with the reason.
-- **React apps:** new apps keep the keyboard focus over a visit and have a "Skip to the content" link.
+- **React apps:** new apps keep the keyboard focus over a visit, and `--auth` apps have a "Skip to the content" link.
 
 ## [0.0.9] - 2026-12-27
 

@@ -239,6 +239,8 @@ async def test_wrong_values_come_back_with_a_message(wrong: dict[str, str], said
         sent = {**MINIMAL, "notes": "Kept", **wrong}
         page = (await client.post(NEW, data=sent)).assert_status(422)
         page.assert_see_text(said).assert_see("Kept").assert_see('aria-invalid="true"')
+        # The browser goes to the field, which can be far down a long form.
+        page.assert_see("autofocus")
         assert (await _event()).title == "none"
 
 

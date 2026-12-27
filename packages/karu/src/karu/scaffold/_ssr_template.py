@@ -208,7 +208,7 @@ _HOME_HTML = """\
       {% set problem = error("name") %}
       <label for="name">{{ _("Your name") }}</label>
       <input id="name" name="name" value="{{ old('name') }}" autocomplete="name"\
-{% if problem %} aria-invalid="true" aria-describedby="name-error"{% endif %}>
+{% if problem %} aria-invalid="true" aria-describedby="name-error" autofocus{% endif %}>
       {% if problem %}<p class="field-error" id="name-error">{{ problem }}</p>{% endif %}
       <button>{{ _("Say hello") }}</button>
     </form>

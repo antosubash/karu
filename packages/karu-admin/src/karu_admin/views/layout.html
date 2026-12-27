@@ -47,7 +47,7 @@
       <li><a href="{{ studio_path }}">{{ _("Content studio") }}</a></li>
       {% endif %}
       {% if can_operate %}
-      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool_here == "jobs" %} aria-current="page"{% endif %}>{{ _("Failed jobs") }}</a></li>
+      <li><a href="{{ route_path('admin.jobs.index') }}"{% if tool_here == "jobs" %} aria-current="page"{% endif %}>{{ _("Jobs") }}</a></li>
       <li><a href="{{ route_path('admin.schedule.index') }}"{% if tool_here == "schedule" %} aria-current="page"{% endif %}>{{ _("Schedule") }}</a></li>
       <li><a href="{{ route_path('admin.caches.index') }}"{% if tool_here == "caches" %} aria-current="page"{% endif %}>{{ _("Cache") }}</a></li>
       {% if has_workflows %}

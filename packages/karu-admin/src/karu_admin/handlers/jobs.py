@@ -2,20 +2,31 @@
 
 from __future__ import annotations
 
+import time
+
 from karu import require_app
 from karu.errors import NotFoundError
 from karu.i18n import gettext as _
+from karu.i18n import ngettext
 from karu.queue import FailedJob, QueueError, QueueManager
 from karu.web import Request, Response, redirect
 
 from karu_admin.display import text_of
-from karu_admin.failed_jobs import keeping_connections, newest_failed
+from karu_admin.failed_jobs import (
+    delete_all_failed,
+    keeping_connections,
+    newest_failed,
+    queue_counts,
+)
 from karu_admin.history import remember
 from karu_admin.pages import page
 from karu_admin.privacy import json_without_secrets
 from karu_admin.urls import address
 
 _LIST_LENGTH = 100
+# What one click on "Run all again" does at most, so that the request ends in time.
+_RETRY_BATCH = 1000
+_RETRY_SECONDS = 10.0
 
 
 async def index(_request: Request) -> Response:
@@ -33,8 +44,19 @@ async def index(_request: Request) -> Response:
     ]
     default = _queue().default_connection
     forgets = default if default not in keeping_connections() else ""
+    queues, silent = await queue_counts()
     return await page(
-        "jobs/index", {"tool": "jobs", "rows": rows, "total": total, "forgets": forgets}
+        "jobs/index",
+        {
+            "tool": "jobs",
+            "queues": queues,
+            "silent": ", ".join(silent),
+            "rows": rows,
+            "total": total,
+            "forgets": forgets,
+            "retry_url": address("jobs.store_all"),
+            "forget_url": address("jobs.destroy_all"),
+        },
     )
 
 
@@ -47,6 +69,7 @@ async def show(request: Request) -> Response:
         {
             "tool": "jobs",
             "job": job,
+            "error": job.error,
             "failed_at": text_of(job.failed_at),
             "arguments": None if job.is_from_karu else json_without_secrets(job.arguments),
             "exception": job.exception,
@@ -77,6 +100,45 @@ async def destroy(request: Request) -> Response:
         raise NotFoundError
     await remember("job.delete", _name_of(job))
     request.session.flash("admin_status", _("The failed job is deleted."))
+    return redirect(address("jobs.index"), status=303)
+
+
+async def store_all(request: Request) -> Response:
+    """Put the failed jobs on their queues again, as many as one request can."""
+    found, _total = await newest_failed(_RETRY_BATCH)
+    await remember("job.retry_all", "")
+    until = time.monotonic() + _RETRY_SECONDS
+    queued, problem = 0, ""
+    for connection, job in reversed(found):  # the oldest first, as they were queued
+        if time.monotonic() > until:
+            break
+        try:
+            await _queue().retry_failed(job.uuid, connection=connection)
+        except QueueError as exc:
+            problem = problem or str(exc)
+        except Exception as exc:  # the queue doesn't answer, so the others would fail too
+            await require_app("karu_admin").error_reporter.report(exc, phase="admin.jobs")
+            problem = type(exc).__name__
+            break
+        else:
+            queued += 1
+    _jobs, left = await newest_failed(1)
+    text = ngettext("{n} job is back on its queue.", "{n} jobs are back on their queues.", queued)
+    if left:
+        text += " " + ngettext("{n} failed job is left.", "{n} failed jobs are left.", left)
+    request.session.flash("admin_status", text)
+    if problem:
+        problem = _("Some jobs can't run again. The first reason: {reason}", reason=problem)
+        request.session.flash("admin_problem", problem)
+    return redirect(address("jobs.index"), status=303)
+
+
+async def destroy_all(request: Request) -> Response:
+    """Delete the records of all failures."""
+    await remember("job.delete_all", "")
+    count = await delete_all_failed()
+    text = ngettext("{n} failed job is deleted.", "{n} failed jobs are deleted.", count)
+    request.session.flash("admin_status", text)
     return redirect(address("jobs.index"), status=303)
 
 

@@ -105,6 +105,15 @@
   /** Whether nobody is signed in, so that the session of a form's user must have expired. */
   const isNobody = ({ owners }) => !owners.length || owners.includes("");
 
+  /** The whole address, or null for one that makes no sense. */
+  function addressOf(location, base) {
+    try {
+      return new URL(location, base).href;
+    } catch {
+      return null;
+    }
+  }
+
   /** Send what may be sent now. Returns false if some of it has to be tried again later. */
   async function sendForms() {
     await forgetWhoLeft();
@@ -144,8 +153,7 @@
       if (!answer) return false;
       const state = await conclude(form, answer);
       const location = answer.headers.get("X-Karu-Location");
-      const isUsable = location !== null && URL.canParse(location, url);
-      await tell({ id, owner, state, location: isUsable ? new URL(location, url).href : null });
+      await tell({ id, owner, state, location: location && addressOf(location, url) });
       if (state === "waiting") {
         all = false;
         behind.add(place);

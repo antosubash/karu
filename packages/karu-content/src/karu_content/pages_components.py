@@ -29,7 +29,7 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
         limit = max(1, min(20, int(ctx.props.get("limit") or 3)))
     except (TypeError, ValueError):
         limit = 3
-    heading = str(ctx.props.get("heading") or collection.label).strip()
+    heading = str(ctx.props.get("heading") or _(collection.label)).strip()
 
     from sqlalchemy.orm import defer
 
@@ -71,7 +71,7 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
 
     if not items_html:
         body = Markup('<p class="kp-card-body">{}</p>').format(
-            _("No published entries in {label} yet.").format(label=collection.label)
+            _("No published entries in {label} yet.").format(label=_(collection.label))
         )
     else:
         body = Markup('<div class="kp-cards-grid kp-cols-{}">{}</div>').format(

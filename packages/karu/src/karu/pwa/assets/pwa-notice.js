@@ -39,9 +39,11 @@
     "main",
   );
   const reload = button(texts.reload, () => location.reload(), "main");
+  // In a new tab, so that the form of this page stays filled in.
+  const login = button(texts.login, () => open(location.href, "_blank", "noopener"), "main");
   const close = button("×", () => dismiss(), "close");
   close.setAttribute("aria-label", texts.dismiss);
-  const notice = make("div", { className: "notice", hidden: true }, message, reasons, resend, show, reload, close);
+  const notice = make("div", { className: "notice", hidden: true }, message, reasons, login, resend, show, reload, close);
 
   // The list
 
@@ -52,12 +54,67 @@
   const dialog = make("dialog", {}, title, nothing, items, done);
   dialog.setAttribute("aria-labelledby", "title");
 
+  // The question before a logout, which deletes the forms
+
+  const unsent = make("p", { id: "unsent", role: "status" });
+  const sendNow = button(texts.sendNow, () => quietly(sendAll), "main");
+  const look = button(texts.show, () => {
+    question.close();
+    quietly(pwa.showQueue);
+  });
+  const leave = button(texts.logOut, () => question.close("yes"));
+  const stay = button(texts.cancel, () => question.close());
+  const choices = make("div", { className: "actions" }, sendNow, look, leave, stay);
+  const heading = make("h2", { id: "question" }, texts.logOutTitle);
+  const question = make("dialog", {}, heading, unsent, choices);
+  question.setAttribute("aria-labelledby", "question");
+  question.setAttribute("aria-describedby", "unsent");
+
+  async function sendAll() {
+    sendNow.disabled = true;
+    try {
+      await pwa.ask({ type: "karu:queue", action: "send" });
+      if (!(await pwa.queued()).length) return question.close("yes");
+    } finally {
+      sendNow.disabled = false;
+      sendNow.hidden = !(await countForms()).waiting; // a refused one needs a correction
+      unsent.textContent = texts.notAll;
+      // A disabled button loses the focus. Leave it where the person has moved it meanwhile.
+      if (!host.shadowRoot.activeElement) (sendNow.hidden ? look : sendNow).focus();
+    }
+  }
+
+  /** How many forms there are now. Without an answer in time, how many this page knows of. */
+  async function countForms() {
+    const late = new Promise((resolve) => setTimeout(resolve, 1_000));
+    const forms = await Promise.race([pwa.queued().catch(() => null), late]);
+    if (!forms) return pwa.state.queue;
+    const count = (name) => forms.filter(({ state }) => state === name).length;
+    return { waiting: count("waiting"), refused: count("refused") };
+  }
+
+  const hasForms = ({ waiting, refused }) => waiting > 0 || refused > 0;
+
+  /** Ask before a logout, if it would delete forms. Resolves to whether to log out. */
+  pwa.confirmLogout = async () => {
+    const counted = await countForms();
+    if (question.open) return false;
+    if (!hasForms(counted)) return true;
+    unsent.textContent = texts.unsent;
+    sendNow.hidden = !counted.waiting;
+    question.returnValue = "";
+    question.showModal();
+    await new Promise((closed) => question.addEventListener("close", closed, { once: true }));
+    return question.returnValue === "yes";
+  };
+
   const host = make("div");
   host.dataset.karuPwaNotice = "";
   host.hidden = true; // until its styles are there
   const styles = make("link", { rel: "stylesheet", href: dataset.styles });
-  styles.addEventListener("load", () => (host.hidden = false));
-  host.attachShadow({ mode: "open" }).append(styles, notice, dialog);
+  // Also without them, or an open question would block the page unseen.
+  for (const event of ["load", "error"]) styles.addEventListener(event, () => (host.hidden = false));
+  host.attachShadow({ mode: "open" }).append(styles, notice, dialog, question);
 
   // What to say
 
@@ -99,18 +156,20 @@
     notice.hidden = !visible;
     notice.dataset.kind = name ?? "";
     // A screen reader reads what changes in here.
-    const text = visible ? texts[name] : "";
+    const why = (name === "failed" && pwa.lastForm?.reason) || name;
+    const text = visible ? texts[why] : "";
     if (message.textContent !== text) message.textContent = text;
     // Reasons that people need while they type, and not the button that would hide the form.
-    const why = name === "open" ? correcting.reasons : [];
-    reasons.replaceChildren(...why.map((text) => make("li", {}, text)));
-    reasons.hidden = !why.length;
+    const wrong = name === "open" ? correcting.reasons : [];
+    reasons.replaceChildren(...wrong.map((text) => make("li", {}, text)));
+    reasons.hidden = !wrong.length;
+    login.hidden = why !== "ended";
     resend.hidden = name !== "failed" || !pwa.lastForm?.form.isConnected;
     const isOwn = ["sent", "open", "settled", "failed"].includes(name);
-    show.hidden = isOwn || !(queue.waiting || queue.refused);
+    show.hidden = isOwn || !hasForms(queue);
     reload.hidden = !["sent", "expired"].includes(name);
     for (const element of document.querySelectorAll("[data-pwa-queue-open]")) {
-      element.hidden = !(queue.waiting || queue.refused);
+      element.hidden = !hasForms(queue);
     }
     if (dialog.open) quietly(fill);
   }
@@ -174,7 +233,9 @@
     }
     const again = button(texts.again, () => quietly(() => pwa.retry(form.id)));
     const actions = make("div", { className: "actions" }, again, deleteButton(form.id));
-    if (refused && form.page && form.isOfThisVisit) {
+    // Not when the thing itself is gone or closed to this person: its page would say the same.
+    const isGone = [403, 404, 410].includes(form.status);
+    if (refused && form.page && form.isOfThisVisit && !isGone) {
       const correct = button(texts.correct, () => {
         dialog.close();
         pwa.correct(form);

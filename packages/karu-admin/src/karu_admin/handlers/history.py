@@ -129,6 +129,10 @@ def _action_text(action: str) -> str:
             return _("Ran a failed job again")
         case "job.delete":
             return _("Deleted a failed job")
+        case "job.retry_all":
+            return _("Ran the failed jobs again")
+        case "job.delete_all":
+            return _("Deleted all failed jobs")
         case "task.run":
             return _("Ran a scheduled task")
         case "workflow.retry":

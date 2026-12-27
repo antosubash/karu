@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from karu.i18n import gettext as _
+from karu.i18n import gettext_noop
 from karu_pages.blocks import safe_url
 
 type FieldKind = Literal["text", "textarea", "url", "select", "number", "checkbox"]
@@ -20,7 +21,11 @@ _FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 @dataclass(frozen=True, slots=True)
 class Field:
-    """One typed custom metadata field on a ``Collection``."""
+    """One typed custom metadata field on a ``Collection``.
+
+    ``label``, ``placeholder`` and the labels of ``options`` are translated where they are
+    shown: mark them with ``gettext_noop()`` so ``i18n:extract`` finds them.
+    """
 
     name: str
     label: str
@@ -55,7 +60,11 @@ class Field:
 
 @dataclass(frozen=True, slots=True)
 class Collection:
-    """A typed content collection (such as ``articles``, ``news``, or ``assets``)."""
+    """A typed content collection (such as ``articles``, ``news``, or ``assets``).
+
+    ``label``, ``singular`` and ``description`` are translated where they are shown: mark them
+    with ``gettext_noop()`` so ``i18n:extract`` finds them.
+    """
 
     slug: str
     label: str
@@ -77,7 +86,9 @@ class Collection:
     @property
     def singular_label(self) -> str:
         """What one item is called, as in “New Article”: ``singular``, or ``<label> entry``."""
-        return self.singular or _("{label} entry").format(label=self.label)
+        if self.singular:
+            return _(self.singular)
+        return _("{label} entry").format(label=_(self.label))
 
     def validate_definition(self, problems: list[Exception]) -> None:
         if not _SLUG_RE.fullmatch(self.slug):
@@ -111,14 +122,24 @@ class Collection:
 def default_collections() -> tuple[Collection, ...]:
     """Return the built-in collections used when an app passes no ``collections`` option."""
     return (
-        Collection(slug="articles", label="Articles", singular="Article", path="/articles"),
-        Collection(slug="news", label="News", singular="News item", path="/news"),
+        Collection(
+            slug="articles",
+            label=gettext_noop("Articles"),
+            singular=gettext_noop("Article"),
+            path="/articles",
+        ),
+        Collection(
+            slug="news",
+            label=gettext_noop("News"),
+            singular=gettext_noop("News item"),
+            path="/news",
+        ),
     )
 
 
 def cover_image_url(raw: object) -> str:
     """Return ``raw`` if it is a safe URL that fits its column, or ``""``."""
-    checked = safe_url(str(raw or "").replace("\x00", "")) or ""
+    checked = safe_url(str(raw or "")) or ""
     return checked if len(checked) <= 500 else ""
 
 
@@ -138,10 +159,10 @@ def validate_custom_fields(
                 cleaned[spec.name] = str(val or "").strip().lower() in ("1", "true", "on", "yes")
             continue
 
-        text = "" if val is None else str(val).replace("\x00", "").strip()
+        text = "" if val is None else str(val).strip()
         if not text:
             if spec.required:
-                errors[f"field_{spec.name}"] = _("{label} is required.").format(label=spec.label)
+                errors[f"field_{spec.name}"] = _("{label} is required.").format(label=_(spec.label))
             else:
                 cleaned[spec.name] = spec.default if spec.default not in (None, "") else ""
             continue
@@ -150,7 +171,7 @@ def validate_custom_fields(
             checked = safe_url(text)
             if not checked:
                 errors[f"field_{spec.name}"] = _("{label} must be a valid URL.").format(
-                    label=spec.label
+                    label=_(spec.label)
                 )
             else:
                 cleaned[spec.name] = checked
@@ -161,7 +182,7 @@ def validate_custom_fields(
                 num = math.nan
             if not math.isfinite(num):  # JSON has no such numbers
                 errors[f"field_{spec.name}"] = _("{label} must be a number.").format(
-                    label=spec.label
+                    label=_(spec.label)
                 )
             else:
                 cleaned[spec.name] = int(num) if num.is_integer() else num
@@ -169,7 +190,7 @@ def validate_custom_fields(
             allowed = {opt_val for opt_val, _opt_label in spec.options}
             if text not in allowed:
                 errors[f"field_{spec.name}"] = _("{label} has an invalid choice.").format(
-                    label=spec.label
+                    label=_(spec.label)
                 )
             else:
                 cleaned[spec.name] = text

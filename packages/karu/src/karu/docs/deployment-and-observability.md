@@ -60,6 +60,16 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 | `2` | Invalid CLI argument or option |
 | `130` | `SIGINT` before startup completed |
 
+### Replacing Instances Without Lost Requests
+
+On `SIGTERM`, Uvicorn stops listening at once. Requests that a proxy sends or has queued for that instance at that moment fail with `502`, and some that were on their way can too, however long `SERVER_SHUTDOWN_TIMEOUT` is. So take an instance out of the load balancer before you stop it:
+
+1. Stop new requests to it, such as with `set server <backend>/<server> state drain` in HAProxy, or a `preStop` hook that sleeps a few seconds in Kubernetes.
+2. Wait until the balancer has noticed and the requests in flight have finished.
+3. Send `SIGTERM`, start the new version, and put it back once `/ready` answers `200`.
+
+Run `migrate` before the first new instance starts, and replace one instance at a time. Queue workers and the scheduler need no balancer. The scheduler finishes what it runs and exits. A queue worker waits for its jobs for `SERVER_SHUTDOWN_TIMEOUT` (30 seconds, or its `--shutdown-timeout`), then cancels those still running and gives them back to the queue, so allow for your longest job.
+
 ## Containers
 
 `karu new` writes a `Dockerfile` and a `.dockerignore`. The image installs the app's dependencies, builds the React assets where the app has any, and runs `serve` as an unprivileged user.
@@ -91,6 +101,7 @@ docker run --env-file production.env -p 8000:8000 my-app
    - Enable HSTS and tighten CSP on `SecurityHeaders` once the whole site is on HTTPS (see [Middleware](http-and-routing.md#middleware-karumiddleware)).
 4. **Migrations before traffic:**
    - Run `python main.py migrate` before routing traffic to new containers. Karu holds a concurrency lock during migrations so simultaneous deploy hooks do not race.
+   - Restart the `queue:work` processes together with the web processes. A queued job that the old workers don't know yet waits up to 10 minutes for a worker with the new code. Restart the workers first when a deploy adds a [workflow](workflows.md), or an argument to a job that they already know.
 5. **Startup warnings:**
    - Karu refuses to boot on missing extras or invalid settings, and logs warnings for typos in env var names, empty `APP_KEY` outside production, `SESSION_SECURE_COOKIE=false` outside local/testing, `MAIL_MAILER=log`/`discard` in production, public `/docs` or `/metrics`, and unreachable DB/Redis or pending migrations.
 
@@ -208,7 +219,7 @@ def record_checkout() -> None:
         metrics.counter("app_checkouts_total", "Completed checkouts").inc()
 ```
 
-- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, `karu_queue_jobs_total` (by `queue` and `status`: `dispatched`, `processed`, `failed`), `karu_queue_depth`, and `karu_queue_failed_jobs`, the number of failed jobs that a queue connection has stored.
+- Built-in metrics automatically track `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB connection pool gauges, `karu_queue_jobs_total` (by `queue` and `status`: `dispatched`, `processed`, `failed`), `karu_queue_depth` (the waiting and delayed jobs of each queue on the default connection), and `karu_queue_failed_jobs`, the number of failed jobs that a queue connection has stored.
 - When `auth_token` is set, `/metrics` requires `Authorization: Bearer <token>`.
 - `/metrics` is excluded from OpenAPI schemas.
 - **Queue workers:** Each process counts its own work, so the `processed` and `failed` counts are in the `queue:work` process and not in the web server's `/metrics`. Start the worker with `--metrics-port=9100` (and `--metrics-host=0.0.0.0` if Prometheus runs on another host), and let Prometheus scrape it as a second target. The path and token are the same as for the web server, so set `METRICS_AUTH_TOKEN` before you open the port to other hosts. Give each worker on one host its own port.

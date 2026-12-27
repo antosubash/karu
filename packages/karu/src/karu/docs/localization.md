@@ -149,8 +149,6 @@ Translate your own texts as usual: `raise ValueError(_("Title is required."))` i
 
 Every page receives the `i18n` prop with the messages of `frontend.po`. The browser keeps it, so it's sent once per language. `useI18n` from `resources/js/hooks/useI18n.ts` reads it:
 
-For dates from the server, `karu new` apps have `<DateTime value={post.created_at} />` (`resources/js/components/DateTime.tsx`), which shows them in the reader's language and time zone.
-
 ```tsx
 import { useI18n } from "../hooks/useI18n";
 
@@ -165,6 +163,10 @@ export default function Orders({ count, name }: { count: number; name: string })
   );
 }
 ```
+
+For dates from the server, `karu new` apps have `<DateTime value={post.created_at} />` (`resources/js/components/DateTime.tsx`). It shows them in the reader's language. A time is shown in `APP_TIMEZONE`, the zone that [forms are read in](validation-and-security.md#how-validation-runs), with the name of the zone. `zone="reader"` shows it in the zone of the reader's device instead. The app shares the zone as the `app_timezone` prop (`app/middleware.py`).
+
+Say the zone next to a `datetime-local` input too, with `useTimeZone()` from the same file. The `TextField` of an app with `--auth` does that itself.
 
 In React, use the browser's `Intl` for dates, numbers and currencies. Everything in `frontend.po` is visible to visitors, so don't put private text there.
 

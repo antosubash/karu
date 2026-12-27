@@ -25,7 +25,7 @@ from karu_pages.forms import (
 )
 
 from karu_content.collections import Collection
-from karu_content.handlers.public import _render_entry_response, index
+from karu_content.handlers.public import index, render_entry_response
 from karu_content.languages import asked_locale
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.settings import Settings
@@ -158,7 +158,7 @@ async def _show_again(
     status: int,
 ) -> Response:
     with showing(state):
-        resp, _types = await _render_entry_response(request, collection, entry, tags)
+        resp, _types = await render_entry_response(request, collection, entry, tags)
     return resp.with_status(status).with_header("Cache-Control", "private, no-store")
 
 

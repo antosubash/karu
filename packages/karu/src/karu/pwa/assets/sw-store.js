@@ -52,18 +52,26 @@ const karuStore = (() => {
       return entries.filter(stays);
     });
 
-  /** Delete the forms of these users. Shared files name no user, so any logout deletes them. */
+  /** Delete the forms of these users, and tell their open pages, which may not see the cookie any
+   *  more. Shared files name no user, so any logout deletes them. */
   async function forget(owners) {
-    if (owners.length) await keep("forms", ({ owner }) => !owners.includes(owner));
+    if (owners.length) {
+      const pages = await clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const page of pages) page.postMessage({ type: "karu:left", owners });
+      await keep("forms", ({ owner }) => !owners.includes(owner));
+    }
     await keep("files", ({ created }) => !owners.length && created > Date.now() - FILES_AGE);
   }
 
-  /** Delete what users left who logged out. Where a worker can't read cookies, a page does it. */
+  /** Delete what users left who logged out, and return their marks. Where a worker can't read
+   *  cookies, a page does it. */
   async function forgetWhoLeft() {
     const all = self.cookieStore ? await cookieStore.getAll() : [];
     const left = all.filter(({ name }) => name.startsWith(LEFT));
-    await forget(left.map(({ name }) => name.slice(LEFT.length)));
+    const owners = left.map(({ name }) => name.slice(LEFT.length));
+    await forget(owners);
     for (const { name } of left) await cookieStore.delete(name);
+    return owners;
   }
 
   return { settled, inStore, keep, forget, forgetWhoLeft };

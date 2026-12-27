@@ -21,9 +21,16 @@ from karu_pages.blocks import is_valid_locale
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, cover_image_url, validate_custom_fields
-from karu_content.events import EntriesSynced, EntryPublished, emit
+from karu_content.events import (
+    EntriesSynced,
+    EntryDeleted,
+    EntryPublished,
+    EntryUpdated,
+    emit,
+)
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
+from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.urls import clean_slug
 
@@ -303,6 +310,7 @@ async def sync_markdown_dir(
         return source_path in seen_paths or any(parent in refused for parent in parents)
 
     newly_published: list[EntryPublished] = []
+    changes: list[EntryUpdated | EntryDeleted] = []
     now = dates.now()
 
     from karu_content.snapshots import detach_entry_snapshots, new_batch_id, record_snapshot
@@ -320,7 +328,12 @@ async def sync_markdown_dir(
                     sa.select(ContentEntry).where(ContentEntry.source_path == item.rel_path)
                 )
             ).first()
-            if existing is not None and existing.source_hash == item.digest:
+            # A language that 0.0.8 stored unchecked is reported, although the file is the same.
+            if (
+                existing is not None
+                and existing.source_hash == item.digest
+                and is_valid_locale(existing.locale)
+            ):
                 skipped += 1
                 continue
 
@@ -347,6 +360,7 @@ async def sync_markdown_dir(
                 now=now,
                 errors=errors,
                 newly_published=newly_published,
+                changes=changes,
                 sync_batch_id=sync_batch_id,
                 max_snapshots=settings.max_snapshots_per_entry,
             )
@@ -382,6 +396,7 @@ async def sync_markdown_dir(
                         detach_entry=True,
                     )
                     snapshotted_any = True
+                    changes.append(EntryDeleted(row.id, row.collection_slug, row.slug))
                     await session.delete(row)
                     pruned += 1
 
@@ -389,7 +404,7 @@ async def sync_markdown_dir(
 
     if created or updated or pruned:
         await bump_content_cache_generation()
-    for ev in newly_published:
+    for ev in (*newly_published, *changes):
         await emit(ev)
     await emit(EntriesSynced(created=created, updated=updated, skipped=skipped, pruned=pruned))
     return SyncReport(
@@ -425,6 +440,7 @@ async def _upsert_markdown_entry(
     now: datetime,
     errors: list[str],
     newly_published: list[EntryPublished],
+    changes: list[EntryUpdated | EntryDeleted],
     sync_batch_id: str,
     max_snapshots: int,
 ) -> str | None:
@@ -545,6 +561,7 @@ async def _upsert_markdown_entry(
                 batch_id=sync_batch_id,
                 max_snapshots=max_snapshots,
             )
+            old_address = public_address(existing)
             existing.collection_slug = collection.slug
             existing.title = title
             existing.slug = new_slug
@@ -562,6 +579,7 @@ async def _upsert_markdown_entry(
             existing.author_name = author_name
             existing.reading_minutes = reading_minutes
             await session.flush()
+            await remember_move(session, existing, old_address)
             await sync_entry_tags(session, existing.id, tag_list)
     except UniqueViolationError:
         session.expire(existing)
@@ -572,4 +590,5 @@ async def _upsert_markdown_entry(
         return None
     if status == "published" and not was_published:
         newly_published.append(EntryPublished(existing.id, collection.slug, new_slug, title))
+    changes.append(EntryUpdated(existing.id, collection.slug, new_slug, title))
     return "updated"

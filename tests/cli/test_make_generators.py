@@ -10,9 +10,12 @@ from pathlib import Path
 import pytest
 from scaffolded_apps import assert_checks_pass, cli, run
 
+from karu.auth import Authenticate, RequireTokenScopes, RequireVerifiedEmail, api_token, via
+from karu.rate import Throttle
 from karu.scaffold import scaffold_app
 from karu.scaffold._fields import Field
 from karu.scaffold._make_migration import create_migration_file, register_migration
+from karu.scaffold._make_test import sign_in_of
 from karu.scaffold._registry import append_entry
 
 # These tests start several programs one after another, which takes long on a slow machine.
@@ -648,11 +651,11 @@ def test_an_id_column_points_to_the_model_of_that_name(tmp_path: Path) -> None:
     migrations = target / "app" / "database" / "migrations"
     added = next(migrations.glob("*_add_user_id_and_shop_id_*.py")).read_text(encoding="utf-8")
     assert 't.foreign_id("user_id").nullable().index().constrained("users"' in added
-    assert 't.big_integer("shop_id").nullable()' in added
+    assert 't.string("shop_id", 255).nullable()' in added
     order = (target / "app" / "models" / "order.py").read_text(encoding="utf-8")
     assert 'ForeignKey("ticket_types.id")' in order
     assert "ticket_type: Mapped[TicketType]" in order
-    assert "shop_id: Mapped[int]" in order
+    assert "shop_id: Mapped[str]" in order
     # A required key to its own table would leave no way to save the first row.
     device = (target / "app" / "models" / "device.py").read_text(encoding="utf-8")
     assert "ForeignKey" not in device
@@ -734,3 +737,123 @@ async def test_an_order_is_saved(client: TestClient) -> None:
         order = await OrderFactory().create()
         assert order.status is OrderStatus.DRAFT
 """
+
+
+def test_a_migration_named_after_a_table_of_karu_makes_it(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    for name in ("create_queue_tables", "create_notifications_table", "create_sessions_table"):
+        made = cli(target, "make:migration", name)
+        assert made.returncode == 0, made.stdout + made.stderr
+    migrations = target / "app" / "database" / "migrations"
+    (queue,) = migrations.glob("*_create_queue_tables.py")
+    assert "await create_queue_tables(schema)" in queue.read_text(encoding="utf-8")
+    migrated = cli(target, "migrate")
+    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+
+    again = cli(target, "make:migration", "create_queue_tables")
+    assert again.returncode == 1
+    assert "already" in again.stdout + again.stderr
+    own = cli(target, "make:migration", "create_cache_tables", "key:string")
+    assert own.returncode == 0, own.stdout + own.stderr
+    (cache,) = migrations.glob("*_create_cache_tables.py")
+    assert "karu.cache" not in cache.read_text(encoding="utf-8")
+
+
+def test_a_test_for_a_guarded_route_signs_in(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    made = cli(target, "make:handler", "ApiWidgets")
+    assert made.returncode == 0, made.stdout + made.stderr
+    routes = target / "app" / "routes" / "api.py"
+    text = routes.read_text(encoding="utf-8").replace(
+        "from app.handlers import current_tokens, ping",
+        "from app.handlers import api_widgets, current_tokens, ping",
+    )
+    routes.write_text(
+        text.rstrip() + '\n    router.get("/widgets", api_widgets.index)\n', encoding="utf-8"
+    )
+    handler = target / "app" / "handlers" / "api_widgets.py"
+    source = handler.read_text(encoding="utf-8")
+    assert "async def index(" in source
+    # A page that reads the database, which the test has to set up.
+    handler.write_text(
+        source.replace(
+            "from karu.web import",
+            "from karu import require_app\nfrom karu.web import",
+        ).replace(
+            "    del request\n",
+            '    del request\n    await require_app().db.table("api_tokens").count()\n',
+        ),
+        encoding="utf-8",
+    )
+    test = cli(target, "make:test", "ApiWidgets")
+    assert test.returncode == 0, test.stdout + test.stderr
+    written = (target / "tests" / "feature" / "test_api_widgets.py").read_text(encoding="utf-8")
+    assert 'client.get("/api/widgets")).assert_unauthorized()' in written
+    assert "acting_as(ApiToken(" in written
+    assert_checks_pass(target)
+
+
+def test_a_test_for_a_members_page_creates_the_user(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, ssr=True, auth=True)
+    made = cli(target, "make:handler", "Reports")
+    assert made.returncode == 0, made.stdout + made.stderr
+    routes = target / "app" / "routes" / "web.py"
+    text = routes.read_text(encoding="utf-8")
+    assert "def _member_routes(" in text
+    text = text.replace("from app.handlers import ", "from app.handlers import reports, ", 1)
+    head, _, tail = text.partition("def _member_routes(router: Router) -> None:\n")
+    docstring, newline, rest = tail.partition("\n")
+    routes.write_text(
+        f"{head}def _member_routes(router: Router) -> None:\n{docstring}{newline}"
+        f'    router.get("/reports", reports.index)\n{rest}',
+        encoding="utf-8",
+    )
+    test = cli(target, "make:test", "Reports")
+    assert test.returncode == 0, test.stdout + test.stderr
+    written = (target / "tests" / "feature" / "test_reports.py").read_text(encoding="utf-8")
+    assert "UserFactory().create()" in written
+    checked = run([sys.executable, "-m", "pytest", "-q", "tests/feature/test_reports.py"], target)
+    assert checked.returncode == 0, checked.stdout[-3000:]
+
+
+def test_factory_values_and_types_follow_the_field_s_name(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    made = cli(target, "make:model", "Patient", "-f", "-m", "national_id", "dob", "currency")
+    assert made.returncode == 0, made.stdout + made.stderr
+    model = (target / "app" / "models" / "patient.py").read_text(encoding="utf-8")
+    assert "national_id: Mapped[str]" in model and "dob: Mapped[date]" in model
+    factory = target / "app" / "database" / "factories" / "patient_factory.py"
+    values = factory.read_text(encoding="utf-8")
+    assert '"national_id": fake.numerify("########")' in values
+    assert '"dob": fake.date_of_birth()' in values
+    assert '"currency": fake.currency_code()' in values
+    refused = cli(target, "make:model", "Tag", "name:string:unique")
+    assert refused.returncode == 1
+    assert "in the migration" in refused.stdout + refused.stderr
+    assert_checks_pass(target)
+
+
+def test_a_seeder_and_a_team_model_s_policy_say_the_right_things(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, ssr=True, auth=True, teams=True)
+    for step in (
+        ("make:model", "ClassSession", "-m", "--team"),
+        ("make:seeder", "ClassSession"),
+        ("make:policy", "ClassSession"),
+    ):
+        done = cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+    seeder = target / "app" / "database" / "seeders" / "class_session_seeder.py"
+    assert 'ClassSessionSeeder = seeder("class_session"' in seeder.read_text(encoding="utf-8")
+    policy = (target / "app" / "models" / "class_session_policy.py").read_text(encoding="utf-8")
+    assert 'team_can("class_session.update")' in policy
+    assert "user_id" not in policy
+    checked = run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
+    assert checked.returncode == 0, checked.stdout
+
+
+def test_middleware_after_a_sign_in_counts_too() -> None:
+    token = via(api_token)
+    assert sign_in_of([token, RequireTokenScopes("a:read"), Throttle(1, 1)]) == "token"
+    assert sign_in_of([token, RequireVerifiedEmail()]) == "other"
+    assert sign_in_of([token, object()]) == "unknown"
+    assert sign_in_of([Authenticate(), RequireVerifiedEmail()]) == "user"

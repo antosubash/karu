@@ -461,60 +461,16 @@ async def test_form_block_select_field_and_fallback_validation_parity() -> None:
         assert "#kp-sent-fb-f" in fb_ok.headers["location"]
 
 
-async def test_qa_regressions_nul_stripping_csv_whitespace_and_sync_duplicate_slugs(
+async def test_qa_regressions_bad_metadata_csv_whitespace_and_sync_duplicate_slugs(
     tmp_path: Any,
 ) -> None:
-    from karu_content import ContentTag, sync_markdown_dir
-    from karu_content.models import ContentSnapshot
+    from karu_content import sync_markdown_dir
 
     async with Browser(app_options()) as client, client.refresh_database():
         await create_user(client)
         token = await sign_in(client)
 
-        # 1. NUL bytes stripped across Studio entries, tags, issues, snapshots, and search
-        eid = await create_entry_via_studio(
-            client,
-            token,
-            title="Clean\x00Title",
-            slug="clean-slug",
-            summary="Sum\x00mary",
-            body_markdown="Body\x00Text",
-            tags="tag\x00one",
-        )
-        await client.post(
-            "/content-studio/tags",
-            data={"_token": token, "name": "Tag\x00Two", "description": "Desc\x00"},
-        )
-        await client.post(
-            "/content-studio/issues",
-            data={
-                "_token": token,
-                "subject": "Sub\x00ject",
-                "preview_text": "Pre\x00view",
-                "body_markdown": "Mail\x00Body",
-            },
-        )
-        await client.post(
-            f"/content-studio/entries/{eid}/snapshots",
-            data={"_token": token, "note": "Snap\x00Note"},
-        )
-        assert (await client.get("/content-studio?q=Clean%00Title")).status_code == 400
-        assert (await client.get("/content-studio/subscribers?q=foo%00bar")).status_code == 400
-
-        async with client.app.scope(), db.session(read_only=True) as session:
-            entry = await session.get(ContentEntry, eid)
-            assert entry is not None
-            assert "\x00" not in entry.title
-            assert "\x00" not in entry.summary
-            assert "\x00" not in entry.body_markdown
-            tags = list((await session.scalars(sa.select(ContentTag))).all())
-            assert all("\x00" not in t.name and "\x00" not in t.description for t in tags)
-            issues = list((await session.scalars(sa.select(NewsletterIssue))).all())
-            assert all("\x00" not in i.subject and "\x00" not in i.body_markdown for i in issues)
-            snaps = list((await session.scalars(sa.select(ContentSnapshot))).all())
-            assert all("\x00" not in s.note for s in snaps)
-
-        # 2. Malformed publish_at and invalid/oversized cover_image -> 422 with inline error
+        # 1. Malformed publish_at and invalid/oversized cover_image -> 422 with inline error
         bad_entry = await client.post(
             "/content-studio/entries",
             data={
@@ -528,7 +484,7 @@ async def test_qa_regressions_nul_stripping_csv_whitespace_and_sync_duplicate_sl
         assert bad_entry.status_code == 422
         assert "kc-error" in bad_entry.text
 
-        # 3. CSV formula injection escaping with leading space and leading newline
+        # 2. CSV formula injection escaping with leading space and leading newline
         async with client.app.scope(), db.session() as session:
             session.add_all(
                 [
@@ -541,7 +497,7 @@ async def test_qa_regressions_nul_stripping_csv_whitespace_and_sync_duplicate_sl
         assert "' =1+1" in csv_resp.text
         assert "'\n=1+1" in csv_resp.text
 
-        # 4. Markdown sync duplicate slugs across two .md files report collision, no overwrite
+        # 3. Markdown sync duplicate slugs across two .md files report collision, no overwrite
         articles_dir = tmp_path / "articles"
         articles_dir.mkdir()
         (articles_dir / "dup1.md").write_text("---\ntitle: Dup One\nslug: dup-slug\n---\nOne\n")

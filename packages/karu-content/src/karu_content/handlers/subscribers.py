@@ -35,7 +35,7 @@ def _csv_safe(value: str) -> str:
 async def index(request: Request) -> Response:
     """List subscribers with status/search filtering and optional CSV export."""
     status_filter = request.query_params.get("status", "").strip()
-    q = request.query_params.get("q", "").replace("\x00", "").strip()
+    q = request.query_params.get("q", "").strip()
     export_fmt = request.query_params.get("format", "").strip().lower()
 
     stmt = sa.select(Subscriber)

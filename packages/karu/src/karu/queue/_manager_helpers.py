@@ -244,7 +244,12 @@ async def retry_failed_impl(
     # Retrying by hand always runs the job: a cancelled batch would drop it, and so would a newer
     # dispatch of a debounced job. The batch has counted the job already.
     env = replace(
-        env, attempts=0, available_at=now_ts(manager.clock), batch_id=None, debounce_key=None
+        env,
+        attempts=0,
+        available_at=now_ts(manager.clock),
+        batch_id=None,
+        debounce_key=None,
+        unknown_since=None,
     )
     target = record.get("connection") or connection or manager.default_connection
     if target not in manager.driver_names():

@@ -797,3 +797,42 @@ msgstr "رمز لغة، مثل en أو es أو ar."
 
 msgid "Sending: {sent} of {total} so far. Reload the page to see more."
 msgstr "جارٍ الإرسال: {sent} من {total} حتى الآن. أعد تحميل الصفحة لترى المزيد."
+
+msgid "Articles"
+msgstr "المقالات"
+
+msgid "Article"
+msgstr "مقالة"
+
+msgid "News"
+msgstr "الأخبار"
+
+msgid "News item"
+msgstr "خبر"
+
+msgid "Latest {label} from {site}"
+msgstr "أحدث ما في {label} على {site}"
+
+msgid "It is live: readers see this version now."
+msgstr "المحتوى منشور: يرى القراء هذه النسخة الآن."
+
+msgid "It is a draft: publish to put it online."
+msgstr "هذه مسودة: انشرها لتظهر للقراء."
+
+msgid "Restore this snapshot? A live entry stays online and readers see this version at once. The entry is saved as it is now first."
+msgstr "هل تريد استعادة هذه اللقطة؟ يبقى المحتوى المنشور متاحًا ويرى القراء هذه النسخة فورًا. يُحفظ المحتوى بحالته الحالية أولًا."
+
+msgid "A restore never takes a live entry offline: readers see the restored version at once."
+msgstr "الاستعادة لا تُخفي محتوى منشورًا أبدًا: يرى القراء النسخة المستعادة فورًا."
+
+msgid "Restore every entry of this set? Live entries stay online and readers see these versions at once."
+msgstr "هل تريد استعادة كل محتوى هذه المجموعة؟ يبقى المنشور متاحًا ويرى القراء هذه النسخ فورًا."
+
+msgid "Entries that were live still are, with the restored text."
+msgstr "ما كان منشورًا بقي منشورًا، بالنص المستعاد."
+
+msgid "Not published yet"
+msgstr "لم يُنشر بعد"
+
+msgid "If the button doesn't work, open this address:"
+msgstr "إذا لم يعمل الزر، فافتح هذا العنوان:"

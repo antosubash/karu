@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
 from karu._internal.protocols import Clock
-from karu.queue.contracts import JobEnvelope, failed_record, make_receipt, now_ts
+from karu.queue.contracts import JobEnvelope, QueueCounts, failed_record, make_receipt, now_ts
 
 __all__ = ["DiscardDriver", "MemoryDriver", "SyncDriver"]
 
@@ -31,6 +31,9 @@ class DiscardDriver:
 
     async def size(self, queue: str = "default") -> int:
         return 0
+
+    async def counts(self) -> dict[str, QueueCounts]:
+        return {}
 
     async def clear(self, queue: str = "default") -> int:
         return 0
@@ -170,6 +173,20 @@ class MemoryDriver:
             if since <= now:
                 waiting[queue] = min(since, waiting.get(queue, since))
         return waiting
+
+    async def counts(self) -> dict[str, QueueCounts]:
+        """Return how many jobs each queue has. See ``Sizer``."""
+        now = now_ts(self._clock)
+        lapsed = set(self._lapsed([item.envelope.queue for item in self._reserved.values()]))
+        found: dict[str, Counter[str]] = {}
+        for queue, items in self._queues.items():
+            for item in items:
+                kind = "waiting" if item.envelope.available_at <= now else "delayed"
+                found.setdefault(queue, Counter())[kind] += 1
+        for rid, item in self._reserved.items():
+            kind = "waiting" if rid in lapsed else "running"
+            found.setdefault(item.envelope.queue, Counter())[kind] += 1
+        return {queue: QueueCounts(**kinds) for queue, kinds in found.items()}
 
     async def failed_count(self) -> int:
         return len(self._failed)

@@ -22,6 +22,7 @@ __all__ = [
     "PAGE_UNTRANSLATED",
     "SEEDER",
     "TEST",
+    "TEST_GUARDED",
     "TEST_WITH_CLIENT",
     "VIEW",
     "WORKFLOWS_INIT",
@@ -215,22 +216,28 @@ async def index(request: Request) -> Response:
 '''
 )
 
-PAGE = """import {{ useI18n }} from "../../hooks/useI18n";
+PAGE = """import {{ Head }} from "@inertiajs/react";
+
+import {{ useI18n }} from "../../hooks/useI18n";
 
 export default function Index() {{
   const {{ _ }} = useI18n();
 
   return (
     <main>
+      <Head title={{_("{title}")}} />
       <h1>{{_("{title}")}}</h1>
     </main>
   );
 }}
 """
 
-PAGE_UNTRANSLATED = """export default function Index() {{
+PAGE_UNTRANSLATED = """import {{ Head }} from "@inertiajs/react";
+
+export default function Index() {{
   return (
     <main>
+      <Head title="{title}" />
       <h1>{title}</h1>
     </main>
   );
@@ -238,6 +245,7 @@ PAGE_UNTRANSLATED = """export default function Index() {{
 """
 
 VIEW = """{{% extends "layouts/base.html" %}}
+{{% block head %}}{{{{ head().title(_("{title}")).render() }}}}{{% endblock %}}
 {{% block content %}}
   <h1>{{{{ _("{title}") }}}}</h1>
 {{% endblock %}}
@@ -281,6 +289,16 @@ async def test_{snake}(client: TestClient) -> None:
     response = await client.get("{path}")
     response.assert_ok()
 '''
+
+# For a route that needs a sign-in: a guest is refused, and then who it lets in.
+TEST_GUARDED = '''"""Feature tests for {name}."""
+
+from __future__ import annotations
+
+{imports}
+
+async def test_{snake}({argument}) -> None:
+{body}'''
 
 LISTENER = '''"""The {func} listener, listed with its event in `LISTENERS`."""
 

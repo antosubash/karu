@@ -45,8 +45,10 @@ async def store(request: Request) -> Response:
             }
         )
 
-    request.session.flash(
-        "content_status",
-        _("Restored '{title}' from snapshot #{id}.", title=entry.title, id=snapshot_id),
-    )
+    message = _("Restored '{title}' from snapshot #{id}.", title=entry.title, id=snapshot_id)
+    if entry.is_published:
+        message += " " + _("It is live: readers see this version now.")
+    else:
+        message += " " + _("It is a draft: publish to put it online.")
+    request.session.flash("content_status", message)
     return redirect(address("entries.edit", entry.id), status=303)

@@ -343,3 +343,19 @@ async def test_select_field_choices_and_fallback_validation() -> None:
                 data={"name": "Ada", "email": "ada@example.com", "message": "Hi"},
             )
         ).assert_status(303)
+
+
+async def test_a_form_without_stored_fields_takes_the_ones_it_shows() -> None:
+    blocks = [{"id": "bare", "type": "form", "props": {}}]
+    async with _app() as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            page = Page(title="Bare", slug="bare", status="published", blocks=blocks)
+            page.published_title = page.title
+            page.published_blocks = blocks
+            session.add(page)
+
+        (await client.get("/pages/bare")).assert_ok().assert_see('name="email"')
+        (await client.post("/pages/_forms/bare/bare", data={})).assert_unprocessable()
+        (await client.post("/pages/_forms/bare/bare", data=FILLED)).assert_status(303)
+        async with client.app.scope():
+            assert [sent.data for sent in await _stored(client)] == [FILLED]

@@ -56,6 +56,8 @@ class Prop:
     min_value: float | None = None
     max_value: float | None = None
     max_length: int = 10_000
+    translate: bool = True
+    """Whether a new block gets the default in the page's language. Set ``False`` for a key."""
     option_values: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -87,16 +89,28 @@ class Prop:
             frozenset(opt_val for opt_val, _ in self.options),
         )
 
-    def default_value(self) -> Any:  # noqa: ANN401
-        """Return a fresh copy of this prop's default value."""
+    def default_value(self, translation: Callable[[str], str] | None = None) -> Any:  # noqa: ANN401
+        """Return a fresh copy of this prop's default value, with its texts translated."""
         if self.kind == "items":
             raw_items = self.default if isinstance(self.default, (list, tuple)) else ()
             return [
-                {sub.name: item.get(sub.name, sub.default_value()) for sub in self.item_fields}
+                {
+                    sub.name: sub._translated(item[sub.name], translation)
+                    if sub.name in item
+                    else sub.default_value(translation)
+                    for sub in self.item_fields
+                }
                 for item in raw_items
                 if isinstance(item, Mapping)
             ]
-        return self.default
+        return self._translated(self.default, translation)
+
+    def _translated(self, value: Any, translation: Callable[[str], str] | None) -> Any:  # noqa: ANN401
+        texts = ("text", "textarea", "richtext")
+        if translation is None or not self.translate or self.kind not in texts:
+            return value
+        # An empty text is never looked up: a catalog answers it with its own header.
+        return translation(value) if isinstance(value, str) and value else value
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,9 +195,9 @@ class Component:
                 raise ValueError(f"Duplicate slot {slot.name!r} on component {self.type!r}.")
             seen_slots.add(slot.name)
 
-    def default_props(self) -> dict[str, Any]:
+    def default_props(self, translation: Callable[[str], str] | None = None) -> dict[str, Any]:
         """Return a fresh copy of this component's default prop values."""
-        return {prop.name: prop.default_value() for prop in self.props}
+        return {prop.name: prop.default_value(translation) for prop in self.props}
 
     def default_slots(self) -> dict[str, list[dict[str, Any]]]:
         """Return empty block lists for every declared slot."""
@@ -225,6 +239,22 @@ class ComponentRegistry:
     def schema_payload(self) -> list[dict[str, Any]]:
         """Serialize registered components with translated labels for the visual editor."""
         return [_serialize_component(component) for component in self._ordered]
+
+    def defaults_payload(self, translation: Callable[[str], str]) -> dict[str, dict[str, Any]]:
+        """Return the default texts of new blocks and list items, put through ``translation``."""
+        return {
+            component.type: {
+                "props": component.default_props(translation),
+                "items": {
+                    prop.name: {
+                        sub.name: sub.default_value(translation) for sub in prop.item_fields
+                    }
+                    for prop in component.props
+                    if prop.kind == "items"
+                },
+            }
+            for component in self._ordered
+        }
 
 
 def _serialize_prop(prop: Prop) -> dict[str, Any]:

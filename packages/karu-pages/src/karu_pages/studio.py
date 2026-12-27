@@ -6,9 +6,11 @@ from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
-from karu import services_of
+from karu import require_app, services_of
 from karu.auth import user
+from karu.dates import app_timezone
 from karu.i18n import gettext as _
+from karu.i18n import use_locale
 from karu.view import view
 from karu.web import Response
 
@@ -41,6 +43,8 @@ async def editor_view(
         "draft_key": f"karu-pages:draft:{settings.editor_path}:{actor_id}:{kind}:{record['id']}",
         "page": {**record, "blocks": list(blocks)},
         "components": settings.registry.schema_payload(),
+        "defaults": new_block_defaults(record.get("locale") or settings.default_locale),
+        "time_zone": str(app_timezone()),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),
@@ -69,6 +73,19 @@ async def editor_view(
     )
 
 
+def new_block_defaults(locale: str) -> dict[str, dict[str, Any]]:
+    """Return the texts of new blocks on a page in ``locale``.
+
+    In a language the app doesn't have, they are as the components wrote them.
+    """
+    registry = services_of(Settings).registry
+    matched = require_app("karu_pages").translations.match(locale)
+    if matched is None:
+        return registry.defaults_payload(str)
+    with use_locale(matched):
+        return registry.defaults_payload(_)
+
+
 def _labels() -> dict[str, str]:
     return {
         "saved": _("Saved"),
@@ -76,7 +93,7 @@ def _labels() -> dict[str, str]:
         "publishes": _("Publishes"),
         "unpublishes": _("Unpublishes"),
         "overdue": _("Overdue: scheduled tasks are not running"),
-        "time_zone": _("Times are in your time zone"),
+        "time_zone": _("Times are in"),
         "unsaved": _("Unsaved changes"),
         "save_failed": _("Could not save changes"),
         "published": _("Published"),
@@ -107,6 +124,8 @@ def _labels() -> dict[str, str]:
         "preview": _("Preview"),
         "restoring": _("Restoring…"),
         "restored": _("Restored from snapshot"),
+        "restored_unpublished": _("Restored as unpublished changes"),
+        "restored_draft": _("Restored as a draft"),
         "snapshot_saved": _("Snapshot saved"),
         "confirm_restore": _(
             "Restore this snapshot? Your current page state will be snapshotted first."

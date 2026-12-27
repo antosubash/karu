@@ -257,13 +257,14 @@ async def test_queued_event_listener_end_to_end_and_unknown_fails_closed() -> No
         assert processed == 1
         assert handled == [(42, "Ada", True)]
 
-        # Unregistered queued listener payload must fail closed with UnknownJobError
+        # An unregistered queued listener never runs. It waited ten minutes for newer code already.
         evil_env = JobEnvelope(
             id="evil-1",
             job_name="karu.event.queued_listener",
             payload={"listener_name": "evil.unregistered", "event_data": {"x": 1}},
             queue="events",
             max_tries=1,
+            unknown_since=1.0,
         )
         await app.queue.push_raw_envelope(evil_env, connection="memory")
         worker2 = Worker(app.queue, queues=("events",), connection="memory", once=True)

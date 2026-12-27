@@ -9,9 +9,12 @@ from karu.web import Request, Response, json_response, redirect
 
 from karu_pages.navigation import format_chrome_ref
 from karu_pages.renderer import render_blocks
+from karu_pages.restoring import (
+    SnapshotRestoreError,
+    restore_snapshot,
+)
 from karu_pages.scheduling import format_instant
 from karu_pages.settings import Settings
-from karu_pages.snapshots import SnapshotRestoreError, restore_snapshot
 from karu_pages.urls import address, page_public_url, parse_positive_int64
 
 
@@ -60,8 +63,10 @@ async def store(request: Request) -> Response:
             }
         )
 
-    request.session.flash(
-        "pages_status",
-        _("Restored '{title}' from snapshot #{id}.", title=page.title, id=snapshot_id),
-    )
+    message = _("Restored '{title}' from snapshot #{id}.", title=page.title, id=snapshot_id)
+    if page.has_unpublished_changes:
+        message += " " + _("It has unpublished changes: publish to show them.")
+    elif not page.is_published:
+        message += " " + _("It is a draft: publish to put it online.")
+    request.session.flash("pages_status", message)
     return redirect(address("edit", page.id), status=303)

@@ -86,7 +86,7 @@ def validate_menu_items(raw: Any) -> list[dict[str, Any]]:  # noqa: ANN401
         )
     seen_ids: set[str] = set()
     return [
-        _validate_one_item(entry, index=idx, depth=0, seen_ids=seen_ids)
+        _validate_one_item(entry, prefix=f"items.{idx}", depth=0, seen_ids=seen_ids)
         for idx, entry in enumerate(raw)
     ]
 
@@ -94,11 +94,10 @@ def validate_menu_items(raw: Any) -> list[dict[str, Any]]:  # noqa: ANN401
 def _validate_one_item(
     raw: Any,  # noqa: ANN401
     *,
-    index: int,
+    prefix: str,
     depth: int,
     seen_ids: set[str],
 ) -> dict[str, Any]:
-    prefix = f"items.{index}" if depth == 0 else f"children.{index}"
     if not isinstance(raw, Mapping):
         raise MenuValidationError(_("Each menu item must be an object."), field=prefix)
 
@@ -175,7 +174,9 @@ def _validate_one_item(
                 field=f"{prefix}.children",
             )
         children = [
-            _validate_one_item(child, index=c_idx, depth=depth + 1, seen_ids=seen_ids)
+            _validate_one_item(
+                child, prefix=f"{prefix}.children.{c_idx}", depth=depth + 1, seen_ids=seen_ids
+            )
             for c_idx, child in enumerate(raw_children)
         ]
 

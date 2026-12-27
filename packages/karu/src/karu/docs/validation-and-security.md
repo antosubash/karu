@@ -88,11 +88,13 @@ A field that is missing, or empty where a value is needed, says `The {field} fie
 - A moment that falls outside the years 1 to 9999 in UTC is refused too.
 - The `messages()` keys are `timezone_aware`, `skipped_time` and `datetime_out_of_range`.
 
-To fill the input again, write the stored moment as the input wants it, in `APP_TIMEZONE` and to the minute. A template has the `datetime_local` filter, which leaves old input as it is: `value="{{ old('starts_at', booking.starts_at)|datetime_local }}"`. For a React page, pass `karu.dates.to_datetime_local(booking.starts_at)` as the prop. To read such a value yourself, `karu.dates.from_wall_time(value)` gives a naive `datetime` the app's zone, and raises a `ValueError` for a time that the clocks skip.
+To fill the input again, write the stored moment as the input wants it, in `APP_TIMEZONE` and to the minute. A template has the `datetime_local` filter, which leaves old input as it is: `value="{{ old('starts_at', booking.starts_at)|datetime_local }}"`. For a React page, pass `karu.dates.to_datetime_local(booking.starts_at)` as the prop. Name the zone beside the input; see [localization](localization.md#react). To read such a value yourself, `karu.dates.from_wall_time(value)` gives a naive `datetime` the app's zone, and raises a `ValueError` for a time that the clocks skip.
 
 `request.validate()` on a `POST`, `PUT`, `PATCH` or `DELETE` refuses a body that is neither JSON nor a form with a `415`, and broken JSON with a `400`. When the query of a `GET` fails and there is no page to go back to (an address that was typed or linked to), the answer is a `422` page instead of a redirect.
 
-**Column limits.** Validation knows the types of your model, not those of your table. Give a field the limits of its column, such as `Field(max_length=255)` for `string()` and `Field(ge=-(2**31), le=2**31 - 1)` for `integer()`. Without them PostgreSQL refuses a longer text or a larger number when it is saved, which is a `500`.
+**Column limits.** Validation knows the types of your model, not those of your table. Give a field the limits of its column, such as `Field(max_length=255)` for `string()`, `Field(ge=-(2**31), le=2**31 - 1)` for `integer()` and `Field(ge=-(2**63), le=2**63 - 1)` for `big_integer()`. A foreign key's `ge=1` alone leaves the top open, so give it an `le` too. Without them the database refuses a longer text or a larger number when it is saved, which is a `500`. SQLite refuses only numbers of more than 64 bits.
+
+**NUL characters.** `validate()` and `request.validate()` refuse input that has a text with a NUL character (`\u0000`), which PostgreSQL can't store. That is a `422` that names the field, with the `messages()` key `nul_character`. A value that you read without a model, such as with `request.input()`, isn't checked: PostgreSQL refuses it when it is saved, which is a `400` without the field's name.
 
 ### Writing rules
 

@@ -94,7 +94,7 @@ def extra_components() -> tuple[Component, ...]:
                     name="body",
                     label=gettext_noop("Formatted content"),
                     kind="richtext",
-                    default=(
+                    default=gettext_noop(
                         "### Tell your story\n\n"
                         "Use **bold**, *italics*, `inline code`, and "
                         "[safe links](/pages/about).\n\n"
@@ -128,7 +128,7 @@ def extra_components() -> tuple[Component, ...]:
                     name="label",
                     label=gettext_noop("Button label"),
                     kind="text",
-                    default="Get started",
+                    default=gettext_noop("Get started"),
                     required=True,
                 ),
                 Prop(name="url", label=gettext_noop("Button URL"), kind="url", default="#"),
@@ -200,7 +200,7 @@ def extra_components() -> tuple[Component, ...]:
                     name="title",
                     label=gettext_noop("Video title"),
                     kind="text",
-                    default="Embedded video",
+                    default=gettext_noop("Embedded video"),
                 ),
                 Prop(name="caption", label=gettext_noop("Caption"), kind="text", default=""),
                 Prop(
@@ -228,44 +228,61 @@ def extra_components() -> tuple[Component, ...]:
                     name="heading",
                     label=gettext_noop("Heading"),
                     kind="text",
-                    default="Get in touch",
+                    default=gettext_noop("Get in touch"),
                 ),
                 Prop(
                     name="description",
                     label=gettext_noop("Description"),
                     kind="textarea",
-                    default="Send us a message and we will get back to you soon.",
+                    default=gettext_noop("Send us a message and we will get back to you soon."),
                 ),
                 Prop(
                     name="submit_label",
                     label=gettext_noop("Submit label"),
                     kind="text",
-                    default="Send message",
+                    default=gettext_noop("Send message"),
                     required=True,
                 ),
                 Prop(
                     name="success_message",
                     label=gettext_noop("Success message"),
                     kind="text",
-                    default="Thanks! Your message has been received.",
+                    default=gettext_noop("Thanks! Your message has been received."),
                 ),
                 Prop(
                     name="fields",
                     label=gettext_noop("Form fields"),
                     kind="items",
                     default=(
-                        {"name": "name", "label": "Name", "kind": "text", "required": True},
-                        {"name": "email", "label": "Email", "kind": "email", "required": True},
+                        {
+                            "name": "name",
+                            "label": gettext_noop("Name"),
+                            "kind": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "email",
+                            "label": gettext_noop("Email"),
+                            "kind": "email",
+                            "required": True,
+                        },
                         {
                             "name": "message",
-                            "label": "Message",
+                            "label": gettext_noop("Message"),
                             "kind": "textarea",
                             "required": True,
                         },
                     ),
                     item_fields=(
-                        Prop(name="name", label=gettext_noop("Field key"), default="field"),
-                        Prop(name="label", label=gettext_noop("Label"), default="Field"),
+                        Prop(
+                            name="name",
+                            label=gettext_noop("Field key"),
+                            default="field",
+                            translate=False,
+                        ),
+                        Prop(
+                            name="label", label=gettext_noop("Label"), default=gettext_noop("Field")
+                        ),
                         Prop(
                             name="kind",
                             label=gettext_noop("Input type"),
@@ -313,9 +330,13 @@ def extra_components() -> tuple[Component, ...]:
                     name="items",
                     label=gettext_noop("Menu links"),
                     kind="items",
-                    default=({"label": "Home", "url": "/"},),
+                    default=({"label": gettext_noop("Home"), "url": "/"},),
                     item_fields=(
-                        Prop(name="label", label=gettext_noop("Link text"), default="Link"),
+                        Prop(
+                            name="label",
+                            label=gettext_noop("Link text"),
+                            default=gettext_noop("Link"),
+                        ),
                         Prop(name="url", label=gettext_noop("Link URL"), kind="url", default=""),
                     ),
                 ),

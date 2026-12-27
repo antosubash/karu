@@ -1,5 +1,6 @@
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import { AuthPage } from "../../components/AuthPage";
+import { LogoutButton } from "../../components/LogoutButton";
 import { useI18n } from "../../hooks/useI18n";
 
 export default function Create({ email }: { email: string }) {
@@ -10,9 +11,7 @@ export default function Create({ email }: { email: string }) {
     <AuthPage
       title={_("Check your mail")}
       links={
-        <Link href="/logout" method="delete" as="button" className="inline-flex min-h-11 cursor-pointer items-center text-accent underline">
-          {_("Log out")}
-        </Link>
+        <LogoutButton className="inline-flex min-h-11 cursor-pointer items-center text-accent underline" />
       }
     >
       <p className="m-0 wrap-anywhere text-ink-muted">

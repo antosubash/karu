@@ -39,9 +39,9 @@ async def index(request: Request) -> Response:
         except ValueError:
             entry_id = -1
 
-    col_filter = request.query_params.get("collection", "").replace("\x00", "").strip()
-    slug_filter = request.query_params.get("slug", "").replace("\x00", "").strip()
-    batch_filter = request.query_params.get("batch", "").replace("\x00", "").strip()
+    col_filter = request.query_params.get("collection", "").strip()
+    slug_filter = request.query_params.get("slug", "").strip()
+    batch_filter = request.query_params.get("batch", "").strip()
 
     if request.expects_json():
         snapshots = await list_snapshots(
@@ -95,6 +95,7 @@ async def index(request: Request) -> Response:
         {
             **_studio_nav(request, "snapshots"),
             "rows": rows,
+            "confirm_restore": _restore_confirmation(),
             "batches": batches,
             "paginator": paged,
             "collection_filter": col_filter,
@@ -144,10 +145,18 @@ async def store(request: Request) -> Response:
     return redirect(address("snapshots.index"), status=303)
 
 
+def _restore_confirmation() -> str:
+    return _(
+        "Restore this snapshot? A live entry stays online and readers see this version at once. "
+        "The entry is saved as it is now first."
+    )
+
+
 def _snapshot_payload(snap: ContentSnapshot) -> dict[str, Any]:
     data = serialize_snapshot(snap)
     data["reason_label"] = _(SNAPSHOT_REASON_LABELS.get(snap.reason, snap.reason))
     data["restore_url"] = address("restores.store", snap.id)
+    data["restore_confirm"] = _restore_confirmation()
     data["preview_url"] = address("snapshot_previews.show", snap.id)
     return data
 
@@ -162,14 +171,14 @@ async def _read_note_and_collection(request: Request) -> tuple[str, str]:
             raw_note = data.get("note")
             raw_col = data.get("collection")
             return (
-                raw_note.replace("\x00", "").strip()[:255] if isinstance(raw_note, str) else "",
-                raw_col.replace("\x00", "").strip() if isinstance(raw_col, str) else "",
+                raw_note.strip()[:255] if isinstance(raw_note, str) else "",
+                raw_col.strip() if isinstance(raw_col, str) else "",
             )
         return "", ""
     form = await request.form()
     raw_form_note = form.get("note")
     raw_form_col = form.get("collection")
     return (
-        raw_form_note.replace("\x00", "").strip()[:255] if isinstance(raw_form_note, str) else "",
-        raw_form_col.replace("\x00", "").strip() if isinstance(raw_form_col, str) else "",
+        raw_form_note.strip()[:255] if isinstance(raw_form_note, str) else "",
+        raw_form_col.strip() if isinstance(raw_form_col, str) else "",
     )

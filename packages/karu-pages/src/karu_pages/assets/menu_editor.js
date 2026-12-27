@@ -86,6 +86,23 @@
     }
   }
 
+  // A labelled field of a link, with room below it for what is wrong.
+  function addField(wrap, label, control, field, item) {
+    const error = document.createElement("p");
+    error.className = "kp-field-error";
+    error.id = `kp-${field}-error-${item.id}`;
+    control.id = `kp-${field}-${item.id}`;
+    label.htmlFor = control.id;
+    control.setAttribute("aria-describedby", error.id);
+    const clear = () => {
+      control.removeAttribute("aria-invalid");
+      error.textContent = "";
+    };
+    control.addEventListener("input", clear);
+    control.addEventListener("change", clear);
+    wrap.append(label, control, error);
+  }
+
   function renderItemRow(item, list, idx, depth) {
     const card = document.createElement("div");
     card.className = depth === 0 ? "kp-menu-item-card" : "kp-menu-child-card";
@@ -104,17 +121,9 @@
     labelInput.value = item.label || "";
     labelInput.addEventListener("input", () => {
       item.label = labelInput.value;
-      labelInput.removeAttribute("aria-invalid");
-      labelError.textContent = "";
       setDirty(true);
     });
-    const labelError = document.createElement("p");
-    labelError.className = "kp-field-error";
-    labelError.id = `kp-label-error-${item.id}`;
-    labelInput.id = `kp-label-${item.id}`;
-    lbl.htmlFor = labelInput.id;
-    labelInput.setAttribute("aria-describedby", labelError.id);
-    labelWrap.append(lbl, labelInput, labelError);
+    addField(labelWrap, lbl, labelInput, "label", item);
 
     const kindWrap = document.createElement("div");
     kindWrap.className = "kp-menu-field";
@@ -138,7 +147,7 @@
       setDirty(true);
       renderList();
     });
-    kindWrap.append(kindLbl, kindSelect);
+    addField(kindWrap, kindLbl, kindSelect, "kind", item);
 
     const destWrap = document.createElement("div");
     destWrap.className = "kp-menu-field kp-menu-field-wide";
@@ -171,11 +180,12 @@
           if (match) {
             item.label = match.title;
             labelInput.value = match.title;
+            labelInput.dispatchEvent(new Event("input"));
           }
         }
         setDirty(true);
       });
-      destWrap.append(destLbl, pageSelect);
+      addField(destWrap, destLbl, pageSelect, "page_slug", item);
     } else {
       destLbl.textContent = labels.url || "URL";
       const urlInput = document.createElement("input");
@@ -187,7 +197,7 @@
         item.url = urlInput.value;
         setDirty(true);
       });
-      destWrap.append(destLbl, urlInput);
+      addField(destWrap, destLbl, urlInput, "url", item);
     }
 
     row.append(labelWrap, kindWrap, destWrap);
@@ -295,20 +305,33 @@
     });
   }
 
+  // Say at a field what is wrong with it.
+  function markField(field, item, message) {
+    const input = document.getElementById(`kp-${field}-${item.id}`);
+    if (!input) return null;
+    input.setAttribute("aria-invalid", "true");
+    document.getElementById(`kp-${field}-error-${item.id}`).textContent = message;
+    return input;
+  }
+
   // Mark every link without a label where it is, and say whether there was one.
   function markMissingLabels() {
     const all = state.items.flatMap((item) => [item, ...(item.children || [])]);
     const missing = all.filter((item) => !(item.label || "").trim());
-    for (const item of missing) {
-      const input = document.getElementById(`kp-label-${item.id}`);
-      if (!input) continue;
-      input.setAttribute("aria-invalid", "true");
-      document.getElementById(`kp-label-error-${item.id}`).textContent =
-        labels.label_required || "Give this link a label.";
-    }
-    const first = missing.length && document.getElementById(`kp-label-${missing[0].id}`);
-    if (first) first.focus();
+    const message = labels.label_required || "Give this link a label.";
+    const marked = missing.map((item) => markField("label", item, message));
+    if (marked[0]) marked[0].focus();
     return missing.length > 0;
+  }
+
+  // Mark the field the server refused, named like "items.2.children.0.url".
+  function markRefused(sent, path, message) {
+    const match = /^items\.(\d+)(?:\.children\.(\d+))?\.(\w+)$/.exec(path || "");
+    if (!match) return;
+    let item = sent[match[1]];
+    if (item && match[2] !== undefined) item = (item.children || [])[match[2]];
+    const input = item && markField(match[3], item, message);
+    if (input) input.focus();
   }
 
   async function saveMenu() {
@@ -321,9 +344,13 @@
       }
       return;
     }
+    for (const input of listEl.querySelectorAll("[aria-invalid]")) input.removeAttribute("aria-invalid");
+    for (const note of listEl.querySelectorAll(".kp-field-error")) note.textContent = "";
     state.saving = true;
     setDirty(state.dirty);
     showError("");
+    // The list as sent: links can be moved while the request is on its way.
+    const sent = state.items.map((item) => ({ ...item, children: [...(item.children || [])] }));
     try {
       const res = await fetch(urls.save, {
         method: "PUT",
@@ -343,6 +370,7 @@
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
+        markRefused(sent, payload.field, payload.error);
         throw new Error(payload.error || labels.save_failed || "Could not save changes");
       }
       state.menu.name = payload.name || state.menu.name;

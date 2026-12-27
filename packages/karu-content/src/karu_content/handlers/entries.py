@@ -28,13 +28,14 @@ from karu_content.entry_fields import (
     taken_slug,
     typed_slug,
 )
-from karu_content.events import EntryPublished, emit
+from karu_content.events import EntryDeleted, EntryPublished, EntryUpdated, emit
 from karu_content.languages import read_locale, translations_of, used_locales
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.media import media_context
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.newsletter import create_issue_from_entry
 from karu_content.publishing import publish_entry, unpublish_entry
+from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.snapshots import (
     create_snapshot,
@@ -101,7 +102,6 @@ async def index(request: Request) -> Response:
         status_filter = ""
 
     if q:
-        q = q.replace("\x00", "")
         stmt = stmt.where(
             sa.or_(
                 ContentEntry.title.icontains(q, autoescape=True),
@@ -208,18 +208,18 @@ async def store(request: Request) -> Response:
     async with db.session(read_only=True) as session:
         source = await source_of_translation(session, str(form.get("translation_of") or ""))
     draft_key = new_draft_key(collection, source)
-    title = str(form.get("title") or "").replace("\x00", "").strip()
-    raw_slug = str(form.get("slug") or "").replace("\x00", "").strip() or title
+    title = str(form.get("title") or "").strip()
+    raw_slug = str(form.get("slug") or "").strip() or title
     new_slug = typed_slug(raw_slug, keep=source)
-    summary = str(form.get("summary") or "").replace("\x00", "").strip()
+    summary = str(form.get("summary") or "").strip()
     body_format = str(form.get("body_format") or collection.default_format).strip()
     if body_format not in ("markdown", "blocks"):
         body_format = collection.default_format
-    body_markdown = str(form.get("body_markdown") or "").replace("\x00", "")
-    cover_raw = str(form.get("cover_image") or "").replace("\x00", "").strip()
+    body_markdown = str(form.get("body_markdown") or "")
+    cover_raw = str(form.get("cover_image") or "").strip()
     publish_now = str(form.get("action") or "").strip() == "publish"
-    publish_at_raw = str(form.get("publish_at") or "").replace("\x00", "").strip()
-    raw_tags = str(form.get("tags") or "").replace("\x00", "")
+    publish_at_raw = str(form.get("publish_at") or "").strip()
+    raw_tags = str(form.get("tags") or "")
     tag_names = split_tags(raw_tags)
 
     raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
@@ -385,21 +385,21 @@ async def update(request: Request) -> Response:
                 raise NotFoundError(_("Entry not found."))
             collection = settings.collection(entry.collection_slug) or settings.collections[0]
 
-            title = str(form.get("title") or "").replace("\x00", "").strip()
-            raw_slug = str(form.get("slug") or "").replace("\x00", "").strip() or title
+            title = str(form.get("title") or "").strip()
+            raw_slug = str(form.get("slug") or "").strip() or title
             new_slug = typed_slug(raw_slug, keep=entry)
-            summary = str(form.get("summary") or "").replace("\x00", "").strip()
-            raw_locale = str(form.get("locale") or "").replace("\x00", "").strip()
+            summary = str(form.get("summary") or "").strip()
+            raw_locale = str(form.get("locale") or "").strip()
             # A language stored before it was checked doesn't stop a save.
             unchanged = raw_locale in ("", entry.locale)
             locale = entry.locale if unchanged else read_locale(raw_locale)
             body_format = str(form.get("body_format") or entry.body_format).strip()
             if body_format not in ("markdown", "blocks"):
                 body_format = entry.body_format
-            body_markdown = str(form.get("body_markdown") or "").replace("\x00", "")
-            cover_raw = str(form.get("cover_image") or "").replace("\x00", "").strip()
-            publish_at_raw = str(form.get("publish_at") or "").replace("\x00", "").strip()
-            raw_tags = str(form.get("tags") or "").replace("\x00", "")
+            body_markdown = str(form.get("body_markdown") or "")
+            cover_raw = str(form.get("cover_image") or "").strip()
+            publish_at_raw = str(form.get("publish_at") or "").strip()
+            raw_tags = str(form.get("tags") or "")
             tag_names = split_tags(raw_tags)
 
             raw_custom = {f.name: form.get(f"field_{f.name}") for f in collection.fields}
@@ -464,6 +464,7 @@ async def update(request: Request) -> Response:
                 author_id=actor_id,
                 max_snapshots=settings.max_snapshots_per_entry,
             )
+            old_address = public_address(entry)
             entry.title = title[:255]
             entry.slug = new_slug
             entry.summary = summary
@@ -477,6 +478,8 @@ async def update(request: Request) -> Response:
             entry.reading_minutes = estimate_reading_minutes(body_markdown)
             await sync_entry_tags(session, entry.id, tag_names)
             await session.flush()
+            await remember_move(session, entry, old_address)
+            updated = EntryUpdated(entry.id, entry.collection_slug, entry.slug, entry.title)
     except UniqueViolationError:
         async with db.session(read_only=True) as session:
             entry = await session.get(ContentEntry, entry_id)
@@ -503,7 +506,11 @@ async def update(request: Request) -> Response:
 
     mark_saved(request, f"entry:{entry_id}")
     await bump_content_cache_generation()
-    return await _after_saving(request, entry_id, action)
+    try:
+        return await _after_saving(request, entry_id, action)
+    finally:
+        # Last, so that a listener that fails never stops what the button asked for.
+        await emit(updated)
 
 
 async def _after_saving(request: Request, entry_id: int, action: str) -> Response:
@@ -520,6 +527,8 @@ async def _after_saving(request: Request, entry_id: int, action: str) -> Respons
         return redirect(address("issues.edit", issue.id), status=303)
     elif action == "visual":
         return redirect(address("entries.blocks.edit", entry_id), status=303)
+    elif action == "preview":
+        return redirect(address("entry_previews.show", entry_id), status=303)
     return redirect(address("entries.edit", entry_id), status=303)
 
 
@@ -542,9 +551,11 @@ async def destroy(request: Request) -> Response:
             max_snapshots=settings.max_snapshots_per_entry,
             detach_entry=True,
         )
+        deleted = EntryDeleted(entry.id, entry.collection_slug, entry.slug)
         await session.delete(entry)
         await session.flush()
     await bump_content_cache_generation()
+    await emit(deleted)
     request.session.flash(
         "studio_notice",
         _("Entry deleted. A backup snapshot was saved in Snapshots."),

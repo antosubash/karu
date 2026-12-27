@@ -354,6 +354,8 @@ TeamsPackage(
 | Option | Default | What it says |
 | --- | --- | --- |
 | `home` | `"/teams/{team}/members"` | Where people go who made, chose or joined a team. It is a path of your app |
+| `links` | `()` | Your app's links for the menu at the top of these pages, each a label and a path, such as `(("Notifications", "/notifications"),)`. Signed-in people see them. Mark a label with `gettext_noop()` to have it translated |
+| `home_label` | `"Overview"` | What the tab to `home` is called on a team's pages, when `home` is a page of yours |
 | `can_create` | `is_verified` | Who may make a team: a function that gets the user, or an `Ability` such as `can(...)`. By default everyone who is signed in, and if your user model is a `MustVerifyEmail`, only with a verified address. `no_one` from `karu_teams` switches it off |
 | `session` | `StartSession()` | The same as in your own middleware, if yours has a store of its own |
 | `pages` | `True` | `False` leaves all of these pages out. Then set `invitation_url` to a page of your own |

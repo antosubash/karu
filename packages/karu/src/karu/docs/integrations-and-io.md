@@ -48,7 +48,7 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
-- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, or startup fails for a private disk and warns for a public one (unless the setting is a full URL, which a CDN may map).
+- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. A disk's URLs are answered only where it is mounted: apps made by `karu new`, other than with `--api`, mount `public` with `mount_storage_routes(router, "public")` in `app/routes/web.py`, and an older app adds that line itself. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, or startup fails for a private disk and warns for a public one (unless the setting is a full URL, which a CDN may map).
 - **Nested roots:** by default `storage/app/public`, the root of `public`, is inside `storage/app`, the root of `local`. Keys under `public/` on the `local` disk are therefore the files of the `public` disk. Don't use them for private files, or set `STORAGE_LOCAL_ROOT` to a folder of its own.
 - **Your own disks:** pass `encrypter=` so the disk can sign URLs. The name you register it under (or `name=`) is part of the signature, so a URL signed for one disk is refused by the other. A disk that you mount or sign with but don't register needs `name=` for this.
 - **Content types:** a local disk has nowhere to keep the `content_type` given to `put()`, `put_stream()` or a signed upload, so it serves files by their extension. Use a key with the right extension.
@@ -246,7 +246,7 @@ Use `Email.view(template, data)` to render an HTML body from `app.views` and `Em
 
 `branded_html(title, content)` puts `content` in a card under your brand's name, with the light colors of the brand and the current language and direction. Plain strings are escaped; pass `Markup` for HTML.
 
-`notice_html(title, intro, outro, button=..., url=...)` returns a whole mail with a button, as Karu's own verification and reset mails have. It escapes its texts, and also takes `brand=`.
+`notice_html(title, intro, outro, button=..., url=...)` returns a whole mail with a button, as Karu's own verification and reset mails have. It escapes its texts, and also takes `brand=` and `link_hint=`, the line above the plain address.
 
 Transports exported by `karu.mail`:
 
@@ -352,7 +352,7 @@ class OrderShipped(Notification, ShouldQueue):
         return {"order_id": self.order_id}
 ```
 
-- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`, `push` (see [below](#push-notifications)).
+- **Built-in channels:** `mail`, `database` (lazy `karu.db`; `make:notification` adds the migration of its table, or run `make:migration create_notifications_table`), `broadcast`, `push` (see [below](#push-notifications)).
 - **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`. A channel needs an async `send(notifiable, notification)`; add `prepare_queued(notifiable, notification)`, returning a JSON-safe dict, and `send_queued(payload)` to support `ShouldQueue`. Use this for text messages, chat, and other services.
 - **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.
 
@@ -454,8 +454,8 @@ result = await app.search.query("articles", "python").where("tag", "guide").face
 - **Engines** (`SEARCH_DRIVER`, or `Options(search_engine=...)` to pass arguments):
   - `NullSearchEngine` (`null`, the default) stores and finds nothing.
   - `MemorySearchEngine` (`memory`) keeps documents in the process, for tests and development.
-  - `DatabaseSearchEngine` (`database`) uses your own database. Add `search_documents_migration()` to your migrations. Text search uses PostgreSQL's full-text search with an index, or `LIKE` on SQLite. For another language pass the same `language="german"` to the migration and the engine. Only the first 200,000 characters of a document are searched.
-  - `PgVectorSearchEngine` (`pgvector`) ranks by similarity on PostgreSQL. Add `pgvector_documents_migration(dimensions=...)`, which also enables the `vector` extension; the database user needs permission for that if it isn't enabled yet. Each document needs an `embedding`, or pass an `embedder` function that turns text into one. A query with only text is embedded too. A query with both text and a `vector` returns the documents that contain the text, closest first. Hits don't include the embedding. The migration creates no HNSW or IVFFlat index; one that you add needs PostgreSQL 17 or later, because equally close documents are also sorted by id.
+  - `DatabaseSearchEngine` (`database`) uses your own database. Add `search_documents_migration()` to your migrations, directly in the `MIGRATIONS` tuple: in a module of its own under `app/database/migrations/`, the migration has to be named after the file. Text search uses PostgreSQL's full-text search with an index, or `LIKE` on SQLite. For another language pass the same `language="german"` to the migration and the engine. Only the first 200,000 characters of a document are searched.
+  - `PgVectorSearchEngine` (`pgvector`) ranks by similarity on PostgreSQL. Add `pgvector_documents_migration(dimensions=...)`, which also enables the `vector` extension; the database user needs permission for that if it isn't enabled yet. Each document needs an `embedding`, or pass an `embedder` function that turns text into one. A query with only text is embedded too. A query with both text and a `vector` returns the documents that contain the text, closest first. Without either, it lists every document, as the other engines do. Hits don't include the embedding. The migration creates no HNSW or IVFFlat index; one that you add needs PostgreSQL 17 or later, because equally close documents are also sorted by id.
 - **Order of results:** best match first, with its `score` (higher is better), unless the query has an `order_by`. Scores of different engines can't be compared.
 - **Your own engine:** implement `SearchEngine`, store documents as `to_json_document()` returns them so that filters match, and pass it as `Options(search_engine=...)`.
 - **Sync suppression & CLI:** `with search.without_syncing_to_search():` (or `async with`) suppresses indexing in the current unit of work, such as a request or job. Queue jobs and background work started inside the block still sync. Built-in CLI commands: `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`.

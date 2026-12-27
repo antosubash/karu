@@ -41,6 +41,7 @@ from karu.scaffold._make_base import (
     write_new_file,
 )
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
+from karu.scaffold._make_test import guarded_test, sign_in_of
 from karu.scaffold._make_user import USER_FACTORY_STATES, USER_HINT, USER_METHODS, user_fields
 from karu.scaffold._registry import append_listener, export_class
 from karu.scaffold.make_extras import (
@@ -395,39 +396,46 @@ class MakeTestCommand(SimpleMake):
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         conftest = resolve_app_root(c.app) / "tests" / "conftest.py"
         shared = conftest.is_file() and "def client(" in conftest.read_text(encoding="utf-8")
-        stub = _stubs.TEST_WITH_CLIENT if shared and c.params["directory"] is None else _stubs.TEST
+        shared = shared and c.params["directory"] is None
         snake = snake.removeprefix("test_")
-        return stub.format(name=name, snake=snake, path=_tested_path(c, snake))
+        path, guard = _tested_route(c, snake)
+        if guard is not None:
+            root = resolve_app_root(c.app) if shared else None
+            return guarded_test(name, snake, path, guard, root=root)
+        stub = _stubs.TEST_WITH_CLIENT if shared else _stubs.TEST
+        return stub.format(name=name, snake=snake, path=path)
 
     def hint(self, name: str, snake: str) -> str | None:
         del name, snake
         return "Run it with: uv run pytest"
 
 
-def _tested_path(c: ConsoleContext, snake: str) -> str:
-    """The page or endpoint of the handler of that name, or ``/up`` when a test can't reach one.
+def _tested_route(c: ConsoleContext, snake: str) -> tuple[str, str | None]:
+    """The page or endpoint of the handler of that name, and the sign-in its route asks for.
 
-    A guard or a domain would fail a plain request, so such a route doesn't count.
+    The path is ``/up`` when a test can't reach the handler: a parameter or a domain would fail a
+    plain request.
     """
     names = (snake, f"api_{snake}")
     modules = {f"app.handlers.{name}" for name in names}
-    paths = [
-        route.pattern.raw
+    routes = [
+        route
         for route in c.require_app()._router.routes
         if "GET" in route.methods
         and "{" not in route.pattern.raw
-        and not (route.domain or route.middleware)
+        and not route.domain
         and getattr(route.handler, "__module__", None) in modules
     ]
-    if paths:
-        return paths[0]
+    for route in routes:
+        if (guard := sign_in_of(route.middleware)) != "unknown":
+            return route.pattern.raw, guard
     handlers = resolve_app_root(c.app) / "app" / "handlers"
     if any((handlers / f"{name}.py").is_file() for name in names):
         c.warning(
-            f"The {snake} handler has no GET route without a parameter, middleware or domain, "
+            f"The {snake} handler has no GET route that a plain test can reach, "
             "so the test only requests /up."
         )
-    return "/up"
+    return "/up", None
 
 
 class MakeEventCommand(SimpleMake):
@@ -540,6 +548,10 @@ class MakeSeederCommand(SimpleMake):
 
     def default_dir(self, app_root: Path) -> Path:
         return database_dir(app_root / "app", "seeders")
+
+    def full_name(self, name: str) -> str:
+        # Not the model's own name, which the module imports to make its rows.
+        return f"{name.removesuffix('Seeder') or name}Seeder"
 
     def runtime_name(self, c: ConsoleContext, snake: str) -> str:
         del c

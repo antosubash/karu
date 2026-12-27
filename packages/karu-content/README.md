@@ -50,6 +50,8 @@ Options(
 
 `can_edit` says who may write. With karu-admin, `can_edit=karu_admin.is_member` lets in whoever `admin:grant` let in, so you need no column of your own.
 
+The names of collections and fields, `singular`, `description`, `placeholder` and the labels of select options are translated where they are shown. In an app with more languages, mark them with `gettext_noop` from `karu.i18n`, as in `label=gettext_noop("City guides")`, run `i18n:extract` and translate them.
+
 Run migrations to create the tables:
 
 ```bash
@@ -64,11 +66,13 @@ One network gets 20 attempts to sign in to the studio a minute, and 5 for one ac
 
 ## Saving
 
-Every button beside an entry (**Publish**, **Unpublish**, **Save snapshot**, **Send as Newsletter**, the visual page builder) and **Preview & Send** beside a newsletter issue save the form first. The studio warns before you leave a page with unsaved changes. **Unpublish** takes the entry offline even when a field can't be saved.
+Every button beside an entry (**Preview**, **Publish**, **Unpublish**, **Save snapshot**, **Send as Newsletter**, the visual page builder) and **Preview & Send** beside a newsletter issue save the form first. The studio warns before you leave a page with unsaved changes. **Unpublish** takes the entry offline even when a field can't be saved.
 
 What you type in an entry or issue form is also kept in this browser until it is saved. If your session has ended when you save, the studio keeps the form open: sign in again in a new tab and press the button again. After a closed tab or a crash, the form offers to restore your changes.
 
 Deleting an entry, an issue, a tag or a subscriber asks first.
+
+**Preview** shows an entry that isn't published on its public page, to signed-in editors only. There is no link to share it with others.
 
 ## Scheduling
 
@@ -82,9 +86,13 @@ Article, list and newsletter pages use the app's brand (`Options(brand=...)`) fo
 
 An entry page is in the language of the entry, and links its translations (the entries with the same slug). Lists, feeds and the Content Feed block show one language: the reader's, or the default one while the collection has nothing in theirs. `?locale=` asks a list or feed for another.
 
+Published entries and their lists are in the page builder's sitemap, `/pages/sitemap.xml`, unless `PagesPackage` has it turned off.
+
 A page of an entry names the editor who wrote it. For a collection with a byline field of its own, turn that off with `Collection(..., show_author=False)`.
 
 The video block plays from the hosts in `PagesPackage(allowed_embed_hosts=...)`: YouTube, Vimeo and Loom unless you set it. To change the list, register your own `PagesPackage` before `ContentPackage`.
+
+To link to an entry from a custom block or a page of your own, `entry_url("articles", "lisbon", locale=ctx.locale)` from `karu_content` gives its path in that language.
 
 ## Authoring modes
 
@@ -122,10 +130,12 @@ A newsletter made from an entry is in the entry's language, when the app has tha
 
 Entry and tag slugs hold the letters and digits of any script, so an Arabic title needs no Latin slug. Latin accents are dropped as before. The studio's tags field also splits at Arabic and East Asian commas.
 
+When the slug or language of a published entry changes, in the studio, by a sync or by a restore, its old address redirects to the new one. After upgrading, run `migrate`, which adds the table for this.
+
 ## Snapshots, rollback & caching
 
 - **Automatic snapshots:** Every Studio edit, visual block save, publish, unpublish, delete, and Markdown sync (`before_sync` batch) automatically captures a point-in-time snapshot (including Markdown, blocks, custom fields, and tags), capped per entry by `max_snapshots_per_entry` (default `50`). Restore any revision or roll back a full batch from `/content-studio/snapshots`, the Page Builder **History** tab, or the CLI.
-- **Restoring and publishing:** A restored revision also gets the status it had, so one saved while the entry was live is live again. Unpublishing cancels a planned publication, and a restored plan only counts if its moment is still ahead.
+- **Restoring and publishing:** A restore never takes a live entry offline. Restored onto a live entry, any revision is shown to readers at once, also one saved while it was a draft. An entry that is offline or deleted gets the status the revision had, so one saved while it was live is live again. Unpublishing cancels a planned publication, and a restored plan only counts if its moment is still ahead.
 - **Public SSR caching:** Public entry pages, collection indexes, tag filters, and RSS/Atom feeds are cached in `karu.cache` (`cache_ttl=300` by default; `0` disables) with weak `ETag` / `304 Not Modified` support and O(1) generation invalidation on every write, also of synced sections. An entry that shows a component with `cache=False` is not kept.
 
 ## Newsletter
@@ -138,6 +148,10 @@ In the studio, **Send me a test** mails an issue to your own address as readers 
 - **Queued idempotent delivery:** Dispatching an issue creates unique `(issue_id, subscriber_id)` delivery rows and runs `content.send_newsletter_issue` on `karu.queue`. Each job sends mails for about 30 seconds and then queues the next one, so an issue can have any number of subscribers and other jobs get their turn. `QUEUE_TIMEOUT` doesn't apply to it.
 - **No mail twice:** A delivery that fails, takes longer than 60 seconds or is interrupted counts as `failed` and is not sent again, because the mail may have arrived. If a worker is killed, the mail it was sending counts as failed after five minutes, and the issue then ends.
 - **Queue driver:** Use `QUEUE_DRIVER=database` or `redis` and run `queue:work`. The default `sync` driver sends the whole issue during the request, for at most an hour, and doesn't go on after a restart. If an issue stays `sending`, because its job failed for good or was lost, continue it with `queue:retry` or by dispatching `send_newsletter_issue(issue_id)` again. On `sync`, nothing looks again on its own: if the issue is still `sending` afterwards, dispatch it once more after five minutes.
+
+## Events
+
+`EntryPublished`, `EntryUnpublished`, `EntryUpdated` (a stored entry changed, also a draft), `EntryDeleted`, `EntriesSynced`, `ContentSnapshotRestored`, `SubscriberConfirmed`, `SubscriberUnsubscribed` and `NewsletterSent` are dispatched through the app's events. To keep a search index or another copy current, listen to the first four, and read the entry by its id to see whether it is published.
 
 ## CLI commands
 

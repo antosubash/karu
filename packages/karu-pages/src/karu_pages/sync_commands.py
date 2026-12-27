@@ -13,14 +13,17 @@ from karu.db import NotFoundError
 
 from karu_pages.blocks import is_valid_locale, normalize_locale, normalize_slug
 from karu_pages.bundle import import_limit_warnings
+from karu_pages.caching import warn_if_the_cache_is_not_shared
 from karu_pages.models import Page
-from karu_pages.settings import Settings
-from karu_pages.snapshots import (
+from karu_pages.restoring import (
     SnapshotRestoreError,
-    create_snapshot,
-    list_snapshots,
     restore_batch,
     restore_snapshot,
+)
+from karu_pages.settings import Settings
+from karu_pages.snapshots import (
+    create_snapshot,
+    list_snapshots,
     snapshot_all_pages,
 )
 from karu_pages.sync import (
@@ -193,6 +196,8 @@ class ImportPagesCommand:
                 f"Saved {report.snapshots_created} automatic backup snapshot(s) "
                 f"(batch: {report.batch_id}). Roll back with: pages:rollback {report.batch_id}"
             )
+        if not dry_run:
+            warn_if_the_cache_is_not_shared(c)
         return 0
 
 
@@ -304,6 +309,11 @@ class RollbackSnapshotCommand:
                 page, safety = await restore_snapshot(snapshot_id)
                 extra = f" (safety backup #{safety.id})" if safety is not None else ""
                 c.info(f"Restored '{page.title}' ({page.slug}) from snapshot #{target}{extra}.")
+                if page.has_unpublished_changes:
+                    c.info("It is live and has unpublished changes: publish to show them.")
+                elif not page.is_published:
+                    c.info("It is a draft: publish to put it online.")
+                warn_if_the_cache_is_not_shared(c)
                 return 0
 
             report = await restore_batch(target)
@@ -313,6 +323,9 @@ class RollbackSnapshotCommand:
                 f"Rolled back {len(report.restored)} page(s) from batch {report.batch_id}: "
                 f"{slugs_text}{extra}."
             )
+            if report.unpublished:
+                c.info(f"Live, with unpublished changes: {', '.join(report.unpublished)}.")
+            warn_if_the_cache_is_not_shared(c)
             return 0
         except (NotFoundError, SnapshotRestoreError) as exc:
             c.error(str(exc))

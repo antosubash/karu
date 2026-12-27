@@ -139,8 +139,19 @@ async def _render_footer(ctx: BlockContext) -> Markup:
 
 
 def chrome_components() -> tuple[Component, ...]:
-    """Return built-in ``navbar`` and ``footer`` components."""
+    """Return built-in ``navbar``, ``footer`` and ``languages`` components."""
     return (
+        Component(
+            type="languages",
+            label=gettext_noop("Language links"),
+            category=gettext_noop("Navigation"),
+            icon="languages",
+            description=gettext_noop(
+                "Links to the same page in its other languages. Shows once a second one is "
+                "published."
+            ),
+            template="pages::blocks/languages",
+        ),
         Component(
             type="navbar",
             label=gettext_noop("Navigation bar"),
@@ -156,6 +167,7 @@ def chrome_components() -> tuple[Component, ...]:
                     kind="text",
                     default="main",
                     placeholder="main",
+                    translate=False,
                 ),
                 Prop(
                     name="brand_mode",

@@ -6,6 +6,7 @@ import hashlib
 from typing import Any
 
 from karu import require_app, services_of
+from karu.console import ConsoleContext
 from karu.web import Request, Response
 
 from karu_pages.settings import Settings
@@ -18,7 +19,7 @@ def _page_cache_key(generation: int, locale: str, slug: str) -> str:
 
 
 def _sitemap_cache_key(generation: int) -> str:
-    return f"karu_pages:v{generation}:sitemap"
+    return f"karu_pages:v{generation}:sitemap-entries"
 
 
 async def current_generation() -> int:
@@ -43,6 +44,20 @@ async def bump_cache_generation() -> None:
     from karu_pages.chrome_cache import bump_chrome_cache_generation
 
     await bump_chrome_cache_generation()
+
+
+def warn_if_the_cache_is_not_shared(c: ConsoleContext) -> None:
+    """Say, after a command changed what visitors see, that other processes may not know yet."""
+    app = require_app("karu_pages")
+    settings = services_of(Settings)
+    ttl = max(settings.cache_ttl, settings.effective_chrome_cache_ttl)
+    if ttl <= 0 or app.options.cache_stores is not None or app.config.cache.driver != "memory":
+        return
+    c.warning(
+        f"A running server can show what it had for up to {ttl} seconds: it keeps its own copy, "
+        "because CACHE_DRIVER is 'memory'. Set CACHE_DRIVER=database (with cache_migration()) or "
+        "redis, or restart the server."
+    )
 
 
 async def get_cached_page(slug: str, locale: str) -> dict[str, Any] | None:
@@ -72,7 +87,7 @@ async def put_cached_page(
 
 
 async def get_cached_sitemap() -> str | None:
-    """Return the cached sitemap XML if caching is enabled and present."""
+    """Return the cached pages' part of the sitemap if caching is enabled and present."""
     ttl = services_of(Settings).cache_ttl
     if ttl <= 0:
         return None
@@ -82,7 +97,7 @@ async def get_cached_sitemap() -> str | None:
 
 
 async def put_cached_sitemap(body: str, *, generation: int) -> None:
-    """Store sitemap XML made from what was read after ``generation``, if caching is enabled."""
+    """Store the pages' part of the sitemap, read after ``generation``, if caching is enabled."""
     ttl = services_of(Settings).cache_ttl
     if ttl <= 0:
         return

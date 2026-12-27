@@ -90,6 +90,12 @@ _OFFER_TO_INSTALL = """() => {
 }"""
 
 
+_REFUSE_LOGOUT = """() => {
+  window.karuPwa ??= new EventTarget();
+  window.karuPwa.confirmLogout = async () => { window.asked = true; return false; };
+}"""
+
+
 def _run(target: Path, *command: str) -> None:
     done = subprocess.run(  # noqa: S603
         command, cwd=target, capture_output=True, text=True, timeout=120, check=False
@@ -154,6 +160,15 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         home = page.get_by_role("banner").get_by_role("link").first
         assert (await home.bounding_box())["y"] >= 47
         await under_a_notch(page)
+        if not ssr:  # a "no" to the question about unsent forms keeps the user logged in
+            await page.evaluate(_REFUSE_LOGOUT)
+            sent: list[str] = []
+            page.on("request", lambda request: sent.append(request.method))
+            await page.get_by_role("button", name="Log out").click()
+            await page.wait_for_function("window.asked === true")
+            await page.wait_for_timeout(500)
+            assert "DELETE" not in sent
+            await page.reload()
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").click()
 
@@ -392,4 +407,187 @@ async def test_an_iphone_is_told_how_to_install_a_new_app(
     await page.reload()
     await page.wait_for_function("window.karuPwa?.state.installByHand === false")
     assert await help_text.is_hidden()
+    assert not page_errors
+
+
+_TIMES_PAGE = """import { DateTime } from "../../components/DateTime";
+import { TextField } from "../../components/TextField";
+
+export default function Index() {
+  return (
+    <main>
+      <p id="starts">
+        <DateTime value="2027-05-01T07:00:00+00:00" />
+      </p>
+      <p id="day">
+        <DateTime value="2027-05-01" />
+      </p>
+      <TextField label="Starts" type="datetime-local" />
+    </main>
+  );
+}
+"""
+
+
+@pytest.mark.e2e
+async def test_a_react_app_shows_times_in_its_zone_and_names_it(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
+    (target / "resources/js/pages/Dashboard/Index.tsx").write_text(_TIMES_PAGE, encoding="utf-8")
+    with (target / ".env").open("a", encoding="utf-8") as env:
+        env.write("\nAPP_TIMEZONE=Europe/Vienna\n")
+    await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    device = await page.context.new_cdp_session(page)
+    await device.send("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+
+    async with _served(target) as (url, output):
+        await _signed_up(page, url, output)
+        assert await page.locator("#starts").inner_text() == "May 1, 2027, 9:00 AM GMT+2"
+        assert await page.locator("#day").inner_text() == "May 1, 2027"
+        field = page.get_by_label("Starts")
+        await page.get_by_text("Time in Europe/Vienna").wait_for()
+        assert await field.get_attribute("aria-describedby")
+    assert not page_errors
+
+
+async def _signed_up(page: Any, url: str, output: Path) -> None:
+    """Sign up and follow the mailed link, which ends on the dashboard."""
+    await page.goto(f"{url}/register")
+    for label, value in (
+        ("Name", "Ada"),
+        ("Email", "ada@example.com"),
+        ("Password", "correct horse"),
+        ("Password again", "correct horse"),
+    ):
+        await page.get_by_label(label, exact=True).fill(value)
+    await page.get_by_role("main").get_by_role("button", name="Sign up", exact=True).click()
+    await page.get_by_role("heading", name="Check your mail").wait_for()
+    await page.goto(await _mailed_link(output, "/verify-email/"))
+    await page.wait_for_url("**/dashboard")
+
+
+_KEPT_PAGE = """import { KeptNotice } from "../../components/KeptNotice";
+import { AccountMenu } from "../../components/AccountMenu";
+import { TextField } from "../../components/TextField";
+import { useKeptForm } from "../../hooks/useKeptForm";
+
+export default function Index() {
+  const form = useKeptForm("note", {
+    title: "", password: "", recovery_code: "hidden-code", account: { pin: "" }, tags: ["a"],
+  });
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); form.post("/dashboard"); }}>
+      <AccountMenu />
+      <KeptNotice show={form.restored} />
+      <TextField label="Title" value={form.data.title}
+        onChange={(e) => form.setData("title", e.target.value)} />
+      <TextField label="Secret word" type="password" value={form.data.password}
+        onChange={(e) => form.setData("password", e.target.value)} />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+"""
+
+
+@pytest.mark.e2e
+async def test_a_react_form_keeps_its_text_over_an_expired_session(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
+    (target / "resources/js/pages/Dashboard/Index.tsx").write_text(_KEPT_PAGE, encoding="utf-8")
+    routes = target / "app" / "routes" / "web.py"
+    routes.write_text(
+        routes.read_text(encoding="utf-8").replace(
+            """    router.get("/dashboard", dashboard.index).name("dashboard")
+""",
+            """    router.get("/dashboard", dashboard.index).name("dashboard")
+    router.post("/dashboard", dashboard.index)
+""",
+        ),
+        encoding="utf-8",
+    )
+    await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    title = page.get_by_label("Title")
+    notice = page.get_by_text("We kept what you typed.")
+
+    async def log_in() -> None:
+        await page.get_by_label("Email", exact=True).fill("ada@example.com")
+        await page.get_by_label("Password", exact=True).fill("correct horse")
+        await page.get_by_role("main").get_by_role("button", name="Log in").click()
+        await title.wait_for()
+
+    async with _served(target) as (url, output):
+        await _signed_up(page, url, output)
+        await title.fill("Yoga at nine")
+        await page.get_by_label("Secret word").fill("hunter2")
+        await page.context.clear_cookies()
+        await page.get_by_role("button", name="Send").click()
+        await page.get_by_role("heading", name="Log in").wait_for()
+        stored = await page.evaluate("JSON.stringify(sessionStorage)")
+        assert "Yoga at nine" in stored
+        assert "hunter2" not in stored and "hidden-code" not in stored
+        await log_in()
+        await notice.wait_for()
+        assert await title.input_value() == "Yoga at nine"
+        assert await page.get_by_label("Secret word").input_value() == ""
+
+        # Once it has arrived, nothing is kept.
+        await page.get_by_role("button", name="Send").click()
+        kept = "Object.keys(sessionStorage).some((key) => key.startsWith('karu:form:'))"
+        await page.wait_for_function(f"!{kept}")
+        await notice.wait_for(state="hidden")
+        await page.reload()
+        await title.wait_for()
+        assert await title.input_value() == ""
+        assert not await notice.is_visible()
+
+        # Logging out with something typed keeps nothing.
+        await title.fill("Not sent")
+        await page.get_by_role("button", name="Log out").click()
+        await page.get_by_role("link", name="Log in").wait_for()
+        assert not await page.evaluate(kept)
+    assert not page_errors
+
+
+_FOCUSED = "`${document.activeElement.tagName} ${document.activeElement.textContent.trim()}`"
+
+
+@pytest.mark.e2e
+async def test_a_react_app_keeps_the_keyboard_focus(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
+    await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+
+    async def focused(expected: str) -> None:
+        await page.wait_for_function(f"{_FOCUSED} === {expected!r}")
+
+    async with _served(target) as (url, _output):
+        await page.goto(f"{url}/login")
+        await page.keyboard.press("Tab")
+        await focused("BUTTON Skip to the content")
+        await page.keyboard.press("Enter")
+        await page.wait_for_function("document.activeElement.tagName === 'MAIN'")
+
+        # The button is disabled while it sends, and has the focus again after the answer.
+        await page.get_by_label("Email", exact=True).fill("ada@example.com")
+        await page.get_by_label("Password", exact=True).fill("wrong")
+        button = page.get_by_role("main").get_by_role("button", name="Log in")
+        await button.focus()
+        await page.keyboard.press("Enter")
+        await page.get_by_role("alert").get_by_text("These credentials").wait_for()
+        await focused("BUTTON Log in")
+
+        # A link that the next page doesn't have hands the focus to its heading.
+        await page.get_by_role("link", name="Forgot your password?").focus()
+        await page.keyboard.press("Enter")
+        await focused("H1 Forgot your password?")
     assert not page_errors

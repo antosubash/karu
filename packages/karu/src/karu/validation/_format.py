@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from datetime import datetime
 from typing import Any, get_args
 
 from pydantic import ValidationError as PydanticValidationError
@@ -13,6 +12,7 @@ from pydantic_core.core_schema import ErrorType
 from karu._internal.errors import ForbiddenError
 from karu.i18n._pydantic import translate_pydantic
 from karu.i18n._translate import tr
+from karu.validation._moments import Problem
 from karu.validation._typed import strip_union_labels
 from karu.validation.rule import FieldError, FieldRule
 
@@ -23,8 +23,8 @@ __all__ = [
     "is_blank_error",
     "model_labels",
     "model_rules",
-    "moment_message",
     "path_has_failed",
+    "problem_message",
     "run_phase_0",
 ]
 
@@ -85,8 +85,9 @@ def is_blank_error(err_type: str, value: Any) -> bool:
     return value is None and (err_type.endswith("_type") or err_type in _REFUSE_NONE)
 
 
-def moment_message(cls: Any, path: str, kind: str, value: datetime) -> str:
-    """Return the message for a date and time that can't be used."""
+def problem_message(cls: Any, problem: Problem) -> str:
+    """Return the message for a value that Karu refuses."""
+    path, kind, value = problem.path, problem.kind, problem.value
     labels = model_labels(cls)
     raw = call_hook(cls, "messages")
     messages = raw if isinstance(raw, Mapping) else {}
@@ -106,6 +107,8 @@ def moment_message(cls: Any, path: str, kind: str, value: datetime) -> str:
             time=f"{value:%H:%M}",
             date=value.date().isoformat(),
         )
+    if kind == "nul_character":
+        return tr("The {field} field must not contain a NUL character.", field=named)
     return tr("The {field} field is out of range.", field=named)
 
 

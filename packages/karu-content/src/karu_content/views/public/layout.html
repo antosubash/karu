@@ -14,8 +14,9 @@
   <script src="{{ vendor_asset('pages', 'runtime.js') }}" defer></script>
   {% for script in extra_scripts %}<script src="{{ vendor_asset(script.namespace, script.path) }}" defer></script>{% endfor %}
   {% endif %}
-  {% if rss_url %}<link rel="alternate" type="application/rss+xml" title="{{ collection.label }} RSS" href="{{ rss_url }}">{% endif %}
-  {% if atom_url %}<link rel="alternate" type="application/atom+xml" title="{{ collection.label }} Atom" href="{{ atom_url }}">{% endif %}
+  {% if rss_url %}<link rel="alternate" type="application/rss+xml" title="{{ _(collection.label) }} RSS" href="{{ rss_url }}">{% endif %}
+  {% if atom_url %}<link rel="alternate" type="application/atom+xml" title="{{ _(collection.label) }} Atom" href="{{ atom_url }}">{% endif %}
+  {% if page_head %}{{ page_head.render() }}{% endif %}
   {% block head %}{% endblock %}
 </head>
 <body{% if builder_styles %} class="kp-public-body"{% endif %}>
@@ -35,7 +36,7 @@
       </a>
       <nav class="kc-nav" aria-label="{{ _('Collections') }}">
         {% for col in collections %}
-          <a href="{{ route('content.public.' ~ col.slug ~ '.index') }}{% if list_locale and collection is defined and collection and collection.slug == col.slug %}?locale={{ list_locale | urlencode }}{% endif %}"{% if collection is defined and collection and collection.slug == col.slug %} class="is-active"{% endif %}>{{ col.label }}</a>
+          <a href="{{ route('content.public.' ~ col.slug ~ '.index') }}{% if list_locale and collection is defined and collection and collection.slug == col.slug %}?locale={{ list_locale | urlencode }}{% endif %}"{% if collection is defined and collection and collection.slug == col.slug %} class="is-active"{% endif %}>{{ _(col.label) }}</a>
         {% endfor %}
         {% if rss_url %}<a href="{{ rss_url }}">{{ _("RSS") }}</a>{% endif %}
         {% if atom_url %}<a href="{{ atom_url }}">{{ _("Atom") }}</a>{% endif %}

@@ -417,7 +417,7 @@ async def test_retries_backoff_timeout_unknown_fail_closed_and_events() -> None:
         isinstance(ev, JobFailed) and isinstance(ev.err, JobTimeoutError) for ev in seen_events
     )
 
-    # Unknown job fails closed directly into failed_jobs without retrying
+    # A job that no worker knows never runs, and ends up in the failed jobs
     await drv.flush_failed()
     unknown_env = JobEnvelope(
         id=uuid.uuid4().hex,
@@ -426,6 +426,9 @@ async def test_retries_backoff_timeout_unknown_fail_closed_and_events() -> None:
         max_tries=10,
     )
     await drv.push(unknown_env)
+    assert await worker.run() == 1
+    assert await drv.failed_jobs() == []  # it waits for a worker with newer code
+    clock.travel(timedelta(minutes=10))
     assert await worker.run() == 1
     assert await drv.size("default") == 0
     unknown_failed = await drv.failed_jobs()

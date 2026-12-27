@@ -42,9 +42,9 @@ In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/ma
 ## Features
 
 - **Drag-and-drop visual studio:** Drag components from the categorized palette onto the canvas, reorder blocks, and nest blocks inside `Section` and `Columns` slots.
-- **21 built-in responsive components:**
+- **22 built-in responsive components:**
   - **Layout:** `section`, `columns` (2 or 3 columns), `divider`, `synced-block`, `site-menu`
-  - **Navigation:** `navbar` (brand-aware responsive bar with 2-level `<details>` dropdowns & zero-JS mobile drawer), `footer` (multi-column navbars, bottom legal links, social links & `{year}`/`{brand}` copyright)
+  - **Navigation:** `navbar` (brand-aware responsive bar with 2-level `<details>` dropdowns & zero-JS mobile drawer), `languages` (links to the page's other languages), `footer` (multi-column navbars, bottom legal links, social links & `{year}`/`{brand}` copyright)
   - **Content:** `heading`, `text`, `richtext` (Markdown subset), `quote`, `faq` (zero-JS `<details>` accordion)
   - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
   - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (rate-limited submissions + honeypot, see [Contact form](#contact-form))
@@ -164,6 +164,27 @@ class BillingPackage:
 - **Conflict-safe:** Two packages registering the same component `type` fail fast at startup unless the override passes `replace=True`. Apps can also hide components with `extend(r).remove("faq")`.
 - **Automatic stylesheets:** Every `pages.stylesheet(ns, path)` is loaded in both the drag-and-drop studio and published public pages under the same strict CSP.
 
+Other addresses join the pages in `sitemap.xml` through a function, awaited each time the sitemap is asked for. List only what anyone may read:
+
+```python
+from karu import Registrar, require_app
+from karu_pages import SitemapEntry, extend
+
+
+async def product_addresses() -> list[SitemapEntry]:
+    urls = require_app("products").urls
+    return [
+        SitemapEntry(urls.route_path("products.show", p.slug), p.updated_at)
+        for p in await products_on_sale()
+    ]
+
+
+def register(r: Registrar) -> None:
+    extend(r).sitemap(product_addresses)
+```
+
+A new block gets its texts in the language of the page when the app offers that language (`APP_LOCALE`, or a folder under `locales/`): `karu-pages` ships Spanish and Arabic ones, and other catalogs can add more. Every text default is looked up, so mark the ones of your own components with `gettext_noop`, and set `translate=False` on a prop whose default is a key.
+
 ## Client-side rendered components (maps, charts, interactive widgets)
 
 Static pages ship **0 KB of JavaScript**. When a page includes a client-rendered component—like the built-in `map` or a third-party chart/calendar widget—`karu-pages` automatically loads its tiny `runtime.js` plus only the vendor scripts and stylesheets declared by the components used on that page (and always loads them inside the visual studio so dragging a widget onto the canvas mounts it live).
@@ -225,7 +246,7 @@ A bundle holds the pages (with their status, canonical URL, homepage mark, and h
 
 An import only fills in a canonical URL where a page has none. A bundle marks at most one homepage per language. An import gives the mark but never just removes it, and moves it only for a page that goes live (never with `create_only`). With `--published-only`, pages are exported as visitors see them. A published page with unpublished edits counts as changed, also when those edits match the bundle, so that an import updates what visitors see. An import stores only the images of the entries it writes. It never deletes them again: if it fails, the next import of the bundle reuses them.
 
-Redirects, form messages, snapshots and schedules are not in a bundle. A synced section has no drafts, so before an import replaces one it keeps the old one as a copy, and an import as drafts leaves existing sections, menus, and default live headers/footers alone. It also creates no `site-header` or `site-footer` section, which would show on live pages at once, and the report says which. A rollback brings back page content, not the sections or which page is the homepage. A snapshot of a published page with unpublished edits holds both copies, so a restore never publishes the edits. A snapshot taken by an earlier version holds only the draft, and restoring it publishes that draft. The web import is held to the app's upload limit (`max_upload_bytes` in the server settings), so import a site with many images with `pages:import`.
+Redirects, form messages, snapshots and schedules are not in a bundle. A synced section has no drafts, so before an import replaces one it keeps the old one as a copy, and an import as drafts leaves existing sections, menus, and default live headers/footers alone. It also creates no `site-header` or `site-footer` section, which would show on live pages at once, and the report says which. A rollback brings back page content, not the sections or which page is the homepage. A snapshot of a published page keeps what visitors saw, so a restore never publishes unpublished edits. The web import is held to the app's upload limit (`max_upload_bytes` in the server settings), so import a site with many images with `pages:import`.
 
 An import takes at most 500 pages, 500 synced sections, 1,000 images, 200 menus, 200 headers and footers, and 100 MB. **Check for problems** on the Import & export page lists the images that an export would leave out and what of it is over these limits, and `pages:export` warns about the same.
 
@@ -234,11 +255,14 @@ You can also run the full workflow from the web UI under `/builder/import` (**Im
 **Automatic content protection:**
 - Every save (`before_update`), publish/unpublish (`before_publish` / `before_unpublish`), deletion (`before_delete`), import overwrite (`before_import`), and rollback (`before_restore`) automatically records a point-in-time snapshot in `pages_snapshots` first.
 - Restoring a snapshot always snapshots the current live state first, so even a rollback is reversible—and deleted pages can be restored cleanly with their history intact.
+- A restore never takes a live page offline. A snapshot of a draft, or one made by an earlier version (which holds only one copy, usually the draft), comes back to a live page as unpublished changes, with the address and layout left as they are, and to any other page as a draft. The builder says which before you confirm. A planned publication stays planned, and publishes the draft as it is at that time.
 - Use `--as-draft` (CLI) or **Import all as draft for review** (UI) to stage synced changes in production before making them live.
 
 ## Page addresses
 
 A slug holds the letters and digits of any script, so a page titled `من نحن` gets `/pages/من-نحن`. Latin accents are dropped as before (`Café` becomes `cafe`). Slugs are stored in Unicode form NFC, and an address typed in another form finds the same page.
+
+Renaming a published page redirects its old address. The **Redirects** screen adds others, from one page address to another, under `public_path`. It saves a redirect only to a page that exists, and says when it replaces one or when the target isn't published yet.
 
 ## Serve pages on your own routes
 
@@ -275,12 +299,12 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `editor_path` | `"/builder"` | URL prefix for the page builder studio |
 | `public_path` | `"/pages"` | URL prefix for published pages (`None` disables built-in public routes) |
 | `components` | `()` | Custom `Component` definitions added to the palette |
-| `include_defaults` | `True` | Include the 21 built-in components |
+| `include_defaults` | `True` | Include the 22 built-in components |
 | `public_template` | `"pages::public/page"` | Jinja2 template wrapping rendered blocks on public and preview pages |
 | `max_snapshots_per_page` | `50` | Retention cap per page (`0` keeps all snapshots indefinitely) |
 | `media_disk` | `None` | Karu storage disk name for uploaded images (`None` uses the app's default disk) |
 | `max_upload_bytes` | `5242880` | Maximum uploaded image size in bytes (5 MB) |
-| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching) |
+| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching). See below |
 | `chrome_cache_ttl` | `None` | TTL in seconds for cached menus, headers, and footers (defaults to `max(cache_ttl, 3600)`, or `0` when `cache_ttl == 0`) |
 | `default_locale` | `"en"` | Default locale tag for new pages and public fallback |
 | `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/`. Remove the app's own `/` route first: two routes for one address stop startup |
@@ -290,6 +314,12 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `session` | `StartSession()` | Pass your app's `StartSession` if it uses a custom store or cookie settings |
 | `form_throttle` | `Throttle(10, 600, ...)` | How often one network may send contact forms (`None` for no limit) |
 | `form_notify` | `None` | Email address told about each contact form message |
+
+**More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, `chrome_cache_ttl` for menus, headers and footers, an hour or more by default), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`) or `redis`, so that every process sees a change at once. `file` does too, but only for processes on one host that share `CACHE_PATH`.
+
+Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that passed more than two minutes ago is refused: publish or unpublish the page instead.
+
+**Other languages.** Published pages with the same slug are versions of each other. With `mount_homepage`, the homepages of the languages are versions of each other instead, so mark each as the homepage. Such a page names its versions with `hreflang`, and the *Language links* block (in a page, or in the site header or footer) lets a reader switch. A draft is not a version, and a `noindex` page or one whose canonical URL points elsewhere is linked but not named with `hreflang`. A template of your own gets them as `alternates`.
 
 ## Contact form
 
@@ -322,6 +352,6 @@ Subscribe via `r.listen(...)` to react to page builder changes: `PageSaved`, `Pa
 ## What it brings
 
 - **Routes:** Builder routes under `editor_path` (all named `pages.*`, including Menus, Headers & Footers, Media, Synced Sections, Redirects, Form Submissions, Snapshots, and Sync/Import) and optional public routes under `public_path` (`{public_path}/{slug:path}`, `sitemap.xml`, signed `_preview/{page}`, `_media/{media}`, `_forms/{form_id}/{slug:path}`, plus optional `/` homepage).
-- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0004`).
+- **Tables:** `pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, and `pages_form_submissions` (`pages_0001` through `pages_0005`).
 - **Assets:** `pages.css`, `editor.css`, `editor.js`, `editor_safety.js`, `menu_editor.js`, `dashboard.js`, `runtime.js`, `map.css`, and `map.js`, served as versioned vendor assets under the `pages` namespace.
 - **Languages:** English and Spanish (`locales/`). In an app that offers Arabic, the header, footer and contact form texts of published pages are in Arabic too.

@@ -2,7 +2,7 @@
 {% macro team_heading(team, home, here) %}
 <h1>{{ team.name }}</h1>
 <nav class="teams-tabs" aria-label="{{ _('Team') }}">
-  {% if home %}<a href="{{ home }}">{{ _("Overview") }}</a>{% endif %}
+  {% if home %}<a href="{{ home }}">{{ home_label or _("Overview") }}</a>{% endif %}
   <a href="{{ route_path('teams.members.index', team.slug) }}"{% if here == "members" %} aria-current="page"{% endif %}>{{ _("Members") }}</a>
   <a href="{{ route_path('teams.settings.edit', team.slug) }}"{% if here == "settings" %} aria-current="page"{% endif %}>{{ _("Settings") }}</a>
 </nav>

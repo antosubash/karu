@@ -20,9 +20,8 @@ from karu.web import Request, Response, redirect
 from markupsafe import Markup
 
 from karu_pages.blocks import (
-    BlockValidationError,
     normalize_locale,
-    validate_prop_value,
+    sanitize_props,
     video_source_info,
 )
 from karu_pages.caching import (
@@ -43,7 +42,9 @@ from karu_pages.mounts import client_mount
 from karu_pages.richtext import render_richtext
 from karu_pages.settings import Settings
 from karu_pages.urls import address, full_address, page_public_url, public_address
+from karu_pages.versions import Version, page_versions
 
+_CURRENT_VERSIONS: ContextVar[tuple[Version, ...]] = ContextVar("karu_pages_versions", default=())
 _CURRENT_PAGE_SLUG: ContextVar[str] = ContextVar("karu_pages_current_slug", default="")
 _CURRENT_PAGE_LOCALE: ContextVar[str] = ContextVar("karu_pages_current_locale", default="")
 _CURRENT_PAGE_PATHS: ContextVar[frozenset[str]] = ContextVar(
@@ -257,10 +258,12 @@ async def _render_page_with_types(
     settings = services_of(Settings)
     blocks = (page.blocks or []) if preview else page.live_blocks
     rendered_types: set[str] = set()
+    versions = await page_versions(page)
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
     types_tok = _RENDERED_TYPES.set(rendered_types)
     all_paths = _menu_paths(page.slug, page.locale, page)
     paths_tok = _CURRENT_PAGE_PATHS.set(frozenset(all_paths))
+    versions_tok = _CURRENT_VERSIONS.set(versions)
     try:
         # The blocks' own texts are in the page's language, whoever asks: the page is cached
         # and shared. A language the app lacks leaves a default one.
@@ -279,6 +282,7 @@ async def _render_page_with_types(
             )
             rendered_types.update(chrome_types)
     finally:
+        _CURRENT_VERSIONS.reset(versions_tok)
         _CURRENT_PAGE_PATHS.reset(paths_tok)
         _RENDERED_TYPES.reset(types_tok)
         _CURRENT_PAGE_LOCALE.reset(loc_tok)
@@ -300,9 +304,18 @@ async def _render_page_with_types(
             page_og_image=page.og_image if preview else page.live_og_image,
             page_noindex=bool(page.noindex),
             canonical_url=page.canonical_url or ("" if request is None else full_address(page)),
+            alternates=() if preview or request is None else _alternates(page, versions),
             rendered_types=rendered_types,
         )
     return resp, rendered_types
+
+
+def _alternates(page: Page, versions: Sequence[Version]) -> tuple[Version, ...]:
+    """Return the versions to name with ``hreflang``: the page's own among them, or none."""
+    listed = tuple(version for version in versions if version.address)
+    if len(listed) < 2 or not any(version.locale == page.locale for version in listed):
+        return ()
+    return listed
 
 
 async def render_page_response(
@@ -575,7 +588,7 @@ async def _render_known_block(
 
     raw_id = raw_block.get("id")
     block_id = raw_id if isinstance(raw_id, str) and raw_id else ""
-    clean_props: Mapping[str, Any] = _sanitize_render_props(component, raw_block.get("props"))
+    clean_props: Mapping[str, Any] = sanitize_props(component, raw_block.get("props"))
     raw_slots = raw_block.get("slots")
     clean_slots: Mapping[str, Any] = raw_slots if isinstance(raw_slots, Mapping) else {}
 
@@ -684,6 +697,7 @@ async def _invoke_component(
             "form_state": form_state,
             "home_url": _home_url(),
             "current_paths": _CURRENT_PAGE_PATHS.get(),
+            "language_versions": _CURRENT_VERSIONS.get(),
         },
     )
     return Markup(html)  # noqa: S704 - Jinja2 autoescaped template output
@@ -699,18 +713,3 @@ def _split_paragraphs(text: str) -> list[str]:
     return (
         [chunk.strip() for chunk in normalized.split("\n\n") if chunk.strip()] if normalized else []
     )
-
-
-def _sanitize_render_props(component: Component, raw_props: Any) -> dict[str, Any]:  # noqa: ANN401
-    if not isinstance(raw_props, Mapping):
-        return component.default_props()
-    cleaned: dict[str, Any] = {}
-    for prop in component.props:
-        if prop.name in raw_props:
-            try:
-                cleaned[prop.name] = validate_prop_value(prop, raw_props[prop.name], component.type)
-                continue
-            except BlockValidationError:
-                pass
-        cleaned[prop.name] = prop.default_value()
-    return cleaned

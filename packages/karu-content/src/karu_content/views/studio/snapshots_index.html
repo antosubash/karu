@@ -5,6 +5,7 @@
   <div>
     <h1>{{ _("Snapshots & Rollback") }}</h1>
     <p class="kc-muted">{{ _("Automatic point-in-time backups taken before edits, publishes, deletes, syncs, and restores. Restoring always takes a safety snapshot first.") }}</p>
+    <p class="kc-muted">{{ _("A restore never takes a live entry offline: readers see the restored version at once.") }}</p>
   </div>
   <form class="kc-search" method="post" action="{{ route('content.snapshots.store_all') }}">
     <input type="hidden" name="_token" value="{{ csrf_token() }}">
@@ -24,7 +25,7 @@
   <select name="collection" class="kc-select" aria-label="{{ _('Collection') }}">
     <option value="">{{ _("All collections") }}</option>
     {% for col in collections %}
-      <option value="{{ col.slug }}"{% if collection_filter == col.slug %} selected{% endif %}>{{ col.label }}</option>
+      <option value="{{ col.slug }}"{% if collection_filter == col.slug %} selected{% endif %}>{{ _(col.label) }}</option>
     {% endfor %}
   </select>
   <input class="kc-input" aria-label="{{ _('Filter by slug…') }}" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">
@@ -49,7 +50,7 @@
       <p class="kc-muted">{{ batch.count }} {{ _("entry(s)") }}: {{ batch.slugs | join(", ") }}</p>
       <div class="kc-actions">
         <a class="kc-btn" href="{{ route('content.snapshots.index') }}?batch={{ batch.batch_id | urlencode }}">{{ _("Inspect") }}</a>
-        <form method="post" action="{{ route('content.batch_restores.store', batch.batch_id) }}" class="kc-inline-form">
+        <form method="post" action="{{ route('content.batch_restores.store', batch.batch_id) }}" class="kc-inline-form" data-confirm="{{ _('Restore every entry of this set? Live entries stay online and readers see these versions at once.') }}">
           <input type="hidden" name="_token" value="{{ csrf_token() }}">
           <button type="submit" class="kc-btn kc-btn-primary">{{ _("Roll back batch") }}</button>
         </form>
@@ -100,7 +101,7 @@
       <td>
         <div class="kc-actions">
           <a class="kc-btn" href="{{ row.preview_url }}" target="_blank" rel="noopener">{{ _("Preview") }}</a>
-          <form method="post" action="{{ route('content.restores.store', row.snapshot.id) }}" class="kc-inline-form">
+          <form method="post" action="{{ route('content.restores.store', row.snapshot.id) }}" class="kc-inline-form" data-confirm="{{ confirm_restore }}">
             <input type="hidden" name="_token" value="{{ csrf_token() }}">
             <button type="submit" class="kc-btn kc-btn-primary">{{ _("Restore") }}</button>
           </form>

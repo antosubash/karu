@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from karu._internal.json import encode_json_str
+from karu._internal.strings import lower_text
 from karu.db._search_clauses import coerce_vector_literal, validate_vector_metric
 from karu.db.types import RawExpr, raw
 
@@ -177,7 +178,7 @@ def _words_query(language: str, param: str) -> str:
 
 def _lower_words(query: str) -> list[str]:
     """Return distinct lowercased words from ``query`` in original order."""
-    return list(dict.fromkeys(word.lower() for word in query.split()))
+    return list(dict.fromkeys(lower_text(word) for word in query.split()))
 
 
 def _each_word(words: list[str]) -> tuple[str, dict[str, str]]:

@@ -9,7 +9,7 @@
 <div class="kc-toolbar">
   <div>
     <p class="kc-back"><a href="{{ route('content.index') }}"><span class="kc-back-arrow" aria-hidden="true"></span> {{ _("All entries") }}</a></p>
-    <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ collection.label }}</span>{% if entry and not entry.is_published and entry.publish_at %} <span class="kc-badge">{{ _("Scheduled for {when}").format(when=entry.publish_at|strftime("%Y-%m-%d %H:%M %Z")) }}</span>{% endif %}</h1>
+    <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ _(collection.label) }}</span>{% if entry and not entry.is_published and entry.publish_at %} <span class="kc-badge">{{ _("Scheduled for {when}").format(when=entry.publish_at|strftime("%Y-%m-%d %H:%M %Z")) }}</span>{% endif %}</h1>
   </div>
   {% if entry %}
   <div class="kc-actions">
@@ -18,6 +18,7 @@
       {% if public_url %}<a class="kc-btn" href="{{ public_url }}">{{ _("View live") }}</a>{% endif %}
       <button type="submit" form="entry-form" name="action" value="unpublish" formnovalidate class="kc-btn">{{ _("Unpublish") }}</button>
     {% else %}
+      <button type="submit" form="entry-form" name="action" value="preview" class="kc-btn">{{ _("Preview") }}</button>
       <button type="submit" form="entry-form" name="action" value="publish" class="kc-btn kc-btn-primary">{{ _("Publish") }}</button>
     {% endif %}
     <a class="kc-btn" href="{{ route('content.snapshots.index') }}?entry_id={{ entry.id }}">{{ _("Snapshots") }}</a>
@@ -94,7 +95,7 @@
     <h3>{{ _("Collection fields") }}</h3>
     {% for f in collection.fields %}
       <div class="kc-form-group{% if f.kind == 'checkbox' %} kc-check{% endif %}">
-        <label for="field_{{ f.name }}">{{ f.label }}{% if f.required %} *{% endif %}</label>
+        <label for="field_{{ f.name }}">{{ _(f.label) }}{% if f.required %} *{% endif %}</label>
         {% set fval = field_values.get(f.name, f.default) %}
         {% if f.kind == "textarea" %}
           <textarea id="field_{{ f.name }}" name="field_{{ f.name }}" class="kc-textarea">{{ fval }}</textarea>
@@ -102,13 +103,13 @@
           <select id="field_{{ f.name }}" name="field_{{ f.name }}" class="kc-select">
             <option value="">{{ _("Select...") }}</option>
             {% for opt_val, opt_label in f.options %}
-              <option value="{{ opt_val }}"{% if fval == opt_val %} selected{% endif %}>{{ opt_label }}</option>
+              <option value="{{ opt_val }}"{% if fval == opt_val %} selected{% endif %}>{{ _(opt_label) if opt_label else opt_val }}</option>
             {% endfor %}
           </select>
         {% elif f.kind == "checkbox" %}
           <input id="field_{{ f.name }}" type="checkbox" name="field_{{ f.name }}" value="1"{% if fval %} checked{% endif %}>
         {% else %}
-          <input id="field_{{ f.name }}" type="{{ 'number' if f.kind == 'number' else ('url' if f.kind == 'url' else 'text') }}" name="field_{{ f.name }}" value="{{ fval }}" placeholder="{{ f.placeholder }}" class="kc-input">
+          <input id="field_{{ f.name }}" type="{{ 'number' if f.kind == 'number' else ('url' if f.kind == 'url' else 'text') }}" name="field_{{ f.name }}" value="{{ fval }}" placeholder="{{ _(f.placeholder) if f.placeholder else '' }}" class="kc-input">
         {% endif %}
         {% if errors.get('field_' ~ f.name) %}<div class="kc-error">{{ errors['field_' ~ f.name] }}</div>{% endif %}
       </div>

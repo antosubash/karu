@@ -10,9 +10,11 @@ import httpx2
 import pytest
 
 from karu import inertia
+from karu._internal.errors import ForbiddenError, NotFoundError, model_not_found
 from karu.app import App
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
+from karu.db.errors import ForeignKeyViolationError, UniqueViolationError
 from karu.head import Head
 from karu.inertia import InertiaMiddleware, SSRClient
 from karu.options import Options, Routes
@@ -21,7 +23,7 @@ from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession
 from karu.testing import TestClient
 from karu.web import Request, Response, abort, redirect
-from karu.web.errors import Errors
+from karu.web.errors import Errors, HttpError
 
 _ROOT_VIEW = "<head>{{ inertia_head }}</head><body>{{ inertia_body }}</body>"
 
@@ -475,6 +477,81 @@ async def test_inertia_csrf_mismatch_redirects_back_with_error_and_flash(tmp_pat
             headers={"Accept": "text/html", "Referer": "http://localhost/form"},
         )
         plain_html.assert_status(419).assert_inertia("Error").where("status", 419)
+
+
+@pytest.mark.parametrize(
+    ("raised", "message"),
+    [
+        (ForeignKeyViolationError("FOREIGN KEY constraint failed"), "Other records still need"),
+        (UniqueViolationError("UNIQUE constraint failed"), "This already exists."),
+        (HttpError("It has bookings.", status_code=409), "It has bookings."),
+    ],
+)
+async def test_inertia_conflict_goes_back_to_the_page_with_a_message(
+    tmp_path: Path, raised: Exception, message: str
+) -> None:
+    async def form_page(request: Request) -> Response:
+        return await inertia.render("Form", {}, request=request)
+
+    async def remove(request: Request) -> Response:
+        raise raised
+
+    def routes(r: Router) -> None:
+        r.get("/form", form_page)
+        r.delete("/form", remove)
+
+    app = _app(tmp_path, routes)
+    visit = {"X-Inertia": "true", "X-Inertia-Version": "v1"}
+    async with TestClient(app) as client:
+        await client.get("/form", headers=visit)
+        refused = await client.delete(
+            "/form", headers={**visit, "Referer": "http://localhost/form"}, follow_redirects=False
+        )
+        refused.assert_status(303)
+        assert refused.headers["location"] == "http://localhost/form"
+
+        page = (await client.get("/form", headers=visit)).assert_ok().assert_inertia("Form")
+        [said] = page.props["errors"]["_conflict"]
+        assert said.startswith(message)
+        assert "constraint" not in said
+        page.flash("error", said)
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [ForbiddenError(), NotFoundError(), ForbiddenError("This action is unauthorized."),
+     model_not_found(Router)],
+    ids=["forbidden", "not-found", "policy", "model"],
+)  # fmt: skip
+async def test_a_reload_that_loses_access_says_so(tmp_path: Path, raised: Exception) -> None:
+    async def gone(request: Request) -> Response:
+        raise raised
+
+    app = _app(tmp_path, lambda r: r.get("/classes", gone))
+    visit = {"X-Inertia": "true", "X-Inertia-Version": "v1"}
+    async with TestClient(app) as client:
+        reload = {**visit, "X-Inertia-Partial-Component": "Classes", "X-Inertia-Partial-Data": "x"}
+        (await client.get("/classes", headers=reload)).assert_inertia("Error").where(
+            "message", "You don't have access to this page, or it was removed."
+        )
+        opened = (await client.get("/classes", headers=visit)).assert_inertia("Error")
+        assert "removed" not in opened.props["message"]
+
+
+async def test_a_reload_keeps_the_apps_own_refusal(tmp_path: Path) -> None:
+    async def lapsed(request: Request) -> Response:
+        abort(403, "Your subscription has lapsed.")
+
+    app = _app(tmp_path, lambda r: r.get("/classes", lapsed))
+    reload = {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "v1",
+        "X-Inertia-Partial-Component": "Classes",
+    }
+    async with TestClient(app) as client:
+        (await client.get("/classes", headers=reload)).assert_inertia("Error").where(
+            "message", "Your subscription has lapsed."
+        )
 
 
 async def test_custom_error_renderer_still_wins_on_inertia_csrf_mismatch(tmp_path: Path) -> None:

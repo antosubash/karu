@@ -7,7 +7,14 @@ from karu_pages.blocks import (
     normalize_slug,
     validate_blocks,
 )
-from karu_pages.builder import PageBuilder, Preset, VendorStylesheet, extend
+from karu_pages.builder import (
+    PageBuilder,
+    Preset,
+    SitemapEntry,
+    SitemapSource,
+    VendorStylesheet,
+    extend,
+)
 from karu_pages.builtins import builtin_components
 from karu_pages.chrome import (
     get_footer,
@@ -62,16 +69,18 @@ from karu_pages.renderer import (
     render_page_response,
     render_snapshot_preview,
 )
+from karu_pages.restoring import (
+    BatchRestoreReport,
+    SnapshotRestoreError,
+    restore_batch,
+    restore_snapshot,
+)
 from karu_pages.richtext import render_richtext
 from karu_pages.rules import Rule, anyone, no_one
 from karu_pages.scheduling import ScheduleReport, run_scheduled_publications
 from karu_pages.snapshots import (
-    BatchRestoreReport,
-    SnapshotRestoreError,
     create_snapshot,
     list_snapshots,
-    restore_batch,
-    restore_snapshot,
     snapshot_all_pages,
 )
 from karu_pages.sync import (
@@ -116,6 +125,8 @@ __all__ = [
     "Rule",
     "ScheduleReport",
     "SiteChrome",
+    "SitemapEntry",
+    "SitemapSource",
     "Slot",
     "SnapshotRestoreError",
     "SnapshotRestored",

@@ -143,7 +143,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="text",
                     label=gettext_noop("Heading text"),
                     kind="text",
-                    default="Build pages visually",
+                    default=gettext_noop("Build pages visually"),
                     required=True,
                 ),
                 Prop(
@@ -182,7 +182,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="body",
                     label=gettext_noop("Content"),
                     kind="textarea",
-                    default=(
+                    default=gettext_noop(
                         "Write clear, focused copy here. Separate paragraphs with a blank line "
                         "to keep your page easy to scan."
                     ),
@@ -218,7 +218,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="quote",
                     label=gettext_noop("Quote"),
                     kind="textarea",
-                    default=(
+                    default=gettext_noop(
                         "Shipping new landing pages went from two days of deploys to ten minutes."
                     ),
                 ),
@@ -226,7 +226,10 @@ def builtin_components() -> tuple[Component, ...]:
                     name="author", label=gettext_noop("Author"), kind="text", default="Ada Lovelace"
                 ),
                 Prop(
-                    name="role", label=gettext_noop("Role"), kind="text", default="Head of Product"
+                    name="role",
+                    label=gettext_noop("Role"),
+                    kind="text",
+                    default=gettext_noop("Head of Product"),
                 ),
                 Prop(
                     name="align",
@@ -252,7 +255,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="heading",
                     label=gettext_noop("Heading"),
                     kind="text",
-                    default="Frequently asked questions",
+                    default=gettext_noop("Frequently asked questions"),
                 ),
                 Prop(
                     name="items",
@@ -260,15 +263,15 @@ def builtin_components() -> tuple[Component, ...]:
                     kind="items",
                     default=(
                         {
-                            "question": "How does the page builder work?",
-                            "answer": (
+                            "question": gettext_noop("How does the page builder work?"),
+                            "answer": gettext_noop(
                                 "Drag components onto the canvas, customize their properties, "
                                 "and publish."
                             ),
                         },
                         {
-                            "question": "Can we add our own components?",
-                            "answer": (
+                            "question": gettext_noop("Can we add our own components?"),
+                            "answer": gettext_noop(
                                 "Yes. Pass custom Component definitions to PagesPackage in "
                                 "bootstrap.py."
                             ),
@@ -279,13 +282,13 @@ def builtin_components() -> tuple[Component, ...]:
                             name="question",
                             label=gettext_noop("Question"),
                             kind="text",
-                            default="Question",
+                            default=gettext_noop("Question"),
                         ),
                         Prop(
                             name="answer",
                             label=gettext_noop("Answer"),
                             kind="textarea",
-                            default="Answer",
+                            default=gettext_noop("Answer"),
                         ),
                     ),
                 ),
@@ -343,25 +346,27 @@ def builtin_components() -> tuple[Component, ...]:
                     name="eyebrow",
                     label=gettext_noop("Eyebrow"),
                     kind="text",
-                    default="Welcome",
+                    default=gettext_noop("Welcome"),
                 ),
                 Prop(
                     name="heading",
                     label=gettext_noop("Headline"),
                     kind="text",
-                    default="A headline that says what you offer",
+                    default=gettext_noop("A headline that says what you offer"),
                 ),
                 Prop(
                     name="subheading",
                     label=gettext_noop("Subheading"),
                     kind="textarea",
-                    default="Say in a sentence or two what you offer and who it is for.",
+                    default=gettext_noop(
+                        "Say in a sentence or two what you offer and who it is for."
+                    ),
                 ),
                 Prop(
                     name="primary_label",
                     label=gettext_noop("Primary button"),
                     kind="text",
-                    default="Get started",
+                    default=gettext_noop("Get started"),
                 ),
                 Prop(
                     name="primary_url", label=gettext_noop("Primary URL"), kind="url", default="#"
@@ -370,7 +375,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="secondary_label",
                     label=gettext_noop("Secondary button"),
                     kind="text",
-                    default="Learn more",
+                    default=gettext_noop("Learn more"),
                 ),
                 Prop(
                     name="secondary_url",
@@ -414,7 +419,7 @@ def builtin_components() -> tuple[Component, ...]:
                     name="heading",
                     label=gettext_noop("Section heading"),
                     kind="text",
-                    default="Why choose us",
+                    default=gettext_noop("Why choose us"),
                 ),
                 Prop(
                     name="columns",
@@ -432,20 +437,20 @@ def builtin_components() -> tuple[Component, ...]:
                     kind="items",
                     default=(
                         {
-                            "title": "First reason",
-                            "body": "Describe one thing your visitors get.",
+                            "title": gettext_noop("First reason"),
+                            "body": gettext_noop("Describe one thing your visitors get."),
                             "link_label": "",
                             "link_url": "",
                         },
                         {
-                            "title": "Second reason",
-                            "body": "Describe another, in a sentence or two.",
+                            "title": gettext_noop("Second reason"),
+                            "body": gettext_noop("Describe another, in a sentence or two."),
                             "link_label": "",
                             "link_url": "",
                         },
                         {
-                            "title": "Third reason",
-                            "body": "Say what sets you apart.",
+                            "title": gettext_noop("Third reason"),
+                            "body": gettext_noop("Say what sets you apart."),
                             "link_label": "",
                             "link_url": "",
                         },
@@ -455,13 +460,13 @@ def builtin_components() -> tuple[Component, ...]:
                             name="title",
                             label=gettext_noop("Title"),
                             kind="text",
-                            default="Card title",
+                            default=gettext_noop("Card title"),
                         ),
                         Prop(
                             name="body",
                             label=gettext_noop("Description"),
                             kind="textarea",
-                            default="Card copy",
+                            default=gettext_noop("Card copy"),
                         ),
                         Prop(
                             name="link_label",
@@ -489,16 +494,19 @@ def builtin_components() -> tuple[Component, ...]:
                     label=gettext_noop("Metrics"),
                     kind="items",
                     default=(
-                        {"value": "99.9%", "label": "Uptime"},
-                        {"value": "< 15ms", "label": "Server render"},
-                        {"value": "0 KB", "label": "Public page JS"},
+                        {"value": "99.9%", "label": gettext_noop("Uptime")},
+                        {"value": "< 15ms", "label": gettext_noop("Server render")},
+                        {"value": "0 KB", "label": gettext_noop("Public page JS")},
                     ),
                     item_fields=(
                         Prop(
                             name="value", label=gettext_noop("Value"), kind="text", default="100%"
                         ),
                         Prop(
-                            name="label", label=gettext_noop("Label"), kind="text", default="Metric"
+                            name="label",
+                            label=gettext_noop("Label"),
+                            kind="text",
+                            default=gettext_noop("Metric"),
                         ),
                     ),
                 ),
@@ -516,19 +524,21 @@ def builtin_components() -> tuple[Component, ...]:
                     name="heading",
                     label=gettext_noop("Heading"),
                     kind="text",
-                    default="Ready to publish your next page?",
+                    default=gettext_noop("Ready to publish your next page?"),
                 ),
                 Prop(
                     name="body",
                     label=gettext_noop("Description"),
                     kind="textarea",
-                    default="Start with a template or drag blocks into place in seconds.",
+                    default=gettext_noop(
+                        "Start with a template or drag blocks into place in seconds."
+                    ),
                 ),
                 Prop(
                     name="button_label",
                     label=gettext_noop("Button label"),
                     kind="text",
-                    default="Start building",
+                    default=gettext_noop("Start building"),
                 ),
                 Prop(name="button_url", label=gettext_noop("Button URL"), kind="url", default="#"),
                 Prop(

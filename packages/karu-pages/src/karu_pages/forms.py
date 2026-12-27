@@ -187,21 +187,16 @@ async def submit_form_block(
     from karu import db
     from karu.web import TooManyAttemptsError, json_response
 
-    from karu_pages.blocks import BlockValidationError, validate_prop_value
+    from karu_pages.blocks import sanitize_props
     from karu_pages.events import FormSubmitted, emit
     from karu_pages.models import FormSubmission
 
     raw_props = block.get("props")
-    raw_map: Mapping[str, Any] = raw_props if isinstance(raw_props, Mapping) else {}
-    props: dict[str, Any] = dict(raw_map)
+    props: dict[str, Any] = dict(raw_props) if isinstance(raw_props, Mapping) else {}
     form_comp = services_of(Settings).registry.get("form")
-    if form_comp is not None and "fields" in raw_map:
-        fields_prop = next((p for p in form_comp.props if p.name == "fields"), None)
-        if fields_prop is not None:
-            try:
-                props["fields"] = validate_prop_value(fields_prop, raw_map["fields"], "form")
-            except BlockValidationError:
-                props["fields"] = fields_prop.default_value()
+    if form_comp is not None:
+        # The fields that the form shows are the ones that it accepts.
+        props["fields"] = sanitize_props(form_comp, raw_props).get("fields")
 
     async def accept(req: Request) -> Response:
         success_msg = str(

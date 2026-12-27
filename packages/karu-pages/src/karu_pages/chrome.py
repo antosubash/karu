@@ -36,6 +36,9 @@ _DEFAULT_SENTINEL = "__default__"
 _INCLUDE_DRAFT_MENUS: ContextVar[bool] = ContextVar("karu_pages_include_draft_menus", default=False)
 
 
+_PER_PAGE_TYPES = frozenset({"form", "languages"})
+
+
 def is_region(slug: str) -> bool:
     """Return whether a synced section with ``slug`` acts as a fallback site header or footer."""
     return _REGION.fullmatch(slug) is not None
@@ -317,7 +320,9 @@ async def _load_and_render_chrome(
     )
     registry = services_of(Settings).registry
     uncacheable = not all(registry.cacheable(name) for name in rendered_types)
-    has_form = "form" in rendered_types
+    # A form posts to its page, and the language links lead to the page's own versions.
+    # The name is from when only forms did: copies cached by an earlier release have it.
+    has_form = not _PER_PAGE_TYPES.isdisjoint(rendered_types)
     payload = {
         "id": rec_id,
         "kind": kind,
@@ -331,7 +336,7 @@ async def _load_and_render_chrome(
         "rendered_types": rendered_types,
         "has_form": has_form,
         "uncacheable": uncacheable,
-        # Never share dynamic (cache=False) or page-scoped form action HTML across pages/visitors.
+        # Never share dynamic (cache=False) or page-scoped HTML across pages/visitors.
         "html": "" if (uncacheable or has_form) else html,
     }
     return payload, html
@@ -590,6 +595,7 @@ def render_public_view(
     page_og_image: str,
     page_noindex: bool,
     canonical_url: str,
+    alternates: Sequence[Any] = (),
     rendered_types: set[str],
 ) -> Any:  # noqa: ANN401 - karu.web.Response
     """Build the rendered public/preview HTML response with chrome and on-demand assets."""
@@ -613,6 +619,7 @@ def render_public_view(
             "page_locale": page.locale,
             "page_status": page.status,
             "canonical_url": canonical_url,
+            "alternates": alternates,
             "extra_stylesheets": extra_css,
             "extra_scripts": extra_js,
         },

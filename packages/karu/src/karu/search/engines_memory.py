@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
+from karu._internal.strings import lower_text
 from karu.search.types import (
     SearchHit,
     SearchQuery,
@@ -53,7 +54,7 @@ def count_facet(values: Iterable[tuple[Any, int]]) -> dict[str, int]:
 def _sort_key_value(val: Any) -> tuple[int, Any]:
     if isinstance(val, (int, float)):
         return (0, val)
-    return (1, str(val).lower())
+    return (1, lower_text(str(val)))
 
 
 def _sort_scored_rows(
@@ -123,7 +124,7 @@ class MemorySearchEngine:
         for raw in documents:
             doc = extract_document(raw)
             text = flatten_searchable_text(doc, vector_field=self._vector_field)
-            bucket[doc["id"]] = (to_json_document(doc), text.lower())
+            bucket[doc["id"]] = (to_json_document(doc), lower_text(text))
 
     async def delete(self, index: str, ids: Sequence[str]) -> None:
         bucket = self._indexes.get(index)
@@ -138,7 +139,7 @@ class MemorySearchEngine:
     async def search(self, query: SearchQuery) -> SearchResult:
         bucket = self._indexes.get(query.index, {})
         raw_text = query.query.strip()
-        tokens = _TOKEN_RE.findall(raw_text.lower()) if raw_text else []
+        tokens = _TOKEN_RE.findall(lower_text(raw_text)) if raw_text else []
         if raw_text and not tokens:
             return SearchResult(hits=(), total=0, page=query.page, per_page=query.limit)
         matched: list[tuple[str, dict[str, Any], float | None]] = []

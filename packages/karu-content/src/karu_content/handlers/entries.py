@@ -28,13 +28,14 @@ from karu_content.entry_fields import (
     taken_slug,
     typed_slug,
 )
-from karu_content.events import EntryPublished, emit
+from karu_content.events import EntryDeleted, EntryPublished, EntryUpdated, emit
 from karu_content.languages import read_locale, translations_of, used_locales
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.media import media_context
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.newsletter import create_issue_from_entry
 from karu_content.publishing import publish_entry, unpublish_entry
+from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.snapshots import (
     create_snapshot,
@@ -459,6 +460,7 @@ async def update(request: Request) -> Response:
                 author_id=actor_id,
                 max_snapshots=settings.max_snapshots_per_entry,
             )
+            old_address = public_address(entry)
             entry.title = title[:255]
             entry.slug = new_slug
             entry.summary = summary
@@ -472,6 +474,8 @@ async def update(request: Request) -> Response:
             entry.reading_minutes = estimate_reading_minutes(body_markdown)
             await sync_entry_tags(session, entry.id, tag_names)
             await session.flush()
+            await remember_move(session, entry, old_address)
+            updated = EntryUpdated(entry.id, entry.collection_slug, entry.slug, entry.title)
     except UniqueViolationError:
         async with db.session(read_only=True) as session:
             entry = await session.get(ContentEntry, entry_id)
@@ -498,7 +502,11 @@ async def update(request: Request) -> Response:
 
     mark_saved(request, f"entry:{entry_id}")
     await bump_content_cache_generation()
-    return await _after_saving(request, entry_id, action)
+    try:
+        return await _after_saving(request, entry_id, action)
+    finally:
+        # Last, so that a listener that fails never stops what the button asked for.
+        await emit(updated)
 
 
 async def _after_saving(request: Request, entry_id: int, action: str) -> Response:
@@ -539,9 +547,11 @@ async def destroy(request: Request) -> Response:
             max_snapshots=settings.max_snapshots_per_entry,
             detach_entry=True,
         )
+        deleted = EntryDeleted(entry.id, entry.collection_slug, entry.slug)
         await session.delete(entry)
         await session.flush()
     await bump_content_cache_generation()
+    await emit(deleted)
     request.session.flash(
         "studio_notice",
         _("Entry deleted. A backup snapshot was saved in Snapshots."),

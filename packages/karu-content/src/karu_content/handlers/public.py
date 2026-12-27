@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Set
 from email.utils import format_datetime
+from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from karu import db, services_of
@@ -12,7 +13,7 @@ from karu.db import NotFoundError
 from karu.i18n import current_locale
 from karu.i18n import gettext as _
 from karu.view import view
-from karu.web import Request, Response
+from karu.web import Request, Response, redirect
 from karu_pages.settings import Settings as PagesSettings
 
 from karu_content.caching import (
@@ -28,9 +29,12 @@ from karu_content.collections import Collection
 from karu_content.entry_page import public_chrome, render_entry_response, visible_fields
 from karu_content.languages import asked_locale, listing_locale
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
+from karu_content.page_head import language_name, list_head
+from karu_content.redirects import moved_entry
 from karu_content.settings import Settings
 from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import (
+    absolute_url,
     entry_public_url,
     lookup_slug,
 )
@@ -117,6 +121,14 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
                 )
             ).all()
         )
+        written_in = list(
+            await session.scalars(
+                ContentEntry.published(collection_slug=collection.slug)
+                .with_only_columns(ContentEntry.locale)
+                .distinct()
+                .order_by(ContentEntry.locale)
+            )
+        )
         tags = list(
             (
                 await session.scalars(
@@ -160,12 +172,33 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         request, locale=ui_locale, form_action=forms_of(collection, lang=ui_locale, locale=asked)
     )
     cacheable = _cacheable(types)
+    base = absolute_url(f"public.{collection.slug}.index")
+    languages = [
+        (code, f"{base}?{urlencode({'locale': code})}", language_name(code))
+        for code in written_in
+        if len(written_in) > 1
+    ]
+    kept = {"locale": asked, "tag": tag_slug, "page": page if page > 1 else ""}
+    query = urlencode({name: value for name, value in kept.items() if value})
+    title = _(collection.label) + (f": #{active_tag.name}" if active_tag else "")
+    page_head = list_head(
+        title,
+        description=_(collection.description) if collection.description else "",
+        # A search is not a page of its own.
+        url="" if q else f"{base}?{query}" if query else base,
+        site=settings.site_name(request.app),
+        # Only the first pages of the whole list are translations of each other.
+        languages=() if tag_slug or q or page > 1 else languages,
+    )
     resp = view(
         "content::public/index",
         {
             **public_chrome(request, collection, language or ""),
             "asked_locale": asked,
             "list_locale": asked,
+            "languages": languages,
+            "current_language": language,
+            "page_head": page_head,
             **chrome,
             **builder_assets(types),
             "items": items,
@@ -209,21 +242,25 @@ async def show(request: Request, *, collection_slug: str) -> Response:
 
     generation = await current_generation()
     async with db.session(read_only=True) as session:
-        entry = (
-            await session.scalars(
-                ContentEntry.published(collection_slug=collection.slug, locale=target_locale).where(
-                    ContentEntry.slug == slug
-                )
-            )
-        ).first()
-        if entry is None and not requested_locale:
+        # An address without ?locale= means the default language, at it or moved from it,
+        # before the same address in any other.
+        entry: ContentEntry | None = None
+        moved: ContentEntry | None = None
+        for locale in (target_locale,) if requested_locale else (target_locale, None):
+            stmt = ContentEntry.published(collection_slug=collection.slug, locale=locale)
             entry = (
                 await session.scalars(
-                    ContentEntry.published(collection_slug=collection.slug)
-                    .where(ContentEntry.slug == slug)
-                    .order_by(ContentEntry.locale)
+                    stmt.where(ContentEntry.slug == slug).order_by(ContentEntry.locale)
                 )
             ).first()
+            if entry is None:
+                moved = await moved_entry(session, collection.slug, slug, locale)
+            if entry is not None or moved is not None:
+                break
+        if moved is not None:
+            # Not kept by browsers: the entry may move back to this address.
+            url = entry_public_url(moved, collection) or ""
+            return redirect(url, status=301).with_header("cache-control", "no-cache")
         if entry is None:
             raise NotFoundError(_("Entry not found."))
         tags = list(

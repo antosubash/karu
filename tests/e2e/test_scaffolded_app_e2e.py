@@ -90,6 +90,12 @@ _OFFER_TO_INSTALL = """() => {
 }"""
 
 
+_REFUSE_LOGOUT = """() => {
+  window.karuPwa ??= new EventTarget();
+  window.karuPwa.confirmLogout = async () => { window.asked = true; return false; };
+}"""
+
+
 def _run(target: Path, *command: str) -> None:
     done = subprocess.run(  # noqa: S603
         command, cwd=target, capture_output=True, text=True, timeout=120, check=False
@@ -154,6 +160,15 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         home = page.get_by_role("banner").get_by_role("link").first
         assert (await home.bounding_box())["y"] >= 47
         await under_a_notch(page)
+        if not ssr:  # a "no" to the question about unsent forms keeps the user logged in
+            await page.evaluate(_REFUSE_LOGOUT)
+            sent: list[str] = []
+            page.on("request", lambda request: sent.append(request.method))
+            await page.get_by_role("button", name="Log out").click()
+            await page.wait_for_function("window.asked === true")
+            await page.wait_for_timeout(500)
+            assert "DELETE" not in sent
+            await page.reload()
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").click()
 
@@ -537,4 +552,42 @@ async def test_a_react_form_keeps_its_text_over_an_expired_session(
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").wait_for()
         assert not await page.evaluate(kept)
+    assert not page_errors
+
+
+_FOCUSED = "`${document.activeElement.tagName} ${document.activeElement.textContent.trim()}`"
+
+
+@pytest.mark.e2e
+async def test_a_react_app_keeps_the_keyboard_focus(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, auth=True)
+    await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+
+    async def focused(expected: str) -> None:
+        await page.wait_for_function(f"{_FOCUSED} === {expected!r}")
+
+    async with _served(target) as (url, _output):
+        await page.goto(f"{url}/login")
+        await page.keyboard.press("Tab")
+        await focused("BUTTON Skip to the content")
+        await page.keyboard.press("Enter")
+        await page.wait_for_function("document.activeElement.tagName === 'MAIN'")
+
+        # The button is disabled while it sends, and has the focus again after the answer.
+        await page.get_by_label("Email", exact=True).fill("ada@example.com")
+        await page.get_by_label("Password", exact=True).fill("wrong")
+        button = page.get_by_role("main").get_by_role("button", name="Log in")
+        await button.focus()
+        await page.keyboard.press("Enter")
+        await page.get_by_role("alert").get_by_text("These credentials").wait_for()
+        await focused("BUTTON Log in")
+
+        # A link that the next page doesn't have hands the focus to its heading.
+        await page.get_by_role("link", name="Forgot your password?").focus()
+        await page.keyboard.press("Enter")
+        await focused("H1 Forgot your password?")
     assert not page_errors

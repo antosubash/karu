@@ -18,6 +18,7 @@ from karu_content.collections import Collection
 from karu_content.languages import in_content_language
 from karu_content.markdown import render_markdown
 from karu_content.models import ContentEntry, ContentTag
+from karu_content.page_head import entry_head, language_name
 from karu_content.settings import Settings
 from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import address, collection_index_url, entry_absolute_url
@@ -72,10 +73,10 @@ async def render_entry_response(
                 .order_by(ContentEntry.locale)
             )
         )
-    alternates = [
-        (locale, entry_absolute_url(entry, collection, locale=locale))
-        for locale in translations
-        if len(translations) > 1
+    languages = [
+        (code, entry_absolute_url(entry, collection, locale=code) or "", language_name(code))
+        for code in translations
+        if len(translations) > 1 and not preview
     ]
 
     with in_content_language(entry.locale):
@@ -103,7 +104,17 @@ async def render_entry_response(
             "content::public/show",
             {
                 **public_chrome(request, collection, entry.locale),
-                "alternates": alternates,
+                "languages": languages,
+                "current_language": entry.locale,
+                "page_head": None
+                if preview
+                else entry_head(
+                    entry,
+                    url=entry_absolute_url(entry, collection) or "",
+                    site=services_of(Settings).site_name(request.app),
+                    author=entry.author_name if collection.show_author else "",
+                    languages=languages,
+                ),
                 # The lists this page links show its language, so that they have this entry.
                 "list_locale": entry.locale,
                 **chrome,
@@ -114,8 +125,7 @@ async def render_entry_response(
                 "tags": tags,
                 "body_html": body_html,
                 "custom_fields": visible_fields(collection, entry.fields or {}, card_only=False),
-                "canonical_url": "" if preview else entry_absolute_url(entry, collection),
-                **({"alternates": [], "preview": preview} if preview else {}),
+                **({"preview": preview} if preview else {}),
                 **({"enable_newsletter": False} if preview else {}),
             },
         )

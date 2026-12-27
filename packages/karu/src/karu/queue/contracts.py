@@ -33,10 +33,12 @@ __all__ = [
     "JobReleasedError",
     "JobTimeoutError",
     "NextJobMiddleware",
+    "QueueCounts",
     "QueueError",
     "Renewer",
     "Sizer",
     "UnknownJobError",
+    "UnknownListenerError",
     "decode_reserved",
     "escape_redis_glob",
     "failed_record",
@@ -56,6 +58,10 @@ class QueueError(KaruError):
 
 class UnknownJobError(QueueError):
     """Raised when a job name is not registered in the QueueManager allowlist."""
+
+
+class UnknownListenerError(UnknownJobError):
+    """Raised when a worker's code has no such queued listener, or no such event."""
 
 
 class JobTimeoutError(QueueError):
@@ -170,6 +176,8 @@ class JobEnvelope:
     """The trace that the job continues, as a W3C ``traceparent``."""
     request_id: str | None = None
     """The request that the job was dispatched for, also through other jobs."""
+    unknown_since: float | None = None
+    """When a worker first took the job and its code didn't know it."""
 
     def to_dict(self) -> dict[str, Any]:
         """Convert envelope into a strictly JSON-serializable dictionary."""
@@ -196,6 +204,7 @@ class JobEnvelope:
             "locale": self.locale,
             "traceparent": self.traceparent,
             "request_id": self.request_id,
+            "unknown_since": self.unknown_since,
         }
 
     def to_json(self) -> str:
@@ -247,6 +256,9 @@ class JobEnvelope:
             locale=None if data.get("locale") is None else str(data["locale"]),
             traceparent=None if data.get("traceparent") is None else str(data["traceparent"]),
             request_id=None if data.get("request_id") is None else str(data["request_id"]),
+            unknown_since=(
+                None if data.get("unknown_since") is None else float(data["unknown_since"])
+            ),
         )
 
     @classmethod
@@ -330,6 +342,17 @@ class Renewer(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class QueueCounts:
+    """How many jobs one queue has."""
+
+    waiting: int = 0
+    """Jobs that a worker could take now, also those whose worker died."""
+    delayed: int = 0
+    """Jobs that are due later, such as a delayed job or the next try of one that failed."""
+    running: int = 0
+
+
 @runtime_checkable
 class Sizer(Protocol):
     """Optional queue inspection and clear capability.
@@ -340,6 +363,9 @@ class Sizer(Protocol):
     A driver may also have ``waiting_since()``. For each queue with a job that a worker could take
     now, it returns the time from which the first of them could be taken, in seconds since 1970.
     For a job whose reservation lapsed, that is the time of the lapse.
+
+    A driver may also have ``counts()``, which returns the ``QueueCounts`` of each queue that has
+    jobs. ``queue:status`` and ``/metrics`` use it to find the queues.
     """
 
     async def size(self, queue: str = "default") -> int: ...

@@ -183,6 +183,8 @@ def register(r: Registrar) -> None:
     extend(r).sitemap(product_addresses)
 ```
 
+A new block gets its texts in the language of the page when the app offers that language (`APP_LOCALE`, or a folder under `locales/`): `karu-pages` ships Spanish and Arabic ones, and other catalogs can add more. Every text default is looked up, so mark the ones of your own components with `gettext_noop`, and set `translate=False` on a prop whose default is a key.
+
 ## Client-side rendered components (maps, charts, interactive widgets)
 
 Static pages ship **0 KB of JavaScript**. When a page includes a client-rendered component—like the built-in `map` or a third-party chart/calendar widget—`karu-pages` automatically loads its tiny `runtime.js` plus only the vendor scripts and stylesheets declared by the components used on that page (and always loads them inside the visual studio so dragging a widget onto the canvas mounts it live).
@@ -260,6 +262,8 @@ You can also run the full workflow from the web UI under `/builder/import` (**Im
 
 A slug holds the letters and digits of any script, so a page titled `من نحن` gets `/pages/من-نحن`. Latin accents are dropped as before (`Café` becomes `cafe`). Slugs are stored in Unicode form NFC, and an address typed in another form finds the same page.
 
+Renaming a published page redirects its old address. The **Redirects** screen adds others, from one page address to another, under `public_path`. It saves a redirect only to a page that exists, and says when it replaces one or when the target isn't published yet.
+
 ## Serve pages on your own routes
 
 Set `public_path=None` to disable the built-in `/pages/{slug}` route and render published pages from your own handlers:
@@ -300,7 +304,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `max_snapshots_per_page` | `50` | Retention cap per page (`0` keeps all snapshots indefinitely) |
 | `media_disk` | `None` | Karu storage disk name for uploaded images (`None` uses the app's default disk) |
 | `max_upload_bytes` | `5242880` | Maximum uploaded image size in bytes (5 MB) |
-| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching) |
+| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching). See below |
 | `chrome_cache_ttl` | `None` | TTL in seconds for cached menus, headers, and footers (defaults to `max(cache_ttl, 3600)`, or `0` when `cache_ttl == 0`) |
 | `default_locale` | `"en"` | Default locale tag for new pages and public fallback |
 | `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/`. Remove the app's own `/` route first: two routes for one address stop startup |
@@ -310,6 +314,10 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `session` | `StartSession()` | Pass your app's `StartSession` if it uses a custom store or cookie settings |
 | `form_throttle` | `Throttle(10, 600, ...)` | How often one network may send contact forms (`None` for no limit) |
 | `form_notify` | `None` | Email address told about each contact form message |
+
+**More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, `chrome_cache_ttl` for menus, headers and footers, an hour or more by default), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`) or `redis`, so that every process sees a change at once. `file` does too, but only for processes on one host that share `CACHE_PATH`.
+
+Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that passed more than two minutes ago is refused: publish or unpublish the page instead.
 
 ## Contact form
 

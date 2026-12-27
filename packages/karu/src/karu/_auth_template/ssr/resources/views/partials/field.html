@@ -1,4 +1,5 @@
-{# An input with its label and error: {% from "partials/field.html" import field %} #}
+{# An input with its label and error: {% from "partials/field.html" import field %}
+   Every field with an error has "autofocus", and the browser goes to the first of them. #}
 {% macro field(name, label, type="text", autocomplete="", value="", readonly=False, required=False, step="") %}
   {% set problem = error(name) %}
   <label for="{{ name }}">{{ label }}</label>
@@ -8,6 +9,6 @@
     {%- if readonly %} readonly{% endif %}
     {%- if required %} required{% endif %}
     {%- if step %} step="{{ step }}"{% endif %}
-    {%- if problem %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
+    {%- if problem %} aria-invalid="true" aria-describedby="{{ name }}-error" autofocus{% endif %}>
   {% if problem %}<p class="field-error" id="{{ name }}-error" role="alert">{{ problem }}</p>{% endif %}
 {% endmacro %}

@@ -13,7 +13,7 @@
 <body{% if saved_drafts %} data-kc-saved="{% for name in saved_drafts %}kc-draft:{{ editor_id }}:{{ name }} {% endfor %}"{% endif %}>
   <a class="kc-skip" href="#kc-main">{{ _("Skip to content") }}</a>
   <header class="kc-header">
-    <div class="kc-container kc-header-inner">
+    <div class="kc-container kc-header-inner kc-wide">
       <div class="kc-actions">
         <a class="kc-brand" href="{{ route('content.index') }}">{{ brand.name }} · {{ _("Content Studio") }}</a>
         <nav class="kc-nav" aria-label="{{ _('Studio navigation') }}">
@@ -29,7 +29,7 @@
       <div class="kc-actions">
         {% if has_pages and pages_url %}<a class="kc-btn" href="{{ pages_url }}">{{ _("Page Builder") }}</a>{% endif %}
         {% if admin_url %}<a class="kc-btn" href="{{ admin_url }}">{{ _("Admin") }}</a>{% endif %}
-        <form method="post" action="{{ route('content.logout') }}" class="kc-inline-form">
+        <form method="post" data-pwa-logout action="{{ route('content.logout') }}" class="kc-inline-form">
           <input type="hidden" name="_token" value="{{ csrf_token() }}">
           <button type="submit" class="kc-btn">{{ _("Sign out") }}</button>
         </form>

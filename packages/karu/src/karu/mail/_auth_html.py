@@ -42,13 +42,15 @@ def notice_html(
     button: str = "",
     url: str = "",
     code: str = "",
+    link_hint: str = "",
     brand: Brand | None = None,
 ) -> Markup:
     """Return a mail with a heading, a text and a button for ``url``, or a ``code`` to copy.
 
     Mail apps drop style sheets and don't know ``light-dark()``, so each element has its own
-    plain, light colors, and tables make the layout. The texts are escaped. ``brand`` takes the
-    place of the app's.
+    plain, light colors, and tables make the layout. The texts are escaped. ``link_hint`` is the
+    line above the plain address, for a package with translations of its own; without it, Karu's
+    is used, which the app translates. ``brand`` takes the place of the app's.
     """
     brand = _brand_in_use(brand)
     *_, ink, muted = _colors(brand.tokens, *_PAGE_COLORS)
@@ -68,7 +70,7 @@ def notice_html(
             f'font-weight:600;text-decoration:none;color:{on_accent};">{escape(button)}</a>'
             "</td></tr></table>"
         )
-        copy = escape(tr("If the button doesn't work, open this address:"))
+        copy = escape(link_hint or tr("If the button doesn't work, open this address:"))
         parts.append(
             f'<p style="{small}">{copy}<br>'
             # In the color of the text: the accent is only known to fit its own button.

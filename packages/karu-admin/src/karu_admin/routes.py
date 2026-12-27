@@ -152,6 +152,8 @@ def _unmatched(matcher: CompiledRouter) -> Handler:
 def _operator_pages(router: Router) -> None:
     """What concerns the running app and not its records."""
     router.get("/jobs", jobs.index).name("jobs.index")
+    router.post("/jobs/retry", jobs.store_all).name("jobs.store_all")
+    router.post("/jobs/delete", jobs.destroy_all).name("jobs.destroy_all")
     router.get("/jobs/{connection}/{job}", jobs.show).name("jobs.show")
     router.post("/jobs/{connection}/{job}/retry", jobs.store).name("jobs.store")
     router.post("/jobs/{connection}/{job}/delete", jobs.destroy).name("jobs.destroy")

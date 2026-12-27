@@ -180,6 +180,7 @@ async def test_cached_redirects_invalidate_on_draft_claim_and_chain_flatten() ->
                 [
                     PageRedirect(locale="en", from_slug="promo", to_slug="sale", status_code=301),
                     PageRedirect(locale="es", from_slug="a", to_slug="b", status_code=301),
+                    Page(title="C", slug="c", locale="es", blocks=[]),
                 ]
             )
 

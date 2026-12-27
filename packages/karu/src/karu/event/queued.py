@@ -14,7 +14,7 @@ from karu._internal.scope import require_app
 from karu.event.dispatcher import event_type_name
 from karu.event.dispatcher import queued_listener_name as _queued_listener_name
 from karu.queue.connections import BUILTIN_QUEUE_CONNECTIONS
-from karu.queue.contracts import UnknownJobError
+from karu.queue.contracts import UnknownListenerError
 
 __all__ = [
     "QueuedEventJob",
@@ -69,7 +69,7 @@ def _find_event_type(registered: type[Any], name: str | None) -> type[Any]:
             return event_type
         # A slotted dataclass is created twice, so the later of two equal names is the real one.
         pending.extend(event_type.__subclasses__())
-    raise UnknownJobError(
+    raise UnknownListenerError(
         f"Unknown event {name!r}: the worker hasn't imported a subclass of "
         f"{event_type_name(registered)!r} with that name."
     )
@@ -126,8 +126,9 @@ class QueuedEventJob:
             None,
         )
         if matched is None:
-            raise UnknownJobError(
-                f"Unknown queued event listener {self.listener_name!r}; refusing to execute."
+            raise UnknownListenerError(
+                f"Unknown queued event listener {self.listener_name!r}: this worker has no queued "
+                "listener with that name. If the code is newer than the worker, restart the worker."
             )
         event_type = _find_event_type(matched.event_type, self.event_type)
         event_obj = from_payload(event_type, self.event_data)

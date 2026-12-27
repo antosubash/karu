@@ -69,8 +69,9 @@ Every command supports:
 
 | Command | Arguments / Flags | Description |
 | --- | --- | --- |
-| `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--shutdown-timeout=<sec>] [--quiet] [--metrics-port=<port>] [--metrics-host=127.0.0.1] [--reload]` | Process queued jobs in priority queue order |
-| `queue:failed` | `[--connection=<name>] [--json]` | List failed jobs |
+| `queue:work` | `[--queue=high,default] [--connection=<name>] [--concurrency=1] [--once] [--stop-when-empty] [--max-jobs=<n>] [--sleep=<sec>] [--shutdown-timeout=<sec>] [--quiet] [--metrics-port=<port>] [--metrics-host=127.0.0.1] [--reload]` | Process queued jobs in priority queue order |
+| `queue:status` | `[--connection=<name>] [--json]` | Show how many jobs wait, are delayed, run and failed |
+| `queue:failed` | `[--connection=<name>] [--limit=50] [--json]` | List the newest failed jobs |
 | `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job's arguments, attempts and traceback, without secrets |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Re-queue one or all failed jobs |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete one failed job record |

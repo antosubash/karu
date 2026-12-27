@@ -3,6 +3,7 @@
  *   <form method="post" data-pwa-queue>             is kept when the server can't be reached
  *   <form method="post" data-pwa-queue="New order"> the same, with a label for your own list
  *   <form method="post" data-pwa-queue data-pwa-keep> is not emptied once it is kept
+ *   <form method="post" data-pwa-logout>            asks before it deletes forms that wait
  *   <input data-pwa-private>                        a form with this is never kept
  *   <p data-pwa-queue-status="waiting" hidden>      shows while forms are waiting; also "expired",
  *                                                   "sent", "refused" and "failed"
@@ -43,6 +44,7 @@
   // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
   let sessions = new Set([owner?.session]);
   let newToken = null; // of the latest one
+  let hasLeft = false; // the user has logged out, and the server hasn't said otherwise since
 
   const cookies = () => document.cookie.split("; ").map((pair) => pair.split("="));
 
@@ -61,7 +63,17 @@
 
   /** The mark for what this page keeps, or null when it can't be told whose it would be. */
   async function currentMark() {
-    return owner && (await isStill(owner.session)) ? owner.mark : null;
+    if (!owner || hasLeft) return null;
+    return (await isStill(owner.session)) ? owner.mark : null;
+  }
+
+  /** Remember that these users have logged out. A page made by a later login has its cookie. */
+  async function noteLeft(marks) {
+    if (!owner?.mark || !marks.includes(owner.mark)) return;
+    const hasSession = cookies().some(([name]) => name === "XSRF-TOKEN");
+    if (hasSession && (await isStill(owner.session))) return;
+    hasLeft = true;
+    sent = false; // of forms that are gone
   }
 
   /** In an Inertia app, people sign in and out without a new page. */
@@ -72,6 +84,7 @@
     const who = await ask("who");
     if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
+    hasLeft = false;
     guestSession = null;
     sessions = new Set([who.session]);
     newToken = null;
@@ -84,12 +97,16 @@
   async function followSession() {
     if (!owner || (await currentMark()) !== null || (await isExpired())) return;
     const who = await ask("who");
-    if (who?.owners.includes(owner.mark)) owner.session = who.session;
+    if (!who?.owners.includes(owner.mark)) return;
+    owner.session = who.session;
+    hasLeft = false;
   }
 
   async function forgetWhoLeft() {
     const left = cookies().filter(([name]) => name.startsWith(LEFT));
-    await ask("open", { left: left.map(([name]) => name.slice(LEFT.length)) });
+    const marks = left.map(([name]) => name.slice(LEFT.length));
+    await noteLeft(marks);
+    await ask("open", { left: marks });
     for (const [name] of left) document.cookie = `${name}=; Max-Age=0; Path=/`;
   }
 
@@ -100,7 +117,7 @@
   // When the session of this page's user has expired: the one that the browser has got since. The
   // page still is that user's, but only until somebody signs in.
   let guestSession = null;
-  const isExpired = async () => guestSession !== null && isStill(guestSession);
+  const isExpired = async () => guestSession !== null && !hasLeft && isStill(guestSession);
 
   async function forms() {
     const mark = (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
@@ -196,6 +213,7 @@
       page,
       about,
       corrects,
+      isAwaited,
     },
     fields,
   ) {
@@ -209,11 +227,11 @@
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
     const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
     Object.assign(form, encode(data));
+    await forgetWhoLeft();
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
-    await forgetWhoLeft();
     const own = { ...form, owner: mark, session: owner.session };
-    const added = await ask("add", { form: own, corrects });
+    const added = await ask("add", { form: own, corrects, isAwaited });
     if (!added) throw new Error("There is no room for another form.");
     if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
@@ -359,6 +377,7 @@
   /** Note the new session of this page's user. Its forms still have the token of an older one. */
   function renew({ session, token }) {
     owner.session = session;
+    hasLeft = false;
     sessions.add(session);
     newToken = token;
   }
@@ -481,20 +500,7 @@
     // A message about an earlier correction would hide what comes of this form.
     if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
     const { pwaCorrects: corrects } = form.dataset;
-    if (corrects) {
-      // Always through the worker, which puts it in the place of the refused one at once.
-      let state = null;
-      try {
-        const id = await queue({ corrects, url, data, label, page, about }, fields);
-        leave(form, { id, url, data });
-      } catch (error) {
-        if (error.name !== "SettledError") throw error;
-        setFailed(false); // the person decides whether to send it as a new one
-        state = "settled";
-      }
-      delete form.dataset.pwaCorrects;
-      return pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
-    }
+    if (corrects) return correct(form, button, { corrects, url, data, label, page, about }, fields);
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
     const answer = await askServer();
     const isReady = answer === "ready";
@@ -509,6 +515,67 @@
       throw error;
     }
     leave(form, { id, url, data });
+  }
+
+  /** Send the correction of a refused form. Always through the worker, which puts it in the place of
+   *  the refused one at once. With a connection, it then goes on as after any other form. */
+  async function correct(form, button, correction, fields) {
+    const answer = await askServer();
+    if (answer === "ended") return holdOrPass(form, button, correction.data, answer);
+    const id = crypto.randomUUID();
+    const isAwaited = answer === "ready";
+    const outcome = isAwaited ? outcomeOf(id) : null;
+    let state = null;
+    try {
+      await queue({ ...correction, id, isAwaited }, fields);
+      const { state: became, opens } = (await outcome?.()) ?? {};
+      if (became === "sent" && opens && go(opens)) return;
+      if (became === "refused") {
+        const refused = (await pwa.queued()).find((other) => other.id === id);
+        if (refused) return pwa.correct(refused); // with the new reasons
+      }
+      leave(form, { ...correction, id });
+    } catch (error) {
+      if (error.name !== "SettledError") throw error;
+      setFailed(false); // the person decides whether to send it as a new one
+      state = "settled";
+    }
+    delete form.dataset.pwaCorrects;
+    pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
+  }
+
+  /** What becomes of a form that is queued with this id, or null when it has to wait. */
+  function outcomeOf(id) {
+    const outcome = new Promise((resolve) => {
+      const hear = ({ detail }) => {
+        if (detail.id !== id || detail.state === "waiting") return;
+        pwa.removeEventListener("queue", hear);
+        resolve(detail);
+      };
+      pwa.addEventListener("queue", hear);
+    });
+    return async () => {
+      const isWaiting = async () => {
+        await ask("settled");
+        const form = (await pwa.queued()).find((other) => other.id === id);
+        if (form?.state === "waiting") return null;
+        // Its event is on the way. There is none when a logout in another tab has deleted it.
+        const late = new Promise((resolve) => setTimeout(resolve, 2_000, null));
+        return Promise.race([outcome, late]);
+      };
+      return Promise.race([outcome, isWaiting().catch(() => null)]);
+    };
+  }
+
+  /** Open the page that the answer to a form leads to, also when it is this one. False for an
+   *  address that isn't a page. */
+  function go(address) {
+    const { protocol, href } = new URL(address);
+    if (!["http:", "https:"].includes(protocol)) return false;
+    const isHere = href.split("#")[0] === location.href.split("#")[0];
+    location.assign(href);
+    if (isHere && href.includes("#")) location.reload(); // or it would only scroll
+    return true;
   }
 
   /** Empty a form that is kept, or remember what it shows. */
@@ -527,18 +594,23 @@
    *  does any form when the login of its page is over, because the server would refuse it. */
   async function holdOrPass(form, button, data, known) {
     // The check itself can fail, such as behind a proxy. So the second time, the browser decides.
-    if (held.delete(form) && navigator.onLine && !known) return submit(form, button, data);
-    const answer = known ?? (await askServer());
+    const isSecond = held.delete(form) && navigator.onLine && !known;
+    const answer = isSecond ? "ready" : (known ?? (await askServer()));
     const isFilled = hasInput(form);
     // A form without a token needs no login, and one without input has nothing to lose.
     const needsLogin = isFilled && canTell() && form.elements.namedItem("_token") !== null;
     const canStay = form.isConnected && (answer === null || (answer === "ended" && needsLogin));
-    if (!canStay) return submit(form, button, data);
+    if (!canStay) {
+      const isLogout = answer === "ready" && form.matches("[data-pwa-logout]");
+      if (isLogout && pwa.confirmLogout && !(await pwa.confirmLogout())) return STAYS;
+      return submit(form, button, data);
+    }
     if (answer === null) held.add(form);
     pwa.lastForm = { form, button, reason: answer ?? (isFilled ? "failed" : "nothing") };
     setFailed(true);
   }
   const held = new WeakSet();
+  const STAYS = "stays"; // the person has changed their mind, so nothing was sent or has failed
 
   /** Whether the page would say that a form was held. Otherwise its button would seem dead. */
   const canTell = () =>
@@ -568,15 +640,16 @@
     checking.add(form);
     setFailed(false);
     const enabled = Array.from(form.elements).filter((field) => !field.disabled);
+    let result;
     try {
       // What is in the form now. While the server is asked, the person may go on typing.
       const data = dataAt(form, button);
-      await (waits ? keepOrPass : holdOrPass)(form, button, data);
+      result = await (waits ? keepOrPass : holdOrPass)(form, button, data);
     } catch (error) {
       console.debug("Karu PWA:", error); // the page shows it as "failed"
     }
     checking.delete(form);
-    if (!pwa.state.queue.failed) return;
+    if (!pwa.state.queue.failed && result !== STAYS) return;
     // The form stays, to be sent again. Some pages disable one that is sent, against a second click.
     for (const field of enabled) field.disabled = false;
   }
@@ -590,6 +663,12 @@
   pwa.update({ queue: Object.freeze(nothing) });
   pwa.addEventListener("change", render);
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {
+    if (data?.type === "karu:left") {
+      return quietly(async () => {
+        await noteLeft(data.owners);
+        if (hasLeft) await refresh(); // the list may be open
+      })();
+    }
     if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;
     if ("expired" in data) {
       // Without a session, the server can't read the one of this page.
@@ -598,8 +677,8 @@
     }
     if (data.state === "sent") sent = true;
     if (data.state === "waiting") sent = false;
-    const { id, state } = data;
-    pwa.dispatchEvent(new CustomEvent("queue", { detail: { id, state } }));
+    const { id, state, location: opens = null } = data;
+    pwa.dispatchEvent(new CustomEvent("queue", { detail: { id, state, opens } }));
     quietly(refresh)();
   });
   addEventListener("online", look);

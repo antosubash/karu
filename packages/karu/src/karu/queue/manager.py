@@ -35,7 +35,7 @@ from karu.queue.chains import (
     MemoryBatchStore,
     PendingBatch,
 )
-from karu.queue.contracts import Failer, JobEnvelope, Sizer, runs_inline
+from karu.queue.contracts import Failer, JobEnvelope, QueueCounts, Sizer, runs_inline
 from karu.queue.drivers_local import SyncDriver
 from karu.queue.failed import FailedJob
 from karu.queue.job import JobRegistry
@@ -345,6 +345,14 @@ class QueueManager:
         return {
             queue: datetime.fromtimestamp(since, UTC) for queue, since in (await waiting()).items()
         }
+
+    async def counts(self, *, connection: str | None = None) -> dict[str, QueueCounts]:
+        """Return how many jobs wait, are delayed and run in each queue that has any.
+
+        It is empty for a driver that can't tell, such as ``sync``.
+        """
+        counts_fn = getattr(self.use(connection), "counts", None)
+        return await counts_fn() if callable(counts_fn) else {}
 
     async def failed_count(self, *, connection: str | None = None) -> int:
         drv = self.use(connection)

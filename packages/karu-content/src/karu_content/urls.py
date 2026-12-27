@@ -20,6 +20,7 @@ __all__ = [
     "collection_index_url",
     "entry_absolute_url",
     "entry_public_url",
+    "entry_url",
     "login_address",
     "lookup_slug",
     "parse_positive_int64",
@@ -56,16 +57,24 @@ def collection_index_url(collection: Collection) -> str:
     return address(f"public.{collection.slug}.index")
 
 
+def entry_url(collection: str, slug: str, *, locale: str = "") -> str:
+    """Return the public path of the entry at ``slug`` in ``locale``, for links in an app's pages.
+
+    Without ``locale`` it is the default language. It doesn't look whether the entry exists.
+    """
+    settings = services_of(Settings)
+    if settings.collection(collection) is None:
+        raise ValueError(f"{collection!r} is not a content collection.")
+    path = address(f"public.{collection}.show", slug)
+    if locale and locale != settings.default_locale:
+        return f"{path}?{urlencode({'locale': locale})}"
+    return path
+
+
 def entry_public_url(entry: ContentEntry, collection: Collection | None = None) -> str | None:
     """Return the public URL path for ``entry``, or ``None`` if its collection is unconfigured."""
-    settings = services_of(Settings)
-    col = collection or settings.collection(entry.collection_slug)
-    if col is None:
-        return None
-    path = address(f"public.{col.slug}.show", entry.slug)
-    if entry.locale and entry.locale != settings.default_locale:
-        return f"{path}?{urlencode({'locale': entry.locale})}"
-    return path
+    col = collection or services_of(Settings).collection(entry.collection_slug)
+    return None if col is None else entry_url(col.slug, entry.slug, locale=entry.locale)
 
 
 def entry_absolute_url(

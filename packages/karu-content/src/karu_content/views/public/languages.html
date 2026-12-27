@@ -1,0 +1,8 @@
+{# The page in its other languages, each named as it calls itself. #}
+{% if languages %}
+<nav class="kc-languages" aria-label="{{ _('Language') }}">
+  {% for code, url, name in languages %}
+  <a href="{{ url }}" hreflang="{{ code }}" lang="{{ code }}" dir="{{ text_direction(code) }}"{% if code == current_language %} aria-current="true"{% endif %}>{{ name }}</a>
+  {% endfor %}
+</nav>
+{% endif %}

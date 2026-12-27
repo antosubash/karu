@@ -23,6 +23,7 @@ from karu.queue.commands import (
     QueueForgetCommand,
     QueueRetryCommand,
     QueueShowCommand,
+    QueueStatusCommand,
     QueueWorkCommand,
 )
 from karu.queue.connections import RedisQueueConnection
@@ -39,6 +40,7 @@ from karu.queue.contracts import (
     JobProcessing,
     JobReleasedError,
     JobTimeoutError,
+    QueueCounts,
     QueueError,
     Renewer,
     Sizer,
@@ -116,6 +118,7 @@ __all__ = [
     "MemoryDriver",
     "PendingBatch",
     "QueueClearCommand",
+    "QueueCounts",
     "QueueError",
     "QueueFailedCommand",
     "QueueFlushCommand",
@@ -124,6 +127,7 @@ __all__ = [
     "QueueManager",
     "QueueRetryCommand",
     "QueueShowCommand",
+    "QueueStatusCommand",
     "QueueWorkCommand",
     "RateLimited",
     "RedisBatchStore",

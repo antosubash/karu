@@ -66,6 +66,8 @@ export interface KaruPwa extends EventTarget {
     /** What you sent as `X-Karu-Submission`, if you have tried it yourself. */
     id?: string;
   }): Promise<string>;
+  /** Ask before a logout deletes forms that aren't sent. Resolves to whether to go on. */
+  confirmLogout?(): Promise<boolean>;
   /** The forms of this person that wait or were refused. */
   queued(): Promise<QueuedForm[]>;
   discard(id: string): Promise<void>;

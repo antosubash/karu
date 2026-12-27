@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from karu import dates, db, services_of
 from karu.console import ConsoleContext
 
+from karu_pages.caching import warn_if_the_cache_is_not_shared
 from karu_pages.events import PagePublished, PageUnpublished, emit
 from karu_pages.models import Page
 from karu_pages.settings import Settings
@@ -20,7 +21,7 @@ OVERDUE_AFTER = timedelta(minutes=2)
 
 
 def format_instant(moment: datetime | None) -> str:
-    """Write ``moment`` in UTC for the editor, which shows it in its reader's own time."""
+    """Write ``moment`` in UTC for the editor, which shows it in ``APP_TIMEZONE``."""
     return "" if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:00Z")
 
 
@@ -162,4 +163,5 @@ class ScheduleRunPagesCommand:
             c.info(f"Published: {', '.join(report.published)}")
         if report.unpublished:
             c.info(f"Unpublished: {', '.join(report.unpublished)}")
+        warn_if_the_cache_is_not_shared(c)
         return 0

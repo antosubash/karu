@@ -36,6 +36,7 @@ from karu_content.routes import routes_at
 from karu_content.rules import Rule, ability, no_one
 from karu_content.scheduling import run_scheduled_publications
 from karu_content.settings import Settings
+from karu_content.sitemap import sitemap_entries
 
 _HERE = Path(__file__).parent
 
@@ -167,7 +168,7 @@ class ContentPackage:
         cols = tuple(self.collections)
         r.packages(PagesPackage(can_edit=self.can_edit, session=self.session), fallback=True)
         col_options = tuple((c.slug, c.label) for c in cols)
-        extend_pages(r).component(*content_page_components(col_options))
+        extend_pages(r).component(*content_page_components(col_options)).sitemap(sitemap_entries)
 
         settings = Settings(
             can_edit=ability(self.can_edit),

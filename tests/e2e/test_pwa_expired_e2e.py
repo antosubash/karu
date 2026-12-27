@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import until
 from test_pwa_notice_e2e import BrowserPage, _Shop, _site
 from test_pwa_queue_e2e import _stored
 
@@ -99,6 +100,39 @@ async def test_nothing_is_kept_after_a_logout_in_another_tab(
         async with page.expect_navigation():
             await page.get_by_role("button", name="Try again").click()
         assert shop.got == ["milk"]
+
+
+async def test_an_offline_form_is_not_kept_after_a_logout_in_another_tab(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        other = await page.context.new_page()
+        await other.goto(f"{server.url}/logout")
+        await _ready(other)
+        await other.wait_for_function("!document.cookie.includes('karu-pwa-left')")
+        # The session of the guest is over too, so no cookie tells of the logout any more.
+        await page.context.clear_cookies()
+        await page.context.set_offline(True)
+        await _order(page, "milk")
+        await page.get_by_role("button", name="Try again").wait_for()
+        assert await page.get_by_label("Item").input_value() == "milk"
+        assert (await _stored(page), shop.got) == ([], [])
+
+        # The page belongs to its user again once the server has said so.
+        shop.busy = True
+        await page.context.set_offline(False)
+        # Back online, the page also asks who it is, and may get a guest's session just after the
+        # login. So log in until the server knows the user.
+        who = "karuPwa.ask({type: 'karu:queue', action: 'who'})"
+        await until(page, f"fetch('/login/ada').then(() => {who}).then(w => !!w?.owners[0])")
+        form = "{url: '/orders', data: {item: 'tea'}}"
+        asks = "dispatchEvent(new Event('online'))"
+        await until(page, f"({asks}, karuPwa.queue({form})).then(() => true, () => false)")
+        assert len(await _stored(page)) == 1
 
 
 async def test_a_form_without_a_token_needs_no_login(

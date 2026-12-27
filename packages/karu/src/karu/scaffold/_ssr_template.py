@@ -26,6 +26,8 @@ main { max-width: 44rem; margin-inline: auto; padding-block: 2rem 3rem; }
   padding-right: max(1rem, env(safe-area-inset-right, 0px));
 }
 [hidden] { display: none; }
+/* The browser scrolls a field clear of what is at the end of the screen. */
+html { scroll-padding-block-end: calc(5rem + var(--karu-pwa-notice, 0px)); }
 h1, h2, h3 { line-height: 1.25; letter-spacing: -.015em; margin-block: 0 .5rem; }
 h1 { font-size: clamp(1.6rem, 1.3rem + 1.5vw, 2.1rem); }
 p, ul, ol { margin-block: 0 1rem; }
@@ -83,6 +85,11 @@ img { max-width: 100%; height: auto; }
   display: inline-block; margin: 0; margin-inline-start: .4rem; font-weight: 400;
 }
 :where([type="file"]) { display: block; width: 100%; font: inherit; }
+:where(fieldset) {
+  min-width: 0; margin: 1.25rem 0 0; padding: .25rem 1rem .75rem;
+  border: 1px solid var(--karu-border); border-radius: var(--karu-radius);
+}
+:where(legend) { padding-inline: .35rem; margin-inline-start: -.35rem; font-weight: 550; }
 ::file-selector-button {
   min-height: 2.75rem; margin-inline-end: .75rem; padding-inline: 1rem;
   font: inherit; font-weight: 600; color: var(--karu-ink); background: var(--karu-surface);
@@ -124,6 +131,17 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 .notice { color: var(--karu-success); background: var(--karu-success-surface); }
 .warning { color: var(--karu-warning); background: var(--karu-warning-surface); }
 .problem { color: var(--karu-danger); background: var(--karu-danger-surface); }
+
+/* Tables. Put a wide one in <div class="scroll">, so that it scrolls and not the page. */
+:where(table) { width: 100%; margin-block: 0 1rem; border-collapse: collapse; }
+:where(th, td) {
+  padding: .6rem .75rem; text-align: start; vertical-align: top;
+  border-block-end: 1px solid var(--karu-border);
+}
+:where(th, td):first-child { padding-inline-start: 0; }
+:where(th, td):last-child { padding-inline-end: 0; }
+:where(th) { font-weight: 600; color: var(--karu-ink-muted); }
+.scroll { overflow-x: auto; }
 
 /* The installed app. Its button is at the end of the page, so nothing moves when it shows. */
 .install { margin-block: 2rem 0; }
@@ -199,7 +217,7 @@ _HOME_HTML = """\
       {% set problem = error("name") %}
       <label for="name">{{ _("Your name") }}</label>
       <input id="name" name="name" value="{{ old('name') }}" autocomplete="name"\
-{% if problem %} aria-invalid="true" aria-describedby="name-error"{% endif %}>
+{% if problem %} aria-invalid="true" aria-describedby="name-error" autofocus{% endif %}>
       {% if problem %}<p class="field-error" id="name-error">{{ problem }}</p>{% endif %}
       <button>{{ _("Say hello") }}</button>
     </form>

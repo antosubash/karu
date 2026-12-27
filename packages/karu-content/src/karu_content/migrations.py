@@ -126,6 +126,22 @@ async def _create_content(schema: Schema) -> None:
     await schema.create("content_entry_snapshots", _define_content_entry_snapshots)
 
 
+def _define_content_redirects(t: Blueprint) -> None:
+    t.id()
+    t.string("collection_slug", 80)
+    t.string("locale", 16)
+    t.string("slug", 180)
+    t.big_integer("entry_id").index()
+    t.timestamps_tz()
+    t.foreign("entry_id", "content_entries", "id", on_delete="CASCADE")
+    t.unique("collection_slug", "locale", "slug", name="uq_content_redirects_address")
+
+
+async def _create_redirects(schema: Schema) -> None:
+    await schema.create("content_redirects", _define_content_redirects)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(name="content_0001_create_content", up=_create_content),
+    Migration(name="content_0002_create_redirects", up=_create_redirects),
 )

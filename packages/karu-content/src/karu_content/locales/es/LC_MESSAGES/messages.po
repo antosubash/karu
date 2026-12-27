@@ -868,3 +868,6 @@ msgstr "Las entradas publicadas lo siguen estando, con el texto restaurado."
 
 msgid "Not published yet"
 msgstr "Aún sin publicar"
+
+msgid "If the button doesn't work, open this address:"
+msgstr "Si el botón no funciona, abre esta dirección:"

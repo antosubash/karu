@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
+from itertools import batched
 from typing import Any
 
 from karu._internal.json import decode_json, encode_json_str
@@ -22,6 +23,7 @@ from karu.queue._redis_scripts import (
 )
 from karu.queue.contracts import (
     JobEnvelope,
+    QueueCounts,
     decode_reserved,
     escape_redis_glob,
     failed_record,
@@ -32,7 +34,8 @@ from karu.queue.contracts import (
 
 __all__ = ["RedisDriver"]
 
-# Jobs deleted per script call, so that clearing a long queue doesn't block Redis.
+# Jobs added or deleted per script call, so that one call never blocks Redis for long.
+_PUSH_BATCH = 500
 _CLEAR_BATCH = 500
 
 
@@ -104,30 +107,35 @@ class RedisDriver:
         return f"{self._prefix}failed_times"
 
     async def push(self, envelope: JobEnvelope) -> str:
-        now = now_ts(self._clock)
-        job_id = envelope.id or uuid.uuid4().hex
-        available_at = envelope.available_at if envelope.available_at > 0 else now
-        created_at = envelope.created_at if envelope.created_at > 0 else now
-        stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
-        await self._client.eval(
-            PUSH_SCRIPT,
-            5,
-            self._payload_k(job_id),
-            self._ready_k(stored.queue),
-            self._delayed_k(stored.queue),
-            self._attempts_k(),
-            self._queue_names_k(),
-            job_id,
-            stored.to_json(),
-            str(available_at),
-            str(now),
-            str(stored.attempts),
-            stored.queue,
-        )
-        return make_receipt(stored.queue, job_id, "")
+        return (await self.bulk((envelope,)))[0]
 
     async def bulk(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
-        return [await self.push(env) for env in envelopes]
+        receipts: list[str] = []
+        for batch in batched(envelopes, _PUSH_BATCH):
+            receipts += await self._push_batch(batch)
+        return receipts
+
+    async def _push_batch(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
+        """Add the jobs in one atomic script call, which is safe to send twice."""
+        now = now_ts(self._clock)
+        keys = [
+            f"{self._prefix}pushed:{uuid.uuid4().hex}",
+            self._attempts_k(),
+            self._queue_names_k(),
+        ]
+        args = [str(now)]
+        receipts: list[str] = []
+        for envelope in envelopes:
+            job_id = envelope.id or uuid.uuid4().hex
+            available_at = envelope.available_at if envelope.available_at > 0 else now
+            created_at = envelope.created_at if envelope.created_at > 0 else now
+            stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
+            queue = stored.queue
+            keys += (self._payload_k(job_id), self._ready_k(queue), self._delayed_k(queue))
+            args += (job_id, stored.to_json(), str(available_at), str(stored.attempts), queue)
+            receipts.append(make_receipt(queue, job_id, ""))
+        await self._client.eval(PUSH_SCRIPT, len(keys), *keys, *args)
+        return receipts
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
         if not queues:
@@ -241,6 +249,29 @@ class RedisDriver:
             if times and (since := min(times)) <= now:
                 waiting[queue] = since
         return waiting
+
+    async def counts(self) -> dict[str, QueueCounts]:
+        """Return how many jobs each queue has. See ``Sizer``."""
+        now = now_ts(self._clock)
+        stale = now - self._retry_after
+        names = await self._client.smembers(self._queue_names_k())
+        queues = sorted(decode_redis_text(name) for name in names)
+        # In a transaction, because a job that moves between two reads would count twice or below 0.
+        async with self._client.pipeline(transaction=True) as pipe:
+            for queue in queues:
+                pipe.llen(self._ready_k(queue))
+                pipe.zcount(self._delayed_k(queue), "-inf", now)
+                pipe.zcard(self._delayed_k(queue))
+                pipe.zcount(self._reserved_k(queue), "-inf", stale)
+                pipe.zcard(self._reserved_k(queue))
+            replies = await pipe.execute()
+        found = {}
+        for index, queue in enumerate(queues):
+            ready, due, scheduled, lapsed, reserved = replies[index * 5 : index * 5 + 5]
+            counts = QueueCounts(ready + due + lapsed, scheduled - due, reserved - lapsed)
+            if counts != QueueCounts():
+                found[queue] = counts
+        return found
 
     async def clear(self, queue: str = "default") -> int:
         """Delete the jobs that no worker is running; return how many there were."""

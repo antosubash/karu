@@ -97,9 +97,11 @@ class PgVectorSearchEngine(SqlSearchEngine):
         text = query.query.strip()
         vector: Sequence[float] | None = query.vector
         if vector is None:
-            if self._embedder is None or not text:
+            if not text:
+                return await self._every_document(query, matches)
+            if self._embedder is None:
                 raise SearchError(
-                    "PgVectorSearchEngine.search requires query.vector or an embedder with query."
+                    "PgVectorSearchEngine.search requires query.vector or an embedder."
                 )
             vector = await self._embedder(text)
         elif text:

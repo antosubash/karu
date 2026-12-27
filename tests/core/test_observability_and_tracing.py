@@ -800,6 +800,7 @@ async def test_worker_deserialize_driver_crash_counts_failure_once() -> None:
         max_tries=1,
         timeout=30.0,
         backoff=(0.0,),
+        unknown_since=1.0,
         created_at=0.0,
     )
 

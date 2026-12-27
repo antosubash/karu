@@ -29,6 +29,7 @@ from karu.queue._job_options import is_permanent
 from karu.queue._manager_helpers import push_unique, queue_span_attrs, queue_tracer
 from karu.queue._report import contained, log_job_event, report_queue_error
 from karu.queue.contracts import (
+    UNREADABLE_JOB,
     Failer,
     JobEnvelope,
     JobFailed,
@@ -39,6 +40,7 @@ from karu.queue.contracts import (
     QueueError,
     Renewer,
     UnknownJobError,
+    UnknownListenerError,
     now_ts,
     runs_inline,
 )
@@ -48,6 +50,10 @@ from karu.tracing.context import active_traceparent, continue_trace
 __all__ = ["JobRun"]
 
 type Outcome = Literal["succeeded", "failed", "released"]
+
+# While an app is deployed, workers with the old code can take jobs that only the new code knows.
+_UNKNOWN_JOB_DELAY = 30.0
+_UNKNOWN_JOB_LIMIT = 600.0
 
 
 @dataclass(slots=True)
@@ -117,6 +123,9 @@ class JobRun:
         try:
             job_obj = self.manager.registry.deserialize(envelope.job_name, envelope.payload)
         except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
+            if isinstance(exc, UnknownJobError) and self._may_be_deployed_soon():
+                await self._leave_to_newer_worker(exc)
+                return exc
             await self._fail(exc)
             await self._emit_processed(None, exc)
             return exc
@@ -141,6 +150,8 @@ class JobRun:
             await self._succeed()
         elif isinstance(error, JobReleasedError):
             await self._release(error)
+        elif isinstance(error, UnknownListenerError) and self._may_be_deployed_soon():
+            await self._leave_to_newer_worker(error)
         else:
             await self._retry_or_fail(error, permanent=is_permanent(job_obj, error))
         await self._emit_processed(job_obj, error)
@@ -247,6 +258,25 @@ class JobRun:
         undo = replace(self.envelope, attempts=max(0, self.envelope.attempts - 1))
         return self._note_settled(await self.driver.release(self.receipt_id, undo, delay=delay))
 
+    def _may_be_deployed_soon(self) -> bool:
+        """Whether to keep a job that this worker's code doesn't know for a newer worker."""
+        if not self._can_retry or self.envelope.job_name == UNREADABLE_JOB:
+            return False
+        since = self.envelope.unknown_since
+        return since is None or now_ts(self.manager.clock) - since < _UNKNOWN_JOB_LIMIT
+
+    async def _leave_to_newer_worker(self, error: BaseException) -> None:
+        """Queue the job again without using up a try, and say so once."""
+        self.outcome = "released"
+        first_time = self.envelope.unknown_since is None
+        if first_time:
+            self.envelope = replace(self.envelope, unknown_since=now_ts(self.manager.clock))
+        if await self._give_back(_UNKNOWN_JOB_DELAY) and first_time:
+            self._log(
+                "warning", "queue.job.unknown",
+                error=str(error), delay=_UNKNOWN_JOB_DELAY, fails_after=_UNKNOWN_JOB_LIMIT,
+            )  # fmt: skip
+
     async def give_back_interrupted(self) -> None:
         """Queue a job again that a stopping worker cancelled, unless it was settled already."""
         if self._can_retry and not self.settled:
@@ -260,10 +290,6 @@ class JobRun:
         return 0.0
 
     async def _retry_or_fail(self, error: BaseException, *, permanent: bool = False) -> None:
-        fields = {
-            "error": f"{type(error).__name__}: {error}",
-            "duration_ms": self._elapsed_ms(),
-        }
         tries_left = self.envelope.attempts < self.envelope.max_tries
         if self._can_retry and tries_left and not permanent:
             delay = max(_backoff_delay(self.envelope), self._thread_grace())
@@ -271,10 +297,12 @@ class JobRun:
             self.outcome = "released"
             if not self._note_settled(held):
                 return
-            self._log("warning", "queue.job.retrying", delay=delay, **fields)
+            self._log("warning", "queue.job.retrying", delay=delay, **self._failure(error))
             return
         await self._fail(error)
-        self._log("warning", "queue.job.failed", **fields)
+
+    def _failure(self, error: BaseException) -> dict[str, Any]:
+        return {"error": f"{type(error).__name__}: {error}", "duration_ms": self._elapsed_ms()}
 
     async def _ack(self) -> bool:
         """Remove the job from its queue; False when the reservation has lapsed."""
@@ -284,6 +312,7 @@ class JobRun:
     async def _fail(self, error: BaseException) -> None:
         """Move the job to the failed jobs, then run contained (never fatal) bookkeeping."""
         self.outcome = "failed"
+        failure = self._failure(error)
         if self._reserved and isinstance(self.driver, Failer):
             fail_uuid = await self.driver.fail(
                 self.receipt_id, self.envelope, error, connection=self.connection
@@ -294,6 +323,7 @@ class JobRun:
         if not held:
             self.outcome = "released"
             return
+        self._log("warning", "queue.job.failed", **failure)
         await self._after_failure(error)
         await self._contained(
             "event.job_failed", self.manager.emit_event,

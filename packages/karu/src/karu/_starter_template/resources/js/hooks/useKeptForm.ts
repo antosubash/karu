@@ -24,20 +24,23 @@ const SECRET_WORDS = new Set(
 const CODE_WORDS = ["access", "auth", "backup", "factor", "recovery", "reset", "security"].concat(
   ["verification"],
 );
-const RUN_TOGETHER = /password|passwd|passphrase|passcode|apikey|privatekey|onetime/;
+// The same written as one word, such as "clientsecret" or "cardnumber".
+const RUN_TOGETHER =
+  /password|passwd|passphrase|passcode|apikey|privatekey|secretkey|clientsecret|(access|auth|api|refresh|reset)token|creditcard|cardnumber|onetime|cvv|cvc/;
 
 /** Whether a field's name says that it holds a secret. */
 function isSecret(name: string): boolean {
-  const words = name
+  const written = name
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .map((word) => (word.endsWith("s") && word !== "pass" ? word.slice(0, -1) : word));
-  if (words.some((word) => SECRET_WORDS.has(word)) || RUN_TOGETHER.test(words.join(""))) {
+    .split(/[^a-z0-9]+/);
+  // Also without a number or a plural "s" at the end, as in "cvv2" or "recovery_codes".
+  const words = written.flatMap((word) => [word, word.replace(/\d+$/, "").replace(/s$/, "")]);
+  if (words.some((word) => SECRET_WORDS.has(word)) || RUN_TOGETHER.test(written.join(""))) {
     return true;
   }
-  const code = words.includes("code");
-  return code && (words.length === 1 || words.some((word) => CODE_WORDS.includes(word)));
+  if (!words.includes("code")) return false;
+  return written.length === 1 || words.some((word) => CODE_WORDS.includes(word));
 }
 
 function read(key: string): Kept | null {

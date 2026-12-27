@@ -151,6 +151,29 @@ async def test_a_worker_stopped_after_a_lost_answer_still_continues_the_chain() 
     assert RAN == ["ran", "ran"]
 
 
+async def test_a_worker_stopped_while_a_report_is_on_its_way_continues_the_chain() -> None:
+    reported = asyncio.Event()
+
+    class _Silent(MemoryDriver):
+        async def ack(self, receipt_id: str) -> bool:
+            held = await super().ack(receipt_id)
+            if not reported.is_set():
+                reported.set()
+                await asyncio.sleep(30)  # the report arrived, its answer never does
+            return held
+
+    manager = _manager(_Silent(retry_after=60))
+    await manager.dispatch_chain([work(), work()])
+    worker = Worker(manager, shutdown_timeout=0.05)
+    running = asyncio.create_task(worker.run())
+    async with asyncio.timeout(5):
+        await reported.wait()
+        worker.stop()
+        await running
+    await Worker(manager, stop_when_empty=True).run()
+    assert RAN == ["ran", "ran"]
+
+
 @pytest.mark.parametrize("fails", [False, True])
 async def test_an_error_that_waiting_cannot_repair_does_not_hold_up_the_worker(
     fails: bool,

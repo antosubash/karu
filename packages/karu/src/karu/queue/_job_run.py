@@ -405,6 +405,7 @@ class JobRun:
                 step = "release_after_crash"
                 if self.envelope.attempts >= self.envelope.max_tries:
                     step = "fail_after_crash"
+                self._unanswered.clear()  # this is another report than the unanswered one
                 await self._contained(step, self._retry_or_fail, error)
             if not self.settled and self._renews:
                 self.outcome = "released"  # a worker takes it again once its reservation lapses

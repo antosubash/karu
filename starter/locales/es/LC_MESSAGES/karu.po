@@ -967,11 +967,11 @@ msgstr "Lo que escribiste"
 msgid "You are offline"
 msgstr "No tienes conexión"
 
+msgid "You don't have access to this page, or it was removed."
+msgstr "No tienes acceso a esta página, o se ha eliminado."
+
 msgid "You don't have access to this page."
 msgstr "No tienes acceso a esta página."
-
-msgid "You no longer have access to this page, or it was removed."
-msgstr "Ya no tienes acceso a esta página, o se ha eliminado."
 
 #, python-brace-format
 msgid "Your password reset token is: {token}"

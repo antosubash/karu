@@ -526,10 +526,26 @@ async def test_a_reload_that_loses_access_says_so(tmp_path: Path, status: int) -
     async with TestClient(app) as client:
         reload = {**visit, "X-Inertia-Partial-Component": "Classes", "X-Inertia-Partial-Data": "x"}
         (await client.get("/classes", headers=reload)).assert_inertia("Error").where(
-            "message", "You no longer have access to this page, or it was removed."
+            "message", "You don't have access to this page, or it was removed."
         )
         opened = (await client.get("/classes", headers=visit)).assert_inertia("Error")
-        assert "no longer" not in opened.props["message"]
+        assert "removed" not in opened.props["message"]
+
+
+async def test_a_reload_keeps_the_apps_own_refusal(tmp_path: Path) -> None:
+    async def lapsed(request: Request) -> Response:
+        abort(403, "Your subscription has lapsed.")
+
+    app = _app(tmp_path, lambda r: r.get("/classes", lapsed))
+    reload = {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "v1",
+        "X-Inertia-Partial-Component": "Classes",
+    }
+    async with TestClient(app) as client:
+        (await client.get("/classes", headers=reload)).assert_inertia("Error").where(
+            "message", "Your subscription has lapsed."
+        )
 
 
 async def test_custom_error_renderer_still_wins_on_inertia_csrf_mismatch(tmp_path: Path) -> None:

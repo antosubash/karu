@@ -189,12 +189,13 @@ class InertiaMiddleware:
                 return _back_with(mgr, request, answer, *refused)
             message = visitor_message(answer)
             if (
-                answer.status_code in (403, 404)
+                # Only in place of the usual sentence: an app's own message says more.
+                (answer.status_code, answer.detail) in ((403, "Forbidden"), (404, "Not Found"))
                 and request.method == "GET"
                 and request.headers.get("x-inertia-partial-component")
             ):
                 # A page that is already open asked for its data again, as a live prop does.
-                message = tr("You no longer have access to this page, or it was removed.")
+                message = tr("You don't have access to this page, or it was removed.")
             props = {"status": answer.status_code, "message": message}
             if (retry := retry_url(request, answer.status_code)) is not None:
                 props["retry_url"] = retry

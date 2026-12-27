@@ -312,6 +312,25 @@ async def test_ssr_layout_shows_the_brand_logo_for_its_color_scheme(
     assert (f'data-theme="{scheme}"' in page) == (scheme != "light dark")
 
 
+@pytest.mark.parametrize(("scheme", "mode"), [("light dark", ""), ("dark", "dark")])
+def test_inertia_apps_share_the_brands_logo_and_look(
+    tmp_path: Path, scheme: str, mode: str
+) -> None:
+    target = _scaffold("inertia", tmp_path)
+    (target / "tests" / "test_brand.py").write_text(
+        "from karu.brand import Brand, ThemeTokens\n"
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_brand(client: TestClient) -> None:\n"
+        f"    tokens = ThemeTokens(color_scheme={scheme!r})\n"
+        "    client.app.brand = Brand(name='Acme', logo='/logo.svg', tokens=tokens)\n"
+        '    page = await client.get("/")\n'
+        '    brand = page.inertia_page()["props"]["brand"]\n'
+        f'    assert (brand["logo"], brand["mode"]) == ("/logo.svg", {mode!r})\n'
+    )
+    result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_brand.py"], target)
+    assert result.returncode == 0, result.stdout
+
+
 def test_ssr_apps_answer_unknown_addresses_in_the_visitors_language(tmp_path: Path) -> None:
     target = _scaffold("ssr", tmp_path)
     folder = target / "locales" / "es" / "LC_MESSAGES"

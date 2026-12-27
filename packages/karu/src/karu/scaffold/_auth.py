@@ -89,8 +89,8 @@ _REACT_EDITS = (
     ),
     Edit(
         "resources/js/pages/Welcome.tsx",
-        "          {app_name}\n        </span>\n",
-        "          {app_name}\n        </span>\n        <AccountMenu />\n",
+        "          <BrandLogo />\n        </span>\n",
+        "          <BrandLogo />\n        </span>\n        <AccountMenu />\n",
     ),
 )
 

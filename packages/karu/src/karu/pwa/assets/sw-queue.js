@@ -47,9 +47,7 @@
   /** Ids of forms whose page waits for the answer, to go where it leads. */
   const awaited = new Set();
 
-  async function post(form, token) {
-    // Only the first attempt. Later the page may be gone, and nobody would see the message.
-    const isAwaited = awaited.delete(form.id);
+  async function post(form, token, isAwaited) {
     try {
       return await fetch(form.url, {
         method: form.method,
@@ -63,6 +61,8 @@
           // keeps them, and names the page of a redirect in a header that a script can read.
           "X-Karu-Queued": isAwaited ? "awaited" : "1",
         },
+        // Or it would be this script, and a `back()` of the server would lead to its source.
+        referrer: form.page ?? "about:client",
         redirect: "manual", // to leave the messages of others for the next page
         signal: AbortSignal.timeout(60_000),
       });
@@ -129,7 +129,9 @@
       }
       const form = await inStore("forms", "readonly", (store) => settled(store.get(id)));
       if (form?.state !== "waiting") continue; // deleted while the others were sent
-      let answer = await post(form, who.token);
+      // Only for this attempt. Later the page may be gone, and nobody would see the message.
+      const isAwaited = awaited.delete(id);
+      let answer = await post(form, who.token, isAwaited);
       if (answer?.status === 419) {
         who = await askWho();
         if (!who) return false;
@@ -137,12 +139,13 @@
           behind.add(place);
           continue;
         }
-        answer = await post(form, who.token);
+        answer = await post(form, who.token, isAwaited);
       }
       if (!answer) return false;
       const state = await conclude(form, answer);
       const location = answer.headers.get("X-Karu-Location");
-      await tell({ id, owner, state, location: location && new URL(location, url).href });
+      const isUsable = location !== null && URL.canParse(location, url);
+      await tell({ id, owner, state, location: isUsable ? new URL(location, url).href : null });
       if (state === "waiting") {
         all = false;
         behind.add(place);
@@ -210,6 +213,10 @@
     /** Send now. The answer comes when that is done, whatever came of it. */
     async send() {
       await sendOrWait();
+    },
+    /** Only wait until the attempts that are under way are over. */
+    async settled() {
+      await navigator.locks.request(NAME, () => {});
     },
     who: askWho,
   };

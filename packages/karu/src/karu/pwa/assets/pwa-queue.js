@@ -512,7 +512,7 @@
     try {
       await queue({ ...correction, id, isAwaited }, fields);
       const { state: became, opens } = (await outcome?.()) ?? {};
-      if (became === "sent" && opens) return go(opens);
+      if (became === "sent" && opens && go(opens)) return;
       if (became === "refused") {
         const refused = (await pwa.queued()).find((other) => other.id === id);
         if (refused) return pwa.correct(refused); // with the new reasons
@@ -539,21 +539,26 @@
     });
     return async () => {
       const isWaiting = async () => {
-        await ask("send"); // is answered after the attempt that is under way
+        await ask("settled");
         const form = (await pwa.queued()).find((other) => other.id === id);
-        return form?.state === "waiting" ? null : outcome;
+        if (form?.state === "waiting") return null;
+        // Its event is on the way. There is none when a logout in another tab has deleted it.
+        const late = new Promise((resolve) => setTimeout(resolve, 2_000, null));
+        return Promise.race([outcome, late]);
       };
       return Promise.race([outcome, isWaiting().catch(() => null)]);
     };
   }
 
-  /** Open the page that the answer to a form leads to, also when it is this one. */
+  /** Open the page that the answer to a form leads to, also when it is this one. False for an
+   *  address that isn't a page. */
   function go(address) {
     const { protocol, href } = new URL(address);
-    if (!["http:", "https:"].includes(protocol)) return;
+    if (!["http:", "https:"].includes(protocol)) return false;
     const isHere = href.split("#")[0] === location.href.split("#")[0];
     location.assign(href);
     if (isHere && href.includes("#")) location.reload(); // or it would only scroll
+    return true;
   }
 
   /** Empty a form that is kept, or remember what it shows. */

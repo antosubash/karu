@@ -10,9 +10,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Literal
 
 from karu._internal.callables import await_if_needed
+from karu._internal.outage import is_unreachable
 from karu._internal.scope import (
     _find_reporter,
     after_commit_callbacks,
@@ -27,7 +29,7 @@ from karu.metrics.collectors import record_queue_job
 from karu.queue._debounce import claim_debounced
 from karu.queue._job_options import is_permanent
 from karu.queue._manager_helpers import push_unique, queue_span_attrs, queue_tracer
-from karu.queue._report import contained, log_job_event, report_queue_error
+from karu.queue._report import contained, log_job_event, report_end, report_queue_error
 from karu.queue.contracts import (
     UNREADABLE_JOB,
     Failer,
@@ -55,8 +57,6 @@ type Outcome = Literal["succeeded", "failed", "released"]
 _UNKNOWN_JOB_DELAY = 30.0
 _UNKNOWN_JOB_LIMIT = 600.0
 
-_MAX_SETTLE_DELAY = 2.0
-
 
 @dataclass(slots=True)
 class JobRun:
@@ -73,7 +73,15 @@ class JobRun:
     result: Any = None
     _thread_left_running: bool = False
     _started: float = field(default_factory=time.perf_counter)
-    _settle_until: float | None = None
+    _held_until: float = 0.0  # in time.monotonic()
+    _ending: Callable[[], Awaitable[None]] | None = None
+
+    def __post_init__(self) -> None:
+        self._note_renewed(time.monotonic())
+
+    def _note_renewed(self, at: float) -> None:
+        if self._renews:
+            self._held_until = at + self.driver.retry_after
 
     @property
     def _reserved(self) -> bool:
@@ -129,7 +137,7 @@ class JobRun:
             if isinstance(exc, UnknownJobError) and self._may_be_deployed_soon():
                 await self._leave_to_newer_worker(exc)
                 return exc
-            await self._fail(exc)
+            await self._end(self._fail, exc)
             await self._emit_processed(None, exc)
             return exc
         if await self._was_cancelled() or await self._was_replaced():
@@ -141,7 +149,7 @@ class JobRun:
                 f"Job {envelope.job_name!r} was started {envelope.max_tries} time(s) without "
                 "finishing; its worker may have been killed."
             )
-            await self._fail(exhausted)
+            await self._end(self._fail, exhausted)
             await self._emit_processed(job_obj, exhausted)
             return exhausted
         await self.manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
@@ -150,15 +158,15 @@ class JobRun:
         self._started = time.perf_counter()
         error = await self._run_body(job_obj, unit)
         if error is None:
-            await self._succeed()
+            await self._end(self._succeed)
         elif isinstance(error, JobReleasedError):
-            await self._release(error)
+            await self._end(self._release, error)
         elif isinstance(error, UnknownListenerError) and self._may_be_deployed_soon():
-            await self._leave_to_newer_worker(error)
+            await self._end(self._leave_to_newer_worker, error)
         else:
             unknown = isinstance(error, UnknownListenerError)
             permanent = unknown or is_permanent(job_obj, error)
-            await self._retry_or_fail(error, permanent=permanent)
+            await self._end(self._retry_or_fail, error, permanent=permanent)
         await self._emit_processed(job_obj, error)
         return None if isinstance(error, JobReleasedError) else error
 
@@ -227,32 +235,34 @@ class JobRun:
     async def _renew_until_cancelled(self, interval: float) -> None:
         while True:
             await asyncio.sleep(interval)
+            asked_at = time.monotonic()
             try:
                 held = await self.driver.renew(self.receipt_id)
             except Exception as exc:
                 self._log("warning", "queue.job.renew_failed", error=str(exc))
                 continue
             if not held:
+                self._held_until = 0.0
                 return  # settling the job finds this out too, and logs it
+            self._note_renewed(asked_at)
 
     # --- settling ---------------------------------------------------------------------------
 
     async def _succeed(self) -> None:
+        duration_ms = self._elapsed_ms()
         if not await self._ack():
             return
         if self.log_lifecycle:
-            self._log("info", "queue.job.processed", duration_ms=self._elapsed_ms())
+            self._log("info", "queue.job.processed", duration_ms=duration_ms)
         await self._after_success(advance=True)
 
     async def _release(self, released: JobReleasedError) -> None:
         self.outcome = "released"
+        duration_ms = self._elapsed_ms()
         if self._can_retry:
             if not await self._give_back(released.delay):
                 return
-            self._log(
-                "debug", "queue.job.released",
-                delay=released.delay, duration_ms=self._elapsed_ms(),
-            )  # fmt: skip
+            self._log("debug", "queue.job.released", delay=released.delay, duration_ms=duration_ms)
             return
         self.settled = True
         self._log("warning", "queue.job.release_dropped", reason=str(released))
@@ -262,7 +272,7 @@ class JobRun:
         """Queue the job again without using up a try, because this one didn't fail."""
         undo = replace(self.envelope, attempts=max(0, self.envelope.attempts - 1))
         return self._note_settled(
-            await self._settle(self.driver.release, self.receipt_id, undo, delay=delay)
+            await self._report_end(self.driver.release, self.receipt_id, undo, delay=delay)
         )
 
     def _may_be_deployed_soon(self) -> bool:
@@ -285,10 +295,17 @@ class JobRun:
             )  # fmt: skip
 
     async def give_back_interrupted(self) -> None:
-        """Queue a job again that a stopping worker cancelled, unless it was settled already."""
-        if self._can_retry and not self.settled:
+        """Queue a job again that a stopping worker cancelled, unless it was settled already.
+
+        A job that had ended is settled as it ended, with one last call.
+        """
+        if self.settled:
+            return
+        self._held_until = 0.0  # the worker is stopping, so it doesn't wait for the queue
+        if self._ending is not None:
+            await self._contained("settle_interrupted", self._ending)
+        elif self._can_retry:
             self._log("warning", "queue.job.interrupted", duration_ms=self._elapsed_ms())
-            self._settle_until = 0.0  # the worker is stopping, so it doesn't wait for the queue
             await self._contained("release_interrupted", self._give_back, self._thread_grace())
 
     def _thread_grace(self) -> float:
@@ -301,13 +318,14 @@ class JobRun:
         tries_left = self.envelope.attempts < self.envelope.max_tries
         if self._can_retry and tries_left and not permanent:
             delay = max(_backoff_delay(self.envelope), self._thread_grace())
-            held = await self._settle(
+            failure = self._failure(error)
+            held = await self._report_end(
                 self.driver.release, self.receipt_id, self.envelope, delay=delay
             )
             self.outcome = "released"
             if not self._note_settled(held):
                 return
-            self._log("warning", "queue.job.retrying", delay=delay, **self._failure(error))
+            self._log("warning", "queue.job.retrying", delay=delay, **failure)
             return
         await self._fail(error)
 
@@ -316,43 +334,32 @@ class JobRun:
 
     async def _ack(self) -> bool:
         """Remove the job from its queue; False when the reservation has lapsed."""
-        held = not self._reserved or await self._settle(self.driver.ack, self.receipt_id)
+        held = not self._reserved or await self._report_end(self.driver.ack, self.receipt_id)
         return self._note_settled(held)
 
-    async def _settle[T](self, call: Callable[..., Awaitable[T]], *args: Any, **kwargs: Any) -> T:
-        """Tell the driver how the job ended, again and again while the queue is unreachable.
+    async def _report_end(self, call: Callable[..., Awaitable[Any]], *a: Any, **k: Any) -> bool:
+        return await report_end(
+            self.manager, self.envelope, call, *a, held_until=self._held_until, **k
+        )
 
-        Giving up would run a finished job a second time. After ``retry_after`` another worker may
-        have the job, so there is nothing left to save.
-        """
-        if self._settle_until is None:
-            patience = self.driver.retry_after if self._renews else 0.0
-            self._settle_until = time.monotonic() + patience
-        delay = 0.1
-        while True:
-            try:
-                return await call(*args, **kwargs)
-            except Exception as exc:
-                if time.monotonic() + delay >= self._settle_until:
-                    raise
-                if delay == 0.1:
-                    self._log("warning", "queue.job.settle_retrying", error=str(exc))
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, _MAX_SETTLE_DELAY)
+    async def _end(self, step: Callable[..., Awaitable[None]], *args: Any, **kwargs: Any) -> None:
+        """Settle the job with ``step``, and remember it for when this is interrupted."""
+        self._ending = partial(step, *args, **kwargs)
+        await self._ending()
 
     async def _fail(self, error: BaseException) -> None:
         """Move the job to the failed jobs, then run contained (never fatal) bookkeeping."""
         self.outcome = "failed"
         failure = self._failure(error)
         if self._reserved and isinstance(self.driver, Failer):
-            fail_uuid = await self._settle(
+            held = await self._report_end(
                 self.driver.fail,
                 self.receipt_id,
                 self.envelope,
                 error,
                 connection=self.connection,
             )
-            held = self._note_settled(fail_uuid != "")
+            held = self._note_settled(held)
         else:
             held = await self._ack()
         if not held:
@@ -380,10 +387,13 @@ class JobRun:
         )  # fmt: skip
         self.outcome = "failed"
         if not self.settled:
-            step = "release_after_crash"
-            if self.envelope.attempts >= self.envelope.max_tries:
-                step = "fail_after_crash"
-            await self._contained(step, self._retry_or_fail, error)
+            if self._ending is not None and isinstance(error, Exception) and is_unreachable(error):
+                await self._contained("settle_after_crash", self._ending)
+            else:
+                step = "release_after_crash"
+                if self.envelope.attempts >= self.envelope.max_tries:
+                    step = "fail_after_crash"
+                await self._contained(step, self._retry_or_fail, error)
             if not self.settled and self._renews:
                 self.outcome = "released"  # a worker takes it again once its reservation lapses
         if self.outcome == "failed":

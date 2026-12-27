@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from karu._internal.outage import is_unreachable
 from karu._internal.scope import _find_reporter
 from karu.queue.contracts import JobEnvelope
 
-__all__ = ["contained", "log_job_event", "report_queue_error"]
+__all__ = ["contained", "log_job_event", "report_end", "report_queue_error"]
+
+_FIRST_REPORT_DELAY = 0.1
+_MAX_REPORT_DELAY = 2.0
 
 
 def log_job_event(
@@ -78,3 +83,36 @@ async def contained(
                 job_id=envelope.id,
             )
     return None
+
+
+async def report_end(
+    manager: Any,
+    envelope: JobEnvelope,
+    call: Callable[..., Awaitable[Any]],
+    *args: Any,
+    held_until: float,
+    **kwargs: Any,
+) -> bool:
+    """Tell the driver how a job ended, and return whether its worker still held the job.
+
+    Giving up would run a finished job again, so an outage is waited out until the reservation
+    lapses (``held_until``, in ``time.monotonic()``). From then on another worker may have the job.
+    """
+    delay = _FIRST_REPORT_DELAY
+    retried = False
+    while True:
+        try:
+            held = bool(await call(*args, **kwargs))
+        except Exception as exc:
+            if time.monotonic() + delay >= held_until or not is_unreachable(exc):
+                raise
+            if not retried:
+                log_job_event(
+                    manager, "warning", "queue.job.settle_retrying", envelope, error=str(exc)
+                )
+            retried = True
+        else:
+            # While no other worker can have the job, an earlier call arrived without an answer.
+            return held or (retried and time.monotonic() < held_until)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, _MAX_REPORT_DELAY)

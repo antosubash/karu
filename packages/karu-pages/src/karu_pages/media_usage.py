@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from urllib.parse import urlsplit
 
 import sqlalchemy as sa
-from karu import db
+from karu import db, require_app
 from karu.i18n import gettext as _
 
-from karu_pages.bundle_media import references
+from karu_pages.bundle_media import map_strings, references
 from karu_pages.models import Page, SiteChrome, SyncedBlock
 
 
@@ -21,8 +22,13 @@ async def media_usage(ids: Collection[int]) -> dict[int, list[str]]:
     if not used:
         return used
 
+    # A social image is often typed with the whole address of this site.
+    root = urlsplit(require_app("karu_pages").urls.root)
+    origin = f"{root.scheme}://{root.netloc}/"
+
     def note(name: str, *values: object) -> None:
-        for asset_id in references(list(values)):
+        paths = map_strings(list(values), lambda text: text.replace(origin, "/"))
+        for asset_id in references(paths):
             if asset_id in used:
                 used[asset_id].append(name)
 

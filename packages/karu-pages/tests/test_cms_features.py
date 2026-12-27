@@ -799,10 +799,16 @@ async def test_the_new_synced_section_form_renders_without_warnings(
 
 
 async def test_deleting_an_image_says_where_it_is_used() -> None:
-    options = app_options(PagesPackage(can_edit=anyone))
+    options = app_options(PagesPackage(can_edit=anyone), APP_URL="http://testserver")
     async with Browser(options) as client, client.refresh_database(), client.app.scope():
         client.acting_as(await create_user(client))
         async with db.session() as session:
+            shared = MediaAsset(
+                filename="shared.png",
+                storage_path="shared.png",
+                content_type="image/png",
+                size_bytes=1,
+            )
             used = MediaAsset(
                 filename="used.png",
                 storage_path="used.png",
@@ -815,7 +821,7 @@ async def test_deleting_an_image_says_where_it_is_used() -> None:
                 content_type="image/png",
                 size_bytes=1,
             )
-            session.add_all([used, unused])
+            session.add_all([shared, used, unused])
         async with db.session() as session:
             image = {"id": "i", "type": "image", "props": {"src": f"/builder/media/{used.id}/file"}}
             session.add(Page(title="About us", slug="about", blocks=[image]))
@@ -824,7 +830,10 @@ async def test_deleting_an_image_says_where_it_is_used() -> None:
             other = {"src": f"https://cdn.example.com/builder/media/{unused.id}/file"}
             elsewhere = {"id": "j", "type": "image", "props": other}
             session.add(Page(title="Links", slug="links", blocks=[elsewhere]))
+            social = f"http://testserver/pages/_media/{shared.id}"
+            session.add(Page(title="News", slug="news", blocks=[], og_image=social))
 
         listed = html.unescape((await client.get("/builder/media")).text)
         assert "It will go missing from: About us (/about), Synced section: Banner." in listed
+        assert "It will go missing from: News (/news)." in listed
         assert "No page, synced section, header or footer of the builder uses it." in listed

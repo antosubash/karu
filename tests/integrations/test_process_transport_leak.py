@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-from karu.process import PendingProcess, ProcessTimeoutError
+from karu.process import PendingProcess, ProcessTimeoutError, handle, runner
 from karu.process.handle import _spawn_atomically
 
 pytestmark = pytest.mark.skipif(
@@ -102,8 +102,20 @@ async def test_cancellation_never_lands_inside_the_spawn() -> None:
     assert spawn_cancelled is False
 
 
-async def test_cancel_during_spawn_at_any_point_leaks_nothing(tmp_path: Any) -> None:
+async def test_cancel_during_spawn_at_any_point_leaks_nothing(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     marker = tmp_path / "ran"
+    # How each reaped child ended, to tell a lost SIGTERM from a child nobody killed (issue 368).
+    ended: list[int | None] = []
+    reap = handle._terminate_and_reap
+
+    async def note(proc: asyncio.subprocess.Process) -> None:
+        await reap(proc)
+        ended.append(proc.returncode)
+
+    monkeypatch.setattr(handle, "_terminate_and_reap", note)
+    monkeypatch.setattr(runner, "_terminate_and_reap", note)
     with _capture_unraisable() as seen:
         for offset in range(30):
             task = asyncio.create_task(PendingProcess().shell(f"sleep 0.3 && touch {marker}"))
@@ -118,4 +130,5 @@ async def test_cancel_during_spawn_at_any_point_leaks_nothing(tmp_path: Any) -> 
         await asyncio.sleep(0)
         gc.collect()
     assert [s for s in seen if "unclosed" in s] == []
-    assert not marker.exists()  # every cancelled child was killed, none ran to completion
+    # Every cancelled child was killed, none ran to completion.
+    assert not marker.exists(), f"the reaped children ended with {ended}"

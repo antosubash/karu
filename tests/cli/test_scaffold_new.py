@@ -495,6 +495,8 @@ async def test_ssr_auth_field_partial_prefers_old_input_over_value(tmp_path: Pat
         async def submit(request: Request) -> Response:
             form = await request.form()
             request.session.flash_input({"title": form.get("title")})
+            if not form.get("title"):
+                request.session.flash_errors({"title": ["Give it a title."]})
             return redirect("/edit", status=303)
 
         router.get("/edit", show)
@@ -526,6 +528,10 @@ async def test_ssr_auth_field_partial_prefers_old_input_over_value(tmp_path: Pat
             (await client.post("/edit", data={"title": ""})).assert_redirect("/edit")
             after_clear = await client.get("/edit")
             after_clear.assert_ok().assert_see('value=""')
+
+            # The browser goes to a field with an error, and only then.
+            after_clear.assert_see(" autofocus>")
+            after_edit.assert_dont_see("autofocus")
 
 
 @pytest.mark.parametrize("kind", ["ssr", "ssr-auth"])

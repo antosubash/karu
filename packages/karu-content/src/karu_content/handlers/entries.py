@@ -35,6 +35,7 @@ from karu_content.media import media_context
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
 from karu_content.newsletter import create_issue_from_entry
 from karu_content.publishing import publish_entry, unpublish_entry
+from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.snapshots import (
     create_snapshot,
@@ -459,6 +460,7 @@ async def update(request: Request) -> Response:
                 author_id=actor_id,
                 max_snapshots=settings.max_snapshots_per_entry,
             )
+            old_address = public_address(entry)
             entry.title = title[:255]
             entry.slug = new_slug
             entry.summary = summary
@@ -472,6 +474,7 @@ async def update(request: Request) -> Response:
             entry.reading_minutes = estimate_reading_minutes(body_markdown)
             await sync_entry_tags(session, entry.id, tag_names)
             await session.flush()
+            await remember_move(session, entry, old_address)
     except UniqueViolationError:
         async with db.session(read_only=True) as session:
             entry = await session.get(ContentEntry, entry_id)

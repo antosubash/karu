@@ -65,6 +65,18 @@ class ContentEntry(orm.Timestamps, Base):
         return stmt
 
 
+class ContentRedirect(orm.Timestamps, Base):
+    """An address an entry was public at before its slug or language changed."""
+
+    __tablename__ = "content_redirects"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    collection_slug: Mapped[str]
+    locale: Mapped[str]
+    slug: Mapped[str]
+    entry_id: Mapped[int]
+
+
 class ContentTag(orm.Timestamps, Base):
     """A taxonomy tag shared across content collections."""
 

@@ -24,6 +24,7 @@ from karu_content.collections import Collection, cover_image_url, validate_custo
 from karu_content.events import EntriesSynced, EntryPublished, emit
 from karu_content.markdown import estimate_reading_minutes
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
+from karu_content.redirects import public_address, remember_move
 from karu_content.settings import Settings
 from karu_content.urls import clean_slug
 
@@ -532,6 +533,7 @@ async def _upsert_markdown_entry(
                 batch_id=sync_batch_id,
                 max_snapshots=max_snapshots,
             )
+            old_address = public_address(existing)
             existing.collection_slug = collection.slug
             existing.title = title
             existing.slug = new_slug
@@ -549,6 +551,7 @@ async def _upsert_markdown_entry(
             existing.author_name = author_name
             existing.reading_minutes = reading_minutes
             await session.flush()
+            await remember_move(session, existing, old_address)
             await sync_entry_tags(session, existing.id, tag_list)
     except UniqueViolationError:
         session.expire(existing)

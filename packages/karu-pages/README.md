@@ -164,6 +164,25 @@ class BillingPackage:
 - **Conflict-safe:** Two packages registering the same component `type` fail fast at startup unless the override passes `replace=True`. Apps can also hide components with `extend(r).remove("faq")`.
 - **Automatic stylesheets:** Every `pages.stylesheet(ns, path)` is loaded in both the drag-and-drop studio and published public pages under the same strict CSP.
 
+Other addresses join the pages in `sitemap.xml` through a function, awaited each time the sitemap is asked for. List only what anyone may read:
+
+```python
+from karu import Registrar, require_app
+from karu_pages import SitemapEntry, extend
+
+
+async def product_addresses() -> list[SitemapEntry]:
+    urls = require_app("products").urls
+    return [
+        SitemapEntry(urls.route_path("products.show", p.slug), p.updated_at)
+        for p in await products_on_sale()
+    ]
+
+
+def register(r: Registrar) -> None:
+    extend(r).sitemap(product_addresses)
+```
+
 ## Client-side rendered components (maps, charts, interactive widgets)
 
 Static pages ship **0 KB of JavaScript**. When a page includes a client-rendered component—like the built-in `map` or a third-party chart/calendar widget—`karu-pages` automatically loads its tiny `runtime.js` plus only the vendor scripts and stylesheets declared by the components used on that page (and always loads them inside the visual studio so dragging a widget onto the canvas mounts it live).

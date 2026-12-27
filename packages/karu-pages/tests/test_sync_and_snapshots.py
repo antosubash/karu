@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from karu import App, StartupError, dates, db
+from karu import App, StartupError, db
 from pages_app import Browser, app_options, create_user, sign_in
 
 from karu_pages import (
@@ -607,7 +606,6 @@ async def test_restoring_a_draft_copy_never_takes_a_live_page_offline(
             current = await session.get_one(Page, page.id)
             current.status, current.title, current.blocks = "published", "New", new
             current.slug = "home"
-            current.publish_at = dates.now() + timedelta(days=1)
             if legacy:  # published, with the one copy an earlier version kept
                 kept = await session.get_one(PageSnapshot, snapshot.id)
                 kept.status = "published"
@@ -625,7 +623,6 @@ async def test_restoring_a_draft_copy_never_takes_a_live_page_offline(
         assert restored.blocks[0]["props"]["text"] == "old"
         assert restored.live_blocks[0]["props"]["text"] == "new"
         assert restored.has_unpublished_changes
-        assert restored.publish_at is None
 
 
 @pytest.mark.parametrize("batch", [False, True])

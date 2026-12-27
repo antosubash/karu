@@ -232,8 +232,6 @@ def _apply_fields_from_snapshot(
     validated: _ValidatedBlocks,
 ) -> None:
     blocks, published = validated
-    if not has_live_copy(snapshot.status, snapshot.published_title):
-        page.publish_at = None  # it would publish a copy that visitors may never have seen
     if keeps_live_version(snapshot, page):
         # Only what publishing carries over changes: the address and layout are live at once.
         if page.published_blocks is None:

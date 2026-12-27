@@ -36,12 +36,10 @@ def _maybe_copy(value: Any) -> Any:
 class _TxCacheObserver:
     """Flush UnitScope memo on rollback and invalidate the App snapshot on commit."""
 
-    __slots__ = ("_manager", "_tx_id", "_watched")
+    __slots__ = ("_manager",)
 
-    def __init__(self, manager: SettingsManager, tx_id: int, watched: set[int]) -> None:
+    def __init__(self, manager: SettingsManager) -> None:
         self._manager = manager
-        self._tx_id = tx_id
-        self._watched = watched
 
     def on_savepoint(self) -> None:
         return None
@@ -51,12 +49,9 @@ class _TxCacheObserver:
 
     def on_commit(self) -> None:
         self._manager._invalidate_snapshot()
-        self._watched.discard(self._tx_id)
 
     def on_rollback(self) -> None:
         self._manager._clear_unit_memo()
-        if current_tx() is None:
-            self._watched.discard(self._tx_id)
 
 
 class SettingsManager:
@@ -86,7 +81,7 @@ class SettingsManager:
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_at: datetime | None = None
         self._snapshot_gen: int = 0
-        self._watched_txs: set[int] = set()
+        self._tx_observer = _TxCacheObserver(self)
         if definitions is not None:
             items = definitions.values() if isinstance(definitions, Mapping) else definitions
             for setting in items:
@@ -179,10 +174,8 @@ class SettingsManager:
         add_observer = getattr(tx, "add_observer", None)
         if not callable(add_observer):
             return
-        tx_id = id(tx)
-        if tx_id not in self._watched_txs:
-            self._watched_txs.add(tx_id)
-            add_observer(_TxCacheObserver(self, tx_id, self._watched_txs))
+        if self._tx_observer not in getattr(tx, "_observers", ()):
+            add_observer(self._tx_observer)
 
     def _record_read(self, key: str, value: Any) -> None:
         if self._on_read is not None:

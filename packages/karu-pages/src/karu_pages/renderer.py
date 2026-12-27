@@ -22,6 +22,7 @@ from markupsafe import Markup
 from karu_pages.blocks import (
     normalize_locale,
     sanitize_props,
+    split_choices,
     video_source_info,
 )
 from karu_pages.caching import (
@@ -695,6 +696,7 @@ async def _invoke_component(
             "embed_video_info": _embed_video_helper,
             "form_action_url": _form_action_url,
             "form_state": form_state,
+            "split_choices": split_choices,
             "home_url": _home_url(),
             "current_paths": _CURRENT_PAGE_PATHS.get(),
             "language_versions": _CURRENT_VERSIONS.get(),

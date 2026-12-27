@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-import re
 import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,7 +16,7 @@ from karu import dates, db, services_of
 from karu.db import UniqueViolationError
 from karu.strings import slug as ascii_slug
 from karu_pages import normalize_locale, normalize_slug
-from karu_pages.blocks import is_valid_locale
+from karu_pages.blocks import is_valid_locale, split_choices
 
 from karu_content.caching import bump_content_cache_generation
 from karu_content.collections import Collection, cover_image_url, validate_custom_fields
@@ -215,12 +214,9 @@ def _parse_datetime(raw: object) -> datetime | None:
         return None
 
 
-_COMMAS_RE = re.compile("[,\u060c\u3001\uff0c]")  # Latin, Arabic and East Asian commas
-
-
 def split_tags(raw: str) -> list[str]:
     """Split what was typed into a tags field, at commas of any script."""
-    return [name.strip() for name in _COMMAS_RE.split(raw) if name.strip()]
+    return split_choices(raw)
 
 
 def unusable_tags(names: list[str]) -> list[str]:

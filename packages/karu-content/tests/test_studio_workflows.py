@@ -136,6 +136,8 @@ async def test_studio_entries_filtering_literal_search_validation_and_publicatio
         pct_search.assert_ok()
         assert "100% Pure Python" in pct_search.text
         assert "Plain Draft Note" not in pct_search.text
+        underscore = await client.get("/content-studio?q=P_re")
+        assert "100% Pure Python" not in underscore.text
 
         # Duplicate slug on create -> 422
         dup_create = await client.post(
@@ -352,6 +354,9 @@ async def test_studio_subscribers_crud_filters_literal_search_and_csv_formula_es
             assert carol.name == "Carol Returned"
             carol_id = carol.id
 
+        underscore = await client.get("/content-studio/subscribers?q=b_b")
+        assert "bob@example.com" not in underscore.text
+
         # HTML listing with status filter and literal '%' search
         pending_page = await client.get("/content-studio/subscribers?status=pending")
         pending_page.assert_ok()
@@ -473,15 +478,15 @@ async def test_studio_snapshots_manual_batch_restore_and_session_logout() -> Non
                 )
             )
 
-        collide_batch_json = await client.post(
+        unknown_batch_json = await client.post(
             "/content-studio/snapshots/batches/invalid-batch/restore", headers=json_headers
         )
-        assert collide_batch_json.status_code == 422
+        assert unknown_batch_json.status_code == 422
 
-        collide_batch_html = await client.post(
+        unknown_batch_html = await client.post(
             "/content-studio/snapshots/batches/invalid-batch/restore", data={"_token": token}
         )
-        assert collide_batch_html.status_code == 303
+        assert unknown_batch_html.status_code == 303
 
         restored_html = await client.post(
             f"/content-studio/snapshots/batches/{batch_id}/restore", data={"_token": token}

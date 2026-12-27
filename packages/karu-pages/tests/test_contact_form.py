@@ -282,7 +282,7 @@ async def test_select_field_choices_and_fallback_validation() -> None:
                         "name": "topic",
                         "label": "Topic",
                         "kind": "select",
-                        "options": "Architecture, Performance",
+                        "options": "Architecture، Performance",
                         "required": True,
                     },
                     {
@@ -290,7 +290,7 @@ async def test_select_field_choices_and_fallback_validation() -> None:
                         "label": "Empty",
                         "kind": "select",
                         "options": "",
-                        "required": False,
+                        "required": True,
                     },
                 ]
             },
@@ -315,7 +315,7 @@ async def test_select_field_choices_and_fallback_validation() -> None:
         rendered = await client.get("/pages/pitch")
         rendered.assert_ok()
         assert "<select" in rendered.text
-        assert "Architecture" in rendered.text
+        assert '<option value="Architecture" >Architecture</option>' in rendered.text
 
         # Rejects invalid choice and rejects non-empty value when select has no choices
         (

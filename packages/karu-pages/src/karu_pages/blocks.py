@@ -440,6 +440,14 @@ def validate_prop_value(prop: Prop, value: Any, context: str) -> Any:  # noqa: A
     raise BlockValidationError(f"Unsupported prop kind {prop.kind!r}.")
 
 
+_COMMAS = re.compile("[,\u060c\u3001\uff0c]")  # Latin, Arabic and East Asian commas
+
+
+def split_choices(raw: str) -> list[str]:
+    """Split a typed list, such as a dropdown's choices, at commas of any script."""
+    return [part.strip() for part in _COMMAS.split(raw) if part.strip()]
+
+
 def sanitize_props(component: Component, raw_props: Any) -> dict[str, Any]:  # noqa: ANN401
     """Return the values that a block shows: each invalid or absent one is its default."""
     if not isinstance(raw_props, Mapping):

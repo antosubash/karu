@@ -50,6 +50,8 @@ Options(
 
 `can_edit` says who may write. With karu-admin, `can_edit=karu_admin.is_member` lets in whoever `admin:grant` let in, so you need no column of your own.
 
+The names of collections and fields, `singular`, `description`, `placeholder` and the labels of select options are translated where they are shown. In an app with more languages, mark them with `gettext_noop` from `karu.i18n`, as in `label=gettext_noop("City guides")`, run `i18n:extract` and translate them.
+
 Run migrations to create the tables:
 
 ```bash

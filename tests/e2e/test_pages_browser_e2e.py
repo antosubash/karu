@@ -372,7 +372,7 @@ async def test_the_content_studio_fits_a_phone(
     )
     options = Options(
         env=env,
-        packages=(ContentPackage(can_edit=anyone), PagesPackage(can_edit=anyone)),
+        packages=(PagesPackage(can_edit=anyone), ContentPackage(can_edit=anyone)),
         users=ModelUsers(User),
     )
     page, _console_errors, _page_errors = browser_page
@@ -419,7 +419,7 @@ async def test_the_studio_warns_before_unsaved_changes_are_left(
     )
     options = Options(
         env=env,
-        packages=(ContentPackage(can_edit=anyone), PagesPackage(can_edit=anyone)),
+        packages=(PagesPackage(can_edit=anyone), ContentPackage(can_edit=anyone)),
         users=ModelUsers(User),
         migrations=MIGRATIONS,
     )

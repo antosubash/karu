@@ -13,6 +13,7 @@ from karu.db import NotFoundError
 
 from karu_pages.blocks import is_valid_locale, normalize_locale, normalize_slug
 from karu_pages.bundle import import_limit_warnings
+from karu_pages.caching import warn_if_the_cache_is_not_shared
 from karu_pages.models import Page
 from karu_pages.restoring import (
     SnapshotRestoreError,
@@ -195,6 +196,8 @@ class ImportPagesCommand:
                 f"Saved {report.snapshots_created} automatic backup snapshot(s) "
                 f"(batch: {report.batch_id}). Roll back with: pages:rollback {report.batch_id}"
             )
+        if not dry_run:
+            warn_if_the_cache_is_not_shared(c)
         return 0
 
 
@@ -310,6 +313,7 @@ class RollbackSnapshotCommand:
                     c.info("It is live and has unpublished changes: publish to show them.")
                 elif not page.is_published:
                     c.info("It is a draft: publish to put it online.")
+                warn_if_the_cache_is_not_shared(c)
                 return 0
 
             report = await restore_batch(target)
@@ -321,6 +325,7 @@ class RollbackSnapshotCommand:
             )
             if report.unpublished:
                 c.info(f"Live, with unpublished changes: {', '.join(report.unpublished)}.")
+            warn_if_the_cache_is_not_shared(c)
             return 0
         except (NotFoundError, SnapshotRestoreError) as exc:
             c.error(str(exc))

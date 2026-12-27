@@ -43,6 +43,7 @@ from karu_pages import (
 from karu_pages.blocks import is_valid_slug, video_source_info
 from karu_pages.csp import page_csp
 from karu_pages.models import PageRedirect
+from karu_pages.navigation import MenuValidationError, validate_menu_items
 from karu_pages.settings import DEFAULT_ALLOWED_EMBED_HOSTS
 
 
@@ -772,3 +773,16 @@ async def test_schedule_times_are_in_the_app_zone_and_a_past_one_is_refused() ->
         )
         refused.assert_status(422)
         assert refused.json()["field"] == "unpublish_at"
+
+
+def test_a_refused_sublink_names_the_link_it_is_under() -> None:
+    items = [
+        {"label": "Home", "url": "/"},
+        {
+            "label": "More",
+            "children": [{"label": "Bad", "url": "javascript:alert(1)"}],
+        },
+    ]
+    with pytest.raises(MenuValidationError) as refused:
+        validate_menu_items(items)
+    assert refused.value.field == "items.1.children.0.url"

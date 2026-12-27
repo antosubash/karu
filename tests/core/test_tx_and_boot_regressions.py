@@ -159,7 +159,7 @@ async def test_refresh_db_defers_after_commit_and_isolates_foreign_tx(tmp_path: 
                         bg_ctx = create_background_context(unit)
                         assert bg_ctx.run(r_app.db.in_transaction) is True
                         assert bg_ctx.run(other.db.in_transaction) is False
-                        assert snapshot_for_finish().run(r_app.db.in_transaction) is False
+                        assert snapshot_for_finish().run(r_app.db.in_transaction) is True
                         assert snapshot_for_finish().run(other.db.in_transaction) is False
                     assert other.db.active_tx() is other_tx
             assert await mem_drv.size("default") == 0

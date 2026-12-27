@@ -11,6 +11,7 @@ from karu._internal.errors import (
     ClientDisconnectedError,
     ServiceUnavailableError,
 )
+from karu._internal.lifecycle import leave_held_test_tx
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.response_hooks import apply_response_hooks
 from karu._internal.scope import (
@@ -218,6 +219,7 @@ class HttpExchange:
         after_hooks = self._request.pop_after_response()
         if after_hooks:
             snap = snapshot_for_finish()
+            leave_held_test_tx(snap)
             for fn in after_hooks:
                 await asyncio.create_task(
                     run_hook(fn, self._reporter, "after_response"), context=snap

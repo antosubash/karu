@@ -40,7 +40,6 @@ class _Order(BaseModel):
     root: str = ""
     decimals: Decimal = Decimal(0)
     either: list[int] | str = ""
-    cleaned: Annotated[str, BeforeValidator(lambda text: text.strip("\x00"))] = ""
     number_of_the_model: int = 2**64
     separator: str = "\x00"
     checksum: int = Field(0, le=2**128)
@@ -104,16 +103,30 @@ async def test_what_a_column_can_hold_is_accepted() -> None:
 
 
 async def test_a_field_may_set_a_higher_limit_and_json_has_none() -> None:
-    data = {"checksum": _BIG, "checksums": [_BIG], "meta": {"n": _BIG}, "decimals": str(_BIG)}
+    data = {"checksum": _BIG, "checksums": [_BIG], "meta": {"n": _BIG}}
     order = await validate(_Order, data)
-    assert order.decimals == _BIG
     assert (order.checksum, order.checksums, order.meta) == (_BIG, [_BIG], {"n": _BIG})
 
 
-async def test_what_the_model_ignores_or_cleans_is_accepted() -> None:
-    data = {"unknown": "\x00", "a\x00b": 1, "cleaned": "a\x00", "code": "9" * 20}
+async def test_a_long_number_is_fine_where_the_model_has_no_integer() -> None:
+    data = {"unknown": _BIG, "code": "9" * 20, "decimals": str(_BIG), "names": {"a": "9" * 20}}
     order = await validate(_Order, data)
-    assert (order.cleaned, order.code) == ("a", "9" * 20)
+    assert (order.code, order.decimals) == ("9" * 20, _BIG)
+
+
+async def test_many_long_numbers_hide_no_problem_and_take_no_time() -> None:
+    lines = [{"lineLabel": "9" * 20} for _ in range(2000)]
+    data = {"unknown": ["9" * 20] * 2000, "lines": [*lines, {"count": _BIG}], "name": "\x00"}
+    assert set(await _errors(data)) == {"lines.2000.count", "name"}
+
+
+async def test_a_text_that_the_model_takes_apart_is_checked() -> None:
+    class Parts(BaseModel):
+        parts: Annotated[list[str], BeforeValidator(lambda text: text.split(","))]
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(Parts, {"parts": "a\x00,b"})
+    assert list(caught.value.errors) == ["parts"]
 
 
 async def test_only_what_was_sent_is_searched() -> None:

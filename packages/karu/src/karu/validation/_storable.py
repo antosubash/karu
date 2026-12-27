@@ -7,14 +7,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterator, Mapping
-from itertools import islice
 from typing import Any
 
 from pydantic.fields import FieldInfo
 
 from karu._internal.annotations import iter_types
 from karu.validation._moments import Problem
-from karu.validation._typed import UNRESOLVED, Source, as_plain, locate_one, read_validated
+from karu.validation._typed import UNRESOLVED, Source, locate_one
 
 __all__ = ["may_be_unstorable", "unstorable_values"]
 
@@ -22,7 +21,8 @@ __all__ = ["may_be_unstorable", "unstorable_values"]
 _DOUBTFUL_JSON_RE = re.compile(rb"\\u0000|[0-9][0-9_]{18}")
 _LONG_NUMBER_RE = re.compile(r"\s*[+-]?[0-9][0-9_]{18,}(?:\.0*)?\s*")
 
-# Each doubtful value is looked up in the model, which takes some 50 microseconds.
+# Looking up a number in the model takes some 50 microseconds, so items of one list share the
+# answer, and an object with ever more keys gets no further ones.
 _MAX_LOOKUPS = 1000
 
 type _Path = tuple[str, ...]
@@ -51,7 +51,7 @@ def _doubtful(value: Any, path: _Path = ()) -> Iterator[tuple[_Path, Any]]:
             if "\x00" in at[-1]:
                 yield at, at[-1]
             yield from _doubtful(item, at)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple, set, frozenset)):
         for index, item in enumerate(value):
             if type(item) is not int or not _is_64_bit(item):
                 yield from _doubtful(item, (*path, str(index)))
@@ -74,24 +74,23 @@ def _is_out_of_range(value: Any, annotation: Any) -> bool:
 def unstorable_values(cls: Any, validated: Any, submitted: Source) -> Iterator[Problem]:
     """Yield the texts with a NUL character and the numbers of more than 64 bits that were sent.
 
-    What counts is the value that the handler receives, so one that the model ignores or cleans
-    is no problem. Neither is a large number where the model declares no ``int``, since decimals
-    and JSON columns have no such limit. ``validated`` is ``UNRESOLVED`` if there is no model.
+    A large number is a problem only where the model declares an ``int``, since text, decimals and
+    JSON columns have no such limit. ``validated`` is ``UNRESOLVED`` if there is no model.
     """
-    branches: dict[tuple[str, ...], Any] = {}
-    for sent_at, sent in islice(_doubtful(submitted.data), _MAX_LOOKUPS):
-        target = locate_one(cls, submitted, sent_at, branches)
-        received = target.final_value(validated, {})
-        if received is UNRESOLVED:  # inside an ``Any``, or in a field that the model lacks
-            received = read_validated(validated, target.names)
-        path = ".".join(sent_at).replace("\x00", "") or "__root__"
+    branches: dict[_Path, Any] = {}
+    parsed_items: dict[_Path, Any] = {}
+    known: dict[tuple[type, _Path], bool] = {}
+    for path, sent in _doubtful(submitted.data):
+        dotted = ".".join(path).replace("\x00", "") or "__root__"
         if isinstance(sent, str) and "\x00" in sent:
-            is_key = bool(sent_at) and sent is sent_at[-1]
-            if received is UNRESOLVED:
-                found = validated is UNRESOLVED
-            else:
-                found = is_key or "\x00" in str(as_plain(received))
-            if found:
-                yield Problem(path, "nul_character", sent)
-        elif _is_out_of_range(received, target.annotation):
-            yield Problem(path, "int_out_of_range", received)
+            yield Problem(dotted, "nul_character", sent)
+            continue
+        place = type(sent), tuple("*" if key.isdecimal() else key for key in path)
+        if place not in known:
+            if len(known) == _MAX_LOOKUPS:
+                continue
+            target = locate_one(cls, submitted, path, branches)
+            received = target.final_value(validated, parsed_items)
+            known[place] = _is_out_of_range(received, target.annotation)
+        if known[place]:
+            yield Problem(dotted, "int_out_of_range", sent)

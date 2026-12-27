@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from browser_helpers import until
 from test_pwa_notice_e2e import BrowserPage, _Shop, _site
+from test_pwa_queue_e2e import _stored
+
+from karu.pwa import PWA
 
 pytestmark = pytest.mark.e2e
 
@@ -96,6 +100,69 @@ async def test_nothing_is_kept_after_a_logout_in_another_tab(
         async with page.expect_navigation():
             await page.get_by_role("button", name="Try again").click()
         assert shop.got == ["milk"]
+
+
+async def test_nothing_is_kept_when_the_session_after_a_logout_is_gone_too(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        other = await page.context.new_page()
+        await other.goto(f"{server.url}/logout")
+        await _ready(other)
+        await until(other, "Promise.resolve(!document.cookie.includes('karu-pwa-left'))")
+        await page.context.clear_cookies()
+        await _order(page, "milk")
+        await page.get_by_text(_ENDED).wait_for()
+        assert await _stored(page) == []
+
+
+async def test_nothing_is_kept_after_a_logout_while_the_server_is_asked(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        await page.evaluate("""() => {
+          const { ask } = karuPwa;
+          karuPwa.ask = async function (message) {
+            if (message.action === "who") await fetch("/logout");
+            return ask.call(this, message);
+          };
+        }""")
+        await _order(page, "milk")
+        await page.get_by_text(_ENDED).wait_for()
+        assert await _stored(page) == []
+
+
+async def test_without_the_notice_a_form_is_kept_too(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop, PWA(form_notice=False)) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        await page.context.clear_cookies()
+        await _order(page, "milk")
+        await page.wait_for_function("karuPwa.state.queue.expired")
+        assert (len(await _stored(page)), shop.got) == (1, [])
+
+
+async def test_a_form_without_a_token_needs_no_login(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        await page.evaluate("document.querySelector('[action=\"/photos\"] [name=_token]').remove()")
+        await page.context.clear_cookies()
+        async with page.expect_navigation():
+            await _add_photo(page)
 
 
 async def test_a_guests_form_is_sent_with_the_token_of_the_new_session(

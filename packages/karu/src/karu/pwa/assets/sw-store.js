@@ -14,10 +14,10 @@ const karuStore = (() => {
     });
 
   const openDatabase = () => {
-    const request = indexedDB.open("karu-pwa", 2);
+    const request = indexedDB.open("karu-pwa", 3);
     request.onupgradeneeded = () => {
       const database = request.result;
-      for (const name of ["forms", "files"]) {
+      for (const name of ["forms", "files", "left"]) {
         if (!database.objectStoreNames.contains(name)) {
           database.createObjectStore(name, { keyPath: "id" });
         }
@@ -52,9 +52,15 @@ const karuStore = (() => {
       return entries.filter(stays);
     });
 
-  /** Delete the forms of these users. Shared files name no user, so any logout deletes them. */
+  /** Delete the forms of these users, and remember that they left: a page of theirs can still be
+   *  open in another tab, and must not store another one. Shared files name no user, so any logout deletes them. */
   async function forget(owners) {
-    if (owners.length) await keep("forms", ({ owner }) => !owners.includes(owner));
+    if (owners.length) {
+      await inStore("left", "readwrite", (store) => {
+        for (const id of owners) store.put({ id, at: Date.now() });
+      });
+      await keep("forms", ({ owner }) => !owners.includes(owner));
+    }
     await keep("files", ({ created }) => !owners.length && created > Date.now() - FILES_AGE);
   }
 
@@ -66,5 +72,11 @@ const karuStore = (() => {
     for (const { name } of left) await cookieStore.delete(name);
   }
 
-  return { settled, inStore, keep, forget, forgetWhoLeft };
+  /** Whether this user has logged out since then. */
+  const hasLeft = async (owner, since) => {
+    const last = await inStore("left", "readonly", (store) => settled(store.get(owner)));
+    return last !== undefined && last.at > since;
+  };
+
+  return { settled, inStore, keep, forget, forgetWhoLeft, hasLeft };
 })();

@@ -38,7 +38,11 @@
 
   const meta = document.querySelector('meta[name="karu-user"]');
   // The mark is null when the server couldn't tell, as before it has checked a remember cookie.
-  let owner = meta && { mark: meta.getAttribute("content"), session: meta.dataset.session };
+  let owner = meta && {
+    mark: meta.getAttribute("content"),
+    session: meta.dataset.session,
+    since: performance.timeOrigin, // when they were last known to be signed in
+  };
 
   // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
   let sessions = new Set([owner?.session]);
@@ -70,7 +74,7 @@
     if (!hasSession || (await currentMark()) !== null) return;
     const who = await ask("who");
     if (!who?.owners.length) return; // until it is known, nothing is kept
-    owner = { mark: who.owners[0], session: who.session };
+    owner = { mark: who.owners[0], session: who.session, since: Date.now() };
     guestSession = null;
     sessions = new Set([who.session]);
     sent = failed = false; // that was somebody else's
@@ -82,8 +86,11 @@
   async function followSession() {
     if (!owner || (await currentMark()) !== null || (await isExpired())) return;
     const who = await ask("who");
-    if (who?.owners.includes(owner.mark)) owner.session = who.session;
+    if (who?.owners.includes(owner.mark)) seen(who.session);
   }
+
+  /** The user of this page is signed in with this session now. */
+  const seen = (session) => Object.assign(owner, { session, since: Date.now() });
 
   async function forgetWhoLeft() {
     const left = cookies().filter(([name]) => name.startsWith(LEFT));
@@ -214,7 +221,8 @@
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
     const own = { ...form, owner: mark, session: owner.session };
-    const added = await ask("add", { form: own, corrects });
+    const added = await ask("add", { form: own, corrects, since: owner.since });
+    if (added === "left") throw new Error("The user of this page has logged out.");
     if (!added) throw new Error("There is no room for another form.");
     if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
@@ -360,7 +368,7 @@
   /** Put the token of the user's new session into a form that has the one of an older session. */
   async function renewToken({ session, token }) {
     if (sessions.has(session)) return;
-    owner.session = session;
+    seen(session);
     for (const field of document.querySelectorAll('input[type="hidden"][name="_token"]')) {
       if (sessions.has(await printOf(encodeURIComponent(field.value)))) field.value = token;
     }
@@ -495,9 +503,8 @@
     const isReady = answer === "ready";
     if (isReady && !(await isBehind(url).catch(() => false))) return pass(form, button);
     if (answer === "ended") {
-      if (!canTell()) return pass(form, button);
       pwa.lastForm.reason = "ended";
-      if ((await pageMark()) === null) return setFailed(true);
+      if ((await pageMark()) === null) return canTell() ? setFailed(true) : pass(form, button);
     }
     let id;
     try {
@@ -532,7 +539,9 @@
     }
     const answer = await askServer();
     const isFilled = hasInput(form);
-    if (answer === "ready" || (answer === "ended" && !isFilled)) return pass(form, button);
+    // A form without a token needs no login, and one without input has nothing to lose.
+    const needsLogin = isFilled && form.elements.namedItem("_token") !== null;
+    if (answer === "ready" || (answer === "ended" && !needsLogin)) return pass(form, button);
     if (answer === null) held.add(form);
     pwa.lastForm = { form, button, reason: answer ?? (isFilled ? "failed" : "nothing") };
     setFailed(true);

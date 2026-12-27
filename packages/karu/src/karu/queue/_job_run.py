@@ -153,7 +153,9 @@ class JobRun:
         elif isinstance(error, UnknownListenerError) and self._may_be_deployed_soon():
             await self._leave_to_newer_worker(error)
         else:
-            await self._retry_or_fail(error, permanent=is_permanent(job_obj, error))
+            unknown = isinstance(error, UnknownListenerError)
+            permanent = unknown or is_permanent(job_obj, error)
+            await self._retry_or_fail(error, permanent=permanent)
         await self._emit_processed(job_obj, error)
         return None if isinstance(error, JobReleasedError) else error
 

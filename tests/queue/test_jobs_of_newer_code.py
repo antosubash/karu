@@ -121,7 +121,6 @@ async def test_an_event_for_a_listener_of_newer_code_waits(clock: FrozenClock) -
                 id="1",
                 job_name="karu.event.queued_listener",
                 payload={"listener_name": "newer.listener", "event_data": {}},
-                max_tries=1,
             )
         )
         assert await _work(app.queue) == 1

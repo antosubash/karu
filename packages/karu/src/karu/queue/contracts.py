@@ -37,6 +37,7 @@ __all__ = [
     "Renewer",
     "Sizer",
     "UnknownJobError",
+    "UnknownListenerError",
     "decode_reserved",
     "escape_redis_glob",
     "failed_record",

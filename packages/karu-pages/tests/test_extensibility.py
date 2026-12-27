@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from karu import Options, Registrar, StartupError, db, services_of
+from karu import Options, Registrar, StartupError, db, require_app, services_of
 from karu.config import read_testing_env
 from karu.testing import TestClient
 from markupsafe import Markup
@@ -29,6 +30,7 @@ from karu_pages import (
     PagesPackage,
     Preset,
     Prop,
+    SitemapEntry,
     anyone,
     extend,
 )
@@ -288,3 +290,27 @@ def _parse_bootstrap(html: str) -> dict[str, Any]:
     start = html.index(marker) + len(marker)
     end = html.index("</script>", start)
     return json.loads(html[start:end])
+
+
+class ShopPackage:
+    def register(self, r: Registrar) -> None:
+        async def addresses() -> list[SitemapEntry]:
+            path = require_app("test").urls.route_path("pages.public.show", "from-the-shop")
+            moment = datetime(2026, 5, 4, 12, tzinfo=timezone(timedelta(hours=2)))
+            return [SitemapEntry(path, moment), SitemapEntry("/a?b=1&c=2")]
+
+        extend(r).sitemap(addresses)
+
+
+async def test_another_package_adds_addresses_to_the_sitemap() -> None:
+    base = app_options(PagesPackage(can_edit=anyone), APP_URL="https://example.com")
+    options = replace(base, packages=(ShopPackage(), *base.packages))
+    async with Browser(options) as client, client.refresh_database():
+        for _ in range(2):  # the pages' part is cached, the rest is asked for again
+            sitemap = await client.get("/pages/sitemap.xml")
+
+            assert (
+                "<url><loc>https://example.com/pages/from-the-shop</loc>"
+                "<lastmod>2026-05-04T10:00:00Z</lastmod></url>"
+            ) in sitemap.text
+            assert "<loc>https://example.com/a?b=1&amp;c=2</loc>" in sitemap.text

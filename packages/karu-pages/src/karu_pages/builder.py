@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from karu import Registrar
@@ -39,6 +40,19 @@ class Preset:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class SitemapEntry:
+    """An address another package or the app lists in ``karu-pages``' ``sitemap.xml``."""
+
+    path: str
+    """The path on this app, as ``app.urls.route_path`` returns it."""
+
+    updated_at: datetime | None = None
+
+
+type SitemapSource = Callable[[], Awaitable[Iterable[SitemapEntry]]]
+
+
 class PageBuilder:
     """Shared per-app builder obtained via ``extend(r)`` or ``karu.builder(r, PageBuilder)``.
 
@@ -60,6 +74,7 @@ class PageBuilder:
         self._extra_presets: list[tuple[Preset, bool]] = []
         self._frozen_registry: ComponentRegistry | None = None
         self._frozen_presets: dict[str, Preset] | None = None
+        self._sitemap_sources: list[SitemapSource] = []
 
     def component(self, *components: Component, replace: bool = False) -> PageBuilder:
         """Register one or more components from a package or application hook.
@@ -132,6 +147,20 @@ class PageBuilder:
                 raise TypeError(f"Expected a Preset instance, got {item!r}.")
             self._extra_presets.append((item, replace))
         return self
+
+    def sitemap(self, source: SitemapSource) -> PageBuilder:
+        """Add addresses to ``sitemap.xml``: ``source`` is awaited each time it is asked for.
+
+        List only what anyone may read and search engines should show.
+        """
+        self._ensure_mutable("sitemap()")
+        self._sitemap_sources.append(source)
+        return self
+
+    @property
+    def sitemap_sources(self) -> tuple[SitemapSource, ...]:
+        """Return the sources registered via ``sitemap()``."""
+        return tuple(self._sitemap_sources)
 
     def configure_package(
         self,

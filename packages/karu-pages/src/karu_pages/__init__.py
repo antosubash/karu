@@ -7,7 +7,13 @@ from karu_pages.blocks import (
     normalize_slug,
     validate_blocks,
 )
-from karu_pages.builder import PageBuilder, Preset, VendorStylesheet, extend
+from karu_pages.builder import (
+    PageBuilder,
+    Preset,
+    SitemapEntry,
+    SitemapSource,
+    extend,
+)
 from karu_pages.builtins import builtin_components
 from karu_pages.chrome import (
     get_footer,
@@ -118,6 +124,8 @@ __all__ = [
     "Rule",
     "ScheduleReport",
     "SiteChrome",
+    "SitemapEntry",
+    "SitemapSource",
     "Slot",
     "SnapshotRestoreError",
     "SnapshotRestored",

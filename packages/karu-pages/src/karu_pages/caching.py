@@ -72,7 +72,7 @@ async def put_cached_page(
 
 
 async def get_cached_sitemap() -> str | None:
-    """Return the cached sitemap XML if caching is enabled and present."""
+    """Return the cached pages' part of the sitemap if caching is enabled and present."""
     ttl = services_of(Settings).cache_ttl
     if ttl <= 0:
         return None
@@ -82,7 +82,7 @@ async def get_cached_sitemap() -> str | None:
 
 
 async def put_cached_sitemap(body: str, *, generation: int) -> None:
-    """Store sitemap XML made from what was read after ``generation``, if caching is enabled."""
+    """Store the pages' part of the sitemap, read after ``generation``, if caching is enabled."""
     ttl = services_of(Settings).cache_ttl
     if ttl <= 0:
         return

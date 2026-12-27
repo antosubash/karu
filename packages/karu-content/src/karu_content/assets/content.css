@@ -43,6 +43,8 @@ input, select, textarea { font: inherit; }
 }
 .kc-container { max-width: 960px; }
 .kc-narrow { max-width: 740px; }
+/* The studio's header has the nav and up to three buttons: room for one row on a laptop. */
+.kc-header .kc-wide { max-width: 1200px; }
 
 .kc-header {
   border-bottom: 1px solid var(--kc-border);

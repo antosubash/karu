@@ -246,7 +246,7 @@ Use `Email.view(template, data)` to render an HTML body from `app.views` and `Em
 
 `branded_html(title, content)` puts `content` in a card under your brand's name, with the light colors of the brand and the current language and direction. Plain strings are escaped; pass `Markup` for HTML.
 
-`notice_html(title, intro, outro, button=..., url=...)` returns a whole mail with a button, as Karu's own verification and reset mails have. It escapes its texts, and also takes `brand=`.
+`notice_html(title, intro, outro, button=..., url=...)` returns a whole mail with a button, as Karu's own verification and reset mails have. It escapes its texts, and also takes `brand=` and `link_hint=`, the line above the plain address.
 
 Transports exported by `karu.mail`:
 

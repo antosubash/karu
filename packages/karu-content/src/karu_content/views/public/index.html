@@ -6,7 +6,7 @@
 <div class="kc-container">
   <div class="kc-toolbar">
     <div>
-      <h1>{{ _(collection.label) }}{% if active_tag %}: #{{ active_tag.name }}{% endif %}</h1>
+      <h1>{{ _(collection.label) }}{% if active_tag %}: <bdi>#{{ active_tag.name }}</bdi>{% endif %}</h1>
       {% if collection.description %}<p class="kc-meta">{{ _(collection.description) }}</p>{% endif %}
     </div>
     <form method="get" action="{{ collection_url }}" class="kc-search">
@@ -23,7 +23,7 @@
   <div class="kc-pills">
     <a class="kc-pill{% if not active_tag %} is-active{% endif %}" href="{{ collection_url }}{% if asked_locale %}?locale={{ asked_locale | urlencode }}{% endif %}">{{ _("All") }}</a>
     {% for tag in tags %}
-      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}{{ in_locale }}">#{{ tag.name }}</a>
+      <a class="kc-pill{% if active_tag and active_tag.slug == tag.slug %} is-active{% endif %}" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}{{ in_locale }}"><bdi>#{{ tag.name }}</bdi></a>
     {% endfor %}
   </div>
   {% endif %}
@@ -52,7 +52,7 @@
         {% if item.tags %}
           <div class="kc-pills">
             {% for tag in item.tags %}
-              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}{{ in_locale }}">#{{ tag.name }}</a>
+              <a class="kc-pill" href="{{ collection_url }}?tag={{ tag.slug | urlencode }}{{ in_locale }}"><bdi>#{{ tag.name }}</bdi></a>
             {% endfor %}
           </div>
         {% endif %}

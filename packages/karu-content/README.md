@@ -90,6 +90,8 @@ A page of an entry names the editor who wrote it. For a collection with a byline
 
 The video block plays from the hosts in `PagesPackage(allowed_embed_hosts=...)`: YouTube, Vimeo and Loom unless you set it. To change the list, register your own `PagesPackage` before `ContentPackage`.
 
+To link to an entry from a custom block or a page of your own, `entry_url("articles", "lisbon", locale=ctx.locale)` from `karu_content` gives its path in that language.
+
 ## Authoring modes
 
 1. **Markdown in Studio:** Write Markdown with headings, fenced code blocks, lists, blockquotes, links, pictures, tables, and emphasis (CommonMark with tables, without indented code blocks, underlined headings and `[name]: address` references). All the tables of one text can have 5,000 cells together; past that, a table is shown as text. HTML in the text is shown as text, and addresses of links and pictures are checked. **Insert picture** picks or uploads a picture of the page builder's media library. It is there when pages have a `public_path` and the editor may use the builder. Deleting a picture in the builder breaks the articles that show it.

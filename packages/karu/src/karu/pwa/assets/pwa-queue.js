@@ -44,6 +44,7 @@
   // All sessions that this user had on this page. Their CSRF tokens can be in its forms.
   let sessions = new Set([owner?.session]);
   let newToken = null; // of the latest one
+  let hasLeft = false; // the user has logged out, and the server hasn't said otherwise since
 
   const cookies = () => document.cookie.split("; ").map((pair) => pair.split("="));
 
@@ -62,7 +63,15 @@
 
   /** The mark for what this page keeps, or null when it can't be told whose it would be. */
   async function currentMark() {
-    return owner && (await isStill(owner.session)) ? owner.mark : null;
+    if (!owner || hasLeft) return null;
+    return (await isStill(owner.session)) ? owner.mark : null;
+  }
+
+  /** Remember that these users have logged out. A page made by a later login has its cookie. */
+  async function noteLeft(marks) {
+    if (!owner?.mark || !marks.includes(owner.mark)) return;
+    const hasSession = cookies().some(([name]) => name === "XSRF-TOKEN");
+    if (!hasSession || !(await isStill(owner.session))) hasLeft = true;
   }
 
   /** In an Inertia app, people sign in and out without a new page. */
@@ -73,6 +82,7 @@
     const who = await ask("who");
     if (!who?.owners.length) return; // until it is known, nothing is kept
     owner = { mark: who.owners[0], session: who.session };
+    hasLeft = false;
     guestSession = null;
     sessions = new Set([who.session]);
     newToken = null;
@@ -85,12 +95,16 @@
   async function followSession() {
     if (!owner || (await currentMark()) !== null || (await isExpired())) return;
     const who = await ask("who");
-    if (who?.owners.includes(owner.mark)) owner.session = who.session;
+    if (!who?.owners.includes(owner.mark)) return;
+    owner.session = who.session;
+    hasLeft = false;
   }
 
   async function forgetWhoLeft() {
     const left = cookies().filter(([name]) => name.startsWith(LEFT));
-    await ask("open", { left: left.map(([name]) => name.slice(LEFT.length)) });
+    const marks = left.map(([name]) => name.slice(LEFT.length));
+    await noteLeft(marks);
+    await ask("open", { left: marks });
     for (const [name] of left) document.cookie = `${name}=; Max-Age=0; Path=/`;
   }
 
@@ -101,7 +115,7 @@
   // When the session of this page's user has expired: the one that the browser has got since. The
   // page still is that user's, but only until somebody signs in.
   let guestSession = null;
-  const isExpired = async () => guestSession !== null && isStill(guestSession);
+  const isExpired = async () => guestSession !== null && !hasLeft && isStill(guestSession);
 
   async function forms() {
     const mark = (await currentMark()) ?? ((await isExpired()) ? owner.mark : null);
@@ -211,9 +225,9 @@
     if (!METHODS.includes(verb)) throw new TypeError(`A ${verb} form can't wait.`);
     const form = { id, url: target.href, method: verb, label, page: opens?.href, about, fields };
     Object.assign(form, encode(data));
+    await forgetWhoLeft();
     const mark = await currentMark();
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
-    await forgetWhoLeft();
     const own = { ...form, owner: mark, session: owner.session };
     const added = await ask("add", { form: own, corrects, isAwaited });
     if (!added) throw new Error("There is no room for another form.");
@@ -361,6 +375,7 @@
   /** Note the new session of this page's user. Its forms still have the token of an older one. */
   function renew({ session, token }) {
     owner.session = session;
+    hasLeft = false;
     sessions.add(session);
     newToken = token;
   }
@@ -646,6 +661,7 @@
   pwa.update({ queue: Object.freeze(nothing) });
   pwa.addEventListener("change", render);
   navigator.serviceWorker?.addEventListener("message", ({ data }) => {
+    if (data?.type === "karu:left") return quietly(() => noteLeft(data.owners))();
     if (data?.type !== "karu:queue" || data.owner !== owner?.mark) return;
     if ("expired" in data) {
       // Without a session, the server can't read the one of this page.

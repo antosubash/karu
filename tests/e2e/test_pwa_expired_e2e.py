@@ -101,6 +101,39 @@ async def test_nothing_is_kept_after_a_logout_in_another_tab(
         assert shop.got == ["milk"]
 
 
+async def test_an_offline_form_is_not_kept_after_a_logout_in_another_tab(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop) as server:
+        await page.goto(f"{server.url}/login/ada")
+        await _ready(page)
+        other = await page.context.new_page()
+        await other.goto(f"{server.url}/logout")
+        await _ready(other)
+        await other.wait_for_function("!document.cookie.includes('karu-pwa-left')")
+        # The session of the guest is over too, so no cookie tells of the logout any more.
+        await page.context.clear_cookies()
+        await page.context.set_offline(True)
+        await _order(page, "milk")
+        await page.get_by_role("button", name="Try again").wait_for()
+        assert await page.get_by_label("Item").input_value() == "milk"
+        assert (await _stored(page), shop.got) == ([], [])
+
+        # The page belongs to its user again once the server has said so.
+        await page.context.set_offline(False)
+        await other.goto(f"{server.url}/login/ada")
+        await page.evaluate("dispatchEvent(new Event('online'))")
+        await page.wait_for_function("document.cookie.includes('XSRF-TOKEN')")
+        await _ready(page)
+        shop.busy = True
+        await page.context.set_offline(True)
+        await page.get_by_role("button", name="Try again").click()
+        await page.get_by_text("It is sent when").wait_for()
+        assert len(await _stored(page)) == 1
+
+
 async def test_a_form_without_a_token_needs_no_login(
     tmp_path: Path, browser_page: BrowserPage
 ) -> None:

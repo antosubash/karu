@@ -179,7 +179,7 @@
     },
     /** Keep a form. False without room for it, and "settled" when what it corrects is gone. */
     async add({ form, corrects, isAwaited }) {
-      await forgetWhoLeft();
+      if ((await forgetWhoLeft()).includes(form.owner)) return false; // logged out just now
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
       const kept = { ...form, created: Date.now(), state: "waiting" };

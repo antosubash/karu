@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **New apps:** building the image of the `Dockerfile` that `karu new` writes no longer prints `debconf` warnings or a notice about a newer npm.
+
 ## [0.0.10] - 2026-12-27
 
 ### Upgrading from 0.0.9

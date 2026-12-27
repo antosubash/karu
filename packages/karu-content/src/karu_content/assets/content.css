@@ -105,6 +105,8 @@ input, select, textarea { font: inherit; }
   margin-bottom: 1rem;
 }
 .kc-card h2, .kc-card h3 { margin: 0 0 0.35rem; }
+.kc-languages { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.85rem; margin-bottom: 1rem; }
+.kc-languages a[aria-current] { font-weight: 600; text-decoration: none; color: inherit; }
 .kc-meta { font-size: 0.85rem; color: var(--kc-muted); margin-bottom: 0.5rem; }
 .kc-muted { color: var(--kc-muted); font-size: 0.85rem; }
 .kc-section { margin-bottom: 1.5rem; }
@@ -251,7 +253,7 @@ input, select, textarea { font: inherit; }
 
 /* A finger needs more room than a mouse. */
 @media (pointer: coarse) {
-  .kc-brand, .kc-nav a, .kc-pill, .kc-back a {
+  .kc-brand, .kc-nav a, .kc-pill, .kc-back a, .kc-languages a {
     display: inline-flex;
     align-items: center;
     justify-content: center;

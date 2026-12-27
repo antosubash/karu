@@ -16,6 +16,7 @@ from karu.config import read_testing_env
 from karu.schedule import Schedule
 from karu.testing import assert_translations_complete
 from karu.testing.contracts import contract_package
+from karu_pages import PagesPackage, no_one
 
 import karu_content
 import karu_content.handlers as handlers_pkg
@@ -111,3 +112,14 @@ def test_startup_collects_all_configuration_problems() -> None:
     assert "Duplicate Collection slug" in msg
     assert "snake_case" in msg
     assert "needs options" in msg
+
+
+def test_a_page_builder_listed_after_content_stops_startup() -> None:
+    packages = (ContentPackage(), PagesPackage(can_edit=no_one))
+    with pytest.raises(StartupError, match="List your PagesPackage before ContentPackage"):
+        App(Options(env=read_testing_env({"DB_URL": "sqlite+aiosqlite://"}), packages=packages))
+
+
+def test_a_page_builder_listed_before_content_starts() -> None:
+    packages = (PagesPackage(can_edit=no_one), ContentPackage())
+    App(Options(env=read_testing_env({"DB_URL": "sqlite+aiosqlite://"}), packages=packages))

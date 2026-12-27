@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,7 @@ import karu
 from karu import (
     App,
     Options,
+    Package,
     Registrar,
     Routes,
     ScopeError,
@@ -436,3 +439,76 @@ def test_click_cli_commands(tmp_path: Path) -> None:
     assert gen_out.exit_code == 0
     assert new_env.read_text(encoding="utf-8").startswith("APP_KEY=base64:")
     assert generate_key().startswith("base64:")
+
+
+@dataclass(frozen=True)
+class _SettingsPkg:
+    setting: str
+    log: list[str] = field(default_factory=list, compare=False)
+
+    def register(self, r: Registrar) -> None:
+        self.log.append(self.setting)
+
+
+@dataclass(frozen=True)
+class _BundlingPkg:
+    log: list[str]
+    fallback: bool = True
+
+    def register(self, r: Registrar) -> None:
+        r.packages(_SettingsPkg("bundled", self.log), fallback=self.fallback)
+
+
+@dataclass(frozen=True)
+class _WrappingPkg:
+    log: list[str]
+
+    def register(self, r: Registrar) -> None:
+        r.packages(_SettingsPkg("own", self.log))
+
+
+@pytest.mark.parametrize(
+    ("packages", "ran"),
+    [
+        (lambda log: (_BundlingPkg(log),), "bundled"),
+        (lambda log: (_SettingsPkg("own", log), _BundlingPkg(log)), "own"),
+        (lambda log: (_WrappingPkg(log), _BundlingPkg(log)), "own"),
+        (lambda log: (_SettingsPkg("own", log), _SettingsPkg("own", log)), "own"),
+        (lambda log: (_SettingsPkg("own", log), _SettingsPkg("other", log)), "own"),
+    ],
+)
+def test_a_package_that_loses_no_settings_is_skipped(
+    packages: Callable[[list[str]], tuple[Package, ...]], ran: str
+) -> None:
+    log: list[str] = []
+    App(Options(env=read_testing_env({}), packages=packages(log)))
+    assert log == [ran]
+
+
+@pytest.mark.parametrize(
+    ("packages", "message"),
+    [
+        (lambda log: (_BundlingPkg(log), _SettingsPkg("own", log)), "before _BundlingPkg"),
+        (lambda log: (_BundlingPkg(log), _WrappingPkg(log)), "before _BundlingPkg"),
+        (
+            lambda log: (_BundlingPkg(log, fallback=False), _SettingsPkg("own", log)),
+            "before _BundlingPkg",
+        ),
+    ],
+)
+def test_a_package_whose_settings_would_be_ignored_stops_startup(
+    packages: Callable[[list[str]], tuple[Package, ...]], message: str
+) -> None:
+    with pytest.raises(StartupError, match=message):
+        App(Options(env=read_testing_env({}), packages=packages([])))
+
+
+def test_a_package_that_register_adds_too_late_stops_startup() -> None:
+    log: list[str] = []
+    options = Options(
+        env=read_testing_env({}),
+        packages=(_BundlingPkg(log),),
+        register=lambda r: r.packages(_SettingsPkg("own", log)),
+    )
+    with pytest.raises(StartupError, match="before _BundlingPkg"):
+        App(options)

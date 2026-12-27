@@ -165,7 +165,7 @@ class ContentPackage:
             return
 
         cols = tuple(self.collections)
-        r.packages(PagesPackage(can_edit=self.can_edit, session=self.session))
+        r.packages(PagesPackage(can_edit=self.can_edit, session=self.session), fallback=True)
         col_options = tuple((c.slug, c.label) for c in cols)
         extend_pages(r).component(*content_page_components(col_options))
 

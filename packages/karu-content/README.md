@@ -56,7 +56,7 @@ Run migrations to create the tables:
 python main.py migrate
 ```
 
-Open `/content-studio` to manage entries, tags, newsletter issues, and subscribers. `ContentPackage` automatically bundles `PagesPackage` via `r.packages(...)` if your app hasn't registered it already, and registers two Page Builder components (`content-feed` and `newsletter-signup`) into the palette. The one it bundles lets in whoever `can_edit` here lets in. For other options or another rule, list your own `PagesPackage` **before** `ContentPackage`; one listed after it is skipped.
+Open `/content-studio` to manage entries, tags, newsletter issues, and subscribers. `ContentPackage` automatically bundles `PagesPackage` via `r.packages(...)` if your app hasn't registered it already, and registers two Page Builder components (`content-feed` and `newsletter-signup`) into the palette. The one it bundles lets in whoever `can_edit` here lets in. For other options or another rule, list your own `PagesPackage` **before** `ContentPackage`; listed after it, the app doesn't start.
 
 In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the studio and the public pages are part of the installed app.
 

@@ -6,7 +6,10 @@ from karu.auth import user
 from karu.i18n import ngettext
 from karu.web import Request, Response, json_response, redirect
 
-from karu_pages.snapshots import SnapshotRestoreError, restore_batch
+from karu_pages.restoring import (
+    SnapshotRestoreError,
+    restore_batch,
+)
 from karu_pages.urls import address
 
 
@@ -29,11 +32,16 @@ async def store(request: Request) -> Response:
                 "batch_id": report.batch_id,
                 "restored": list(report.restored),
                 "safety_batch_id": report.safety_batch_id,
+                "unpublished": list(report.unpublished),
             }
         )
 
-    request.session.flash(
-        "pages_status",
-        ngettext("Restored {n} page.", "Restored {n} pages.", len(report.restored)),
-    )
+    message = ngettext("Restored {n} page.", "Restored {n} pages.", len(report.restored))
+    if report.unpublished:
+        message += " " + ngettext(
+            "{n} live page has unpublished changes: publish to show them.",
+            "{n} live pages have unpublished changes: publish to show them.",
+            len(report.unpublished),
+        )
+    request.session.flash("pages_status", message)
     return redirect(address("snapshots.index"), status=303)

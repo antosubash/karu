@@ -31,7 +31,9 @@ def _step_program(name: str) -> str:
     """The Python that the step ``name`` of the release workflow runs."""
     workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     step = workflow.split(f"- name: {name}\n", 1)[1]
-    return textwrap.dedent(step.split("python3 -c '\n", 1)[1].split("\n          '\n", 1)[0])
+    return textwrap.dedent(
+        re.split(r"python3? -c '\n", step, maxsplit=1)[1].split("\n          '\n", 1)[0]
+    )
 
 
 def _release(
@@ -101,6 +103,21 @@ def test_a_version_that_cannot_be_published_stops_the_release(
 
     assert done.returncode != 0
     assert not (tmp_path / "output").exists()
+
+
+def test_the_release_build_accepts_the_versions_and_pins_of_this_tree() -> None:
+    """A release stops on this check after the version bump, so every change has to pass it."""
+    version = tomllib.loads((REPO_ROOT / "packages/karu/pyproject.toml").read_text("utf-8"))
+    done = subprocess.run(  # noqa: S603 - the workflow's own program
+        [sys.executable, "-c", _step_program("Verify package version consistency")],
+        cwd=REPO_ROOT,
+        env=os.environ | {"EXPECTED_VERSION": version["project"]["version"]},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_karu_is_published_after_its_add_ons_and_a_dry_run_publishes_nothing() -> None:

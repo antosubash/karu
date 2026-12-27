@@ -391,13 +391,14 @@ def _visible_fields(
         display = val
         if spec.kind == "select":
             option_map = dict(spec.options)
-            display = option_map.get(str(val), val)
+            chosen = option_map.get(str(val))
+            display = _(chosen) if chosen else val
         elif spec.kind == "checkbox":
             display = _("Yes")
         rows.append(
             {
                 "name": spec.name,
-                "label": spec.label,
+                "label": _(spec.label),
                 "kind": spec.kind,
                 "value": val,
                 "display": display,

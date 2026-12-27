@@ -20,7 +20,7 @@ from karu_content.caching import (
     put_cached_payload,
 )
 from karu_content.feeds import render_atom, render_rss
-from karu_content.languages import asked_locale, listing_locale
+from karu_content.languages import asked_locale, in_content_language, listing_locale
 from karu_content.models import ContentEntry
 from karu_content.settings import Settings
 from karu_content.urls import absolute_url, entry_absolute_url
@@ -66,13 +66,15 @@ async def index(request: Request, *, collection_slug: str) -> Response:
     generation = await current_generation()
     site_name = settings.site_name(request.app)
     entries = await _recent_entries(collection.slug, settings.feed_limit, asked)
-    xml = render_rss(
-        site_name=site_name,
-        collection=collection,
-        site_url=absolute_url(f"public.{collection.slug}.index"),
-        feed_url=_feed_url(collection.slug, "rss", asked),
-        entries=entries,
-    )
+    # A feed is in one language, whatever the reader's: it is kept and shared.
+    with in_content_language(asked or settings.default_locale):
+        xml = render_rss(
+            site_name=site_name,
+            collection=collection,
+            site_url=absolute_url(f"public.{collection.slug}.index"),
+            feed_url=_feed_url(collection.slug, "rss", asked),
+            entries=entries,
+        )
     content_type = "application/rss+xml; charset=utf-8"
     etag = compute_etag(xml)
     if entries or not asked:  # keep no copy of the empty feeds of made-up languages
@@ -103,14 +105,16 @@ async def show(request: Request, *, collection_slug: str) -> Response:
     generation = await current_generation()
     site_name = settings.site_name(request.app)
     entries = await _recent_entries(collection.slug, settings.feed_limit, asked)
-    xml = render_atom(
-        site_name=site_name,
-        collection=collection,
-        site_url=absolute_url(f"public.{collection.slug}.index"),
-        feed_url=_feed_url(collection.slug, "atom", asked),
-        entries=entries,
-        now=dates.now(),
-    )
+    # A feed is in one language, whatever the reader's: it is kept and shared.
+    with in_content_language(asked or settings.default_locale):
+        xml = render_atom(
+            site_name=site_name,
+            collection=collection,
+            site_url=absolute_url(f"public.{collection.slug}.index"),
+            feed_url=_feed_url(collection.slug, "atom", asked),
+            entries=entries,
+            now=dates.now(),
+        )
     content_type = "application/atom+xml; charset=utf-8"
     etag = compute_etag(xml)
     if entries or not asked:  # keep no copy of the empty feeds of made-up languages

@@ -13,7 +13,7 @@
 <div class="kc-pills">
   <a class="kc-pill{% if not col_filter %} is-active{% endif %}" href="{{ route('content.index') }}">{{ _("All") }} ({{ total_count }})</a>
   {% for col in collections %}
-    <a class="kc-pill{% if col_filter == col.slug %} is-active{% endif %}" href="{{ route('content.index') }}?collection={{ col.slug }}">{{ col.label }} ({{ counts.get(col.slug, 0) }})</a>
+    <a class="kc-pill{% if col_filter == col.slug %} is-active{% endif %}" href="{{ route('content.index') }}?collection={{ col.slug }}">{{ _(col.label) }} ({{ counts.get(col.slug, 0) }})</a>
   {% endfor %}
 </div>
 
@@ -50,7 +50,7 @@
           <strong><a href="{{ route('content.entries.edit', row.entry.id) }}">{{ row.entry.title }}</a></strong>
           <div class="kc-meta"><bdi dir="ltr">/{{ row.entry.collection_slug }}/{{ row.entry.slug }}</bdi>{% if row.entry.locale != default_locale %} · {{ row.entry.locale }}{% endif %}{% if row.entry.source_path %} · {{ _("synced") }}{% endif %}</div>
         </td>
-        <td data-label="{{ _('Collection') }}">{{ row.collection.label if row.collection else row.entry.collection_slug }}</td>
+        <td data-label="{{ _('Collection') }}">{{ _(row.collection.label) if row.collection else row.entry.collection_slug }}</td>
         <td data-label="{{ _('Format') }}"><span class="kc-badge">{{ _("Blocks") if row.entry.is_visual else _("Markdown") }}</span></td>
         <td data-label="{{ _('Status') }}">
           {% if not row.entry.is_published and row.entry.publish_at %}

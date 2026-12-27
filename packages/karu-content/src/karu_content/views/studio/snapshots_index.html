@@ -24,7 +24,7 @@
   <select name="collection" class="kc-select" aria-label="{{ _('Collection') }}">
     <option value="">{{ _("All collections") }}</option>
     {% for col in collections %}
-      <option value="{{ col.slug }}"{% if collection_filter == col.slug %} selected{% endif %}>{{ col.label }}</option>
+      <option value="{{ col.slug }}"{% if collection_filter == col.slug %} selected{% endif %}>{{ _(col.label) }}</option>
     {% endfor %}
   </select>
   <input class="kc-input" aria-label="{{ _('Filter by slug…') }}" type="search" name="slug" value="{{ slug_filter }}" placeholder="{{ _('Filter by slug…') }}">

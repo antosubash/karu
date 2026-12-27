@@ -2325,6 +2325,7 @@
   async function restoreFromSnapshot(snap, btn) {
     if (!snap.restore_url) return;
     const msg =
+      snap.restore_confirm ||
       labels.confirm_restore ||
       "Restore this snapshot? Your current page state will be snapshotted first.";
     if (!window.confirm(msg)) return;

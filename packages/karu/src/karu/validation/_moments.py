@@ -40,12 +40,13 @@ _DATETIME = TypeAdapter(datetime)
 
 @dataclass(frozen=True, slots=True)
 class Problem:
-    """A date and time that can't be used, at the path of its field."""
+    """A value that Pydantic accepts and Karu refuses, at the path of its field."""
 
     path: str
     kind: str
-    """``timezone_aware``, ``skipped_time`` or ``datetime_out_of_range``."""
-    value: datetime
+    """``timezone_aware``, ``skipped_time``, ``datetime_out_of_range``, ``int_out_of_range`` or
+    ``nul_character``."""
+    value: Any
 
 
 def _is_moment(tp: Any) -> bool:

@@ -34,12 +34,15 @@ __all__ = [
     "FieldTarget",
     "Source",
     "as_plain",
+    "field_values",
+    "item_type",
     "locate",
     "locate_one",
     "parse_as",
     "plain_fields",
     "read_validated",
     "strip_union_labels",
+    "structure",
 ]
 
 UNRESOLVED: Any = object()
@@ -59,7 +62,7 @@ class Source:
     """The zone of dates and times that name none, as Pydantic read them."""
 
 
-def _field_values(value: Any, *, only_set: bool = False) -> dict[str, Any]:
+def field_values(value: Any, *, only_set: bool = False) -> dict[str, Any]:
     """Return the fields and extra values of a model, dataclass or NamedTuple."""
     names = field_infos(type(value))
     found = dict(getattr(value, "__pydantic_extra__", None) or {})
@@ -76,7 +79,7 @@ class PlainFields(Mapping[Any, Any]):
     """
 
     def __init__(self, value: Any) -> None:
-        self._values = value if isinstance(value, Mapping) else _field_values(value)
+        self._values = value if isinstance(value, Mapping) else field_values(value)
         self._plain: dict[Any, Any] = {}
 
     def __getitem__(self, key: Any) -> Any:
@@ -113,7 +116,7 @@ def as_plain(value: Any, *, only_set: bool = False) -> Any:
     if isinstance(value, Mapping):
         return {key: as_plain(item, only_set=only_set) for key, item in value.items()}
     if field_infos(type(value)):
-        fields = _field_values(value, only_set=only_set)
+        fields = field_values(value, only_set=only_set)
         return {name: as_plain(item, only_set=only_set) for name, item in fields.items()}
     if _is_list(value) or isinstance(value, (set, frozenset)):
         return [as_plain(item, only_set=only_set) for item in value]
@@ -184,7 +187,7 @@ def _find_field(owner: Any, segment: str, outer: Any) -> str | None:
     return next((name for name, choices in keys if (segment,) in choices), None)
 
 
-def _item_type(tp: Any, segment: str) -> Any:
+def item_type(tp: Any, segment: str) -> Any:
     """Return the declared type of one item in a list, tuple, set or mapping type."""
     origin, args = get_origin(tp), get_args(tp)
     if not isinstance(origin, type) or not args:
@@ -229,11 +232,11 @@ def _branch_of(tp: Any, node: Any, outer: Any, *, from_json: bool) -> Any:
         for choice in union_choices(unwrap(tp)):
             candidate = parse_as(choice, node, outer, from_json=from_json)
             if type(candidate) is type(parsed) and candidate == parsed:
-                return _structure(choice)
+                return structure(choice)
     return tp
 
 
-def _structure(tp: Any) -> Any:
+def structure(tp: Any) -> Any:
     """Return the type whose fields or items a dotted path goes into."""
     tp = unwrap(tp)
     while isinstance(tp, type) and issubclass(tp, RootModel):
@@ -282,7 +285,7 @@ def _step(node: Any, tp: Any, segments: list[Any], outer: Any, *, by_name: bool)
         if whole and isinstance(node, Mapping) and whole in node and segment not in node:
             segment, rest = whole, []
         value = _read(node, (segment,))
-        return _Step(segment, (segment,), _item_type(tp, segment), value, None, rest)
+        return _Step(segment, (segment,), item_type(tp, segment), value, None, rest)
     info = field_infos(tp, outer)[name]
     candidates = input_keys(tp, name, info, outer)
     if by_name and info.validation_alias is not None:
@@ -335,7 +338,7 @@ def locate(
             # A dumped item is at its own place in the model, so it needs no parsing.
             yield target_of(path, names, tp, node, outer, None if by_name else item, info)
             return
-        declared, tp = tp, _structure(tp)
+        declared, tp = tp, structure(tp)
         if union_choices(tp) and node is not UNRESOLVED:
             if names not in branches:
                 union = declared if tp is unwrap(declared) else tp
@@ -346,7 +349,7 @@ def locate(
         if segment is _EVERY:
             rest = segments[1:]
             for key, value in _items_of(node):
-                child = _item_type(tp, key)
+                child = item_type(tp, key)
                 inner = target_of((*path, key), (*names, key), child, value, outer)
                 yield from _walk(value, child, rest, (*path, key), inner.names, inner, outer)
             return
@@ -440,7 +443,7 @@ def parse_as(annotation: Any, value: Any, outer: Any = None, *, from_json: bool 
 def _choose_branch(choices: list[Any], label: str) -> Any:
     """Return the union member that Pydantic's error label names, else UNRESOLVED."""
     for choice in choices:
-        tp = _structure(choice)
+        tp = structure(choice)
         if getattr(tp, "__name__", None) == label:
             return tp
         tags = (unwrap(field) for field in declared_fields(tp).values())
@@ -456,7 +459,7 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
     """
     tp, outer, out = cls, None, []
     for segment in loc:
-        tp = _structure(tp)
+        tp = structure(tp)
         choices = union_choices(tp)
         if choices and isinstance(segment, str):
             tp = _choose_branch(choices, segment)
@@ -464,5 +467,5 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
         out.append(str(segment))
         outer = config_owner(tp, outer)
         name = _find_field(tp, str(segment), outer)
-        tp = _item_type(tp, str(segment)) if name is None else declared_fields(tp)[name]
+        tp = item_type(tp, str(segment)) if name is None else declared_fields(tp)[name]
     return out

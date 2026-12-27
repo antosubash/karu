@@ -89,7 +89,7 @@ async def update(request: Request) -> Response:
     with answer_404_if_gone():
         try:
             async with db.session():
-                if await rename_team(team, without_nul(form.name)):
+                if await rename_team(team, form.name):
                     changed = (gettext_noop("Name"),)
                     await record_change(
                         TEAMS_PAGES, gettext_noop("Changed a team"), team.name, fields=changed

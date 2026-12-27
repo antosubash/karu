@@ -317,7 +317,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 
 **More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, `chrome_cache_ttl` for menus, headers and footers, an hour or more by default), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`) or `redis`, so that every process sees a change at once. `file` does too, but only for processes on one host that share `CACHE_PATH`.
 
-Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that has already passed is refused: publish or unpublish the page instead.
+Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that passed more than two minutes ago is refused: publish or unpublish the page instead.
 
 ## Contact form
 

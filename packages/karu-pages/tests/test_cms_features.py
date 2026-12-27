@@ -733,6 +733,19 @@ async def test_a_command_says_when_a_running_server_keeps_the_old_page(
         assert ("keeps its own copy" in result.output) == (driver == "memory")
 
 
+async def test_the_editor_gets_a_zone_name_that_a_browser_knows() -> None:
+    options = app_options(PagesPackage(can_edit=anyone), APP_TIMEZONE="Z")
+    async with Browser(options) as client, client.refresh_database(), client.app.scope():
+        client.acting_as(await create_user(client))
+        async with db.session() as session:
+            page = Page(title="About", slug="about", blocks=[])
+            session.add(page)
+
+        editor = (await client.get(f"/builder/{page.id}/edit")).text
+        data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
+        assert data["time_zone"] == "UTC"
+
+
 async def test_schedule_times_are_in_the_app_zone_and_a_past_one_is_refused() -> None:
     options = app_options(PagesPackage(can_edit=anyone), APP_TIMEZONE="Europe/Vienna")
     async with Browser(options) as client, client.refresh_database(), client.app.scope():
@@ -741,9 +754,13 @@ async def test_schedule_times_are_in_the_app_zone_and_a_past_one_is_refused() ->
             page = Page(title="About", slug="about", blocks=[])
             page.publish_at = dates.now().replace(year=2040, month=7, day=1, hour=10, minute=0)
             session.add(page)
+            # A date that stands for "never" has no year in a zone ahead of UTC.
+            never = dates.now().replace(year=9999, month=12, day=31, hour=23, minute=30)
+            session.add(Page(title="Never", slug="never", blocks=[], unpublish_at=never))
 
         listed = (await client.get("/builder")).text
         assert "2040-07-01 12:00 Europe/Vienna" in listed
+        assert "9999-12-31 23:30 UTC" in listed
         editor = (await client.get(f"/builder/{page.id}/edit")).text
         data = json.loads(editor.split('id="kp-bootstrap">', 1)[1].split("</script>", 1)[0])
         assert data["time_zone"] == "Europe/Vienna"

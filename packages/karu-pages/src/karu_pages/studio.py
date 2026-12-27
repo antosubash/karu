@@ -8,6 +8,7 @@ from typing import Any
 
 from karu import require_app, services_of
 from karu.auth import user
+from karu.dates import app_timezone
 from karu.i18n import gettext as _
 from karu.i18n import use_locale
 from karu.view import view
@@ -43,7 +44,7 @@ async def editor_view(
         "page": {**record, "blocks": list(blocks)},
         "components": settings.registry.schema_payload(),
         "defaults": new_block_defaults(record.get("locale") or settings.default_locale),
-        "time_zone": str(require_app("karu_pages").config.app.timezone),
+        "time_zone": str(app_timezone()),
         "icons": settings.icons,
         "urls": {
             "index": address("index"),

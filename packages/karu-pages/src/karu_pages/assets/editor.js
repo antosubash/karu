@@ -722,8 +722,10 @@
     const wanted = Date.parse(value + "Z");
     if (!value || Number.isNaN(wanted)) return "";
     // The zone's offset at the wanted time, which differs on each side of a clock change.
-    let found = wanted - (wallClock(wanted) - wanted);
-    found = wanted - (wallClock(found) - found);
+    const first = wanted - (wallClock(wanted) - wanted);
+    let found = wanted - (wallClock(first) - first);
+    // A time that the clocks skip moves forward, never back.
+    if (wallClock(found) !== wanted) found = Math.max(first, found);
     return new Date(found).toISOString().slice(0, 16) + ":00Z";
   }
 

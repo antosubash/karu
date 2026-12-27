@@ -98,6 +98,15 @@ async def index(request: Request) -> Response:
     )
 
 
+def _clock_text(moment: datetime) -> str:
+    """Write ``moment`` in ``APP_TIMEZONE``, or as stored when that zone has no such year."""
+    try:
+        shown = moment.astimezone(app_timezone())
+    except OverflowError:
+        shown = moment
+    return f"{shown:%Y-%m-%d %H:%M} {shown.tzinfo}"
+
+
 def _schedule(page: Page) -> list[dict[str, Any]]:
     """Return what is planned for ``page``, for the list of pages."""
     planned = ((_("Publishes"), page.publish_at), (_("Unpublishes"), page.unpublish_at))
@@ -105,7 +114,7 @@ def _schedule(page: Page) -> list[dict[str, Any]]:
         {
             "label": label,
             "instant": format_instant(moment),
-            "text": f"{moment.astimezone(app_timezone()):%Y-%m-%d %H:%M} {app_timezone()}",
+            "text": _clock_text(moment),
             "overdue": is_overdue(moment),
         }
         for label, moment in planned

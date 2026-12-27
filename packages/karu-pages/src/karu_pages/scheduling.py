@@ -21,7 +21,7 @@ OVERDUE_AFTER = timedelta(minutes=2)
 
 
 def format_instant(moment: datetime | None) -> str:
-    """Write ``moment`` in UTC for the editor, which shows it in its reader's own time."""
+    """Write ``moment`` in UTC for the editor, which shows it in ``APP_TIMEZONE``."""
     return "" if moment is None else moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:00Z")
 
 

@@ -167,7 +167,7 @@ Karu sends with `Accept: application/json`, so validation errors and a missing l
 
 Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again. While a page is open and forms wait, it also asks now and then whether the server is back.
 
-A person has room for 50 forms of up to 1 MB each. After 7 days, a form is deleted, sent or not. So don't use this for what must not get lost.
+A person has room for 50 forms of up to 1 MB each. A form that has waited can replace what somebody else has saved meanwhile. To refuse it instead, send the [version of the record](database-and-migrations.md#two-requests-at-once) with it. After 7 days, a form is deleted, sent or not. So don't use this for what must not get lost.
 
 ### Whose Form It Is
 

@@ -179,6 +179,61 @@ In a query, use `select(...).with_for_update()`, or `.lock_for_update()` on the 
 - **A row that must exist only once** (one order for a cart, one vote for a user) needs a unique index, because there is no row to lock before the first one is written. The second write raises `UniqueViolationError`, which answers `409` if nobody catches it.
 - **Work that is more than a database change**, such as a call to a payment service, needs a [cache lock](async-and-operations.md) (`app.cache.lock`), with a cache store that all processes share.
 
+**Two people who edit the same record.** Minutes can pass between opening a form and sending it, and days if it [waits for a connection](pwa.md#forms-that-wait-for-a-connection). The later one then replaces what the other has saved. If that matters, count the versions of the record. SQLAlchemy does it with a column of the model, `NOT NULL` with a default of `1` in the migration:
+
+```python
+from sqlalchemy.orm import Mapped, mapped_column
+
+from karu import orm
+
+
+class Visit(orm.Uuid7Key, Base):
+    __tablename__ = "visits"
+
+    notes: Mapped[str]
+    version: Mapped[int] = mapped_column(init=False)
+
+    __mapper_args__ = {"version_id_col": version}
+```
+
+It goes up when you load a visit and change it. An `update()` in the database, with `db.table()` or `sqlalchemy.update()`, has to raise it itself. Send the version with the form:
+
+```html
+<input type="hidden" name="version" value="{{ visit.version if error('version') else old('version', visit.version) }}">
+{% if error("version") %}<p role="alert">{{ error("version") }} Saved now: {{ visit.notes }}</p>{% endif %}
+```
+
+After an error in another field, this keeps the version that the person began with. They take on the new one only after they have been told about it. Compare it before you save:
+
+```python
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from karu import db
+from karu.validation import ValidationError
+
+from app.models import Visit
+
+
+class EditVisit(BaseModel):
+    notes: str
+    version: int
+
+
+async def update_visit(visit_id: UUID, form: EditVisit) -> None:
+    async with db.session() as session:
+        visit = await session.get_one(Visit, visit_id, with_for_update=True)
+        if visit.version != form.version:
+            message = "Somebody else has changed this visit. Compare it with yours, then save."
+            raise ValidationError({"version": [message]}, old_input=form.model_dump())
+        visit.notes = form.notes
+```
+
+The person gets back to the form with what they typed, the message and what is saved now, and a second click saves theirs. Lock the record as here wherever you change it. Otherwise the later of two changes at the same moment fails with SQLAlchemy's `StaleDataError`.
+
+A form that has waited is refused with the same message, and what was typed stays in the list on the device. "Correct" then opens the page of the record as it is now, without filling in the form, because it is for another version. There, the person takes over from the list what they still want, saves, and deletes the old entry. A page that is still open has to be loaded again first.
+
 **Test it outside `RefreshDatabase`.** That keeps everything on one connection, so the two requests take turns and the unsafe code passes. Use a real database, and give each attempt its own scope:
 
 ```python

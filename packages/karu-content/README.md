@@ -56,7 +56,7 @@ Run migrations to create the tables:
 python main.py migrate
 ```
 
-Open `/content-studio` to manage entries, tags, newsletter issues, and subscribers. `ContentPackage` automatically bundles `PagesPackage` via `r.packages(...)` if your app hasn't registered it already, and registers two Page Builder components (`content-feed` and `newsletter-signup`) into the palette.
+Open `/content-studio` to manage entries, tags, newsletter issues, and subscribers. `ContentPackage` automatically bundles `PagesPackage` via `r.packages(...)` if your app hasn't registered it already, and registers two Page Builder components (`content-feed` and `newsletter-signup`) into the palette. The one it bundles lets in whoever `can_edit` here lets in. For other options or another rule, list your own `PagesPackage` **before** `ContentPackage`; one listed after it is skipped.
 
 In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/pwa.md), the studio and the public pages are part of the installed app.
 
@@ -76,7 +76,7 @@ A draft with a **Schedule publish** date and time is published at that moment, r
 
 ## Public pages
 
-A collection with `path="/articles"` lists its published entries at `/articles`, shows one at `/articles/{slug}`, and has feeds at `/articles/rss.xml` and `/articles/atom.xml`.
+A collection with `path="/articles"` lists its published entries at `/articles`, shows one at `/articles/{slug}`, and, unless you set `feeds=False`, has feeds at `/articles/rss.xml` and `/articles/atom.xml`.
 
 Article, list and newsletter pages use the app's brand (`Options(brand=...)`) for colors, corners, fonts and the logo. Once the [Page Builder](https://github.com/antosubash/karu/tree/main/packages/karu-pages) has a site header or footer (the synced sections `site-header` and `site-footer`, or a default header or footer), these pages show it too, in place of their own header with the collections. Put the links to your collections in its menu.
 

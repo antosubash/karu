@@ -310,7 +310,8 @@ Every Karu installation bundles these guides inside the package so they always m
 # Search across all bundled guides by keyword or phrase
 uv run python main.py docs:search "signed urls" --limit=10
 
-# Print the directory containing all bundled .md guides
+# Print the directory containing all bundled .md guides (an add-on's guide, such as
+# karu-content.md, isn't there: print it with karu.docs.read_doc("karu-content.md"))
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 
 # List all guides or read one directly from Python

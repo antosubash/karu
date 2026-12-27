@@ -142,6 +142,7 @@ def test_installed_add_on_guides_are_searched_and_read() -> None:
     assert any(hit.doc == "karu-content.md" for hit in search_docs("content:sync", limit=50))
 
 
+@pytest.mark.docs
 def test_add_on_guide_of_a_missing_package(monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(name: str) -> None:
         raise PackageNotFoundError(name)

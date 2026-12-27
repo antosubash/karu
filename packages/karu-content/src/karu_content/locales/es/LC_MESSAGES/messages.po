@@ -832,3 +832,18 @@ msgstr "Un código de idioma, como en, es o ar."
 
 msgid "Sending: {sent} of {total} so far. Reload the page to see more."
 msgstr "Enviando: {sent} de {total} por ahora. Recarga la página para ver más."
+
+msgid "Articles"
+msgstr "Artículos"
+
+msgid "Article"
+msgstr "Artículo"
+
+msgid "News"
+msgstr "Noticias"
+
+msgid "News item"
+msgstr "Noticia"
+
+msgid "Latest {label} from {site}"
+msgstr "Lo último de {label} en {site}"

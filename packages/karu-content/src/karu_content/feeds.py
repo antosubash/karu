@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from email.utils import format_datetime
 from xml.etree import ElementTree as ET
 
+from karu.i18n import gettext as _
+
 from karu_content.collections import Collection
 from karu_content.markdown import strip_markdown
 from karu_content.models import ContentEntry
@@ -47,10 +49,12 @@ def render_rss(
     """Render an RSS 2.0 XML document for ``entries`` (each paired with its absolute URL)."""
     rss = ET.Element("rss", {"version": "2.0", "xmlns:atom": "http://www.w3.org/2005/Atom"})
     channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = f"{site_name} — {collection.label}"
+    ET.SubElement(channel, "title").text = f"{site_name} — {_(collection.label)}"
     ET.SubElement(channel, "link").text = site_url
     ET.SubElement(channel, "description").text = (
-        collection.description or f"Latest {collection.label} from {site_name}"
+        _(collection.description)
+        if collection.description
+        else _("Latest {label} from {site}", label=_(collection.label), site=site_name)
     )
     ET.SubElement(
         channel,
@@ -82,7 +86,7 @@ def render_atom(
 ) -> str:
     """Render an Atom 1.0 XML document for ``entries`` (each paired with its absolute URL)."""
     feed = ET.Element("feed", {"xmlns": "http://www.w3.org/2005/Atom"})
-    ET.SubElement(feed, "title").text = f"{site_name} — {collection.label}"
+    ET.SubElement(feed, "title").text = f"{site_name} — {_(collection.label)}"
     ET.SubElement(feed, "id").text = feed_url
     ET.SubElement(feed, "link", {"href": site_url, "rel": "alternate"})
     ET.SubElement(feed, "link", {"href": feed_url, "rel": "self", "type": "application/atom+xml"})

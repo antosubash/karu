@@ -797,3 +797,18 @@ msgstr "رمز لغة، مثل en أو es أو ar."
 
 msgid "Sending: {sent} of {total} so far. Reload the page to see more."
 msgstr "جارٍ الإرسال: {sent} من {total} حتى الآن. أعد تحميل الصفحة لترى المزيد."
+
+msgid "Articles"
+msgstr "المقالات"
+
+msgid "Article"
+msgstr "مقالة"
+
+msgid "News"
+msgstr "الأخبار"
+
+msgid "News item"
+msgstr "خبر"
+
+msgid "Latest {label} from {site}"
+msgstr "أحدث ما في {label} على {site}"

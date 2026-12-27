@@ -39,10 +39,13 @@ def _ignored_package(
         if added_by is None
         else (added_by.__name__, f"those of {added_by.__name__}")
     )
-    return ValueError(
+    message = (
         f"{ran_by.__name__} added its own {name} first, so {whose} for {name} would be "
         f"ignored. List {later} before {ran_by.__name__} in Options(packages=...)."
     )
+    if added_by is not None:
+        message += f" If {added_by.__name__} adds both, put {name} first in its r.packages(...)."
+    return ValueError(message)
 
 
 class Registrar:

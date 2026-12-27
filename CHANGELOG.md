@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 11. **If you use `karu-content` collections without `singular`,** they are now called "<label> entry".
 12. **If you watch the logs,** a refused WebSocket `Origin` is now `websocket.untrusted_origin` in the app's log, and that and `csrf.session_cookie_missing` are written at most once a minute.
 13. **If you published the `layout.html` of `karu-teams`,** check that it works without a signed-in user: a guest who opens an invitation now sees it.
-14. **If your app lists a `PagesPackage` after `ContentPackage`,** it no longer starts: that `PagesPackage` was ignored, so the builder let in whoever `ContentPackage`'s `can_edit` did. List it before `ContentPackage`. The same goes for any other package that you list and that another package added first.
+14. **If your app lists a `PagesPackage` after `ContentPackage`,** it no longer starts: that `PagesPackage` was ignored, so the builder let in whoever `ContentPackage`'s `can_edit` did. List it before `ContentPackage`. The same goes for any other package that you list and that another package added first, and for a package of yours that adds one, without `fallback=True`, after another's fallback.
 15. Files that `karu new` wrote are yours and don't change. To get the new offline notice, iPhone tip and error page in an existing React app, copy `FlashBanner.tsx`, `InstallApp.tsx`, `usePwa.ts`, `karuPwa.ts`, `pages/Error.tsx` and the `body` rule of `app.css` from a new app.
 
 ### Added
@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Packages:** an app that lists a package after another package already added one of that type, such as a `PagesPackage` after `ContentPackage`, no longer starts. The message says what to do.
+- **Packages:** an app that lists a package after another package already added one of that type, such as a `PagesPackage` after `ContentPackage`, no longer starts. So does one with a package that adds its own, without `fallback=True`, after another's fallback. The message says what to do.
 - **Slugs** of pages, menus, synced sections, entries and tags keep the letters of every script. A title mixing Latin and another script now gives a slug with both, also when such a page bundle is imported.
 - **Studio:** Publish and the other buttons save the form first, leaving with unsaved changes warns, schedule dates are picked in `APP_TIMEZONE`, and deleting asks first. The tags field also splits at Arabic and East Asian commas.
 - **Newsletter mails** use the site's brand, and issues the content's default language.

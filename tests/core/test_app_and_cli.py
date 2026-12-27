@@ -515,3 +515,17 @@ def test_a_package_that_register_adds_too_late_stops_startup() -> None:
     )
     with pytest.raises(StartupError, match="before _BundlingPkg"):
         App(options)
+
+
+@dataclass(frozen=True)
+class _BringsBothPkg:
+    log: list[str]
+
+    def register(self, r: Registrar) -> None:
+        r.packages(_BundlingPkg(self.log), _SettingsPkg("own", self.log))
+
+
+def test_the_message_says_how_to_order_what_one_package_brings() -> None:
+    options = Options(env=read_testing_env({}), packages=(_BringsBothPkg([]),))
+    with pytest.raises(StartupError, match=r"put _SettingsPkg first in its r\.packages"):
+        App(options)

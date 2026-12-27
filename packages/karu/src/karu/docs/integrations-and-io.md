@@ -352,7 +352,7 @@ class OrderShipped(Notification, ShouldQueue):
         return {"order_id": self.order_id}
 ```
 
-- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`, `push` (see [below](#push-notifications)).
+- **Built-in channels:** `mail`, `database` (lazy `karu.db`; `make:notification` adds the migration of its table, or run `make:migration create_notifications_table`), `broadcast`, `push` (see [below](#push-notifications)).
 - **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`. A channel needs an async `send(notifiable, notification)`; add `prepare_queued(notifiable, notification)`, returning a JSON-safe dict, and `send_queued(payload)` to support `ShouldQueue`. Use this for text messages, chat, and other services.
 - **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.
 

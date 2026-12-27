@@ -22,6 +22,7 @@ __all__ = [
     "PAGE_UNTRANSLATED",
     "SEEDER",
     "TEST",
+    "TEST_GUARDED",
     "TEST_WITH_CLIENT",
     "VIEW",
     "WORKFLOWS_INIT",
@@ -288,6 +289,16 @@ async def test_{snake}(client: TestClient) -> None:
     response = await client.get("{path}")
     response.assert_ok()
 '''
+
+# For a route that needs a sign-in: a guest is refused, and then who it lets in.
+TEST_GUARDED = '''"""Feature tests for {name}."""
+
+from __future__ import annotations
+
+{imports}
+
+async def test_{snake}({argument}) -> None:
+{body}'''
 
 LISTENER = '''"""The {func} listener, listed with its event in `LISTENERS`."""
 

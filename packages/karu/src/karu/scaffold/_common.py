@@ -280,8 +280,8 @@ def readme_services(app_name: str, *, db: str, redis: bool) -> str:
         "`QUEUE_DRIVER=sync`."
         if redis
         else "Jobs run at once, inside the request that dispatches them.\nTo run jobs in a worker, "
-        "set `QUEUE_DRIVER=database` and add a migration that "
-        "calls\n`karu.queue.create_queue_tables`, or create the app with `--redis`."
+        "set `QUEUE_DRIVER=database`, run\n`python main.py make:migration create_queue_tables` "
+        "and `migrate`, or create the app with `--redis`."
     )
     return (
         "\n## Database\n\n"

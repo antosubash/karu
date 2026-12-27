@@ -83,7 +83,12 @@ FIELD_HELP = (
     "author:User. An enum names its values, as in status:enum:draft,paid. End with ? when it may "
     "be empty."
 )
-_FAKE_BY_NAME = {"email": "fake.email()", "slug": "fake.slug()"}
+_FAKE_BY_NAME = {
+    "currency": "fake.currency_code()",
+    "email": "fake.email()",
+    "slug": "fake.slug()",
+}
+_BIRTH_DATES = frozenset({"birth_date", "birthday", "date_of_birth", "dob"})
 # Models whose ``name`` is a person's. Another model's is a word or two, such as a ticket type's.
 _PEOPLE = (
     "User",
@@ -116,6 +121,10 @@ def _fake_for(name: str, kind: str, model: str) -> tuple[str, tuple[str, ...]] |
             return "fake.email()", ()
         if name == "status" or name.endswith("_status"):
             return '"draft"', ()
+        if name.endswith("_id"):  # a number of someone else's, such as a national_id
+            return 'fake.numerify("########")', ()
+    if kind == "date" and name in _BIRTH_DATES:
+        return "fake.date_of_birth()", ()
     if kind == "int" and name in {"weekday", "day_of_week"}:
         return "fake.random_int(0, 6)", ()
     if _END_RE.search(name):
@@ -315,7 +324,10 @@ def _enum_values(text: str, kind: str, listed: str | None) -> tuple[str, ...]:
     """The values of an ``enum`` field, as listed after its type."""
     if kind != "enum":
         if listed is not None:
-            raise ValueError(f"Invalid field {text!r}: only an enum lists values.")
+            raise ValueError(
+                f"Invalid field {text!r}: only an enum lists values. Set a length, precision "
+                "or unique in the migration."
+            )
         return ()
     values = tuple(listed.split(",")) if listed else ()
     if (
@@ -358,8 +370,12 @@ def _model_of(name: str, find: Callable[[str], Target], taken: Container[str] = 
 
 def _guess(name: str) -> str:
     """The type of a field without one, from the usual endings."""
+    if name in _BIRTH_DATES:
+        return "date"
+    if name in {"parent_id", "owner_id"} or name.endswith("_by_id"):
+        return "bigint"  # a row of this app, under another name
     if name.endswith("_id"):
-        return "bigint"  # no foreign key: the app has no model of that name
+        return "string"  # no such model: a number of someone else's, whose leading zeros count
     if name.endswith("_at"):
         return "datetime"
     if name.endswith(("_on", "_date")):

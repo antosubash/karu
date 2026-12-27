@@ -214,6 +214,15 @@ class ViaGuard:
         self.accepts_session = accepts_session
         """Whether a session login is enough, for the API docs."""
 
+    @property
+    def is_optional(self) -> bool:
+        """Whether a request without a sign-in is let through."""
+        return self._optional
+
+    def uses(self, resolver: AuthResolver) -> bool:
+        """Whether ``resolver`` is in the chain."""
+        return resolver in self._resolvers
+
     def or_(self, resolver: AuthResolver) -> ViaGuard:
         """Return a new ViaGuard that falls back to resolver when earlier ones return None."""
         return ViaGuard(

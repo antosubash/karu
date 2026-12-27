@@ -32,6 +32,7 @@ _FOREIGN_PREFIXES = ("OPENAI_",)
 # Environments that are on a developer's machine or in a test run.
 _LOCAL_ENVS = ("local", "testing")
 _ENV_MISTAKES = {"dev": "local", "develop": "local", "development": "local", "test": "testing"}
+_KNOWN_ENVS = (*_LOCAL_ENVS, "staging", "production", "prod")
 # Built-in mailers that accept a message and send it nowhere.
 _SILENT_MAILERS = ("log", "discard", "memory")
 
@@ -73,13 +74,30 @@ def warn_setting_names(app: Any) -> None:
             "config.unknown_setting",
             f"{wrong} is set, but Karu has no setting by that name. Did you mean {meant}?",
         )
-    meant = _ENV_MISTAKES.get(name.lower())
-    if meant is not None:
-        log_app_warning(
-            app.logger,
-            "config.unknown_env",
-            f"APP_ENV={name} is treated like a deployed environment. Did you mean {meant}?",
-        )
+    meant = _mistyped_env(name.lower())
+    if meant is None:
+        return
+    detail = "is treated like a deployed environment."
+    if meant == "production":
+        detail = "is not production: a missing APP_KEY or DB_URL does not stop the app."
+    log_app_warning(
+        app.logger, "config.unknown_env", f"APP_ENV={name} {detail} Did you mean {meant}?"
+    )
+
+
+def _mistyped_env(name: str) -> str | None:
+    """The environment that ``name`` was probably meant to be.
+
+    Any name may be an environment of its own, such as ``qa``, so only near misses count.
+    """
+    if name in _KNOWN_ENVS:
+        return None
+    if name in _ENV_MISTAKES:
+        return _ENV_MISTAKES[name]
+    close = difflib.get_close_matches(name, _KNOWN_ENVS, n=1, cutoff=0.8)  # "lcoal"
+    if not close or abs(len(name) - len(close[0])) > 2:  # "preproduction" is its own name
+        return None
+    return "production" if close[0] == "prod" else close[0]
 
 
 def database_tables(

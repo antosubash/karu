@@ -372,6 +372,8 @@ def _guess(name: str) -> str:
     """The type of a field without one, from the usual endings."""
     if name in _BIRTH_DATES:
         return "date"
+    if name in {"parent_id", "owner_id"} or name.endswith("_by_id"):
+        return "bigint"  # a row of this app, under another name
     if name.endswith("_id"):
         return "string"  # no such model: a number of someone else's, whose leading zeros count
     if name.endswith("_at"):

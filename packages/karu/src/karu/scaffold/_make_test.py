@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from karu.auth import Authenticate, RequireVerifiedEmail, api_token
+from karu.auth import Authenticate, RequireTokenScopes, RequireVerifiedEmail, api_token
 from karu.auth.via import ViaGuard
 from karu.i18n import SetLocale
 from karu.inertia import InertiaMiddleware
@@ -22,6 +22,7 @@ _OPEN = (
     EncryptCookies,
     InertiaMiddleware,
     OncePerSubmission,
+    RequireTokenScopes,  # the token of the test has every scope
     SetLocale,
     StartSession,
     Throttle,
@@ -36,15 +37,20 @@ def sign_in_of(middleware: Iterable[object]) -> str | None:
     another sign-in. ``"unknown"``: middleware that may refuse the request.
     """
     found: str | None = None
+    verified = False
     for item in middleware:
         if isinstance(item, ViaGuard):
             if not item.is_optional:
-                return "token" if item.uses(api_token) else "other"
-        elif isinstance(item, (Authenticate, RequireVerifiedEmail)):
-            found = "user"
+                found = "token" if item.uses(api_token) else "other"
+        elif isinstance(item, RequireVerifiedEmail):
+            verified = True
+            found = found or "user"
+        elif isinstance(item, Authenticate):
+            found = found or "user"
         elif not isinstance(item, _OPEN) and type(item).__name__ != "ShareInertiaProps":
             return "unknown"
-    return found
+    # A token of no user has no address to verify.
+    return "other" if verified and found == "token" else found
 
 
 def guarded_test(name: str, snake: str, path: str, guard: str, *, root: Path | None) -> str:
@@ -61,7 +67,10 @@ def guarded_test(name: str, snake: str, path: str, guard: str, *, root: Path | N
     factory = None if root is None else root / "app/database/factories/user_factory.py"
     if guard == "token":
         imports.insert(0, "from karu.auth import ApiToken")
-        lines += ['with client.acting_as(ApiToken("test", "test", ("*",))):', f"    {allowed}"]
+        signed_in = ['with client.acting_as(ApiToken("test", "test", ("*",))):', f"    {allowed}"]
+        if root is not None:  # the page may read the database
+            signed_in = ["async with client.refresh_database():"] + [f"    {x}" for x in signed_in]
+        lines += signed_in
     elif guard == "user" and factory is not None and factory.is_file():
         local = "from app.database.factories.user_factory import UserFactory\n"
         lines += [

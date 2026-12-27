@@ -10,9 +10,12 @@ from pathlib import Path
 import pytest
 from scaffolded_apps import assert_checks_pass, cli, run
 
+from karu.auth import Authenticate, RequireTokenScopes, RequireVerifiedEmail, api_token, via
+from karu.rate import Throttle
 from karu.scaffold import scaffold_app
 from karu.scaffold._fields import Field
 from karu.scaffold._make_migration import create_migration_file, register_migration
+from karu.scaffold._make_test import sign_in_of
 from karu.scaffold._registry import append_entry
 
 # These tests start several programs one after another, which takes long on a slow machine.
@@ -768,6 +771,20 @@ def test_a_test_for_a_guarded_route_signs_in(tmp_path: Path) -> None:
     routes.write_text(
         text.rstrip() + '\n    router.get("/widgets", api_widgets.index)\n', encoding="utf-8"
     )
+    handler = target / "app" / "handlers" / "api_widgets.py"
+    source = handler.read_text(encoding="utf-8")
+    assert "async def index(" in source
+    # A page that reads the database, which the test has to set up.
+    handler.write_text(
+        source.replace(
+            "from karu.web import",
+            "from karu import require_app\nfrom karu.web import",
+        ).replace(
+            "    del request\n",
+            '    del request\n    await require_app().db.table("api_tokens").count()\n',
+        ),
+        encoding="utf-8",
+    )
     test = cli(target, "make:test", "ApiWidgets")
     assert test.returncode == 0, test.stdout + test.stderr
     written = (target / "tests" / "feature" / "test_api_widgets.py").read_text(encoding="utf-8")
@@ -832,3 +849,11 @@ def test_a_seeder_and_a_team_model_s_policy_say_the_right_things(tmp_path: Path)
     assert "user_id" not in policy
     checked = run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
     assert checked.returncode == 0, checked.stdout
+
+
+def test_middleware_after_a_sign_in_counts_too() -> None:
+    token = via(api_token)
+    assert sign_in_of([token, RequireTokenScopes("a:read"), Throttle(1, 1)]) == "token"
+    assert sign_in_of([token, RequireVerifiedEmail()]) == "other"
+    assert sign_in_of([token, object()]) == "unknown"
+    assert sign_in_of([Authenticate(), RequireVerifiedEmail()]) == "user"

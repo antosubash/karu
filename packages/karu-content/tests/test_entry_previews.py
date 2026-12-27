@@ -20,9 +20,8 @@ async def test_only_an_editor_can_preview_a_draft() -> None:
         (await client.get("/articles/secret-plan")).assert_status(404)
         (await client.get("/content-studio/entries/999/preview")).assert_status(404)
 
-        async with Browser(client.app) as stranger:
-            refused = await stranger.get(preview)
-            refused.assert_redirect("/content-studio/login")
+        await client.post("/content-studio/logout", data={"_token": token})
+        (await client.get(preview)).assert_redirect("/content-studio/login")
 
 
 async def test_preview_saves_the_form_first() -> None:

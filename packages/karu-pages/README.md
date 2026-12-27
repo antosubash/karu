@@ -234,7 +234,7 @@ You can also run the full workflow from the web UI under `/builder/import` (**Im
 **Automatic content protection:**
 - Every save (`before_update`), publish/unpublish (`before_publish` / `before_unpublish`), deletion (`before_delete`), import overwrite (`before_import`), and rollback (`before_restore`) automatically records a point-in-time snapshot in `pages_snapshots` first.
 - Restoring a snapshot always snapshots the current live state first, so even a rollback is reversible—and deleted pages can be restored cleanly with their history intact.
-- A restore never takes a live page offline. A snapshot of a draft, or one made by an earlier version (which holds only one copy, usually the draft), comes back to a live page as unpublished changes, with the address and layout left as they are, and to any other page as a draft. A planned publication stays planned, and publishes the draft as it is at that time. The builder says which before you confirm.
+- A restore never takes a live page offline. A snapshot of a draft, or one made by an earlier version (which holds only one copy, usually the draft), comes back to a live page as unpublished changes, with the address and layout left as they are, and to any other page as a draft. The builder says which before you confirm. A planned publication stays planned, and publishes the draft as it is at that time.
 - Use `--as-draft` (CLI) or **Import all as draft for review** (UI) to stage synced changes in production before making them live.
 
 ## Page addresses

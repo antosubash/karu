@@ -184,7 +184,7 @@ All settings are read via `karu.config.read_env()` / `from_env(env)`. Durations 
 | `S3_ALLOW_HTTP` / `S3_FORCE_PATH_STYLE` / `S3_CONNECT_TIMEOUT` / `S3_TIMEOUT` | `false` / unset / `10s` / `30s` | Local MinIO/RustFS flags and HTTP timeouts |
 | `MAIL_MAILER` | `"log"` | `log`, `discard`, `memory`, `smtp` (`karu[mail]`) |
 | `MAIL_HOST` / `MAIL_PORT` / `MAIL_USE_TLS` / `MAIL_START_TLS` | `"127.0.0.1"` / `587` / `false` / `true` | SMTP server and TLS mode |
-| `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `""` / `""` / `"noreply@example.com"` / `"Karu"` | SMTP auth and default sender |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `""` / `""` / `"noreply@example.com"` / the brand's name, or `APP_NAME` | SMTP auth and default sender |
 | `FEATURE_STORE` | `"memory"` | `memory` or `database` (requires `features_migration()`) |
 | `SEARCH_DRIVER` / `SEARCH_QUEUE` | `"null"` / `""` | `null`, `memory`, `database`, `pgvector`; optional async sync queue |
 | `WORKFLOW_STORE` / `WORKFLOW_QUEUE` | `"database"` / `""` | `database` (`workflows_migration()`) or `memory` |

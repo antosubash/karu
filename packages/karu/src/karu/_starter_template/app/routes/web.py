@@ -10,6 +10,7 @@ from karu.inertia import InertiaMiddleware
 from karu.pwa import OncePerSubmission
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.storage import mount_storage_routes
 from karu.vite import build_asset_handler
 
 from app.handlers import greetings, not_found, welcome
@@ -22,6 +23,7 @@ def register(router: Router, cfg: Config) -> None:
     """Register browser-facing web routes and static Vite assets."""
     del cfg
     router.get("/build/{path:path}", build_asset_handler(_PUBLIC_ROOT)).name("build.asset")
+    mount_storage_routes(router, "public")  # what disk("public").url() points to
     web_mw = (
         EncryptCookies(),
         StartSession(),

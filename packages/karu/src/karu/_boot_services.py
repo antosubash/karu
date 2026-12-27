@@ -334,7 +334,10 @@ def build_mail(app: Any) -> Any:
     return Mailer(
         transports,
         default=default_mailer,
-        default_from=Address(email=cfg.from_address, name=cfg.from_name),
+        default_from=Address(
+            email=cfg.from_address,
+            name=app.brand.name if cfg.from_name is None else cfg.from_name,
+        ),
         views=app.views,
         queue_resolver=lambda: app.queue,
     )

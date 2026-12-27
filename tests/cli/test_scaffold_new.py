@@ -693,3 +693,51 @@ def test_apps_with_pages_are_installable(
     assert 'rel="icon"' not in layout  # pwa_head() writes it
     if base == "inertia":
         assert (target / "resources" / "js" / "hooks" / "usePwa.ts").is_file()
+
+
+@pytest.mark.parametrize("kind", ["inertia", "ssr"])
+def test_a_new_app_answers_the_urls_of_its_public_disk(tmp_path: Path, kind: str) -> None:
+    target = _scaffold(kind, tmp_path)
+    (target / "tests" / "test_uploads.py").write_text(
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_public_file(client: TestClient) -> None:\n"
+        "    async with client.app.scope():\n"
+        '        disk = client.app.storage.disk("public")\n'
+        '        await disk.put("photos/a.txt", b"a photo")\n'
+        '        url = disk.url("photos/a.txt")\n'
+        "    response = await client.get(url)\n"
+        "    response.assert_ok()\n"
+        '    assert response.text == "a photo"\n'
+    )
+    result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_uploads.py"], target)
+    assert result.returncode == 0, result.stdout
+
+
+def test_pages_of_an_ssr_app_are_titled_after_the_brand(tmp_path: Path) -> None:
+    target = _scaffold("ssr", tmp_path)
+    made = _run([sys.executable, "main.py", "make:handler", "Widgets"], target)
+    assert made.returncode == 0, made.stdout
+    routes = target / "app" / "routes" / "web.py"
+    routes.write_text(
+        routes.read_text().replace(
+            "from app.handlers import home\n", "from app.handlers import home, widgets\n"
+        )
+        + '\n\ndef _widgets(router: Router) -> None:\n    router.get("/widgets", widgets.index)\n'
+    )
+    routes.write_text(
+        routes.read_text().replace("    del cfg\n", "    del cfg\n    _widgets(router)\n", 1)
+    )
+    bootstrap = target / "app" / "bootstrap.py"
+    bootstrap.write_text(
+        bootstrap.read_text()
+        .replace("from karu.config", "from karu.brand import Brand\nfrom karu.config")
+        .replace("        pwa=PWA(),\n", '        pwa=PWA(),\n        brand=Brand(name="Acme"),\n')
+    )
+    (target / "tests" / "test_titles.py").write_text(
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_titles(client: TestClient) -> None:\n"
+        '    (await client.get("/")).assert_see("<title>Acme</title>")\n'
+        '    (await client.get("/widgets")).assert_see("<title>Widgets — Acme</title>")\n'
+    )
+    result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_titles.py"], target)
+    assert result.returncode == 0, result.stdout

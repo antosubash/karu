@@ -215,22 +215,28 @@ async def index(request: Request) -> Response:
 '''
 )
 
-PAGE = """import {{ useI18n }} from "../../hooks/useI18n";
+PAGE = """import {{ Head }} from "@inertiajs/react";
+
+import {{ useI18n }} from "../../hooks/useI18n";
 
 export default function Index() {{
   const {{ _ }} = useI18n();
 
   return (
     <main>
+      <Head title={{_("{title}")}} />
       <h1>{{_("{title}")}}</h1>
     </main>
   );
 }}
 """
 
-PAGE_UNTRANSLATED = """export default function Index() {{
+PAGE_UNTRANSLATED = """import {{ Head }} from "@inertiajs/react";
+
+export default function Index() {{
   return (
     <main>
+      <Head title="{title}" />
       <h1>{title}</h1>
     </main>
   );
@@ -238,6 +244,7 @@ PAGE_UNTRANSLATED = """export default function Index() {{
 """
 
 VIEW = """{{% extends "layouts/base.html" %}}
+{{% block head %}}{{{{ head().title(_("{title}")).render() }}}}{{% endblock %}}
 {{% block content %}}
   <h1>{{{{ _("{title}") }}}}</h1>
 {{% endblock %}}

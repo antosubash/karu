@@ -12,6 +12,7 @@ from karu.pwa import OncePerSubmission
 from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.storage import mount_storage_routes
 from karu.vite import build_asset_handler
 
 _PUBLIC_ROOT = Path(__file__).resolve().parents[2] / "public"
@@ -21,6 +22,7 @@ def register(router: Router, cfg: Config) -> None:
     """Register browser-facing web routes and static Vite asset serving."""
     del cfg
     router.get("/build/{path:path}", build_asset_handler(_PUBLIC_ROOT)).name("build.asset")
+    mount_storage_routes(router, "public")  # what disk("public").url() points to
     web_mw = (
         EncryptCookies(),
         StartSession(),

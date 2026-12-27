@@ -2072,3 +2072,15 @@ msgstr "{names} y {count} más"
 
 msgid "It will go missing from: {names}."
 msgstr "Dejará de verse en: {names}."
+
+msgid "Languages"
+msgstr "Idiomas"
+
+msgid "Language links"
+msgstr "Enlaces de idioma"
+
+msgid "Links to the same page in its other languages. Shows once a second one is published."
+msgstr "Enlaces a la misma página en sus otros idiomas. Aparecen cuando se publica un segundo."
+
+msgid "Readers see links to this page's other published languages here."
+msgstr "Quienes leen ven aquí enlaces a los otros idiomas publicados de esta página."

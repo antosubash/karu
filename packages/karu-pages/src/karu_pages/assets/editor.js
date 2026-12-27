@@ -165,6 +165,7 @@
     form: "M4 4h16v16H4zM8 8h8M8 12h8M8 16h5",
     synced: "M4 12a8 8 0 0 1 13.7-5.6L20 4v6h-6l2.3-2.3A6 6 0 1 0 18 12",
     navbar: "M3 5h18v5H3zM6 7.5h3M12 7.5h6M3 13h18M3 18h12",
+    languages: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
     footer: "M3 13h18v6H3zM6 16h4M12 16h6M3 6h18M3 9.5h12",
     cards: "M3 6h8v12H3zM13 6h8v12h-8z",
     stats: "M4 18V12M10 18V7M16 18V10M21 18H3",

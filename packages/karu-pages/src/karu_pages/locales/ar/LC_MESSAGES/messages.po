@@ -181,3 +181,6 @@ msgstr "رابط"
 
 msgid "Pin"
 msgstr "علامة"
+
+msgid "Languages"
+msgstr "اللغات"

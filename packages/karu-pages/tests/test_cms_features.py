@@ -646,7 +646,7 @@ async def test_scheduling_multilocale_nested_slugs_pagination_and_events() -> No
         assert "PageUnpublished" in events_seen
         assert "PagesImported" in events_seen
         assert "SnapshotRestored" in events_seen
-        assert len(builtin_components()) == 21
+        assert len(builtin_components()) == 22
 
 
 def test_a_short_video_host_allows_the_frame_of_its_player() -> None:

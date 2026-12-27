@@ -305,7 +305,7 @@ uv run python main.py migrate
 
 ### Key Features and Commands
 
-- **Visual builder & zero-JS public pages:** 21 built-in components (including responsive `navbar`, `footer`, and `site-menu`), reusable 2-level navigation menus, named site headers & footers with per-page overrides and multi-layer caching, strict CSP, automatic point-in-time snapshots, draft/publish lifecycle, redirects, synced sections, forms, media library, and sitemaps.
+- **Visual builder & zero-JS public pages:** 22 built-in components (including responsive `navbar`, `footer`, and `site-menu`), reusable 2-level navigation menus, named site headers & footers with per-page overrides and multi-layer caching, strict CSP, automatic point-in-time snapshots, draft/publish lifecycle, redirects, synced sections, forms, media library, and sitemaps.
 - **Cross-package extensibility:** Other packages contribute custom components, vendor stylesheets, SVG icons, and presets via `karu_pages.extend(r)` (backed by `karu.builder(r, PageBuilder)`).
 - **Page Builder CLI commands:** `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import [--dry-run] [--as-draft]`, `pages:snapshots`, `pages:snapshot`, `pages:rollback <id>`, `pages:schedule-run`.
 

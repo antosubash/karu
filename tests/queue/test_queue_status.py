@@ -146,3 +146,19 @@ async def test_the_depth_is_left_out_while_the_store_does_not_answer(
         monkeypatch.setattr("karu.metrics.collectors._STORE_TIMEOUT", 0.01)
         monkeypatch.setattr(app.queue.use("memory"), "counts", _hangs)
         assert "karu_queue_depth{" not in await app.metrics.render_async()
+
+
+async def test_a_driver_that_cannot_count_is_named() -> None:
+    class _Plain:
+        async def push(self, envelope: Any) -> None: ...
+
+    app = _app(queue_connections={"plain": _Plain()})
+    async with app:
+        tester = CommandTester(app)
+        shown = (await tester.run("queue:status", "--connection=plain")).output
+        assert "Can't tell what waits on: plain." in shown
+        assert "No jobs are waiting" not in shown
+        assert "plain" in (await tester.run("queue:status")).output
+        assert (
+            "No jobs are waiting." in (await tester.run("queue:status", "--connection=sync")).output
+        )

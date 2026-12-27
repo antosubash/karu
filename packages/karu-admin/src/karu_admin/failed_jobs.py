@@ -42,11 +42,15 @@ async def delete_all_failed() -> int:
     return deleted
 
 
-async def queue_counts() -> list[tuple[str, str, QueueCounts]]:
-    """Return the connection, the name and the jobs of each queue that has any."""
+async def queue_counts() -> tuple[list[tuple[str, str, QueueCounts]], list[str]]:
+    """Return the connection, name and jobs of each queue, and the connections that can't tell."""
     queue = require_app("karu_admin").queue
-    return [
-        (connection, name, counts)
-        for connection in queue.driver_names()
-        for name, counts in sorted((await queue.counts(connection=connection)).items())
-    ]
+    found: list[tuple[str, str, QueueCounts]] = []
+    silent: list[str] = []
+    for connection in queue.driver_names():
+        if not callable(getattr(queue.use(connection), "counts", None)):
+            silent.append(connection)
+            continue
+        counts = await queue.counts(connection=connection)
+        found += [(connection, name, jobs) for name, jobs in sorted(counts.items())]
+    return found, silent

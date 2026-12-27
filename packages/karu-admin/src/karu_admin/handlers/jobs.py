@@ -44,11 +44,13 @@ async def index(_request: Request) -> Response:
     ]
     default = _queue().default_connection
     forgets = default if default not in keeping_connections() else ""
+    queues, silent = await queue_counts()
     return await page(
         "jobs/index",
         {
             "tool": "jobs",
-            "queues": await queue_counts(),
+            "queues": queues,
+            "silent": ", ".join(silent),
             "rows": rows,
             "total": total,
             "forgets": forgets,
@@ -107,13 +109,17 @@ async def store_all(request: Request) -> Response:
     await remember("job.retry_all", "")
     until = time.monotonic() + _RETRY_SECONDS
     queued, problem = 0, ""
-    for connection, job in found:
+    for connection, job in reversed(found):  # the oldest first, as they were queued
         if time.monotonic() > until:
             break
         try:
             await _queue().retry_failed(job.uuid, connection=connection)
         except QueueError as exc:
             problem = problem or str(exc)
+        except Exception as exc:  # the queue doesn't answer, so the others would fail too
+            await require_app("karu_admin").error_reporter.report(exc, phase="admin.jobs")
+            problem = type(exc).__name__
+            break
         else:
             queued += 1
     _jobs, left = await newest_failed(1)

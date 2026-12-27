@@ -161,7 +161,47 @@ async def test_what_the_queues_have_to_do_is_shown() -> None:
         await client.app.queue.dispatch(send_invoice(4), queue="mail", delay=60)
         await _driver(client).pop(("mail",))
         page = await client.get(PAGE)
-        page.assert_see_text_in_order(["mail", "memory", "2", "1", "1"])
+        for label, text in {
+            "Queue": "mail",
+            "Connection": "memory",
+            "Waiting": "2",
+            "Delayed": "1",
+            "Running": "1",
+        }.items():
+            page.assert_see(f'data-label="{label}">{text}<')
+
+
+async def test_a_connection_that_cannot_count_is_named() -> None:
+    class _Plain:
+        async def push(self, envelope: Any) -> None: ...
+
+    async with _open(queue_connections={"plain": _Plain()}) as client:
+        page = await client.get(PAGE)
+        page.assert_see_text("These connections can't tell what waits: plain")
+        page.assert_dont_see("No jobs are waiting")
+
+
+async def test_a_queue_that_goes_away_stops_running_all_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _open() as client:
+        for _number in range(2):
+            await _fail(client)
+        driver = _driver(client)
+        push = driver.push
+
+        async def _once(envelope: JobEnvelope) -> str:
+            monkeypatch.setattr(driver, "push", _away)
+            return await push(envelope)
+
+        async def _away(envelope: JobEnvelope) -> str:
+            raise ConnectionError("refused")
+
+        monkeypatch.setattr(driver, "push", _once)
+        (await client.post(f"{PAGE}/retry")).assert_redirect(PAGE)
+        page = await client.get(PAGE)
+        page.assert_see_text("1 job is back on its queue. 1 failed job is left.")
+        page.assert_see_text("The first reason: ConnectionError")
 
 
 async def test_all_failed_jobs_run_again(monkeypatch: pytest.MonkeyPatch) -> None:

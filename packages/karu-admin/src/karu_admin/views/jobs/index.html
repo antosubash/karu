@@ -28,11 +28,14 @@
     </tbody>
   </table>
 </div>
-{% elif not silent %}
+{% elif not silent and not away %}
 <p class="empty">{{ _("No jobs are waiting.") }}</p>
 {% endif %}
 {% if silent %}
 <p class="hint">{{ _("These connections can't tell what waits: {names}", names=silent) }}</p>
+{% endif %}
+{% if away %}
+<p role="alert">{{ away }}</p>
 {% endif %}
 <h2>{{ _("Failed jobs") }}</h2>
 <p class="hint">{{ _("Background work that failed for good. Open a job to see why, and to run it again or delete it.") }}</p>

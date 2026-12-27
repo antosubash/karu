@@ -75,6 +75,8 @@ class JobRun:
     _thread_left_running: bool = False
     _started: float = field(default_factory=time.perf_counter)
     _held_until: float = 0.0  # in time.monotonic()
+    _stopping: bool = False
+    _unanswered: list[BaseException] = field(default_factory=list)  # see report_end
     _ending: Callable[[], Awaitable[None]] | None = None
 
     def __post_init__(self) -> None:
@@ -307,7 +309,7 @@ class JobRun:
         """
         if self.settled:
             return
-        self._held_until = 0.0  # the worker is stopping, so it doesn't wait for the queue
+        self._stopping = True  # the worker doesn't wait for the queue
         if self._ending is not None:
             await self._contained("settle_interrupted", self._ending)
         elif self._can_retry:
@@ -345,8 +347,12 @@ class JobRun:
 
     async def _report_end(self, call: Callable[..., Awaitable[Any]], *a: Any, **k: Any) -> bool:
         return await report_end(
-            self.manager, self.envelope, call, *a, held_until=self._held_until, **k
-        )
+            self.manager, self.envelope, call, *a,
+            held_until=self._held_until,
+            wait_until=0.0 if self._stopping else self._held_until,
+            unanswered=self._unanswered,
+            **k,
+        )  # fmt: skip
 
     async def _end(self, step: Callable[..., Awaitable[None]], *args: Any, **kwargs: Any) -> None:
         """Settle the job with ``step``, and remember it for when this is interrupted."""
@@ -399,6 +405,7 @@ class JobRun:
                 step = "release_after_crash"
                 if self.envelope.attempts >= self.envelope.max_tries:
                     step = "fail_after_crash"
+                self._unanswered.clear()  # this is another report than the unanswered one
                 await self._contained(step, self._retry_or_fail, error)
             if not self.settled and self._renews:
                 self.outcome = "released"  # a worker takes it again once its reservation lapses

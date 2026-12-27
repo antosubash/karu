@@ -693,3 +693,21 @@ def test_apps_with_pages_are_installable(
     assert 'rel="icon"' not in layout  # pwa_head() writes it
     if base == "inertia":
         assert (target / "resources" / "js" / "hooks" / "usePwa.ts").is_file()
+
+
+@pytest.mark.parametrize("kind", ["inertia", "ssr"])
+def test_a_new_app_answers_the_urls_of_its_public_disk(tmp_path: Path, kind: str) -> None:
+    target = _scaffold(kind, tmp_path)
+    (target / "tests" / "test_uploads.py").write_text(
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_public_file(client: TestClient) -> None:\n"
+        "    async with client.app.scope():\n"
+        '        disk = client.app.storage.disk("public")\n'
+        '        await disk.put("photos/a.txt", b"a photo")\n'
+        '        url = disk.url("photos/a.txt")\n'
+        "    response = await client.get(url)\n"
+        "    response.assert_ok()\n"
+        '    assert response.text == "a photo"\n'
+    )
+    result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_uploads.py"], target)
+    assert result.returncode == 0, result.stdout

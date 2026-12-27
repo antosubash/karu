@@ -312,6 +312,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from pathlib import Path\n\n"
         "from karu.config import Config\n"
         "from karu.routing import Router\n"
+        "from karu.storage import mount_storage_routes\n"
         "from karu.web import public_asset_handler\n\n"
         "from app.handlers import home\n\n"
         '_PUBLIC_ROOT = Path(__file__).resolve().parents[2] / "public"\n\n\n'
@@ -324,6 +325,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
         '    router.get("/static/{path:path}", public_asset_handler(_PUBLIC_ROOT))\n'
+        '    mount_storage_routes(router, "public")  # what disk("public").url() points to\n'
     ),
     "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
     "app/handlers/home.py": (

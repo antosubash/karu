@@ -26,7 +26,7 @@ const CODE_WORDS = ["access", "auth", "backup", "factor", "recovery", "reset", "
 );
 // The same written as one word, such as "clientsecret" or "cardnumber".
 const RUN_TOGETHER =
-  /password|passwd|passphrase|passcode|apikey|privatekey|secretkey|clientsecret|(access|auth|api|refresh|reset)token|creditcard|cardnumber|onetime|cvv|cvc/;
+  /password|passwd|passphrase|passcode|apikey|privatekey|secretkey|clientsecret|(access|auth|api|refresh|reset)token|creditcard|cardnumber|onetime/;
 
 /** Whether a field's name says that it holds a secret. */
 function isSecret(name: string): boolean {

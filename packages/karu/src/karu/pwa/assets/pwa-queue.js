@@ -197,6 +197,7 @@
       page,
       about,
       corrects,
+      isAwaited,
     },
     fields,
   ) {
@@ -214,7 +215,7 @@
     if (mark === null) throw new Error("This page doesn't say who is signed in.");
     await forgetWhoLeft();
     const own = { ...form, owner: mark, session: owner.session };
-    const added = await ask("add", { form: own, corrects });
+    const added = await ask("add", { form: own, corrects, isAwaited });
     if (!added) throw new Error("There is no room for another form.");
     if (added === "settled") throw new SettledError("The refused form is gone.");
     return id;
@@ -482,20 +483,7 @@
     // A message about an earlier correction would hide what comes of this form.
     if (!["open", undefined].includes(pwa.state.correcting?.state)) pwa.update({ correcting: null });
     const { pwaCorrects: corrects } = form.dataset;
-    if (corrects) {
-      // Always through the worker, which puts it in the place of the refused one at once.
-      let state = null;
-      try {
-        const id = await queue({ corrects, url, data, label, page, about }, fields);
-        leave(form, { id, url, data });
-      } catch (error) {
-        if (error.name !== "SettledError") throw error;
-        setFailed(false); // the person decides whether to send it as a new one
-        state = "settled";
-      }
-      delete form.dataset.pwaCorrects;
-      return pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
-    }
+    if (corrects) return correct(form, button, { corrects, url, data, label, page, about }, fields);
     if (await isTheSame(form, { url, data }).catch(() => false)) return look();
     const answer = await askServer();
     const isReady = answer === "ready";
@@ -510,6 +498,62 @@
       throw error;
     }
     leave(form, { id, url, data });
+  }
+
+  /** Send the correction of a refused form. Always through the worker, which puts it in the place of
+   *  the refused one at once. With a connection, it then goes on as after any other form. */
+  async function correct(form, button, correction, fields) {
+    const answer = await askServer();
+    if (answer === "ended") return holdOrPass(form, button, correction.data, answer);
+    const id = crypto.randomUUID();
+    const isAwaited = answer === "ready";
+    const outcome = isAwaited ? outcomeOf(id) : null;
+    let state = null;
+    try {
+      await queue({ ...correction, id, isAwaited }, fields);
+      const { state: became, opens } = (await outcome?.()) ?? {};
+      if (became === "sent" && opens) return go(opens);
+      if (became === "refused") {
+        const refused = (await pwa.queued()).find((other) => other.id === id);
+        if (refused) return pwa.correct(refused); // with the new reasons
+      }
+      leave(form, { ...correction, id });
+    } catch (error) {
+      if (error.name !== "SettledError") throw error;
+      setFailed(false); // the person decides whether to send it as a new one
+      state = "settled";
+    }
+    delete form.dataset.pwaCorrects;
+    pwa.update({ correcting: state && Object.freeze({ state, reasons: [] }) });
+  }
+
+  /** What becomes of a form that is queued with this id, or null when it has to wait. */
+  function outcomeOf(id) {
+    const outcome = new Promise((resolve) => {
+      const hear = ({ detail }) => {
+        if (detail.id !== id || detail.state === "waiting") return;
+        pwa.removeEventListener("queue", hear);
+        resolve(detail);
+      };
+      pwa.addEventListener("queue", hear);
+    });
+    return async () => {
+      const isWaiting = async () => {
+        await ask("send"); // is answered after the attempt that is under way
+        const form = (await pwa.queued()).find((other) => other.id === id);
+        return form?.state === "waiting" ? null : outcome;
+      };
+      return Promise.race([outcome, isWaiting().catch(() => null)]);
+    };
+  }
+
+  /** Open the page that the answer to a form leads to, also when it is this one. */
+  function go(address) {
+    const { protocol, href } = new URL(address);
+    if (!["http:", "https:"].includes(protocol)) return;
+    const isHere = href.split("#")[0] === location.href.split("#")[0];
+    location.assign(href);
+    if (isHere && href.includes("#")) location.reload(); // or it would only scroll
   }
 
   /** Empty a form that is kept, or remember what it shows. */
@@ -605,8 +649,8 @@
     }
     if (data.state === "sent") sent = true;
     if (data.state === "waiting") sent = false;
-    const { id, state } = data;
-    pwa.dispatchEvent(new CustomEvent("queue", { detail: { id, state } }));
+    const { id, state, location: opens = null } = data;
+    pwa.dispatchEvent(new CustomEvent("queue", { detail: { id, state, opens } }));
     quietly(refresh)();
   });
   addEventListener("online", look);

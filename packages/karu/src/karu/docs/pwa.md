@@ -142,7 +142,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.
 
-"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
+"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. With a connection, a correction then goes on like any other form: the person gets to the page of your redirect with its message, or sees the new reasons in the form. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
 
 ### What Stays in the Form
 
@@ -163,7 +163,7 @@ When someone sends such a form again without a change, while it waits, there is 
 | No answer, 429 or 5xx | Waits for the next attempt, and the later ones for the same address wait behind it |
 | 500 for the fifth time | Is refused, because the app itself fails with it |
 
-Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
+Karu sends with `Accept: application/json`, so validation errors and a missing login are answered with 422 and 401. It also sends `X-Karu-Queued: 1`, and `StartSession()` then drops what your handler flashes: nobody sees that answer, so a "Saved." would show later on a page that has nothing to do with it. For a correction, whose page waits for the answer, the header is `awaited`. Then the message stays, and a redirect is answered as a 204 with its address in `X-Karu-Location`. If a middleware of your own turns visitors away, it must also answer such a request with a 4xx, because a redirect counts as success.
 
 Chromium browsers can send in the background. Elsewhere, forms go out when the app is opened, comes to the front or is online again. While a page is open and forms wait, it also asks now and then whether the server is back.
 

@@ -25,6 +25,7 @@ type BrowserPage = tuple[Any, list[str], list[str]]
 _FORM = """<!doctype html><html lang="en"><head><title>Order</title>
 <link rel="stylesheet" href="{{ theme_stylesheet() }}">
 {{ pwa_head() }}</head><body>
+<p>{{ flash("saved", "") }}</p>
 <form method="post" action="/orders" data-pwa-queue="New order">{{ csrf_field() }}
 <input type="hidden" name="version" value="7">
 <label>Item <input name="item" required></label>
@@ -94,6 +95,7 @@ class _Shop:
             raise ValidationError({"item": [f"There is no {item} left."]})
         self.got.append(item)
         self.versions.append(str((await request.form())["version"]))
+        request.session.flash("saved", f"Ordered {item}.")
         return redirect("/form")
 
 
@@ -339,16 +341,42 @@ async def test_a_refused_form_opens_filled_in_and_is_sent_once(
         await page.get_by_text("There is no tea left.").wait_for()
 
         # Refused again, it is still one form, and still filled in.
+        await item.fill("coffee")
+        shop.sold_out.add("coffee")
         await page.get_by_role("button", name="Order", exact=True).click()
-        await page.get_by_text("was not accepted.").wait_for()
+        await page.get_by_text("There is no coffee left.").wait_for()
         assert len(await page.evaluate("karuPwa.queued()")) == 1
-        await _correct(page)
+        assert await item.input_value() == "coffee"
+
+        # With a connection it ends like any other form: on the next page, with its message.
         await item.fill("milk")
-        await page.get_by_role("button", name="Order", exact=True).click()
-        await page.get_by_text("What you saved offline is sent.").wait_for()
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("Ordered milk.").wait_for()
         assert shop.got == ["milk"]
+        await page.wait_for_function("window.karuPwa?.queued !== undefined")
         assert await page.evaluate("karuPwa.queued()") == []
-        assert await item.get_attribute("aria-invalid") is None
+
+
+async def test_a_correction_without_an_answer_waits_as_any_form(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    shop = _Shop()
+    async with _site(tmp_path, page, shop):
+        await _refused(page, "tea")
+        await _correct(page)
+        await page.get_by_label("Item").fill("milk")
+        shop.busy = True
+        await page.get_by_role("button", name="Order", exact=True).click()
+        await page.get_by_text("It is sent when").wait_for()
+        await page.wait_for_function("document.querySelector('[name=item]').value === ''")
+        shop.busy = False
+        await page.evaluate("dispatchEvent(new Event('online'))")
+        await page.get_by_text("What you saved offline is sent.").wait_for()
+        await page.reload()
+        assert await page.get_by_text("Ordered milk.").count() == 0
+        assert shop.got == ["milk"]
 
 
 async def test_giving_up_a_correction_loses_nothing(
@@ -382,8 +410,8 @@ async def test_a_correction_goes_into_the_form_it_came_from(
         await _correct(page)
         assert await page.get_by_label("one").input_value() == ""
         await page.get_by_label("two").fill("milk")
-        await page.get_by_role("button", name="Save two").click()
-        await page.get_by_text("What you saved offline is sent.").wait_for()
+        async with page.expect_navigation():
+            await page.get_by_role("button", name="Save two").click()
         assert (shop.got, shop.versions) == (["milk"], ["two"])
 
 

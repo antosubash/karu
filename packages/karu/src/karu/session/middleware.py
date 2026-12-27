@@ -44,7 +44,19 @@ __all__ = [
 SESSION_MIDDLEWARE_KEY = "karu.session_middleware"
 _LEAVE_ALONE_KEY = "karu.session_left_alone"
 QUEUED_HEADER = "X-Karu-Queued"
-"""Sent by Karu's service worker with a form that has waited for a connection."""
+"""Sent by Karu's service worker with a form that has waited for a connection. It is ``awaited``
+while the page of the form is still there to go where the answer leads."""
+_LOCATION_HEADER = "X-Karu-Location"
+"""Where an awaited form leads. A worker can't read that from a redirect."""
+
+
+def _readable_redirect(resp: Response) -> Response:
+    location = resp.headers.get("location")
+    if location is None or not 300 <= resp.status < 400:
+        return resp
+    resp = resp.with_status(204).with_body(b"").with_header(_LOCATION_HEADER, location)
+    del resp.headers["location"]
+    return resp
 
 
 def has_unread_session(request: Request) -> bool:
@@ -233,7 +245,8 @@ class StartSession:
         acting_as = (
             request.scope.get(SESSION_ACT_AS_SCOPE_KEY) if isinstance(request.scope, dict) else None
         )
-        queued = QUEUED_HEADER in request.headers
+        awaited = request.headers.get(QUEUED_HEADER) == "awaited"
+        queued = QUEUED_HEADER in request.headers and not awaited
         flashed, session_id = (sess.flashed() if queued else {}), sess.id
         original_uid = sess.user_id
         seeded = isinstance(acting_as, (str, int)) and not isinstance(acting_as, bool)
@@ -264,6 +277,8 @@ class StartSession:
             and (request.is_inertia or not request.expects_json())
         ):  # fmt: skip
             sess.set_previous_url(request.full_url)
+        if awaited:
+            resp = _readable_redirect(resp)
         if queued:  # nobody sees this answer, so messages wait for a page, and its own are dropped
             sess.flash_only(flashed if sess.id == session_id else {})
         xsrf_token = sess.token()

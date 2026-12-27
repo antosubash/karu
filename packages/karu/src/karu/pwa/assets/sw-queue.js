@@ -44,7 +44,12 @@
     }
   }
 
+  /** Ids of forms whose page waits for the answer, to go where it leads. */
+  const awaited = new Set();
+
   async function post(form, token) {
+    // Only the first attempt. Later the page may be gone, and nobody would see the message.
+    const isAwaited = awaited.delete(form.id);
     try {
       return await fetch(form.url, {
         method: form.method,
@@ -54,7 +59,9 @@
           "Content-Type": form.type,
           "X-CSRF-Token": token,
           "X-Karu-Submission": form.id,
-          "X-Karu-Queued": "1", // nobody sees the answer: StartSession() drops its messages
+          // Mostly nobody sees the answer, and StartSession() drops its messages. Otherwise it
+          // keeps them, and names the page of a redirect in a header that a script can read.
+          "X-Karu-Queued": isAwaited ? "awaited" : "1",
         },
         redirect: "manual", // to leave the messages of others for the next page
         signal: AbortSignal.timeout(60_000),
@@ -134,7 +141,8 @@
       }
       if (!answer) return false;
       const state = await conclude(form, answer);
-      await tell({ id, owner, state });
+      const location = answer.headers.get("X-Karu-Location");
+      await tell({ id, owner, state, location: location && new URL(location, url).href });
       if (state === "waiting") {
         all = false;
         behind.add(place);
@@ -159,7 +167,7 @@
       await forget(left);
     },
     /** Keep a form. False without room for it, and "settled" when what it corrects is gone. */
-    async add({ form, corrects }) {
+    async add({ form, corrects, isAwaited }) {
       await forgetWhoLeft();
       if (new Blob([form.body]).size > MAX_SIZE) return false;
       await currentForms(); // deletes the old ones
@@ -178,6 +186,7 @@
         return true;
       });
       if (added !== true) return added;
+      if (isAwaited) awaited.add(form.id);
       await tell({ id: form.id, owner: form.owner, state: "waiting" });
       return true;
     },
@@ -216,6 +225,7 @@
         port.postMessage({ error: String(error) });
       }
       if (["open", "add", "retry"].includes(action)) await sendOrWait();
+      awaited.delete(given.form?.id); // it may still wait behind another one
     };
     event.waitUntil(answer());
   });

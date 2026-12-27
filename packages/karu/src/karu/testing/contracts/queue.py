@@ -8,7 +8,7 @@ from contextlib import suppress
 from dataclasses import replace
 from typing import Any
 
-from karu.queue.contracts import Failer, JobEnvelope, Renewer, Sizer, now_ts
+from karu.queue.contracts import Failer, JobEnvelope, QueueCounts, Renewer, Sizer, now_ts
 from karu.testing.contracts._helpers import require_capability as check
 
 __all__ = ["contract_lapsed_jobs", "contract_queue_driver"]
@@ -36,8 +36,8 @@ def _make_envelope(
 async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> None:
     """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed.
 
-    ``Renewer``, ``waiting_since()``, ``latest_failed()`` and ``failed_count()`` are checked
-    too if the driver has them.
+    ``Renewer``, ``waiting_since()``, ``counts()``, ``latest_failed()`` and ``failed_count()``
+    are checked too if the driver has them.
     """
     other_queue = f"{queue}_other"
     if isinstance(driver, Sizer):
@@ -140,6 +140,9 @@ async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> No
         if hasattr(driver, "waiting_since"):
             await _check_waiting_since(driver, queue, other_queue)
 
+        if hasattr(driver, "counts"):
+            await _check_counts(driver, queue)
+
         if isinstance(driver, Failer) and hasattr(driver, "latest_failed"):
             await _check_latest_failed(driver, queue)
 
@@ -175,6 +178,11 @@ async def contract_lapsed_jobs(driver: Any, *, queue: str = "contract_lapse") ->
     latest = now_ts() + driver.retry_after
     check(await driver.waiting_since() == {}, "waiting_since() must leave out running jobs")
     await asyncio.sleep(latest - now_ts() + 0.05)
+    if hasattr(driver, "counts"):
+        counts = (await driver.counts()).get(queue)
+        check(
+            counts == QueueCounts(waiting=2), f"counts() must have lapsed jobs wait, not {counts}"
+        )
     since = (await driver.waiting_since()).get(queue, 0.0)
     check(
         earliest <= since <= latest, f"waiting_since() must be the time of the lapse, not {since}"
@@ -183,6 +191,21 @@ async def contract_lapsed_jobs(driver: Any, *, queue: str = "contract_lapse") ->
     check(await driver.pop([queue]) is not None, "pop() must return a job whose worker died")
     since = (await driver.waiting_since()).get(queue, 0.0)
     check(earliest <= since <= latest, f"waiting_since() must stay the lapse's time, not {since}")
+
+
+async def _check_counts(driver: Any, queue: str) -> None:
+    check(queue not in await driver.counts(), "counts() must leave out queues without jobs")
+    for number in range(3):
+        await driver.push(_make_envelope(queue, "contract.counts", {"n": number}))
+    await driver.push(_make_envelope(queue, "contract.counts", {}, delay=60.0))
+    popped = await driver.pop([queue])
+    if popped is None:
+        raise AssertionError("pop() must return a waiting job")
+    counts = (await driver.counts()).get(queue)
+    check(counts == QueueCounts(waiting=2, delayed=1, running=1), f"counts() returned {counts}")
+    await driver.ack(popped[0])
+    if isinstance(driver, Sizer):
+        await driver.clear(queue)
 
 
 async def _check_waiting_since(driver: Any, queue: str, other_queue: str) -> None:

@@ -15,6 +15,7 @@ from karu.queue._db_schema import create_queue_tables, queue_migration
 from karu.queue._manager_helpers import envelope_to_row
 from karu.queue.contracts import (
     JobEnvelope,
+    QueueCounts,
     decode_reserved,
     failed_record,
     make_receipt,
@@ -200,6 +201,28 @@ class DatabaseDriver:
             force_writer=True,
         )
         return {str(row["queue"]): float(row["since"]) for row in rows}
+
+    async def counts(self) -> dict[str, QueueCounts]:
+        """Return how many jobs each queue has. See ``Sizer``."""
+        now = now_ts(self._clock)
+        waiting = "(reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale"
+        delayed = "reserved_at IS NULL AND available_at > :now"
+        rows = await self._db.select(
+            f"SELECT queue, COUNT(*) AS jobs, "  # noqa: S608
+            f"COUNT(CASE WHEN {waiting} THEN 1 END) AS waiting, "
+            f"COUNT(CASE WHEN {delayed} THEN 1 END) AS later "
+            f"FROM {self._jobs_table} GROUP BY queue",
+            {"now": now, "stale": now - self._retry_after},
+            force_writer=True,
+        )
+        return {
+            str(row["queue"]): QueueCounts(
+                waiting=int(row["waiting"]),
+                delayed=int(row["later"]),
+                running=int(row["jobs"]) - int(row["waiting"]) - int(row["later"]),
+            )
+            for row in rows
+        }
 
     async def clear(self, queue: str = "default") -> int:
         sql = (

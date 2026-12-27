@@ -3,27 +3,29 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import asdict, replace
+from datetime import timedelta
 from typing import Any
 
 import click
 
 from karu._boot_state_checks import warn_about_state
 from karu._internal.json import encode_json_str
+from karu._internal.outage import service_errors
 from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
 from karu.console._click import ValueOption
 from karu.console._reload import RELOAD_OPTION
 from karu.console._serve import url_host
 from karu.console.command import ConsoleContext
+from karu.dates import now
 from karu.queue._failed_fmt import (
     format_failed_at,
     format_failed_records,
     format_failed_table_rows,
     printable,
 )
-from karu.queue.contracts import Failer, QueueError, Sizer
+from karu.queue.contracts import Failer, QueueCounts, QueueError, Sizer
 from karu.queue.failed import FailedJob
 from karu.queue.worker import Worker
 
@@ -34,16 +36,18 @@ __all__ = [
     "QueueForgetCommand",
     "QueueRetryCommand",
     "QueueShowCommand",
+    "QueueStatusCommand",
     "QueueWorkCommand",
 ]
 
 
+_FAILED_LIMIT = 50
 _CONNECTION = ValueOption(["--connection"], help="Queue connection, if not the default.")
 
 
-def _shown(c: ConsoleContext, record: Mapping[str, Any]) -> FailedJob:
-    """Read a stored record for the terminal, without the secrets that the app's log leaves out."""
-    job = FailedJob.from_record(record).without_secrets(c.app.options.log_secret_keys)
+def _shown(c: ConsoleContext, stored: FailedJob) -> FailedJob:
+    """Prepare a job for the terminal, without the secrets that the app's log leaves out."""
+    job = stored.without_secrets(c.app.options.log_secret_keys)
     return replace(
         job,
         uuid=printable(job.uuid),
@@ -165,12 +169,97 @@ class QueueWorkCommand:
         return 0
 
 
+class QueueStatusCommand:
+    """Show what every queue has to do."""
+
+    name = "queue:status"
+    description = "Show how many jobs wait, are delayed, run and failed."
+    params = (
+        ValueOption(["--connection"], help="Only this queue connection."),
+        click.Option(["--json"], is_flag=True, help="Print JSON."),
+    )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        manager = c.require_service("queue", "Queue manager")
+        only = c.params["connection"]
+        names = manager.driver_names() if only is None else (only,)
+        queues: list[dict[str, Any]] = []
+        failed: dict[str, int] = {}
+        problems: dict[str, str] = {}
+        silent = [n for n in names if not callable(getattr(manager.use(n), "counts", None))]
+        for name in names:
+            try:
+                queues += await _queues_of(manager, name)
+                if isinstance(manager.use(name), Failer):
+                    failed[name] = await manager.failed_count(connection=name)
+            except service_errors() as exc:
+                problems[name] = f"{type(exc).__name__}: {printable(str(exc))}"
+        if c.params["json"]:
+            c.echo_raw(encode_json_str({"queues": queues, "failed": failed, "problems": problems}))
+            return 1 if problems else 0
+        if queues:
+            c.table(
+                ("Connection", "Queue", "Waiting", "Delayed", "Running", "Oldest waits for"),
+                [_status_row(row) for row in queues],
+                title="Queues",
+            )
+        elif not problems and len(silent) < len(names):
+            c.info("No jobs are waiting.")
+        if silent:
+            c.info(f"Can't tell what waits on: {', '.join(silent)}.")
+        for name, count in failed.items():
+            if count:
+                command = "queue:failed"
+                if name != manager.default_connection:
+                    command += f" --connection={name}"
+                c.warning(f"{count} failed job(s) on {name}. Run {command} to see them.")
+        for name, problem in problems.items():
+            c.error(f"The connection {name} doesn't answer: {problem}")
+        return 1 if problems else 0
+
+
+async def _queues_of(manager: Any, connection: str) -> list[dict[str, Any]]:
+    """What each queue of a connection has to do. Empty if its driver can't tell."""
+    if not callable(getattr(manager.use(connection), "counts", None)):
+        return []
+    since = await manager.waiting_since(connection=connection)
+    counts = await manager.counts(connection=connection)
+    if connection == manager.default_connection:
+        counts.setdefault(manager.default_queue, QueueCounts())
+    rows = []
+    for queue, count in sorted(counts.items()):
+        oldest = since.get(queue)
+        waits = None if oldest is None else max(0, int((now() - oldest).total_seconds()))
+        rows.append(
+            {"connection": connection, "queue": queue, **asdict(count), "oldest_seconds": waits}
+        )
+    return rows
+
+
+def _status_row(row: dict[str, Any]) -> tuple[str, ...]:
+    waits = row["oldest_seconds"]
+    return (
+        printable(row["connection"]),
+        printable(row["queue"]),
+        *(str(row[kind]) for kind in ("waiting", "delayed", "running")),
+        "-" if waits is None else str(timedelta(seconds=waits)),
+    )
+
+
 class QueueFailedCommand:
     """List failed jobs stored on the queue connection."""
 
     name = "queue:failed"
-    description = "List all failed queue jobs."
-    params = (_CONNECTION, click.Option(["--json"], is_flag=True, help="Print JSON."))
+    description = "List the newest failed queue jobs."
+    params = (
+        _CONNECTION,
+        click.Option(
+            ["--limit"],
+            type=click.IntRange(min=1),
+            help=f"How many to show. The default is {_FAILED_LIMIT}, or all with --json.",
+        ),
+        click.Option(["--json"], is_flag=True, help="Print JSON."),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = c.require_service("queue", "Queue manager")
@@ -183,7 +272,9 @@ class QueueFailedCommand:
                 return 0
             c.info("Selected queue connection does not store failed jobs.")
             return 0
-        jobs = [_shown(c, record) for record in await drv.failed_jobs()]
+        limit = c.params["limit"] or (None if as_json else _FAILED_LIMIT)
+        stored = await manager.failed_jobs(limit=limit, connection=connection)
+        jobs = [_shown(c, job) for job in stored]
         if as_json:
             c.echo_raw(encode_json_str(format_failed_records(jobs)))
             return 0
@@ -196,6 +287,11 @@ class QueueFailedCommand:
             title="Failed Jobs",
             no_wrap_columns=("UUID", "Job", "Failed At"),
         )
+        if (
+            len(jobs) == limit
+            and (total := await manager.failed_count(connection=connection)) > limit
+        ):
+            c.info(f"These are the newest {limit} of {total}. Show more with --limit.")
         c.info("Run queue:show UUID for a job's full error.")
         return 0
 
@@ -214,11 +310,11 @@ class QueueShowCommand:
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
             return 1
-        record = await drv.find_failed(fail_uuid)
-        if record is None:
+        stored = await manager.find_failed(fail_uuid, connection=c.params["connection"])
+        if stored is None:
             c.error(f"Failed job {fail_uuid} not found.")
             return 1
-        job = _shown(c, record)
+        job = _shown(c, stored)
         arguments = encode_json_str(job.arguments)
         if job.is_from_karu:
             arguments = "not shown, because Karu's own jobs can have private links in them"

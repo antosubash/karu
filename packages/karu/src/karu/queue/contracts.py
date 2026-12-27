@@ -33,6 +33,7 @@ __all__ = [
     "JobReleasedError",
     "JobTimeoutError",
     "NextJobMiddleware",
+    "QueueCounts",
     "QueueError",
     "Renewer",
     "Sizer",
@@ -341,6 +342,17 @@ class Renewer(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class QueueCounts:
+    """How many jobs one queue has."""
+
+    waiting: int = 0
+    """Jobs that a worker could take now, also those whose worker died."""
+    delayed: int = 0
+    """Jobs that are due later, such as a delayed job or the next try of one that failed."""
+    running: int = 0
+
+
 @runtime_checkable
 class Sizer(Protocol):
     """Optional queue inspection and clear capability.
@@ -351,6 +363,9 @@ class Sizer(Protocol):
     A driver may also have ``waiting_since()``. For each queue with a job that a worker could take
     now, it returns the time from which the first of them could be taken, in seconds since 1970.
     For a job whose reservation lapsed, that is the time of the lapse.
+
+    A driver may also have ``counts()``, which returns the ``QueueCounts`` of each queue that has
+    jobs. ``queue:status`` and ``/metrics`` use it to find the queues.
     """
 
     async def size(self, queue: str = "default") -> int: ...

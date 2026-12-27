@@ -18,6 +18,7 @@ from karu_pages.blocks import (
     normalize_slug,
     validate_blocks,
 )
+from karu_pages.caching import warn_if_the_cache_is_not_shared
 from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import PagePublished, PageSaved, PageUnpublished, emit
 from karu_pages.models import Page
@@ -190,6 +191,7 @@ class PublishPageCommand:
         await bump_chrome_cache_generation()
         await emit(PagePublished(page.id, page.slug, page.locale))
         c.info(f"Published '{page.title}' ({page.slug}, {page.locale}).")
+        warn_if_the_cache_is_not_shared(c)
         return 0
 
 
@@ -235,4 +237,5 @@ class UnpublishPageCommand:
         await bump_chrome_cache_generation()
         await emit(PageUnpublished(page.id, page.slug, page.locale))
         c.info(f"Unpublished '{page.title}' ({page.slug}, {page.locale}).")
+        warn_if_the_cache_is_not_shared(c)
         return 0

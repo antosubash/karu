@@ -304,7 +304,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `max_snapshots_per_page` | `50` | Retention cap per page (`0` keeps all snapshots indefinitely) |
 | `media_disk` | `None` | Karu storage disk name for uploaded images (`None` uses the app's default disk) |
 | `max_upload_bytes` | `5242880` | Maximum uploaded image size in bytes (5 MB) |
-| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching) |
+| `cache_ttl` | `300` | Public page cache TTL in seconds via `karu.cache` (`0` disables caching). See below |
 | `chrome_cache_ttl` | `None` | TTL in seconds for cached menus, headers, and footers (defaults to `max(cache_ttl, 3600)`, or `0` when `cache_ttl == 0`) |
 | `default_locale` | `"en"` | Default locale tag for new pages and public fallback |
 | `mount_homepage` | `False` | When `True`, serves the published page flagged `is_homepage=True` at `/`. Remove the app's own `/` route first: two routes for one address stop startup |
@@ -314,6 +314,8 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `session` | `StartSession()` | Pass your app's `StartSession` if it uses a custom store or cookie settings |
 | `form_throttle` | `Throttle(10, 600, ...)` | How often one network may send contact forms (`None` for no limit) |
 | `form_notify` | `None` | Email address told about each contact form message |
+
+**More than one process needs a shared cache.** With the default `CACHE_DRIVER=memory` each process keeps its own copy of the pages and menus. What `schedule:work`, a `pages:*` command or another web worker publishes doesn't reach a running server until its copy expires (`cache_ttl` for a page, an hour or more for menus, headers and footers), or it restarts. Set `CACHE_DRIVER=database` (with `cache_migration()`), `redis` or `file`, so that every process sees a change at once.
 
 ## Contact form
 

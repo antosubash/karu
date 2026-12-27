@@ -6,8 +6,10 @@ import html
 import struct
 import zlib
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 import sqlalchemy as sa
 from karu import Options, Registrar, dates, db
 from karu.config import read_testing_env
@@ -713,3 +715,18 @@ async def test_redirects_are_checked_where_they_end_and_shown_with_the_app_path(
         assert "There is no page at /cms/pages/about." in await add("sobre", "about", "es")
         assert "There is no page at /cms/pages/pages/about." in await add("y", "pages/about")
         assert "Redirect saved." in await add("/cms/pages/old", "/pages/about")
+
+
+@pytest.mark.parametrize("driver", ["memory", "file"])
+async def test_a_command_says_when_a_running_server_keeps_the_old_page(
+    driver: str, tmp_path: Path
+) -> None:
+    options = app_options(CACHE_DRIVER=driver, CACHE_PATH=str(tmp_path))
+    async with Browser(options) as client, client.refresh_database():
+        async with client.app.scope(), db.session() as session:
+            session.add(Page(title="About", slug="about", blocks=[]))
+
+        result = await client.command().run("pages:publish", "about")
+
+        result.assert_success()
+        assert ("keeps its own copy" in result.output) == (driver == "memory")

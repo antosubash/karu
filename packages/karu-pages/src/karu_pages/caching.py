@@ -6,6 +6,7 @@ import hashlib
 from typing import Any
 
 from karu import require_app, services_of
+from karu.console import ConsoleContext
 from karu.web import Request, Response
 
 from karu_pages.settings import Settings
@@ -43,6 +44,20 @@ async def bump_cache_generation() -> None:
     from karu_pages.chrome_cache import bump_chrome_cache_generation
 
     await bump_chrome_cache_generation()
+
+
+def warn_if_the_cache_is_not_shared(c: ConsoleContext) -> None:
+    """Say, after a command changed what visitors see, that other processes may not know yet."""
+    app = require_app("karu_pages")
+    settings = services_of(Settings)
+    ttl = max(settings.cache_ttl, settings.effective_chrome_cache_ttl)
+    if ttl <= 0 or app.options.cache_stores is not None or app.config.cache.driver != "memory":
+        return
+    c.warning(
+        f"A running server keeps its own copy of the pages for up to {ttl} seconds, because "
+        "CACHE_DRIVER is 'memory'. Set CACHE_DRIVER=database (with cache_migration()), redis or "
+        "file, or restart the server."
+    )
 
 
 async def get_cached_page(slug: str, locale: str) -> dict[str, Any] | None:

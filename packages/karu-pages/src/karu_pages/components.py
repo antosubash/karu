@@ -57,7 +57,8 @@ class Prop:
     max_value: float | None = None
     max_length: int = 10_000
     translate: bool = True
-    """Whether a new block gets the default in the page's language. Set ``False`` for a key."""
+    """Whether the default is translated, for new blocks and for what a block doesn't store.
+    Set ``False`` for a key."""
     option_values: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:

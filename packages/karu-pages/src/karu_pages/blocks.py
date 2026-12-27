@@ -459,13 +459,28 @@ def sanitize_props(component: Component, raw_props: Any) -> dict[str, Any]:  # n
     cleaned: dict[str, Any] = {}
     for prop in component.props:
         if prop.name in raw_props:
+            value = raw_props[prop.name]
+            if prop.kind == "items":
+                value = _with_item_defaults(prop, value)
             try:
-                cleaned[prop.name] = validate_prop_value(prop, raw_props[prop.name], component.type)
+                cleaned[prop.name] = validate_prop_value(prop, value, component.type)
                 continue
             except BlockValidationError:
                 pass
         cleaned[prop.name] = prop.default_value(_)
     return cleaned
+
+
+def _with_item_defaults(prop: Prop, value: Any) -> Any:  # noqa: ANN401
+    """Return ``value`` with what each item of the list lacks, in the current language."""
+    if not isinstance(value, (list, tuple)):
+        return value
+    return [
+        {sub.name: sub.default_value(_) for sub in prop.item_fields} | dict(item)
+        if isinstance(item, Mapping)
+        else item
+        for item in value
+    ]
 
 
 def _validate_number(prop: Prop, value: Any, context: str) -> int | float:  # noqa: ANN401

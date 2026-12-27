@@ -369,7 +369,8 @@ async def test_the_default_fields_are_named_in_the_language_of_the_page(tmp_path
     header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n'
     (folder / "messages.po").write_text(header, encoding="utf-8")
     options = replace(app_options(), locales_path=str(tmp_path))
-    blocks = [{"id": "bare", "type": "form", "props": {}}]
+    partial = {"id": "part", "type": "form", "props": {"fields": [{"name": "email"}]}}
+    blocks = [{"id": "bare", "type": "form", "props": {}}, partial]
     async with Browser(options) as client, client.refresh_database():
         async with client.app.scope(), db.session() as session:
             page = Page(title="Bare", slug="bare", locale="ar", status="published", blocks=blocks)
@@ -382,3 +383,5 @@ async def test_the_default_fields_are_named_in_the_language_of_the_page(tmp_path
         shown.assert_ok().assert_see("البريد الإلكتروني")
         refused.assert_status(422)
         assert "حقل «البريد الإلكتروني» مطلوب." in refused.text
+        # A stored field without a label gets the default one, in Arabic too.
+        assert "Field" not in shown.text

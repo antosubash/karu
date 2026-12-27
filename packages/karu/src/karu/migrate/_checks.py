@@ -26,7 +26,7 @@ async def find_problems(db: Any) -> list[str]:
 
 
 def _problems(conn: Any) -> list[str]:
-    checks: list[Callable[[Any, sa.Inspector, str], list[str]]] = [_misread_rules]
+    checks: list[Callable[[Any, sa.Inspector, str], list[str]]] = [_misread_rules, _slow_queue]
     if conn.dialect.name == "sqlite":
         checks.append(_invalid_values)
     inspector = sa.inspect(conn)
@@ -66,6 +66,21 @@ def _misread_rules(conn: Any, inspector: sa.Inspector, table: str) -> list[str]:
                 'into this one. The guide "Database and Migrations" shows how.'
             )
     return found
+
+
+def _slow_queue(_conn: Any, inspector: sa.Inspector, table: str) -> list[str]:
+    """Find the jobs table of an earlier Karu, whose index doesn't keep a long queue fast."""
+    if f"{table}_ready_idx" not in {idx["name"] for idx in inspector.get_indexes(table)}:
+        return []
+    if not {"queue", "reserved_at", "available_at"} <= {
+        col["name"] for col in inspector.get_columns(table)
+    }:
+        return []
+    return [
+        f"Table {table!r}: its indexes are from Karu 0.0.8 or older, and the queue slows down when "
+        "many jobs wait. Add a migration that calls create_queue_tables(schema) from karu.queue "
+        "again. It keeps the jobs and only changes the indexes."
+    ]
 
 
 def _invalid_values(conn: Any, inspector: sa.Inspector, table: str) -> list[str]:

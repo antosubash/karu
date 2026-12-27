@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from karu.db.dialect import validate_identifier
@@ -14,6 +15,33 @@ if TYPE_CHECKING:
 __all__ = ["create_queue_tables", "queue_migration"]
 
 
+def _job_indexes(jobs: str) -> dict[str, tuple[tuple[str, ...], str]]:
+    """Return the columns and the condition of each index that ``DatabaseDriver.pop`` needs."""
+    return {
+        f"{jobs}_waiting_idx": (("queue", "available_at", "id"), "reserved_at IS NULL"),
+        f"{jobs}_reserved_idx": (("queue", "reserved_at"), "reserved_at IS NOT NULL"),
+    }
+
+
+def _index_jobs(bp: Blueprint, *, existing: Collection[str] = ()) -> None:
+    for name, (columns, where) in _job_indexes(bp.table).items():
+        if name not in existing:
+            bp.index(columns, name=name, where=where)
+
+
+async def _upgrade_indexes(schema: Schema, jobs: str) -> None:
+    existing = {str(idx["name"]) for idx in await schema.indexes(jobs)}
+    if existing.issuperset(_job_indexes(jobs)):
+        return
+
+    def _change(bp: Blueprint) -> None:
+        if (replaced := f"{jobs}_ready_idx") in existing:
+            bp.drop_index(replaced)
+        _index_jobs(bp, existing=existing)
+
+    await schema.alter(jobs, _change)
+
+
 async def create_queue_tables(
     schema: Schema,
     *,
@@ -21,7 +49,11 @@ async def create_queue_tables(
     failed_table: str = "failed_jobs",
     batches_table: str = "job_batches",
 ) -> None:
-    """Create jobs, failed_jobs, and job_batches tables (with partial ready index)."""
+    """Create the jobs, failed_jobs and job_batches tables, or what is missing of them.
+
+    Tables that exist keep their rows. A jobs table from Karu 0.0.8 or older gets the indexes that
+    keep a long queue fast.
+    """
     jobs = validate_identifier(jobs_table)
     failed = validate_identifier(failed_table)
     batches = validate_identifier(batches_table)
@@ -36,13 +68,11 @@ async def create_queue_tables(
             bp.float_("reserved_at").nullable()
             bp.float_("available_at")
             bp.float_("created_at")
-            bp.index(
-                ("queue", "available_at"),
-                name=f"{jobs}_ready_idx",
-                where="reserved_at IS NULL",
-            )
+            _index_jobs(bp)
 
         await schema.create(jobs, _jobs_bp)
+    else:
+        await _upgrade_indexes(schema, jobs)
 
     if not await schema.has_table(failed):
 

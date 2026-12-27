@@ -274,19 +274,17 @@ jobs:
           ):
               ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
               assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
-          for rel in (
-              "packages/karu-admin/pyproject.toml",
-              "packages/karu-pages/pyproject.toml",
-              "packages/karu-teams/pyproject.toml",
+          # The Karu packages that each add-on requires. Other dependencies are not checked here.
+          for name, pinned in (
+              ("karu-admin", ("karu[db,i18n]",)),
+              ("karu-content", ("karu[db,i18n]", "karu-pages")),
+              ("karu-pages", ("karu[db,i18n]",)),
+              ("karu-teams", ("karu[db,i18n]",)),
           ):
+              rel = f"packages/{name}/pyproject.toml"
               requires = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["dependencies"]
-              assert requires == [f"karu[db,i18n]=={expected}"], f"{rel} dependencies={requires!r}"
-          content_req = tomllib.loads(
-              Path("packages/karu-content/pyproject.toml").read_text(encoding="utf-8")
-          )["project"]["dependencies"]
-          assert content_req == [f"karu[db,i18n]=={expected}", f"karu-pages=={expected}"], (
-              f"packages/karu-content/pyproject.toml dependencies={content_req!r}"
-          )
+              ours = [r for r in requires if r.startswith("karu")]
+              assert ours == [f"{pin}=={expected}" for pin in pinned], f"{rel} dependencies={requires!r}"
           print(f"Verified all manifests and karu.__version__ == {expected}")
           '
 

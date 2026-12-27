@@ -160,7 +160,7 @@ class ConsoleContext:
         )
         no_wrap_set = set(no_wrap_columns)
         for col, label in zip(headers, header_strs, strict=True):
-            grid.add_column(_renderable(col, markup), no_wrap=label in no_wrap_set)
+            grid.add_column(_renderable(col, markup), no_wrap=label in no_wrap_set, overflow="fold")
         for row in rows:
             grid.add_row(*(_renderable(cell, markup) for cell in row))
         if no_wrap_set and row_strs:
@@ -208,13 +208,13 @@ class ConsoleContext:
     def secret(self, prompt: str) -> str:
         """Ask for a password or key without showing what is typed.
 
-        The answer is returned as it was typed, spaces included. It is empty without a TTY, unless
-        the answer is piped in.
+        The answer is returned as it was typed, spaces included. It is empty if the input has
+        ended, as with ``</dev/null``.
         """
         return self._read_input(f"{prompt}: ", hidden=True) or ""
 
     def confirm(self, prompt: str, default: bool = False) -> bool:
-        """Ask a yes/no question; EOF (no TTY, ``</dev/null``) answers with ``default``."""
+        """Ask a yes/no question; EOF (``</dev/null``) answers with ``default``."""
         hint = "Y/n" if default else "y/N"
         raw = self._read_input(f"{prompt} [{hint}]: ")
         if raw is None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["service_errors"]
+__all__ = ["is_unreachable", "service_errors"]
 
 
 def service_errors() -> tuple[type[Exception], ...]:
@@ -21,3 +21,22 @@ def service_errors() -> tuple[type[Exception], ...]:
     else:
         errors.append(RedisError)
     return tuple(errors)
+
+
+def is_unreachable(exc: Exception) -> bool:
+    """Whether Redis or a database was away or busy, so that the same call can work later."""
+    if isinstance(exc, OSError):  # TimeoutError is an OSError
+        return True
+    try:
+        from karu.db.errors import is_database_away
+    except ImportError:
+        pass
+    else:
+        if is_database_away(exc):
+            return True
+    try:
+        from redis.exceptions import ConnectionError as RedisConnectionError
+        from redis.exceptions import TimeoutError as RedisTimeoutError
+    except ImportError:
+        return False
+    return isinstance(exc, (RedisConnectionError, RedisTimeoutError))

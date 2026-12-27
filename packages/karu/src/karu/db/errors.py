@@ -6,7 +6,14 @@ from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
-from sqlalchemy.exc import DataError, DBAPIError, MultipleResultsFound, NoResultFound
+from sqlalchemy.exc import (
+    DataError,
+    DBAPIError,
+    MultipleResultsFound,
+    NoResultFound,
+    OperationalError,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from karu._internal.errors import BadRequestError, ConflictError, HttpError, KaruError
 from karu._internal.errors import NotFoundError as HttpNotFoundError
@@ -25,6 +32,7 @@ __all__ = [
     "TransactionConcurrencyError",
     "UniqueViolationError",
     "is_connection_lost",
+    "is_database_away",
     "is_unusable_value",
     "missing_table_hint",
     "translate_db_error",
@@ -197,6 +205,21 @@ def _is_nul_refusal(exc: BaseException) -> bool:
     if sqlstate is None:
         return "cannot contain nul" in message
     return sqlstate == "22P05" and "\\u0000 cannot be converted" in message
+
+
+def is_database_away(exc: BaseException) -> bool:
+    """Return True if the database can't be reached, has no free connection, or is locked."""
+    if is_connection_lost(exc):
+        return True
+    error = exc.__cause__ if isinstance(exc, DBError) else exc
+    if isinstance(error, PoolTimeoutError):
+        return True
+    if not isinstance(error, OperationalError):
+        return False
+    if isinstance(name := getattr(error.orig, "sqlite_errorname", None), str):
+        return name.startswith(("SQLITE_BUSY", "SQLITE_LOCKED"))
+    # Without an SQLSTATE no server answered. 53300 means too many connections.
+    return _extract_sqlstate(error) in (None, "53300")
 
 
 def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:

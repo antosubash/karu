@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import re
 import time
 from contextlib import nullcontext
@@ -63,10 +64,14 @@ async def test_one_network_cannot_try_account_after_account() -> None:
 def test_long_text_renders_in_a_moment(part: str) -> None:
     def seconds(length: int) -> float:
         text = part * (length // len(part))
-        started = time.process_time()  # not the time the other test workers take
-        render_markdown(text)
-        strip_markdown(text)
-        return time.process_time() - started
+        gc.disable()  # a collection also goes through all that earlier tests left in memory
+        try:
+            started = time.process_time()  # not the time the other test workers take
+            render_markdown(text)
+            strip_markdown(text)
+            return time.process_time() - started
+        finally:
+            gc.enable()
 
     # Ten times the text takes about ten times as long, also when coverage slows every line.
     # A quadratic parser would take a hundred times as long.

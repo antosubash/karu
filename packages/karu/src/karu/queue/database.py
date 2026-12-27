@@ -26,8 +26,12 @@ __all__ = ["DatabaseDriver", "create_queue_tables", "queue_migration"]
 
 
 # In tables made before Karu 0.0.8, SQLite gives the ID of a deleted job to the next one, so
-# ``created_at`` tells the two apart.
-_HELD = "id = :id AND attempts = :held AND created_at = :created_at AND reserved_at IS NOT NULL"
+# ``created_at`` tells the two apart. ``available_at`` tells apart two reservations of a job that
+# was released without using up a try.
+_HELD = (
+    "id = :id AND attempts = :held AND created_at = :created_at AND available_at = :due "
+    "AND reserved_at IS NOT NULL"
+)
 
 
 class DatabaseDriver:
@@ -74,8 +78,15 @@ class DatabaseDriver:
     @staticmethod
     def _reservation(receipt_id: str) -> dict[str, Any]:
         """Return the parameters of ``_HELD`` for a receipt."""
-        job_id, attempts, created_at = split_receipt(receipt_id, 3, label="Database receipt_id")
-        return {"id": int(job_id), "held": int(attempts), "created_at": float(created_at)}
+        job_id, attempts, created_at, available_at = split_receipt(
+            receipt_id, 4, label="Database receipt_id"
+        )
+        return {
+            "id": int(job_id),
+            "held": int(attempts),
+            "created_at": float(created_at),
+            "due": float(available_at),
+        }
 
     async def _reserve(self, queue: str, now: float) -> dict[str, Any] | None:
         """Reserve the job whose turn it is: a lapsed one first, as it has waited the longest.
@@ -92,7 +103,7 @@ class DatabaseDriver:
             f"ORDER BY reserved_at LIMIT 1 {lock}), "
             f"(SELECT id FROM {tbl} WHERE queue = :queue AND reserved_at IS NULL "
             f"AND available_at <= :now ORDER BY available_at, id LIMIT 1 {lock})) "
-            f"RETURNING id, queue, payload, attempts, created_at"
+            f"RETURNING id, queue, payload, attempts, created_at, available_at"
         )
         params = {"queue": queue, "now": now, "stale": now - self._retry_after}
         for attempt in range(8):
@@ -121,7 +132,8 @@ class DatabaseDriver:
         envelope = decode_reserved(
             str(row["payload"]), job_id=str(row["id"]), queue=str(row["queue"]), attempts=attempts
         )
-        return make_receipt(row["id"], attempts, repr(float(row["created_at"]))), envelope
+        times = (repr(float(row[column])) for column in ("created_at", "available_at"))
+        return make_receipt(row["id"], attempts, *times), envelope
 
     async def renew(self, receipt_id: str) -> bool:
         held = self._reservation(receipt_id)

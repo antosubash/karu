@@ -2061,8 +2061,11 @@ msgstr "Sección sincronizada: {name}"
 msgid "Header or footer: {name}"
 msgstr "Cabecera o pie: {name}"
 
-msgid "No page, synced section, header or footer of the builder uses it. Other places, such as articles, are not checked."
-msgstr "Ninguna página, sección sincronizada, cabecera ni pie del constructor la usa. No se revisan otros lugares, como los artículos."
+msgid "No page, synced section, header or footer of the builder uses it."
+msgstr "Ninguna página, sección sincronizada, cabecera ni pie del constructor la usa."
+
+msgid "Other places, such as articles, are not checked."
+msgstr "No se revisan otros lugares, como los artículos."
 
 msgid "{names} and {count} more"
 msgstr "{names} y {count} más"

@@ -817,10 +817,14 @@ async def test_deleting_an_image_says_where_it_is_used() -> None:
             )
             session.add_all([used, unused])
         async with db.session() as session:
-            image = {"id": "i", "type": "image", "props": {"src": f"/_media/{used.id}"}}
+            image = {"id": "i", "type": "image", "props": {"src": f"/builder/media/{used.id}/file"}}
             session.add(Page(title="About us", slug="about", blocks=[image]))
             session.add(SyncedBlock(name="Banner", slug="banner", blocks=[image]))
+            # The same number in an address that is not one of this app's images.
+            other = {"src": f"https://cdn.example.com/builder/media/{unused.id}/file"}
+            elsewhere = {"id": "j", "type": "image", "props": other}
+            session.add(Page(title="Links", slug="links", blocks=[elsewhere]))
 
         listed = html.unescape((await client.get("/builder/media")).text)
-        assert "It will go missing from: About us, Synced section: Banner." in listed
+        assert "It will go missing from: About us (/about), Synced section: Banner." in listed
         assert "No page, synced section, header or footer of the builder uses it." in listed

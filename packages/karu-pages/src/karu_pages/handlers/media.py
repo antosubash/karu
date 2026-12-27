@@ -60,17 +60,17 @@ async def index(request: Request) -> Response:
 def _delete_question(used_on: list[str]) -> str:
     """Return what to ask before an image is deleted, saying where it is used."""
     question = _("Delete this image permanently?")
+    unchecked = _("Other places, such as articles, are not checked.")
     if not used_on:
-        return f"{question} " + _(
-            "No page, synced section, header or footer of the builder uses it. "
-            "Other places, such as articles, are not checked."
-        )
+        unused = _("No page, synced section, header or footer of the builder uses it.")
+        return f"{question} {unused} {unchecked}"
     listed = ", ".join(used_on[:_NAMED_USES])
     if len(used_on) > _NAMED_USES:
         listed = _("{names} and {count} more").format(
             names=listed, count=len(used_on) - _NAMED_USES
         )
-    return f"{question} " + _("It will go missing from: {names}.").format(names=listed)
+    missing = _("It will go missing from: {names}.").format(names=listed)
+    return f"{question} {missing} {unchecked}"
 
 
 async def store(request: Request) -> Response:

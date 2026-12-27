@@ -17,6 +17,8 @@
     </form>
   </div>
 
+  {% include "content::public/languages" %}
+
   {% if tags %}
   <div class="kc-pills">
     <a class="kc-pill{% if not active_tag %} is-active{% endif %}" href="{{ collection_url }}{% if asked_locale %}?locale={{ asked_locale | urlencode }}{% endif %}">{{ _("All") }}</a>

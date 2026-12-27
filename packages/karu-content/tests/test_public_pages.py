@@ -340,8 +340,8 @@ async def test_lists_and_feeds_show_one_language() -> None:
         (await client.get("/articles/page?locale=ar")).assert_see("Only in English")
         entry = (await client.get("/articles/e")).assert_ok()
 
-    assert 'hreflang="ar" href="http://testserver/articles/e?locale=ar"' in entry.text
-    assert 'hreflang="en" href="http://testserver/articles/e"' in entry.text
+    assert 'href="http://testserver/articles/e?locale=ar" hreflang="ar"' in entry.text
+    assert 'href="http://testserver/articles/e" hreflang="en"' in entry.text
 
 
 async def test_a_refused_form_keeps_the_list_and_tags_find_their_entry() -> None:

@@ -53,7 +53,6 @@ async def show(request: Request) -> Response:
             "body_html": body_html,
             "tags": [{"name": t, "slug": clean_slug(t, 100)} for t in (snapshot.tags or [])],
             "custom_fields": visible_fields(collection, snapshot.fields or {}, card_only=False),
-            "canonical_url": "",
             "enable_newsletter": False,
             "preview": {
                 "title": _("Snapshot preview") + f" #{snapshot.id}",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Set
 from email.utils import format_datetime
+from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from karu import db, services_of
@@ -28,10 +29,12 @@ from karu_content.collections import Collection
 from karu_content.entry_page import public_chrome, render_entry_response, visible_fields
 from karu_content.languages import asked_locale, listing_locale
 from karu_content.models import ContentEntry, ContentEntryTag, ContentTag
+from karu_content.page_head import language_name, list_head
 from karu_content.redirects import moved_entry
 from karu_content.settings import Settings
 from karu_content.site_chrome import builder_assets, forms_of, site_chrome
 from karu_content.urls import (
+    absolute_url,
     entry_public_url,
     lookup_slug,
 )
@@ -118,6 +121,14 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
                 )
             ).all()
         )
+        written_in = list(
+            await session.scalars(
+                ContentEntry.published(collection_slug=collection.slug)
+                .with_only_columns(ContentEntry.locale)
+                .distinct()
+                .order_by(ContentEntry.locale)
+            )
+        )
         tags = list(
             (
                 await session.scalars(
@@ -161,12 +172,32 @@ async def index(request: Request, *, collection_slug: str, fresh: bool = False) 
         request, locale=ui_locale, form_action=forms_of(collection, lang=ui_locale, locale=asked)
     )
     cacheable = _cacheable(types)
+    base = absolute_url(f"public.{collection.slug}.index")
+    languages = [
+        (code, f"{base}?{urlencode({'locale': code})}", language_name(code))
+        for code in written_in
+        if len(written_in) > 1
+    ]
+    kept = {"locale": asked, "tag": tag_slug, "page": page if page > 1 else ""}
+    query = urlencode({name: value for name, value in kept.items() if value})
+    title = _(collection.label) + (f": #{active_tag.name}" if active_tag else "")
+    page_head = list_head(
+        title,
+        description=_(collection.description) if collection.description else "",
+        # A search is not a page of its own.
+        url="" if q else f"{base}?{query}" if query else base,
+        site=settings.site_name(request.app),
+        languages=languages,
+    )
     resp = view(
         "content::public/index",
         {
             **public_chrome(request, collection, language or ""),
             "asked_locale": asked,
             "list_locale": asked,
+            "languages": languages,
+            "current_language": language,
+            "page_head": page_head,
             **chrome,
             **builder_assets(types),
             "items": items,

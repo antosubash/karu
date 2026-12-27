@@ -12,7 +12,7 @@ from karu._internal.errors import (
     HttpError,
 )
 from karu._internal.scope import get_attr_without_masking
-from karu.i18n._translate import translate_detail
+from karu.i18n._translate import tr, translate_detail
 from karu.inertia.page import relative_url
 from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
@@ -49,6 +49,45 @@ def _has_return_target(request: Request) -> bool:
             prev_url, allowed_host=request.host, allowed_scheme=scheme
         )
     return False
+
+
+def _refusal(request: Request, exc: BaseException, answer: HttpError) -> tuple[str, str] | None:
+    """The error key and message for a form or button that goes back to its page.
+
+    An error page would take the visitor away from what they were doing, so an expired token and
+    a conflict, such as deleting what other records still need, are said on the page itself.
+    """
+    if isinstance(answer, CSRFTokenMismatchError):
+        refused = ("_csrf", translate_detail(answer))
+    elif answer.status_code != 409:
+        return None
+    elif getattr(exc, "is_foreign_key", False) and request.method == "DELETE":
+        refused = ("_conflict", tr("Other records still need this one, so it can't be deleted."))
+    else:
+        refused = ("_conflict", visitor_message(answer))
+    if (
+        request.is_inertia
+        and not request._json_only
+        and request.method not in _SAFE_METHODS
+        and callable(getattr(request.session, "flash_errors", None))
+        and _has_return_target(request)
+    ):
+        return refused
+    return None
+
+
+def _back_with(
+    mgr: InertiaManager, request: Request, answer: HttpError, key: str, message: str
+) -> Response:
+    """Send the visitor back to the page, with ``message`` as a form error and a flash."""
+    bag = request.headers.get("x-inertia-error-bag", "").strip() or "default"
+    sess: Any = request.session
+    sess.flash_errors({key: [message]}, bag=bag)
+    mgr.flash("error", message, request=request)
+    response = redirect_back(request).with_status(303)
+    for name, value in answer.headers.items():
+        response = response.with_header(name, value)
+    return response
 
 
 class InertiaMiddleware:
@@ -146,25 +185,17 @@ class InertiaMiddleware:
                     await request.report(bad_render_result(custom), phase="errors.render")
             public = public_error(exc)
             answer = public if isinstance(public, HttpError) else HttpError()
-            message = translate_detail(answer)
-            sess = request.session
+            if (refused := _refusal(request, exc, answer)) is not None:
+                return _back_with(mgr, request, answer, *refused)
+            message = visitor_message(answer)
             if (
-                isinstance(answer, CSRFTokenMismatchError)
-                and request.is_inertia
-                and not request._json_only
-                and request.method not in _SAFE_METHODS
-                and sess is not None
-                and callable(getattr(sess, "flash_errors", None))
-                and _has_return_target(request)
+                answer.status_code in (403, 404)
+                and request.method == "GET"
+                and request.headers.get("x-inertia-partial-component")
             ):
-                bag = request.headers.get("x-inertia-error-bag", "").strip() or "default"
-                sess.flash_errors({"_csrf": [message]}, bag=bag)
-                mgr.flash("error", message, request=request)
-                resp = redirect_back(request).with_status(303)
-                for key, val in answer.headers.items():
-                    resp = resp.with_header(key, val)
-                return resp
-            props = {"status": answer.status_code, "message": visitor_message(answer)}
+                # A page that is already open asked for its data again, as a live prop does.
+                message = tr("You no longer have access to this page, or it was removed.")
+            props = {"status": answer.status_code, "message": message}
             if (retry := retry_url(request, answer.status_code)) is not None:
                 props["retry_url"] = retry
             resp = await mgr.render(

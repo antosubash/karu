@@ -70,6 +70,8 @@ def visitor_message(error: HttpError) -> str:
             return server_error_message()
         case 403, "Forbidden":
             return tr("You don't have access to this page.")
+        case 409, "Conflict":
+            return tr("This clashes with what is already saved, so it wasn't done.")
         case 429, "Too Many Requests":
             return tr("Too many attempts. Please wait a moment and try again.")
         case _:

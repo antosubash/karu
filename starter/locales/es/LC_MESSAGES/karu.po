@@ -540,6 +540,9 @@ msgstr "La respuesta userinfo de OAuth es de otro usuario."
 msgid "OAuth {endpoint} endpoint returned invalid JSON."
 msgstr "El servicio {endpoint} de OAuth devolvió JSON no válido."
 
+msgid "Other records still need this one, so it can't be deleted."
+msgstr "Otros registros todavía lo necesitan, así que no se puede eliminar."
+
 msgid "Page Expired"
 msgstr "Página caducada"
 
@@ -664,6 +667,9 @@ msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
 
 msgid "The conversation id is invalid."
 msgstr "El identificador de la conversación no es válido."
+
+msgid "This clashes with what is already saved, so it wasn't done."
+msgstr "Esto choca con lo que ya está guardado, así que no se ha hecho."
 
 msgid "Use one of {values}."
 msgstr "Usa uno de estos valores: {values}."
@@ -963,6 +969,9 @@ msgstr "No tienes conexión"
 
 msgid "You don't have access to this page."
 msgstr "No tienes acceso a esta página."
+
+msgid "You no longer have access to this page, or it was removed."
+msgstr "Ya no tienes acceso a esta página, o se ha eliminado."
 
 #, python-brace-format
 msgid "Your password reset token is: {token}"

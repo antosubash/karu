@@ -321,7 +321,8 @@ async def _load_and_render_chrome(
     registry = services_of(Settings).registry
     uncacheable = not all(registry.cacheable(name) for name in rendered_types)
     # A form posts to its page, and the language links lead to the page's own versions.
-    per_page = not _PER_PAGE_TYPES.isdisjoint(rendered_types)
+    # The name is from when only forms did: copies cached by an earlier release have it.
+    has_form = not _PER_PAGE_TYPES.isdisjoint(rendered_types)
     payload = {
         "id": rec_id,
         "kind": kind,
@@ -333,10 +334,10 @@ async def _load_and_render_chrome(
         "blocks": blocks,
         "menus": menus,
         "rendered_types": rendered_types,
-        "per_page": per_page,
+        "has_form": has_form,
         "uncacheable": uncacheable,
         # Never share dynamic (cache=False) or page-scoped HTML across pages/visitors.
-        "html": "" if (uncacheable or per_page) else html,
+        "html": "" if (uncacheable or has_form) else html,
     }
     return payload, html
 
@@ -385,8 +386,8 @@ async def _get_chrome(
     if payload is None:
         return None
     needs_live_html = render_html and (
-        ((payload.get("uncacheable") or payload.get("per_page")) and not payload.get("html"))
-        or (showing_form_state and payload.get("per_page"))
+        ((payload.get("uncacheable") or payload.get("has_form")) and not payload.get("html"))
+        or (showing_form_state and payload.get("has_form"))
     )
     if needs_live_html:
         if fresh_html:

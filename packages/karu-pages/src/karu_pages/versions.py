@@ -1,12 +1,13 @@
 """The other languages of a published page: links for readers, and ``hreflang`` for crawlers.
 
-Pages with the same slug are versions of each other. The homepage of each language is a version
-of the other homepages, whatever their slugs.
+Pages with the same slug are versions of each other. With ``mount_homepage``, the homepages of the
+languages are versions of each other instead, whatever their slugs.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlencode
 
 from babel import Locale, UnknownLocaleError
@@ -34,13 +35,26 @@ async def page_versions(page: Page) -> tuple[Version, ...]:
     """Return ``page`` in every language it is published in, or nothing when it has only one."""
     settings = services_of(Settings)
     homepage = bool(page.is_homepage) and settings.mount_homepage
-    same = Page.is_homepage.is_(True) if homepage else Page.slug == page.slug
-    stmt = Page.published().where(same, Page.locale != page.locale).order_by(Page.id)
+    if homepage:
+        same = (Page.is_homepage.is_(True),)
+    elif settings.mount_homepage:
+        # A homepage lists the homepages only, so it is not listed by a slug either.
+        same = (Page.slug == page.slug, Page.is_homepage.is_(False))
+    else:
+        same = (Page.slug == page.slug,)
+    stmt = (
+        Page.published()
+        .where(*same, Page.locale != page.locale)
+        .order_by(Page.id)
+        .with_only_columns(
+            Page.locale, Page.slug, Page.is_homepage, Page.noindex, Page.canonical_url
+        )
+    )
     async with db.session(read_only=True) as session:
-        others = (await session.scalars(stmt)).all()
+        others = (await session.execute(stmt)).all()
 
     # The page itself first: a preview of a draft links the published versions beside it.
-    by_locale = {page.locale: page}
+    by_locale: dict[str, Any] = {page.locale: page}
     for other in others:
         by_locale.setdefault(other.locale, other)
     if len(by_locale) < 2:
@@ -51,8 +65,10 @@ async def page_versions(page: Page) -> tuple[Version, ...]:
         path = page_url_path(version.slug, locale=locale, is_homepage=bool(version.is_homepage))
         if path is None:
             return ()
-        hidden = version.noindex or version.canonical_url
-        address = "" if hidden else on_app_url(path)
+        address = on_app_url(path)
+        # A page that points search engines elsewhere is not one of the versions for them.
+        if version.noindex or version.canonical_url not in ("", address):
+            address = ""
         if locale == settings.default_locale:
             path = f"{path}?{urlencode({'locale': locale})}"
         versions.append(Version(locale, _language_name(locale), path, address))

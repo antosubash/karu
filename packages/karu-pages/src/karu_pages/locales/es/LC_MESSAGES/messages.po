@@ -2082,5 +2082,5 @@ msgstr "Enlaces de idioma"
 msgid "Links to the same page in its other languages. Shows once a second one is published."
 msgstr "Enlaces a la misma página en sus otros idiomas. Aparecen cuando se publica un segundo."
 
-msgid "Links to this page's other languages show here once one is published."
-msgstr "Los enlaces a los otros idiomas de esta página aparecen aquí cuando se publique uno."
+msgid "Readers see links to this page's other published languages here."
+msgstr "Quienes leen ven aquí enlaces a los otros idiomas publicados de esta página."

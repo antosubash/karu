@@ -200,7 +200,7 @@
   text-decoration: none;
 }
 .kp-menu-list a:hover,
-.kp-menu-list a[aria-current] {
+.kp-menu-list a[aria-current="page"] {
   color: var(--kp-strong);
   text-decoration: underline;
   text-underline-offset: 0.3em;

@@ -216,3 +216,24 @@ async def test_language_links_in_the_site_header_belong_to_the_page_shown() -> N
             html = (await client.get(f"/pages/{slug}")).text
             assert f"/pages/{slug}?locale=de" in html
             assert f"/pages/{other}" not in html
+
+
+async def test_a_page_not_marked_as_homepage_is_no_version_of_one() -> None:
+    options = app_options(PagesPackage(can_edit=anyone, mount_homepage=True))
+    async with TestClient(options) as client, client.refresh_database(), client.app.scope():
+        async with db.session() as session:
+            for locale, is_homepage in (("en", True), ("de", False)):
+                session.add(
+                    Page(
+                        title="Home",
+                        slug="home",
+                        locale=locale,
+                        status="published",
+                        is_homepage=is_homepage,
+                        blocks=[],
+                    )
+                )
+
+        # Neither side names the other: search engines ignore a link that isn't returned.
+        assert "hreflang" not in (await client.get("/")).text
+        assert "hreflang" not in (await client.get("/pages/home?locale=de")).text

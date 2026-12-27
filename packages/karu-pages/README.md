@@ -42,9 +42,9 @@ In an app with [`Options(pwa=PWA())`](https://github.com/antosubash/karu/blob/ma
 ## Features
 
 - **Drag-and-drop visual studio:** Drag components from the categorized palette onto the canvas, reorder blocks, and nest blocks inside `Section` and `Columns` slots.
-- **21 built-in responsive components:**
+- **22 built-in responsive components:**
   - **Layout:** `section`, `columns` (2 or 3 columns), `divider`, `synced-block`, `site-menu`
-  - **Navigation:** `navbar` (brand-aware responsive bar with 2-level `<details>` dropdowns & zero-JS mobile drawer), `footer` (multi-column navbars, bottom legal links, social links & `{year}`/`{brand}` copyright)
+  - **Navigation:** `navbar` (brand-aware responsive bar with 2-level `<details>` dropdowns & zero-JS mobile drawer), `languages` (links to the page's other languages), `footer` (multi-column navbars, bottom legal links, social links & `{year}`/`{brand}` copyright)
   - **Content:** `heading`, `text`, `richtext` (Markdown subset), `quote`, `faq` (zero-JS `<details>` accordion)
   - **Media:** `image` (with upload & media library), `video` (allowlisted YouTube/Vimeo/Loom/MP4), `map` (interactive slippy-tile map with OpenStreetMap / Humanitarian / Topographic / Offline grid / custom tiles, pan/zoom controls, and clickable markers)
   - **Marketing & Interactive:** `hero`, `button`, `cards`, `stats`, `cta`, `form` (rate-limited submissions + honeypot, see [Contact form](#contact-form))
@@ -299,7 +299,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 | `editor_path` | `"/builder"` | URL prefix for the page builder studio |
 | `public_path` | `"/pages"` | URL prefix for published pages (`None` disables built-in public routes) |
 | `components` | `()` | Custom `Component` definitions added to the palette |
-| `include_defaults` | `True` | Include the 21 built-in components |
+| `include_defaults` | `True` | Include the 22 built-in components |
 | `public_template` | `"pages::public/page"` | Jinja2 template wrapping rendered blocks on public and preview pages |
 | `max_snapshots_per_page` | `50` | Retention cap per page (`0` keeps all snapshots indefinitely) |
 | `media_disk` | `None` | Karu storage disk name for uploaded images (`None` uses the app's default disk) |
@@ -319,7 +319,7 @@ Write your own components with the brand's properties, such as `var(--karu-accen
 
 Times scheduled in the builder are in `APP_TIMEZONE`, which the screen names, whatever zone the browser is in. A newly chosen time that passed more than two minutes ago is refused: publish or unpublish the page instead.
 
-**Other languages.** Published pages with the same slug are versions of each other, and so are the homepages of the languages. Such a page names its versions with `hreflang`, and the *Language links* block (in a page, or in the site header or footer) lets a reader switch. A draft is not a version, and a `noindex` page or one with its own canonical URL is linked but not named with `hreflang`. A template of your own gets them as `alternates`.
+**Other languages.** Published pages with the same slug are versions of each other. With `mount_homepage`, the homepages of the languages are versions of each other instead, so mark each as the homepage. Such a page names its versions with `hreflang`, and the *Language links* block (in a page, or in the site header or footer) lets a reader switch. A draft is not a version, and a `noindex` page or one with its own canonical URL is linked but not named with `hreflang`. A template of your own gets them as `alternates`.
 
 ## Contact form
 

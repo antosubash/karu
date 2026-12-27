@@ -259,11 +259,11 @@ async def _render_page_with_types(
     settings = services_of(Settings)
     blocks = (page.blocks or []) if preview else page.live_blocks
     rendered_types: set[str] = set()
+    versions = await page_versions(page)
     slug_tok, loc_tok = _CURRENT_PAGE_SLUG.set(page.slug), _CURRENT_PAGE_LOCALE.set(page.locale)
     types_tok = _RENDERED_TYPES.set(rendered_types)
     all_paths = _menu_paths(page.slug, page.locale, page)
     paths_tok = _CURRENT_PAGE_PATHS.set(frozenset(all_paths))
-    versions = await page_versions(page)
     versions_tok = _CURRENT_VERSIONS.set(versions)
     try:
         # The blocks' own texts are in the page's language, whoever asks: the page is cached

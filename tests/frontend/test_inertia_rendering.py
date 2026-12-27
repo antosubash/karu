@@ -483,7 +483,7 @@ async def test_inertia_csrf_mismatch_redirects_back_with_error_and_flash(tmp_pat
     ("raised", "message"),
     [
         (ForeignKeyViolationError("FOREIGN KEY constraint failed"), "Other records still need"),
-        (UniqueViolationError("UNIQUE constraint failed"), "This clashes with what is already"),
+        (UniqueViolationError("UNIQUE constraint failed"), "This already exists."),
         (HttpError("It has bookings.", status_code=409), "It has bookings."),
     ],
 )

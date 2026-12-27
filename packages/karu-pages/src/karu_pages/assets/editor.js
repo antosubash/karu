@@ -2325,6 +2325,7 @@
   async function restoreFromSnapshot(snap, btn) {
     if (!snap.restore_url) return;
     const msg =
+      snap.restore_confirm ||
       labels.confirm_restore ||
       "Restore this snapshot? Your current page state will be snapshotted first.";
     if (!window.confirm(msg)) return;
@@ -2388,7 +2389,11 @@
       syncPageMetaUI();
       markDirty(false);
       if (saveStateEl) {
-        saveStateEl.textContent = labels.restored || "Restored from snapshot";
+        saveStateEl.textContent =
+          (payload.has_unpublished_changes && labels.restored_unpublished) ||
+          (!payload.is_published && labels.restored_draft) ||
+          labels.restored ||
+          "Restored from snapshot";
       }
       await loadSnapshots();
       showError("");

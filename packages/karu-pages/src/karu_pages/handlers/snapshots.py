@@ -13,6 +13,7 @@ from karu.view import view
 from karu.web import Request, Response, json_response, redirect
 
 from karu_pages.models import PageSnapshot
+from karu_pages.restore_policy import batch_confirmation, restore_confirmation
 from karu_pages.settings import Settings
 from karu_pages.snapshots import (
     SNAPSHOT_REASON_LABELS,
@@ -76,6 +77,7 @@ async def index(request: Request) -> Response:
         {
             **entry,
             "reason_label": _(SNAPSHOT_REASON_LABELS.get(entry["reason"], entry["reason"])),
+            "confirm": batch_confirmation(entry["count"]),
         }
         for entry in raw_batches
     ]
@@ -83,6 +85,7 @@ async def index(request: Request) -> Response:
         {
             "snapshot": snap,
             "block_count": len(snap.blocks or ()),
+            "confirm": restore_confirmation(snap.status, snap.published_title),
             "reason_label": _(SNAPSHOT_REASON_LABELS.get(snap.reason, snap.reason)),
             "preview_url": address("snapshot_previews.show", snap.id),
         }
@@ -139,6 +142,7 @@ def _snapshot_payload(snap: PageSnapshot) -> dict[str, Any]:
     data = serialize_snapshot(snap)
     data["reason_label"] = _(SNAPSHOT_REASON_LABELS.get(snap.reason, snap.reason))
     data["restore_url"] = address("restores.store", snap.id)
+    data["restore_confirm"] = restore_confirmation(snap.status, snap.published_title)
     data["preview_url"] = address("snapshot_previews.show", snap.id)
     return data
 

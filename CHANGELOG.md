@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading from 0.0.8
 
 1. Upgrade Karu and every `karu-*` package together, for example `uv lock --upgrade-package karu --upgrade-package karu-pages` (name each one you use), then `uv sync`.
-2. Run `migrate`. `karu-pages` (which `karu-content` includes) adds four columns to `pages_snapshots`. A snapshot taken before holds one copy, usually the draft, so restoring it still publishes that copy.
+2. Run `migrate`. `karu-pages` (which `karu-content` includes) adds four columns to `pages_snapshots`. A snapshot taken before holds one copy, usually the draft, so restoring it brings that copy back as unpublished changes or a draft.
 3. Run `uv run karu agents:update` (merge `AGENTS.md.new` if it writes one), then your tests.
 4. **Check your public pages, they look different.** Blocks of `karu-pages` keep to the page's margins and spacing, headings sit closer to their text, call-to-action banners have a thin edge, a logo is no longer followed by the brand's name, image and video blocks without a file are left out, and a natural-size picture is no longer enlarged. Article and list pages of `karu-content` use your brand, and the builder's site header and footer when there is one, which then replaces their own header.
 5. **Dates and times from forms** without a time zone are now read in `APP_TIMEZONE`. An API route or plain JSON must name the zone and gets a 422 otherwise (`NaiveDatetime` keeps the clock time). In the content studio, a posted `publish_at` without an offset means `APP_TIMEZONE`, not UTC.

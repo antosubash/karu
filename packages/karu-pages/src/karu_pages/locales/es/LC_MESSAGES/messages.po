@@ -1886,3 +1886,39 @@ msgstr[2] "Se restauraron {n} páginas."
 
 msgid "Content studio"
 msgstr "Estudio de contenido"
+
+msgid "It has unpublished changes: publish to show them."
+msgstr "Tiene cambios sin publicar: publícala para mostrarlos."
+
+msgid "It is a draft: publish to put it online."
+msgstr "Es un borrador: publícala para ponerla en línea."
+
+msgid "Live pages stay online. Copies taken of drafts, or made before an upgrade, don't go online by themselves. Every page is saved as it is now first."
+msgstr "Las páginas publicadas siguen en línea. Las copias de borradores, o hechas antes de una actualización, no se publican solas. Antes se guarda cada página tal como está."
+
+msgid "Restore this snapshot? It was made before an upgrade and may hold edits that were never published, so nothing new goes online: a live page gets them as unpublished changes, any other page as a draft. The page is saved as it is now first."
+msgstr "¿Restaurar esta instantánea? Se hizo antes de una actualización y puede contener cambios que nunca se publicaron, así que no se publica nada nuevo: una página publicada los recibe como cambios sin publicar y cualquier otra como borrador. Antes se guarda la página tal como está."
+
+msgid "Restore this snapshot? It was taken while the page was a draft. A live page stays online as it is and gets this as unpublished changes. The page is saved as it is now first."
+msgstr "¿Restaurar esta instantánea? Se tomó cuando la página era un borrador. Una página publicada sigue en línea tal como está y recibe esto como cambios sin publicar. Antes se guarda la página tal como está."
+
+msgid "Restore this snapshot? Visitors see its published version at once. The page is saved as it is now first."
+msgstr "¿Restaurar esta instantánea? Los visitantes verán enseguida su versión publicada. Antes se guarda la página tal como está."
+
+msgid "Restore {n} page from this set?"
+msgid_plural "Restore all {n} pages from this set?"
+msgstr[0] "¿Restaurar {n} página de este grupo?"
+msgstr[1] "¿Restaurar las {n} páginas de este grupo?"
+msgstr[2] "¿Restaurar las {n} páginas de este grupo?"
+
+msgid "Restored as a draft"
+msgstr "Restaurada como borrador"
+
+msgid "Restored as unpublished changes"
+msgstr "Restaurada como cambios sin publicar"
+
+msgid "{n} live page has unpublished changes: publish to show them."
+msgid_plural "{n} live pages have unpublished changes: publish to show them."
+msgstr[0] "{n} página publicada tiene cambios sin publicar: publícala para mostrarlos."
+msgstr[1] "{n} páginas publicadas tienen cambios sin publicar: publícalas para mostrarlos."
+msgstr[2] "{n} páginas publicadas tienen cambios sin publicar: publícalas para mostrarlos."

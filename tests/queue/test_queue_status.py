@@ -158,7 +158,7 @@ async def test_a_driver_that_cannot_count_is_named() -> None:
         shown = (await tester.run("queue:status", "--connection=plain")).output
         assert "Can't tell what waits on: plain." in shown
         assert "No jobs are waiting" not in shown
-        assert "plain" in (await tester.run("queue:status")).output
+        assert "waits on: plain.\n" in (await tester.run("queue:status")).output
         assert (
             "No jobs are waiting." in (await tester.run("queue:status", "--connection=sync")).output
         )

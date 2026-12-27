@@ -32,6 +32,9 @@ class DiscardDriver:
     async def size(self, queue: str = "default") -> int:
         return 0
 
+    async def counts(self) -> dict[str, QueueCounts]:
+        return {}
+
     async def clear(self, queue: str = "default") -> int:
         return 0
 

@@ -25,7 +25,7 @@ from karu.queue._failed_fmt import (
     format_failed_table_rows,
     printable,
 )
-from karu.queue.contracts import Failer, QueueCounts, QueueError, Sizer, runs_inline
+from karu.queue.contracts import Failer, QueueCounts, QueueError, Sizer
 from karu.queue.failed import FailedJob
 from karu.queue.worker import Worker
 
@@ -186,13 +186,7 @@ class QueueStatusCommand:
         queues: list[dict[str, Any]] = []
         failed: dict[str, int] = {}
         problems: dict[str, str] = {}
-        # The sync driver has no queue at all.
-        silent = [
-            name
-            for name in names
-            if not callable(getattr(driver := manager.use(name), "counts", None))
-            and not runs_inline(driver)
-        ]
+        silent = [n for n in names if not callable(getattr(manager.use(n), "counts", None))]
         for name in names:
             try:
                 queues += await _queues_of(manager, name)

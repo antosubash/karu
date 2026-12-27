@@ -10,6 +10,7 @@ import httpx2
 import pytest
 
 from karu import inertia
+from karu._internal.errors import ForbiddenError, NotFoundError, model_not_found
 from karu.app import App
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
@@ -516,10 +517,15 @@ async def test_inertia_conflict_goes_back_to_the_page_with_a_message(
         page.flash("error", said)
 
 
-@pytest.mark.parametrize("status", [403, 404])
-async def test_a_reload_that_loses_access_says_so(tmp_path: Path, status: int) -> None:
+@pytest.mark.parametrize(
+    "raised",
+    [ForbiddenError(), NotFoundError(), ForbiddenError("This action is unauthorized."),
+     model_not_found(Router)],
+    ids=["forbidden", "not-found", "policy", "model"],
+)  # fmt: skip
+async def test_a_reload_that_loses_access_says_so(tmp_path: Path, raised: Exception) -> None:
     async def gone(request: Request) -> Response:
-        raise HttpError(status_code=status)
+        raise raised
 
     app = _app(tmp_path, lambda r: r.get("/classes", gone))
     visit = {"X-Inertia": "true", "X-Inertia-Version": "v1"}

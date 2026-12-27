@@ -32,6 +32,10 @@ from karu.web.response import Response
 __all__ = ["InertiaMiddleware"]
 
 _REDIRECT_303_METHODS: frozenset[str] = frozenset({"PUT", "PATCH", "DELETE"})
+# A bare 403 or 404, a policy's refusal, and a row that isn't there.
+_USUAL_REFUSALS: frozenset[str] = frozenset(
+    {"Forbidden", "Not Found", "This action is unauthorized.", "{model} not found."}
+)
 _SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
@@ -189,8 +193,9 @@ class InertiaMiddleware:
                 return _back_with(mgr, request, answer, *refused)
             message = visitor_message(answer)
             if (
-                # Only in place of the usual sentence: an app's own message says more.
-                (answer.status_code, answer.detail) in ((403, "Forbidden"), (404, "Not Found"))
+                answer.status_code in (403, 404)
+                # Only in place of Karu's usual sentences: an app's own message says more.
+                and answer.template in _USUAL_REFUSALS
                 and request.method == "GET"
                 and request.headers.get("x-inertia-partial-component")
             ):

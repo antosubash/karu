@@ -19,7 +19,9 @@ from pages_app import Browser, app_options
 from karu_pages import (
     BundleError,
     MediaAsset,
+    MenuSaved,
     Page,
+    PageMenu,
     PagesPackage,
     SyncedBlock,
     anyone,
@@ -413,3 +415,34 @@ async def test_a_bundle_naming_two_homepages_for_a_language_is_refused() -> None
 def test_a_bundle_without_images_can_be_checked_outside_an_app() -> None:
     raw = {"format": "karu-pages", "version": 1, "pages": []}
     assert parse_bundle(raw, ComponentRegistry([])) == []
+
+
+async def test_an_image_that_a_menu_links_to_travels_and_listeners_hear_of_the_menu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _site():
+        asset = await save_media_bytes(filename="map.png", data=_png(7))
+        item = {"label": "Map", "kind": "url", "url": media_url(asset.id), "children": []}
+        await _add(PageMenu(name="Main", slug="main", locale="en", items=[item]))
+        raw = dumps_bundle(await export_bundle())
+    assert len(json.loads(raw)["media"]) == 1
+
+    async with _site():
+        await save_media_bytes(filename="other.png", data=_png(9))  # takes the same number
+        heard: list[Any] = []
+
+        async def hear(event: Any) -> None:
+            heard.append(event)
+
+        monkeypatch.setattr("karu_pages.sync.emit", hear)
+        report = await import_bundle(raw)
+        async with db.session(read_only=True) as session:
+            menu = (await session.scalars(sa.select(PageMenu))).one()
+        (added,) = [a for a in await _media() if a.filename == "map.png"]
+        address = media_url(added.id)
+
+    assert report.media_added == 1
+    assert menu.items[0]["url"] == address
+    assert [(e.slug, e.action, e.menu_id) for e in heard if isinstance(e, MenuSaved)] == [
+        ("main", "created", menu.id)
+    ]

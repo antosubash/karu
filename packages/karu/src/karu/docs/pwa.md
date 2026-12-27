@@ -142,7 +142,7 @@ It is for the case that the connection breaks before the answer arrives. The bro
 
 All guests of a device count as one user. So when a guest's session is over, the list shows that their form is there, but not what is in it.
 
-"Correct" opens the page of a refused form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. With a connection, a correction then goes on like any other form: the person gets to the page of your redirect with its message, or sees the new reasons in the form. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
+"Correct" is there for a form that was refused for what is in it, and not when the answer was 403, 404 or 410. It opens the page of the form, fills in what was typed, and shows the reason. The refused form stays on the device until its correction has taken its place, so nothing is lost when somebody gives up. With a connection, a correction then goes on like any other form: the person gets to the page of your redirect with its message, or sees the new reasons in the form. Karu finds the form in the page by its `action` and its hidden fields, which say what it is about, such as a line of a table. If there is none with the same ones any more, nothing is filled in, and what was typed stays in the list.
 
 ### What Stays in the Form
 

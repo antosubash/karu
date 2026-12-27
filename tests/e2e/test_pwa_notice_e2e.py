@@ -210,6 +210,20 @@ async def test_a_refused_form_has_its_reason_and_a_way_out(
         assert shop.got == ["milk", "tea"]
 
 
+async def test_a_form_for_something_that_is_gone_offers_no_correction(
+    tmp_path: Path, browser_page: BrowserPage
+) -> None:
+    page, _, _ = browser_page
+    async with _site(tmp_path, page, _Shop()):
+        await page.evaluate("document.querySelector('form').action = '/orders/7'")  # no route
+        await _refused(page, "tea")
+        await page.get_by_role("button", name="Show").click()
+        listed = page.get_by_role("dialog", name="Saved on this device")
+        await listed.get_by_text("What you typed").wait_for()
+        assert await listed.get_by_role("button", name="Delete").is_visible()
+        assert await listed.get_by_role("button", name="Correct").count() == 0
+
+
 async def test_deleting_asks_once_more(tmp_path: Path, browser_page: BrowserPage) -> None:
     page, _, _ = browser_page
     async with _site(tmp_path, page, _Shop()):

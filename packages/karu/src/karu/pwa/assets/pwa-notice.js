@@ -233,7 +233,9 @@
     }
     const again = button(texts.again, () => quietly(() => pwa.retry(form.id)));
     const actions = make("div", { className: "actions" }, again, deleteButton(form.id));
-    if (refused && form.page && form.isOfThisVisit) {
+    // Not when the thing itself is gone or closed to this person: its page would say the same.
+    const isGone = [403, 404, 410].includes(form.status);
+    if (refused && form.page && form.isOfThisVisit && !isGone) {
       const correct = button(texts.correct, () => {
         dialog.close();
         pwa.correct(form);

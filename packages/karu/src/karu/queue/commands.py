@@ -82,6 +82,12 @@ class QueueWorkCommand:
             metavar="DURATION",
             help="How long to wait for running jobs, such as 30 or 1m (SERVER_SHUTDOWN_TIMEOUT).",
         ),
+        ValueOption(
+            ["--sleep"],
+            type=parse_duration,
+            metavar="DURATION",
+            help="Longest pause between looks at an empty queue, such as 3 or 500ms. Default 0.5.",
+        ),
         click.Option(["--once"], is_flag=True, help="Process one job, then stop."),
         click.Option(["--stop-when-empty"], is_flag=True, help="Stop when the queue is empty."),
         click.Option(["--quiet"], is_flag=True, help="Don't print a line for each job."),
@@ -133,6 +139,7 @@ class QueueWorkCommand:
             stop_event=stop_event,
             log_jobs=not c.params["quiet"],
             shutdown_timeout=shutdown_timeout,
+            max_sleep=0.5 if c.params["sleep"] is None else c.params["sleep"],
         )
         if not c.params["quiet"]:
             connection = c.params["connection"] or manager.default_connection

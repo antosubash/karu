@@ -160,7 +160,7 @@ class ConsoleContext:
         )
         no_wrap_set = set(no_wrap_columns)
         for col, label in zip(headers, header_strs, strict=True):
-            grid.add_column(_renderable(col, markup), no_wrap=label in no_wrap_set)
+            grid.add_column(_renderable(col, markup), no_wrap=label in no_wrap_set, overflow="fold")
         for row in rows:
             grid.add_row(*(_renderable(cell, markup) for cell in row))
         if no_wrap_set and row_strs:

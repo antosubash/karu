@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
+from itertools import batched
 from typing import Any
 
 from karu._internal.json import decode_json, encode_json_str
@@ -34,6 +35,7 @@ from karu.queue.contracts import (
 __all__ = ["RedisDriver"]
 
 # Jobs deleted per script call, so that clearing a long queue doesn't block Redis.
+_PUSH_BATCH = 500
 _CLEAR_BATCH = 500
 
 
@@ -105,14 +107,29 @@ class RedisDriver:
         return f"{self._prefix}failed_times"
 
     async def push(self, envelope: JobEnvelope) -> str:
+        receipt, args = self._push_call(envelope)
+        await self._client.eval(PUSH_SCRIPT, 5, *args)
+        return receipt
+
+    async def bulk(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
+        receipts: list[str] = []
+        for batch in batched(envelopes, _PUSH_BATCH):
+            async with self._client.pipeline(transaction=False) as pipe:
+                for envelope in batch:
+                    receipt, args = self._push_call(envelope)
+                    pipe.eval(PUSH_SCRIPT, 5, *args)
+                    receipts.append(receipt)
+                await pipe.execute()
+        return receipts
+
+    def _push_call(self, envelope: JobEnvelope) -> tuple[str, tuple[str, ...]]:
+        """Return the receipt of a new job, and the keys and arguments of ``PUSH_SCRIPT``."""
         now = now_ts(self._clock)
         job_id = envelope.id or uuid.uuid4().hex
         available_at = envelope.available_at if envelope.available_at > 0 else now
         created_at = envelope.created_at if envelope.created_at > 0 else now
         stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
-        await self._client.eval(
-            PUSH_SCRIPT,
-            5,
+        args = (
             self._payload_k(job_id),
             self._ready_k(stored.queue),
             self._delayed_k(stored.queue),
@@ -125,10 +142,7 @@ class RedisDriver:
             str(stored.attempts),
             stored.queue,
         )
-        return make_receipt(stored.queue, job_id, "")
-
-    async def bulk(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
-        return [await self.push(env) for env in envelopes]
+        return make_receipt(stored.queue, job_id, ""), args
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
         if not queues:

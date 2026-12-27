@@ -125,10 +125,13 @@ async def test_an_offline_form_is_not_kept_after_a_logout_in_another_tab(
         # The page belongs to its user again once the server has said so.
         shop.busy = True
         await page.context.set_offline(False)
-        await other.goto(f"{server.url}/login/ada")
-        await page.evaluate("dispatchEvent(new Event('online'))")
+        # Back online, the page also asks who it is, and may get a guest's session just after the
+        # login. So log in until the server knows the user.
+        who = "karuPwa.ask({type: 'karu:queue', action: 'who'})"
+        await until(page, f"fetch('/login/ada').then(() => {who}).then(w => !!w?.owners[0])")
         form = "{url: '/orders', data: {item: 'tea'}}"
-        await until(page, f"karuPwa.queue({form}).then(() => true, () => false)")
+        asks = "dispatchEvent(new Event('online'))"
+        await until(page, f"({asks}, karuPwa.queue({form})).then(() => true, () => false)")
         assert len(await _stored(page)) == 1
 
 

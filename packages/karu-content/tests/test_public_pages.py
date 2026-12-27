@@ -165,6 +165,7 @@ async def test_a_live_block_deep_in_sections_keeps_the_entry_out_of_the_cache() 
         page = await client.get("/articles/e")
 
     page.assert_see("kc-block-feed")
+    page.assert_see('<span class="kp-card-arrow" aria-hidden="true"></span></a>')
     assert page.headers["cache-control"] == "public, no-cache"
 
 

@@ -13,7 +13,7 @@
     <strong>{{ _("Snapshot preview") }} #{{ snapshot_preview.id }}</strong> · {{ snapshot_preview.reason_label }} · <a href="{{ snapshot_preview.back_url }}">{{ _("Back to snapshots") }}</a>
   </div>
   {% endif %}
-  <p class="kc-back"><a href="{{ collection_url }}{{ in_list }}">&larr; {{ collection.label }}</a></p>
+  <p class="kc-back"><a href="{{ collection_url }}{{ in_list }}"><span class="kc-back-arrow" aria-hidden="true"></span> {{ collection.label }}</a></p>
   {# An entry has its own language, which the rest of the page doesn't follow. #}
   <h1 lang="{{ entry.locale }}" dir="{{ text_direction(entry.locale) }}">{{ entry.title }}</h1>
   <div class="kc-meta">

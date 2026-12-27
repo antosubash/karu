@@ -6,7 +6,7 @@
 {% endif %}
 <div class="kc-toolbar">
   <div>
-    <p class="kc-back"><a href="{{ route('content.issues.index') }}">&larr; {{ _("All issues") }}</a></p>
+    <p class="kc-back"><a href="{{ route('content.issues.index') }}"><span class="kc-back-arrow" aria-hidden="true"></span> {{ _("All issues") }}</a></p>
     <h1>{{ issue.subject }} {% include "content::studio/issue_status" %}</h1>
     {% if issue.status == 'draft' %}
       <p class="kc-meta">{{ _("Ready to send to {n} confirmed subscriber(s).").format(n=confirmed_count) }}</p>

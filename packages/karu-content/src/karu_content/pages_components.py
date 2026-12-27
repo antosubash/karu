@@ -85,7 +85,8 @@ async def _render_content_feed(ctx: BlockContext) -> Markup:
         '<section class="kp-block kp-container kp-cards kc-block-feed">'
         '<h2 class="kp-h2 kp-cards-heading">{}</h2>'
         "{}"
-        '<p><a class="kp-card-link" href="{}">{} →</a></p>'
+        '<p><a class="kp-card-link" href="{}">{} '
+        '<span class="kp-card-arrow" aria-hidden="true"></span></a></p>'
         "</section>"
     ).format(heading, body, more_url, _("View all"))
 

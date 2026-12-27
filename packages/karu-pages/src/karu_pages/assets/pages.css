@@ -1119,7 +1119,7 @@
   .kp-faq-question {
     min-height: 2.75rem;
   }
-  .kp-card-link { display: inline-flex; align-items: center; }
+  .kp-card-link { display: inline-flex; align-items: center; gap: 0.25em; }
   .kp-nav-link,
   .kp-nav-trigger,
   .kp-nav-sublink,

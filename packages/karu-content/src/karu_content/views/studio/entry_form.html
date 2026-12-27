@@ -8,7 +8,7 @@
 <button type="submit" form="entry-form" name="action" value="save" class="kc-default-submit" tabindex="-1" aria-hidden="true"></button>
 <div class="kc-toolbar">
   <div>
-    <p class="kc-back"><a href="{{ route('content.index') }}">&larr; {{ _("All entries") }}</a></p>
+    <p class="kc-back"><a href="{{ route('content.index') }}"><span class="kc-back-arrow" aria-hidden="true"></span> {{ _("All entries") }}</a></p>
     <h1>{{ entry.title if entry else _("New {name}").format(name=collection.singular_label) }} <span class="kc-badge">{{ collection.label }}</span>{% if entry and not entry.is_published and entry.publish_at %} <span class="kc-badge">{{ _("Scheduled for {when}").format(when=entry.publish_at|strftime("%Y-%m-%d %H:%M %Z")) }}</span>{% endif %}</h1>
   </div>
   {% if entry %}

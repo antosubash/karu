@@ -255,6 +255,7 @@ async def _render_page_with_types(
     template: str | None = None,
     request: Request | None = None,
     preview_label: str | None = None,
+    preview_back_url: str | None = None,
 ) -> tuple[Response, set[str]]:
     settings = services_of(Settings)
     blocks = (page.blocks or []) if preview else page.live_blocks
@@ -300,6 +301,7 @@ async def _render_page_with_types(
             site_chrome=site_chrome,
             is_preview=preview,
             preview_label=preview_label,
+            preview_back_url=preview_back_url,
             page_title=page.title if preview else page.live_title,
             page_description=page.description if preview else page.live_description,
             page_og_image=page.og_image if preview else page.live_og_image,
@@ -326,10 +328,16 @@ async def render_page_response(
     template: str | None = None,
     request: Request | None = None,
     preview_label: str | None = None,
+    preview_back_url: str | None = None,
 ) -> Response:
     """Render a ``Page`` model into a complete HTML ``Response``."""
     resp, _ = await _render_page_with_types(
-        page, preview=preview, template=template, request=request, preview_label=preview_label
+        page,
+        preview=preview,
+        template=template,
+        request=request,
+        preview_label=preview_label,
+        preview_back_url=preview_back_url,
     )
     return resp
 

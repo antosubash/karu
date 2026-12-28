@@ -118,6 +118,8 @@ async def test_studio_entries_filtering_literal_search_validation_and_publicatio
 
         by_pub = await client.get("/content-studio?status=published")
         by_pub.assert_ok()
+        assert "Back to site" in by_pub.text
+        assert "?collection=articles&amp;status=published" in by_pub.text
         assert "100% Pure Python" in by_pub.text
         assert "Plain Draft Note" not in by_pub.text
 

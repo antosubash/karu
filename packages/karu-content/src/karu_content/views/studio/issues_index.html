@@ -25,7 +25,7 @@
         <td><strong><a href="{{ route('content.issues.show', issue.id) }}">{{ issue.subject }}</a></strong></td>
         <td data-label="{{ _('Status') }}">{% include "content::studio/issue_status" %}</td>
         <td data-label="{{ _('Delivered') }}">
-          {%- if issue.status != 'draft' %}{{ _("{sent} of {total}").format(sent=issue.sent_count, total=issue.recipient_count) }}{% if issue.failed_count %} <span class="kc-error">{{ _("{n} failed").format(n=issue.failed_count) }}</span>{% endif %}{% endif -%}
+          {%- if issue.status != 'draft' %}{{ _("{sent} of {total}").format(sent=issue.sent_count, total=issue.recipient_count) }}{% if issue.failed_count %} <span class="kc-error">{{ _("{n} failed").format(n=issue.failed_count) }}</span>{% endif %}{% else %}—{% endif -%}
         </td>
         <td><div class="kc-actions">
           <a class="kc-btn" href="{{ route('content.issues.show', issue.id) }}">{{ _("Preview") }}</a>

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Content:** Content Studio now composes collection and status filter pills, adds a *Back to site* header link, shows `—` for draft newsletter issues in the *Delivered* column, left-aligns Markdown tables, keeps draft-recovery buttons grouped, and widens the backup note input so its placeholder isn't truncated.
+- **Page builder:** fixed mobile horizontal overflow in the `/builder` topbar, kept desktop topbar actions aligned on the top row, centered empty-state buttons and aligned header button order on `/builder/chrome`, and added a *Back to editor* link to the draft preview banner.
+
 ## [0.0.11] - 2026-12-27
 
 ### Added

@@ -11,9 +11,9 @@
 </div>
 
 <div class="kc-pills">
-  <a class="kc-pill{% if not col_filter %} is-active{% endif %}" href="{{ route('content.index') }}">{{ _("All") }} ({{ total_count }})</a>
+  <a class="kc-pill{% if not col_filter %} is-active{% endif %}" href="{{ route('content.index') }}{% if status_filter %}?status={{ status_filter }}{% endif %}">{{ _("All") }} ({{ total_count }})</a>
   {% for col in collections %}
-    <a class="kc-pill{% if col_filter == col.slug %} is-active{% endif %}" href="{{ route('content.index') }}?collection={{ col.slug }}">{{ _(col.label) }} ({{ counts.get(col.slug, 0) }})</a>
+    <a class="kc-pill{% if col_filter == col.slug %} is-active{% endif %}" href="{{ route('content.index') }}?collection={{ col.slug }}{% if status_filter %}&amp;status={{ status_filter }}{% endif %}">{{ _(col.label) }} ({{ counts.get(col.slug, 0) }})</a>
   {% endfor %}
 </div>
 

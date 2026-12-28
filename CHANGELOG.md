@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
+- **Runtime settings:** `karu.settings.get()`, `set()`, `reset()`, `SettingsManager`, and `SettingsFake` now accept `Setting[T]` objects in addition to string keys, preserving the setting's value type for static type checkers.
 
 ### Changed
 

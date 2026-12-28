@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Self
+from typing import Any, Self, overload
 
 from karu.settings.manager import SettingsManager
 from karu.settings.store import MemorySettingsStore
-from karu.settings.types import Setting, validate_setting_key, validate_setting_value
+from karu.settings.types import Setting, resolve_setting_key, validate_setting_value
 from karu.testing._fakes import InstalledFake, track
 
 __all__ = ["SettingsFake", "fake_settings"]
@@ -51,9 +51,15 @@ class SettingsFake(InstalledFake):
         self._manager.define(setting, overwrite=overwrite)
         return self
 
-    def set(self, key: str, value: Any) -> Self:
+    @overload
+    def set[T](self, key: Setting[T], value: T) -> Self: ...
+
+    @overload
+    def set(self, key: str, value: Any) -> Self: ...
+
+    def set(self, key: str | Setting[Any], value: Any) -> Self:
         """Synchronously set a validated override for ``key`` on this fake."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         defn = self._manager.definition(cleaned)
         if defn is None:
             raise KeyError(f"Can't set {cleaned!r}: the app defines no such setting.")
@@ -62,16 +68,18 @@ class SettingsFake(InstalledFake):
         self._manager.drop_memo(cleaned)
         return self
 
-    def reset(self, key: str) -> Self:
+    def reset(self, key: str | Setting[Any]) -> Self:
         """Synchronously remove any stored override for ``key``."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         self._store.delete_sync(cleaned)
         self._manager.drop_memo(cleaned)
         return self
 
-    def assert_read(self, key: str, *, times: int | None = None) -> list[tuple[str, Any]]:
+    def assert_read(
+        self, key: str | Setting[Any], *, times: int | None = None
+    ) -> list[tuple[str, Any]]:
         """Assert ``key`` was read (optionally an exact number of times)."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         matches = [entry for entry in self._reads if entry[0] == cleaned]
         if times is None and not matches:
             raise AssertionError(
@@ -83,9 +91,15 @@ class SettingsFake(InstalledFake):
             )
         return matches
 
-    def assert_value(self, key: str, expected: Any) -> None:
+    @overload
+    def assert_value[T](self, key: Setting[T], expected: T) -> None: ...
+
+    @overload
+    def assert_value(self, key: str, expected: Any) -> None: ...
+
+    def assert_value(self, key: str | Setting[Any], expected: Any) -> None:
         """Assert the current effective value of ``key`` equals ``expected``."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         found, stored = self._store.peek(cleaned)
         if found:
             actual = stored

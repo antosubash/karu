@@ -451,3 +451,39 @@ async def test_vendor_asset_route_excluded_from_openapi(tmp_path: Any) -> None:
         asset_resp = await client.get("/vendor/demo/widget.js")
         assert asset_resp.status_code == 200
         assert "console.log('hi');" in asset_resp.text
+
+
+async def test_openapi_servers_defaults_to_app_url() -> None:
+    from karu.config import read_testing_env
+
+    def _api(router: Router) -> None:
+        router.get("/ping", _ok).name("api.ping")
+
+    env = read_testing_env({"APP_URL": "https://api.example.com/"})
+    app = App(
+        Options(
+            env=env,
+            routes=Routes(api=_api),
+            openapi=OpenAPIConfig(title="Demo API", version="1.0.0"),
+        )
+    )
+    async with TestClient(app) as client:
+        spec = (await client.get("/openapi.json")).assert_ok().json()
+        assert spec["servers"] == [{"url": "https://api.example.com"}]
+
+    from dataclasses import replace
+
+    def _clear_url(cfg: Any, _env: Any) -> Any:
+        return replace(cfg, app=replace(cfg.app, url=" / "))
+
+    empty_app = App(
+        Options(
+            env=read_testing_env(),
+            configure=_clear_url,
+            routes=Routes(api=_api),
+            openapi=OpenAPIConfig(title="Demo API", version="1.0.0"),
+        )
+    )
+    async with TestClient(empty_app) as client:
+        spec = (await client.get("/openapi.json")).assert_ok().json()
+        assert "servers" not in spec

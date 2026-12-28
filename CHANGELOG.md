@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **OpenAPI:** `/openapi.json` now defaults `servers` to `APP_URL` when `OpenAPIConfig.servers` is omitted, so generated Scalar/Swagger examples include a runnable host URL; `karu new --api` also annotates its scaffolded `/api/ping` and `/api/current-token` handlers with `@openapi(response=...)`.
+
 ## [0.0.11] - 2026-12-27
 
 ### Added

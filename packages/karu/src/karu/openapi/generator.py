@@ -412,6 +412,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         "info": info,
     }
     servers = _format_servers(cfg)
+    if not servers and (default_url := app.config.app.url.strip().rstrip("/")):
+        servers = [{"url": default_url}]
     if servers:
         doc["servers"] = servers
     if cfg.tags:

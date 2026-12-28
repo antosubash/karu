@@ -147,8 +147,17 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "app/handlers/current_tokens.py": (
         '"""The API token of the request, for clients to check theirs."""\n\n'
         "from __future__ import annotations\n\n"
+        "from datetime import datetime\n"
+        "from typing import TypedDict\n\n"
         "from karu.auth import current_token\n"
+        "from karu.openapi import openapi\n"
         "from karu.web import Request, Response, UnauthorizedError, json_response\n\n\n"
+        "class CurrentTokenPayload(TypedDict):\n"
+        '    """Details of the bearer token that signed the request in."""\n\n'
+        "    name: str\n"
+        "    scopes: list[str]\n"
+        "    expires_at: datetime | None\n\n\n"
+        "@openapi(response=CurrentTokenPayload)\n"
         "async def show(request: Request) -> Response:\n"
         '    """Return the token\'s name, scopes and expiry."""\n'
         "    del request\n"
@@ -162,7 +171,14 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "app/handlers/ping.py": (
         '"""The ping handler."""\n\n'
         "from __future__ import annotations\n\n"
+        "from typing import TypedDict\n\n"
+        "from karu.openapi import openapi\n"
         "from karu.web import Request, Response, json_response\n\n\n"
+        "class PingPayload(TypedDict):\n"
+        '    """Basic JSON health response."""\n\n'
+        "    status: str\n"
+        "    app: str\n\n\n"
+        "@openapi(response=PingPayload)\n"
         "async def show(request: Request) -> Response:\n"
         '    """Return a basic JSON health payload."""\n'
         "    del request\n"

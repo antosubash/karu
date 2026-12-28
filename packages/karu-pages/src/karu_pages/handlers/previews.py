@@ -27,7 +27,11 @@ async def show(request: Request) -> Response:
         page = await session.get(Page, page_id)
     if page is None:
         raise NotFoundError("Page was not found.")
-    return await render_page_response(page, preview=True)
+    return await render_page_response(
+        page,
+        preview=True,
+        preview_back_url=request.app.urls.route_path("pages.edit", page.id),
+    )
 
 
 async def store(request: Request) -> Response:

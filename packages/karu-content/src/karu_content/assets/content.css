@@ -68,6 +68,13 @@ input, select, textarea { font: inherit; }
 .kc-alert { padding: 0.65rem 0.9rem; margin-bottom: 1rem; border: 1px solid var(--kc-border); border-radius: var(--kc-radius); background: var(--kc-surface); }
 .kc-alert-ok { border-color: var(--kc-success); }
 .kc-alert-error { border-color: var(--kc-danger); }
+.kc-alert[data-kc-found] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
 .kc-alert[hidden] { display: none; }
 
 /* Reached by the Enter key alone. */
@@ -222,10 +229,14 @@ input, select, textarea { font: inherit; }
 .kc-hp { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .kc-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
 .kc-filters > .kc-input, .kc-filters > .kc-select { width: auto; flex: 1 1 12rem; max-width: 100%; }
-/* The box and its button stay on one line. */
-.kc-search { display: flex; gap: 0.5rem; flex: 1 1 14rem; max-width: 24rem; }
-.kc-search .kc-input { flex: 1; min-width: 0; }
+/* The box and its button stay on one line where there is room, and wrap on narrow screens. */
+.kc-search { display: flex; flex-wrap: wrap; gap: 0.5rem; flex: 1 1 18rem; max-width: 30rem; }
+.kc-search .kc-input { flex: 1 1 13rem; min-width: min(13rem, 100%); }
 .kc-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
+
+@media (min-width: 60.01rem) {
+  .kc-table .kc-actions { flex-wrap: nowrap; }
+}
 
 /* A wide table scrolls by itself, and the page doesn't. */
 @media (max-width: 60rem) {
@@ -268,7 +279,7 @@ input, select, textarea { font: inherit; }
 /* Pictures and tables of Markdown, and the studio's picture picker. */
 .kc-prose img { max-width: 100%; height: auto; }
 .kc-prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
-.kc-prose th, .kc-prose td { border: 1px solid var(--kc-border); padding: 0.35rem 0.6rem; }
+.kc-prose th, .kc-prose td { text-align: start; border: 1px solid var(--kc-border); padding: 0.35rem 0.6rem; }
 .kc-media { width: min(40rem, calc(100vw - 2rem)); background: var(--kc-surface); color: var(--kc-text); border: 1px solid var(--kc-border); border-radius: var(--kc-radius); }
 .kc-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.5rem; }
 .kc-media-grid button { padding: 0; border: 1px solid var(--kc-border); background: none; cursor: pointer; }

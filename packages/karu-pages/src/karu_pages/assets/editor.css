@@ -167,8 +167,11 @@ body.kp-editor-body {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
+.kp-topbar-left { flex-shrink: 0; }
+.kp-topbar-right { flex-shrink: 1; }
 .kp-logout-form { margin: 0; }
 .kp-brand {
   display: inline-flex;
@@ -221,6 +224,7 @@ body.kp-editor-body {
   gap: 0.75rem 1rem;
   margin-bottom: 1.25rem;
 }
+.kp-dash-header > :first-child { flex: 1 1 20rem; min-width: 0; }
 .kp-dash-header h1 { margin: 0 0 0.25rem; font-size: 1.6rem; }
 .kp-dash-header p { margin: 0; }
 
@@ -302,6 +306,7 @@ body.kp-editor-body {
   border-radius: var(--ui-radius);
 }
 .kp-empty-card h2 { margin: 0 0 0.4rem; }
+.kp-empty-card .kp-form-actions { justify-content: center; }
 
 /* Auth & Create Forms */
 .kp-auth-card,
@@ -803,6 +808,7 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
+  flex-shrink: 0;
 }
 .kp-inline-form {
   display: flex;
@@ -1076,6 +1082,10 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
 
 .kp-topbar,
 .kp-topbar-right { flex-wrap: wrap; }
+
+@media (max-width: 85rem) {
+  .kp-topnav { order: 2; flex-basis: 100%; }
+}
 
 @media (min-width: 64.0625rem) {
   .kp-editor[data-hide-palette="true"] .kp-palette,

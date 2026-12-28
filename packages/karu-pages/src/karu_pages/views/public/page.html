@@ -34,6 +34,7 @@
   {% if is_preview %}
   <div class="kp-preview-banner" role="status">
     <span>{{ preview_label or _("Preview mode") }} · {{ page_title }} ({{ _(page_status) }})</span>
+    {% if preview_back_url %}<a class="kp-preview-back" href="{{ preview_back_url }}">{{ _("Back to editor") }}</a>{% endif %}
   </div>
   {% endif %}
   {% if site_header %}

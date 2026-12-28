@@ -228,6 +228,11 @@ async def test_full_builder_lifecycle_save_render_preview_publish_and_delete(
         saved.assert_ok()
         assert saved.json()["title"] == "Spring Launch Updated"
 
+        preview_resp = await client.get(f"/builder/{page_id}/preview")
+        preview_resp.assert_ok()
+        assert "Back to editor" in preview_resp.text
+        assert f'href="/builder/{page_id}/edit"' in preview_resp.text
+
         # 8. Publish the page -> now live at /pages/spring-launch!
         published = await client.post(
             f"/builder/{page_id}/publish",

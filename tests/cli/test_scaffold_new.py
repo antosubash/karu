@@ -766,3 +766,15 @@ def test_pages_of_an_ssr_app_are_titled_after_the_brand(tmp_path: Path) -> None:
     )
     result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_titles.py"], target)
     assert result.returncode == 0, result.stdout
+
+
+def test_scaffolded_apps_configure_app_name(tmp_path: Path) -> None:
+    for name, is_api, is_jinja in (
+        ("my-react", False, False),
+        ("my-jinja", False, True),
+        ("my-api", True, False),
+    ):
+        target = scaffold_app(name, dest_dir=tmp_path, api=is_api, jinja=is_jinja)
+        bootstrap = (target / "app" / "bootstrap.py").read_text(encoding="utf-8")
+        assert f'name="{name}"' in bootstrap
+        assert "configure=_configure" in bootstrap

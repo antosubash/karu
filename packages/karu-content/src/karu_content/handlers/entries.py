@@ -325,6 +325,7 @@ async def store(request: Request) -> Response:
         await emit(EntryPublished(entry_id, collection.slug, new_slug, title))
     if body_format == "blocks":
         return redirect(address("entries.blocks.edit", entry_id), status=303)
+    request.session.flash("content_status", _("Published.") if publish_now else _("Saved."))
     return redirect(address("entries.edit", entry_id), status=303)
 
 
@@ -517,6 +518,9 @@ async def _after_saving(request: Request, entry_id: int, action: str) -> Respons
     actor_id, _actor_name = _actor_info()
     if action == "publish":
         await publish_entry(entry_id, actor_id=actor_id)
+        request.session.flash("content_status", _("Published."))
+    elif action == "unpublish":
+        request.session.flash("content_status", _("Unpublished."))
     elif action == "snapshot":
         await create_snapshot(entry_id, author_id=actor_id, reason="manual")
         request.session.flash("content_status", _("Snapshot saved."))
@@ -529,6 +533,8 @@ async def _after_saving(request: Request, entry_id: int, action: str) -> Respons
         return redirect(address("entries.blocks.edit", entry_id), status=303)
     elif action == "preview":
         return redirect(address("entry_previews.show", entry_id), status=303)
+    else:
+        request.session.flash("content_status", _("Saved."))
     return redirect(address("entries.edit", entry_id), status=303)
 
 

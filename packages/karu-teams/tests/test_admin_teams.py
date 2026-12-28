@@ -474,3 +474,9 @@ async def test_the_role_of_a_member_is_explained(client: Browser) -> None:
     team, _olga = await _team()
     page = (await client.get(f"/admin/teams/{team.slug}/members/new")).assert_ok()
     page.assert_see_text("Everything, also rename and delete the team.")
+
+
+async def test_team_detail_labels_id_in_uppercase(client: Browser) -> None:
+    team, _olga = await _team()
+    page = (await client.get(f"/admin/teams/{team.slug}")).assert_ok()
+    page.assert_see("<dt>ID</dt>").assert_dont_see("<dt>Id</dt>")

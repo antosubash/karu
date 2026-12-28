@@ -356,8 +356,8 @@ msgid "Skip to the content"
 msgstr "Ir al contenido"
 
 #: views/admin/teams/show.html
-msgid "Id"
-msgstr "Id"
+msgid "ID"
+msgstr "ID"
 
 #: views/admin/teams/index.html views/admin/teams/show.html
 msgid "Slug"

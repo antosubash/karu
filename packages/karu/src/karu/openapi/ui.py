@@ -81,6 +81,7 @@ def render_swagger_ui(*, title: str, spec_url: str) -> str:
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         '  <meta name="color-scheme" content="light dark">\n'
+        '  <link rel="icon" href="data:,">\n'
         f"  <title>{safe_title} - Swagger UI</title>\n"
         f'  <link rel="stylesheet" {_SWAGGER_CSS}>\n'
         "</head>\n"
@@ -119,6 +120,7 @@ def render_scalar_ui(*, title: str, spec_url: str) -> str:
         "<head>\n"
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '  <link rel="icon" href="data:,">\n'
         f"  <title>{safe_title} - API Reference</title>\n"
         "</head>\n"
         "<body>\n"

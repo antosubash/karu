@@ -186,6 +186,9 @@ input, select, textarea { font: inherit; }
 .kc-check input { width: 1.25rem; height: 1.25rem; }
 .kc-form-group > [data-kc-media-open] { margin-bottom: 0.5rem; }
 .kc-error { color: var(--kc-danger); font-size: 0.85rem; margin-top: 0.25rem; }
+.kc-form-group:has(.kc-error) input,
+.kc-form-group:has(.kc-error) textarea,
+.kc-form-group:has(.kc-error) select { border-color: var(--kc-danger); }
 
 .kc-btn {
   display: inline-flex;

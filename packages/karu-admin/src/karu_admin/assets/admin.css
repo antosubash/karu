@@ -246,6 +246,7 @@ button:hover, .button:hover { background: var(--main-hover); }
 button.quiet { color: inherit; background: var(--card); border-color: var(--field-line); }
 button.quiet:hover { background: var(--subtle); }
 button.danger { color: var(--on-bad); background: var(--bad); border-color: var(--bad); }
+a.danger { color: var(--bad); }
 .card button, .card .button { margin-block-start: 1.25rem; width: 100%; }
 
 .checklist { list-style: none; padding: 0; margin: 1rem 0; }
@@ -350,7 +351,7 @@ textarea { field-sizing: content; min-height: 7.5rem; resize: vertical; }
 
 .search { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
 .search label { margin: 0; align-self: center; }
-.search input:not([type="hidden"]) { flex: 1 1 12rem; }
+.search input:not([type="hidden"]) { flex: 1 1 9rem; min-width: 0; }
 .count, .crumb, .empty { color: var(--soft); }
 .crumb { margin: 0 0 .25rem; }
 

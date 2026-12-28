@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, overload
 
 from karu._internal.scope import require_app
 from karu.settings.builtin import builtin_settings
@@ -50,7 +50,15 @@ def _manager(fn_name: str) -> SettingsManager:
     return require_app(fn_name).settings
 
 
-async def get(key: str, default: Any = _UNSET) -> Any:
+@overload
+async def get[T](key: Setting[T], default: T = ...) -> T: ...
+
+
+@overload
+async def get(key: str, default: Any = _UNSET) -> Any: ...
+
+
+async def get(key: str | Setting[Any], default: Any = _UNSET) -> Any:
     """Return the current value of runtime setting ``key`` on the active App."""
     return await _manager("karu.settings.get()").get(key, default=default)
 
@@ -65,12 +73,20 @@ async def overrides() -> dict[str, Any]:
     return await _manager("karu.settings.overrides()").overrides()
 
 
-async def set(key: str, value: Any) -> Any:
+@overload
+async def set[T](key: Setting[T], value: T) -> T: ...
+
+
+@overload
+async def set(key: str, value: Any) -> Any: ...
+
+
+async def set(key: str | Setting[Any], value: Any) -> Any:
     """Validate and persist a runtime override for ``key`` on the active App."""
     return await _manager("karu.settings.set()").set(key, value)
 
 
-async def reset(key: str) -> None:
+async def reset(key: str | Setting[Any]) -> None:
     """Remove any stored override for ``key`` so it returns to its default."""
     await _manager("karu.settings.reset()").reset(key)
 

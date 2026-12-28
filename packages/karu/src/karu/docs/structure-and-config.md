@@ -210,21 +210,21 @@ Values that can change at runtime without restarting the application live in `ka
 from karu import Options, settings
 from karu.settings import Setting, settings_migration
 
+TRIAL_DAYS = Setting(key="billing.trial_days", default=14, description="Free trial length in days.")
+SITE_THEME = Setting(key="site.theme", default="light", choices=("light", "dark"))
+
 options = Options(
     migrations=(settings_migration(),),
-    settings=(
-        Setting(key="billing.trial_days", default=14, description="Free trial length in days."),
-        Setting(key="site.theme", default="light", choices=("light", "dark")),
-    ),
+    settings=(TRIAL_DAYS, SITE_THEME),
 )
 
 # Inside any request, job, command, or app.scope():
-days = await settings.get("billing.trial_days")
-await settings.set("billing.trial_days", 30)
-await settings.reset("billing.trial_days")
+days = await settings.get(TRIAL_DAYS)  # int
+await settings.set(TRIAL_DAYS, 30)
+await settings.reset(TRIAL_DAYS)
 ```
 
-Set `SETTINGS_STORE=database` and include `settings_migration()` in `Options.migrations` to persist overrides across restarts and worker processes. Reading an unset setting returns its default without writing to the database. Use `settings:list`, `settings:set <key> <value>`, and `settings:reset <key>` from the CLI, or edit them in `karu-admin` at `/admin/settings`. In tests, use `with client.settings() as fake:`.
+Passing the `Setting[T]` object preserves the value type for static type checkers; string keys (`await settings.get("billing.trial_days")`) are also accepted for dynamic lookups, the CLI, and admin panels. Set `SETTINGS_STORE=database` and include `settings_migration()` in `Options.migrations` to persist overrides across restarts and worker processes. Reading an unset setting returns its default without writing to the database. Use `settings:list`, `settings:set <key> <value>`, and `settings:reset <key>` from the CLI, or edit them in `karu-admin` at `/admin/settings`. In tests, use `with client.settings() as fake:`.
 
 ## Startup checks
 

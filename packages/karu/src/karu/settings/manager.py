@@ -5,7 +5,7 @@ from __future__ import annotations
 import weakref
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, overload
 
 from karu import dates as karu_dates
 from karu._internal.json import copy_value
@@ -15,7 +15,7 @@ from karu.settings.store import MemorySettingsStore
 from karu.settings.types import (
     Setting,
     SettingStore,
-    validate_setting_key,
+    resolve_setting_key,
     validate_setting_value,
 )
 
@@ -123,9 +123,9 @@ class SettingsManager:
         """Return sorted keys of all registered settings."""
         return sorted(self._definitions)
 
-    def definition(self, key: str) -> Setting[Any] | None:
+    def definition(self, key: str | Setting[Any]) -> Setting[Any] | None:
         """Return the ``Setting`` definition for ``key``, or ``None``."""
-        return self._definitions.get(validate_setting_key(key))
+        return self._definitions.get(resolve_setting_key(key))
 
     def definitions_snapshot(self) -> dict[str, Setting[Any]]:
         """Return a shallow copy of all registered setting definitions."""
@@ -181,11 +181,12 @@ class SettingsManager:
         if self._on_read is not None:
             self._on_read(key, _maybe_copy(value))
 
-    def drop_memo(self, key: str) -> None:
+    def drop_memo(self, key: str | Setting[Any]) -> None:
         """Remove ``key`` from the active UnitScope's memo."""
+        cleaned = resolve_setting_key(key)
         memo = self._memo(create=False)
         if memo is not None:
-            memo.pop(key, None)
+            memo.pop(cleaned, None)
 
     def _clear_unit_memo(self) -> None:
         unit = current_unit()
@@ -202,9 +203,15 @@ class SettingsManager:
         self._clear_unit_memo()
         self._invalidate_snapshot()
 
-    def cached(self, key: str) -> Any:
+    @overload
+    def cached[T](self, key: Setting[T]) -> T: ...
+
+    @overload
+    def cached(self, key: str) -> Any: ...
+
+    def cached(self, key: str | Setting[Any]) -> Any:
         """Synchronously return the memoized, snapshot, or in-memory value of ``key``."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         memo = self._memo(create=False)
         if memo is not None and cleaned in memo:
             return _maybe_copy(memo[cleaned])
@@ -222,9 +229,15 @@ class SettingsManager:
             raise KeyError(f"Unknown setting: {cleaned!r}.")
         return _maybe_copy(defn.default)
 
-    async def get(self, key: str, default: Any = _UNSET) -> Any:
+    @overload
+    async def get[T](self, key: Setting[T], default: T = ...) -> T: ...
+
+    @overload
+    async def get(self, key: str, default: Any = _UNSET) -> Any: ...
+
+    async def get(self, key: str | Setting[Any], default: Any = _UNSET) -> Any:
         """Return the current value of ``key`` (stored override or definition default)."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         memo = self._memo(create=True)
         if memo is not None and cleaned in memo:
             val = memo[cleaned]
@@ -277,9 +290,15 @@ class SettingsManager:
             self._snapshot_at = self._now()
         return {key: _maybe_copy(stored[key]) for key in sorted(self._definitions) if key in stored}
 
-    async def set(self, key: str, value: Any) -> Any:
+    @overload
+    async def set[T](self, key: Setting[T], value: T) -> T: ...
+
+    @overload
+    async def set(self, key: str, value: Any) -> Any: ...
+
+    async def set(self, key: str | Setting[Any], value: Any) -> Any:
         """Validate and persist an override for a defined setting."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         defn = self._definitions.get(cleaned)
         if defn is None:
             raise KeyError(f"Can't set {cleaned!r}: the app defines no such setting.")
@@ -294,9 +313,9 @@ class SettingsManager:
             memo[cleaned] = _maybe_copy(normalized)
         return _maybe_copy(normalized)
 
-    async def reset(self, key: str) -> None:
+    async def reset(self, key: str | Setting[Any]) -> None:
         """Delete any stored override for ``key`` so it falls back to its default."""
-        cleaned = validate_setting_key(key)
+        cleaned = resolve_setting_key(key)
         if cleaned not in self._definitions:
             raise KeyError(f"Can't reset {cleaned!r}: the app defines no such setting.")
         await self._store.delete(cleaned)

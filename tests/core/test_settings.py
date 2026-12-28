@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import assert_type
+
 import pytest
 
 from karu import App, Options, Registrar, StartupError, db, settings
@@ -245,3 +247,67 @@ async def test_settings_cli_commands() -> None:
         res = await client.command().run("settings:set", "app.name", "Oops")
         assert res.exit_code == 1
         assert "SETTINGS_STORE=database" in res.output
+
+
+async def test_typed_setting_objects_on_manager_facade_and_fake() -> None:
+    trial = Setting(key="billing.trial_days", default=14)
+    theme = Setting(key="site.theme", default="light", choices=("light", "dark"))
+    unregistered = Setting(key="billing.grace_days", default=3)
+
+    app = App(
+        Options(
+            env=read_testing_env(),
+            settings=(trial, theme),
+        )
+    )
+    async with TestClient(app) as client:
+        async with app.scope():
+            days = await settings.get(trial)
+            assert_type(days, int)
+            assert days == 14
+
+            updated = await settings.set(trial, 30)
+            assert_type(updated, int)
+            assert updated == 30
+            assert_type(await settings.get(trial), int)
+            assert await settings.get(trial) == 30
+
+            cached_days = app.settings.cached(trial)
+            assert_type(cached_days, int)
+            assert cached_days == 30
+
+            assert app.settings.definition(trial) == trial
+            app.settings.drop_memo(trial)
+
+            await settings.reset(trial)
+            assert await settings.get(trial) == 14
+
+            current_theme = await app.settings.get(theme)
+            assert_type(current_theme, str)
+            assert current_theme == "light"
+            new_theme = await app.settings.set(theme, "dark")
+            assert_type(new_theme, str)
+            assert new_theme == "dark"
+            await app.settings.reset(theme)
+            assert await app.settings.get(theme) == "light"
+
+            # Unregistered Setting[T] still respects registration and optional fallback default
+            with pytest.raises(KeyError, match="Unknown setting"):
+                await settings.get(unregistered)
+            fallback = await settings.get(unregistered, default=7)
+            assert_type(fallback, int)
+            assert fallback == 7
+            with pytest.raises(KeyError, match="defines no such setting"):
+                await settings.set(unregistered, 5)
+            with pytest.raises(KeyError, match="defines no such setting"):
+                await settings.reset(unregistered)
+
+        # SettingsFake accepts Setting[T] on set, reset, assert_read, and assert_value
+        with client.settings() as fake:
+            fake.set(trial, 45)
+            fake.assert_value(trial, 45)
+            async with app.scope():
+                assert await settings.get(trial) == 45
+            fake.assert_read(trial, times=1)
+            fake.reset(trial)
+            fake.assert_value(trial, 14)

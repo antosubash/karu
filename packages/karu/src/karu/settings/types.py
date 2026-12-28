@@ -15,6 +15,7 @@ __all__ = [
     "SettingStore",
     "parse_setting_input",
     "register_setting_definition",
+    "resolve_setting_key",
     "validate_setting_key",
     "validate_setting_value",
 ]
@@ -36,6 +37,13 @@ def validate_setting_key(key: str) -> str:
     return cleaned
 
 
+def resolve_setting_key(key: str | Setting[Any]) -> str:
+    """Return the validated string key for a ``str`` or ``Setting`` definition."""
+    if isinstance(key, Setting):
+        return key.key
+    return validate_setting_key(key)
+
+
 @dataclass(frozen=True, slots=True)
 class Setting[T]:
     """Typed definition of a runtime-editable application setting."""
@@ -46,7 +54,7 @@ class Setting[T]:
     description: str = ""
     group: str = ""
     choices: tuple[Any, ...] = ()
-    validator: Callable[[Any], Any] | None = None
+    validator: Callable[[T], Any] | None = None
     secret: bool = False
 
     def __post_init__(self) -> None:

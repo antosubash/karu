@@ -143,7 +143,7 @@ router.post("/entries", store).openapi(response=Entry)  # documented as 201 with
 
 **Response bodies.** A handler returns a `Response`, which doesn't say what is in it, so unless you declare a model, such as with `.openapi(response=Model)`, a success response is listed without a body and a generated client has no type for it. A route that answers with `ai.chat()` needs nothing declared: its request body and its event stream are described.
 
-**Names.** The `operationId` is the route's name (`api.v1.entries.store` becomes `api_v1_entries_store`), and generated clients use it for their function names. The default tag is the part before the action in the name (`entries`), or the first path segment after `api` and the version. Summaries and descriptions come from docstrings. Set `servers` on `OpenAPIConfig` if the API is not on the host that serves the document.
+**Names.** The `operationId` is the route's name (`api.v1.entries.store` becomes `api_v1_entries_store`), and generated clients use it for their function names. The default tag is the part before the action in the name (`entries`), or the first path segment after `api` and the version. Summaries and descriptions come from docstrings. `servers` defaults to `APP_URL` when set; pass `servers` on `OpenAPIConfig` to list other or additional hosts.
 
 - Request bodies with an `UploadedFile` field are documented as `multipart/form-data`. Response schemas use the keys that `json_response()` sends: field names, not aliases, plus computed fields.
 - The document is built on the first request and kept. Routes that share a method and path but differ by domain can't both appear, so the first one is used and a warning names the path.

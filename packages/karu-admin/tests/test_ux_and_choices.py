@@ -146,17 +146,17 @@ async def test_form_ux_textarea_booleans_fk_labels_and_file_accept() -> None:
             re.S,
         )
         assert published_select is not None
-        assert '<option value=""></option>' not in published_select.group(1)
+        assert '<option value="">' not in published_select.group(1)
         assert '<option value="false" selected>No</option>' in published_select.group(1)
         page.assert_dont_see("optional, otherwise No")
-        # Nullable boolean still offers a blank option and optional hint.
+        # Nullable boolean still offers a placeholder option and optional hint.
         featured_select = re.search(
             r'<select id="field-featured" name="featured"[^>]*>(.*?)</select>',
             page.text,
             re.S,
         )
         assert featured_select is not None
-        assert '<option value=""></option>' in featured_select.group(1)
+        assert '<option value="">Choose…</option>' in featured_select.group(1)
         # Linked FK strips trailing _id; unlinked *_id keeps it.
         page.assert_see('<label for="field-writer_id">Writer')
         page.assert_see('<label for="field-external_id">External id')
@@ -221,6 +221,7 @@ async def test_overview_hides_inaccessible_resources_from_quick_links() -> None:
 async def test_resource_choices_render_validate_and_display_labels() -> None:
     async with _panel(Resource(Writer), _articles_resource()) as client:
         form = (await client.get("/admin/data/articles/new")).assert_ok()
+        form.assert_see('<option value="">Choose…</option>')
         form.assert_see('<option value="draft">Draft</option>')
         form.assert_see('<option value="published">Published</option>')
         form.assert_see('<option value="news_post">News post</option>')
@@ -248,6 +249,28 @@ async def test_resource_choices_render_validate_and_display_labels() -> None:
 
         listing = (await client.get("/admin/data/articles")).assert_ok()
         listing.assert_see_text("Published").assert_see_text("Deep dive")
+        listing.assert_see(">ID<")
+
+
+async def test_setup_locked_and_create_accessibility_polish() -> None:
+    from urllib.parse import urlsplit
+
+    from admin_app import Browser, app_options
+
+    from karu_admin.setup import setup_url
+
+    async with Browser(app_options(AdminPackage())) as client, client.refresh_database():
+        locked = (await client.get("/admin/setup")).assert_ok()
+        locked.assert_see(
+            '<pre class="code-block"><code>karu admin:grant &lt;email&gt;</code></pre>'
+        )
+        locked.assert_see('<p class="card-foot"><a href="/">Back to site</a></p>')
+
+        parts = urlsplit(setup_url(client.app))
+        await client.get(f"{parts.path}?{parts.query}")
+        create = (await client.get("/admin/setup")).assert_ok()
+        create.assert_see('aria-describedby="password-hint"')
+        create.assert_see('id="password-hint"')
 
 
 @pytest.mark.parametrize(

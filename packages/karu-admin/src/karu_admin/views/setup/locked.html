@@ -9,7 +9,9 @@
   {% endif %}
   <p>{{ _("Nobody can use this panel yet. To prove that you run this app, open the setup link from the server:") }}</p>
   <pre class="code-block"><code>karu admin:setup</code></pre>
-  <p class="status">{{ _("Or let an existing user in with:") }} <code>karu admin:grant &lt;email&gt;</code></p>
+  <p class="status">{{ _("Or let an existing user in with:") }}</p>
+  <pre class="code-block"><code>karu admin:grant &lt;email&gt;</code></pre>
   <p class="hint">{{ _("A setup link works once and expires after 30 minutes.") }}</p>
+  <p class="card-foot"><a href="/">{{ _("Back to site") }}</a></p>
 </main>
 {% endblock %}

@@ -530,4 +530,7 @@ def _points_to(column: InstrumentedAttribute[Any], by_table: dict[sa.Table, str]
 
 
 def _label(name: str) -> str:
-    return name.replace("_", " ").strip().capitalize()
+    cleaned = name.replace("_", " ").strip()
+    if cleaned.lower() == "id":
+        return "ID"
+    return cleaned.capitalize()

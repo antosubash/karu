@@ -365,4 +365,4 @@ async def rows_of(model: type[Any]) -> list[Any]:
 def offered(html: str, name: str) -> list[str]:
     """Return what a list in the form offers."""
     found = re.search(rf'<select id="field-{name}".*?</select>', html, re.DOTALL)
-    return re.findall(r"<option[^>]*>([^<]+)</option>", found[0]) if found else []
+    return re.findall(r'<option value="[^"]+"[^>]*>([^<]+)</option>', found[0]) if found else []

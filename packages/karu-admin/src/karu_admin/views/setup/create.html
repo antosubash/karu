@@ -41,8 +41,8 @@
       value="{{ values.get('email', '') }}"{% if problems.get("email") %} aria-invalid="true" aria-describedby="problem-email"{% endif %}>
     {% if problems.get("email") %}<p class="wrong" id="problem-email">{{ problems["email"] }}</p>{% endif %}
     <label for="password">{{ _("Password") }}</label>
-    <input id="password" name="password" type="password" autocomplete="new-password" required{% if problems.get("password") %} aria-invalid="true" aria-describedby="problem-password"{% endif %}>
-    <p class="hint">{{ _("At least 8 characters.") }}</p>
+    <input id="password" name="password" type="password" autocomplete="new-password" required{% if problems.get("password") %} aria-invalid="true" aria-describedby="problem-password password-hint"{% else %} aria-describedby="password-hint"{% endif %}>
+    <p class="hint" id="password-hint">{{ _("At least 8 characters.") }}</p>
     {% if problems.get("password") %}<p class="wrong" id="problem-password">{{ problems["password"] }}</p>{% endif %}
     <label for="password-confirmation">{{ _("Password again") }}</label>
     <input id="password-confirmation" name="password_confirmation" type="password" autocomplete="new-password" required{% if problems.get("password_confirmation") %} aria-invalid="true" aria-describedby="problem-password-confirmation"{% endif %}>

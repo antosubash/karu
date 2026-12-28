@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
+
 ### Changed
 
 - **OpenAPI:** `/openapi.json` now defaults `servers` to `APP_URL` when `OpenAPIConfig.servers` is omitted, so generated Scalar/Swagger examples include a runnable host URL; `karu new --api` also annotates its scaffolded `/api/ping` and `/api/current-token` handlers with `@openapi(response=...)`.
+
+### Fixed
+
+- **Workflows:** the `QUEUE_DRIVER=sync` warning now logs via `app.logger` when the app starts serving rather than during `App()` construction, so CLI commands like `docs:search`, `make:*`, and `openapi:export` no longer print it to output.
+- **Content:** Content Studio now composes collection and status filter pills, adds a *Back to site* header link, shows `—` for draft newsletter issues in the *Delivered* column, left-aligns Markdown tables, keeps draft-recovery buttons grouped, and widens the backup note input so its placeholder isn't truncated.
+- **Page builder:** fixed mobile horizontal overflow in the `/builder` topbar, kept desktop topbar actions aligned on the top row, centered empty-state buttons and aligned header button order on `/builder/chrome`, and added a *Back to editor* link to the draft preview banner.
+- **Admin:** format `id` column labels as `ID` instead of `Id`, show a `Choose…` placeholder option on empty `<select>` fields, align the read-only tenant owner summary with the edit form width, add a *Back to site* link and code-block formatting on the `/admin/setup` onboarding page, and link the password length hint via `aria-describedby`.
 
 ## [0.0.11] - 2026-12-27
 

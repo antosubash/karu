@@ -27,6 +27,7 @@
         </nav>
       </div>
       <div class="kc-actions">
+        <a class="kc-btn" href="/">{{ _("Back to site") }}</a>
         {% if has_pages and pages_url %}<a class="kc-btn" href="{{ pages_url }}">{{ _("Page Builder") }}</a>{% endif %}
         {% if admin_url %}<a class="kc-btn" href="{{ admin_url }}">{{ _("Admin") }}</a>{% endif %}
         <form method="post" data-pwa-logout action="{{ route('content.logout') }}" class="kc-inline-form">

@@ -8,7 +8,7 @@
 {% if note %}<p class="notice">{{ note }}</p>{% endif %}
 {% for problem in problems %}<p class="problem" role="alert">{{ problem }}</p>{% endfor %}
 {% if asks_tenant %}<p>{{ _("First say whose record it is. The choices in the rest of the form depend on it.") }}</p>{% endif %}
-{% if owner %}<dl class="record"><div><dt>{{ _(owner.label) }}</dt><dd>{{ owner.text }}</dd></div></dl>{% endif %}
+{% if owner %}<dl class="record owner-summary"><div><dt>{{ _(owner.label) }}</dt><dd>{{ owner.text }}</dd></div></dl>{% endif %}
 <form class="edit" method="{{ 'get' if asks_tenant else 'post' }}" action="{{ send_to }}"{% if inputs | selectattr("kind", "equalto", "file") | list %} enctype="multipart/form-data"{% endif %}>
   {% if not asks_tenant %}{{ csrf_field() }}{% endif %}
   {% if marks.value %}<input type="hidden" name="{{ marks.name }}" value="{{ marks.value }}">{% endif %}
@@ -18,7 +18,7 @@
   <label for="{{ id }}">{{ _(item.label) }}{% if item.optional_hint %} <span class="optional">{{ _("optional, otherwise {value}", value=item.otherwise) if item.otherwise else _("optional") }}</span>{% endif %}</label>
   {% if item.kind == "choice" %}
   <select {{ common }}>
-    {% if (not item.required and item.nullable) or item.value not in item.choices %}<option value=""></option>{% endif %}
+    {% if (not item.required and item.nullable) or item.value not in item.choices %}<option value="">{{ _("Choose…") }}</option>{% endif %}
     {% for value, name in item.choices.items() %}
     <option value="{{ value }}"{% if value == item.value %} selected{% endif %}>{{ name }}</option>
     {% endfor %}

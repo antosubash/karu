@@ -510,7 +510,14 @@ async def test_shareable_signed_preview_snapshot_preview_sitemap_and_homepage() 
         # Sign out -> anonymous stakeholder can view signed preview, tampered signature is 403!
         logout_csrf = _csrf((await client.get("/builder")).text)
         await client.post("/builder/logout", data={"_token": logout_csrf})
-        (await client.get(signed_url)).assert_ok().assert_see("Secret Draft").assert_see("noindex")
+        signed_resp = (
+            (await client.get(signed_url))
+            .assert_ok()
+            .assert_see("Secret Draft")
+            .assert_see("noindex")
+        )
+        assert "Back to editor" not in signed_resp.text
+        assert f"/builder/{draft_id}/edit" not in signed_resp.text
         (await client.get(signed_url + "tampered")).assert_status(403)
 
 

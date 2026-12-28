@@ -1195,7 +1195,6 @@ msgstr "Estas conexiones no pueden decir qué hay en espera: {names}"
 #, python-brace-format
 msgid "These connections don't answer: {names}"
 msgstr "Estas conexiones no responden: {names}"
-
 #: views/settings/index.html
 msgid "A change here is lost when the app restarts, and other processes don't see it. Set SETTINGS_STORE=database."
 msgstr "Un cambio aquí se pierde al reiniciar la aplicación y otros procesos no lo ven. Configura SETTINGS_STORE=database."
@@ -1257,3 +1256,7 @@ msgstr "La aplicación no tiene ajustes en tiempo de ejecución."
 #: views/settings/index.html
 msgid "Value"
 msgstr "Valor"
+
+#: views/records/form.html
+msgid "Choose…"
+msgstr "Elegir…"

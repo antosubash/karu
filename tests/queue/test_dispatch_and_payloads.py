@@ -592,3 +592,19 @@ def test_job_timeouts_and_connection_reservations_must_be_positive() -> None:
         job(timeout=0)(Step)
     assert RedisQueueConnection(retry_after=0).problems("audit")
     assert RedisQueueConnection(retry_after=5).problems("audit") == []
+
+
+async def test_top_level_queue_dispatch_helpers() -> None:
+    from karu import ScopeError, queue
+
+    with pytest.raises(ScopeError, match=r"karu\.queue\.dispatch"):
+        await queue.dispatch(Step("outside"))
+
+    app = _app({"QUEUE_DRIVER": "memory"})
+    async with app, app.scope():
+        envelope = await queue.dispatch(Step("via-top-level"), queue="emails")
+        assert envelope is not None
+        assert envelope.queue == "emails"
+        assert envelope.payload["name"] == "via-top-level"
+        await queue.dispatch_sync(Step("via-sync"))
+        assert ran == ["via-sync"]

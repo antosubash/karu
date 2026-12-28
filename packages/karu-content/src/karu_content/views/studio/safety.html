@@ -10,6 +10,8 @@
 <div class="kc-alert" data-kc-found hidden role="alert">
   <span>{{ _("This browser has changes that were not saved, from") }} <time></time>.</span>
   <span data-kc-stale hidden>{{ _("It was saved since then, and restoring replaces that.") }}</span>
-  <button type="button" class="kc-btn kc-btn-primary" data-kc-restore>{{ _("Restore my changes") }}</button>
-  <button type="button" class="kc-btn" data-kc-discard>{{ _("Discard them") }}</button>
+  <span class="kc-actions">
+    <button type="button" class="kc-btn kc-btn-primary" data-kc-restore>{{ _("Restore my changes") }}</button>
+    <button type="button" class="kc-btn" data-kc-discard>{{ _("Discard them") }}</button>
+  </span>
 </div>

@@ -2096,3 +2096,7 @@ msgstr "Enlaces a la misma página en sus otros idiomas. Aparecen cuando se publ
 
 msgid "Readers see links to this page's other published languages here."
 msgstr "Quienes leen ven aquí enlaces a los otros idiomas publicados de esta página."
+
+msgid "Back to editor"
+msgstr "Volver al editor"
+

@@ -300,3 +300,36 @@ def test_the_unreachable_warning_says_what_the_server_said() -> None:
 )
 def test_the_unreachable_warning_never_quotes_a_url(message: str) -> None:
     assert _reason(ValueError(message)) == "ValueError"
+
+
+async def test_workflows_on_sync_queue_warn_at_serve_not_init(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from karu.crypt import generate_key
+    from karu.workflow import Workflow, WorkflowContext
+
+    class _DemoWorkflow(Workflow):
+        name = "demo_wf"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, str]) -> dict[str, str]:
+            return payload
+
+    caplog.set_level(logging.WARNING)
+    app = App(
+        Options(
+            env=Env(
+                {"APP_ENV": "local", "APP_KEY": generate_key(), "QUEUE_DRIVER": "sync"},
+                root=tmp_path,
+            ),
+            base_path=tmp_path,
+            workflows=(_DemoWorkflow,),
+        )
+    )
+    # Constructing the app (e.g. for docs:search / openapi:export) stays quiet.
+    assert not any("QUEUE_DRIVER=sync" in rec.getMessage() for rec in caplog.records)
+
+    logger = _Logger()
+    app.logger = logger
+    warn_risky_settings(app)
+    assert [event for event, _ in logger.events] == ["workflow.sync_queue"]
+    await app.close()

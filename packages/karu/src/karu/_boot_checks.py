@@ -273,6 +273,12 @@ def _risks(app: Any) -> Iterator[tuple[str, str]]:
             "APP_KEY is empty, so encrypted columns, cookies and signed URLs will fail. "
             "Run `karu key:generate`.",
         )
+    if getattr(app, "_workflow_classes", ()) and cfg.queue.driver == "sync":
+        yield (
+            "workflow.sync_queue",
+            "Workflows can't sleep or wait for a step's retry on QUEUE_DRIVER=sync: they stay "
+            "waiting until workflow:recover runs. Set QUEUE_DRIVER to database or redis.",
+        )
     if env_name in _LOCAL_ENVS:
         return
     if app.options.session_store is None and not cfg.session.secure:

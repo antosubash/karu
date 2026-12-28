@@ -149,9 +149,21 @@ async def test_workflow_ids_are_never_cut() -> None:
 async def test_workflows_on_the_sync_queue_warn_at_boot(
     driver: str, warned: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
+    from karu._boot_checks import warn_risky_settings
+
+    events: list[tuple[str, str]] = []
+
+    class _Sink:
+        def warning(self, event: str, **kwargs: Any) -> None:
+            events.append((event, str(kwargs.get("detail", ""))))
+
     env = read_testing_env({"QUEUE_DRIVER": driver, "APP_ENV": "local", "APP_DEBUG": "true"})
-    App(Options(env=env, workflows=(Noop,)))
-    assert ("can't sleep" in caplog.text) is warned
+    app = App(Options(env=env, workflows=(Noop,)))
+    assert "can't sleep" not in caplog.text
+    app.logger = _Sink()
+    warn_risky_settings(app)
+    assert any(ev == "workflow.sync_queue" and "can't sleep" in msg for ev, msg in events) is warned
+    await app.close()
 
 
 def test_a_failed_job_is_summed_up_by_its_error_without_terminal_codes() -> None:

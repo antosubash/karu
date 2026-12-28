@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
+
 ### Changed
 
 - **OpenAPI:** `/openapi.json` now defaults `servers` to `APP_URL` when `OpenAPIConfig.servers` is omitted, so generated Scalar/Swagger examples include a runnable host URL; `karu new --api` also annotates its scaffolded `/api/ping` and `/api/current-token` handlers with `@openapi(response=...)`.
+
+### Fixed
+
+- **Workflows:** the `QUEUE_DRIVER=sync` warning now logs via `app.logger` when the app starts serving rather than during `App()` construction, so CLI commands like `docs:search`, `make:*`, and `openapi:export` no longer print it to output.
 
 ## [0.0.11] - 2026-12-27
 

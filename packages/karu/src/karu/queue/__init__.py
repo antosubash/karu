@@ -77,6 +77,29 @@ _LAZY_DB_EXPORTS = MappingProxyType(
 )
 
 
+async def dispatch(
+    job_obj: Any,
+    *,
+    queue: str | None = None,
+    delay: float | None = None,
+    connection: str | None = None,
+    after_commit: bool | None = None,
+) -> JobEnvelope | None:
+    """Dispatch a job onto the current application's queue."""
+    return await require_app("karu.queue.dispatch").queue.dispatch(
+        job_obj,
+        queue=queue,
+        delay=delay,
+        connection=connection,
+        after_commit=after_commit,
+    )
+
+
+async def dispatch_sync(job_obj: Any, *, queue: str | None = None) -> Any:
+    """Run a job immediately in the current application's queue scope."""
+    return await require_app("karu.queue.dispatch_sync").queue.dispatch_sync(job_obj, queue=queue)
+
+
 # Hidden from type checkers, which would read any name as ``Any``.
 if not TYPE_CHECKING:
 
@@ -141,6 +164,8 @@ __all__ = [
     "Worker",
     "create_queue_tables",
     "current_app",
+    "dispatch",
+    "dispatch_sync",
     "escape_redis_glob",
     "execute_envelope",
     "job",

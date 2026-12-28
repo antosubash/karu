@@ -19,13 +19,14 @@ import gc
 import os
 import shutil
 import sys
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
 import pytest
 
-from karu.process import PendingProcess, ProcessTimeoutError, handle, runner
+from karu.process import PendingProcess, ProcessTimeoutError
 from karu.process.handle import _spawn_atomically
 
 pytestmark = pytest.mark.skipif(
@@ -106,29 +107,46 @@ async def test_cancel_during_spawn_at_any_point_leaks_nothing(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     marker = tmp_path / "ran"
-    # How each reaped child ended, to tell a lost SIGTERM from a child nobody killed (issue 368).
-    ended: list[int | None] = []
-    reap = handle._terminate_and_reap
+    spawned: list[asyncio.subprocess.Process] = []
+    spawn_raw = PendingProcess._spawn_raw
 
-    async def note(proc: asyncio.subprocess.Process) -> None:
-        await reap(proc)
-        ended.append(proc.returncode)
+    async def track(
+        self: PendingProcess, command: str | tuple[str, ...], *, capture: bool
+    ) -> asyncio.subprocess.Process:
+        proc = await spawn_raw(self, command, capture=capture)
+        spawned.append(proc)
+        return proc
 
-    monkeypatch.setattr(handle, "_terminate_and_reap", note)
-    monkeypatch.setattr(runner, "_terminate_and_reap", note)
+    monkeypatch.setattr(PendingProcess, "_spawn_raw", track)
     with _capture_unraisable() as seen:
         for offset in range(30):
-            task = asyncio.create_task(PendingProcess().shell(f"sleep 0.3 && touch {marker}"))
+            task = asyncio.create_task(PendingProcess().shell(f"sleep 60 && touch {marker}"))
             for _ in range(offset):
                 await asyncio.sleep(0)
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            (outcome,) = await asyncio.gather(task, return_exceptions=True)
+            assert isinstance(outcome, asyncio.CancelledError), f"offset={offset}: {outcome!r}"
             pending = [t for t in asyncio.all_tasks() if "_connect_pipes" in repr(t)]
             assert pending == []
-        await asyncio.sleep(0.5)
         gc.collect()
         await asyncio.sleep(0)
         gc.collect()
     assert [s for s in seen if "unclosed" in s] == []
-    # Every cancelled child was killed, none ran to completion.
-    assert not marker.exists(), f"the reaped children ended with {ended}"
+    assert spawned, "expected at least one subprocess to spawn across the cancellation offsets"
+    # Every spawned child was killed by signal, and its entire process group is gone.
+    for proc in spawned:
+        assert proc.returncode is not None and proc.returncode < 0, (
+            f"pid={proc.pid} ended with {proc.returncode}"
+        )
+    alive = {proc.pid for proc in spawned}
+    deadline = time.monotonic() + 1.0
+    while alive and time.monotonic() < deadline:
+        for pid in list(alive):
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                alive.discard(pid)
+        if alive:
+            await asyncio.sleep(0.01)
+    assert alive == set(), f"process groups still alive after cancellation: {sorted(alive)}"
+    assert not marker.exists()

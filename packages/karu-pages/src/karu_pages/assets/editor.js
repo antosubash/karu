@@ -463,6 +463,7 @@
   function openDrawer(name) {
     if (!editorEl) return;
     editorEl.dataset.drawer = name;
+    if (name === "palette" && paletteListEl) paletteListEl.scrollTop = 0;
     for (const btn of document.querySelectorAll("[data-drawer]")) {
       if (btn !== editorEl) {
         btn.setAttribute("aria-expanded", btn.dataset.drawer === name ? "true" : "false");

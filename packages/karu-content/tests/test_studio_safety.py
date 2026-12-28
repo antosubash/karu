@@ -471,3 +471,77 @@ async def test_the_studio_links_back_to_the_admin_panel() -> None:
         await create_user(client)
         await sign_in(client)
         (await client.get("/content-studio/")).assert_ok().assert_see('href="/admin">Admin</a>')
+
+
+async def test_preview_does_not_leak_saved_banner_and_publish_unpublish_flash_status() -> None:
+    async with Browser(app_options()) as client, client.refresh_database():
+        await create_user(client)
+        token = await sign_in(client)
+        entry_id = await create_entry_via_studio(
+            client, token, collection_slug="articles", title="Draft Note", publish=False
+        )
+        # Consume the initial Saved. flash from creation.
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_see("Saved.")
+
+        # Clicking Preview saves and redirects to preview, and must not leak Saved. onto New entry.
+        (
+            await client.post(
+                f"/content-studio/entries/{entry_id}",
+                data={
+                    "_token": token,
+                    "title": "Draft Note",
+                    "slug": "draft-note",
+                    "body_format": "markdown",
+                    "body_markdown": "Body",
+                    "action": "preview",
+                },
+            )
+        ).assert_redirect(f"/content-studio/entries/{entry_id}/preview")
+        (await client.get(f"/content-studio/entries/{entry_id}/preview")).assert_ok()
+        (
+            await client.get("/content-studio/entries/new?collection=articles")
+        ).assert_ok().assert_dont_see("Saved.")
+
+        # Publish flashes Published., Unpublish flashes Unpublished.
+        await client.post(
+            f"/content-studio/entries/{entry_id}",
+            data={
+                "_token": token,
+                "title": "Draft Note",
+                "slug": "draft-note",
+                "body_format": "markdown",
+                "body_markdown": "Body",
+                "action": "publish",
+            },
+        )
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_see("Published.")
+
+        await client.post(
+            f"/content-studio/entries/{entry_id}",
+            data={
+                "_token": token,
+                "title": "Draft Note",
+                "slug": "draft-note",
+                "body_format": "markdown",
+                "body_markdown": "Body",
+                "action": "unpublish",
+            },
+        )
+        (await client.get(f"/content-studio/entries/{entry_id}/edit")).assert_see(
+            "Unpublished."
+        ).assert_dont_see("Saved.")
+
+        # Newsletter issue create flashes Saved., while preview does not leak Saved.
+        created = await client.post(
+            "/content-studio/issues",
+            data={"_token": token, "subject": "Weekly", "body_markdown": "Hi"},
+        )
+        issue_edit = created.headers["location"]
+        (await client.get(issue_edit)).assert_ok().assert_see("Saved.")
+        issue_update = issue_edit.removesuffix("/edit")
+        previewed = await client.post(
+            issue_update,
+            data={"_token": token, "subject": "Weekly", "body_markdown": "Hi", "action": "preview"},
+        )
+        (await client.get(previewed.headers["location"])).assert_ok()
+        (await client.get("/content-studio/issues/new")).assert_ok().assert_dont_see("Saved.")

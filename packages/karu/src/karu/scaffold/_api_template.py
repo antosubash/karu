@@ -81,9 +81,10 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} headless JSON API."""\n\n'
         "from __future__ import annotations\n\n"
+        "from dataclasses import replace\n"
         "from pathlib import Path\n\n"
         "from karu import App, Options, Registrar, Routes\n"
-        "from karu.config import Env\n\n"
+        "from karu.config import Config, Env\n\n"
         "from app.commands import COMMANDS, schedule\n"
         "from app.database.migrations import MIGRATIONS\n"
         "from app.database.seeders import SEEDERS\n"
@@ -93,6 +94,9 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "from app.services import Services\n\n"
         '__all__ = ["APP_ROOT", "create_app", "create_options"]\n\n'
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
+        "def _configure(cfg: Config, env: Env) -> Config:\n"
+        "    del env\n"
+        '    return replace(cfg, app=replace(cfg.app, name="{{app_name}}"))\n\n\n'
         "def register(registrar: Registrar) -> None:\n"
         '    """Add shared services and broadcast channels after all packages have registered."""\n'
         "    registrar.services(Services.build(registrar.env))\n"
@@ -105,10 +109,12 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "    #\n"
         "    #   from karu.middleware import ConvertEmptyStrings, MiddlewareStacks, TrimStrings\n"
         "    #\n"
-        "    #   def configure_middleware(stacks: MiddlewareStacks) -> None:\n"
+        "    #   def configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
+        "    #       del cfg\n"
         "    #       stacks.global_.remove(TrimStrings).remove(ConvertEmptyStrings)\n"
         "    return Options(\n"
         "        env=env,\n"
+        "        configure=_configure,\n"
         "        base_path=APP_ROOT,\n"
         '        routes=Routes(web=None, api=api.register, ready="/ready"),\n'
         "        register=register,\n"

@@ -824,6 +824,12 @@ msgstr "{n} fallidos"
 msgid "Saved."
 msgstr "Guardado."
 
+msgid "Published."
+msgstr "Publicado."
+
+msgid "Unpublished."
+msgstr "Despublicado."
+
 msgid "No entries match."
 msgstr "Ninguna entrada coincide."
 

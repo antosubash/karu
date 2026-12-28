@@ -28,3 +28,10 @@ def test_scalar_leaves_out_its_makers_tools() -> None:
         "hideClientButton": True,
         "telemetry": False,
     }
+
+
+def test_openapi_ui_pages_include_inline_favicon() -> None:
+    swagger = render_swagger_ui(title="Shop", spec_url="/openapi.json")
+    scalar = render_scalar_ui(title="Shop", spec_url="/openapi.json")
+    assert '<link rel="icon" href="data:,">' in swagger
+    assert '<link rel="icon" href="data:,">' in scalar

@@ -97,8 +97,10 @@
   <div class="kp-workspace">
     <aside id="kp-palette" class="kp-palette" aria-label="{{ _('Components') }}">
       <div class="kp-panel-head">
-        <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm kp-drawer-close" data-drawer-close>{{ _("Close") }}</button>
-        <h2>{{ _("Components") }}</h2>
+        <div class="kp-panel-head-row">
+          <h2>{{ _("Components") }}</h2>
+          <button type="button" class="kp-ui-btn kp-ui-btn-ghost kp-ui-btn-sm kp-drawer-close" data-drawer-close>{{ _("Close") }}</button>
+        </div>
         <label class="kp-sr-only" for="kp-palette-search">{{ _("Filter components") }}</label>
         <input id="kp-palette-search" type="search" placeholder="{{ _('Search components…') }}">
       </div>

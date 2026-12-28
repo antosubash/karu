@@ -505,3 +505,19 @@ async def test_a_search_without_matches_does_not_ask_for_a_first_page() -> None:
         assert "Create your first page" not in found.text
         filtered = await client.get("/builder/submissions?slug=missing")
         assert "No submissions match" in filtered.text
+
+
+async def test_editor_palette_header_groups_title_and_close_button() -> None:
+    async with (
+        Browser(app_options(PagesPackage(can_edit=anyone))) as client,
+        client.refresh_database(),
+    ):
+        await create_user(client, email="ada@example.com")
+        await sign_in(client, email="ada@example.com")
+        token = _extract_hidden_token((await client.get("/builder/new")).text)
+        res = await client.post(
+            "/builder/new",
+            data={"_token": token, "title": "Landing", "slug": "landing", "preset": "blank"},
+        )
+        editor = (await client.get(res.headers["location"])).assert_ok()
+        editor.assert_see('<div class="kp-panel-head-row">')

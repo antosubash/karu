@@ -92,6 +92,7 @@ async def store(request: Request) -> Response:
         await session.flush()
         issue_id = issue.id
     mark_saved(request, "issue:new")
+    request.session.flash("studio_notice", _("Saved."))
     return redirect(address("issues.edit", issue_id), status=303)
 
 
@@ -170,6 +171,8 @@ async def update(request: Request) -> Response:
             issue.body_markdown = body_markdown
             await session.flush()
             mark_saved(request, f"issue:{issue_id}")
+            if form.get("action") != "preview":
+                request.session.flash("studio_notice", _("Saved."))
     then = "issues.show" if form.get("action") == "preview" else "issues.edit"
     return redirect(address(then, issue_id), status=303)
 

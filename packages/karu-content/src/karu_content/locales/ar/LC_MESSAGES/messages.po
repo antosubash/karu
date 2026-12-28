@@ -789,6 +789,12 @@ msgstr "فشل {n}"
 msgid "Saved."
 msgstr "حُفظ."
 
+msgid "Published."
+msgstr "نُشر."
+
+msgid "Unpublished."
+msgstr "أُلغي النشر."
+
 msgid "No entries match."
 msgstr "لا توجد محتويات مطابقة."
 

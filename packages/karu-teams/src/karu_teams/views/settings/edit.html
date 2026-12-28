@@ -25,7 +25,7 @@
 <section class="teams-card">
   <h2>{{ _("Delete the team") }}</h2>
   <p class="teams-soft">{{ _("This removes the team for all its members.") }}</p>
-  <a class="teams-button teams-quiet" href="{{ route_path('teams.deletions.create', team.slug) }}">{{ _("Delete the team") }}</a>
+  <a class="teams-button teams-danger" href="{{ route_path('teams.deletions.create', team.slug) }}">{{ _("Delete the team") }}</a>
 </section>
 {% endif %}
 {% endblock %}

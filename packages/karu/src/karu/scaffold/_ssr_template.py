@@ -263,6 +263,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} Jinja2 app."""\n\n'
         "from __future__ import annotations\n\n"
+        "from dataclasses import replace\n"
         "from pathlib import Path\n\n"
         "from karu import App, Options, Registrar, Routes\n"
         "from karu.config import Config, Env\n"
@@ -280,6 +281,9 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from app.services import Services\n\n"
         '__all__ = ["APP_ROOT", "create_app", "create_options"]\n\n'
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
+        "def _configure(cfg: Config, env: Env) -> Config:\n"
+        "    del env\n"
+        '    return replace(cfg, app=replace(cfg.app, name="{{app_name}}"))\n\n\n'
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
         "    # The browser's language, also for a 404 or 405; then the visitor's own choice.\n"
@@ -301,6 +305,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    """Build Karu Options (tests pass a testing ``env``; otherwise APP_ROOT/.env)."""\n'
         "    return Options(\n"
         "        env=env,\n"
+        "        configure=_configure,\n"
         "        base_path=APP_ROOT,\n"
         "        pwa=PWA(),\n"
         '        locales_path=str(APP_ROOT / "locales"),\n'

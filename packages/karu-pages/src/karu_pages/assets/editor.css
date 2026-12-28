@@ -379,7 +379,7 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   min-width: 0;
 }
 /* The title and its status take the room that is left, and shrink before the buttons move. */
-.kp-toolbar-group:first-child { flex: 1 1 30rem; flex-wrap: wrap; }
+.kp-toolbar-group:first-child { flex: 1 1 12rem; flex-wrap: wrap; }
 .kp-toolbar-group:first-child > a { flex-shrink: 0; }
 .kp-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .kp-page-meta {
@@ -1106,7 +1106,15 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   .kp-panel-toggles { display: none; }
   .kp-drawer-toggles { display: flex; }
   .kp-drawer-close { display: inline-flex; align-self: flex-end; margin: 0.4rem 0.6rem 0; }
-  .kp-panel-head .kp-drawer-close { float: inline-end; margin: -0.3rem 0 0; }
+  .kp-panel-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.45rem;
+  }
+  .kp-panel-head-row h2 { margin: 0; }
+  .kp-panel-head-row .kp-drawer-close { align-self: center; margin: 0; }
   .kp-workspace { grid-template-columns: minmax(0, 1fr); }
   .kp-canvas-wrap { padding: 0.75rem; }
   /* The panels become sheets over the lower part of the canvas. */
@@ -1151,7 +1159,15 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   .kp-save-state { margin-inline-start: auto; }
   .kp-topbar { padding-inline: 0.75rem; row-gap: 0; }
   /* One row that scrolls, so that the page itself starts near the top. */
-  .kp-topnav { order: 1; width: 100%; flex-wrap: nowrap; overflow-x: auto; padding-block: 0.3rem; }
+  .kp-topnav {
+    order: 1;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-block: 0.3rem;
+  }
+  .kp-topnav::-webkit-scrollbar { display: none; }
   .kp-topnav-link { flex-shrink: 0; }
   /* Lists become cards, so no action is off screen. */
   .kp-table-wrap { border: 0; background: transparent; overflow: visible; }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from karu import App, Options, Registrar, Routes
@@ -23,6 +24,11 @@ from app.services import Services
 APP_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _configure(cfg: Config, env: Env) -> Config:
+    del env
+    return replace(cfg, app=replace(cfg.app, name="{{app_name}}"))
+
+
 def register(registrar: Registrar) -> None:
     """Add shared services and broadcast channels after all packages have registered."""
     registrar.services(Services.build(registrar.env))
@@ -40,6 +46,7 @@ def create_options(env: Env | None = None) -> Options:
     """Construct Options (tests pass a testing ``env``; otherwise APP_ROOT/.env is read)."""
     return Options(
         env=env,
+        configure=_configure,
         base_path=APP_ROOT,
         routes=Routes(web=web.register, api=api.register, ready="/ready"),
         register=register,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
@@ -41,12 +41,19 @@ async def test_serve_command_wires_shutdown_timeout_and_warns_on_multi_worker(
     env = Env(
         {
             "APP_ENV": "local",
-            "SERVER_SHUTDOWN_TIMEOUT": "12",
             "SERVER_WORKERS": "4",
             "BROADCAST_DRIVER": "null",
         }
     )
-    app = App(Options(env=env, commands=(ServeCommand(),)))
+    app = App(
+        Options(
+            env=env,
+            configure=lambda cfg, _: replace(
+                cfg, server=replace(cfg.server, shutdown_timeout=12.0)
+            ),
+            commands=(ServeCommand(),),
+        )
+    )
     res = await CommandTester(app).run("serve", "--host", "127.0.0.1", "--port", "9124")
     assert res.exit_code == 0
     assert captured == {
@@ -74,8 +81,14 @@ async def test_serve_command_does_not_warn_for_single_worker(
 
     monkeypatch.setattr("karu.console.builtin.GracefulServer", _FakeServer)
 
-    env = Env({"APP_ENV": "local", "SERVER_SHUTDOWN_TIMEOUT": "7", "SERVER_WORKERS": "1"})
-    app = App(Options(env=env, commands=(ServeCommand(),)))
+    env = Env({"APP_ENV": "local", "SERVER_WORKERS": "1"})
+    app = App(
+        Options(
+            env=env,
+            configure=lambda cfg, _: replace(cfg, server=replace(cfg.server, shutdown_timeout=7.0)),
+            commands=(ServeCommand(),),
+        )
+    )
     res = await CommandTester(app).run("serve")
     assert res.exit_code == 0
     assert captured == {"timeout_graceful_shutdown": 7, "served": True}
@@ -167,8 +180,15 @@ async def test_queue_work_command_wires_shutdown_timeout_from_config_and_flag(
 
     monkeypatch.setattr("karu.queue.commands.Worker", _SpyWorker)
 
-    env = Env({"APP_ENV": "local", "SERVER_SHUTDOWN_TIMEOUT": "19"})
-    app = App(Options(env=env))
+    env = Env({"APP_ENV": "local"})
+    app = App(
+        Options(
+            env=env,
+            configure=lambda cfg, _: replace(
+                cfg, server=replace(cfg.server, shutdown_timeout=19.0)
+            ),
+        )
+    )
     runner = Console(app=app, commands=(QueueWorkCommand(),))
 
     assert await runner.arun(("queue:work", "--stop-when-empty")) == 0

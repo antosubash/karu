@@ -6,7 +6,6 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary
 
@@ -41,15 +40,13 @@ class AIManager:
         return None
 
     def _default_model(self) -> Model | str:
-        """``Options.ai_model`` or ``AI_MODEL``; empty when neither names a model."""
-        if self._default is None:
-            option = self._app.options.ai_model
-            self._default = (
-                self._app.config.ai.model.strip()
-                if option is None
-                else resolve_option_or_factory(option, self._app)
-            )
-        return self._default or ""
+        """``Options.ai_model`` or runtime setting ``ai.model``; empty when neither names one."""
+        option = self._app.options.ai_model
+        if option is not None:
+            if self._default is None:
+                self._default = resolve_option_or_factory(option, self._app)
+            return self._default or ""
+        return str(self._app.settings.cached("ai.model")).strip()
 
     @property
     def configured(self) -> bool:
@@ -58,11 +55,11 @@ class AIManager:
 
     @property
     def model(self) -> Model:
-        """The app's default model, from ``Options.ai_model`` or ``AI_MODEL``."""
+        """The app's default model, from ``Options.ai_model`` or ``ai.model`` setting."""
         default = self._default_model()
         if not default:
             raise AIError(
-                "No AI model is configured. Set AI_MODEL (for example "
+                "No AI model is configured. Set the `ai.model` runtime setting (for example "
                 "`anthropic:claude-sonnet-5-6`) or Options.ai_model; in tests use "
                 "`client.fake_ai()`."
             )
@@ -106,9 +103,8 @@ class AIManager:
         """The lock that lets one answer at a time be written to a conversation."""
         return self._locks.setdefault(conversation_id, asyncio.Lock())
 
-    @cached_property
-    def instrumentation(self) -> InstrumentationSettings | None:
-        """Pydantic AI's tracing settings bound to this App's tracer, when that is OpenTelemetry."""
+    def instrumentation_for(self, include_content: bool) -> InstrumentationSettings | None:
+        """Build Pydantic AI tracing settings for ``include_content`` when OTel is enabled."""
         provider = getattr(self._app.tracer, "provider", None)
         if provider is None:
             return None
@@ -116,9 +112,14 @@ class AIManager:
 
         return InstrumentationSettings(
             tracer_provider=provider,
-            include_content=self._app.config.ai.trace_content,
+            include_content=include_content,
             include_binary_content=False,
         )
+
+    @property
+    def instrumentation(self) -> InstrumentationSettings | None:
+        """Pydantic AI's tracing settings bound to this App's tracer, when that is OpenTelemetry."""
+        return self.instrumentation_for(bool(self._app.settings.cached("ai.trace_content")))
 
     async def prune(self, *, older_than: timedelta) -> int:
         """Delete conversations not saved for longer than ``older_than`` and return how many."""

@@ -123,9 +123,10 @@ MIGRATIONS_INIT = (
 TESTS_CONFTEST = (
     '"""Shared test setup for {{app_name}}: every test builds its own application."""\n\n'
     "from __future__ import annotations\n\n"
+    "import dataclasses\n"
     "from collections.abc import AsyncGenerator\n\n"
     "import pytest\n"
-    "from karu.config import read_testing_env\n"
+    "from karu.config import Config, Env, read_testing_env\n"
     "from karu.crypt import generate_key\n"
     "from karu.testing import TestClient\n\n"
     "from app.bootstrap import APP_ROOT, create_options\n\n\n"
@@ -134,12 +135,18 @@ TESTS_CONFTEST = (
     '    """A client for the real application, configured for testing."""\n'
     "    values = {\n"
     '        "APP_KEY": generate_key(),\n'
-    "        # Not UTC, so that a test notices a time that is not converted to local time.\n"
-    '        "APP_TIMEZONE": "Asia/Kolkata",\n'
     '        "SESSION_SECURE_COOKIE": "false",\n'
     "    }\n"
     "    env = read_testing_env(values, root=APP_ROOT)\n"
-    "    async with TestClient(create_options(env)) as test_client:\n"
+    "    opts = create_options(env)\n"
+    "    prev = opts.configure\n\n"
+    "    def _configure(cfg: Config, env_: Env) -> Config:\n"
+    "        updated = prev(cfg, env_) if prev is not None else None\n"
+    "        base = updated if updated is not None else cfg\n"
+    "        # Not UTC, so that a test notices a time that is not converted to local time.\n"
+    '        app_cfg = dataclasses.replace(base.app, timezone="Asia/Kolkata")\n'
+    "        return dataclasses.replace(base, app=app_cfg)\n\n"
+    "    async with TestClient(dataclasses.replace(opts, configure=_configure)) as test_client:\n"
     "        yield test_client\n"
 )
 
@@ -307,7 +314,6 @@ def env_file_content(
     """The generated (secret) ``.env``: local defaults plus the selected services."""
     slug = app_name.lower().replace("-", "_")
     lines = [
-        f"APP_NAME={app_name}",
         "APP_ENV=local",
         "APP_DEBUG=true",
         "APP_URL=http://localhost:8000",

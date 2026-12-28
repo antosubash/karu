@@ -80,14 +80,28 @@ async def test_full_outbox_closes_slow_consumer_with_4008_and_others_keep_receiv
 
 
 def test_outbox_size_is_configurable_and_validated() -> None:
+    from dataclasses import replace
+
     assert ChannelHub().outbox_size == 1024
     assert ChannelHub(outbox_size=7).outbox_size == 7
     with pytest.raises(ValueError, match="outbox_size"):
         ChannelHub(outbox_size=0)
-    app = App(Options(env=read_testing_env({"BROADCAST_OUTBOX_SIZE": "64"})))
+    app = App(
+        Options(
+            env=read_testing_env(),
+            configure=lambda cfg, _: replace(cfg, broadcast=replace(cfg.broadcast, outbox_size=64)),
+        )
+    )
     assert app.reverb.outbox_size == 64
     with pytest.raises(StartupError, match="BROADCAST_OUTBOX_SIZE"):
-        App(Options(env=read_testing_env({"BROADCAST_OUTBOX_SIZE": "0"})))
+        App(
+            Options(
+                env=read_testing_env(),
+                configure=lambda cfg, _: replace(
+                    cfg, broadcast=replace(cfg.broadcast, outbox_size=0)
+                ),
+            )
+        )
 
 
 async def test_every_connection_gets_a_crypto_random_string_socket_id() -> None:

@@ -33,7 +33,8 @@ class SetLocale:
     """Pick the language from the user, the session, or the ``Accept-Language`` header.
 
     Add it after the session and authentication middleware, so it can see both. When nothing
-    matches a language the app has, ``APP_LOCALE`` applies.
+    matches a language the app has, the ``app.locale`` runtime setting (or ``AppConfig.locale``)
+    applies.
     """
 
     async def handle(self, request: Request, next: Next) -> Response:
@@ -46,9 +47,20 @@ class SetLocale:
         unread = request.session is None and request.user() is None
         request.add_vary(UnreadOnShareable("Cookie") if unread else "Cookie")
         request.add_vary("Accept-Language")
-        unit.locale = _saved_locale(request, translations) or translations.negotiate(
-            request.headers.get("accept-language", "")
-        )
+        saved = _saved_locale(request, translations)
+        if saved is not None:
+            unit.locale = saved
+        else:
+            accept = request.headers.get("accept-language", "")
+            negotiated = translations.negotiate(accept) if accept.strip() else None
+            if negotiated is not None and accept.strip():
+                unit.locale = negotiated
+            else:
+                runtime_default = None
+                if request.app is not None:
+                    raw_default = str(await request.app.settings.get("app.locale"))
+                    runtime_default = translations.match(raw_default)
+                unit.locale = runtime_default or translations.default
         return await next(request)
 
 

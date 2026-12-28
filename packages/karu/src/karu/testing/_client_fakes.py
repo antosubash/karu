@@ -20,6 +20,7 @@ from karu.testing.process import ProcessFake
 from karu.testing.push import PushFake
 from karu.testing.queue import QueueFake
 from karu.testing.search import SearchFake
+from karu.testing.settings import SettingsFake
 from karu.testing.websocket import WebSocketSession
 from karu.testing.workflow import WorkflowFake
 
@@ -82,6 +83,14 @@ class ClientFakesMixin:
     def fake_features(self) -> FeatureFake:
         """Alias for ``client.features()``."""
         return self.features()
+
+    def settings(self) -> SettingsFake:
+        """Swap this App's SettingsManager for a recording fake (``with``/``async with``)."""
+        return track(self, SettingsFake(self._app), "settings")
+
+    def fake_settings(self) -> SettingsFake:
+        """Alias for ``client.settings()``."""
+        return self.settings()
 
     def fake_notifications(self) -> NotificationFake:
         """Record this App's notifications instead of delivering them (``with``/``async with``)."""

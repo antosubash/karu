@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from typing import Any
 
@@ -124,8 +125,15 @@ async def test_run_tick_helper_and_run_on_start_validation() -> None:
 
 
 def test_session_prefix_env_and_redis_store_wiring() -> None:
-    env = Env({**read_testing_env().as_dict(), "SESSION_PREFIX": "myapp:"})
-    assert App(Options(env=env)).config.session.prefix == "myapp:"
+    app = App(
+        Options(
+            env=read_testing_env(),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, session=dataclasses.replace(cfg.session, prefix="myapp:")
+            ),
+        )
+    )
+    assert app.config.session.prefix == "myapp:"
     assert read_testing_env() is not None
     assert App(_opts()).config.session.prefix == "karu_sess:"
 

@@ -495,3 +495,26 @@ tbody td button { white-space: nowrap; }
   .menu a { min-height: 2.35rem; padding: .4rem .75rem; }
   .content { padding-inline: 1.5rem; }
 }
+
+/* Runtime settings table: inline input + Save button, aligned columns, clean mobile cards */
+.setting-form { display: flex; align-items: center; gap: .5rem; width: 100%; }
+.setting-form input:not([type="checkbox"]), .setting-form select { flex: 1 1 auto; min-width: 0; }
+.setting-form label.check { flex: 1 1 auto; margin: 0; }
+.setting-meta .hint { margin: .25rem 0 0; font-size: .875rem; }
+.setting-meta .code { font-size: .825rem; color: var(--soft); }
+
+@media (max-width: 47.99rem) {
+  .settings-table td.setting-meta { display: block; text-align: start; padding-block-start: .5rem; }
+  .settings-table td.setting-meta::before { display: none; }
+  .settings-table td.setting-value { flex-direction: column; align-items: stretch; text-align: start; }
+}
+
+@media (min-width: 48rem) {
+  .settings-table { table-layout: fixed; }
+  .settings-table th:nth-child(1), .settings-table td:nth-child(1) { width: 36%; }
+  .settings-table th:nth-child(2), .settings-table td:nth-child(2) { width: 38%; }
+  .settings-table th:nth-child(3), .settings-table td:nth-child(3) { width: 17%; }
+  .settings-table th:nth-child(4), .settings-table td:nth-child(4) { width: 9%; }
+  .settings-table td { vertical-align: middle; }
+}
+

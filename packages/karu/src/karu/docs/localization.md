@@ -43,7 +43,7 @@ locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Kar
 
 Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. For a language that an installed package doesn't translate, such as Arabic, `messages.po` also lists the texts of that package, so you can translate them there. `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
 
-`APP_LOCALE` (`"en"`) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add a `locales/en/LC_MESSAGES/` folder with only a `.gitkeep` file, because Git doesn't store empty folders.
+`AppConfig.locale` (default `"en"`, editable at runtime via the `"app.locale"` setting) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add a `locales/en/LC_MESSAGES/` folder with only a `.gitkeep` file, because Git doesn't store empty folders.
 
 ## Translating text
 
@@ -81,7 +81,7 @@ Jinja templates have the same functions as globals, plus `locale()` and `text_di
 1. `preferred_locale` on the signed-in user, an attribute or a method, if `SetLocale` runs after the middleware that signs the user in
 2. the language saved with `remember_locale(request, "es")`, which the session keeps
 3. the browser's `Accept-Language` header
-4. `APP_LOCALE`
+4. the `"app.locale"` runtime setting (defaulting to `AppConfig.locale`)
 
 Responses get `Vary: Cookie, Accept-Language`, so that a cache never shows a page in someone else's language.
 
@@ -120,12 +120,12 @@ Templates have filters that write a value the way the current language does, wit
 {{ stats.share|percentformat }}              {# 25 %, for 0.25 #}
 ```
 
-In Python, `karu.i18n` has the same as `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal` and `format_percent`. Moments are shown in `APP_TIMEZONE`, and a naive `datetime` is read as UTC. A missing value such as `None` raises instead of being formatted, so write `{% if post.published_at %}` around optional ones. `karu.number` doesn't depend on the language, and neither does the filter `{{ post.published_at|strftime("%Y-%m-%d %H:%M") }}`, which shows a moment in `APP_TIMEZONE` without Babel. A moment that `APP_TIMEZONE` would move past the year 9999, such as an end date that stands for "never", is shown in the time zone it has, which is UTC for one from a model.
+In Python, `karu.i18n` has the same as `format_date`, `format_datetime`, `format_time`, `format_currency`, `format_decimal` and `format_percent`. Moments are shown in `AppConfig.timezone`, and a naive `datetime` is read as UTC. A missing value such as `None` raises instead of being formatted, so write `{% if post.published_at %}` around optional ones. `karu.number` doesn't depend on the language, and neither does the filter `{{ post.published_at|strftime("%Y-%m-%d %H:%M") }}`, which shows a moment in the app's timezone without Babel. A moment that the timezone would move past the year 9999, such as an end date that stands for "never", is shown in the time zone it has, which is UTC for one from a model.
 
 ## Jobs, emails and notifications
 
 - A queued job runs in the language that was active when it was dispatched. Background work keeps the language of its request.
-- Scheduled tasks, commands and workflows start in `APP_LOCALE`. A workflow can be resumed by someone else, days later, so put the language in its payload and wrap the texts in `use_locale`.
+- Scheduled tasks, commands and workflows start in `AppConfig.locale`. A workflow can be resumed by someone else, days later, so put the language in its payload and wrap the texts in `use_locale`.
 - Notifications, password reset and email verification messages use the recipient's `preferred_locale`. For other mail, wrap the send:
 
 ```python
@@ -164,7 +164,7 @@ export default function Orders({ count, name }: { count: number; name: string })
 }
 ```
 
-For dates from the server, `karu new` apps have `<DateTime value={post.created_at} />` (`resources/js/components/DateTime.tsx`). It shows them in the reader's language. A time is shown in `APP_TIMEZONE`, the zone that [forms are read in](validation-and-security.md#how-validation-runs), with the name of the zone. `zone="reader"` shows it in the zone of the reader's device instead. The app shares the zone as the `app_timezone` prop (`app/middleware.py`).
+For dates from the server, `karu new` apps have `<DateTime value={post.created_at} />` (`resources/js/components/DateTime.tsx`). It shows them in the reader's language. A time is shown in `AppConfig.timezone`, the zone that [forms are read in](validation-and-security.md#how-validation-runs), with the name of the zone. `zone="reader"` shows it in the zone of the reader's device instead. The app shares the zone as the `app_timezone` prop (`app/middleware.py`).
 
 Say the zone next to a `datetime-local` input too, with `useTimeZone()` from the same file. The `TextField` of an app with `--auth` does that itself.
 

@@ -32,23 +32,21 @@ class OpenAPIEnvConfig:
 
 
 def metrics_from_env(env: Env, base: MetricsEnvConfig) -> MetricsEnvConfig:
-    """Load MetricsEnvConfig from METRICS_ENABLED, METRICS_PATH, and METRICS_AUTH_TOKEN."""
+    """Load MetricsEnvConfig from METRICS_ENABLED and METRICS_AUTH_TOKEN."""
     return MetricsEnvConfig(
         enabled=env.bool_("METRICS_ENABLED", base.enabled),
-        path=env.string("METRICS_PATH", base.path),
+        path=base.path,
         auth_token=env.secret("METRICS_AUTH_TOKEN", ""),
     )
 
 
 def openapi_from_env(env: Env, base: OpenAPIEnvConfig) -> OpenAPIEnvConfig:
-    """Load OpenAPIEnvConfig from OPENAPI_* env vars."""
-    raw_docs = env.get("OPENAPI_DOCS_PATH", base.docs_path or "")
-    raw_scalar = env.get("OPENAPI_SCALAR_PATH", base.scalar_path or "")
+    """Load OpenAPIEnvConfig from OPENAPI_ENABLED (other options live on OpenAPIConfig)."""
     return OpenAPIEnvConfig(
         enabled=env.bool_("OPENAPI_ENABLED", base.enabled),
-        title=env.string("OPENAPI_TITLE", base.title),
-        version=env.string("OPENAPI_VERSION", base.version),
-        path=env.string("OPENAPI_PATH", base.path),
-        docs_path=raw_docs.strip() or None,
-        scalar_path=raw_scalar.strip() or None,
+        title=base.title,
+        version=base.version,
+        path=base.path,
+        docs_path=base.docs_path,
+        scalar_path=base.scalar_path,
     )

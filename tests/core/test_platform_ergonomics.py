@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import sys
 import warnings
@@ -24,7 +25,6 @@ from karu.cache.file_store import FileStore
 from karu.cache.stores_extra import FailoverStore
 from karu.cache.stores_local import MemoryStore
 from karu.config import Env, HashingConfig
-from karu.config.models import from_env as config_from_env
 from karu.console.command import ConsoleContext
 from karu.console.runner import Console
 from karu.crypt import Encrypter, generate_key
@@ -674,9 +674,9 @@ async def test_inertia_preserves_named_error_bags() -> None:
 
 
 def test_hashing_config_bcrypt_rounds_and_argon2_alias() -> None:
-    cfg = config_from_env(Env({"HASH_DRIVER": "argon2", "HASH_BCRYPT_ROUNDS": "10"}))
-    assert cfg.hashing.bcrypt_rounds == 10
-    assert Hasher(cfg.hashing).driver == "argon2id"
+    hashing_cfg = HashingConfig(driver="argon2", bcrypt_rounds=10)
+    assert hashing_cfg.bcrypt_rounds == 10
+    assert Hasher(hashing_cfg).driver == "argon2id"
 
     bh = Hasher(HashingConfig(driver="bcrypt", bcrypt_rounds=8))
     assert bh._bcrypt_rounds == 8
@@ -698,7 +698,10 @@ def test_options_social_providers_callable_factory() -> None:
 
     app = App(
         Options(
-            env=Env({"APP_NAME": "FactoryApp"}),
+            env=Env({}),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, app=dataclasses.replace(cfg.app, name="FactoryApp")
+            ),
             social_providers=lambda cfg: {
                 "dummy": DummyProvider(
                     OAuthConfig(

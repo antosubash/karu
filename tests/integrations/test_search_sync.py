@@ -83,9 +83,15 @@ class _BrokenEngine(MemorySearchEngine):
         raise SearchError("engine is down")
 
 
-def _app(tmp_path: Path, **options: Any) -> App:
+def _app(tmp_path: Path, *, search_queue: str = "", **options: Any) -> App:
+    import dataclasses
+
     env = {"DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'notes.db'}", **options.pop("env", {})}
     options.setdefault("search_engine", MemorySearchEngine())
+    if search_queue:
+        options["configure"] = lambda cfg, _: dataclasses.replace(
+            cfg, search=dataclasses.replace(cfg.search, queue=search_queue)
+        )
     return App(
         Options(
             env=read_testing_env(env),
@@ -190,7 +196,8 @@ async def test_a_failing_engine_does_not_fail_the_write(
     app = _app(
         tmp_path,
         search_engine=_BrokenEngine(),
-        env={"QUEUE_DRIVER": "sync", "SEARCH_QUEUE": queue},
+        search_queue=queue,
+        env={"QUEUE_DRIVER": "sync"},
     )
     reported: list[BaseException] = []
     committed: list[str] = []
@@ -224,7 +231,8 @@ async def test_queued_syncs_that_run_late_index_the_current_row(tmp_path: Path) 
     queue = MemoryDriver()
     app = _app(
         tmp_path,
-        env={"QUEUE_DRIVER": "memory", "SEARCH_QUEUE": "search"},
+        search_queue="search",
+        env={"QUEUE_DRIVER": "memory"},
         queue_connections={"memory": queue},
     )
 
@@ -258,7 +266,7 @@ def _stale_job(note: _Note) -> Any:
 
 
 async def test_queued_sync_indexes_records_of_another_database(tmp_path: Path) -> None:
-    app = _app(tmp_path, env={"QUEUE_DRIVER": "sync", "SEARCH_QUEUE": "search"})
+    app = _app(tmp_path, search_queue="search", env={"QUEUE_DRIVER": "sync"})
     other = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'other.db'}")))
     try:
         async with app.scope():
@@ -286,7 +294,7 @@ async def test_suppression_does_not_reach_work_started_inside_the_block(app: App
 
 @pytest.mark.parametrize("queue", ["", "search"])
 async def test_records_of_a_subclass(tmp_path: Path, queue: str) -> None:
-    app = _app(tmp_path, env={"QUEUE_DRIVER": "sync", "SEARCH_QUEUE": queue})
+    app = _app(tmp_path, search_queue=queue, env={"QUEUE_DRIVER": "sync"})
     other = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'other.db'}")))
     try:
         async with app.scope():

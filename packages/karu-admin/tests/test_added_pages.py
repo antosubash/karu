@@ -82,7 +82,8 @@ def _options(tmp_path: Path, panel: AdminPackage, *, locale: str = "en", **chang
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "messages.po").write_text(SPANISH, encoding="utf-8")
     return replace(
-        app_options(panel, APP_LOCALE=locale),
+        app_options(panel),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, locale=locale)),
         views_path=str(tmp_path / "views"),
         locales_path=str(tmp_path / "locales"),
         cache_stores={"default": MemoryStore()},

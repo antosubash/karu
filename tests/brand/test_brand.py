@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -170,10 +171,13 @@ async def test_brand_wires_into_head_and_views(tmp_path: Path) -> None:
         r.get("/", index)
         r.get("/raw", raw_brand)
 
-    env = Env({"APP_ENV": "testing", "APP_NAME": "FallbackApp"})
+    env = Env({"APP_ENV": "testing"})
     app = App(
         Options(
             env=env,
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, app=dataclasses.replace(cfg.app, name="FallbackApp")
+            ),
             views_path=str(tmp_path),
             routes=Routes(web=routes),
             brand=Brand(

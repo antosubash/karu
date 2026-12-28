@@ -180,29 +180,51 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
-| `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`, the [default language](localization.md)) |
-| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against the `local` broadcast driver; see [Several server workers](#several-server-workers)) |
-| `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
-| `log` | `LOG_CHANNEL` (`"stderr"`; `"stderr"`, `"daily"`, `"discard"`, `"null"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`; `daily` adds the UTC date, as in `karu-2026-07-01.log`), `LOG_DAYS` (`14`; daily files to keep, `0` keeps all), `LOG_FORMAT` (`""`; `"json"` or `"console"`), `LOG_ACCESS_LEVEL` (`""`, which logs each request at `info`; `"info"`, `"debug"` or `"off"`) |
-| `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`), `TRACING_SAMPLE_RATIO` (`1.0`; a request with a `traceparent` header follows its caller instead, so set `TRACING_IGNORE_INCOMING_HEADERS=true` when clients outside your system call the app), `TRACING_HEADERS` (comma-separated `key=value` OTLP headers) |
-| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`; relative SQLite paths resolve against the app root), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`) |
-| `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
-| `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`; `"lax"`, `"strict"`, `"none"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_PREFIX` (`"karu_sess:"`, Redis key prefix for `SESSION_DRIVER=redis`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
-| `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot) |
-| `broadcast` | `BROADCAST_DRIVER` (`"local"`; `local`, `redis`, `log`, `null`; with `SERVER_WORKERS` > 1, `local` fails boot when you set it or register a channel, and otherwise refuses broadcasts and sockets), `BROADCAST_REDIS_CONNECTION` (`"default"`), `BROADCAST_PREFIX` (`"karu_broadcast"`, Redis pub/sub channel, validated for `redis`), `BROADCAST_OUTBOX_SIZE` (`1024` frames per socket before a 4008 slow-consumer close), `BROADCAST_QUEUE` / `BROADCAST_QUEUE_CONNECTION` (queue for `broadcast_queued` events; default queue settings), `BROADCAST_HISTORY` (`0` = off; messages kept per channel for `seq` numbers and `since_seq` resume), `BROADCAST_HISTORY_TTL` (`24h`; Redis history/counter expiry after the last publish), `BROADCAST_PRESENCE_TTL` (`30s`; a `redis` presence entry not re-beaten within this is reaped, e.g. a crashed node) / `BROADCAST_PRESENCE_HEARTBEAT` (`10s`; must be > 0 and below the TTL), `BROADCAST_ALLOWED_ORIGINS` (`""`; extra browser origins allowed to open WebSockets besides same-origin, `APP_URL` and `CORS_ALLOWED_ORIGINS`; `*` = any) |
+| `app` | `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS` |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`) |
+| `cors` | `CORS_ALLOWED_ORIGINS` (other CORS policy options live on `CORSConfig` / `Options.cors`) |
+| `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`) |
+| `tracing` | `TRACING_ENABLED` (`False`), `TRACING_ENDPOINT`, `TRACING_HEADERS` (comma-separated `key=value` OTLP headers) |
+| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS` |
+| `cache` | `CACHE_DRIVER` (`"memory"`), `CACHE_URL` |
+| `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_SECURE_COOKIE` (`True`) |
+| `queue` | `QUEUE_DRIVER` (`"sync"`) |
+| `broadcast` | `BROADCAST_DRIVER` (`"local"`) |
 | `redis` | `REDIS_URL` |
-| `redis` pool | `REDIS_MAX_CONNECTIONS` (default 50), `REDIS_POOL_TIMEOUT` seconds (default 5) |
-| `hashing` | `HASH_DRIVER` (`"argon2id"`; `"argon2id"`, `"bcrypt"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |
-| `views` | `VIEWS_PATH` (`"resources/views"`), `PUBLIC_PATH` (`"public"`) |
-| `inertia` | `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, `INERTIA_ENCRYPT_HISTORY` (unset: only the pages of signed-in users) |
-| `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_LOCAL_ROOT` (`"storage/app"`), `STORAGE_PUBLIC_ROOT` (`"storage/app/public"`), `STORAGE_LOCAL_URL` and `STORAGE_PUBLIC_URL` (`"/storage"`; a path or a full URL), `STORAGE_PUBLIC_DRIVER` (`"local"`; `local`, `s3`), `S3_PUBLIC_PREFIX` (`"public"`), `STORAGE_PUBLIC_CACHE_CONTROL` (`"public, max-age=3600"`), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_SESSION_TOKEN`, `S3_ALLOW_HTTP` (`False`), `S3_FORCE_PATH_STYLE` (optional bool), `S3_CONNECT_TIMEOUT` (`10s`), `S3_TIMEOUT` (`30s`) |
-| `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`), `MAIL_FROM_ADDRESS` (`"noreply@example.com"`), `MAIL_FROM_NAME` (the name of the brand, or `APP_NAME`) |
-| `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"`) |
-| `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE` |
-| `workflow` | `WORKFLOW_STORE` (`"database"`, needs `workflows_migration()`; `"memory"` in tests and for runs you can lose), `WORKFLOW_QUEUE` |
-| `ai` | `AI_MODEL` (`""`, e.g. `anthropic:claude-sonnet-5-6`), `AI_CONVERSATION_STORE` (`"database"`, needs `ai.conversations_migration()`; `"memory"` in tests), `AI_TRACE_CONTENT` (`False`), `AI_TIMEOUT` (`100.0` seconds for each request to a model; `0` for none) |
-| `metrics` | `METRICS_ENABLED` (`False`), `METRICS_PATH` (`"/metrics"`), `METRICS_AUTH_TOKEN` (`""`) |
-| `openapi` | `OPENAPI_ENABLED` (`False`), `OPENAPI_TITLE` (`""`), `OPENAPI_VERSION` (`"1.0.0"`), `OPENAPI_PATH` (`"/openapi.json"`), `OPENAPI_DOCS_PATH` (`"/docs"`), `OPENAPI_SCALAR_PATH` (`"/scalar"`) |
+| `inertia` | `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`) |
+| `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_PUBLIC_DRIVER` (`"local"`), `STORAGE_PUBLIC_URL` (`"/storage"`), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_SESSION_TOKEN`, `S3_ALLOW_HTTP` (`False`), `S3_FORCE_PATH_STYLE` |
+| `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`) |
+| `settings` | `SETTINGS_STORE` (`"memory"`; supports `"memory"`, `"database"` with `settings_migration()`) |
+| `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"` with `features_migration()`) |
+| `search` | `SEARCH_DRIVER` (`"null"`) |
+| `workflow` | `WORKFLOW_STORE` (`"database"`, needs `workflows_migration()`; `"memory"` in tests) |
+| `ai` | `AI_CONVERSATION_STORE` (`"database"`, needs `ai.conversations_migration()`; `"memory"` in tests) |
+| `metrics` | `METRICS_ENABLED` (`False`), `METRICS_AUTH_TOKEN` (`""`) |
+| `openapi` | `OPENAPI_ENABLED` (`False`) |
+
+## Runtime Settings (`karu.settings`)
+
+Values that can change at runtime without restarting the application live in `karu.settings` instead of `.env`. Karu registers built-in runtime settings (`"app.name"`, `"app.locale"`, `"app.timezone"`, `"mail.from_address"`, `"mail.from_name"`, `"ai.model"`, `"ai.timeout"`, `"ai.trace_content"`) seeded from `Config` defaults, and apps or packages can register their own with `Options(settings=(Setting(...),))` or `r.setting(Setting(...))`:
+
+```python
+from karu import Options, settings
+from karu.settings import Setting, settings_migration
+
+options = Options(
+    migrations=(settings_migration(),),
+    settings=(
+        Setting(key="billing.trial_days", default=14, description="Free trial length in days."),
+        Setting(key="site.theme", default="light", choices=("light", "dark")),
+    ),
+)
+
+# Inside any request, job, command, or app.scope():
+days = await settings.get("billing.trial_days")
+await settings.set("billing.trial_days", 30)
+await settings.reset("billing.trial_days")
+```
+
+Set `SETTINGS_STORE=database` and include `settings_migration()` in `Options.migrations` to persist overrides across restarts and worker processes. Reading an unset setting returns its default without writing to the database. Use `settings:list`, `settings:set <key> <value>`, and `settings:reset <key>` from the CLI, or edit them in `karu-admin` at `/admin/settings`. In tests, use `with client.settings() as fake:`.
 
 ## Startup checks
 

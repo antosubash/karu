@@ -1,0 +1,75 @@
+{% extends "admin::layout" %}
+{% block title %}{{ _("Settings") }}{% endblock %}
+{% block content %}
+<p class="hint">{{ _("Change runtime settings without restarting the app.") }}</p>
+{% if in_memory %}
+<p class="problem" role="alert">{{ _("A change here is lost when the app restarts, and other processes don't see it. Set SETTINGS_STORE=database.") }}</p>
+{% endif %}
+{% if groups %}
+{% for group in groups %}
+<h2>{{ group.title }}</h2>
+<div class="scroll" role="region" aria-label="{{ group.title }}" tabindex="0">
+  <table class="settings-table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _("Setting") }}</th>
+        <th scope="col">{{ _("Value") }}</th>
+        <th scope="col">{{ _("Default") }}</th>
+        <th scope="col"><span class="unseen">{{ _("Reset") }}</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in group.rows %}
+      <tr id="setting-{{ row.key }}">
+        <td class="setting-meta" data-label="{{ _('Setting') }}">
+          <strong>{{ row.label }}</strong>
+          <div class="code">{{ row.key }}</div>
+          {% if row.description %}<p class="hint">{{ row.description }}</p>{% endif %}
+        </td>
+        <td class="setting-value" data-label="{{ _('Value') }}">
+          <form method="post" action="{{ row.save_url }}" class="setting-form">
+            {{ csrf_field() }}
+            {% if row.choices %}
+            <select name="value" aria-label="{{ row.label }}">
+              {% for choice in row.choices %}
+              <option value="{{ choice }}"{% if row.value == choice %} selected{% endif %}>{{ choice }}</option>
+              {% endfor %}
+            </select>
+            {% elif row.kind == "bool" %}
+            <label class="check">
+              <input type="checkbox" name="value" value="true"{% if row.value %} checked{% endif %}>
+              {{ _("Enabled") }}
+            </label>
+            {% elif row.secret %}
+            <input type="password" name="value" value="" placeholder="{% if row.has_value %}••••••••{% endif %}" autocomplete="new-password" aria-label="{{ row.label }}">
+            {% elif row.kind == "int" %}
+            <input type="number" step="1" name="value" value="{{ row.value }}" aria-label="{{ row.label }}">
+            {% elif row.kind == "float" %}
+            <input type="number" step="any" name="value" value="{{ row.value }}" aria-label="{{ row.label }}">
+            {% else %}
+            <input type="text" name="value" value="{{ row.value }}" aria-label="{{ row.label }}">
+            {% endif %}
+            <button class="quiet" type="submit" aria-label="{{ _('Save') }}: {{ row.label }}">{{ _("Save") }}</button>
+          </form>
+        </td>
+        <td data-label="{{ _('Default') }}">{{ row.default_text }}</td>
+        <td class="row-buttons">
+          {% if row.reset_url %}
+          <form method="post" action="{{ row.reset_url }}">
+            {{ csrf_field() }}
+            <button class="quiet" type="submit" aria-label="{{ _('Reset') }}: {{ row.label }}">{{ _("Reset") }}</button>
+          </form>
+          {% else %}
+          <span class="empty">—</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% else %}
+<p class="empty">{{ _("The app has no runtime settings.") }}</p>
+{% endif %}
+{% endblock %}

@@ -623,9 +623,9 @@ def test_make_agent_writes_an_agent_that_the_app_can_load(tmp_path: Path) -> Non
     done = cli(target, "make:agent", "Support")
     assert done.returncode == 0, done.stdout + done.stderr
     assert 'name="support"' in (target / "app/agents/support.py").read_text(encoding="utf-8")
-    assert "Set AI_MODEL" in done.stdout
+    assert "Options(ai_model=...)" in done.stdout
     assert cli(target, "make:agent", "Sales").returncode == 0
-    assert (target / ".env.example").read_text(encoding="utf-8").count("AI_MODEL=") == 1
+    assert "AI_MODEL=" not in (target / ".env.example").read_text(encoding="utf-8")
     assert_checks_pass(target)
 
 

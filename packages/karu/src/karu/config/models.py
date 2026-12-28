@@ -25,10 +25,12 @@ from karu.config._models_services import (
     AIConfig,
     FeaturesConfig,
     SearchConfig,
+    SettingsConfig,
     WorkflowConfig,
     ai_from_env,
     features_from_env,
     search_from_env,
+    settings_from_env,
     workflow_from_env,
 )
 from karu.config._models_storage import FilesystemsConfig, filesystems_from_env
@@ -57,6 +59,7 @@ __all__ = [
     "SearchConfig",
     "ServerConfig",
     "SessionConfig",
+    "SettingsConfig",
     "TracingConfig",
     "ViewsConfig",
     "WorkflowConfig",
@@ -159,6 +162,7 @@ class CacheConfig:
     driver: str = "memory"
     prefix: str = "karu_cache"
     url: SecretStr = field(default_factory=lambda: SecretStr(""))
+    path: str = "storage/cache"
 
     def __post_init__(self) -> None:
         normalize_names(self, "driver")
@@ -175,6 +179,7 @@ class SessionConfig:
     domain: str | None = None
     path: str = "/"
     prefix: str = "karu_sess:"
+    files_path: str = "storage/sessions"
 
     def __post_init__(self) -> None:
         normalize_names(self, "driver")
@@ -236,6 +241,7 @@ class Config:
     ai: AIConfig = field(default_factory=AIConfig)
     metrics: MetricsEnvConfig = field(default_factory=MetricsEnvConfig)
     openapi: OpenAPIEnvConfig = field(default_factory=OpenAPIEnvConfig)
+    settings: SettingsConfig = field(default_factory=SettingsConfig)
 
 
 def default() -> Config:  # framework defaults
@@ -265,56 +271,52 @@ def _tracing_headers(env: Env) -> dict[str, str]:
 
 
 def from_env(env: Env) -> Config:
-    """Build a Config from env, collecting parse errors onto env.errors."""
+    """Build a Config from deployment environment variables, collecting parse errors on env."""
     base = Config()
     return Config(
         app=AppConfig(
-            name=env.string("APP_NAME", base.app.name),
+            name=base.app.name,
             env=env.string("APP_ENV", base.app.env),
             debug=env.bool_("APP_DEBUG", base.app.debug),
             url=env.string("APP_URL", base.app.url),
             key=env.secret("APP_KEY", ""),
             previous_keys=tuple(SecretStr(k) for k in env.list_("APP_PREVIOUS_KEYS")),
-            timezone=env.string("APP_TIMEZONE", base.app.timezone),
-            locale=env.string("APP_LOCALE", base.app.locale),
+            timezone=base.app.timezone,
+            locale=base.app.locale,
         ),
         server=ServerConfig(
             host=env.string("SERVER_HOST", base.server.host),
             port=env.int_("SERVER_PORT", base.server.port),
-            body_timeout=env.duration("SERVER_BODY_TIMEOUT", base.server.body_timeout),
-            shutdown_timeout=env.duration("SERVER_SHUTDOWN_TIMEOUT", base.server.shutdown_timeout),
+            body_timeout=base.server.body_timeout,
+            shutdown_timeout=base.server.shutdown_timeout,
             trusted_proxies=env.list_("TRUSTED_PROXIES", base.server.trusted_proxies),
-            max_body_bytes=env.int_("SERVER_MAX_BODY_BYTES", base.server.max_body_bytes),
-            max_upload_bytes=env.int_("SERVER_MAX_UPLOAD_BYTES", base.server.max_upload_bytes),
+            max_body_bytes=base.server.max_body_bytes,
+            max_upload_bytes=base.server.max_upload_bytes,
             workers=server_workers_from_env(env, base.server.workers),
         ),
         cors=CORSConfig(
             allowed_origins=env.list_("CORS_ALLOWED_ORIGINS", base.cors.allowed_origins),
-            allowed_origin_patterns=env.list_(
-                "CORS_ALLOWED_ORIGIN_PATTERNS", base.cors.allowed_origin_patterns
-            ),
-            allowed_methods=env.list_("CORS_ALLOWED_METHODS", base.cors.allowed_methods),
-            allowed_headers=env.list_("CORS_ALLOWED_HEADERS", base.cors.allowed_headers),
-            exposed_headers=env.list_("CORS_EXPOSED_HEADERS", base.cors.exposed_headers),
-            allow_credentials=env.bool_("CORS_ALLOW_CREDENTIALS", base.cors.allow_credentials),
-            max_age=env.int_("CORS_MAX_AGE", base.cors.max_age),
+            allowed_origin_patterns=base.cors.allowed_origin_patterns,
+            allowed_methods=base.cors.allowed_methods,
+            allowed_headers=base.cors.allowed_headers,
+            exposed_headers=base.cors.exposed_headers,
+            allow_credentials=base.cors.allow_credentials,
+            max_age=base.cors.max_age,
         ),
         log=LogConfig(
             channel=env.choice("LOG_CHANNEL", base.log.channel, LOG_CHANNELS),
             level=env.choice("LOG_LEVEL", base.log.level, LOG_LEVELS),
-            path=env.string("LOG_PATH", base.log.path),
-            days=env.int_("LOG_DAYS", base.log.days),
-            format=env.choice("LOG_FORMAT", base.log.format, LOG_FORMATS),
-            access_level=env.choice("LOG_ACCESS_LEVEL", base.log.access_level, LOG_ACCESS_LEVELS),
+            path=base.log.path,
+            days=base.log.days,
+            format=base.log.format,
+            access_level=base.log.access_level,
         ),
         tracing=TracingConfig(
             enabled=env.bool_("TRACING_ENABLED", base.tracing.enabled),
-            service_name=env.string("TRACING_SERVICE_NAME", base.tracing.service_name),
+            service_name=base.tracing.service_name,
             endpoint=env.string("TRACING_ENDPOINT", base.tracing.endpoint),
-            ignore_incoming_headers=env.bool_(
-                "TRACING_IGNORE_INCOMING_HEADERS", base.tracing.ignore_incoming_headers
-            ),
-            sample_ratio=env.float_("TRACING_SAMPLE_RATIO", base.tracing.sample_ratio),
+            ignore_incoming_headers=base.tracing.ignore_incoming_headers,
+            sample_ratio=base.tracing.sample_ratio,
             headers=_tracing_headers(env),
         ),
         database=DatabaseConfig(
@@ -324,56 +326,45 @@ def from_env(env: Env) -> Config:
             read_urls=tuple(
                 SecretStr(anchor_sqlite_url(u, env.root)) for u in env.list_("DB_READ_URLS")
             ),
-            sticky=env.bool_("DB_STICKY", base.database.sticky),
-            pool_size=env.int_("DB_POOL_SIZE", base.database.pool_size),
-            max_overflow=env.int_("DB_MAX_OVERFLOW", base.database.max_overflow),
+            sticky=base.database.sticky,
+            pool_size=base.database.pool_size,
+            max_overflow=base.database.max_overflow,
         ),
         cache=CacheConfig(
             driver=env.string("CACHE_DRIVER", base.cache.driver),
-            prefix=env.get("CACHE_PREFIX", base.cache.prefix),
+            prefix=base.cache.prefix,
             url=env.secret("CACHE_URL", ""),
+            path=base.cache.path,
         ),
         session=SessionConfig(
             driver=env.string("SESSION_DRIVER", base.session.driver),
-            cookie=env.string("SESSION_COOKIE", base.session.cookie),
-            lifetime=env.duration("SESSION_LIFETIME", base.session.lifetime),
+            cookie=base.session.cookie,
+            lifetime=base.session.lifetime,
             secure=env.bool_("SESSION_SECURE_COOKIE", base.session.secure),
-            http_only=env.bool_("SESSION_HTTP_ONLY", base.session.http_only),
-            same_site=env.choice("SESSION_SAME_SITE", base.session.same_site, SAME_SITE_MODES),
-            domain=env.string("SESSION_DOMAIN", "") or None,
-            path=env.string("SESSION_PATH", base.session.path),
-            prefix=env.get("SESSION_PREFIX", base.session.prefix),
+            http_only=base.session.http_only,
+            same_site=base.session.same_site,
+            domain=base.session.domain,
+            path=base.session.path,
+            prefix=base.session.prefix,
+            files_path=base.session.files_path,
         ),
         queue=queue_from_env(env, base.queue),
         redis=redis_from_env(env, base.redis),
-        hashing=HashingConfig(
-            driver=env.choice("HASH_DRIVER", base.hashing.driver, HASH_DRIVERS),
-            max_concurrency=env.int_("HASH_MAX_CONCURRENCY", base.hashing.max_concurrency),
-            time_cost=env.int_("HASH_TIME_COST", base.hashing.time_cost),
-            memory_cost=env.int_("HASH_MEMORY_COST", base.hashing.memory_cost),
-            parallelism=env.int_("HASH_PARALLELISM", base.hashing.parallelism),
-            bcrypt_rounds=env.int_("HASH_BCRYPT_ROUNDS", base.hashing.bcrypt_rounds),
-        ),
-        views=ViewsConfig(
-            path=env.string("VIEWS_PATH", base.views.path),
-            public_path=env.string("PUBLIC_PATH", base.views.public_path),
-        ),
+        hashing=base.hashing,
+        views=base.views,
         inertia=InertiaConfig(
-            root_view=env.string("INERTIA_ROOT_VIEW", base.inertia.root_view),
+            root_view=base.inertia.root_view,
             ssr_enabled=env.bool_("INERTIA_SSR_ENABLED", base.inertia.ssr_enabled),
             ssr_url=env.string("INERTIA_SSR_URL", base.inertia.ssr_url),
-            ssr_timeout=env.duration("INERTIA_SSR_TIMEOUT", base.inertia.ssr_timeout),
-            devtools_hosts=env.list_("INERTIA_DEVTOOLS_HOSTS", base.inertia.devtools_hosts),
-            encrypt_history=(
-                env.bool_("INERTIA_ENCRYPT_HISTORY")
-                if env.get("INERTIA_ENCRYPT_HISTORY", "").strip()
-                else base.inertia.encrypt_history
-            ),
+            ssr_timeout=base.inertia.ssr_timeout,
+            devtools_hosts=base.inertia.devtools_hosts,
+            encrypt_history=base.inertia.encrypt_history,
         ),
         filesystems=filesystems_from_env(env),
         mail=mail_from_env(env),
         broadcast=broadcast_from_env(env, base.broadcast),
         features=features_from_env(env, base.features),
+        settings=settings_from_env(env, base.settings),
         search=search_from_env(env, base.search),
         workflow=workflow_from_env(env, base.workflow),
         ai=ai_from_env(env, base.ai),

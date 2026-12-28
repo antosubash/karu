@@ -93,27 +93,21 @@ def test_live_export_and_config_from_env() -> None:
     assert hasattr(inertia_mod, "LiveProp")
     env = Env(
         {
-            "VIEWS_PATH": "templates",
-            "PUBLIC_PATH": "static",
-            "INERTIA_ROOT_VIEW": "root",
             "INERTIA_SSR_ENABLED": "true",
             "INERTIA_SSR_URL": "http://127.0.0.1:9999/render",
-            "INERTIA_SSR_TIMEOUT": "3500ms",
-            "INERTIA_DEVTOOLS_HOSTS": "localhost, *.local.test",
-            "INERTIA_ENCRYPT_HISTORY": "true",
         }
     )
     cfg = from_env(env)
     assert not env.errors
-    assert cfg.views.path == "templates"
-    assert cfg.views.public_path == "static"
+    assert cfg.views.path == "resources/views"
+    assert cfg.views.public_path == "public"
     assert cfg.inertia == InertiaConfig(
-        root_view="root",
+        root_view="app",
         ssr_enabled=True,
         ssr_url="http://127.0.0.1:9999/render",
-        ssr_timeout=3.5,
-        devtools_hosts=("localhost", "*.local.test"),
-        encrypt_history=True,
+        ssr_timeout=2.0,
+        devtools_hosts=(),
+        encrypt_history=None,
     )
 
 

@@ -347,6 +347,11 @@ def default_commands() -> tuple[Command, ...]:
         SearchImportCommand,
         SearchStatusCommand,
     )
+    from karu.settings.commands import (
+        SettingsListCommand,
+        SettingsResetCommand,
+        SettingsSetCommand,
+    )
     from karu.view.commands import VendorPublishCommand
     from karu.workflow.commands import (
         WorkflowCancelCommand,
@@ -382,6 +387,9 @@ def default_commands() -> tuple[Command, ...]:
         FeaturePurgeCommand(),
         FeatureOverrideCommand(),
         FeatureResetCommand(),
+        SettingsListCommand(),
+        SettingsSetCommand(),
+        SettingsResetCommand(),
         I18nCheckCommand(),
         I18nExtractCommand(),
         SearchImportCommand(),

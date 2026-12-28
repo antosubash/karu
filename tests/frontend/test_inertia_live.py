@@ -82,6 +82,7 @@ def _make_app(
     register_hook: Any = None,
     users: Any = None,
     env_extra: dict[str, str] | None = None,
+    configure: Any = None,
 ) -> App:
     _write_root_view(tmp_path / "resources" / "views")
     (tmp_path / "public").mkdir(parents=True, exist_ok=True)
@@ -96,6 +97,7 @@ def _make_app(
     return App(
         Options(
             env=env,
+            configure=configure,
             routes=Routes(web=routes_web),
             register=register_hook,
             users=users,
@@ -437,7 +439,13 @@ async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: P
         router.post("/push", push)
         router.websocket("/app", ws_endpoint)
 
-    app = _make_app(tmp_path, web, env_extra={"BROADCAST_HISTORY": "10"})
+    from dataclasses import replace
+
+    app = _make_app(
+        tmp_path,
+        web,
+        configure=lambda cfg, _: replace(cfg, broadcast=replace(cfg.broadcast, history=10)),
+    )
     async with TestClient(app) as client:
         async with client.websocket("/app") as ws1:
             established1 = await ws1.receive_json()

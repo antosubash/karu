@@ -6,6 +6,7 @@ import asyncio
 import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -38,18 +39,23 @@ from karu.testing.two_apps import two_apps
 ADDED, REMOVED = "karu_internal:member_added", "karu_internal:member_removed"
 
 
-def _app(extra: dict[str, str] | None = None) -> App:
-    return App(Options(env=read_testing_env(extra or {})))
+def _broadcast_configure(**broadcast_fields: Any) -> Any:
+    return lambda cfg, _: replace(cfg, broadcast=replace(cfg.broadcast, **broadcast_fields))
 
 
-def _redis_env(prefix: str, **extra: str) -> dict[str, str]:
-    return {"BROADCAST_DRIVER": "redis", "BROADCAST_PREFIX": prefix, **extra}
+def _app(extra: dict[str, str] | None = None, **broadcast_fields: Any) -> App:
+    configure = _broadcast_configure(**broadcast_fields) if broadcast_fields else None
+    return App(Options(env=read_testing_env(extra or {}), configure=configure))
 
 
 @asynccontextmanager
-async def _cluster(**extra: str) -> AsyncGenerator[tuple[TestClient, TestClient, str]]:
+async def _cluster(**broadcast_fields: Any) -> AsyncGenerator[tuple[TestClient, TestClient, str]]:
     prefix = f"kpr_{secrets.token_hex(4)}"
-    async with two_apps(env=_redis_env(prefix, **extra), redis_url=require_redis()) as (a, b):
+    opts = Options(configure=_broadcast_configure(prefix=prefix, **broadcast_fields))
+    async with two_apps(opts, env={"BROADCAST_DRIVER": "redis"}, redis_url=require_redis()) as (
+        a,
+        b,
+    ):
         await a.app.broadcaster.start()
         await b.app.broadcaster.start()
         try:
@@ -96,10 +102,10 @@ async def test_connection_hold_buffers_and_release_drops_replayed_seqs() -> None
 
 async def test_presence_and_history_config_is_validated() -> None:
     with pytest.raises(StartupError, match="BROADCAST_PRESENCE_HEARTBEAT"):
-        _app({"BROADCAST_PRESENCE_TTL": "5", "BROADCAST_PRESENCE_HEARTBEAT": "5"})
+        _app(presence_ttl=5.0, presence_heartbeat=5.0)
     with pytest.raises(StartupError, match="BROADCAST_HISTORY"):
-        _app({"BROADCAST_HISTORY": "-1"})
-    app = _app({"BROADCAST_HISTORY": "50", "BROADCAST_PRESENCE_TTL": "1m"})
+        _app(history=-1)
+    app = _app(history=50, presence_ttl=60.0)
     assert app.config.broadcast.history == 50
     assert app.config.broadcast.presence_ttl == 60.0
     assert app.reverb.history is not None and app.reverb.presence is None
@@ -135,7 +141,11 @@ async def test_websocket_protocol_resumes_with_since_seq() -> None:
     def web(router: Router) -> None:
         router.websocket("/ws", lambda ws: serve(ws, authenticate=False))
 
-    opts = Options(env=read_testing_env({"BROADCAST_HISTORY": "10"}), routes=Routes(bare=web))
+    opts = Options(
+        env=read_testing_env(),
+        configure=_broadcast_configure(history=10),
+        routes=Routes(bare=web),
+    )
     async with TestClient(opts) as client:
         async with client.websocket("/ws") as ws:
             await ws.receive_json()
@@ -171,8 +181,7 @@ async def test_redis_presence_roster_spans_nodes_contract() -> None:
 
 
 async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
-    env = {"BROADCAST_PRESENCE_TTL": "30", "BROADCAST_PRESENCE_HEARTBEAT": "10"}
-    async with _cluster(**env) as (a, b, prefix):
+    async with _cluster(presence_ttl=30.0, presence_heartbeat=10.0) as (a, b, prefix):
         channel = "presence-room.7"
         on_a, on_b = FrameRecorder(), FrameRecorder()
         await a.app.reverb.join(channel, _join(a.app.reverb, on_a), ChannelMember("1"))
@@ -192,7 +201,7 @@ async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
         assert await until([a.app.reverb], lambda: bool(on_a.events(REMOVED)))
         assert on_a.events(REMOVED) == [{"id": "2", "info": {}}]
         # A third node sweeping later finds nothing to reap: exactly one announcement.
-        third = _app({"REDIS_URL": require_redis(), **_redis_env(prefix)})
+        third = _app({"REDIS_URL": require_redis(), "BROADCAST_DRIVER": "redis"}, prefix=prefix)
         async with third:
             third.set_clock(a.app.clock)
             third_driver: Any = third.broadcaster.driver
@@ -205,8 +214,8 @@ async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
 
 async def test_redis_presence_graceful_shutdown_announces_leave() -> None:
     prefix = f"kpr_{secrets.token_hex(4)}"
-    env = {"REDIS_URL": require_redis(), **_redis_env(prefix)}
-    node_a, node_b = _app(env), _app(env)
+    env = {"REDIS_URL": require_redis(), "BROADCAST_DRIVER": "redis"}
+    node_a, node_b = _app(env, prefix=prefix), _app(env, prefix=prefix)
     on_a = FrameRecorder()
     async with node_a:
         await node_a.broadcaster.start()
@@ -226,7 +235,7 @@ async def test_redis_presence_graceful_shutdown_announces_leave() -> None:
 
 
 async def test_redis_history_contract_and_gap_free_order_across_nodes() -> None:
-    async with _cluster(BROADCAST_HISTORY="4") as (a, b, _prefix):
+    async with _cluster(history=4) as (a, b, _prefix):
         await contract_broadcast_driver(a.app.broadcaster.driver, a.app.reverb)
         await contract_broadcast_history(a.app.broadcaster.driver, a.app.reverb, size=4)
 
@@ -280,8 +289,7 @@ async def test_redis_driver_without_history_publishes_plain_frames() -> None:
 
 
 async def test_redis_presence_heartbeat_loop_reaps_without_manual_sweep() -> None:
-    env = {"BROADCAST_PRESENCE_TTL": "600ms", "BROADCAST_PRESENCE_HEARTBEAT": "100ms"}
-    async with _cluster(**env) as (a, b, _prefix):
+    async with _cluster(presence_ttl=0.6, presence_heartbeat=0.1) as (a, b, _prefix):
         on_a = FrameRecorder()
         await a.app.reverb.join("presence-hb", _join(a.app.reverb, on_a), ChannelMember("1"))
         await b.app.reverb.join(
@@ -303,6 +311,7 @@ async def test_websocket_presence_roster_and_events_across_two_nodes() -> None:
 
     def options() -> Options:
         return Options(
+            configure=_broadcast_configure(prefix=prefix),
             routes=Routes(bare=web),
             register=lambda r: r.channel(
                 "presence-room.{id}", lambda ws, id: {"id": ws.query_params["u"], "info": {}}
@@ -314,8 +323,10 @@ async def test_websocket_presence_roster_and_events_across_two_nodes() -> None:
         await ws.send_json({"event": "karu:subscribe", "data": {"channel": "presence-room.1"}})
         return await ws.receive_json()
 
-    env = _redis_env(prefix)
-    async with two_apps(options, env=env, redis_url=require_redis()) as (a, b):
+    async with two_apps(options, env={"BROADCAST_DRIVER": "redis"}, redis_url=require_redis()) as (
+        a,
+        b,
+    ):
         async with a.websocket("/ws?u=ada") as ws_a, b.websocket("/ws?u=linus") as ws_b:
             first = await subscribe(ws_a)
             assert first["data"]["presence"]["ids"] == ["ada"]

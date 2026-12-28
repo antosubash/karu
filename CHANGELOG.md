@@ -11,10 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Runtime settings (`karu.settings`):** typed, runtime-editable application settings with `MemorySettingsStore` and `DatabaseSettingsStore` (`SETTINGS_STORE=database` + `settings_migration()`), per-`UnitScope` memoization, built-in settings (`app.name`, `app.locale`, `app.timezone`, `mail.from_address`, `mail.from_name`, `ai.model`, `ai.timeout`, `ai.trace_content`), CLI commands (`settings:list`, `settings:set`, `settings:reset`), `SettingsFake` (`client.settings()`), and `contract_settings_store`.
+- **Admin:** a *Settings* page (`/admin/settings`) for operators (`can_operate`) to edit and reset runtime settings with typed inputs, secret masking, and audit history.
 - **Page builder:** a field of the *Form* block can be a dropdown, with choices that you write separated by commas.
 
 ### Changed
 
+- **Configuration:** trimmed environment variable loading from 134 variables down to deployment and boot-time essentials (secrets, URLs, host/port, drivers/stores, deployment toggles, and proxy/worker topology). Static options now live on `Config` / `Options` in Python code, and runtime-changeable values (`app.name`, `app.locale`, `app.timezone`, `mail.from_address`, `mail.from_name`, `ai.model`, `ai.timeout`, `ai.trace_content`) moved to `karu.settings`.
 - **New apps:** the React headers of a new app show the brand's logo (`logo`, and `logo_dark` for a dark page), as the `--jinja` layout does.
 - **New apps:** building the image of the `Dockerfile` that `karu new` writes no longer prints `debconf` warnings or a notice about a newer npm.
 

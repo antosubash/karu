@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -94,25 +95,35 @@ async def test_metrics_and_openapi_env_wiring_and_secret_redaction() -> None:
     env = read_testing_env(
         {
             "METRICS_ENABLED": "true",
-            "METRICS_PATH": "/internal/metrics",
             "METRICS_AUTH_TOKEN": "scrape-secret-123",
             "OPENAPI_ENABLED": "true",
-            "OPENAPI_TITLE": "Env Demo API",
-            "OPENAPI_VERSION": "2.4.0",
-            "OPENAPI_PATH": "/spec.json",
-            "OPENAPI_DOCS_PATH": "/swagger",
-            "OPENAPI_SCALAR_PATH": "",
         }
     )
     cfg = from_env(env)
     assert isinstance(cfg.metrics, MetricsEnvConfig)
     assert isinstance(cfg.openapi, OpenAPIEnvConfig)
     assert "scrape-secret-123" not in repr(cfg.metrics)
-    assert cfg.openapi.scalar_path is None
 
-    app = App(Options(env=env))
+    app = App(
+        Options(
+            env=env,
+            configure=lambda c, _: dataclasses.replace(
+                c,
+                metrics=dataclasses.replace(c.metrics, path="/internal/metrics"),
+                openapi=dataclasses.replace(
+                    c.openapi,
+                    title="Env Demo API",
+                    version="2.4.0",
+                    path="/spec.json",
+                    docs_path="/swagger",
+                    scalar_path=None,
+                ),
+            ),
+        )
+    )
     try:
         assert app.metrics is not None
+        assert app.config.openapi.scalar_path is None
         async with TestClient(app) as client:
             assert (await client.get("/internal/metrics")).status_code == 401
             ok_m = await client.get(

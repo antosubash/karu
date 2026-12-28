@@ -33,21 +33,19 @@ class BroadcastConfig:
 
 
 def broadcast_from_env(env: Env, base: BroadcastConfig) -> BroadcastConfig:
-    """Read BROADCAST_DRIVER/REDIS_CONNECTION/PREFIX/OUTBOX_SIZE/QUEUE/QUEUE_CONNECTION,
-    BROADCAST_HISTORY/HISTORY_TTL, BROADCAST_PRESENCE_TTL/PRESENCE_HEARTBEAT and
-    BROADCAST_ALLOWED_ORIGINS."""
+    """Read BROADCAST_DRIVER from the environment (other options live on BroadcastConfig)."""
     return BroadcastConfig(
         driver=env.string("BROADCAST_DRIVER", base.driver),
-        redis_connection=env.string("BROADCAST_REDIS_CONNECTION", base.redis_connection).strip(),
-        prefix=env.string("BROADCAST_PREFIX", base.prefix).strip(),
-        outbox_size=env.int_("BROADCAST_OUTBOX_SIZE", base.outbox_size),
-        queue=env.string("BROADCAST_QUEUE", base.queue).strip(),
-        queue_connection=env.string("BROADCAST_QUEUE_CONNECTION", base.queue_connection).strip(),
-        history=env.int_("BROADCAST_HISTORY", base.history),
-        history_ttl=env.duration("BROADCAST_HISTORY_TTL", base.history_ttl),
-        presence_ttl=env.duration("BROADCAST_PRESENCE_TTL", base.presence_ttl),
-        presence_heartbeat=env.duration("BROADCAST_PRESENCE_HEARTBEAT", base.presence_heartbeat),
-        allowed_origins=env.list_("BROADCAST_ALLOWED_ORIGINS", base.allowed_origins),
+        redis_connection=base.redis_connection,
+        prefix=base.prefix,
+        outbox_size=base.outbox_size,
+        queue=base.queue,
+        queue_connection=base.queue_connection,
+        history=base.history,
+        history_ttl=base.history_ttl,
+        presence_ttl=base.presence_ttl,
+        presence_heartbeat=base.presence_heartbeat,
+        allowed_origins=base.allowed_origins,
     )
 
 

@@ -135,9 +135,18 @@ OPEN: dict[str, Any] = {"can_create": anyone, "can_edit": anyone}
 
 
 @asynccontextmanager
-async def _open(url: str, *resources: Resource[Any], **settings: str) -> AsyncGenerator[Browser]:
+async def _open(
+    url: str, *resources: Resource[Any], timezone: str | None = None, **settings: str
+) -> AsyncGenerator[Browser]:
+    from dataclasses import replace
+
     panel = AdminPackage(resources=resources, can_enter=anyone)
     options = app_options(panel, TABLES, DB_URL=url, **settings)
+    if timezone is not None:
+        options = replace(
+            options,
+            configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, timezone=timezone)),
+        )
     async with Browser(options) as client, client.refresh_database():
         async with db.session() as session:
             session.add(ada := User(name="Ada", email="ada@example.com", password="x"))
@@ -258,7 +267,7 @@ async def test_what_the_database_refuses_comes_back_too(database: str) -> None:
 
 
 async def test_saving_an_untouched_form_changes_nothing(database: str) -> None:
-    async with _open(database, Resource(Event, **OPEN), APP_TIMEZONE="Europe/Vienna") as client:
+    async with _open(database, Resource(Event, **OPEN), timezone="Europe/Vienna") as client:
         moment = datetime(2026, 7, 1, 8, 30, 5, 123456, tzinfo=UTC)
         async with db.session() as session:
             session.add(
@@ -369,7 +378,7 @@ async def _with_a_box(
             query = sa.select(Box).options(undefer(Box.story))
             return (await session.scalars(query)).one()
 
-    async with _open(url, Resource(Box, **OPEN), APP_TIMEZONE="Asia/Tokyo") as client:
+    async with _open(url, Resource(Box, **OPEN), timezone="Asia/Tokyo") as client:
         async with db.session() as session:
             opened = datetime(2026, 7, 1, tzinfo=UTC)
             session.add(Box(code="a", label="One", size=size, settings={"x": 1}, opened_at=opened))
@@ -684,7 +693,7 @@ async def test_a_moment_that_stands_for_never_is_shown_and_stays(database: str) 
     async with _open(
         database,
         Resource(Event, columns=(Event.title, Event.starts_at), **OPEN),
-        APP_TIMEZONE="Europe/Vienna",
+        timezone="Europe/Vienna",
     ) as client:
         async with db.session() as session:
             session.add(Event(title="Odd", seats=1, level=Level.LOW, room="big", starts_at=never))
@@ -872,7 +881,7 @@ def test_custom_type_decorators_over_other_impls_build_forms() -> None:
 async def test_a_time_that_the_clocks_skip_is_refused() -> None:
     """In Vienna the clocks go from 2:00 to 3:00 on this day."""
     url, events = "sqlite+aiosqlite:///:memory:", Resource(Event, **OPEN)
-    async with _open(url, events, APP_TIMEZONE="Europe/Vienna") as client:
+    async with _open(url, events, timezone="Europe/Vienna") as client:
         sent = {**MINIMAL, "starts_at": "2026-03-29T02:30"}
         page = (await client.post(NEW, data=sent)).assert_status(422)
         page.assert_see_text("02:30 does not exist on 2026-03-29").assert_see("2026-03-29T02:30")

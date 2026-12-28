@@ -213,7 +213,12 @@ async def test_an_issue_with_a_subject_on_two_lines_is_sent() -> None:
 
 
 async def test_a_schedule_is_read_and_shown_in_the_app_timezone() -> None:
-    app = app_options(extra_env={"APP_TIMEZONE": "Asia/Kolkata"})
+    from dataclasses import replace
+
+    app = replace(
+        app_options(),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, timezone="Asia/Kolkata")),
+    )
     async with Browser(app) as client, client.refresh_database():
         await create_user(client)
         token = await sign_in(client)
@@ -373,7 +378,12 @@ async def test_deleting_asks_first() -> None:
 
 
 async def test_a_schedule_at_a_time_the_clocks_skip_is_refused() -> None:
-    app = app_options(extra_env={"APP_TIMEZONE": "Europe/Vienna"})
+    from dataclasses import replace
+
+    app = replace(
+        app_options(),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, timezone="Europe/Vienna")),
+    )
     async with Browser(app) as client, client.refresh_database():
         await create_user(client)
         token = await sign_in(client)

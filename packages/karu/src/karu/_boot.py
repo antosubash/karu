@@ -41,6 +41,7 @@ __all__ = [
     "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
     "validate_seeders",
+    "validate_settings",
 ]
 
 
@@ -422,4 +423,19 @@ def validate_features(
         return merged
     for raw_name, resolver in options.features.items():
         register_feature_definition(merged, raw_name, resolver, errors)
+    return merged
+
+
+def validate_settings(
+    options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
+) -> dict[str, Any]:
+    """Validate and merge built-in, package-registered, and Options-declared runtime settings."""
+    from karu.settings.builtin import builtin_settings
+    from karu.settings.types import register_setting_definition
+
+    merged: dict[str, Any] = {s.key: s for s in builtin_settings(cfg)}
+    for setting in registrar.setting_items.values():
+        register_setting_definition(merged, setting, errors, allow_overwrite=False)
+    for setting in options.settings:
+        register_setting_definition(merged, setting, errors, allow_overwrite=True)
     return merged

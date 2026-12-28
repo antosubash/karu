@@ -523,7 +523,12 @@ async def test_concurrent_setup_claims_create_only_one_admin(tmp_path: Path) -> 
 
 
 async def test_setup_works_under_custom_path_and_spanish_locale() -> None:
-    options = app_options(AdminPackage(path="/ops"), APP_LOCALE="es")
+    from dataclasses import replace
+
+    options = replace(
+        app_options(AdminPackage(path="/ops")),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, locale="es")),
+    )
     async with Browser(options) as client, client.refresh_database():
         (await client.get("/ops/login")).assert_redirect("/ops/setup")
         locked = (await client.get("/ops/setup")).assert_ok()
@@ -575,7 +580,12 @@ async def test_setup_link_rotates_and_destroys_preexisting_session_id() -> None:
 
 
 async def test_bcrypt_password_over_72_bytes_returns_422_and_cli_error() -> None:
-    options = app_options(HASH_DRIVER="bcrypt")
+    from dataclasses import replace
+
+    options = replace(
+        app_options(),
+        configure=lambda cfg, _: replace(cfg, hashing=replace(cfg.hashing, driver="bcrypt")),
+    )
     long_password = "a" * 73
     async with Browser(options) as client, client.refresh_database():
         _link, page = await _open_setup_form(client)

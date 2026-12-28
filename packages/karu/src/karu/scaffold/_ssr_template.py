@@ -227,16 +227,14 @@ _HOME_HTML = """\
 
 SSR_TEMPLATE_FILES: dict[str, str] = {
     ".env.example": (
-        "APP_NAME={{app_name}}\n"
         "APP_ENV=local\n"
         "APP_DEBUG=true\n"
         "APP_URL=http://localhost:8000\n"
         "APP_KEY=\n"
         "# DB_URL=sqlite+aiosqlite:///storage/karu.db  # default; relative to the app root\n"
         "# CACHE_DRIVER=file\n"
-        "# CACHE_PATH=storage/cache\n"
         "# SESSION_DRIVER=file\n"
-        "# SESSION_FILES_PATH=storage/sessions\n"
+        "# SETTINGS_STORE=memory  # memory | database (needs settings_migration())\n"
         "SESSION_SECURE_COOKIE=false\n"
         "# TRUSTED_PROXIES=  # fail-closed; set proxy IPs/CIDRs (e.g. 127.0.0.1,::1)\n"
         "# S3_FORCE_PATH_STYLE=true  # required for MinIO/RustFS path-style endpoints\n"
@@ -244,8 +242,6 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "# MAIL_HOST=127.0.0.1\n"
         "# MAIL_PORT=587\n"
         "# MAIL_START_TLS=false  # local Mailpit/SMTP catchers (default: true)\n"
-        "# MAIL_FROM_ADDRESS=noreply@example.com\n"
-        "# MAIL_FROM_NAME={{app_name}}\n"
     ),
     ".gitignore": GITIGNORE,
     "README.md": (

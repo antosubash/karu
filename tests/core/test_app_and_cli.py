@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -352,9 +352,10 @@ async def test_console_commands_and_click_cli(
     # Non-production: confirm_to_proceed auto-proceeds
     dev_opts = Options(
         env=Env(
-            {"APP_NAME": "Demo", "APP_ENV": "local", "LOG_CHANNEL": "discard"},
+            {"APP_ENV": "local", "LOG_CHANNEL": "discard"},
             root=tmp_path,
         ),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="Demo")),
         routes=Routes(web=web),
         commands=(_ProdConfirmCommand(), _SearchCommand()),
     )

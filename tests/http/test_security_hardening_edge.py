@@ -166,15 +166,15 @@ def test_sec07_cors_wildcard_does_not_allow_cross_origin_ws() -> None:
     assert ws_origin_allowed(app, "https://app.example.com", "app.example.com", is_secure=True)
     assert not ws_origin_allowed(app, "https://evil.example", "app.example.com", is_secure=True)
 
-    # Explicit BROADCAST_ALLOWED_ORIGINS=* is still honored when opted in.
+    # Explicit broadcast.allowed_origins=("*",) is still honored when opted in.
+    from dataclasses import replace
+
     app_ws_wild = App(
         Options(
-            env=read_testing_env(
-                {
-                    "APP_URL": "https://app.example.com",
-                    "BROADCAST_ALLOWED_ORIGINS": "*",
-                }
-            )
+            env=read_testing_env({"APP_URL": "https://app.example.com"}),
+            configure=lambda cfg, _: replace(
+                cfg, broadcast=replace(cfg.broadcast, allowed_origins=("*",))
+            ),
         )
     )
     assert ws_origin_allowed(app_ws_wild, "https://evil.example", "app.example.com", is_secure=True)

@@ -21,8 +21,7 @@ __all__ = ["build_cache", "validate_cache_config"]
 
 
 def _resolve_cache_dir(app: Any) -> Path:
-    env = getattr(app, "env", None)
-    raw_dir = env.string("CACHE_PATH", "").strip() if env is not None else ""
+    raw_dir = str(getattr(getattr(app.config, "cache", None), "path", "") or "").strip()
     return resolve_app_dir(app, raw_dir or "storage/cache", fallback_cwd=True)
 
 

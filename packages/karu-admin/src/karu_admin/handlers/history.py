@@ -145,6 +145,10 @@ def _action_text(action: str) -> str:
             return _("Turned a feature flag off")
         case "feature.clear":
             return _("Gave a feature flag back to the app's rule")
+        case "setting.update":
+            return _("Changed a runtime setting")
+        case "setting.reset":
+            return _("Reset a runtime setting to its default")
         case "cache.clear":
             return _("Cleared a cache store")
         case "member.setup":

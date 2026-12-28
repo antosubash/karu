@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -16,10 +17,14 @@ from karu_pages import Page, PagesPackage, anyone
 @pytest.mark.e2e
 async def test_a_schedule_is_entered_in_the_apps_time_zone(tmp_path: Any) -> None:
     playwright = import_playwright_async()
-    options = app_options(
-        PagesPackage(can_edit=anyone),
-        DB_URL=f"sqlite+aiosqlite:///{tmp_path / 'pages.sqlite'}",
-        APP_TIMEZONE="Asia/Kolkata",
+    options = dataclasses.replace(
+        app_options(
+            PagesPackage(can_edit=anyone),
+            DB_URL=f"sqlite+aiosqlite:///{tmp_path / 'pages.sqlite'}",
+        ),
+        configure=lambda c, _: dataclasses.replace(
+            c, app=dataclasses.replace(c.app, timezone="Asia/Kolkata")
+        ),
     )
     async with live_server(options) as server, playwright.async_playwright() as pw:
         async with server.app.scope():

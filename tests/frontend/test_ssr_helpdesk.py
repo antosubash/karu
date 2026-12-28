@@ -258,8 +258,7 @@ def test_ssr_scaffold_env_mail_hints_and_smoke_assertion(tmp_path: Path) -> None
         "# MAIL_HOST=127.0.0.1",
         "# MAIL_PORT=587",
         "# MAIL_START_TLS=false",
-        "# MAIL_FROM_ADDRESS=noreply@example.com",
-        "# MAIL_FROM_NAME=helpdesk_check",
+        "# SETTINGS_STORE=memory",
     ):
         assert line in env_example
 

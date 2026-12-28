@@ -339,8 +339,7 @@ def test_api_scaffold_env_example_hints(tmp_path: Path) -> None:
         "# MAIL_HOST=127.0.0.1",
         "# MAIL_PORT=587",
         "# MAIL_START_TLS=false",
-        "# MAIL_FROM_ADDRESS=noreply@example.com",
-        "# MAIL_FROM_NAME=dispatch_check",
+        "# SETTINGS_STORE=memory",
     ):
         assert line in env_example
     for extra in ("redis", "mail", "schedule", "testing"):

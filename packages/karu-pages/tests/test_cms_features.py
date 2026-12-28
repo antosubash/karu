@@ -735,7 +735,12 @@ async def test_a_command_says_when_a_running_server_keeps_the_old_page(
 
 
 async def test_the_editor_gets_a_zone_name_that_a_browser_knows() -> None:
-    options = app_options(PagesPackage(can_edit=anyone), APP_TIMEZONE="Z")
+    from dataclasses import replace
+
+    options = replace(
+        app_options(PagesPackage(can_edit=anyone)),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, timezone="Z")),
+    )
     async with Browser(options) as client, client.refresh_database(), client.app.scope():
         client.acting_as(await create_user(client))
         async with db.session() as session:
@@ -748,7 +753,12 @@ async def test_the_editor_gets_a_zone_name_that_a_browser_knows() -> None:
 
 
 async def test_schedule_times_are_in_the_app_zone_and_a_past_one_is_refused() -> None:
-    options = app_options(PagesPackage(can_edit=anyone), APP_TIMEZONE="Europe/Vienna")
+    from dataclasses import replace
+
+    options = replace(
+        app_options(PagesPackage(can_edit=anyone)),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, timezone="Europe/Vienna")),
+    )
     async with Browser(options) as client, client.refresh_database(), client.app.scope():
         client.acting_as(await create_user(client))
         async with db.session() as session:

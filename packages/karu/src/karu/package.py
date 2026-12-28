@@ -83,6 +83,7 @@ class Registrar:
         self.workflow_items: list[type[Any]] = []
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
+        self.setting_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
         self.startup_hooks: list[Hook] = []
         self.shutdown_hooks: list[Hook] = []
@@ -333,6 +334,17 @@ class Registrar:
         from karu.feature.types import register_feature_definition
 
         register_feature_definition(self.feature_items, name, resolver, self.problems)
+
+    def setting(self, definition: Any) -> None:
+        """Register a runtime-editable ``Setting`` on this App."""
+        from karu.settings.types import register_setting_definition
+
+        register_setting_definition(self.setting_items, definition, self.problems)
+
+    def settings(self, *definitions: Any) -> None:
+        """Register one or more runtime-editable ``Setting`` definitions on this App."""
+        for definition in definitions:
+            self.setting(definition)
 
     def channel(self, pattern: str, fn: Callable[..., Any]) -> None:
         """Register a broadcast channel authorizer on the App hub (``app.reverb.authorize``)."""

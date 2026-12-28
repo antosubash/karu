@@ -200,11 +200,27 @@ def test_queued_listener_unknown_connection_and_misuse_fail_at_boot() -> None:
 
 
 def test_queue_prefix_env_reaches_redis_driver_and_is_validated() -> None:
+    import dataclasses
+
     env = {"QUEUE_DRIVER": "redis", "REDIS_URL": "redis://127.0.0.1:6379/11"}
-    app = App(Options(env=Env({**env, "QUEUE_PREFIX": "shop_q:"})))
+    app = App(
+        Options(
+            env=Env(env),
+            configure=lambda cfg, _: dataclasses.replace(
+                cfg, queue=dataclasses.replace(cfg.queue, prefix="shop_q:")
+            ),
+        )
+    )
     assert app.config.queue.prefix == "shop_q:"
     drv = app.queue.use("redis")
     assert isinstance(drv, RedisDriver) and drv.prefix == "shop_q:"
     assert App(Options(env=Env(env))).config.queue.prefix == "karu_q:"
     with pytest.raises(StartupError, match="QUEUE_PREFIX"):
-        App(Options(env=Env({**env, "QUEUE_PREFIX": "bad prefix*"})))
+        App(
+            Options(
+                env=Env(env),
+                configure=lambda cfg, _: dataclasses.replace(
+                    cfg, queue=dataclasses.replace(cfg.queue, prefix="bad prefix*")
+                ),
+            )
+        )

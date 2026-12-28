@@ -43,8 +43,8 @@ async def test_live_server_serves_over_tcp_and_shuts_down() -> None:
 
 
 async def test_live_server_accepts_env_overrides_and_rejects_env_with_app() -> None:
-    async with live_server(_options(), env={"APP_NAME": "Live"}) as server:
-        assert server.app.config.app.name == "Live"
+    async with live_server(_options(), env={"APP_URL": "https://live.example"}) as server:
+        assert server.app.config.app.url == "https://live.example"
     async with TestClient(_options()) as client:
         with pytest.raises(TypeError):
             async with live_server(client.app, env={"A": "b"}):

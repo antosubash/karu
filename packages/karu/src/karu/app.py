@@ -116,6 +116,7 @@ class App(
         seeders = _boot.validate_seeders(opts, registrar, errors)
         jobs, ticks, queue_conns = _boot.validate_jobs_and_schedule(opts, registrar, errors)
         feature_defs = _boot.validate_features(opts, registrar, errors)
+        setting_defs = _boot.validate_settings(opts, self.config, registrar, errors)
 
         app_logger, encrypter, proxies = _boot_runtime.init_core_services(
             opts, self.config, self.env, registrar, errors
@@ -188,6 +189,7 @@ class App(
         for reg in listeners:
             self.events.add(reg)
         self._feature_defs: Mapping[str, Any] = feature_defs
+        self._setting_defs: Mapping[str, Any] = setting_defs
         _boot_queue.init_queue_state(self, registrar, jobs, ticks, queue_conns)
         _boot_services.init_services_state(self, registrar)
         _boot_broadcast.init_broadcast_state(self, registrar)

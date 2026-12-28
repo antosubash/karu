@@ -474,7 +474,7 @@ def test_scaffold_env_examples_synchronized() -> None:
     assert template_env == starter_env
     for token in (
         "# REDIS_URL=",
-        "# SESSION_FILES_PATH=",
+        "# SETTINGS_STORE=",
         "# MAIL_START_TLS=false",
         "# S3_FORCE_PATH_STYLE=",
     ):

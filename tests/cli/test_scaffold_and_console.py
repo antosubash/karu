@@ -206,9 +206,9 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
         "# CACHE_DRIVER=",
         "# QUEUE_DRIVER=",
         "# SESSION_DRIVER=",
+        "# SETTINGS_STORE=",
         "# MAIL_MAILER=",
-        "# STORAGE_LOCAL_ROOT=",
-        "# STORAGE_PUBLIC_ROOT=",
+        "# STORAGE_PUBLIC_DRIVER=",
     ):
         assert key in env_example
 

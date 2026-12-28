@@ -25,6 +25,7 @@ from karu.testing.services import (
     require_redis,
     service_reachable,
 )
+from karu.testing.settings import SettingsFake, fake_settings
 from karu.testing.storage import StorageFake
 from karu.testing.two_apps import AppPair, two_apps
 from karu.testing.web import TestResponse
@@ -53,6 +54,7 @@ __all__ = [
     "RefreshDatabase",
     "SearchFake",
     "ServerSentEvent",
+    "SettingsFake",
     "StorageFake",
     "StreamingTestResponse",
     "TestClient",
@@ -71,6 +73,7 @@ __all__ = [
     "fake_notifications",
     "fake_push",
     "fake_search",
+    "fake_settings",
     "fake_workflows",
     "live_server",
     "postgres_schema",

@@ -246,7 +246,11 @@ async def test_an_issue_is_mailed_in_the_sites_brand_and_language(tmp_path: Path
     catalog = tmp_path / "lang" / "es" / "LC_MESSAGES" / "messages.po"  # the app has Spanish
     catalog.parent.mkdir(parents=True)
     catalog.write_text('msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n')
-    options = replace(options, locales_path=str(tmp_path / "lang"))
+    options = replace(
+        options,
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="Karu Test")),
+        locales_path=str(tmp_path / "lang"),
+    )
     async with Browser(options) as client, client.refresh_database():
         await _check_mail(client)
 

@@ -53,10 +53,6 @@ from karu.web.proxy import parse_proxies
     [
         "LOG_CHANNEL",
         "LOG_LEVEL",
-        "LOG_FORMAT",
-        "LOG_ACCESS_LEVEL",
-        "SESSION_SAME_SITE",
-        "HASH_DRIVER",
     ],
 )
 def test_a_misspelled_choice_stops_startup(name: str) -> None:
@@ -87,9 +83,10 @@ def test_blank_database_url_is_not_a_configured_database() -> None:
 
 
 def test_blank_values_that_mean_none_are_kept() -> None:
-    cfg = from_env(Env({"OPENAPI_DOCS_PATH": "", "OPENAPI_SCALAR_PATH": "", "MAIL_FROM_NAME": ""}))
-    assert (cfg.openapi.docs_path, cfg.openapi.scalar_path) == (None, None)
-    assert cfg.mail.from_name == ""
+    cfg = from_env(Env({"TRACING_ENDPOINT": "", "S3_ENDPOINT": "", "MAIL_USERNAME": ""}))
+    assert cfg.tracing.endpoint == ""
+    assert cfg.filesystems.s3_endpoint == ""
+    assert cfg.mail.username == ""
 
 
 def test_relative_sqlite_read_urls_are_anchored_at_the_app(tmp_path: Path) -> None:
@@ -393,9 +390,16 @@ def test_a_huge_number_of_log_days_keeps_everything(tmp_path: Path) -> None:
 
 def test_a_log_file_that_cannot_be_written_stops_startup(tmp_path: Path) -> None:
     (tmp_path / "file").touch()
-    env = read_testing_env({"LOG_CHANNEL": "daily", "LOG_PATH": str(tmp_path / "file" / "x.log")})
+    env = read_testing_env({"LOG_CHANNEL": "daily"})
     with pytest.raises(StartupError, match="file"):
-        App(Options(env=env))
+        App(
+            Options(
+                env=env,
+                configure=lambda cfg, _: dataclasses.replace(
+                    cfg, log=dataclasses.replace(cfg.log, path=str(tmp_path / "file" / "x.log"))
+                ),
+            )
+        )
 
 
 def test_a_log_file_that_becomes_unwritable_does_not_raise(

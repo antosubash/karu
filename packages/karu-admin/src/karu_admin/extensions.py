@@ -36,6 +36,7 @@ _TAKEN = frozenset(
         "not_found",
         "records",
         "schedule",
+        "settings",
         "setup",
         "workflows",
     }

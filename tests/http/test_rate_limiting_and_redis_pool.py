@@ -168,28 +168,26 @@ async def test_redis_pool_timeout_is_typed() -> None:
 
 
 def test_redis_pool_config_from_env() -> None:
+    from dataclasses import replace
+
+    from karu import App
+
     cfg = from_env(Env({}))
     assert (cfg.redis.max_connections, cfg.redis.pool_timeout) == (50, 5.0)
-    env = Env({"REDIS_MAX_CONNECTIONS": "7", "REDIS_POOL_TIMEOUT": "2.5"})
+    env = Env({"REDIS_URL": "redis://localhost/0"})
     cfg = from_env(env)
-    assert (cfg.redis.max_connections, cfg.redis.pool_timeout) == (7, 2.5)
+    assert cfg.redis.url.get_secret_value() == "redis://localhost/0"
+    assert (cfg.redis.max_connections, cfg.redis.pool_timeout) == (50, 5.0)
     assert not env.errors
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        ("REDIS_MAX_CONNECTIONS", "0"),
-        ("REDIS_MAX_CONNECTIONS", "lots"),
-        ("REDIS_POOL_TIMEOUT", "0"),
-        ("REDIS_POOL_TIMEOUT", "-1"),
-        ("REDIS_POOL_TIMEOUT", "soon"),
-    ],
-)
-def test_redis_pool_config_invalid_values_collected(key: str, value: str) -> None:
-    env = Env({key: value})
-    from_env(env)
-    assert any(key in str(e) for e in env.errors)
+    app = App(
+        Options(
+            env=read_testing_env(),
+            configure=lambda c, _: replace(
+                c, redis=replace(c.redis, max_connections=7, pool_timeout=2.5)
+            ),
+        )
+    )
+    assert (app.config.redis.max_connections, app.config.redis.pool_timeout) == (7, 2.5)
 
 
 def test_connections_validate_pool_options() -> None:
@@ -197,6 +195,8 @@ def test_connections_validate_pool_options() -> None:
         Connections(max_connections=0)
     with pytest.raises(ValueError, match="pool_timeout"):
         Connections(pool_timeout=0)
+    with pytest.raises(ValueError, match="pool_timeout"):
+        Connections(pool_timeout=-1)
 
 
 def test_named_limiter_registry_api() -> None:

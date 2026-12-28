@@ -29,7 +29,6 @@ _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 TESTING_DEFAULT_APP_KEY = "base64:a2FydS10ZXN0aW5nLWtleS1kby1ub3QtdXNlLWluLXA="
 
 _DEFAULT_TESTING_ENV: dict[str, str] = {
-    "APP_NAME": "Karu",
     "APP_ENV": "testing",
     "APP_DEBUG": "true",
     "APP_URL": "http://localhost",
@@ -37,6 +36,7 @@ _DEFAULT_TESTING_ENV: dict[str, str] = {
     "CACHE_DRIVER": "memory",
     "SESSION_DRIVER": "memory",
     "QUEUE_DRIVER": "sync",
+    "SETTINGS_STORE": "memory",
     "WORKFLOW_STORE": "memory",
     "AI_CONVERSATION_STORE": "memory",
     "LOG_CHANNEL": "discard",

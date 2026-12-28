@@ -231,9 +231,13 @@ async def test_routes_that_differ_only_by_domain_warn() -> None:
 async def test_export_uses_the_environment_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from dataclasses import replace
+
     monkeypatch.setenv("OPENAPI_ENABLED", "true")
-    monkeypatch.setenv("OPENAPI_TITLE", "Env title")
-    spec = await _document(lambda router: None)
+    spec = await _document(
+        lambda router: None,
+        configure=lambda cfg, _: replace(cfg, openapi=replace(cfg.openapi, title="Env title")),
+    )
     assert spec["info"]["title"] == "Env title"
 
 

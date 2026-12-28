@@ -31,6 +31,7 @@ from karu.testing.contracts.queue_batches import contract_batch_repository
 from karu.testing.contracts.rate import contract_atomic_window_counter
 from karu.testing.contracts.search import contract_search_engine
 from karu.testing.contracts.session import contract_session_store
+from karu.testing.contracts.settings import contract_settings_store
 from karu.testing.contracts.storage import contract_disk_operations
 from karu.testing.contracts.tenants import contract_tenant_owned
 from karu.testing.contracts.two_node import contract_cross_node_shared_state
@@ -65,6 +66,7 @@ __all__ = [
     "contract_schema_and_migrations",
     "contract_search_engine",
     "contract_session_store",
+    "contract_settings_store",
     "contract_tenant_owned",
     "contract_transactions_and_savepoints",
     "contract_users_provider",

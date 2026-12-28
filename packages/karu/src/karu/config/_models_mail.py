@@ -27,7 +27,10 @@ class MailConfig:
 
 
 def mail_from_env(env: Env) -> MailConfig:
-    """Load MailConfig from an Env snapshot."""
+    """Load MailConfig transport settings from an Env snapshot.
+
+    Sender identity (``from_address``, ``from_name``) is configured in code or via runtime settings.
+    """
     base = MailConfig()
     return MailConfig(
         mailer=env.string("MAIL_MAILER", base.mailer),
@@ -37,6 +40,6 @@ def mail_from_env(env: Env) -> MailConfig:
         password=env.secret("MAIL_PASSWORD", ""),
         use_tls=env.bool_("MAIL_USE_TLS", base.use_tls),
         start_tls=env.bool_("MAIL_START_TLS", base.start_tls),
-        from_address=env.string("MAIL_FROM_ADDRESS", base.from_address),
-        from_name=env.get("MAIL_FROM_NAME", base.from_name),
+        from_address=base.from_address,
+        from_name=base.from_name,
     )

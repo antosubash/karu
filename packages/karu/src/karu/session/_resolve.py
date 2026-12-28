@@ -99,7 +99,7 @@ def resolve_session_store(request: Request, scfg: Any, cookie_name: str) -> Sess
         env = getattr(app, "env", None)
         root = getattr(env, "root", None)
         base = Path(root) if root is not None else Path.cwd()
-        raw_dir = env.string("SESSION_FILES_PATH", "").strip() if env is not None else ""
+        raw_dir = str(getattr(scfg, "files_path", "") or "").strip()
         if raw_dir:
             candidate = Path(raw_dir)
             sessions_dir = candidate if candidate.is_absolute() else base / candidate

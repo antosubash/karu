@@ -29,7 +29,10 @@ FLAG = "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f" 
 
 async def _mail_for(name: str, *, language: str = "en", locales: Path | None = None) -> Message:
     """Return the mail of an invitation to a team with this name."""
-    options = team_options(APP_NAME="Shop & Co", APP_URL="https://shop.example/app")
+    options = replace(
+        team_options(APP_URL="https://shop.example/app"),
+        configure=lambda cfg, _: replace(cfg, app=replace(cfg.app, name="Shop & Co")),
+    )
     if locales is not None:
         (locales / language / "LC_MESSAGES").mkdir(parents=True)
         (locales / language / "LC_MESSAGES" / "messages.po").write_text('msgid ""\nmsgstr ""\n')

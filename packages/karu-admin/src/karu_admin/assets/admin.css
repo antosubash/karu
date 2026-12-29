@@ -25,7 +25,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100dvh; }
+body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }
 h1 { font-size: clamp(1.35rem, 1.1rem + 1vw, 1.65rem); line-height: 1.25; margin: 0 0 1rem; }
 /* A name or key without spaces breaks instead of making the page wider than the screen. */
 h1, h2, .crumb, .notice, .problem, td.code { overflow-wrap: anywhere; }
@@ -91,7 +91,7 @@ a { color: var(--main); }
 :root[data-theme="dark"] .brand-logo-light { display: none; }
 :root[data-theme="dark"] .brand-logo-dark { display: block; }
 
-.frame { display: block; min-height: calc(100dvh - 3.5rem); }
+.frame { display: block; flex: 1 0 auto; }
 .content {
   padding-block: 1rem max(2rem, env(safe-area-inset-bottom));
   padding-inline: max(1rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
@@ -167,7 +167,7 @@ a { color: var(--main); }
 /* Auth & error cards */
 .card {
   width: min(26rem, 100% - 2rem);
-  margin: clamp(2rem, 10dvh, 6rem) auto 2rem;
+  margin: clamp(1rem, 4dvh, 3rem) auto 2rem;
   padding: 1.5rem;
   background: var(--card);
   border: 1px solid var(--line);

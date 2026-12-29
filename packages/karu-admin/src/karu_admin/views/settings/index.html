@@ -3,7 +3,7 @@
 {% block content %}
 <p class="hint">{{ _("Change runtime settings without restarting the app.") }}</p>
 {% if in_memory %}
-<p class="problem" role="alert">{{ _("A change here is lost when the app restarts, and other processes don't see it. Set SETTINGS_STORE=database.") }}</p>
+<p class="notice" role="note">{{ _("A change here is lost when the app restarts, and other processes don't see it. Set SETTINGS_STORE=database.") }}</p>
 {% endif %}
 {% if groups %}
 {% for group in groups %}
@@ -15,7 +15,7 @@
         <th scope="col">{{ _("Setting") }}</th>
         <th scope="col">{{ _("Value") }}</th>
         <th scope="col">{{ _("Default") }}</th>
-        <th scope="col"><span class="unseen">{{ _("Reset") }}</span></th>
+        <th scope="col">{{ _("Reset") }}</th>
       </tr>
     </thead>
     <tbody>

@@ -94,7 +94,10 @@ async def test_settings_can_be_viewed_edited_and_reset(database: str) -> None:
 
 async def test_settings_permissions_unknown_keys_and_memory_notice() -> None:
     async with _open(store="memory") as client:
-        (await client.get(PAGE)).assert_see("SETTINGS_STORE=database")
+        page = (await client.get(PAGE)).assert_ok()
+        page.assert_see("SETTINGS_STORE=database")
+        page.assert_see('<p class="notice" role="note">')
+        page.assert_see('<th scope="col">Reset</th>')
         (await client.post(f"{PAGE}/does.not.exist", data={"value": "x"})).assert_not_found()
         (await client.post(f"{PAGE}/does.not.exist/reset")).assert_not_found()
 

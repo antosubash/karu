@@ -312,3 +312,12 @@ def test_readme_documents_data_urls_route_names_and_hyphenated_slugs() -> None:
         "blog-posts",
     ):
         assert snippet in readme
+
+
+async def test_admin_pages_emit_fallback_favicon_without_pwa() -> None:
+    async with (
+        Browser(app_options(AdminPackage(resources=()))) as client,
+        client.refresh_database(),
+    ):
+        page = (await client.get("/admin/setup")).assert_ok()
+        page.assert_see('<link rel="icon" href="data:,">')

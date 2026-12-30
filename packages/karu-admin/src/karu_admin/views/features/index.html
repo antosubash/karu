@@ -11,7 +11,7 @@
 {% block content %}
 <p class="hint">{{ _("Switch features on or off for everyone, without a new release.") }}</p>
 {% if in_memory %}
-<p class="problem" role="alert">{{ _("A change here is lost when the app restarts, and other processes don't see it. Set FEATURE_STORE=database.") }}</p>
+<p class="notice" role="note">{{ _("A change here is lost when the app restarts, and other processes don't see it. Set FEATURE_STORE=database.") }}</p>
 {% endif %}
 {% if rows %}
 <div class="scroll" role="region" aria-label="{{ _('Feature flags') }}" tabindex="0">
@@ -21,7 +21,7 @@
         <th scope="col">{{ _("Name") }}</th>
         <th scope="col">{{ _("The app's own rule") }}</th>
         <th scope="col">{{ _("Switched here") }}</th>
-        <th scope="col"><span class="unseen">{{ _("Change") }}</span></th>
+        <th scope="col">{{ _("Change") }}</th>
       </tr>
     </thead>
     <tbody>

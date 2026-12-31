@@ -14,12 +14,14 @@ __all__ = ["TableRegistry"]
 class TableRegistry:
     """One DB's tables and the columns queries have named so far."""
 
-    __slots__ = ("metadata", "selects")
+    __slots__ = ("metadata", "selects", "writes")
 
     def __init__(self) -> None:
         self.metadata = sa.MetaData()
         #: Statements to use again, see ``karu.db._known_selects``.
         self.selects: dict[Any, Any] = {}
+        #: Cached write statements (INSERT / UPSERT) keyed by shape.
+        self.writes: dict[Any, Any] = {}
 
     def table(self, name: str) -> sa.Table:
         """Return the ``sa.Table`` for ``name``, the same one each time."""

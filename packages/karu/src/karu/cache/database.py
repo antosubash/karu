@@ -213,18 +213,18 @@ class DatabaseStore(BaseEnvelopeStore):
     async def acquire_lock(self, name: str, owner: str, ttl_seconds: float) -> bool:
         now, name = self._now(), bounded_key(name)
         exp = now + max(0.0, float(ttl_seconds))
-        await self._hint(
-            self._db.table(self._locks_table)
-            .where("key", name)
-            .where("expiration", "<=", now)
-            .delete()
+        tbl = self._locks_table
+        sql = (
+            f'INSERT INTO "{tbl}" ("key", "owner", "expiration") '  # noqa: S608
+            "VALUES (:key, :owner, :expiration) "
+            'ON CONFLICT ("key") DO UPDATE '
+            'SET "owner" = EXCLUDED."owner", "expiration" = EXCLUDED."expiration" '
+            f'WHERE "{tbl}"."expiration" <= :now'
         )
-        inserted = await self._hint(
-            self._db.table(self._locks_table).upsert(
-                [{"key": name, "owner": owner, "expiration": exp}], ["key"]
-            )
+        res = await self._hint(
+            self._db.exec(sql, {"key": name, "owner": owner, "expiration": exp, "now": now})
         )
-        return inserted.rowcount == 1
+        return res.rowcount == 1
 
     async def release_lock(self, name: str, owner: str) -> bool:
         deleted = await self._hint(

@@ -26,10 +26,15 @@ class QueryWriteMixin:
         self: Any, data: Any, *, returning: Sequence[str] | None = None, idempotent: bool = False
     ) -> ExecResult:
         row = _normalize_row(data)
-        tbl = self._table_with((*row, *(returning or ())))
+        ret = tuple(returning) if returning else ()
+        tbl = self._table_with((*row, *ret))
+        has_sql = any(isinstance(val, sa.ClauseElement) for val in row.values())
+        stmt = None if has_sql or not row else _cached_insert(self.db, self.table_name, tbl, ret)
 
         async def _run(conn: Any) -> ExecResult:
             [fitted] = await fit_decimals(conn, self.db, self.table_name, [row])
+            if stmt is not None:
+                return await exec_stmt(conn, stmt, fitted)
             return await exec_stmt(conn, _returning(sa.insert(tbl).values(fitted), tbl, returning))
 
         return await self.db._run_write(
@@ -49,8 +54,9 @@ class QueryWriteMixin:
         normalized = _normalize_rows(rows, "insert_many")
         if not normalized:
             return ExecResult(rowcount=0)
-        tbl = self._table_with((*normalized[0], *(returning or ())))
-        stmt = _returning(sa.insert(tbl), tbl, returning)
+        ret = tuple(returning) if returning else ()
+        tbl = self._table_with((*normalized[0], *ret))
+        stmt = _cached_insert(self.db, self.table_name, tbl, ret)
         return await self._write_rows("INSERT MANY", stmt, normalized, idempotent)
 
     async def upsert(
@@ -65,9 +71,11 @@ class QueryWriteMixin:
         normalized = _normalize_rows(rows, "upsert")
         if not normalized:
             return ExecResult(rowcount=0)
-        tbl = self._table_with((*normalized[0], *conflict_cols, *update_cols, *(returning or ())))
-        stmt = self.db.dialect.build_upsert(tbl, conflict_cols, update_cols)
-        stmt = _returning(stmt, tbl, returning)
+        conflict = tuple(conflict_cols)
+        updates = tuple(update_cols)
+        ret = tuple(returning) if returning else ()
+        tbl = self._table_with((*normalized[0], *conflict, *updates, *ret))
+        stmt = _cached_upsert(self.db, self.table_name, tbl, conflict, updates, ret)
         return await self._write_rows("UPSERT", stmt, normalized, idempotent)
 
     async def update(self: Any, data: Any, *, idempotent: bool = False) -> int:
@@ -218,6 +226,39 @@ def _normalize_rows(rows: Sequence[Any], op: str) -> list[dict[str, Any]]:
                 f"(row {idx} missing={missing}, extra={extra})."
             )
     return out
+
+
+_MAX_CACHED_WRITES = 500
+
+
+def _cached_insert(db: Any, table_name: str, tbl: sa.Table, returning: tuple[str, ...]) -> Any:
+    writes = db.registry.writes
+    key = ("insert", table_name, returning)
+    stmt = writes.get(key)
+    if stmt is None:
+        if len(writes) >= _MAX_CACHED_WRITES:
+            writes.clear()
+        stmt = writes[key] = _returning(sa.insert(tbl), tbl, returning)
+    return stmt
+
+
+def _cached_upsert(
+    db: Any,
+    table_name: str,
+    tbl: sa.Table,
+    conflict_cols: tuple[str, ...],
+    update_cols: tuple[str, ...],
+    returning: tuple[str, ...],
+) -> Any:
+    writes = db.registry.writes
+    key = ("upsert", table_name, conflict_cols, update_cols, returning)
+    stmt = writes.get(key)
+    if stmt is None:
+        if len(writes) >= _MAX_CACHED_WRITES:
+            writes.clear()
+        built = db.dialect.build_upsert(tbl, conflict_cols, update_cols)
+        stmt = writes[key] = _returning(built, tbl, returning)
+    return stmt
 
 
 def _returning(stmt: Any, tbl: sa.Table, cols: Sequence[str] | None) -> Any:

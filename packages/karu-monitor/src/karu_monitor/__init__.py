@@ -32,13 +32,19 @@ from karu_monitor.settings import (
     MONITOR_SAMPLE_RATE,
     MONITOR_SLOW_QUERY_MS,
     MONITOR_SLOW_REQUEST_MS,
+    MONITOR_WATCH_AUTH,
     MONITOR_WATCH_EXCEPTIONS,
+    MONITOR_WATCH_JOBS,
+    MONITOR_WATCH_LOGS,
+    MONITOR_WATCH_MODELS,
     MONITOR_WATCH_QUERIES,
     MONITOR_WATCH_REQUESTS,
+    MONITOR_WATCH_SCHEDULE,
+    MONITOR_WATCH_WORKFLOWS,
     MonitorConfig,
     RuntimeSettings,
 )
-from karu_monitor.store import clear_all, prune_before
+from karu_monitor.store import clear_all, list_activity, prune_before
 from karu_monitor.watchers import MonitorBuilder
 
 __all__ = [
@@ -54,9 +60,15 @@ __all__ = [
     "MONITOR_SAMPLE_RATE",
     "MONITOR_SLOW_QUERY_MS",
     "MONITOR_SLOW_REQUEST_MS",
+    "MONITOR_WATCH_AUTH",
     "MONITOR_WATCH_EXCEPTIONS",
+    "MONITOR_WATCH_JOBS",
+    "MONITOR_WATCH_LOGS",
+    "MONITOR_WATCH_MODELS",
     "MONITOR_WATCH_QUERIES",
     "MONITOR_WATCH_REQUESTS",
+    "MONITOR_WATCH_SCHEDULE",
+    "MONITOR_WATCH_WORKFLOWS",
     "WINDOWS",
     "BatchBuffer",
     "LeaderboardRow",
@@ -77,6 +89,7 @@ __all__ = [
     "clear_all",
     "current_batch",
     "flush_batch",
+    "list_activity",
     "no_one",
     "prune_aggregates_before",
     "prune_before",

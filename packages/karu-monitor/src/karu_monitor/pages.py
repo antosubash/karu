@@ -55,6 +55,7 @@ async def page(
             "requests": route_url("requests.index"),
             "queries": route_url("queries.index"),
             "exceptions": route_url("exceptions.index"),
+            "activity": route_url("activity.index"),
             "settings": route_url("settings.index"),
             "toggle_recording": route_url("settings.toggle_recording"),
         },

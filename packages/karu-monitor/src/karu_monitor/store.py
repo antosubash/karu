@@ -171,6 +171,24 @@ async def list_entries(
             return list(await session.scalars(stmt))
 
 
+async def list_activity(
+    entry_types: tuple[str, ...],
+    *,
+    search: str | None = None,
+    limit: int = 50,
+) -> list[MonitorEntry]:
+    """Return recent activity entries across ``entry_types``."""
+    with recording_paused():
+        stmt = select(MonitorEntry).where(MonitorEntry.type.in_(entry_types))
+        if search:
+            stmt = stmt.where(MonitorEntry.summary.ilike(f"%{search}%"))
+        stmt = stmt.order_by(desc(MonitorEntry.occurred_at), desc(MonitorEntry.id)).limit(
+            max(1, min(limit, 200))
+        )
+        async with db.session(read_only=True) as session:
+            return list(await session.scalars(stmt))
+
+
 async def list_exception_groups(*, limit: int = 50) -> list[ExceptionGroup]:
     """Return exceptions grouped by ``family_hash`` ordered by most recently seen."""
     with recording_paused():

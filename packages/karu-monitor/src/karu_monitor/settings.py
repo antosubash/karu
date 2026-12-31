@@ -22,9 +22,15 @@ __all__ = [
     "MONITOR_SAMPLE_RATE",
     "MONITOR_SLOW_QUERY_MS",
     "MONITOR_SLOW_REQUEST_MS",
+    "MONITOR_WATCH_AUTH",
     "MONITOR_WATCH_EXCEPTIONS",
+    "MONITOR_WATCH_JOBS",
+    "MONITOR_WATCH_LOGS",
+    "MONITOR_WATCH_MODELS",
     "MONITOR_WATCH_QUERIES",
     "MONITOR_WATCH_REQUESTS",
+    "MONITOR_WATCH_SCHEDULE",
+    "MONITOR_WATCH_WORKFLOWS",
     "MonitorConfig",
     "RuntimeSettings",
     "build_runtime_settings",
@@ -153,6 +159,48 @@ MONITOR_WATCH_EXCEPTIONS: Setting[bool] = Setting(
     description="Record reported exceptions with grouped stack traces.",
     group="monitor",
 )
+MONITOR_WATCH_JOBS: Setting[bool] = Setting(
+    key="monitor.watch_jobs",
+    default=True,
+    label="Watch queue jobs",
+    description="Record queued job executions and failures.",
+    group="monitor",
+)
+MONITOR_WATCH_SCHEDULE: Setting[bool] = Setting(
+    key="monitor.watch_schedule",
+    default=True,
+    label="Watch scheduled tasks",
+    description="Record scheduled task completions, skips, and failures.",
+    group="monitor",
+)
+MONITOR_WATCH_WORKFLOWS: Setting[bool] = Setting(
+    key="monitor.watch_workflows",
+    default=True,
+    label="Watch workflows",
+    description="Record durable workflow completions, cancellations, and failures.",
+    group="monitor",
+)
+MONITOR_WATCH_AUTH: Setting[bool] = Setting(
+    key="monitor.watch_auth",
+    default=True,
+    label="Watch auth events",
+    description="Record sign-ins, failed logins, throttles, and 2FA security events.",
+    group="monitor",
+)
+MONITOR_WATCH_LOGS: Setting[bool] = Setting(
+    key="monitor.watch_logs",
+    default=True,
+    label="Watch warning/error logs",
+    description="Record WARNING, ERROR, and CRITICAL structured log entries.",
+    group="monitor",
+)
+MONITOR_WATCH_MODELS: Setting[bool] = Setting(
+    key="monitor.watch_models",
+    default=False,
+    label="Watch ORM model events",
+    description="Opt-in watcher recording model creates, updates, deletes, and restores.",
+    group="monitor",
+)
 
 
 def build_runtime_settings(*, is_local_or_testing: bool) -> tuple[Setting[Any], ...]:
@@ -185,6 +233,12 @@ def build_runtime_settings(*, is_local_or_testing: bool) -> tuple[Setting[Any], 
         MONITOR_WATCH_REQUESTS,
         MONITOR_WATCH_QUERIES,
         MONITOR_WATCH_EXCEPTIONS,
+        MONITOR_WATCH_JOBS,
+        MONITOR_WATCH_SCHEDULE,
+        MONITOR_WATCH_WORKFLOWS,
+        MONITOR_WATCH_AUTH,
+        MONITOR_WATCH_LOGS,
+        MONITOR_WATCH_MODELS,
     )
 
 
@@ -220,6 +274,12 @@ class RuntimeSettings:
     watch_requests: bool
     watch_queries: bool
     watch_exceptions: bool
+    watch_jobs: bool
+    watch_schedule: bool
+    watch_workflows: bool
+    watch_auth: bool
+    watch_logs: bool
+    watch_models: bool
 
 
 async def read_runtime_settings() -> RuntimeSettings:
@@ -242,4 +302,10 @@ async def read_runtime_settings() -> RuntimeSettings:
         watch_requests=bool(await manager.get(MONITOR_WATCH_REQUESTS)),
         watch_queries=bool(await manager.get(MONITOR_WATCH_QUERIES)),
         watch_exceptions=bool(await manager.get(MONITOR_WATCH_EXCEPTIONS)),
+        watch_jobs=bool(await manager.get(MONITOR_WATCH_JOBS)),
+        watch_schedule=bool(await manager.get(MONITOR_WATCH_SCHEDULE)),
+        watch_workflows=bool(await manager.get(MONITOR_WATCH_WORKFLOWS)),
+        watch_auth=bool(await manager.get(MONITOR_WATCH_AUTH)),
+        watch_logs=bool(await manager.get(MONITOR_WATCH_LOGS)),
+        watch_models=bool(await manager.get(MONITOR_WATCH_MODELS)),
     )

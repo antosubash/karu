@@ -10,15 +10,37 @@ from typing import Any
 from karu import Registrar, builder
 from karu.brand import Brand, ThemeStylesheet
 from karu.middleware import MiddlewareStacks
+from karu.queue import JobFailed, JobProcessed, JobProcessing
+from karu.schedule import ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped
 from karu.session import StartSession
 from karu.web import Errors
+from karu.workflow import RunCancelled, RunCompleted, RunFailed
 
 from karu_monitor.commands import ClearCommand, PauseCommand, PruneCommand, ResumeCommand
 from karu_monitor.migrations import MIGRATIONS
 from karu_monitor.routes import routes_at
 from karu_monitor.rules import Rule, ability
 from karu_monitor.settings import MonitorConfig, build_runtime_settings
-from karu_monitor.watchers import MonitorBuilder, MonitorRequestsMiddleware, on_error, on_query
+from karu_monitor.watchers import (
+    AUTH_EVENTS,
+    MODEL_EVENTS,
+    MonitorBuilder,
+    MonitorRequestsMiddleware,
+    on_auth_event,
+    on_error,
+    on_job_failed,
+    on_job_processed,
+    on_job_processing,
+    on_model_event,
+    on_query,
+    on_run_cancelled,
+    on_run_completed,
+    on_run_failed,
+    on_task_failed,
+    on_task_finished,
+    on_task_skipped,
+    wrap_logger,
+)
 
 __all__ = ["MonitorPackage"]
 
@@ -92,6 +114,20 @@ class MonitorPackage:
         r.middleware(_add_request_middleware)
         r.query_listeners(on_query)
         r.errors(Errors(report=on_error))
+        r.log_handler(wrap_logger)
+        r.listen(JobProcessing, on_job_processing)
+        r.listen(JobProcessed, on_job_processed)
+        r.listen(JobFailed, on_job_failed)
+        r.listen(ScheduledTaskFinished, on_task_finished)
+        r.listen(ScheduledTaskFailed, on_task_failed)
+        r.listen(ScheduledTaskSkipped, on_task_skipped)
+        r.listen(RunCompleted, on_run_completed)
+        r.listen(RunFailed, on_run_failed)
+        r.listen(RunCancelled, on_run_cancelled)
+        for auth_evt in AUTH_EVENTS:
+            r.listen(auth_evt, on_auth_event)
+        for model_evt in MODEL_EVENTS:
+            r.listen(model_evt, on_model_event)
         r.bare(routes_at(self.path, self.session, stylesheet=stylesheet))
         if importlib.util.find_spec("croniter") is not None:
             r.schedule(_schedule_prune)

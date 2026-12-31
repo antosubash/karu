@@ -188,13 +188,21 @@ def _apply_thresholds_and_filter(batch: BatchBuffer, cfg: RuntimeSettings) -> li
         h for h, count in query_hashes.items() if count >= cfg.n_plus_one_threshold
     }
 
+    _type_toggles = {
+        "request": cfg.watch_requests,
+        "query": cfg.watch_queries,
+        "exception": cfg.watch_exceptions,
+        "job": cfg.watch_jobs,
+        "schedule": cfg.watch_schedule,
+        "workflow": cfg.watch_workflows,
+        "auth": cfg.watch_auth,
+        "log": cfg.watch_logs,
+        "model": cfg.watch_models,
+    }
+
     kept: list[PendingEntry] = []
     for entry in batch.entries:
-        if entry.type == "request" and not cfg.watch_requests:
-            continue
-        if entry.type == "query" and not cfg.watch_queries:
-            continue
-        if entry.type == "exception" and not cfg.watch_exceptions:
+        if not _type_toggles.get(entry.type, True):
             continue
 
         if entry.user_id is None and batch.user_id is not None:

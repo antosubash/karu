@@ -18,6 +18,7 @@ from karu.web.errors import Errors
 
 if TYPE_CHECKING:
     from pydantic_ai.conversation_store import ConversationStore
+    from pydantic_ai.embeddings import EmbeddingModel
     from pydantic_ai.models import Model
 
     from karu.audit.types import AuditConfig, AuditStore
@@ -140,6 +141,7 @@ class Options:
     workflows: Sequence[type[Any]] | None = None
     workflow_store: WorkflowStore | Callable[[Any], WorkflowStore] | None = None
     ai_model: Model | str | Callable[[Any], Model | str] | None = None
+    ai_embedding_model: EmbeddingModel | str | Callable[[Any], EmbeddingModel | str] | None = None
     ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None
     settings: Sequence[Setting[Any]] = ()
     settings_store: SettingStore | Callable[[Any], SettingStore] | None = None

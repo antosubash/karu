@@ -10,11 +10,17 @@ from typing import TYPE_CHECKING, Any
 from karu.ai._support import AIError, require_ai_extra
 
 if TYPE_CHECKING:
+    from pydantic_ai.embeddings import EmbeddingModel
     from pydantic_ai.models import Model
 
     from karu.config.env import Env
 
-__all__ = ["build_model", "check_model_name"]
+__all__ = [
+    "build_embedding_model",
+    "build_model",
+    "check_embedding_model_name",
+    "check_model_name",
+]
 
 #: Base URL variables not named after the provider or its key.
 _BASE_URL_NAMES = MappingProxyType(
@@ -38,6 +44,22 @@ def build_model(name: str, env: Env) -> Model:
         raise AIError(f"Unknown AI model {name!r}; use `provider:model`.") from exc
 
 
+def build_embedding_model(name: str, env: Env) -> EmbeddingModel:
+    """Build the embedding model called ``name`` (``provider:model``) with keys from ``env``."""
+    require_ai_extra()
+    from pydantic_ai.embeddings import TestEmbeddingModel, infer_embedding_model
+    from pydantic_ai.exceptions import UserError
+
+    if name == "test":
+        return TestEmbeddingModel()
+    try:
+        return infer_embedding_model(
+            name, provider_factory=lambda provider: _build_provider(provider, env)
+        )
+    except (ValueError, UserError) as exc:
+        raise AIError(f"Unknown AI embedding model {name!r}; use `provider:model`.") from exc
+
+
 def check_model_name(name: str) -> str | None:
     """Say what is wrong with a ``provider:model`` name, as far as can be told without a key.
 
@@ -55,6 +77,39 @@ def check_model_name(name: str) -> str | None:
         return f"names an unknown provider: {name!r}."
     except ImportError as exc:
         return f"is {name!r}, whose provider is not installed: {exc}"
+    return None
+
+
+def check_embedding_model_name(name: str) -> str | None:
+    """Say what is wrong with a ``provider:model`` embedding model name, without a key."""
+    if problem := check_model_name(name):
+        return problem
+    from typing import get_args
+
+    from pydantic_ai.embeddings import (
+        OpenAIChatCompatibleProvider,
+        OpenAIResponsesCompatibleProvider,
+    )
+
+    provider = name.partition(":")[0]
+    if provider.startswith("gateway/"):
+        from pydantic_ai.providers.gateway import normalize_gateway_provider
+
+        provider = normalize_gateway_provider(provider)
+    supported = {
+        "bedrock",
+        "cloudflare",
+        "cohere",
+        "google",
+        "google-cloud",
+        "openai",
+        "sentence-transformers",
+        "voyageai",
+        *get_args(OpenAIChatCompatibleProvider.__value__),
+        *get_args(OpenAIResponsesCompatibleProvider.__value__),
+    }
+    if provider not in supported:
+        return f"names a provider that does not support embeddings: {name!r}."
     return None
 
 

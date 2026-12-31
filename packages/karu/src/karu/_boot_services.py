@@ -123,17 +123,32 @@ def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
         setting, model = "Options.ai_model", opts.ai_model.strip()
     else:
         setting, model = "AI_MODEL", str(cfg.ai.model).strip() if opts.ai_model is None else ""
-    if not model:
+    if isinstance(opts.ai_embedding_model, str):
+        emb_setting, emb_model = "Options.ai_embedding_model", opts.ai_embedding_model.strip()
+    else:
+        emb_setting = "AI_EMBEDDING_MODEL"
+        emb_model = str(cfg.ai.embedding_model).strip() if opts.ai_embedding_model is None else ""
+    if not model and not emb_model:
         return
     import importlib.util
 
-    if importlib.util.find_spec("pydantic_ai") is None:
-        errors.append(ValueError(f"{setting} is set, but `karu[ai]` is not installed."))
-    elif model != "test":
-        from karu.ai.providers import check_model_name
+    has_pydantic_ai = importlib.util.find_spec("pydantic_ai") is not None
+    if model:
+        if not has_pydantic_ai:
+            errors.append(ValueError(f"{setting} is set, but `karu[ai]` is not installed."))
+        elif model != "test":
+            from karu.ai.providers import check_model_name
 
-        if problem := check_model_name(model):
-            errors.append(ValueError(f"{setting} {problem}"))
+            if problem := check_model_name(model):
+                errors.append(ValueError(f"{setting} {problem}"))
+    if emb_model:
+        if not has_pydantic_ai:
+            errors.append(ValueError(f"{emb_setting} is set, but `karu[ai]` is not installed."))
+        elif emb_model != "test":
+            from karu.ai.providers import check_embedding_model_name
+
+            if problem := check_embedding_model_name(emb_model):
+                errors.append(ValueError(f"{emb_setting} {problem}"))
 
 
 def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:

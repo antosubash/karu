@@ -219,9 +219,36 @@ await store.save(result, scope="user:1")
 - Deleting a conversation also deletes its messages, except those that a fork still uses.
 - `karu.ai` also exports read-friendly SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (matching `ai_conversations` and `ai_messages`) for querying with `db.session()` or inspecting in `karu-admin` via `Resource(AIConversation)` and `Resource(AIMessage)`.
 
+## Embeddings
+
+`karu.ai` connects [Pydantic AI embeddings](https://ai.pydantic.dev/embeddings/) to the running app's model configuration, `.env` keys, timeout, tracer, and test fake.
+
+Configure the default embedding model via `Options(ai_embedding_model="openai:text-embedding-3-small")` or the `"ai.embedding_model"` runtime setting (for example in `/admin/settings`). Like chat models, the app refuses to start when the configured provider is unknown, not installed, or does not support embeddings.
+
+```python
+from karu import ai
+
+doc_result = await ai.embed_documents(["First document", "Second document"])
+query_result = await ai.embed_query("search phrase")
+```
+
+Use `ai.embedder()` to pass a scope-backed `str -> Sequence[float]` callback directly to `PgVectorSearchEngine`:
+
+```python
+from karu import Options, ai
+from karu.search import PgVectorSearchEngine
+
+Options(
+    ai_embedding_model="openai:text-embedding-3-small",
+    search_engine=lambda app: PgVectorSearchEngine(app, embedder=ai.embedder()),
+)
+```
+
+Pass `model=...` or `settings=...` (`EmbeddingSettings`, e.g. `{"dimensions": 512}`) to `ai.embed_documents()`, `ai.embed_query()`, or `ai.embedder()` to override the app's default for one call.
+
 ## Testing
 
-`client.fake_ai()` answers every agent that carries `ai.Karu()`, including agents that name their own model:
+`client.fake_ai()` answers every agent that carries `ai.Karu()` and every embedding call (`ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`), including calls that name their own model:
 
 ```python
 async def test_support_answers(client: TestClient) -> None:
@@ -232,4 +259,4 @@ async def test_support_answers(client: TestClient) -> None:
         fake.assert_prompted("support", "order 7")
 ```
 
-Pass a list to give one answer for each model request in order, or a Pydantic AI model: `TestModel()` calls every tool once, and `FunctionModel(...)` lets a function decide. Pydantic AI has its own HTTP client, so `fake_http()` doesn't see model requests.
+Pass a list to give one answer for each model request in order, or a Pydantic AI model: `TestModel()` calls every tool once, and `FunctionModel(...)` lets a function decide. For embeddings, `fake_ai()` returns deterministic unit-length vectors by default (`embedding_dimensions=8`), or accepts `embeddings=` (a list of vectors, a `(inputs, input_type) -> vectors` callable, or any Pydantic AI `EmbeddingModel` such as `TestEmbeddingModel()`), with `fake.assert_embedded(...)` / `fake.assert_not_embedded(...)` / `fake.assert_nothing_embedded()`. Pydantic AI has its own HTTP client, so `fake_http()` doesn't see model requests.

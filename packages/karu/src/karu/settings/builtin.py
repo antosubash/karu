@@ -87,6 +87,13 @@ def builtin_settings(cfg: Config) -> tuple[Setting[Any], ...]:
             group="ai",
         ),
         Setting(
+            key="ai.embedding_model",
+            default=cfg.ai.embedding_model,
+            label="Default AI embedding model",
+            description="Embedding model ID for Pydantic AI (e.g. openai:text-embedding-3-small).",
+            group="ai",
+        ),
+        Setting(
             key="ai.timeout",
             default=cfg.ai.timeout,
             label="AI request timeout",

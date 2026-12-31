@@ -60,48 +60,33 @@ async def overview_stats() -> OverviewStats:
     """Return summary counts and recent activity for the overview dashboard."""
     with recording_paused():
         async with db.session(read_only=True) as session:
-            req_count = int(
-                await session.scalar(
-                    select(func.count(MonitorEntry.id)).where(MonitorEntry.type == "request")
+            type_rows = (
+                await session.execute(
+                    select(MonitorEntry.type, func.count(MonitorEntry.id))
+                    .where(MonitorEntry.type.in_(("request", "query", "exception")))
+                    .group_by(MonitorEntry.type)
                 )
-                or 0
-            )
-            qry_count = int(
-                await session.scalar(
-                    select(func.count(MonitorEntry.id)).where(MonitorEntry.type == "query")
-                )
-                or 0
-            )
-            exc_count = int(
-                await session.scalar(
-                    select(func.count(MonitorEntry.id)).where(MonitorEntry.type == "exception")
-                )
-                or 0
-            )
-            slow_req_count = int(
-                await session.scalar(
-                    select(func.count(MonitorEntry.id))
+            ).all()
+            type_counts = {str(t): int(c) for t, c in type_rows}
+            req_count = type_counts.get("request", 0)
+            qry_count = type_counts.get("query", 0)
+            exc_count = type_counts.get("exception", 0)
+
+            tag_rows = (
+                await session.execute(
+                    select(MonitorEntry.type, MonitorEntryTag.tag, func.count(MonitorEntry.id))
                     .join(MonitorEntryTag, MonitorEntry.id == MonitorEntryTag.entry_id)
-                    .where(MonitorEntry.type == "request", MonitorEntryTag.tag == "slow")
+                    .where(
+                        MonitorEntry.type.in_(("request", "query")),
+                        MonitorEntryTag.tag.in_(("slow", "n+1")),
+                    )
+                    .group_by(MonitorEntry.type, MonitorEntryTag.tag)
                 )
-                or 0
-            )
-            slow_qry_count = int(
-                await session.scalar(
-                    select(func.count(MonitorEntry.id))
-                    .join(MonitorEntryTag, MonitorEntry.id == MonitorEntryTag.entry_id)
-                    .where(MonitorEntry.type == "query", MonitorEntryTag.tag == "slow")
-                )
-                or 0
-            )
-            n1_count = int(
-                await session.scalar(
-                    select(func.count(MonitorEntry.id))
-                    .join(MonitorEntryTag, MonitorEntry.id == MonitorEntryTag.entry_id)
-                    .where(MonitorEntry.type == "query", MonitorEntryTag.tag == "n+1")
-                )
-                or 0
-            )
+            ).all()
+            tag_counts = {(str(t), str(tag)): int(c) for t, tag, c in tag_rows}
+            slow_req_count = tag_counts.get(("request", "slow"), 0)
+            slow_qry_count = tag_counts.get(("query", "slow"), 0)
+            n1_count = tag_counts.get(("query", "n+1"), 0)
             recent_requests = list(
                 await session.scalars(
                     select(MonitorEntry)

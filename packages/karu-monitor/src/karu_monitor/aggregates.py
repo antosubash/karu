@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu import db
 from karu.dates import now
@@ -13,7 +13,10 @@ from sqlalchemy import delete, desc, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from karu_monitor.models import MonitorAggregate
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+from karu_monitor.models import MonitorAggregate, MonitorBase
 from karu_monitor.privacy import family_hash_of, sanitize_text
 
 __all__ = [
@@ -81,7 +84,11 @@ def _align_bucket(epoch_s: int, period: int) -> int:
     return (epoch_s // period) * period
 
 
-async def record_batch_aggregates(entries: Sequence[Any]) -> None:
+async def record_batch_aggregates(
+    entries: Sequence[Any],
+    *,
+    session: AsyncSession | None = None,
+) -> None:
     """Fold ``entries`` into multi-resolution time buckets and upsert into ``monitor_aggregates``.
 
     Caller is expected to run inside ``recording_paused()``.
@@ -170,36 +177,40 @@ async def record_batch_aggregates(entries: Sequence[Any]) -> None:
         for (bucket, period, agg_type, khash), val in sorted(acc.items())
     ]
 
-    # Chunk at 100 rows (800 bind params) to stay safely under SQLite/PostgreSQL limits.
-    chunk_size = 100
-    async with db.session() as session:
-        bind = session.get_bind()
+    async def _upsert(sess: AsyncSession) -> None:
+        agg_table = MonitorBase.metadata.tables["monitor_aggregates"]
+        bind = sess.get_bind()
         dialect_name = bind.dialect.name if bind is not None else "sqlite"
+        chunk_size = 100
         for offset in range(0, len(rows), chunk_size):
             chunk = rows[offset : offset + chunk_size]
             if dialect_name == "postgresql":
-                stmt = pg_insert(MonitorAggregate).values(chunk)
+                stmt = pg_insert(agg_table).values(chunk)
                 stmt = stmt.on_conflict_do_update(
                     index_elements=["bucket", "period", "type", "key_hash"],
                     set_={
-                        "count": MonitorAggregate.count + stmt.excluded.count,
-                        "sum_value": MonitorAggregate.sum_value + stmt.excluded.sum_value,
-                        "max_value": func.greatest(
-                            MonitorAggregate.max_value, stmt.excluded.max_value
-                        ),
+                        "count": agg_table.c.count + stmt.excluded.count,
+                        "sum_value": agg_table.c.sum_value + stmt.excluded.sum_value,
+                        "max_value": func.greatest(agg_table.c.max_value, stmt.excluded.max_value),
                     },
                 )
             else:
-                stmt = sqlite_insert(MonitorAggregate).values(chunk)
+                stmt = sqlite_insert(agg_table).values(chunk)
                 stmt = stmt.on_conflict_do_update(
                     index_elements=["bucket", "period", "type", "key_hash"],
                     set_={
-                        "count": MonitorAggregate.count + stmt.excluded.count,
-                        "sum_value": MonitorAggregate.sum_value + stmt.excluded.sum_value,
-                        "max_value": func.max(MonitorAggregate.max_value, stmt.excluded.max_value),
+                        "count": agg_table.c.count + stmt.excluded.count,
+                        "sum_value": agg_table.c.sum_value + stmt.excluded.sum_value,
+                        "max_value": func.max(agg_table.c.max_value, stmt.excluded.max_value),
                     },
                 )
-            await session.execute(stmt)
+            await sess.execute(stmt)
+
+    if session is not None:
+        await _upsert(session)
+    else:
+        async with db.session() as own_session:
+            await _upsert(own_session)
 
 
 async def window_summary(window: str = "1h", *, limit: int = 8) -> WindowSummary:

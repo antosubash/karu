@@ -17,7 +17,7 @@ from karu.dates import now
 from karu.log import scrub_value
 from karu.strings import ulid
 
-from karu_monitor.models import MonitorEntry, MonitorEntryTag
+from karu_monitor.models import MonitorBase
 from karu_monitor.privacy import extra_secret_keys, sanitize_text, scrub_content
 from karu_monitor.settings import RuntimeSettings, read_runtime_settings
 
@@ -269,55 +269,66 @@ async def flush_batch(batch: BatchBuffer | None = None) -> int:
             entries = _apply_thresholds_and_filter(target, cfg)
             if not entries:
                 return 0
-            if cfg.recording and cfg.aggregates_enabled:
-                from karu_monitor.aggregates import record_batch_aggregates
-
-                await record_batch_aggregates(entries)
-            if not _should_keep_batch(target, cfg):
+            want_aggregates = cfg.recording and cfg.aggregates_enabled
+            keep_entries = _should_keep_batch(target, cfg)
+            if not want_aggregates and not keep_entries:
                 return 0
 
-            secret_keys = extra_secret_keys()
-            entry_models: list[MonitorEntry] = []
-            tag_models: list[MonitorEntryTag] = []
-            for item in entries:
-                entry_id = ulid()
-                scrubbed = scrub_content(
-                    item.content, max_bytes=cfg.max_payload_bytes, extra_keys=secret_keys
-                )
-                if not isinstance(scrubbed, dict):
-                    scrubbed = {"value": scrubbed}
-                scrubbed_summary = str(scrub_value(item.summary, extra_secret_keys=secret_keys))
-                entry_models.append(
-                    MonitorEntry(
-                        id=entry_id,
-                        batch_id=target.batch_id,
-                        family_hash=item.family_hash,
-                        type=item.type[:32],
-                        status=item.status[:32] if item.status else None,
-                        duration_ms=item.duration_ms,
-                        user_id=item.user_id[:255] if item.user_id else None,
-                        summary=sanitize_text(scrubbed_summary, max_bytes=_MAX_SUMMARY_LENGTH),
-                        content=scrubbed,
-                        occurred_at=item.occurred_at,
+            entry_rows: list[dict[str, Any]] = []
+            tag_rows: list[dict[str, Any]] = []
+            if keep_entries:
+                secret_keys = extra_secret_keys()
+                for item in entries:
+                    entry_id = ulid()
+                    scrubbed = scrub_content(
+                        item.content, max_bytes=cfg.max_payload_bytes, extra_keys=secret_keys
                     )
-                )
-                seen_tags: set[str] = set()
-                all_tags = list(item.tags)
-                if item.user_id:
-                    all_tags.append(f"user:{item.user_id}")
-                all_tags.extend(_extra_tags_for(item))
-                for raw_tag in all_tags:
-                    scrubbed_tag = str(scrub_value(raw_tag, extra_secret_keys=secret_keys))
-                    cleaned_tag = sanitize_text(scrubbed_tag.strip(), max_bytes=_MAX_TAG_LENGTH)
-                    if cleaned_tag and cleaned_tag not in seen_tags:
-                        seen_tags.add(cleaned_tag)
-                        tag_models.append(MonitorEntryTag(entry_id=entry_id, tag=cleaned_tag))
+                    if not isinstance(scrubbed, dict):
+                        scrubbed = {"value": scrubbed}
+                    scrubbed_summary = str(scrub_value(item.summary, extra_secret_keys=secret_keys))
+                    entry_rows.append(
+                        {
+                            "id": entry_id,
+                            "batch_id": target.batch_id,
+                            "family_hash": item.family_hash,
+                            "type": item.type[:32],
+                            "status": item.status[:32] if item.status else None,
+                            "duration_ms": item.duration_ms,
+                            "user_id": item.user_id[:255] if item.user_id else None,
+                            "summary": sanitize_text(
+                                scrubbed_summary, max_bytes=_MAX_SUMMARY_LENGTH
+                            ),
+                            "content": scrubbed,
+                            "occurred_at": item.occurred_at,
+                        }
+                    )
+                    seen_tags: set[str] = set()
+                    all_tags = list(item.tags)
+                    if item.user_id:
+                        all_tags.append(f"user:{item.user_id}")
+                    all_tags.extend(_extra_tags_for(item))
+                    for raw_tag in all_tags:
+                        scrubbed_tag = str(scrub_value(raw_tag, extra_secret_keys=secret_keys))
+                        cleaned_tag = sanitize_text(scrubbed_tag.strip(), max_bytes=_MAX_TAG_LENGTH)
+                        if cleaned_tag and cleaned_tag not in seen_tags:
+                            seen_tags.add(cleaned_tag)
+                            tag_rows.append({"entry_id": entry_id, "tag": cleaned_tag})
+
+            import sqlalchemy as sa
+
+            entries_table = MonitorBase.metadata.tables["monitor_entries"]
+            tags_table = MonitorBase.metadata.tables["monitor_entry_tags"]
 
             async with db.session() as session:
-                session.add_all(entry_models)
-                if tag_models:
-                    session.add_all(tag_models)
-            return len(entry_models)
+                if want_aggregates:
+                    from karu_monitor.aggregates import record_batch_aggregates
+
+                    await record_batch_aggregates(entries, session=session)
+                if entry_rows:
+                    await session.execute(sa.insert(entries_table), entry_rows)
+                if tag_rows:
+                    await session.execute(sa.insert(tags_table), tag_rows)
+            return len(entry_rows)
         except Exception as exc:
             log.warning("monitor.flush_failed", error=f"{type(exc).__name__}: {exc}")
             return 0

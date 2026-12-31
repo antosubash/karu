@@ -264,16 +264,31 @@ def _is_internal_frame(filename: str) -> bool:
     return any(marker in normalized for marker in _INTERNAL_CALLSITE_MARKERS)
 
 
+def _first_app_frame(frame: object) -> str | None:
+    while frame is not None:
+        code = getattr(frame, "f_code", None)
+        if code is not None and not _is_internal_frame(code.co_filename):
+            return f"{code.co_filename}:{getattr(frame, 'f_lineno', 0)} in {code.co_name}"
+        frame = getattr(frame, "f_back", None)
+    return None
+
+
 def _capture_app_callsite() -> str | None:
     """Return ``file:line in func`` for the first stack frame outside DB/ORM internals."""
-    frame = sys._getframe(1)
-    while frame is not None:
-        if not _is_internal_frame(frame.f_code.co_filename):
-            return f"{frame.f_code.co_filename}:{frame.f_lineno} in {frame.f_code.co_name}"
-        frame = frame.f_back
+    if (hit := _first_app_frame(sys._getframe(1))) is not None:
+        return hit
 
     # SQLAlchemy async sessions run listeners inside greenlet_spawn, whose C stack stops at
-    # _concurrency_py3k.py; walk the awaiting asyncio Task stack to find the app callsite.
+    # _concurrency_py3k.py; walk parent greenlets first (exact frame chain on Python 3.12-3.14).
+    if (greenlet_mod := sys.modules.get("greenlet")) is not None:
+        getcurrent = getattr(greenlet_mod, "getcurrent", None)
+        if callable(getcurrent):
+            parent = getattr(getcurrent(), "parent", None)
+            while parent is not None:
+                if (hit := _first_app_frame(getattr(parent, "gr_frame", None))) is not None:
+                    return hit
+                parent = getattr(parent, "parent", None)
+
     import asyncio
 
     try:

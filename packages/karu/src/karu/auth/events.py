@@ -12,6 +12,13 @@ __all__ = [
     "LoginFailed",
     "LoginThrottled",
     "PasswordReset",
+    "RecoveryCodeUsed",
+    "RecoveryCodesGenerated",
+    "TwoFactorChallenged",
+    "TwoFactorDisabled",
+    "TwoFactorEnabled",
+    "TwoFactorFailed",
+    "TwoFactorThrottled",
     "Verified",
 ]
 
@@ -67,3 +74,54 @@ class Verified:
     """Dispatched after a user's email address is marked verified."""
 
     user: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TwoFactorChallenged:
+    """Dispatched when password verification succeeds and a 2FA challenge is issued."""
+
+    user: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TwoFactorEnabled:
+    """Dispatched after a user confirms two-factor authentication setup."""
+
+    user: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TwoFactorDisabled:
+    """Dispatched after confirmed two-factor authentication is removed."""
+
+    user: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TwoFactorFailed:
+    """Dispatched when a two-factor authenticator or recovery code is rejected."""
+
+    user: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TwoFactorThrottled:
+    """Dispatched when two-factor verification exceeds the per-account rate limit."""
+
+    user: Any
+    retry_after: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryCodesGenerated:
+    """Dispatched when recovery codes are created on setup or regenerated."""
+
+    user: Any
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryCodeUsed:
+    """Dispatched when a single-use recovery code is consumed during authentication."""
+
+    user: Any
+    remaining: int = 0

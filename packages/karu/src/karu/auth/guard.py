@@ -167,6 +167,8 @@ class SessionGuard[U: Authenticatable]:
         former = self._session_user_key(request)
         if former is not None and former != user_key(u):
             await disconnect_after_login_ends(former)
+            sess.forget("auth.password_confirmed_at")
+            sess.forget("_two_factor_setup")
         await follow_login(request, user_key(u), login_id(sess))
         sess.regenerate(destroy_old=True)
         sess.user_id = u.auth_id()
@@ -366,10 +368,14 @@ class SessionGuard[U: Authenticatable]:
         self, request: Request, email: str, password: str, *, remember: bool = False
     ) -> U | None:
         """Verify credentials, run dummy Argon2 check when missing, and log in on success."""
+        from karu.auth.two_factor import begin_two_factor_challenge, has_two_factor
+
         await self._dispatch(request, Attempting(email=email, remember=remember))
         found = await self._verify_credentials(request, email, password, self._get_hasher())
         if found is None:
             return None
+        if has_two_factor(found):
+            await begin_two_factor_challenge(request, self, found, remember=remember)
         await self._start_login(request, found, found, remember=remember)
         return found
 
@@ -385,6 +391,8 @@ class SessionGuard[U: Authenticatable]:
         field: str = "email",
     ) -> U | None:
         """Check and increment SHA-256 IPv6-/64 throttle key BEFORE any hashing work."""
+        from karu.auth.two_factor import TwoFactorRequiredError
+
         limiter = self._get_limiter(request)
         key = hash_throttle_key(email, request.ip_network)
         quota = await limiter.attempt(key, max_attempts, decay_seconds)
@@ -401,7 +409,11 @@ class SessionGuard[U: Authenticatable]:
             )
             locked.old_input = {field: email}  # the form keeps who is logging in
             raise locked
-        found = await self.attempt(request, email, password, remember=remember)
+        try:
+            found = await self.attempt(request, email, password, remember=remember)
+        except TwoFactorRequiredError:
+            await limiter.clear(key)
+            raise
         if found is not None:
             await limiter.clear(key)
         return found

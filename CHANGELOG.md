@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Authentication:** TOTP two-factor authentication (`TwoFactorAuthenticatable`, `TwoFactorUpdater`, `TwoFactorCredentials`, `TwoFactorSetup`, `TwoFactorRequiredError`, `enable_two_factor()`, `pending_two_factor_setup()`, `confirm_two_factor()`, `challenged_user()`, `complete_two_factor_challenge()`, `verify_two_factor()`, `regenerate_recovery_codes()`, `disable_two_factor()`, inline SVG QR code rendering, single-use recovery codes, atomic compare-and-swap persistence in `ModelUsers`, and `TestResponse.two_factor_code()`), plus password confirmation (`RequirePassword`, `confirm_password()`, `password_confirmed_recently()`, and `TestClient.password_confirmed()`).
 - **Database:** `DB_POOL_SIZE` (minimum `1`, default `10`) and `DB_MAX_OVERFLOW` (minimum `0`, default `20`) environment variables to configure SQLAlchemy's connection pool in deployment without custom `Options(config=...)` wiring.
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
 - **Runtime settings:** `karu.settings.get()`, `set()`, `reset()`, `SettingsManager`, and `SettingsFake` now accept `Setting[T]` objects in addition to string keys, preserving the setting's value type for static type checkers.

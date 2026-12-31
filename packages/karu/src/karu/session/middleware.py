@@ -20,6 +20,7 @@ from karu.session._encrypt import (
 from karu.session._resolve import SESSION_STORE_SCOPE_KEY, resolve_session_store
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
+    SESSION_PASSWORD_CONFIRMED_SCOPE_KEY,
     SESSION_SCOPE_KEY,
     SESSION_SNAPSHOT_SCOPE_KEY,
     Session,
@@ -252,6 +253,16 @@ class StartSession:
         seeded = isinstance(acting_as, (str, int)) and not isinstance(acting_as, bool)
         if seeded:
             sess.user_id = acting_as  # set only by TestClient.acting_as(); servers never do
+        confirmed_ts = (
+            request.scope.get(SESSION_PASSWORD_CONFIRMED_SCOPE_KEY)
+            if isinstance(request.scope, dict)
+            else None
+        )
+        seeded_confirmed = confirmed_ts is not None
+        had_confirmed = "auth.password_confirmed_at" in sess
+        original_confirmed = sess.get("auth.password_confirmed_at")
+        if seeded_confirmed:
+            sess.put("auth.password_confirmed_at", float(confirmed_ts))
         request.attach_session(sess)
         try:
             resp = await next(request)
@@ -268,6 +279,11 @@ class StartSession:
             return resp
         if seeded and sess.user_id == acting_as:
             sess.user_id = original_uid  # acting_as() identity is never persisted to the store
+        if seeded_confirmed and sess.get("auth.password_confirmed_at") == float(confirmed_ts):
+            if had_confirmed:
+                sess.put("auth.password_confirmed_at", original_confirmed)
+            else:
+                sess.forget("auth.password_confirmed_at")
         is_inertia_partial = request.is_inertia and bool(
             request.headers.get("x-inertia-partial-component", "")
             or request.headers.get("x-inertia-partial-data", "")

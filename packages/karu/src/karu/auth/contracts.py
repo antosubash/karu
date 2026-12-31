@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
     "Authenticatable",
     "EmailVerifier",
     "MustVerifyEmail",
+    "TwoFactorAuthenticatable",
+    "TwoFactorUpdater",
     "Users",
     "authenticatable_type_error",
     "ensure_authenticatable_class",
@@ -112,5 +114,37 @@ class EmailVerifier[U](Protocol):
 
         Return ``False`` and store nothing if another address than ``user``'s is stored, because
         it was changed meanwhile. Check it in the same transaction as the write.
+        """
+        ...
+
+
+@runtime_checkable
+class TwoFactorAuthenticatable(Protocol):
+    """Protocol implemented by user models that support TOTP two-factor authentication."""
+
+    def two_factor_credentials(self) -> Any | None:
+        """Return the user's confirmed ``TwoFactorCredentials``, or ``None`` if not enabled."""
+        ...
+
+    def two_factor_account(self) -> str:
+        """Return the account label (usually email) shown in authenticator apps."""
+        ...
+
+
+@runtime_checkable
+class TwoFactorUpdater[U](Protocol):
+    """Optional ``Users`` capability that atomically persists two-factor credential updates."""
+
+    async def update_two_factor(
+        self,
+        user: U,
+        credentials: Any | None,
+        *,
+        expected_payload: str | None = None,
+        rotate_remember_token: str | None = None,
+    ) -> U | None:
+        """Store encrypted ``credentials`` (or ``None`` to disable) using compare-and-swap.
+
+        Return the updated user, or ``None`` if the stored two-factor value changed concurrently.
         """
         ...

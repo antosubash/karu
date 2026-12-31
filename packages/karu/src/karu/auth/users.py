@@ -38,6 +38,7 @@ class ModelUsers[U: Authenticatable]:
         email_col: str = "email",
         password_col: str = "password",  # noqa: S107 - column name
         remember_token_col: str = "remember_token",  # noqa: S107 - column name
+        two_factor_col: str = "two_factor_credentials",
         db: DB | None = None,
     ) -> None:
         self._model_cls = model_cls
@@ -46,6 +47,7 @@ class ModelUsers[U: Authenticatable]:
         self._email_field = self._rows.field(email_col)
         self._password_field = self._rows.field(password_col)
         self._remember_token_field = self._rows.field(remember_token_col)
+        self._two_factor_field = self._rows.field(two_factor_col)
         self._db = db
 
     @property
@@ -151,3 +153,53 @@ class ModelUsers[U: Authenticatable]:
         for field in changes:
             setattr(user, field, before.get(field))
         return False
+
+    async def update_two_factor(
+        self,
+        user: U,
+        credentials: Any | None,
+        *,
+        expected_payload: str | None = None,
+        rotate_remember_token: str | None = None,
+    ) -> U | None:
+        """Atomically persist encrypted two-factor credentials using compare-and-swap."""
+        from karu.auth.two_factor import TwoFactorCredentials
+        from karu.crypt.types import MissingKeyError
+        from karu.orm._records import cas_update_columns
+
+        own = self._require_own(user)
+        if not self._rows.has(self._two_factor_field):
+            raise ValueError(
+                f"{self._model_cls.__name__} has no column {self._two_factor_field!r}."
+            )
+        app = require_app("karu.auth.ModelUsers.update_two_factor")
+        encrypter = getattr(app, "encrypter", None)
+        if credentials is not None:
+            if encrypter is None:
+                raise MissingKeyError("Two-factor authentication requires APP_KEY.")
+            payload: str | None = (
+                credentials.encrypt(encrypter)
+                if isinstance(credentials, TwoFactorCredentials)
+                else str(credentials)
+            )
+        else:
+            payload = None
+
+        updates: dict[str, Any] = {self._two_factor_field: payload}
+        hashed_remember: str | None = None
+        if rotate_remember_token is not None and self.remember_token_field is not None:
+            hashed_remember = hash_remember_token(rotate_remember_token)
+            updates[self.remember_token_field] = hashed_remember
+
+        changed = await cas_update_columns(
+            self._resolve_db(),
+            user,
+            updates,
+            expected_field=self._two_factor_field,
+            expected_value=expected_payload,
+        )
+        if not changed:
+            return None
+        if hashed_remember is not None:
+            own.set_remember_token(hashed_remember)
+        return user

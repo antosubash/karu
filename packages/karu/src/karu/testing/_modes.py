@@ -14,6 +14,7 @@ from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
+    SESSION_PASSWORD_CONFIRMED_SCOPE_KEY,
 )
 from karu.web.input import is_json_media_type
 
@@ -43,6 +44,9 @@ class Restore:
         self._refuse_chain()
 
     def as_browser(self) -> NoReturn:
+        self._refuse_chain()
+
+    def password_confirmed(self) -> NoReturn:
         self._refuse_chain()
 
     def _refuse_chain(self) -> NoReturn:
@@ -104,6 +108,7 @@ class ClientModes:
     _token: ApiToken | None = None
     _csrf_disabled: bool = False
     _browser: bool = False
+    _password_confirmed: bool = False
     _clock: FrozenClock
 
     def travel(self, delta_or_dt: timedelta | datetime | float) -> datetime:
@@ -182,6 +187,16 @@ class ClientModes:
 
         return Restore(self, _restore)
 
+    def password_confirmed(self) -> Restore:
+        """Mark the user's password as recently confirmed for following requests."""
+        previous = self._password_confirmed
+        self._password_confirmed = True
+
+        def _restore() -> None:
+            self._password_confirmed = previous
+
+        return Restore(self, _restore)
+
     def _acting_as_hint(self, status: int) -> str | None:
         if status == 401 and self._acting_as_id is not None and self._acting_as_user is None:
             return (
@@ -202,3 +217,5 @@ class ClientModes:
             scope[CSRF_SKIP_SCOPE_KEY] = True
         if self._browser:
             _accept_pages(scope)
+        if self._password_confirmed:
+            scope[SESSION_PASSWORD_CONFIRMED_SCOPE_KEY] = self._clock.now().timestamp()

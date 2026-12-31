@@ -255,3 +255,17 @@ class TestResponse(JsonAssertions):
         if component is not None:
             assertion.component(component)
         return assertion
+
+    def two_factor_code(self, app: Any) -> str:
+        """Return the current 6-digit TOTP code for a pending 2FA setup in this response."""
+        from karu.auth.two_factor import TWO_FACTOR_SETUP_KEY, decrypt_pending_setup_code
+
+        if self._session_data is None:
+            raise AssertionError("No session snapshot attached to this TestResponse.")
+        payload = self._session_data.get(TWO_FACTOR_SETUP_KEY)
+        if not isinstance(payload, str) or not payload:
+            raise AssertionError("No pending two-factor setup was found in the response session.")
+        encrypter = getattr(app, "encrypter", None)
+        if encrypter is None:
+            raise AssertionError("App has no encrypter configured to decrypt pending 2FA setup.")
+        return decrypt_pending_setup_code(encrypter, payload, at=app.clock.now())

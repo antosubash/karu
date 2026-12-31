@@ -7,13 +7,14 @@ import time
 from collections.abc import Awaitable, Callable
 
 from karu import services_of
-from karu.auth import user as current_user
 from karu.web import Request, Response
 
 from karu_monitor.privacy import family_hash_of, scrub_headers_for_monitor
 from karu_monitor.recorder import (
     BatchBuffer,
     PendingEntry,
+    bind_request_batch,
+    current_user_id,
     end_batch,
     flush_batch,
     is_recording_paused,
@@ -45,21 +46,6 @@ def _matches_ignored(path: str, patterns: tuple[str, ...]) -> bool:
     return False
 
 
-def _current_user_id() -> str | None:
-    try:
-        signed_in = current_user()
-    except Exception:
-        return None
-    if signed_in is None:
-        return None
-    get_id = getattr(signed_in, "auth_id", None)
-    if callable(get_id):
-        val = get_id()
-        return None if val is None else str(val)
-    raw_id = getattr(signed_in, "id", None)
-    return None if raw_id is None else str(raw_id)
-
-
 class MonitorRequestsMiddleware:
     """Global middleware that opens a monitor batch and records each HTTP request."""
 
@@ -74,12 +60,14 @@ class MonitorRequestsMiddleware:
         cfg = services_of(MonitorConfig)
         if not cfg.enabled or _is_own_path(request.path, cfg.path):
             batch, token = start_batch(ignored=True)
+            bind_request_batch(request, batch)
             try:
                 return await next_handler(request)
             finally:
                 end_batch(token)
 
         batch, token = start_batch(ignored=False)
+        bind_request_batch(request, batch)
         started = time.perf_counter()
         response: Response | None = None
         raised: BaseException | None = None
@@ -91,18 +79,18 @@ class MonitorRequestsMiddleware:
             raise
         finally:
             duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
-            self._finalize(request, batch, token, response, raised, duration_ms)
+            self._finalize(request, batch, response, raised, duration_ms)
+            end_batch(token)
 
     def _finalize(
         self,
         request: Request,
         batch: BatchBuffer,
-        token: object,
         response: Response | None,
         raised: BaseException | None,
         duration_ms: float,
     ) -> None:
-        uid = _current_user_id()
+        uid = current_user_id()
         if uid:
             batch.user_id = uid
         status_code = response.status if response is not None else 500
@@ -155,14 +143,11 @@ class MonitorRequestsMiddleware:
         )
 
         async def _flush_after_response() -> None:
-            try:
-                with recording_paused():
-                    runtime = await read_runtime_settings()
-                if _matches_ignored(request.path, runtime.ignored_paths):
-                    batch.ignored = True
-                    return
-                await flush_batch(batch)
-            finally:
-                end_batch(token)
+            with recording_paused():
+                runtime = await read_runtime_settings()
+            if _matches_ignored(request.path, runtime.ignored_paths):
+                batch.ignored = True
+                return
+            await flush_batch(batch)
 
         request.after_response(_flush_after_response)

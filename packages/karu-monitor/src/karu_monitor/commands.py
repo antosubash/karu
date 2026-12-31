@@ -9,6 +9,7 @@ from karu import require_app
 from karu.console import ConsoleContext
 from karu.dates import now
 
+from karu_monitor.recorder import recording_paused
 from karu_monitor.settings import MONITOR_RECORDING, MONITOR_RETENTION_HOURS
 from karu_monitor.store import clear_all, prune_before
 
@@ -39,7 +40,8 @@ class PruneCommand:
         if raw_hours is not None:
             hours = int(raw_hours)
         else:
-            hours = int(await require_app("karu_monitor").settings.get(MONITOR_RETENTION_HOURS))
+            with recording_paused():
+                hours = int(await require_app("karu_monitor").settings.get(MONITOR_RETENTION_HOURS))
         cutoff = now() - timedelta(hours=hours)
         deleted = await prune_before(cutoff)
         c.info(f"Pruned {deleted} monitor entry(ies) older than {hours} hour(s).")
@@ -65,7 +67,8 @@ class PauseCommand:
     description = "Pause recording new monitor entries."
 
     async def handle(self, c: ConsoleContext) -> int:
-        await require_app("karu_monitor").settings.set(MONITOR_RECORDING, False)
+        with recording_paused():
+            await require_app("karu_monitor").settings.set(MONITOR_RECORDING, False)
         c.info("Monitor recording paused.")
         return 0
 
@@ -77,6 +80,7 @@ class ResumeCommand:
     description = "Resume recording new monitor entries."
 
     async def handle(self, c: ConsoleContext) -> int:
-        await require_app("karu_monitor").settings.set(MONITOR_RECORDING, True)
+        with recording_paused():
+            await require_app("karu_monitor").settings.set(MONITOR_RECORDING, True)
         c.info("Monitor recording resumed.")
         return 0

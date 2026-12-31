@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
-from karu import Registrar, builder, require_app
+from karu import Registrar, builder
 from karu.brand import Brand, ThemeStylesheet
 from karu.middleware import MiddlewareStacks
 from karu.session import StartSession
@@ -82,7 +81,7 @@ class MonitorPackage:
         r.migrations(*MIGRATIONS)
         r.commands(PruneCommand(), ClearCommand(), PauseCommand(), ResumeCommand())
 
-        ext = builder(r, MonitorBuilder)
+        builder(r, MonitorBuilder)
         if not enabled:
             return
 
@@ -92,17 +91,7 @@ class MonitorPackage:
         r.query_listeners(on_query)
         r.errors(Errors(report=on_error))
         r.bare(routes_at(self.path, self.session, stylesheet=stylesheet))
-        r.on_startup(_register_custom_watchers(ext, r))
 
 
 def _add_request_middleware(stacks: MiddlewareStacks) -> None:
     stacks.global_.prepend(MonitorRequestsMiddleware())
-
-
-def _register_custom_watchers(ext: MonitorBuilder, r: Registrar) -> Any:  # noqa: ANN401
-    def _on_startup() -> None:
-        require_app("karu_monitor")
-        for watcher in ext.watchers:
-            watcher.register(r)
-
-    return _on_startup

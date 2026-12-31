@@ -28,6 +28,7 @@ async def _create_entries(schema: Schema) -> None:
 def _define_entry_tags(t: Blueprint) -> None:
     t.string("entry_id", length=36).index()
     t.string("tag", length=255).index()
+    t.primary("entry_id", "tag")
     t.index(["tag", "entry_id"])
 
 

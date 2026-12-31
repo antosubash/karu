@@ -96,6 +96,7 @@ async def test_records_requests_queries_n_plus_one_and_exceptions() -> None:
         assert "exception" in batch_types
         exc_entry = next(e for e in batch_entries if e.type == "exception")
         assert "xyz999" not in str(exc_entry.content)
+        assert "xyz999" not in exc_entry.summary
 
         # Visiting the monitor UI renders correlated views and does NOT record itself
         (await client.get("/monitor")).assert_ok().assert_see_text("Overview")
@@ -262,3 +263,50 @@ async def test_cli_commands_pause_resume_prune_and_clear() -> None:
         assert (await client.command().run("monitor:clear")).exit_code == 0
         async with client.app.scope():
             assert len(await list_entries("request")) == 0
+
+
+async def test_sequential_scopes_create_fresh_batches() -> None:
+    async with (
+        TestClient(
+            Options(
+                routes=Routes(web=_demo_routes),
+                packages=(MonitorPackage(),),
+            ),
+            env={"APP_ENV": "local"},
+        ) as client,
+        client.refresh_database(),
+    ):
+        async with client.app.scope():
+            await db.select("SELECT 11 AS first_val")
+        async with client.app.scope():
+            await db.select("SELECT 22 AS second_val")
+
+        async with client.app.scope():
+            queries = await list_entries("query")
+        assert len(queries) == 2
+        assert queries[0].batch_id != queries[1].batch_id
+
+
+async def test_monitor_builder_tag_with() -> None:
+    from karu import Registrar, builder
+
+    from karu_monitor import MonitorBuilder
+
+    class CustomTaggerPackage:
+        def register(self, r: Registrar) -> None:
+            builder(r, MonitorBuilder).tag_with(lambda _entry: ["tenant:acme"])
+
+    async with (
+        TestClient(
+            Options(
+                routes=Routes(web=_demo_routes),
+                packages=(MonitorPackage(), CustomTaggerPackage()),
+            ),
+            env={"APP_ENV": "local"},
+        ) as client,
+        client.refresh_database(),
+    ):
+        (await client.get("/home")).assert_ok()
+        async with client.app.scope():
+            tagged = await list_entries("request", tag="tenant:acme")
+        assert len(tagged) == 1

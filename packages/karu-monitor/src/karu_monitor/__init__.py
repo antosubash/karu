@@ -28,7 +28,7 @@ from karu_monitor.settings import (
     RuntimeSettings,
 )
 from karu_monitor.store import clear_all, prune_before
-from karu_monitor.watchers import MonitorBuilder, Watcher
+from karu_monitor.watchers import MonitorBuilder
 
 __all__ = [
     "MIGRATIONS",
@@ -54,7 +54,6 @@ __all__ = [
     "PendingEntry",
     "Rule",
     "RuntimeSettings",
-    "Watcher",
     "anyone",
     "clear_all",
     "current_batch",

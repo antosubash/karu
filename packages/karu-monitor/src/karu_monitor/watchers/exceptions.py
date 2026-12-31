@@ -5,11 +5,16 @@ from __future__ import annotations
 import traceback
 from typing import Any
 
-from karu.auth import user as current_user
 from karu.web import Request
 
 from karu_monitor.privacy import family_hash_of
-from karu_monitor.recorder import PendingEntry, ensure_batch, is_recording_paused
+from karu_monitor.recorder import (
+    PendingEntry,
+    batch_for_request,
+    current_user_id,
+    ensure_batch,
+    is_recording_paused,
+)
 
 __all__ = ["on_error"]
 
@@ -32,26 +37,11 @@ def _extract_frames(exc: BaseException) -> list[dict[str, Any]]:
     ]
 
 
-def _user_id_of(request: Request) -> str | None:
-    try:
-        signed_in = current_user()
-    except Exception:
-        signed_in = None
-    if signed_in is None:
-        return None
-    get_id = getattr(signed_in, "auth_id", None)
-    if callable(get_id):
-        val = get_id()
-        return None if val is None else str(val)
-    raw_id = getattr(signed_in, "id", None)
-    return None if raw_id is None else str(raw_id)
-
-
 def on_error(exc: BaseException, request: Request) -> None:
-    """Capture a reported exception into the active batch."""
+    """Capture a reported exception into the active request's batch."""
     if is_recording_paused():
         return
-    batch = ensure_batch()
+    batch = batch_for_request(request) or ensure_batch()
     if batch is None:
         return
 
@@ -62,7 +52,7 @@ def on_error(exc: BaseException, request: Request) -> None:
     fhash = family_hash_of("exception", exc_type, str(top["file"]), str(top["line"]))
     message = str(exc)
     summary = f"{short_name}: {message}" if message else short_name
-    uid = _user_id_of(request)
+    uid = current_user_id()
     if uid and batch.user_id is None:
         batch.user_id = uid
 

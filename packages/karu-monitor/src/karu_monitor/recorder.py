@@ -4,25 +4,31 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter
-from collections.abc import Generator
+from collections.abc import Generator, MutableMapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from karu import current_app, db, log, on_finish_for
+from karu import current_app, db, log, on_finish_for, services_of
+from karu.auth import user as current_user
 from karu.dates import now
+from karu.log import scrub_value
 from karu.strings import ulid
 
 from karu_monitor.models import MonitorEntry, MonitorEntryTag
-from karu_monitor.privacy import sanitize_text, scrub_content
+from karu_monitor.privacy import extra_secret_keys, sanitize_text, scrub_content
 from karu_monitor.settings import RuntimeSettings, read_runtime_settings
 
 __all__ = [
     "BatchBuffer",
     "PendingEntry",
+    "batch_for_request",
+    "bind_request_batch",
     "current_batch",
+    "current_user_id",
+    "end_batch",
     "ensure_batch",
     "flush_batch",
     "is_recording_paused",
@@ -32,6 +38,7 @@ __all__ = [
 
 _paused_var: ContextVar[bool] = ContextVar("karu_monitor_paused", default=False)
 _batch_var: ContextVar[BatchBuffer | None] = ContextVar("karu_monitor_batch", default=None)
+_REQUEST_BATCH_KEY = "_karu_monitor_batch"
 _FLUSH_KEY = object()
 _MAX_TAG_LENGTH = 255
 _MAX_SUMMARY_LENGTH = 500
@@ -78,6 +85,22 @@ class BatchBuffer:
             self.has_slow = True
 
 
+def current_user_id() -> str | None:
+    """Return the signed-in user's identifier as a string, or ``None`` for guests."""
+    try:
+        signed_in = current_user()
+    except Exception:
+        return None
+    if signed_in is None:
+        return None
+    get_id = getattr(signed_in, "auth_id", None)
+    if callable(get_id):
+        val = get_id()
+        return None if val is None else str(val)
+    raw_id = getattr(signed_in, "id", None)
+    return None if raw_id is None else str(raw_id)
+
+
 def is_recording_paused() -> bool:
     """Return True while monitor's own DB reads/writes are executing."""
     return _paused_var.get()
@@ -98,6 +121,24 @@ def current_batch() -> BatchBuffer | None:
     return _batch_var.get()
 
 
+def bind_request_batch(request: Any, batch: BatchBuffer) -> None:  # noqa: ANN401
+    """Attach ``batch`` to ``request.scope`` so error hooks share ``batch_id``."""
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, MutableMapping):
+        scope[_REQUEST_BATCH_KEY] = batch
+
+
+def batch_for_request(request: Any) -> BatchBuffer | None:  # noqa: ANN401
+    """Return the active (unflushed, non-ignored) batch attached to ``request``, if any."""
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, MutableMapping):
+        return None
+    batch = scope.get(_REQUEST_BATCH_KEY)
+    if not isinstance(batch, BatchBuffer) or batch.ignored or batch.flushed:
+        return None
+    return batch
+
+
 def start_batch(*, ignored: bool = False) -> tuple[BatchBuffer, Any]:
     """Start a fresh ``BatchBuffer`` for the current unit of work and return ``(batch, token)``."""
     batch = BatchBuffer(ignored=ignored)
@@ -115,7 +156,7 @@ def ensure_batch() -> BatchBuffer | None:
     if _paused_var.get():
         return None
     batch = _batch_var.get()
-    if batch is not None:
+    if batch is not None and not batch.flushed:
         return None if batch.ignored else batch
     if current_app() is None:
         return None
@@ -185,6 +226,20 @@ def _apply_thresholds_and_filter(batch: BatchBuffer, cfg: RuntimeSettings) -> li
     return kept
 
 
+def _extra_tags_for(entry: PendingEntry) -> list[str]:
+    from karu_monitor.watchers.base import MonitorBuilder
+
+    try:
+        ext = services_of(MonitorBuilder)
+    except Exception:
+        return []
+    out: list[str] = []
+    for provider in ext.tag_providers:
+        with suppress(Exception):
+            out.extend(provider(entry))
+    return out
+
+
 async def flush_batch(batch: BatchBuffer | None = None) -> int:
     """Persist buffered entries for ``batch`` in a single transaction.
 
@@ -204,13 +259,17 @@ async def flush_batch(batch: BatchBuffer | None = None) -> int:
             if not entries or not _should_keep_batch(target, cfg):
                 return 0
 
+            secret_keys = extra_secret_keys()
             entry_models: list[MonitorEntry] = []
             tag_models: list[MonitorEntryTag] = []
             for item in entries:
                 entry_id = ulid()
-                scrubbed = scrub_content(item.content, max_bytes=cfg.max_payload_bytes)
+                scrubbed = scrub_content(
+                    item.content, max_bytes=cfg.max_payload_bytes, extra_keys=secret_keys
+                )
                 if not isinstance(scrubbed, dict):
                     scrubbed = {"value": scrubbed}
+                scrubbed_summary = str(scrub_value(item.summary, extra_secret_keys=secret_keys))
                 entry_models.append(
                     MonitorEntry(
                         id=entry_id,
@@ -220,16 +279,19 @@ async def flush_batch(batch: BatchBuffer | None = None) -> int:
                         status=item.status[:32] if item.status else None,
                         duration_ms=item.duration_ms,
                         user_id=item.user_id[:255] if item.user_id else None,
-                        summary=sanitize_text(item.summary, max_bytes=_MAX_SUMMARY_LENGTH),
+                        summary=sanitize_text(scrubbed_summary, max_bytes=_MAX_SUMMARY_LENGTH),
                         content=scrubbed,
                         occurred_at=item.occurred_at,
                     )
                 )
                 seen_tags: set[str] = set()
+                all_tags = list(item.tags)
                 if item.user_id:
-                    item.tags.append(f"user:{item.user_id}")
-                for raw_tag in item.tags:
-                    cleaned_tag = sanitize_text(raw_tag.strip(), max_bytes=_MAX_TAG_LENGTH)
+                    all_tags.append(f"user:{item.user_id}")
+                all_tags.extend(_extra_tags_for(item))
+                for raw_tag in all_tags:
+                    scrubbed_tag = str(scrub_value(raw_tag, extra_secret_keys=secret_keys))
+                    cleaned_tag = sanitize_text(scrubbed_tag.strip(), max_bytes=_MAX_TAG_LENGTH)
                     if cleaned_tag and cleaned_tag not in seen_tags:
                         seen_tags.add(cleaned_tag)
                         tag_models.append(MonitorEntryTag(entry_id=entry_id, tag=cleaned_tag))

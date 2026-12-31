@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from karu import db
-from sqlalchemy import delete, desc, func, select
+from sqlalchemy import delete, desc, exists, func, select
 
 from karu_monitor.models import MonitorEntry, MonitorEntryTag
 from karu_monitor.recorder import recording_paused
@@ -111,12 +111,15 @@ async def overview_stats() -> OverviewStats:
             recent_slow_queries = list(
                 await session.scalars(
                     select(MonitorEntry)
-                    .join(MonitorEntryTag, MonitorEntry.id == MonitorEntryTag.entry_id)
                     .where(
                         MonitorEntry.type == "query",
-                        MonitorEntryTag.tag.in_(("slow", "n+1", "error")),
+                        exists(
+                            select(1).where(
+                                MonitorEntryTag.entry_id == MonitorEntry.id,
+                                MonitorEntryTag.tag.in_(("slow", "n+1", "error")),
+                            )
+                        ),
                     )
-                    .distinct()
                     .order_by(desc(MonitorEntry.occurred_at), desc(MonitorEntry.id))
                     .limit(10)
                 )
@@ -261,18 +264,20 @@ async def prune_before(moment: datetime) -> int:
     """Delete entries older than ``moment`` along with their tags. Return deleted entry count."""
     with recording_paused():
         async with db.session() as session:
-            old_ids = list(
-                await session.scalars(
-                    select(MonitorEntry.id).where(MonitorEntry.occurred_at < moment)
+            expired_ids = select(MonitorEntry.id).where(MonitorEntry.occurred_at < moment)
+            count = int(
+                await session.scalar(
+                    select(func.count(MonitorEntry.id)).where(MonitorEntry.occurred_at < moment)
                 )
+                or 0
             )
-            if not old_ids:
+            if count == 0:
                 return 0
             await session.execute(
-                delete(MonitorEntryTag).where(MonitorEntryTag.entry_id.in_(old_ids))
+                delete(MonitorEntryTag).where(MonitorEntryTag.entry_id.in_(expired_ids))
             )
-            await session.execute(delete(MonitorEntry).where(MonitorEntry.id.in_(old_ids)))
-            return len(old_ids)
+            await session.execute(delete(MonitorEntry).where(MonitorEntry.occurred_at < moment))
+            return count
 
 
 async def clear_all() -> int:

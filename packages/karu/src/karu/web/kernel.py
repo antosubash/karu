@@ -66,7 +66,9 @@ class Kernel:
         if proxies is not None:
             self._proxies = proxies
         elif cfg is not None:
-            self._proxies = parse_proxies(*cfg.server.trusted_proxies)
+            self._proxies = parse_proxies(*cfg.server.trusted_proxies).with_headers(
+                *cfg.server.trusted_headers
+            )
         else:
             self._proxies = Proxies()
         self._errors = errors

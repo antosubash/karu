@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **HTTP / Proxies:** `TRUSTED_HEADERS` (`ServerConfig.trusted_headers`) and `Proxies.with_headers(*headers)` to restrict which `X-Forwarded-*` / `Forwarded` headers are trusted (stripping unlisted forwarded headers before reading and failing fast on unknown header names at startup).
+- **Vite:** `ASSET_URL` (`AppConfig.asset_url`, `Vite(..., asset_url=...)`) to prefix built Vite scripts, stylesheets, and module preloads with a CDN base URL while keeping local HMR dev server precedence.
+- **API Tokens:** `RequireTokenScopes` now includes the RFC 6750 `scope="..."` parameter on `401 Unauthorized` `WWW-Authenticate` challenges (in addition to `403 insufficient_scope`).
 - **Authentication:** TOTP two-factor authentication (`TwoFactorAuthenticatable`, `TwoFactorUpdater`, `TwoFactorCredentials`, `TwoFactorSetup`, `TwoFactorRequiredError`, `enable_two_factor()`, `pending_two_factor_setup()`, `confirm_two_factor()`, `challenged_user()`, `complete_two_factor_challenge()`, `verify_two_factor()`, `regenerate_recovery_codes()`, `disable_two_factor()`, inline SVG QR code rendering, single-use recovery codes, atomic compare-and-swap persistence in `ModelUsers`, and `TestResponse.two_factor_code()`), plus password confirmation (`RequirePassword`, `confirm_password()`, `password_confirmed_recently()`, and `TestClient.password_confirmed()`).
 - **Database:** `DB_POOL_SIZE` (minimum `1`, default `10`) and `DB_MAX_OVERFLOW` (minimum `0`, default `20`) environment variables to configure SQLAlchemy's connection pool in deployment without custom `Options(config=...)` wiring.
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.

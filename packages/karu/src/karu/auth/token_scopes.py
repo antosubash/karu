@@ -99,10 +99,12 @@ class RequireTokenScopes:
         self.scopes = checked_scopes(scopes)
 
     async def handle(self, request: Request, next: Next) -> Response:
+        needed = " ".join(self.scopes)
         if not check():
-            raise UnauthorizedError(headers={"WWW-Authenticate": bearer_challenge(request)})
+            base = bearer_challenge(request)
+            sep = " " if base == "Bearer" else ", "
+            raise UnauthorizedError(headers={"WWW-Authenticate": f'{base}{sep}scope="{needed}"'})
         if not token_allows(*self.scopes):
-            needed = " ".join(self.scopes)
             raise ForbiddenError(
                 "This token lacks a scope it needs: {scopes}.",
                 values={"scopes": needed},

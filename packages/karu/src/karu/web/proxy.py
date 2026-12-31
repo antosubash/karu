@@ -132,6 +132,27 @@ class Proxies:
 
     networks: tuple[IPNetwork, ...] = ()
     trust_all: bool = False
+    trusted_headers: frozenset[str] = frozenset()
+
+    def with_headers(self, *headers: str) -> Proxies:
+        """Return a copy trusting only the named forwarded headers (empty trusts all)."""
+        allowed = frozenset(FORWARDED_HEADERS)
+        selected: set[str] = set()
+        for raw in headers:
+            cleaned = raw.strip().lower()
+            if not cleaned:
+                continue
+            if cleaned not in allowed:
+                choices = ", ".join(FORWARDED_HEADERS)
+                raise ValueError(
+                    f"Unsupported trusted forwarded header: {raw!r}. Use one of: {choices}."
+                )
+            selected.add(cleaned)
+        return Proxies(
+            networks=self.networks,
+            trust_all=self.trust_all,
+            trusted_headers=frozenset(selected),
+        )
 
     def is_trusted(self, client_addr: str) -> bool:
         """Return True when the immediate TCP peer is allowed to supply proxy headers."""
@@ -209,6 +230,11 @@ class Proxies:
                     del headers[name]
             host = raw_host if _is_valid_host_cached(raw_host) else "localhost"
             return (_normalize_peer_cached(client_addr), is_secure, host)
+
+        if self.trusted_headers:
+            for name in FORWARDED_HEADERS:
+                if name not in self.trusted_headers:
+                    del headers[name]
 
         entries = _parse_x_forwarded(headers)
         if "forwarded" in headers and not any(entry.keys() - {"port"} for entry in entries):

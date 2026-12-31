@@ -94,9 +94,18 @@ def init_core_services(
             errors.append(exc)
     proxies: Any = None
     try:
-        proxies = parse_proxies(*cfg.server.trusted_proxies)
+        proxies = parse_proxies(*cfg.server.trusted_proxies).with_headers(
+            *cfg.server.trusted_headers
+        )
     except ValueError as exc:
         errors.append(exc)
+    if cfg.app.asset_url:
+        from karu.vite.vite import _validate_asset_url
+
+        try:
+            _validate_asset_url(cfg.app.asset_url)
+        except ValueError as exc:
+            errors.append(exc)
     validate_cache_config(opts, cfg, errors)
     _validate_db_urls(opts, cfg, errors)
     return app_logger, encrypter, proxies

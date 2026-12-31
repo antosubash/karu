@@ -217,7 +217,12 @@ def single_table_spec(model_cls: type[Any]) -> SingleTableSpec | None:
         len(mapper.tables) != 1
         or len(mapper.self_and_descendants) != 1
         or len(mapper.primary_key) != 1
+        or mapper.inherits is not None
+        or mapper.polymorphic_on is not None
+        or mapper.polymorphic_identity is not None
     ):
+        return None
+    if mapper.class_manager.dispatch.load:
         return None
     if any(
         rel.lazy in ("joined", "subquery", "selectin", "immediate") for rel in mapper.relationships
@@ -239,6 +244,8 @@ def hydrate_detached(
 ) -> Any:
     """Hydrate a detached ORM instance from a Core row mapping without opening an AsyncSession."""
     instance = spec.mapper.class_manager.new_instance()
+    state = sa.inspect(instance)
     for attr_key, alias in aliases:
         set_committed_value(instance, attr_key, row[alias])
+    state.key = spec.mapper.identity_key_from_instance(instance)
     return instance

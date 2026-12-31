@@ -575,3 +575,68 @@ async def test_authenticate_joins_model_user_in_single_query(client: TestClient)
     second.assert_ok().assert_json({"id": ada.id, "kind": "Person", "token": "joined"})
     assert len(queries) == 1
     assert "JOIN" in queries[0].upper()
+
+
+async def test_joined_authenticated_user_is_detached_and_updatable(db: DB) -> None:
+    import sqlalchemy as sa
+
+    tokens = ApiTokens(db, ModelUsers(Person, db=db))
+    ada = await _add(db, Person(email="ada@detached.test"))
+    created = await tokens.create("laptop", user=ada, scopes=["*"])
+
+    class _Req:
+        def bearer_token(self) -> str:
+            return created.plain_text
+
+    req: Any = _Req()
+    principal = await tokens.authenticate(req)
+    assert isinstance(principal, Person)
+    state = sa.inspect(principal)
+    assert state.detached is True
+    assert state.transient is False
+    assert state.key is not None
+
+    principal.email = "ada-updated@detached.test"
+    async with db.session() as session:
+        session.add(principal)
+    reloaded = await ModelUsers(Person, db=db).find_by_id(ada.id)
+    assert reloaded is not None and reloaded.email == "ada-updated@detached.test"
+
+
+async def test_single_table_spec_rejects_sti_leaf_subclass() -> None:
+    from sqlalchemy.orm import DeclarativeBase, MappedAsDataclass, mapped_column
+
+    from karu.orm._records import single_table_spec
+
+    class _Base(MappedAsDataclass, DeclarativeBase):
+        pass
+
+    class _Account(_Base):
+        __tablename__ = "sti_accounts"
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        kind: Mapped[str]
+        __mapper_args__ = {  # noqa: RUF012
+            "polymorphic_on": "kind",
+            "polymorphic_identity": "base",
+        }
+
+    class _AdminAccount(_Account):
+        __mapper_args__ = {"polymorphic_identity": "admin"}  # noqa: RUF012
+
+    assert single_table_spec(_Account) is None
+    assert single_table_spec(_AdminAccount) is None
+
+
+async def test_program_only_table_fallback_inside_transaction(db: DB) -> None:
+    await create_api_tokens_table(Schema(db), table="program_only_tokens")
+    tokens = ApiTokens(db, ModelUsers(Person, db=db), table="program_only_tokens")
+    created = await tokens.create("svc", scopes=["*"])
+
+    class _Req:
+        def bearer_token(self) -> str:
+            return created.plain_text
+
+    async with db.transaction():
+        req: Any = _Req()
+        principal = await tokens.authenticate(req)
+        assert principal == created.token

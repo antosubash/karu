@@ -187,6 +187,7 @@ class ApiTokens:
         self._users = users
         self._table = validate_identifier(table)
         self._join_spec: _TokenUserJoinSpec | object | None = _UNSET
+        self._join_verified = False
 
     def _query(self) -> Query:
         # A revoked token must stop working at once, so never ask a replica.
@@ -284,19 +285,24 @@ class ApiTokens:
             return result.mappings().first()
 
         try:
-            row = await self._db._run_read(
+            row = await self._db._execute(
                 _run,
                 sql_hint=spec.stmt,
                 params_hint=params,
+                is_write=False,
                 force_writer=True,
-                retry_safe=True,
+                retry=True,
+                undo_on_error=not self._join_verified,
             )
         except DBError:
+            if self._join_verified:
+                raise
             # E.g. program-only api_tokens table without user_id, or missing table: disable the
             # join fast path and let the standard path run (with its migration hint).
             self._join_spec = None
             return None
 
+        self._join_verified = True
         if row is None:
             return None
         token_row = {name: row[f"__karu_t_{name}"] for name in _TOKEN_COL_NAMES}

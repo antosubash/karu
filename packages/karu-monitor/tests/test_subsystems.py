@@ -69,7 +69,7 @@ async def test_phase3_watchers_and_activity_ui() -> None:
         assert len(jobs) == 1
         assert jobs[0].summary == "app.jobs.SendInvoice"
         assert len(schedules) == 1
-        assert schedules[0].summary == "reports:daily"
+        assert schedules[0].summary == "command:reports:daily"
         assert len(workflows) == 2
         assert len(auths) == 2
         # Never store typed login email in LoginFailed / LoginThrottled
@@ -97,3 +97,60 @@ async def test_phase3_watchers_and_activity_ui() -> None:
         (await client.get(f"/monitor/activity/{jobs[0].id}")).assert_ok().assert_see_text(
             "Parent Request"
         )
+
+
+async def test_schedule_expr_and_job_failure_dedup_and_nested_jobs() -> None:
+    from karu.queue import JobFailed
+
+    def custom_routes(router: Router) -> None:
+        async def run_edge_cases(_request: Request) -> Response:
+            # 1. ScheduledTask with custom name & cron expr
+            task = ScheduledTask("command", "reports:daily").daily().name("daily-report")
+            await event.dispatch(
+                ScheduledTaskFinished(task=task, duration_ms=5.0, started_at=now())
+            )
+            # 2. Permanent job failure: JobProcessing -> JobFailed -> JobProcessed(err=...)
+            fail_env = JobEnvelope(
+                id="fail-1", job_name="app.jobs.BrokenJob", payload={}, queue="q"
+            )
+            err = RuntimeError("permanent boom")
+            await event.dispatch(JobProcessing(envelope=fail_env, job=None))
+            await event.dispatch(JobFailed(envelope=fail_env, err=err))
+            await event.dispatch(JobProcessed(envelope=fail_env, job=None, err=err))
+            # 3. Nested sync jobs: outer starts -> inner starts -> inner finishes -> outer finishes
+            outer = JobEnvelope(id="outer-1", job_name="app.jobs.OuterJob", payload={}, queue="q")
+            inner = JobEnvelope(id="inner-1", job_name="app.jobs.InnerJob", payload={}, queue="q")
+            await event.dispatch(JobProcessing(envelope=outer, job=None))
+            await event.dispatch(JobProcessing(envelope=inner, job=None))
+            await event.dispatch(JobProcessed(envelope=inner, job=None))
+            await event.dispatch(JobProcessed(envelope=outer, job=None))
+            return text("ok")
+
+        router.get("/edge", run_edge_cases).name("edge")
+
+    async with (
+        TestClient(
+            Options(
+                routes=Routes(web=custom_routes),
+                packages=(MonitorPackage(),),
+            ),
+            env={"APP_ENV": "local"},
+        ) as client,
+        client.refresh_database(),
+    ):
+        (await client.get("/edge")).assert_ok()
+        async with client.app.scope():
+            schedules = await list_entries("schedule")
+            jobs = await list_entries("job")
+
+        assert len(schedules) == 1
+        assert schedules[0].summary == "daily-report"
+        assert schedules[0].content["expression"] == "0 0 * * *"
+
+        # 3 jobs total (BrokenJob deduplicated to 1, plus OuterJob and InnerJob)
+        assert len(jobs) == 3
+        broken = [j for j in jobs if j.content.get("envelope_id") == "fail-1"]
+        assert len(broken) == 1
+        assert broken[0].duration_ms is not None
+        outer_entry = next(j for j in jobs if j.content.get("envelope_id") == "outer-1")
+        assert outer_entry.duration_ms is not None and outer_entry.duration_ms >= 0.0

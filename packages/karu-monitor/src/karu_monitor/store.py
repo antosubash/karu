@@ -18,6 +18,7 @@ __all__ = [
     "clear_all",
     "entries_in_batch",
     "get_entry",
+    "list_activity",
     "list_entries",
     "list_exception_groups",
     "overview_stats",

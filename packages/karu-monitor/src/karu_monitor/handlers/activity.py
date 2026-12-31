@@ -31,13 +31,11 @@ async def index(request: Request) -> Response:
     search = request.query_params.get("q", "").strip() or None
     types = (active_type,) if active_type else _ALL_TYPE_KEYS
     entries = await list_activity(types, search=search)
-    tags = await tags_for_entries([e.id for e in entries])
     return await page(
         request,
         "activity/index",
         {
             "entries": entries,
-            "tags_by_id": tags,
             "activity_types": ACTIVITY_TYPES,
             "active_type": active_type,
             "search": search or "",

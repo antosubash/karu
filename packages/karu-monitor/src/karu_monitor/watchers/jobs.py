@@ -12,32 +12,50 @@ from karu_monitor.recorder import PendingEntry, ensure_batch, is_recording_pause
 
 __all__ = ["on_job_failed", "on_job_processed", "on_job_processing"]
 
-_job_started_var: ContextVar[tuple[str, float] | None] = ContextVar(
-    "karu_monitor_job_started", default=None
+# Copy-on-write stack of (envelope_id, perf_counter) so nested sync/inline jobs never clobber.
+_job_started_var: ContextVar[tuple[tuple[str, float], ...]] = ContextVar(
+    "karu_monitor_job_started", default=()
 )
 
 
+def _pop_start(envelope_id: str) -> float | None:
+    stack = _job_started_var.get()
+    for idx in range(len(stack) - 1, -1, -1):
+        if stack[idx][0] == envelope_id:
+            started_at = stack[idx][1]
+            _job_started_var.set(stack[:idx] + stack[idx + 1 :])
+            return started_at
+    return None
+
+
 def on_job_processing(event: JobProcessing) -> None:
-    """Mark job start time in the current unit's ContextVar."""
+    """Push job start time onto the current unit's copy-on-write ContextVar stack."""
     if is_recording_paused():
         return
-    _job_started_var.set((event.envelope.id, time.perf_counter()))
+    stack = _job_started_var.get()
+    _job_started_var.set((*stack, (event.envelope.id, time.perf_counter())))
 
 
 def on_job_processed(event: JobProcessed) -> None:
-    """Record a completed (or retried) queued job execution."""
+    """Record a completed (or retried) queued job execution, merging with any ``JobFailed`` row."""
     if is_recording_paused():
         return
     batch = ensure_batch()
     if batch is None:
         return
-    started = _job_started_var.get()
-    duration_ms = 0.0
-    if started is not None and started[0] == event.envelope.id:
-        duration_ms = round((time.perf_counter() - started[1]) * 1000.0, 3)
-        _job_started_var.set(None)
+    started = _pop_start(event.envelope.id)
+    duration_ms = round((time.perf_counter() - started) * 1000.0, 3) if started is not None else 0.0
 
     env = event.envelope
+    # Permanent failures dispatch JobFailed immediately before JobProcessed(err=...); merge into
+    # that existing entry instead of recording a duplicate job row and double-counting aggregates.
+    if event.err is not None:
+        for existing in reversed(batch.entries):
+            if existing.type == "job" and existing.content.get("envelope_id") == env.id:
+                existing.duration_ms = duration_ms
+                existing.content["duration_ms"] = duration_ms
+                return
+
     failed = event.err is not None
     tags = [f"queue:{env.queue}"]
     if failed:

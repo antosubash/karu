@@ -62,7 +62,7 @@ def on_auth_event(event: Any) -> None:  # noqa: ANN401
     details: dict[str, Any] = {"event": kind, "user_id": uid}
     if isinstance(event, LoggedIn):
         details["remember"] = event.remember
-    elif isinstance(event, LoginThrottled):
+    elif isinstance(event, (LoginThrottled, TwoFactorThrottled)):
         details["retry_after"] = event.retry_after
 
     batch.add(

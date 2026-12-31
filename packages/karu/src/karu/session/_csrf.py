@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hmac
 from collections.abc import Sequence
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
-from karu._internal.errors import CSRFTokenMismatchError, PayloadTooLargeError
+from karu._internal.errors import CSRFTokenMismatchError, ForbiddenError, PayloadTooLargeError
+from karu._internal.hostpattern import parse_origin
 from karu._internal.json import decode_json
 from karu._internal.security_log import LogLimit, log_warning
 from karu.middleware.base import Next
@@ -22,11 +23,46 @@ CSRF_SKIP_SCOPE_KEY = "karu.testing.skip_csrf"
 
 
 class ValidateCSRFToken:
-    """Validate CSRF token on unsafe methods using constant-time HMAC comparison."""
+    """Validate CSRF token or Fetch Metadata / Origin on unsafe HTTP methods.
 
-    def __init__(self, *, except_: Sequence[str] = ()) -> None:
+    When ``origin_only=True``, no session is required and no ``XSRF-TOKEN`` cookie is read:
+    unsafe requests pass only if ``Sec-Fetch-Site`` is ``same-origin`` (or ``same-site`` when
+    ``allow_same_site=True``), or — when ``Sec-Fetch-Site`` is omitted — a single ``Origin``
+    header matches the request's scheme, host, and port.
+    """
+
+    def __init__(
+        self,
+        *,
+        except_: Sequence[str] = (),
+        origin_only: bool = False,
+        allow_same_site: bool = False,
+    ) -> None:
+        if allow_same_site and not origin_only:
+            raise ValueError("allow_same_site=True requires origin_only=True.")
         self._except: tuple[str, ...] = tuple(except_)
+        self._origin_only = bool(origin_only)
+        self._allow_same_site = bool(allow_same_site)
         self._cookie_warnings = LogLimit()
+
+    def _valid_origin(self, request: Request) -> bool:
+        sites = request.headers.getlist("sec-fetch-site")
+        if sites:
+            if len(sites) != 1:
+                return False
+            site = sites[0].strip().lower()
+            return site == "same-origin" or (self._allow_same_site and site == "same-site")
+
+        origins = request.headers.getlist("origin")
+        if len(origins) != 1:
+            return False
+        raw_origin = origins[0].strip()
+        parsed_origin = parse_origin(raw_origin)
+        expected_origin = parse_origin(request.root)
+        if parsed_origin is None or parsed_origin != expected_origin:
+            return False
+        parts = urlsplit(raw_origin)
+        return not (parts.path or parts.query or parts.fragment)
 
     async def _provided_token(self, request: Request) -> str | None:
         csrf_tok = request.headers.get("x-csrf-token")
@@ -60,6 +96,10 @@ class ValidateCSRFToken:
             return await next(request)
         if isinstance(request.scope, dict) and request.scope.get(CSRF_SKIP_SCOPE_KEY) is True:
             return await next(request)  # set only by TestClient.without_csrf(); servers never do
+        if self._origin_only:
+            if self._valid_origin(request):
+                return await next(request)
+            raise ForbiddenError("Origin mismatch.", reason="csrf-origin-mismatch")
         sess = request.session
         if sess is None:
             raise CSRFTokenMismatchError("CSRF token mismatch: no active session.")

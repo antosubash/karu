@@ -72,14 +72,14 @@ class PruneCommand:
 
 
 class ClearCommand:
-    """Delete all stored monitor entries."""
+    """Delete all stored monitor entries, tags, and aggregates."""
 
     name = "monitor:clear"
-    description = "Delete all recorded monitor entries."
+    description = "Delete all recorded monitor entries and aggregates."
 
     async def handle(self, c: ConsoleContext) -> int:
         deleted = await clear_all()
-        c.info(f"Cleared {deleted} monitor entry(ies).")
+        c.info(f"Cleared {deleted} monitor entry(ies) and all aggregates.")
         return 0
 
 

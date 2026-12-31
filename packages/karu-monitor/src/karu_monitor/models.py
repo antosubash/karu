@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, Index, Integer, String
+from sqlalchemy import JSON, BigInteger, DateTime, Float, Index, Integer, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 __all__ = ["MonitorAggregate", "MonitorBase", "MonitorEntry", "MonitorEntryTag"]
@@ -54,11 +54,11 @@ class MonitorAggregate(MonitorBase):
         Index("ix_monitor_aggregates_period_type_bucket", "period", "type", "bucket"),
     )
 
-    bucket: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bucket: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     period: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(32), primary_key=True)
     key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     key: Mapped[str] = mapped_column(String(500))
-    count: Mapped[int] = mapped_column(Integer)
+    count: Mapped[int] = mapped_column(BigInteger)
     sum_value: Mapped[float] = mapped_column(Float)
     max_value: Mapped[float] = mapped_column(Float)

@@ -37,12 +37,12 @@ async def _create_entry_tags(schema: Schema) -> None:
 
 
 def _define_aggregates(t: Blueprint) -> None:
-    t.integer("bucket")
+    t.big_integer("bucket")
     t.integer("period")
     t.string("type", length=32)
     t.string("key_hash", length=64)
     t.string("key", length=500)
-    t.integer("count")
+    t.big_integer("count")
     t.float_("sum_value")
     t.float_("max_value")
     t.primary("bucket", "period", "type", "key_hash")

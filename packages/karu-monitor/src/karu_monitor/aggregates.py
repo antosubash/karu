@@ -134,8 +134,13 @@ async def record_batch_aggregates(entries: Sequence[Any]) -> None:
         elif entry.type == "exception":
             short_name = str(entry.content.get("short_name") or entry.summary)
             loc_file = str(entry.content.get("file") or "")
-            loc_line = entry.content.get("line") or ""
-            label = f"{short_name} ({loc_file}:{loc_line})" if loc_file else short_name
+            loc_line = entry.content.get("line")
+            if loc_file and loc_line:
+                label = f"{short_name} ({loc_file}:{loc_line})"
+            elif loc_file:
+                label = f"{short_name} ({loc_file})"
+            else:
+                label = short_name
             _add(ts, "exception", label, 1.0)
         elif entry.type == "job":
             job_name = str(entry.content.get("job") or entry.summary)
@@ -150,6 +155,7 @@ async def record_batch_aggregates(entries: Sequence[Any]) -> None:
     if not acc:
         return
 
+    # Sort deterministically by PK to avoid PostgreSQL multi-row upsert deadlocks.
     rows = [
         {
             "bucket": bucket,
@@ -161,33 +167,39 @@ async def record_batch_aggregates(entries: Sequence[Any]) -> None:
             "sum_value": val[2],
             "max_value": val[3],
         }
-        for (bucket, period, agg_type, khash), val in acc.items()
+        for (bucket, period, agg_type, khash), val in sorted(acc.items())
     ]
 
+    # Chunk at 100 rows (800 bind params) to stay safely under SQLite/PostgreSQL limits.
+    chunk_size = 100
     async with db.session() as session:
         bind = session.get_bind()
         dialect_name = bind.dialect.name if bind is not None else "sqlite"
-        if dialect_name == "postgresql":
-            stmt = pg_insert(MonitorAggregate).values(rows)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["bucket", "period", "type", "key_hash"],
-                set_={
-                    "count": MonitorAggregate.count + stmt.excluded.count,
-                    "sum_value": MonitorAggregate.sum_value + stmt.excluded.sum_value,
-                    "max_value": func.greatest(MonitorAggregate.max_value, stmt.excluded.max_value),
-                },
-            )
-        else:
-            stmt = sqlite_insert(MonitorAggregate).values(rows)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["bucket", "period", "type", "key_hash"],
-                set_={
-                    "count": MonitorAggregate.count + stmt.excluded.count,
-                    "sum_value": MonitorAggregate.sum_value + stmt.excluded.sum_value,
-                    "max_value": func.max(MonitorAggregate.max_value, stmt.excluded.max_value),
-                },
-            )
-        await session.execute(stmt)
+        for offset in range(0, len(rows), chunk_size):
+            chunk = rows[offset : offset + chunk_size]
+            if dialect_name == "postgresql":
+                stmt = pg_insert(MonitorAggregate).values(chunk)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["bucket", "period", "type", "key_hash"],
+                    set_={
+                        "count": MonitorAggregate.count + stmt.excluded.count,
+                        "sum_value": MonitorAggregate.sum_value + stmt.excluded.sum_value,
+                        "max_value": func.greatest(
+                            MonitorAggregate.max_value, stmt.excluded.max_value
+                        ),
+                    },
+                )
+            else:
+                stmt = sqlite_insert(MonitorAggregate).values(chunk)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["bucket", "period", "type", "key_hash"],
+                    set_={
+                        "count": MonitorAggregate.count + stmt.excluded.count,
+                        "sum_value": MonitorAggregate.sum_value + stmt.excluded.sum_value,
+                        "max_value": func.max(MonitorAggregate.max_value, stmt.excluded.max_value),
+                    },
+                )
+            await session.execute(stmt)
 
 
 async def window_summary(window: str = "1h", *, limit: int = 8) -> WindowSummary:
@@ -213,6 +225,7 @@ async def window_summary(window: str = "1h", *, limit: int = 8) -> WindowSummary
                         MonitorAggregate.period == period,
                         MonitorAggregate.type == "request",
                         MonitorAggregate.bucket >= start_bucket,
+                        MonitorAggregate.bucket <= end_bucket,
                     )
                 )
             ).all()
@@ -222,6 +235,7 @@ async def window_summary(window: str = "1h", *, limit: int = 8) -> WindowSummary
                         MonitorAggregate.period == period,
                         MonitorAggregate.type == "error_request",
                         MonitorAggregate.bucket >= start_bucket,
+                        MonitorAggregate.bucket <= end_bucket,
                     )
                 )
             ).all()
@@ -249,16 +263,34 @@ async def window_summary(window: str = "1h", *, limit: int = 8) -> WindowSummary
             ]
 
             slowest_routes = await _leaderboard(
-                session, period, start_bucket, "route_request", order_by="max", limit=limit
+                session,
+                period,
+                start_bucket,
+                end_bucket,
+                "route_request",
+                order_by="max",
+                limit=limit,
             )
             slowest_queries = await _leaderboard(
-                session, period, start_bucket, "query", order_by="max", limit=limit
+                session, period, start_bucket, end_bucket, "query", order_by="max", limit=limit
             )
             top_exceptions = await _leaderboard(
-                session, period, start_bucket, "exception", order_by="count", limit=limit
+                session,
+                period,
+                start_bucket,
+                end_bucket,
+                "exception",
+                order_by="count",
+                limit=limit,
             )
             active_users = await _leaderboard(
-                session, period, start_bucket, "user_request", order_by="count", limit=limit
+                session,
+                period,
+                start_bucket,
+                end_bucket,
+                "user_request",
+                order_by="count",
+                limit=limit,
             )
 
             return WindowSummary(
@@ -280,6 +312,7 @@ async def _leaderboard(
     session: Any,  # noqa: ANN401
     period: int,
     start_bucket: int,
+    end_bucket: int,
     agg_type: str,
     *,
     order_by: str,
@@ -297,6 +330,7 @@ async def _leaderboard(
             MonitorAggregate.period == period,
             MonitorAggregate.type == agg_type,
             MonitorAggregate.bucket >= start_bucket,
+            MonitorAggregate.bucket <= end_bucket,
         )
         .group_by(MonitorAggregate.key_hash)
         .order_by(sort_col)

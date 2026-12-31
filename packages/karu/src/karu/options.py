@@ -123,6 +123,7 @@ class Options:
     public_path: str | Path | None = None
     locales_path: str | Path | None = None
     disks: Mapping[str, Any] = field(default_factory=dict)
+    storage_drivers: Mapping[str, Any] = field(default_factory=dict)
     mailers: Mapping[str, Any] = field(default_factory=dict)
     http_client: Any = None
     log_secret_keys: tuple[str, ...] = ()

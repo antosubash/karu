@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
@@ -57,6 +58,7 @@ class DBError(KaruError):
     """Base exception for all Karu database errors."""
 
     status_code: int = 500
+    callsite: str | None = None
 
 
 class NotFoundError(DBError):
@@ -244,20 +246,89 @@ def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
     return violation(str(exc)) if violation is not None else None
 
 
+_INTERNAL_CALLSITE_MARKERS: tuple[str, ...] = (
+    "/karu/db/",
+    "/karu/orm/",
+    "/karu/schema/",
+    "/karu/migrate/",
+    "/sqlalchemy/",
+    "/aiosqlite/",
+    "/psycopg/",
+    "/asyncio/",
+    "/contextlib.py",
+)
+
+
+def _is_internal_frame(filename: str) -> bool:
+    normalized = filename.replace("\\", "/")
+    return any(marker in normalized for marker in _INTERNAL_CALLSITE_MARKERS)
+
+
+def _first_app_frame(frame: object) -> str | None:
+    while frame is not None:
+        code = getattr(frame, "f_code", None)
+        if code is not None and not _is_internal_frame(code.co_filename):
+            return f"{code.co_filename}:{getattr(frame, 'f_lineno', 0)} in {code.co_name}"
+        frame = getattr(frame, "f_back", None)
+    return None
+
+
+def _capture_app_callsite() -> str | None:
+    """Return ``file:line in func`` for the first stack frame outside DB/ORM internals."""
+    if (hit := _first_app_frame(sys._getframe(1))) is not None:
+        return hit
+
+    # SQLAlchemy async sessions run listeners inside greenlet_spawn, whose C stack stops at
+    # _concurrency_py3k.py; walk parent greenlets first (exact frame chain on Python 3.12-3.14).
+    if (greenlet_mod := sys.modules.get("greenlet")) is not None:
+        getcurrent = getattr(greenlet_mod, "getcurrent", None)
+        if callable(getcurrent):
+            parent = getattr(getcurrent(), "parent", None)
+            while parent is not None:
+                if (hit := _first_app_frame(getattr(parent, "gr_frame", None))) is not None:
+                    return hit
+                parent = getattr(parent, "parent", None)
+
+    import asyncio
+
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        task = None
+    if task is not None:
+        coro_frames = []
+        coro: object = task.get_coro()
+        while coro is not None:
+            if (cframe := getattr(coro, "cr_frame", None)) is not None:
+                coro_frames.append(cframe)
+            coro = getattr(coro, "cr_await", None)
+        for cframe in reversed(coro_frames):
+            if not _is_internal_frame(cframe.f_code.co_filename):
+                return f"{cframe.f_code.co_filename}:{cframe.f_lineno} in {cframe.f_code.co_name}"
+        for tframe in reversed(task.get_stack()):
+            if not _is_internal_frame(tframe.f_code.co_filename):
+                return f"{tframe.f_code.co_filename}:{tframe.f_lineno} in {tframe.f_code.co_name}"
+    return None
+
+
 def translate_db_error(exc: BaseException, dialect: str) -> DBError:
     """Map a driver or SQLAlchemy exception to a typed DBError subclass."""
     if isinstance(exc, DBError):
+        if getattr(exc, "callsite", None) is None:
+            exc.callsite = _capture_app_callsite()
         return exc
     if isinstance(exc, NoResultFound):
-        return NotFoundError(str(exc))
-    if isinstance(exc, MultipleResultsFound):
-        return MultipleRowsError(str(exc))
-    mapped = _translate_constraint(exc, dialect)
-    if mapped is not None:
-        return mapped
-    if is_connection_lost(exc):
-        return ConnectionLostError(str(exc))
-    return DBError(str(exc))
+        translated: DBError = NotFoundError(str(exc))
+    elif isinstance(exc, MultipleResultsFound):
+        translated = MultipleRowsError(str(exc))
+    elif (mapped := _translate_constraint(exc, dialect)) is not None:
+        translated = mapped
+    elif is_connection_lost(exc):
+        translated = ConnectionLostError(str(exc))
+    else:
+        translated = DBError(str(exc))
+    translated.callsite = _capture_app_callsite()
+    return translated
 
 
 @contextmanager
@@ -269,5 +340,7 @@ def missing_table_hint(tables: Collection[str], hint: str) -> Generator[None]:
         text = str(exc).lower()
         missing = "no such table" in text or "does not exist" in text
         if missing and any(table.lower() in text for table in tables):
-            raise DBError(f"{hint} Original error: {exc}") from exc
+            wrapped = DBError(f"{hint} Original error: {exc}")
+            wrapped.callsite = exc.callsite
+            raise wrapped from exc
         raise

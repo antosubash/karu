@@ -371,25 +371,28 @@ class Client:
         started = time.perf_counter()
         async with self._traced_call(method, url, req_kwargs) as (call, span):
             resolved_url = str(call.get("url", url))
+            emitted = False
             try:
                 async with stream_with_retry(**call) as resp:
                     if span is not None:
                         span.set_attribute("http.response.status_code", resp.status)
                     ms = (time.perf_counter() - started) * 1000.0
+                    emitted = True
                     await _emit_http_finished(
                         method, resolved_url, resp.status, ms, hide_urls=self._hide_urls
                     )
                     yield resp
             except Exception as exc:
-                ms = (time.perf_counter() - started) * 1000.0
-                await _emit_http_finished(
-                    method,
-                    resolved_url,
-                    None,
-                    ms,
-                    f"{type(exc).__name__}: {exc}",
-                    hide_urls=self._hide_urls,
-                )
+                if not emitted:
+                    ms = (time.perf_counter() - started) * 1000.0
+                    await _emit_http_finished(
+                        method,
+                        resolved_url,
+                        None,
+                        ms,
+                        f"{type(exc).__name__}: {exc}",
+                        hide_urls=self._hide_urls,
+                    )
                 raise
 
     async def get(self, url: str, **kwargs: Any) -> HttpResponse:

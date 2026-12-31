@@ -149,3 +149,38 @@ async def test_core_event_listener_errors_and_cache_reentrancy_are_isolated() ->
             )
             res = await client.get("/isolated")
             res.assert_ok().assert_see_text("v:200")
+
+
+async def test_stream_caller_exception_emits_only_once() -> None:
+    def web_routes(router: Router) -> None:
+        async def stream_fail(_request: Request) -> Response:
+            try:
+                async with httpclient.stream("GET", "https://api.example.com/stream") as resp:
+                    assert resp.status == 200
+                    raise ValueError("caller parse failure")
+            except ValueError:
+                return text("handled")
+
+        router.get("/stream-fail", stream_fail).name("stream_fail")
+
+    async with (
+        TestClient(
+            Options(
+                routes=Routes(web=web_routes),
+                packages=(MonitorPackage(),),
+            ),
+            env={"APP_ENV": "local"},
+        ) as client,
+        client.refresh_database(),
+    ):
+        with client.fake_http() as fake_http:
+            fake_http.fake(
+                "https://api.example.com/*",
+                fake_http.response({"ok": True}, status=200),
+            )
+            (await client.get("/stream-fail")).assert_ok().assert_see_text("handled")
+
+        async with client.app.scope():
+            http_calls = await list_entries("http_client")
+        assert len(http_calls) == 1
+        assert http_calls[0].status == "200"

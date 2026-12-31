@@ -17,6 +17,7 @@ from karu.ai.store_schema import conversations_migration, create_conversation_ta
 
 if TYPE_CHECKING:
     from karu.ai.capability import Karu
+    from karu.ai.embeddings import embed_documents, embed_query, embedder
     from karu.ai.store import DatabaseConversationStore
     from karu.ai.streaming import chat, messages, user_scope
     from karu.orm._ai_models import AIConversation, AIMessage
@@ -32,6 +33,9 @@ __all__ = [
     "chat",
     "conversations_migration",
     "create_conversation_tables",
+    "embed_documents",
+    "embed_query",
+    "embedder",
     "messages",
     "user_scope",
 ]
@@ -42,6 +46,9 @@ _LAZY_EXPORTS = MappingProxyType(
         "DatabaseConversationStore": "karu.ai.store",
         "Karu": "karu.ai.capability",
         "chat": "karu.ai.streaming",
+        "embed_documents": "karu.ai.embeddings",
+        "embed_query": "karu.ai.embeddings",
+        "embedder": "karu.ai.embeddings",
         "messages": "karu.ai.streaming",
         "user_scope": "karu.ai.streaming",
     }

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **AI embeddings (`karu.ai`):** scope-backed `ai.embed_documents()`, `ai.embed_query()`, and `ai.embedder()` helpers over Pydantic AI's `Embedder`, configured via `Options(ai_embedding_model=...)` or the `"ai.embedding_model"` runtime setting (with boot-time provider validation, `ai.timeout`, and per-`App` tracing), plus fail-closed deterministic fake embeddings and `assert_embedded()` / `assert_not_embedded()` / `assert_nothing_embedded()` assertions on `AIFake` (`client.fake_ai()`).
 - **Database:** `DB_POOL_SIZE` (minimum `1`, default `10`) and `DB_MAX_OVERFLOW` (minimum `0`, default `20`) environment variables to configure SQLAlchemy's connection pool in deployment without custom `Options(config=...)` wiring.
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
 - **Runtime settings:** `karu.settings.get()`, `set()`, `reset()`, `SettingsManager`, and `SettingsFake` now accept `Setting[T]` objects in addition to string keys, preserving the setting's value type for static type checkers.

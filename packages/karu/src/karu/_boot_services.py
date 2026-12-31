@@ -260,6 +260,7 @@ def init_services_state(app: Any, registrar: Any) -> None:
     app._http = None
     app._features = None
     app._settings = None
+    app._audit = None
     if app._searchable_models:
         from karu.search.sync import wire_searchable_models
 
@@ -486,7 +487,7 @@ async def shutdown_services(app: Any) -> None:
                 await close_fn()
             except Exception:
                 _logger.exception("Error closing app.http during shutdown.")
-    app._features = app._settings = app._storage = None
+    app._features = app._settings = app._audit = app._storage = None
 
 
 class ServicesAppMixin:
@@ -502,6 +503,7 @@ class ServicesAppMixin:
     _ai: Any
     _features: Any
     _settings: Any
+    _audit: Any
 
     @property
     def storage(self) -> StorageManager:

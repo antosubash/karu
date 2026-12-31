@@ -17,6 +17,9 @@ from karu.web import MethodNotAllowedError, NotFoundError, Request, Response, re
 
 from karu_admin.extensions import AdminPages, page_routes
 from karu_admin.handlers import (
+    audit as audit_handler,
+)
+from karu_admin.handlers import (
     caches,
     changes,
     dashboard,
@@ -160,6 +163,7 @@ def _operator_pages(router: Router) -> None:
     router.post("/jobs/{connection}/{job}/delete", jobs.destroy).name("jobs.destroy")
     router.get("/schedule", schedule.index).name("schedule.index")
     router.post("/schedule/{task}/run", schedule.store).name("schedule.store")
+    router.get("/audit", audit_handler.index).name("audit.index")
     router.get("/history", history.index).name("history.index")
     router.get("/cache", caches.index).name("caches.index")
     router.post("/cache/{store}/clear", caches.destroy).name("caches.destroy")

@@ -401,6 +401,21 @@ class App(
         """Build an absolute URL for a named route."""
         return self._urls.route(name, *params, **named)
 
+    @property
+    def audit(self) -> Any:
+        """Return the per-App AuditManager, built lazily from ``Options.audit``."""
+        if getattr(self, "_audit", None) is None:
+            from karu.audit.manager import build_audit_manager
+
+            self._audit = build_audit_manager(self)
+        return self._audit
+
+    def swap_audit(self, manager: Any) -> Any:
+        """Replace this App's AuditManager and return the previous one."""
+        previous = self.audit
+        self._audit = manager
+        return previous
+
 
 def services_of[T](cls: type[T]) -> T:
     """Resolve a registered service of exact type cls from the active UnitScope's App."""

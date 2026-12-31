@@ -9,6 +9,11 @@ from typing import Any
 
 from karu import Registrar, builder
 from karu.brand import Brand, ThemeStylesheet
+from karu.broadcast import BroadcastDispatched
+from karu.cache import CacheEvent
+from karu.console import CommandFinished
+from karu.httpclient import HttpRequestFinished
+from karu.mail import MailSent
 from karu.middleware import MiddlewareStacks
 from karu.queue import JobFailed, JobProcessed, JobProcessing
 from karu.schedule import ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped
@@ -27,10 +32,15 @@ from karu_monitor.watchers import (
     MonitorBuilder,
     MonitorRequestsMiddleware,
     on_auth_event,
+    on_broadcast_dispatched,
+    on_cache_event,
+    on_command_finished,
     on_error,
+    on_http_request_finished,
     on_job_failed,
     on_job_processed,
     on_job_processing,
+    on_mail_sent,
     on_model_event,
     on_query,
     on_run_cancelled,
@@ -128,6 +138,11 @@ class MonitorPackage:
             r.listen(auth_evt, on_auth_event)
         for model_evt in MODEL_EVENTS:
             r.listen(model_evt, on_model_event)
+        r.listen(HttpRequestFinished, on_http_request_finished)
+        r.listen(MailSent, on_mail_sent)
+        r.listen(CacheEvent, on_cache_event)
+        r.listen(CommandFinished, on_command_finished)
+        r.listen(BroadcastDispatched, on_broadcast_dispatched)
         r.bare(routes_at(self.path, self.session, stylesheet=stylesheet))
         if importlib.util.find_spec("croniter") is not None:
             r.schedule(_schedule_prune)

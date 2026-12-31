@@ -22,6 +22,27 @@ _MISS: Any = object()
 _logger = logging.getLogger("karu.cache")
 
 
+@dataclass(frozen=True, slots=True)
+class CacheEvent:
+    """Dispatched on cache hit, miss, write, or forget when a listener is registered."""
+
+    operation: str
+    key: str
+    store: str
+    hit: bool | None = None
+
+
+async def _emit_cache_event(
+    operation: str, key: str, store: str, *, hit: bool | None = None
+) -> None:
+    from karu._internal.scope import current_app
+
+    app = current_app()
+    if app is None or not app.events.has_listeners(CacheEvent):
+        return
+    await app.events.dispatch(CacheEvent(operation=operation, key=key, store=store, hit=hit))
+
+
 @dataclass(eq=False, slots=True)
 class _Flight:
     """One running computation that other callers wait for."""
@@ -70,7 +91,9 @@ class Repository:
 
     async def get(self, key: str, default: Any = None) -> Any:
         value = await self._store.get(key, _MISS)
-        return default if value is _MISS else value
+        hit = value is not _MISS
+        await _emit_cache_event("hit" if hit else "miss", key, self._store_name(), hit=hit)
+        return default if not hit else value
 
     async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
         result: dict[str, Any] = await self._store.many(list(keys))
@@ -83,7 +106,9 @@ class Repository:
         return await self.get(key, _MISS) is not _MISS
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
-        return bool(await self._store.put(key, value, self._ttl(ttl)))
+        ok = bool(await self._store.put(key, value, self._ttl(ttl)))
+        await _emit_cache_event("write", key, self._store_name())
+        return ok
 
     async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
         return bool(await self._store.put_many(values, self._ttl(ttl)))
@@ -118,7 +143,12 @@ class Repository:
         return result
 
     async def forget(self, key: str) -> bool:
-        return bool(await self._store.forget(key))
+        ok = bool(await self._store.forget(key))
+        await _emit_cache_event("forget", key, self._store_name())
+        return ok
+
+    def _store_name(self) -> str:
+        return type(self._store).__name__
 
     async def flush(self) -> int:
         return int(await self._store.flush())

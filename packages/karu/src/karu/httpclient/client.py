@@ -51,6 +51,45 @@ class _NoCookies(http.cookiejar.DefaultCookiePolicy):
 
 
 @dataclass(frozen=True, slots=True)
+class HttpRequestFinished:
+    """Dispatched when an outgoing ``karu.httpclient`` request finishes or fails."""
+
+    method: str
+    url: str
+    host: str
+    status: int | None
+    duration_ms: float
+    error: str | None = None
+
+
+async def _emit_http_finished(
+    method: str,
+    url: str,
+    status: int | None,
+    duration_ms: float,
+    error: str | None = None,
+) -> None:
+    from urllib.parse import urlsplit
+
+    from karu._internal.scope import current_app
+
+    app = current_app()
+    if app is None or not app.events.has_listeners(HttpRequestFinished):
+        return
+    host = urlsplit(url).netloc or url
+    await app.events.dispatch(
+        HttpRequestFinished(
+            method=method.upper(),
+            url=url,
+            host=host,
+            status=status,
+            duration_ms=round(duration_ms, 3),
+            error=error,
+        )
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Client:
     """Immutable, fluent async HTTP client with safe defaults."""
 
@@ -288,11 +327,24 @@ class Client:
             )
 
     async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
+        import time
+
         self._warn_if_not_retried(method)
+        started = time.perf_counter()
         async with self._traced_call(method, url, req_kwargs) as (call, span):
-            resp = await send_with_retry(**call)
+            resolved_url = str(call.get("url", url))
+            try:
+                resp = await send_with_retry(**call)
+            except BaseException as exc:
+                ms = (time.perf_counter() - started) * 1000.0
+                await _emit_http_finished(
+                    method, resolved_url, None, ms, f"{type(exc).__name__}: {exc}"
+                )
+                raise
             if span is not None:
                 span.set_attribute("http.response.status_code", resp.status)
+            ms = (time.perf_counter() - started) * 1000.0
+            await _emit_http_finished(method, resolved_url, resp.status, ms)
             return resp
 
     @contextlib.asynccontextmanager

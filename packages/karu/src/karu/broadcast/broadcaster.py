@@ -12,7 +12,11 @@ from karu._internal.outage import service_errors
 from karu._internal.payload import to_payload
 from karu._internal.scope import current_tx
 from karu.broadcast.channels import Channel, channel_name
-from karu.broadcast.contracts import BroadcastDriver, BroadcastMessage
+from karu.broadcast.contracts import (
+    BroadcastDispatched,
+    BroadcastDriver,
+    BroadcastMessage,
+)
 from karu.broadcast.job import BroadcastJob
 from karu.reverb import ChannelHub, ChannelMember, is_valid_socket_id
 
@@ -177,6 +181,14 @@ class Broadcaster:
             return
         self._warn_if_unheard()
         await self.driver.publish(message)
+        if self._app.events.has_listeners(BroadcastDispatched):
+            await self._app.events.dispatch(
+                BroadcastDispatched(
+                    channels=message.channels,
+                    event_name=message.event,
+                    driver=type(self.driver).__name__,
+                )
+            )
 
     async def end_access(self, user: str, channel: str | None = None) -> None:
         """End the access of the user with this ``user_key`` on every node.

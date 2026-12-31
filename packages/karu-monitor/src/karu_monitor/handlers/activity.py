@@ -20,6 +20,11 @@ ACTIVITY_TYPES: tuple[tuple[str, str], ...] = (
     ("auth", "Auth"),
     ("log", "Logs"),
     ("model", "Models"),
+    ("http_client", "HTTP Client"),
+    ("mail", "Mail"),
+    ("cache", "Cache"),
+    ("command", "Commands"),
+    ("broadcast", "Broadcasts"),
 )
 _ALL_TYPE_KEYS = tuple(k for k, _ in ACTIVITY_TYPES)
 

@@ -1,6 +1,6 @@
 """Karu outbound async HTTP client."""
 
-from karu.httpclient.client import Client, JsonValue
+from karu.httpclient.client import Client, HttpRequestFinished, JsonValue
 from karu.httpclient.errors import (
     BlockedAddressError,
     HttpClientError,
@@ -47,6 +47,7 @@ __all__ = [
     "Client",
     "HttpClientError",
     "HttpConnectionError",
+    "HttpRequestFinished",
     "HttpResponse",
     "HttpRetryWarning",
     "JsonValue",

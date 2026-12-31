@@ -198,6 +198,11 @@ def _apply_thresholds_and_filter(batch: BatchBuffer, cfg: RuntimeSettings) -> li
         "auth": cfg.watch_auth,
         "log": cfg.watch_logs,
         "model": cfg.watch_models,
+        "http_client": cfg.watch_http_client,
+        "mail": cfg.watch_mail,
+        "cache": cfg.watch_cache,
+        "command": cfg.watch_commands,
+        "broadcast": cfg.watch_broadcasts,
     }
 
     kept: list[PendingEntry] = []

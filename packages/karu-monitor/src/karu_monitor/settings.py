@@ -23,9 +23,14 @@ __all__ = [
     "MONITOR_SLOW_QUERY_MS",
     "MONITOR_SLOW_REQUEST_MS",
     "MONITOR_WATCH_AUTH",
+    "MONITOR_WATCH_BROADCASTS",
+    "MONITOR_WATCH_CACHE",
+    "MONITOR_WATCH_COMMANDS",
     "MONITOR_WATCH_EXCEPTIONS",
+    "MONITOR_WATCH_HTTP_CLIENT",
     "MONITOR_WATCH_JOBS",
     "MONITOR_WATCH_LOGS",
+    "MONITOR_WATCH_MAIL",
     "MONITOR_WATCH_MODELS",
     "MONITOR_WATCH_QUERIES",
     "MONITOR_WATCH_REQUESTS",
@@ -201,6 +206,41 @@ MONITOR_WATCH_MODELS: Setting[bool] = Setting(
     description="Opt-in watcher recording model creates, updates, deletes, and restores.",
     group="monitor",
 )
+MONITOR_WATCH_HTTP_CLIENT: Setting[bool] = Setting(
+    key="monitor.watch_http_client",
+    default=True,
+    label="Watch outgoing HTTP",
+    description="Record outbound karu.httpclient requests, status codes, and latency.",
+    group="monitor",
+)
+MONITOR_WATCH_MAIL: Setting[bool] = Setting(
+    key="monitor.watch_mail",
+    default=True,
+    label="Watch sent mail",
+    description="Record delivered emails with subject, recipients, and scrubbed preview.",
+    group="monitor",
+)
+MONITOR_WATCH_CACHE: Setting[bool] = Setting(
+    key="monitor.watch_cache",
+    default=True,
+    label="Watch cache operations",
+    description="Record cache hits, misses, writes, and forgets.",
+    group="monitor",
+)
+MONITOR_WATCH_COMMANDS: Setting[bool] = Setting(
+    key="monitor.watch_commands",
+    default=True,
+    label="Watch console commands",
+    description="Record CLI command executions, exit codes, and duration.",
+    group="monitor",
+)
+MONITOR_WATCH_BROADCASTS: Setting[bool] = Setting(
+    key="monitor.watch_broadcasts",
+    default=True,
+    label="Watch broadcasts",
+    description="Record published WebSocket broadcast events and channels.",
+    group="monitor",
+)
 
 
 def build_runtime_settings(*, is_local_or_testing: bool) -> tuple[Setting[Any], ...]:
@@ -239,6 +279,11 @@ def build_runtime_settings(*, is_local_or_testing: bool) -> tuple[Setting[Any], 
         MONITOR_WATCH_AUTH,
         MONITOR_WATCH_LOGS,
         MONITOR_WATCH_MODELS,
+        MONITOR_WATCH_HTTP_CLIENT,
+        MONITOR_WATCH_MAIL,
+        MONITOR_WATCH_CACHE,
+        MONITOR_WATCH_COMMANDS,
+        MONITOR_WATCH_BROADCASTS,
     )
 
 
@@ -280,6 +325,11 @@ class RuntimeSettings:
     watch_auth: bool
     watch_logs: bool
     watch_models: bool
+    watch_http_client: bool
+    watch_mail: bool
+    watch_cache: bool
+    watch_commands: bool
+    watch_broadcasts: bool
 
 
 async def read_runtime_settings() -> RuntimeSettings:
@@ -308,4 +358,9 @@ async def read_runtime_settings() -> RuntimeSettings:
         watch_auth=bool(await manager.get(MONITOR_WATCH_AUTH)),
         watch_logs=bool(await manager.get(MONITOR_WATCH_LOGS)),
         watch_models=bool(await manager.get(MONITOR_WATCH_MODELS)),
+        watch_http_client=bool(await manager.get(MONITOR_WATCH_HTTP_CLIENT)),
+        watch_mail=bool(await manager.get(MONITOR_WATCH_MAIL)),
+        watch_cache=bool(await manager.get(MONITOR_WATCH_CACHE)),
+        watch_commands=bool(await manager.get(MONITOR_WATCH_COMMANDS)),
+        watch_broadcasts=bool(await manager.get(MONITOR_WATCH_BROADCASTS)),
     )

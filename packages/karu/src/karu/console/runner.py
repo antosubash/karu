@@ -68,6 +68,23 @@ def _report_failure(command: Command, ctx: ConsoleContext, exc: Exception) -> bo
     return True
 
 
+async def _emit_command_finished(
+    ctx: ConsoleContext, command_name: str, exit_code: int, duration_ms: float
+) -> None:
+    from karu.console.command import CommandFinished
+
+    app = ctx.app
+    if app is None or not app.events.has_listeners(CommandFinished):
+        return
+    await app.events.dispatch(
+        CommandFinished(
+            command=command_name,
+            exit_code=exit_code,
+            duration_ms=round(duration_ms, 3),
+        )
+    )
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
@@ -75,9 +92,14 @@ async def _run_command(
     *,
     show_traceback: bool,
 ) -> int:
+    import time
+
+    started = time.perf_counter()
+    exit_code = 1
     try:
         if isolated_code is None:
-            return int(await command.handle(ctx))
+            exit_code = int(await command.handle(ctx))
+            return exit_code
         cache = get_attr_without_masking(ctx.app, "cache") if ctx.app is not None else None
         if cache is None:
             ctx.error("--isolated requires a cache manager on the application.")
@@ -99,9 +121,11 @@ async def _run_command(
         lock = cache.lock(lock_name, seconds=ttl)
         if not await lock.acquire():
             ctx.warning(f"Command '{command.name}' is already running (lock '{lock_name}').")
-            return isolated_code
+            exit_code = isolated_code
+            return exit_code
         try:
-            return int(await command.handle(ctx))
+            exit_code = int(await command.handle(ctx))
+            return exit_code
         finally:
             await lock.release()
     except Exception as exc:
@@ -111,6 +135,10 @@ async def _run_command(
         if show_traceback or not _report_failure(command, ctx, exc):
             raise
         return 1
+    finally:
+        await _emit_command_finished(
+            ctx, command.name, exit_code, (time.perf_counter() - started) * 1000.0
+        )
 
 
 class Console:

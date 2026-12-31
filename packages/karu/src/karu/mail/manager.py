@@ -15,10 +15,41 @@ type MailInterceptorFn = Callable[[str, dict[str, Any]], Any]
 
 __all__ = [
     "MailInterceptorFn",
+    "MailSent",
     "Mailer",
     "PendingMail",
     "SendMailJob",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class MailSent:
+    """Dispatched after a mail message is delivered through a transport."""
+
+    subject: str
+    to: tuple[str, ...]
+    from_address: str
+    mailer: str
+    html: str | None = None
+    text: str | None = None
+
+
+async def _emit_mail_sent(message: Message, mailer: str) -> None:
+    from karu._internal.scope import current_app
+
+    app = current_app()
+    if app is None or not app.events.has_listeners(MailSent):
+        return
+    await app.events.dispatch(
+        MailSent(
+            subject=message.subject,
+            to=tuple(a.email for a in message.to),
+            from_address=message.from_address.email,
+            mailer=mailer,
+            html=message.html,
+            text=message.text,
+        )
+    )
 
 
 @dataclass(slots=True)
@@ -212,6 +243,7 @@ class Mailer:
             return message
         transport = self.use(target)
         await transport.send(message)
+        await _emit_mail_sent(message, target)
         return message
 
     async def send(

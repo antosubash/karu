@@ -29,6 +29,15 @@ class BroadcastsOn(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class BroadcastDispatched:
+    """Dispatched after a broadcast message is published through the driver."""
+
+    channels: tuple[str, ...]
+    event_name: str
+    driver: str
+
+
+@dataclass(frozen=True, slots=True)
 class BroadcastMessage:
     """A prepared broadcast: wire channel names, event name, JSON payload, excluded socket.
 

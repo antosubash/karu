@@ -19,7 +19,12 @@ from karu.broadcast.context import (
     socket_id,
     to_others,
 )
-from karu.broadcast.contracts import BroadcastDriver, BroadcastMessage, BroadcastsOn
+from karu.broadcast.contracts import (
+    BroadcastDispatched,
+    BroadcastDriver,
+    BroadcastMessage,
+    BroadcastsOn,
+)
 from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver
 from karu.broadcast.job import BroadcastJob
 from karu.broadcast.redis_driver import RedisDriver
@@ -27,6 +32,7 @@ from karu.broadcast.redis_driver import RedisDriver
 __all__ = [
     "AUTH_PATH",
     "SOCKET_ID_HEADER",
+    "BroadcastDispatched",
     "BroadcastDriver",
     "BroadcastJob",
     "BroadcastMessage",

@@ -9,7 +9,7 @@ from karu.cache.file_store import FileStore
 from karu.cache.lock import AtomicLock
 from karu.cache.manager import CacheManager
 from karu.cache.memo import MemoRepository
-from karu.cache.repository import Repository
+from karu.cache.repository import CacheEvent, Repository
 from karu.cache.store import (
     Envelope,
     EnvelopeStore,
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AtomicLock",
     "CacheClearCommand",
+    "CacheEvent",
     "CacheManager",
     "CachePruneCommand",
     "DatabaseStore",

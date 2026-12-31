@@ -3,7 +3,7 @@
 from karu.mail._auth_html import branded_html, notice_html
 from karu.mail.auth_emails import make_password_reset_sender, make_verification_sender
 from karu.mail.builder import Email, Mailable
-from karu.mail.manager import Mailer, MailInterceptorFn, PendingMail, SendMailJob
+from karu.mail.manager import Mailer, MailInterceptorFn, MailSent, PendingMail, SendMailJob
 from karu.mail.message import (
     Address,
     Attachment,
@@ -27,6 +27,7 @@ __all__ = [
     "LogTransport",
     "MailError",
     "MailInterceptorFn",
+    "MailSent",
     "Mailable",
     "Mailer",
     "MemoryTransport",

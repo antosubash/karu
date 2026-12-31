@@ -11,6 +11,8 @@ from karu.brand import Brand, ThemeStylesheet
 from karu.settings import Setting
 
 __all__ = [
+    "MONITOR_AGGREGATES_ENABLED",
+    "MONITOR_AGGREGATE_DAYS",
     "MONITOR_IGNORED_PATHS",
     "MONITOR_MAX_PAYLOAD_BYTES",
     "MONITOR_N_PLUS_ONE_THRESHOLD",
@@ -112,6 +114,24 @@ MONITOR_RETENTION_HOURS: Setting[int] = Setting(
     group="monitor",
     validator=_check_positive_int(1, "Retention window"),
 )
+MONITOR_AGGREGATES_ENABLED: Setting[bool] = Setting(
+    key="monitor.aggregates_enabled",
+    default=True,
+    label="Production aggregates enabled",
+    description=(
+        "Maintain time-bucketed throughput, error rate, and slowest leaderboards "
+        "even when sampling is 0%."
+    ),
+    group="monitor",
+)
+MONITOR_AGGREGATE_DAYS: Setting[int] = Setting(
+    key="monitor.aggregate_days",
+    default=7,
+    label="Aggregate retention (days)",
+    description="Days to keep time-bucketed aggregate rollups when monitor:prune runs.",
+    group="monitor",
+    validator=_check_positive_int(1, "Aggregate retention"),
+)
 MONITOR_WATCH_REQUESTS: Setting[bool] = Setting(
     key="monitor.watch_requests",
     default=True,
@@ -152,6 +172,7 @@ def build_runtime_settings(*, is_local_or_testing: bool) -> tuple[Setting[Any], 
     )
     return (
         MONITOR_RECORDING,
+        MONITOR_AGGREGATES_ENABLED,
         sample_rate,
         MONITOR_RECORD_ERRORS,
         MONITOR_SLOW_REQUEST_MS,
@@ -160,6 +181,7 @@ def build_runtime_settings(*, is_local_or_testing: bool) -> tuple[Setting[Any], 
         MONITOR_MAX_PAYLOAD_BYTES,
         MONITOR_IGNORED_PATHS,
         MONITOR_RETENTION_HOURS,
+        MONITOR_AGGREGATE_DAYS,
         MONITOR_WATCH_REQUESTS,
         MONITOR_WATCH_QUERIES,
         MONITOR_WATCH_EXCEPTIONS,
@@ -185,6 +207,7 @@ class RuntimeSettings:
     """Snapshot of all ``monitor.*`` runtime settings for the current unit of work."""
 
     recording: bool
+    aggregates_enabled: bool
     sample_rate: float
     record_errors: bool
     slow_request_ms: int
@@ -193,6 +216,7 @@ class RuntimeSettings:
     max_payload_bytes: int
     ignored_paths: tuple[str, ...]
     retention_hours: int
+    aggregate_days: int
     watch_requests: bool
     watch_queries: bool
     watch_exceptions: bool
@@ -205,6 +229,7 @@ async def read_runtime_settings() -> RuntimeSettings:
     ignored = tuple(p.strip() for p in raw_ignored.split(",") if p.strip())
     return RuntimeSettings(
         recording=bool(await manager.get(MONITOR_RECORDING)),
+        aggregates_enabled=bool(await manager.get(MONITOR_AGGREGATES_ENABLED)),
         sample_rate=float(await manager.get(MONITOR_SAMPLE_RATE)),
         record_errors=bool(await manager.get(MONITOR_RECORD_ERRORS)),
         slow_request_ms=int(await manager.get(MONITOR_SLOW_REQUEST_MS)),
@@ -213,6 +238,7 @@ async def read_runtime_settings() -> RuntimeSettings:
         max_payload_bytes=int(await manager.get(MONITOR_MAX_PAYLOAD_BYTES)),
         ignored_paths=ignored,
         retention_hours=int(await manager.get(MONITOR_RETENTION_HOURS)),
+        aggregate_days=int(await manager.get(MONITOR_AGGREGATE_DAYS)),
         watch_requests=bool(await manager.get(MONITOR_WATCH_REQUESTS)),
         watch_queries=bool(await manager.get(MONITOR_WATCH_QUERIES)),
         watch_exceptions=bool(await manager.get(MONITOR_WATCH_EXCEPTIONS)),

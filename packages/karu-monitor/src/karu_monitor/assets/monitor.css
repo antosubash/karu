@@ -198,8 +198,24 @@ a:hover { text-decoration: underline; }
 .mon-muted { color: var(--mon-muted); font-size: 0.85rem; }
 .mon-inline-form { display: inline; }
 
+.mon-chart {
+  width: 100%;
+  height: 90px;
+  display: block;
+  background: var(--mon-bg);
+  border-radius: 6px;
+}
+.mon-bar-req { fill: var(--mon-accent); opacity: 0.85; }
+.mon-bar-err { fill: var(--mon-err); }
+.mon-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 1.25rem;
+}
+
 @media (max-width: 800px) {
   .mon-shell { grid-template-columns: 1fr; }
   .mon-sidebar { border-right: 0; border-bottom: 1px solid var(--mon-border); }
   .mon-main { padding: 1rem; }
+  .mon-two-col { grid-template-columns: 1fr; }
 }

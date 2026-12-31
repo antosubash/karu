@@ -36,7 +36,25 @@ async def _create_entry_tags(schema: Schema) -> None:
     await schema.create("monitor_entry_tags", _define_entry_tags)
 
 
+def _define_aggregates(t: Blueprint) -> None:
+    t.integer("bucket")
+    t.integer("period")
+    t.string("type", length=32)
+    t.string("key_hash", length=64)
+    t.string("key", length=500)
+    t.integer("count")
+    t.float_("sum_value")
+    t.float_("max_value")
+    t.primary("bucket", "period", "type", "key_hash")
+    t.index(["period", "type", "bucket"])
+
+
+async def _create_aggregates(schema: Schema) -> None:
+    await schema.create("monitor_aggregates", _define_aggregates)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(name="monitor_0001_create_monitor_entries", up=_create_entries),
     Migration(name="monitor_0002_create_monitor_entry_tags", up=_create_entry_tags),
+    Migration(name="monitor_0003_create_monitor_aggregates", up=_create_aggregates),
 )

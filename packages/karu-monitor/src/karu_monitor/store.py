@@ -281,10 +281,13 @@ async def prune_before(moment: datetime) -> int:
 
 
 async def clear_all() -> int:
-    """Delete all stored monitor entries and tags. Return deleted entry count."""
+    """Delete all stored monitor entries, tags, and aggregates. Return deleted entry count."""
+    from karu_monitor.models import MonitorAggregate
+
     with recording_paused():
         async with db.session() as session:
             total = int(await session.scalar(select(func.count(MonitorEntry.id))) or 0)
             await session.execute(delete(MonitorEntryTag))
             await session.execute(delete(MonitorEntry))
+            await session.execute(delete(MonitorAggregate))
             return total

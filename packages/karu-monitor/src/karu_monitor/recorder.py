@@ -254,7 +254,13 @@ async def flush_batch(batch: BatchBuffer | None = None) -> int:
         try:
             cfg = await read_runtime_settings()
             entries = _apply_thresholds_and_filter(target, cfg)
-            if not entries or not _should_keep_batch(target, cfg):
+            if not entries:
+                return 0
+            if cfg.recording and cfg.aggregates_enabled:
+                from karu_monitor.aggregates import record_batch_aggregates
+
+                await record_batch_aggregates(entries)
+            if not _should_keep_batch(target, cfg):
                 return 0
 
             secret_keys = extra_secret_keys()

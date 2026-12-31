@@ -1,7 +1,16 @@
 """In-app activity inspector and health monitor for Karu applications."""
 
+from karu_monitor.aggregates import (
+    WINDOWS,
+    LeaderboardRow,
+    SeriesPoint,
+    WindowSummary,
+    clear_aggregates,
+    prune_aggregates_before,
+    window_summary,
+)
 from karu_monitor.migrations import MIGRATIONS
-from karu_monitor.models import MonitorBase, MonitorEntry, MonitorEntryTag
+from karu_monitor.models import MonitorAggregate, MonitorBase, MonitorEntry, MonitorEntryTag
 from karu_monitor.package import MonitorPackage
 from karu_monitor.recorder import (
     BatchBuffer,
@@ -12,6 +21,8 @@ from karu_monitor.recorder import (
 )
 from karu_monitor.rules import Rule, anyone, no_one
 from karu_monitor.settings import (
+    MONITOR_AGGREGATE_DAYS,
+    MONITOR_AGGREGATES_ENABLED,
     MONITOR_IGNORED_PATHS,
     MONITOR_MAX_PAYLOAD_BYTES,
     MONITOR_N_PLUS_ONE_THRESHOLD,
@@ -32,6 +43,8 @@ from karu_monitor.watchers import MonitorBuilder
 
 __all__ = [
     "MIGRATIONS",
+    "MONITOR_AGGREGATES_ENABLED",
+    "MONITOR_AGGREGATE_DAYS",
     "MONITOR_IGNORED_PATHS",
     "MONITOR_MAX_PAYLOAD_BYTES",
     "MONITOR_N_PLUS_ONE_THRESHOLD",
@@ -44,7 +57,10 @@ __all__ = [
     "MONITOR_WATCH_EXCEPTIONS",
     "MONITOR_WATCH_QUERIES",
     "MONITOR_WATCH_REQUESTS",
+    "WINDOWS",
     "BatchBuffer",
+    "LeaderboardRow",
+    "MonitorAggregate",
     "MonitorBase",
     "MonitorBuilder",
     "MonitorConfig",
@@ -54,11 +70,16 @@ __all__ = [
     "PendingEntry",
     "Rule",
     "RuntimeSettings",
+    "SeriesPoint",
+    "WindowSummary",
     "anyone",
+    "clear_aggregates",
     "clear_all",
     "current_batch",
     "flush_batch",
     "no_one",
+    "prune_aggregates_before",
     "prune_before",
     "recording_paused",
+    "window_summary",
 ]

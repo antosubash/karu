@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from karu import Registrar, builder
 from karu.brand import Brand, ThemeStylesheet
@@ -91,7 +93,13 @@ class MonitorPackage:
         r.query_listeners(on_query)
         r.errors(Errors(report=on_error))
         r.bare(routes_at(self.path, self.session, stylesheet=stylesheet))
+        if importlib.util.find_spec("croniter") is not None:
+            r.schedule(_schedule_prune)
 
 
 def _add_request_middleware(stacks: MiddlewareStacks) -> None:
     stacks.global_.prepend(MonitorRequestsMiddleware())
+
+
+def _schedule_prune(schedule: Any) -> None:  # noqa: ANN401 - karu.schedule.Schedule
+    schedule.command("monitor:prune").hourly().without_overlapping()

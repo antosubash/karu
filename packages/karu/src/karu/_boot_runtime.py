@@ -153,6 +153,7 @@ def init_core_state(app: Any, registrar: Any) -> None:
     app._rate_limiter_rules = dict(registrar.rate_limiter_items)
     app._startup_hooks = tuple(registrar.startup_hooks)
     app._shutdown_hooks = tuple(registrar.shutdown_hooks)
+    app._readiness_checks = dict(registrar.readiness_checks)
 
 
 async def shutdown_runtime(app: Any) -> None:

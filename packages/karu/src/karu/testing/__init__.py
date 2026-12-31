@@ -1,5 +1,6 @@
 """Three-tier testing harness for Karu applications (HTTP, ASGI, and console)."""
 
+from karu.testing._fakes import Fake, InstalledFake, track
 from karu.testing._streaming import ServerSentEvent, StreamingTestResponse
 from karu.testing.ai import AIFake, fake_ai
 from karu.testing.asgi import ASGIResult, call_asgi, run_lifespan
@@ -43,8 +44,10 @@ __all__ = [
     "CommandResult",
     "CommandTester",
     "EventFake",
+    "Fake",
     "FeatureFake",
     "HttpFake",
+    "InstalledFake",
     "LiveServer",
     "MailFake",
     "NotificationFake",
@@ -86,5 +89,6 @@ __all__ = [
     "run_lifespan",
     "seed_once",
     "service_reachable",
+    "track",
     "two_apps",
 ]

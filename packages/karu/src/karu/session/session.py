@@ -15,6 +15,7 @@ __all__ = [
     "HISTORY_OWNER_KEY",
     "SESSION_ACT_AS_SCOPE_KEY",
     "SESSION_ACT_AS_TYPE_SCOPE_KEY",
+    "SESSION_PASSWORD_CONFIRMED_SCOPE_KEY",
     "SESSION_SCOPE_KEY",
     "SESSION_SNAPSHOT_SCOPE_KEY",
     "CSRFTokenMismatchError",
@@ -32,6 +33,7 @@ SESSION_SCOPE_KEY = "karu.session"
 SESSION_SNAPSHOT_SCOPE_KEY = "_karu_session_snapshot"
 SESSION_ACT_AS_SCOPE_KEY = "karu.testing.acting_as"
 SESSION_ACT_AS_TYPE_SCOPE_KEY = "karu.testing.acting_as_type"
+SESSION_PASSWORD_CONFIRMED_SCOPE_KEY = "karu.testing.password_confirmed"  # noqa: S105
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _FLASH_KEY = "_flash"
 _TOKEN_KEY = "_token"  # noqa: S105

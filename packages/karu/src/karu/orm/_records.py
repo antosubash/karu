@@ -15,6 +15,7 @@ from karu.pagination.cursor import Cursor, InvalidCursorError
 
 __all__ = [
     "SingleTableSpec",
+    "cas_update_columns",
     "database_of",
     "find_by",
     "find_by_key",
@@ -152,6 +153,36 @@ async def update_column(db: Any, record: Any, name: str, new: Any, *, old: Any =
     if not result.rowcount:
         return False
     set_committed_value(record, name, new)  # so a later save of the object doesn't write it again
+    return True
+
+
+async def cas_update_columns(
+    db: Any,
+    record: Any,
+    updates: Mapping[str, Any],
+    *,
+    expected_field: str,
+    expected_value: Any,
+) -> bool:
+    """Atomically write ``updates`` when ``expected_field`` equals ``expected_value`` (or NULL)."""
+    mapper = type(record).__mapper__
+    expected_col = mapper.columns[expected_field]
+    table = expected_col.table
+    key = zip(table.primary_key, mapper.primary_key_from_instance(record), strict=True)
+    kept = {col: col for col in table.c if col.onupdate is not None}
+    col_values = {mapper.columns[name]: val for name, val in updates.items()}
+    query = sa.update(table).where(*(col == value for col, value in key))
+    if expected_value is None:
+        query = query.where(expected_col.is_(None))
+    else:
+        query = query.where(expected_col == expected_value)
+    with all_tenants():
+        async with db.session() as session:
+            result = await session.execute(query.values({**kept, **col_values}))
+    if not result.rowcount:
+        return False
+    for name, val in updates.items():
+        set_committed_value(record, name, val)
     return True
 
 

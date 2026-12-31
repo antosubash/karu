@@ -128,7 +128,14 @@ def render_error(
     debug: bool = False,
 ) -> Response:
     """Render an exception into a JSON or HTML Response without leaking secrets."""
+    from karu.auth.two_factor import TwoFactorRequiredError
+    from karu.web.redirect import redirect as redirect_to
+
     exc = public_error(exc)
+    if isinstance(exc, TwoFactorRequiredError):
+        if request.expects_json():
+            return json_response({"two_factor": True}, status=200)
+        return redirect_to(exc.redirect_to, status=303)
     if isinstance(exc, HttpError):
         status = exc.status_code
         detail = translate_detail(exc)

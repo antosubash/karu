@@ -116,10 +116,10 @@ class MonitorPackage:
         r.commands(PruneCommand(), ClearCommand(), PauseCommand(), ResumeCommand())
 
         builder(r, MonitorBuilder)
+        r.views("monitor", _HERE / "views")
         if not enabled:
             return
 
-        r.views("monitor", _HERE / "views")
         r.vendor_assets("monitor", _HERE / "assets")
         r.middleware(_add_request_middleware)
         r.query_listeners(on_query)

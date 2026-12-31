@@ -4,14 +4,17 @@
 
 {% block content %}
 <section>
-  <header>
-    <h1>Monitor</h1>
-    <p>
-      Status: <strong>{{ "Recording" if recording else "Paused" }}</strong>
-      &middot;
-      <a href="{{ monitor_path }}">Open full Monitor dashboard &rarr;</a>
-    </p>
-  </header>
+  {% if not enabled %}
+  <p>
+    Status: <strong>Disabled</strong> (<code>MONITOR_ENABLED=false</code>).
+    Set <code>MONITOR_ENABLED=true</code> and restart to enable activity recording and the Monitor dashboard.
+  </p>
+  {% else %}
+  <p>
+    Status: <strong>{{ "Recording" if recording else "Paused" }}</strong>
+    &middot;
+    <a href="{{ monitor_path or '/' }}">Open full Monitor dashboard &rarr;</a>
+  </p>
 
   <div>
     <h2>Last 24 hours</h2>
@@ -59,6 +62,7 @@
       </tbody>
     </table>
   </div>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

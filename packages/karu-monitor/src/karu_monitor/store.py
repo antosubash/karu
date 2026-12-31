@@ -265,7 +265,8 @@ async def list_entries_after(
     entry_type: str | None = None,
     limit: int = 50,
 ) -> list[MonitorEntry]:
-    """Return entries ordered oldest-first after ``after_id`` (UUIDv7 cursor)."""
+    """Return entries ordered oldest-first after ``after_id`` (ULID cursor)."""
+    bounded = max(1, min(limit, 200))
     with recording_paused():
         async with db.session(read_only=True) as session:
             stmt = select(MonitorEntry)
@@ -273,10 +274,10 @@ async def list_entries_after(
                 stmt = stmt.where(MonitorEntry.type == entry_type)
             if after_id:
                 stmt = stmt.where(MonitorEntry.id > after_id)
-                stmt = stmt.order_by(MonitorEntry.id).limit(limit)
+                stmt = stmt.order_by(MonitorEntry.id).limit(bounded)
                 return list(await session.scalars(stmt))
             # Initial poll without a cursor: return the most recent entries in chronological order.
-            stmt = stmt.order_by(desc(MonitorEntry.id)).limit(limit)
+            stmt = stmt.order_by(desc(MonitorEntry.id)).limit(bounded)
             rows = list(await session.scalars(stmt))
             rows.reverse()
             return rows

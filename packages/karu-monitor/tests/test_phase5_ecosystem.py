@@ -133,10 +133,13 @@ async def test_monitor_sse_stream_cursor_and_filter() -> None:
         TestClient(options, env={"APP_ENV": "local"}) as client,
         client.refresh_database(),
     ):
-        # Empty DB returns heartbeat comment
+        # Empty DB returns heartbeat comment with no-cache, no-store
         empty_resp = await client.get("/monitor/stream?once=1")
         empty_resp.assert_ok()
         assert "text/event-stream" in empty_resp.headers["content-type"]
+        cache_control = empty_resp.headers["cache-control"].lower()
+        assert "no-cache" in cache_control
+        assert "no-store" in cache_control
         assert ": ping" in empty_resp.text
 
         (await client.get("/ok")).assert_ok()
@@ -220,3 +223,59 @@ async def test_monitor_admin_pages_integration() -> None:
         assert "Open full Monitor dashboard" in resp.text
         assert 'href="/monitor"' in resp.text
         assert "Recording" in resp.text
+
+
+async def test_monitor_admin_pages_when_disabled_or_unmounted() -> None:
+    disabled_options = Options(
+        routes=Routes(web=_routes),
+        migrations=(_USERS_MIGRATION,),
+        users=ModelUsers(_User, remember_token_col="remember_tok"),
+        packages=(
+            MonitorPackage(),
+            AdminPackage(
+                pages=monitor_admin_pages(),
+                can_enter=admin_anyone,
+                can_operate=admin_anyone,
+            ),
+        ),
+    )
+    async with (
+        TestClient(
+            disabled_options, env={"APP_ENV": "local", "MONITOR_ENABLED": "false"}
+        ) as client,
+        client.refresh_database(),
+    ):
+        async with db.session() as session:
+            user = _User(name="Ada", email="ada@example.com", password="x")
+            session.add(user)
+        client.acting_as(user)
+
+        resp = await client.get("/admin/monitor")
+        resp.assert_ok()
+        assert "Disabled" in resp.text
+        assert 'href="/monitor"' not in resp.text
+
+    unmounted_options = Options(
+        routes=Routes(web=_routes),
+        migrations=(_USERS_MIGRATION,),
+        users=ModelUsers(_User, remember_token_col="remember_tok"),
+        packages=(
+            AdminPackage(
+                pages=monitor_admin_pages(),
+                can_enter=admin_anyone,
+                can_operate=admin_anyone,
+            ),
+        ),
+    )
+    async with (
+        TestClient(unmounted_options, env={"APP_ENV": "local"}) as client,
+        client.refresh_database(),
+    ):
+        async with db.session() as session:
+            user = _User(name="Ada", email="ada@example.com", password="x")
+            session.add(user)
+        client.acting_as(user)
+
+        resp = await client.get("/admin/monitor")
+        resp.assert_ok()
+        assert "MonitorPackage is not registered" in resp.text

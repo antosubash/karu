@@ -32,14 +32,35 @@ __all__ = ["monitor_admin_pages"]
 async def _admin_monitor_index(request: Request) -> Response:
     import karu
     from karu import settings as karu_settings
+    from karu.web import html
 
-    cfg = karu.services_of(MonitorConfig)
+    try:
+        cfg = karu.services_of(MonitorConfig)
+    except LookupError:
+        return html(
+            "<p>MonitorPackage is not registered in Options(packages=...).</p>",
+            status=200,
+        )
+
+    if not cfg.enabled:
+        return await page(
+            "monitor::admin_summary",
+            {
+                "enabled": False,
+                "monitor_path": cfg.path,
+                "recording": False,
+                "stats": None,
+                "summary": None,
+            },
+        )
+
     recording = bool(await karu_settings.get(MONITOR_RECORDING))
     stats = await overview_stats()
     summary = await window_summary("24h")
     return await page(
         "monitor::admin_summary",
         {
+            "enabled": True,
             "monitor_path": cfg.path,
             "recording": recording,
             "stats": stats,

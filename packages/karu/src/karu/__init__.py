@@ -10,6 +10,7 @@ __version__ = "0.0.11"
 if TYPE_CHECKING:
     from karu import (
         ai,
+        audit,
         brand,
         config,
         console,
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     from karu._internal.json import SecretStr
     from karu._internal.scope import current_app, current_unit, require_app
     from karu.app import App, services_of
+    from karu.audit import AuditConfig
     from karu.brand import Brand
     from karu.finish import on_finish, on_finish_for
     from karu.metrics import MetricsConfig
@@ -56,6 +58,7 @@ from karu.once import once, once_for
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
         "ai",
+        "audit",
         "brand",
         "config",
         "console",
@@ -86,6 +89,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
 
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "App": ("karu.app", "App"),
+    "AuditConfig": ("karu.audit", "AuditConfig"),
     "Brand": ("karu.brand", "Brand"),
     "MetricsConfig": ("karu.metrics", "MetricsConfig"),
     "OTelConfig": ("karu.tracing", "OTelConfig"),
@@ -111,6 +115,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
 
 __all__ = [
     "App",
+    "AuditConfig",
     "Brand",
     "MetricsConfig",
     "OTelConfig",
@@ -126,6 +131,7 @@ __all__ = [
     "VerifyConfig",
     "__version__",
     "ai",
+    "audit",
     "background",
     "brand",
     "builder",

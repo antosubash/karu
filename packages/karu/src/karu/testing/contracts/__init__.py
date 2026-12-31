@@ -2,6 +2,7 @@
 
 from karu.testing.contracts.ai import contract_conversation_store
 from karu.testing.contracts.app_structure import contract_app_structure
+from karu.testing.contracts.audit import contract_audit_store
 from karu.testing.contracts.auth import contract_users_provider
 from karu.testing.contracts.broadcast import contract_broadcast_driver
 from karu.testing.contracts.broadcast_cluster import (
@@ -40,6 +41,7 @@ from karu.testing.contracts.workflow import contract_workflow_store
 __all__ = [
     "contract_app_structure",
     "contract_atomic_window_counter",
+    "contract_audit_store",
     "contract_batch_repository",
     "contract_broadcast_driver",
     "contract_broadcast_history",

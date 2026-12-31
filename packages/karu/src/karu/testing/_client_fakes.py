@@ -6,10 +6,12 @@ from __future__ import annotations
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from karu.audit.types import AuditConfig
 from karu.testing._disk import DiskFake
 from karu.testing._fakes import track
 from karu.testing._lottery import LotteryFake
 from karu.testing.ai import AIFake, AIResponses
+from karu.testing.audit import AuditFake
 from karu.testing.broadcast import BroadcastFake
 from karu.testing.event import EventFake
 from karu.testing.feature import FeatureFake
@@ -91,6 +93,10 @@ class ClientFakesMixin:
     def fake_settings(self) -> SettingsFake:
         """Alias for ``client.settings()``."""
         return self.settings()
+
+    def fake_audit(self, *, config: AuditConfig | None = None) -> AuditFake:
+        """Swap this App's AuditManager for a recording fake (``with``/``async with``)."""
+        return track(self, AuditFake(self._app, config=config), "fake_audit")
 
     def fake_notifications(self) -> NotificationFake:
         """Record this App's notifications instead of delivering them (``with``/``async with``)."""

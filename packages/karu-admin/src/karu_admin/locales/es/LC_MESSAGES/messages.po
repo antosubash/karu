@@ -1260,3 +1260,76 @@ msgstr "Valor"
 #: views/records/form.html
 msgid "Choose…"
 msgstr "Elegir…"
+
+#: views/audit/index.html
+msgid "Action"
+msgstr "Acción"
+
+#: views/audit/index.html
+msgid "All actions"
+msgstr "Todas las acciones"
+
+#: views/layout.html views/audit/index.html
+msgid "Audit log"
+msgstr "Registro de auditoría"
+
+#: views/audit/index.html
+msgid "Audit logging is not enabled for this application."
+msgstr "El registro de auditoría no está activado para esta aplicación."
+
+#: views/audit/index.html
+msgid "Changes"
+msgstr "Cambios"
+
+#: views/audit/index.html
+msgid "Clear filters"
+msgstr "Limpiar filtros"
+
+#: handlers/audit.py
+msgid "Created"
+msgstr "Creado"
+
+#: views/audit/index.html
+msgid "Entity"
+msgstr "Entidad"
+
+#: views/audit/index.html
+msgid "Field-level changes recorded on audited models."
+msgstr "Cambios a nivel de campo registrados en los modelos auditados."
+
+#: views/audit/index.html
+msgid "Filter"
+msgstr "Filtrar"
+
+#: views/audit/index.html
+msgid "ID"
+msgstr "ID"
+
+#: views/audit/index.html
+msgid "No audit entries found."
+msgstr "No se encontraron entradas de auditoría."
+
+#: views/audit/index.html
+msgid "Request ID"
+msgstr "ID de solicitud"
+
+#: handlers/audit.py
+msgid "Restored"
+msgstr "Restaurado"
+
+#: handlers/audit.py
+msgid "Soft deleted"
+msgstr "Eliminado temporalmente"
+
+#: handlers/audit.py
+msgid "System"
+msgstr "Sistema"
+
+#: handlers/audit.py
+msgid "Updated"
+msgstr "Actualizado"
+
+#: views/audit/index.html
+msgid "User ID"
+msgstr "ID de usuario"
+

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
         EmbedInputType,
     )
 
-__all__ = ["embed_documents", "embed_query", "embedder"]
+__all__ = ["batch_embedder", "embed_documents", "embed_query", "embedder"]
 
 
 async def _embed(
@@ -112,5 +112,28 @@ def embedder(
             settings=settings,
         )
         return result.embeddings[0]
+
+    return _call
+
+
+def batch_embedder(
+    *,
+    model: EmbeddingModel | str | None = None,
+    settings: EmbeddingSettings | None = None,
+    input_type: EmbedInputType = "document",
+) -> Callable[[Sequence[str]], Awaitable[Sequence[Sequence[float]]]]:
+    """Return an async ``Sequence[str] -> Sequence[Sequence[float]]`` batch callback."""
+
+    async def _call(texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        if not texts:
+            return ()
+        result = await _embed(
+            texts,
+            input_type=input_type,
+            caller="ai.batch_embedder()",
+            model=model,
+            settings=settings,
+        )
+        return result.embeddings
 
     return _call

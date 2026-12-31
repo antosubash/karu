@@ -130,26 +130,38 @@ class SqlSearchEngine:
         del doc, body_text
         return {}
 
+    async def _extra_columns_batch(
+        self, items: Sequence[tuple[dict[str, Any], str]]
+    ) -> list[dict[str, Any]]:
+        """Compute extra columns for a batch of ``(doc, body_text)`` pairs."""
+        return [await self._extra_columns(doc, body_text) for doc, body_text in items]
+
     async def upsert(self, index: str, documents: Sequence[Mapping[str, Any]]) -> None:
         from karu.db.types import JSON
 
         now = dates.now()
-        rows: list[dict[str, Any]] = []
         # A dict keeps the last document of a repeated id: PostgreSQL can't upsert one row twice.
-        for doc_id, doc in {d["id"]: d for d in map(extract_document, documents)}.items():
-            body_text = flatten_searchable_text(doc, vector_field=self._vector_field)
-            extra_columns = await self._extra_columns(doc, body_text)
-            rows.append(
-                {
-                    "index_name": index,
-                    "doc_id": doc_id,
-                    "body_text": body_text[:_MAX_BODY_CHARS],
-                    "payload_json": JSON(to_json_document(doc)),
-                    "updated_at": now,
-                    **extra_columns,
-                }
-            )
-        for batch in itertools.batched(rows, _ROWS_PER_UPSERT):
+        deduped = list({d["id"]: d for d in map(extract_document, documents)}.items())
+        for chunk in itertools.batched(deduped, _ROWS_PER_UPSERT):
+            pairs = [
+                (doc, flatten_searchable_text(doc, vector_field=self._vector_field))
+                for _, doc in chunk
+            ]
+            extras = await self._extra_columns_batch(pairs)
+            batch: list[dict[str, Any]] = []
+            for (doc_id, _), (doc, body_text), extra_columns in zip(
+                chunk, pairs, extras, strict=True
+            ):
+                batch.append(
+                    {
+                        "index_name": index,
+                        "doc_id": doc_id,
+                        "body_text": body_text[:_MAX_BODY_CHARS],
+                        "payload_json": JSON(to_json_document(doc)),
+                        "updated_at": now,
+                        **extra_columns,
+                    }
+                )
             key = ("index_name", "doc_id")
             changed = [column for column in batch[0] if column not in key]
             await self._db().table(self._table).upsert(batch, key, changed)

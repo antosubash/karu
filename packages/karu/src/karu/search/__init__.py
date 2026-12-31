@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from karu.search.commands import SearchFlushCommand, SearchImportCommand, SearchStatusCommand
 from karu.search.engines import (
+    BatchEmbedder,
     DatabaseSearchEngine,
     Embedder,
     MemorySearchEngine,
@@ -37,6 +38,7 @@ from karu.search.types import (
 )
 
 __all__ = [
+    "BatchEmbedder",
     "DatabaseSearchEngine",
     "Embedder",
     "MemorySearchEngine",

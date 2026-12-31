@@ -1,4 +1,4 @@
-"""Mail watcher capturing ``MailSent`` events with scrubbed preview metadata."""
+"""Mail watcher capturing ``MailSent`` metadata (never persists raw email bodies)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ __all__ = ["on_mail_sent"]
 
 
 def on_mail_sent(event: MailSent) -> None:
-    """Record a delivered email (subject, recipients, mailer, and scrubbed text/HTML preview)."""
+    """Record delivered email metadata (subject, recipients, mailer, body presence flags)."""
     if is_recording_paused():
         return
     batch = ensure_batch()
@@ -29,8 +29,8 @@ def on_mail_sent(event: MailSent) -> None:
                 "to": list(event.to),
                 "from": event.from_address,
                 "mailer": event.mailer,
-                "text": event.text,
-                "html": event.html,
+                "has_html": event.has_html,
+                "has_text": event.has_text,
             },
         )
     )

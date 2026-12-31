@@ -182,13 +182,16 @@ class Broadcaster:
         self._warn_if_unheard()
         await self.driver.publish(message)
         if self._app.events.has_listeners(BroadcastDispatched):
-            await self._app.events.dispatch(
-                BroadcastDispatched(
-                    channels=message.channels,
-                    event_name=message.event,
-                    driver=type(self.driver).__name__,
+            try:
+                await self._app.events.dispatch(
+                    BroadcastDispatched(
+                        channels=message.channels,
+                        event_name=message.event,
+                        driver=type(self.driver).__name__,
+                    )
                 )
-            )
+            except Exception as exc:
+                await self._app.error_reporter.report(exc, phase="broadcast.event")
 
     async def end_access(self, user: str, channel: str | None = None) -> None:
         """End the access of the user with this ``user_key`` on every node.

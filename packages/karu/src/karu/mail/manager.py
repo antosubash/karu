@@ -24,14 +24,18 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class MailSent:
-    """Dispatched after a mail message is delivered through a transport."""
+    """Dispatched after a mail message is delivered through a transport.
+
+    Carries metadata only (no raw text/HTML bodies) so password reset tokens and signed links
+    are never persisted by listeners.
+    """
 
     subject: str
     to: tuple[str, ...]
     from_address: str
     mailer: str
-    html: str | None = None
-    text: str | None = None
+    has_html: bool = False
+    has_text: bool = False
 
 
 async def _emit_mail_sent(message: Message, mailer: str) -> None:
@@ -40,16 +44,19 @@ async def _emit_mail_sent(message: Message, mailer: str) -> None:
     app = current_app()
     if app is None or not app.events.has_listeners(MailSent):
         return
-    await app.events.dispatch(
-        MailSent(
-            subject=message.subject,
-            to=tuple(a.email for a in message.to),
-            from_address=message.from_address.email,
-            mailer=mailer,
-            html=message.html,
-            text=message.text,
+    try:
+        await app.events.dispatch(
+            MailSent(
+                subject=message.subject,
+                to=tuple(a.email for a in message.to),
+                from_address=message.from_address.email,
+                mailer=mailer,
+                has_html=bool(message.html),
+                has_text=bool(message.text),
+            )
         )
-    )
+    except Exception as exc:
+        await app.error_reporter.report(exc, phase="mail.event")
 
 
 @dataclass(slots=True)

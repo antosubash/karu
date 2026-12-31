@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -76,13 +77,16 @@ async def _emit_command_finished(
     app = ctx.app
     if app is None or not app.events.has_listeners(CommandFinished):
         return
-    await app.events.dispatch(
-        CommandFinished(
-            command=command_name,
-            exit_code=exit_code,
-            duration_ms=round(duration_ms, 3),
+    try:
+        await app.events.dispatch(
+            CommandFinished(
+                command=command_name,
+                exit_code=exit_code,
+                duration_ms=round(duration_ms, 3),
+            )
         )
-    )
+    except Exception as exc:
+        await app.error_reporter.report(exc, phase="console.event")
 
 
 async def _run_command(
@@ -92,10 +96,9 @@ async def _run_command(
     *,
     show_traceback: bool,
 ) -> int:
-    import time
-
     started = time.perf_counter()
     exit_code = 1
+    cancelled = False
     try:
         if isolated_code is None:
             exit_code = int(await command.handle(ctx))
@@ -129,16 +132,21 @@ async def _run_command(
         finally:
             await lock.release()
     except Exception as exc:
+        exit_code = 1
         if isinstance(exc, RuntimeError | ImportError) and _is_missing_extra_error(exc):
             ctx.error(str(exc))
             return 1
         if show_traceback or not _report_failure(command, ctx, exc):
             raise
         return 1
+    except BaseException:
+        cancelled = True
+        raise
     finally:
-        await _emit_command_finished(
-            ctx, command.name, exit_code, (time.perf_counter() - started) * 1000.0
-        )
+        if not cancelled:
+            await _emit_command_finished(
+                ctx, command.name, exit_code, (time.perf_counter() - started) * 1000.0
+            )
 
 
 class Console:

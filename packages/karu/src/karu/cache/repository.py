@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -22,6 +23,11 @@ _MISS: Any = object()
 _logger = logging.getLogger("karu.cache")
 
 
+_in_cache_event: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "karu_in_cache_event", default=False
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CacheEvent:
     """Dispatched on cache hit, miss, write, or forget when a listener is registered."""
@@ -35,12 +41,20 @@ class CacheEvent:
 async def _emit_cache_event(
     operation: str, key: str, store: str, *, hit: bool | None = None
 ) -> None:
+    if _in_cache_event.get():
+        return
     from karu._internal.scope import current_app
 
     app = current_app()
     if app is None or not app.events.has_listeners(CacheEvent):
         return
-    await app.events.dispatch(CacheEvent(operation=operation, key=key, store=store, hit=hit))
+    token = _in_cache_event.set(True)
+    try:
+        await app.events.dispatch(CacheEvent(operation=operation, key=key, store=store, hit=hit))
+    except Exception as exc:
+        await app.error_reporter.report(exc, phase="cache.event")
+    finally:
+        _in_cache_event.reset(token)
 
 
 @dataclass(eq=False, slots=True)

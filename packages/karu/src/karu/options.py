@@ -143,6 +143,6 @@ class Options:
     ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None
     settings: Sequence[Setting[Any]] = ()
     settings_store: SettingStore | Callable[[Any], SettingStore] | None = None
+    verify: VerifyConfig | None = None
     audit: AuditConfig | bool | None = None
     audit_store: AuditStore | Callable[[Any], AuditStore] | None = None
-    verify: VerifyConfig | None = None

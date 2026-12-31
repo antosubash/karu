@@ -140,6 +140,19 @@ class StartSession:
         self._store = store
         self._cfg = cfg
         self._lottery = lottery
+        self._cached_scfg: Any = None
+        self._cached_settings: _CookieSettings | None = None
+
+    def _cookie_settings(self, request: Request) -> _CookieSettings:
+        scfg = _session_cfg(self._cfg, request)
+        if scfg is not None and scfg is self._cached_scfg and self._cached_settings is not None:
+            return self._cached_settings
+        settings = _CookieSettings.from_config(scfg)
+        params = getattr(type(scfg), "__dataclass_params__", None)
+        if params is not None and getattr(params, "frozen", False):
+            self._cached_scfg = scfg
+            self._cached_settings = settings
+        return settings
 
     def is_same_as(self, other: StartSession) -> bool:
         """Return True if both find the same session of a visitor."""
@@ -236,7 +249,7 @@ class StartSession:
     async def handle(self, request: Request, next: Next) -> Response:
         if request.is_shareable:  # the page is for everyone, so it gets no one's session
             return await next(request)
-        settings = _CookieSettings.from_config(_session_cfg(self._cfg, request))
+        settings = self._cookie_settings(request)
         store = self._resolve_store(request, settings.name)
         sess = await self._load_session(request, store, settings.name)
         if (unit := current_unit()) is not None:

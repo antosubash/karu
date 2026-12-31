@@ -182,6 +182,24 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
         except ValueError as exc:
             errors.append(exc)
 
+    merged_drivers = {**registrar.storage_driver_items, **(opts.storage_drivers or {})}
+    all_drivers = {str(k).strip() for k in merged_drivers if str(k).strip()}
+    for drv_name, factory in (opts.storage_drivers or {}).items():
+        if not str(drv_name).strip():
+            errors.append(ValueError("Storage driver name must be a non-empty string."))
+        elif not callable(factory):
+            errors.append(TypeError(f"Storage driver {drv_name!r} must be callable."))
+    from karu.storage.manager import CustomDisk
+
+    for disk_name, disk_obj in {**registrar.disk_items, **(opts.disks or {})}.items():
+        if isinstance(disk_obj, CustomDisk) and disk_obj.driver.strip() not in all_drivers:
+            errors.append(
+                ValueError(
+                    f"Storage disk {disk_name!r} uses unregistered storage driver "
+                    f"{disk_obj.driver!r}."
+                )
+            )
+
     if opts.feature_store is None:
         feature_store = cfg.features.store
         if feature_store not in _BUILTIN_FEATURE_STORES:
@@ -209,6 +227,9 @@ def init_services_state(app: Any, registrar: Any) -> None:
     disks: dict[str, Any] = dict(registrar.disk_items)
     if app.options.disks:
         disks.update(app.options.disks)
+    storage_drivers: dict[str, Any] = dict(registrar.storage_driver_items)
+    if app.options.storage_drivers:
+        storage_drivers.update(app.options.storage_drivers)
     mailers: dict[str, Any] = dict(registrar.mailer_items)
     if app.options.mailers:
         mailers.update(app.options.mailers)
@@ -220,10 +241,13 @@ def init_services_state(app: Any, registrar: Any) -> None:
         searchable_models.extend(app.options.searchable_models)
     if disks:
         from karu.storage._served_disk import name_disk
+        from karu.storage.manager import CustomDisk
 
         for name, disk in disks.items():
-            name_disk(disk, name)
+            if not isinstance(disk, CustomDisk):
+                name_disk(disk, name)
     app._disks = disks
+    app._storage_drivers = storage_drivers
     app._mailers = mailers
     app._notification_channels = notif_channels
     app._searchable_models = tuple(searchable_models)
@@ -236,6 +260,7 @@ def init_services_state(app: Any, registrar: Any) -> None:
     app._http = None
     app._features = None
     app._settings = None
+    app._audit = None
     if app._searchable_models:
         from karu.search.sync import wire_searchable_models
 
@@ -308,7 +333,7 @@ def build_storage(app: Any) -> Any:
     default_disk = _resolve_backend_name(
         str(cfg.default), set(app._disks), _BUILTIN_FILESYSTEM_DISKS
     )
-    return StorageManager(default=default_disk, disks=disks)
+    return StorageManager(default=default_disk, disks=disks, drivers=app._storage_drivers)
 
 
 def build_mail(app: Any) -> Any:
@@ -462,7 +487,7 @@ async def shutdown_services(app: Any) -> None:
                 await close_fn()
             except Exception:
                 _logger.exception("Error closing app.http during shutdown.")
-    app._features = app._settings = app._storage = None
+    app._features = app._settings = app._audit = app._storage = None
 
 
 class ServicesAppMixin:
@@ -478,6 +503,7 @@ class ServicesAppMixin:
     _ai: Any
     _features: Any
     _settings: Any
+    _audit: Any
 
     @property
     def storage(self) -> StorageManager:

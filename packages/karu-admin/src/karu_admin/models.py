@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import ClassVar
 
 from karu import orm
 from karu.orm import UtcDateTime
@@ -11,6 +12,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(orm.Model, DeclarativeBase):
     """The base class of the package's models."""
+
+    __audit__: ClassVar[bool] = False
 
 
 class AdminMember(orm.Timestamps, Base):

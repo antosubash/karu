@@ -17,6 +17,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.util.concurrency import in_greenlet
 
 from karu.dates import now
+from karu.orm._audit_capture import AuditCapture
 from karu.orm._lifecycle import Changes
 from karu.orm.model import Model, SoftDeletes
 from karu.orm.tenants import (
@@ -41,6 +42,7 @@ class ModelSession(Session):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.changes = Changes()
+        self.audit_capture = AuditCapture()
         self.removing: object | None = None
         self.removing_rows = False
 
@@ -101,11 +103,18 @@ async def force_delete(session: AsyncSession, instance: object) -> None:
 def _before_flush(session: ModelSession, _context: object, _instances: object) -> None:
     claim_new_rows(session)
     session.changes.before_flush(session)
+    session.audit_capture.before_flush(session)
 
 
 @event.listens_for(ModelSession, "after_flush_postexec")
 def _after_flush(session: ModelSession, _context: object) -> None:
+    session.audit_capture.after_flush()
     session.changes.after_flush()
+
+
+@event.listens_for(ModelSession, "after_soft_rollback")
+def _after_soft_rollback(session: ModelSession, _previous_transaction: object) -> None:
+    session.audit_capture.clear()
 
 
 @event.listens_for(Model, "before_delete", propagate=True)
@@ -122,6 +131,7 @@ def _before_delete(_mapper: object, _connection: object, instance: Model) -> Non
             "session.delete(), or remove its row with orm.force_delete()."
         )
     session.changes.before_delete(instance)
+    session.audit_capture.before_delete(instance)
 
 
 @event.listens_for(ModelSession, "do_orm_execute")

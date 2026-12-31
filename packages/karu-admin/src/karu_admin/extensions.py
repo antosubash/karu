@@ -22,6 +22,7 @@ __all__ = ["AdminPages", "checked_pages", "names_from", "page", "page_routes"]
 # What the panel's own pages have in their addresses or route names.
 _TAKEN = frozenset(
     {
+        "audit",
         "cache",
         "caches",
         "changes",

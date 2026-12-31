@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from pydantic_ai.conversation_store import ConversationStore
     from pydantic_ai.models import Model
 
+    from karu.audit.types import AuditConfig, AuditStore
     from karu.brand.models import Brand
     from karu.feature.types import FeatureDefinition, FeatureStore
     from karu.metrics.config import MetricsConfig
@@ -123,6 +124,7 @@ class Options:
     public_path: str | Path | None = None
     locales_path: str | Path | None = None
     disks: Mapping[str, Any] = field(default_factory=dict)
+    storage_drivers: Mapping[str, Any] = field(default_factory=dict)
     mailers: Mapping[str, Any] = field(default_factory=dict)
     http_client: Any = None
     log_secret_keys: tuple[str, ...] = ()
@@ -142,3 +144,5 @@ class Options:
     settings: Sequence[Setting[Any]] = ()
     settings_store: SettingStore | Callable[[Any], SettingStore] | None = None
     verify: VerifyConfig | None = None
+    audit: AuditConfig | bool | None = None
+    audit_store: AuditStore | Callable[[Any], AuditStore] | None = None

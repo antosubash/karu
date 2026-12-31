@@ -2,6 +2,7 @@
 
 from karu._internal.scope import all_tenants
 from karu.orm._output import HIDDEN, hidden_fields
+from karu.orm.audit import Auditable
 from karu.orm.events import (
     Created,
     Creating,
@@ -24,6 +25,7 @@ from karu.orm.types import EncryptedText, Json, Numeric, TimeOfDay, UtcDateTime,
 
 __all__ = [
     "HIDDEN",
+    "Auditable",
     "Created",
     "Creating",
     "Deleted",

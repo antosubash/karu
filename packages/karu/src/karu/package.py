@@ -77,6 +77,7 @@ class Registrar:
         self.vendor_asset_dirs: dict[str, Path] = {}
         self.translation_dirs: list[Path] = []
         self.disk_items: dict[str, Any] = {}
+        self.storage_driver_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
         self.notification_channel_items: dict[str, Any] = {}
         self.searchable_items: list[type[Any]] = []
@@ -281,6 +282,13 @@ class Registrar:
 
     def disk(self, name: str, disk: Any) -> None:
         self._add_named(self.disk_items, "Disk", name, disk)
+
+    def storage_driver(self, name: str, factory: Any) -> None:
+        """Register a custom storage driver factory by name (app options override packages)."""
+        if not callable(factory):
+            self.problems.append(TypeError(f"Storage driver {name!r} must be callable."))
+            return
+        self._add_named(self.storage_driver_items, "Storage driver", name, factory)
 
     def mailer(self, name: str, transport: Any) -> None:
         self._add_named(self.mailer_items, "Mailer", name, transport)

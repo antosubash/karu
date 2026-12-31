@@ -3,6 +3,7 @@
 from karu.testing._streaming import ServerSentEvent, StreamingTestResponse
 from karu.testing.ai import AIFake, fake_ai
 from karu.testing.asgi import ASGIResult, call_asgi, run_lifespan
+from karu.testing.audit import AuditFake, fake_audit
 from karu.testing.broadcast import BroadcastFake, fake_broadcast
 from karu.testing.client import TestClient, fake_file, fake_image
 from karu.testing.command import CommandResult, CommandTester
@@ -37,6 +38,7 @@ __all__ = [
     "AIFake",
     "ASGIResult",
     "AppPair",
+    "AuditFake",
     "BroadcastFake",
     "CommandResult",
     "CommandTester",
@@ -66,6 +68,7 @@ __all__ = [
     "assert_translations_complete",
     "call_asgi",
     "fake_ai",
+    "fake_audit",
     "fake_broadcast",
     "fake_features",
     "fake_file",

@@ -59,6 +59,9 @@
       {% if has_settings %}
       <li><a href="{{ route_path('admin.settings.index') }}"{% if tool_here == "settings" %} aria-current="page"{% endif %}>{{ _("Settings") }}</a></li>
       {% endif %}
+      {% if has_audit %}
+      <li><a href="{{ route_path('admin.audit.index') }}"{% if tool_here == "audit" %} aria-current="page"{% endif %}>{{ _("Audit log") }}</a></li>
+      {% endif %}
       <li><a href="{{ route_path('admin.history.index') }}"{% if tool_here == "history" %} aria-current="page"{% endif %}>{{ _("History") }}</a></li>
       {% endif %}
     </ul>

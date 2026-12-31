@@ -15,7 +15,7 @@ from karu.storage.contracts import (
     guess_content_type,
 )
 from karu.storage.local import LocalDisk
-from karu.storage.manager import StorageManager
+from karu.storage.manager import CustomDisk, StorageDriverFactory, StorageManager
 from karu.storage.memory import MemoryDisk
 from karu.storage.path_safety import normalize_prefix, normalize_storage_path
 from karu.storage.routes import (
@@ -38,6 +38,7 @@ __all__ = [
     "NOSNIFF_VALUE",
     "SANDBOX_CSP",
     "STORAGE_URL_DOMAIN",
+    "CustomDisk",
     "Disk",
     "ExpiredSignatureError",
     "FileNotFoundOnDiskError",
@@ -50,6 +51,7 @@ __all__ = [
     "S3Config",
     "S3Disk",
     "SignedRequest",
+    "StorageDriverFactory",
     "StorageError",
     "StorageForbiddenError",
     "StorageManager",

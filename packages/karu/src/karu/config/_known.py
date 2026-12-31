@@ -37,6 +37,7 @@ KNOWN_SETTINGS = frozenset(
         "METRICS_AUTH_TOKEN",
         "METRICS_ENABLED",
         "OPENAPI_ENABLED",
+        "QUEUE_CACHE_STORE",
         "QUEUE_DRIVER",
         "REDIS_URL",
         "S3_ACCESS_KEY_ID",

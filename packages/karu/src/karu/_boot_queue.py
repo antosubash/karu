@@ -76,6 +76,23 @@ def validate_queue_config(
         )
     validate_redis_queue_connections(opts, cfg, queue_connections, errors)
     validate_cache_backed_jobs(opts, cfg, jobs, queue_connections, errors)
+    if cache_store := str(cfg.queue.cache_store).strip():
+        raw_stores = opts.cache_stores
+        if raw_stores is None or (isinstance(raw_stores, Mapping) and not raw_stores):
+            if cache_store != "default":
+                errors.append(
+                    ValueError(
+                        f"Unknown QUEUE_CACHE_STORE {cache_store!r}: no named cache stores are "
+                        "configured (only 'default' is available)."
+                    )
+                )
+        elif isinstance(raw_stores, Mapping) and cache_store not in raw_stores:
+            errors.append(
+                ValueError(
+                    f"Unknown QUEUE_CACHE_STORE {cache_store!r}. "
+                    f"Use one of: {one_of(set(raw_stores))}."
+                )
+            )
     driver = cfg.queue.driver
     if driver not in BUILTIN_QUEUE_CONNECTIONS and driver not in queue_connections:
         errors.append(
@@ -149,11 +166,14 @@ def build_queue_manager(app: Any) -> Any:
     drivers.setdefault("discard", DiscardDriver())
     drivers.setdefault("memory", MemoryDriver(retry_after=retry_after, clock=clock_proxy))
 
+    store_name = str(app.config.queue.cache_store).strip()
+    queue_cache = app.cache.use(store_name) if store_name else app.cache
+
     manager = QueueManager(
         drivers,
         default=driver_name,
         registry=registry,
-        cache=app.cache,
+        cache=queue_cache,
         events=app.events,
         clock=clock_proxy,
         app=app,

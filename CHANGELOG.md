@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Storage:** custom storage driver factories via `Options(storage_drivers=...)`, `Registrar.storage_driver(name, factory)`, `StorageManager.register_driver()`, `StorageManager.build(driver, **settings)`, and declarative `CustomDisk(driver, settings, public=False)` (lazily instantiated on first access, validated at startup, and skipped when faked in tests).
+- **Queues:** `QUEUE_CACHE_STORE` (`QueueConfig.cache_store`) to route queue unique locks, debounce state, and cache-backed queue metadata to a named cache store (validated at startup) without changing the default cache store.
 - **CSRF (`ValidateCSRFToken`):** added `origin_only=True` and `allow_same_site=True` options so stateless routes can validate `Sec-Fetch-Site` (with single-`Origin` header fallback when Fetch Metadata is omitted) without requiring `StartSession` or setting cookies.
 - **HTTP / Proxies:** `TRUSTED_HEADERS` (`ServerConfig.trusted_headers`) and `Proxies.with_headers(*headers)` to restrict which `X-Forwarded-*` / `Forwarded` headers are trusted (stripping unlisted forwarded headers before reading and failing fast on unknown header names at startup).
 - **Vite:** `ASSET_URL` (`AppConfig.asset_url`, `Vite(..., asset_url=...)`) to prefix built Vite scripts, stylesheets, and module preloads with a CDN base URL while keeping local HMR dev server precedence.

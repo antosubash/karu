@@ -20,7 +20,7 @@ class DiskFake(Fake):
         self._replaced: list[Any] = []
 
     def __enter__(self) -> StorageFake:  # ty: ignore[incompatible-method-override]
-        previous = self._storage.disk(self._name) if self._storage.has(self._name) else None
+        previous = self._storage.peek(self._name)
         fake = self._storage.fake(self._name)
         self._replaced.append(previous)
         self.entered = True

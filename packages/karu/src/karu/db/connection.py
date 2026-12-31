@@ -198,23 +198,41 @@ class DB:
         if is_write and self.sticky:
             mark_sticky(self.identity)
         tracer = active_tracer()
-        span_cm: Any = (
-            contextlib.nullcontext(None)
-            if isinstance(tracer, NoOpTracer)
-            else tracer.start_span(
-                "db.query",
-                {
-                    "db.system": self.dialect.name,
-                    "db.operation": extract_sql_operation(str(sql_hint)),
-                },
+        if isinstance(tracer, NoOpTracer):
+            active = tx or self.active_tx()
+            if active is not None:
+                return await run_in_tx(
+                    active,
+                    fn,
+                    sql_hint=sql_hint,
+                    params_hint=params_hint,
+                    is_write=is_write,
+                    undo_on_error=undo_on_error,
+                )
+            engine, is_replica = self._select_engine(is_write=is_write, force_writer=force_writer)
+            return await execute_standalone(
+                self,
+                engine,
+                fn,
+                sql_hint=sql_hint,
+                params_hint=params_hint,
+                is_write=is_write,
+                is_replica=is_replica,
+                retry=retry,
+                undo_on_error=undo_on_error,
             )
-        )
-        async with span_cm as span:
+        async with tracer.start_span(
+            "db.query",
+            {
+                "db.system": self.dialect.name,
+                "db.operation": extract_sql_operation(str(sql_hint)),
+            },
+        ) as span:
             try:
-                tx = tx or self.active_tx()
-                if tx is not None:
+                active = tx or self.active_tx()
+                if active is not None:
                     return await run_in_tx(
-                        tx,
+                        active,
                         fn,
                         sql_hint=sql_hint,
                         params_hint=params_hint,
@@ -233,6 +251,7 @@ class DB:
                     is_write=is_write,
                     is_replica=is_replica,
                     retry=retry,
+                    undo_on_error=undo_on_error,
                 )
             except BaseException as exc:
                 if span is not None:

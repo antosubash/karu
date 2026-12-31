@@ -824,3 +824,65 @@ def test_validate_identifier_str_subclass_bypasses_cache() -> None:
     assert validate_identifier(UnhashableStr("users")) == "users"
     with pytest.raises(InvalidIdentifierError):
         validate_identifier(UnhashableStr("users; DROP TABLE users"))
+
+
+async def test_postgres_reset_rolls_back_only_when_in_transaction() -> None:
+    import os
+    from types import SimpleNamespace
+
+    from karu.db.engine import _configure_idle_pre_ping
+
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        _configure_idle_pre_ping(db.primary_engine)
+        rollbacks = 0
+
+        class _StubConn:
+            def __init__(self, status: int) -> None:
+                self.driver_connection = SimpleNamespace(
+                    info=SimpleNamespace(transaction_status=status)
+                )
+
+            def rollback(self) -> None:
+                nonlocal rollbacks
+                rollbacks += 1
+
+        pool: Any = db.primary_engine.sync_engine.pool
+        record = SimpleNamespace(info={})
+        safe = SimpleNamespace(asyncio_safe=True, terminate_only=False)
+        unsafe = SimpleNamespace(asyncio_safe=False, terminate_only=False)
+        terminating = SimpleNamespace(asyncio_safe=True, terminate_only=True)
+
+        # IDLE connection -> no rollback
+        pool.dispatch.reset(_StubConn(0), record, safe)
+        assert rollbacks == 0
+        # INTRANS connection, but terminate_only or not asyncio_safe -> no rollback
+        pool.dispatch.reset(_StubConn(2), record, unsafe)
+        pool.dispatch.reset(_StubConn(2), record, terminating)
+        assert rollbacks == 0
+        # INTRANS connection, asyncio_safe and not terminating -> rolls back
+        pool.dispatch.reset(_StubConn(2), record, safe)
+        assert rollbacks == 1
+    finally:
+        await db.close()
+
+    pg_url = os.environ.get("KARU_TEST_POSTGRES_URL")
+    if not pg_url:
+        return
+
+    from karu.testing import postgres_schema
+
+    async with postgres_schema() as schema_url:
+        pg_db = open_db(DatabaseConfig(url=SecretStr(schema_url), pool_size=1, max_overflow=0))
+        try:
+            # Leave an explicit transaction open on an AUTOCOMMIT connection and close it:
+            # reset must roll back before finalize_callback resets autocommit, without leaking.
+            conn = await pg_db.primary_engine.connect()
+            try:
+                ac = await conn.execution_options(isolation_level="AUTOCOMMIT")
+                await ac.exec_driver_sql("BEGIN")
+            finally:
+                await conn.close()
+            assert await pg_db.scalar("SELECT 1") == 1
+        finally:
+            await pg_db.close()

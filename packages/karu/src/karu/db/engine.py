@@ -7,6 +7,7 @@ import inspect
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 from urllib.parse import unquote
 
@@ -101,6 +102,17 @@ def _configure_idle_pre_ping(
     def _on_checkin(_dbapi_conn: Any, connection_record: Any) -> None:
         connection_record.info["karu_checkin_at"] = clock()
 
+    @event.listens_for(sync_engine, "reset")
+    def _on_reset(dbapi_conn: Any, _connection_record: Any, reset_state: Any) -> None:
+        if not reset_state.asyncio_safe or reset_state.terminate_only:
+            return
+        # With pool_reset_on_return=None on PostgreSQL, only roll back when a transaction
+        # is actually open (psycopg TransactionStatus.IDLE == 0); avoids a no-op async switch.
+        driver = getattr(dbapi_conn, "driver_connection", None)
+        info = getattr(driver, "info", None)
+        if info is not None and info.transaction_status != 0:
+            dbapi_conn.rollback()
+
     @event.listens_for(sync_engine, "checkout")
     def _on_checkout(dbapi_conn: Any, connection_record: Any, _connection_proxy: Any) -> None:
         last_checkin = connection_record.info.get("karu_checkin_at")
@@ -162,6 +174,7 @@ def create_async_db_engine(
             hide_parameters=True,
             pool_size=pool_size,
             max_overflow=max_overflow,
+            pool_reset_on_return=None,
             connect_args={"async_creator_fn": _postgres_connector(password_provider)},
         )
         _configure_idle_pre_ping(engine)
@@ -212,7 +225,11 @@ async def _sync_readonly_mode(conn: AsyncConnection, dialect_name: str, *, read_
 
 
 async def open_connection(
-    engine: AsyncEngine, dialect_name: str, *, read_only: bool = False
+    engine: AsyncEngine,
+    dialect_name: str,
+    *,
+    read_only: bool = False,
+    autocommit: bool = False,
 ) -> AsyncConnection:
     """Check a connection out of the pool, raising connection failures as ``DBError``.
 
@@ -222,6 +239,8 @@ async def open_connection(
         conn: AsyncConnection | None = None
         try:
             conn = await engine.connect()
+            if autocommit and dialect_name == "postgresql" and hasattr(conn, "execution_options"):
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
             await _sync_readonly_mode(conn, dialect_name, read_only=read_only)
             return conn
         except BaseException as exc:
@@ -286,26 +305,44 @@ async def execute_standalone[T](
     is_write: bool,
     is_replica: bool,
     retry: bool,
+    undo_on_error: bool = False,
 ) -> T:
     """Execute fn on a standalone connection; ``retry`` runs it again after a lost connection."""
     max_attempts = 2 if retry else 1
+    dialect_name = db.dialect.name
+    has_listeners = bool(db._listeners)
     for attempt in range(max_attempts):
-        start, err, conn = time.perf_counter(), None, None
+        start = time.perf_counter() if has_listeners else 0.0
+        err: str | None = None
+        conn: AsyncConnection | None = None
         try:
             conn = await engine.connect()
             if is_write:
+                if (
+                    dialect_name == "postgresql"
+                    and not undo_on_error
+                    and hasattr(conn, "execution_options")
+                ):
+                    try:
+                        write_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+                        await _sync_readonly_mode(write_conn, dialect_name, read_only=False)
+                    except BaseException as sync_exc:
+                        with contextlib.suppress(Exception):
+                            await conn.invalidate(sync_exc)
+                        raise
+                    return await fn(write_conn)
                 try:
-                    await _sync_readonly_mode(conn, db.dialect.name, read_only=False)
+                    await _sync_readonly_mode(conn, dialect_name, read_only=False)
                 except BaseException as sync_exc:
                     with contextlib.suppress(Exception):
                         await conn.invalidate(sync_exc)
                     raise
                 async with (await begin_as_writer(conn)).begin():
                     return await fn(conn)
-            read_conn = await _standalone_read_conn(conn, db.dialect.name, retry=retry)
+            read_conn = await _standalone_read_conn(conn, dialect_name, retry=retry)
             return await fn(read_conn)
         except BaseException as exc:
-            err = str(exc)
+            err = str(exc) if has_listeners else None
             lost = is_connection_lost(exc)
             if conn is not None and lost:
                 with contextlib.suppress(Exception):
@@ -313,14 +350,20 @@ async def execute_standalone[T](
             if attempt + 1 < max_attempts and lost:
                 continue
             if conn is None and _is_connect_exc(exc):
-                raise translate_db_error(exc, db.dialect.name) from exc
+                raise translate_db_error(exc, dialect_name) from exc
             db._raise_mapped(exc)
         finally:
             if conn is not None:
                 await conn.close()
-            db._emit(
-                sql_hint, params_hint, start, is_write=is_write, is_replica=is_replica, error=err
-            )
+            if has_listeners:
+                db._emit(
+                    sql_hint,
+                    params_hint,
+                    start,
+                    is_write=is_write,
+                    is_replica=is_replica,
+                    error=err,
+                )
     raise AssertionError("unreachable")  # pragma: no cover
 
 
@@ -351,12 +394,18 @@ async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:
         await result.close()
 
 
+@lru_cache(maxsize=256)
+def _has_duplicate_keys(keys: tuple[str, ...]) -> bool:
+    return len(set(keys)) < len(keys)
+
+
 def rows_as_dicts(result: Any) -> list[dict[str, Any]]:
     keys = tuple(result.keys())
     columns = result.cursor.description
     if len(columns) != len(keys):  # SQLAlchemy cached them before "*" got more columns
         keys = tuple(column[0] for column in columns)
-    if len(set(keys)) < len(keys):  # refuses the names that two joined tables share
+    # Refuses the names that two joined tables share.
+    if len(keys) > 1 and _has_duplicate_keys(keys):
         return [dict(row) for row in result.mappings()]
     return [dict(zip(keys, row, strict=True)) for row in result.fetchall()]
 

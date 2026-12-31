@@ -12,13 +12,27 @@ from typing import Any
 import sqlalchemy as sa
 
 from karu.db.query_clauses import build_select_stmt
-from karu.db.types import to_db_value
+from karu.db.types import coerce_dialect_value, to_db_value
 
 __all__ = ["select_and_values"]
 
 _MAX_KNOWN = 500
-_VALUE, _PAGING = "karu_p", "param"  # the names of ``bind_value()`` and of SQLAlchemy's limits
-_PLACEHOLDERS = frozenset({_VALUE, _PAGING})
+_VALUE, _ANY, _PAGING = "karu_p", "karu_any", "param"
+_PLACEHOLDERS = frozenset({_VALUE, _ANY, _PAGING})
+
+
+def _is_pg_array_in(clause: Any, dialect_name: str) -> bool:
+    """Return True when a ``where_in`` clause compiles to ``col = ANY(:param)`` on PostgreSQL."""
+    if dialect_name != "postgresql" or clause.kind != "in":
+        return False
+    _, vals, _ = clause.args
+    if not isinstance(vals, tuple) or not vals:
+        return False
+    first = vals[0]
+    if first is None or isinstance(first, sa.ClauseElement):
+        return False
+    first_type = type(first)
+    return all(type(v) is first_type for v in vals)
 
 
 def select_and_values(query: Any) -> tuple[Any, dict[str, Any] | None]:
@@ -43,6 +57,7 @@ def _shape(query: Any) -> tuple[Any, ...] | None:
         return None  # SQLAlchemy converts or refuses it
     if query._offset is not None and query._limit is None:
         return None  # SQLite needs a limit then, and SQLAlchemy adds a value for it
+    dialect_name = query.db.dialect.name
     wheres = []
     for clause in query.wheres:
         column = clause.args[0]
@@ -55,6 +70,8 @@ def _shape(query: Any) -> tuple[Any, ...] | None:
             wheres.append((clause.boolean, op, column))
         elif clause.kind in ("null", "not_null"):
             wheres.append((clause.boolean, clause.kind, column))
+        elif _is_pg_array_in(clause, dialect_name):
+            wheres.append((clause.boolean, "in_any", column, clause.args[2]))
         else:
             return None
     if any(name.rpartition(".")[2] in _PLACEHOLDERS for name in query.columns if type(name) is str):
@@ -80,10 +97,22 @@ def _shape(query: Any) -> tuple[Any, ...] | None:
 
 def _values(query: Any) -> dict[str, Any]:
     """Name the values as SQLAlchemy does, so that query listeners see the same SQL."""
-    compared = (clause.args[2] for clause in query.wheres if clause.kind == "cmp")
-    values = {f"{_VALUE}_{n}": to_db_value(value) for n, value in enumerate(compared, 1)}
-    paging = (n for n in (query._limit, query._offset) if n is not None)
-    return values | {f"{_PAGING}_{n}": value for n, value in enumerate(paging, 1)}
+    values: dict[str, Any] = {}
+    cmp_n = 0
+    any_n = 0
+    for clause in query.wheres:
+        if clause.kind == "cmp":
+            cmp_n += 1
+            values[f"{_VALUE}_{cmp_n}"] = to_db_value(clause.args[2])
+        elif clause.kind == "in":
+            any_n += 1
+            values[f"{_ANY}_{any_n}"] = [
+                coerce_dialect_value(to_db_value(v), "postgresql") for v in clause.args[1]
+            ]
+    paging = (p for p in (query._limit, query._offset) if p is not None)
+    for idx, value in enumerate(paging, 1):
+        values[f"{_PAGING}_{idx}"] = value
+    return values
 
 
 def _with_placeholders(query: Any) -> Any:
@@ -96,6 +125,11 @@ def _with_placeholders(query: Any) -> Any:
     wheres = tuple(
         replace(clause, args=(*clause.args[:2], placeholder(_VALUE, sa.types.NULLTYPE)))
         if clause.kind == "cmp"
+        else replace(
+            clause,
+            args=(clause.args[0], placeholder(_ANY, sa.types.NULLTYPE), clause.args[2]),
+        )
+        if clause.kind == "in"
         else clause
         for clause in query.wheres
     )

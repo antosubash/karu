@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
 
 import sqlalchemy as sa
-from karu import db
+from karu import db, services_of
 
 from karu_admin.fields import plain_type
 from karu_admin.forms import Input
 from karu_admin.resources import Section
+from karu_admin.settings import Settings
 
 __all__ = ["single_lines"]
 
@@ -33,20 +33,36 @@ async def single_lines(section: Section, inputs: Iterable[Input]) -> set[str]:
         elif isinstance(column := sa.inspect(section.model).columns[item.name], sa.Column):
             unsure[item.name] = column
     if unsure:
-        async with db.session(read_only=True) as session:
-            long = await (await session.connection()).run_sync(_long, unsure.values())
-        single |= {name for name, column in unsure.items() if column not in long}
+        cache = services_of(Settings)._long_columns
+        missing = [
+            col
+            for col in unsure.values()
+            if (getattr(col.table, "schema", None), col.table.name) not in cache
+        ]
+        if missing:
+            async with db.session(read_only=True) as session:
+                reflected = await (await session.connection()).run_sync(_long_by_table, missing)
+            cache.update(reflected)
+        single |= {
+            name
+            for name, col in unsure.items()
+            if col.name not in cache.get((getattr(col.table, "schema", None), col.table.name), ())
+        }
     return single
 
 
-def _long(connection: sa.Connection, columns: Iterable[sa.Column[str]]) -> list[sa.Column[str]]:
+def _long_by_table(
+    connection: sa.Connection, columns: Iterable[sa.Column[str]]
+) -> dict[tuple[str | None, str], frozenset[str]]:
     inspector = sa.inspect(connection)
-    found, tables = [], dict[sa.FromClause, dict[str, Any]]()
+    found: dict[tuple[str | None, str], frozenset[str]] = {}
     for column in columns:
-        if (table := column.table) not in tables:
-            schema = getattr(table, "schema", None)
+        table = column.table
+        schema = getattr(table, "schema", None)
+        key = (schema, table.name)
+        if key not in found:
             reflected = inspector.get_columns(table.name, schema=schema)
-            tables[table] = {one["name"]: one["type"] for one in reflected}
-        if isinstance(tables[table].get(column.name), sa.Text):
-            found.append(column)
+            found[key] = frozenset(
+                one["name"] for one in reflected if isinstance(one["type"], sa.Text)
+            )
     return found

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from karu.auth import Ability
@@ -44,6 +44,10 @@ class Settings:
 
     uses_default_access: bool = True
     """Whether ``can_enter`` is the default ``is_member`` rule (required for first-run setup)."""
+
+    _long_columns: dict[tuple[str | None, str], frozenset[str]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def effective_brand(self, app_brand: Brand) -> Brand:
         """Return the panel's brand, falling back to ``app_brand`` and its name."""

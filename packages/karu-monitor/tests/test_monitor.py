@@ -310,3 +310,26 @@ async def test_monitor_builder_tag_with() -> None:
         async with client.app.scope():
             tagged = await list_entries("request", tag="tenant:acme")
         assert len(tagged) == 1
+
+
+async def test_exception_on_ignored_monitor_route_is_not_recorded() -> None:
+    def routes_with_monitor_boom(router: Router) -> None:
+        async def monitor_boom(_request: Request) -> Response:
+            raise RuntimeError("monitor internal boom")
+
+        router.get("/monitor/internal-boom", monitor_boom).name("monitor_boom")
+
+    async with (
+        TestClient(
+            Options(
+                routes=Routes(web=routes_with_monitor_boom),
+                packages=(MonitorPackage(),),
+            ),
+            env={"APP_ENV": "local"},
+        ) as client,
+        client.refresh_database(),
+    ):
+        (await client.get("/monitor/internal-boom")).assert_status(500)
+        async with client.app.scope():
+            assert len(await list_entries("request")) == 0
+            assert len(await list_entries("exception")) == 0

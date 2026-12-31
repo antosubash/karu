@@ -129,14 +129,12 @@ def bind_request_batch(request: Any, batch: BatchBuffer) -> None:  # noqa: ANN40
 
 
 def batch_for_request(request: Any) -> BatchBuffer | None:  # noqa: ANN401
-    """Return the active (unflushed, non-ignored) batch attached to ``request``, if any."""
+    """Return the ``BatchBuffer`` attached to ``request``, even if ignored or flushed."""
     scope = getattr(request, "scope", None)
     if not isinstance(scope, MutableMapping):
         return None
     batch = scope.get(_REQUEST_BATCH_KEY)
-    if not isinstance(batch, BatchBuffer) or batch.ignored or batch.flushed:
-        return None
-    return batch
+    return batch if isinstance(batch, BatchBuffer) else None
 
 
 def start_batch(*, ignored: bool = False) -> tuple[BatchBuffer, Any]:

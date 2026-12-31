@@ -41,9 +41,15 @@ def on_error(exc: BaseException, request: Request) -> None:
     """Capture a reported exception into the active request's batch."""
     if is_recording_paused():
         return
-    batch = batch_for_request(request) or ensure_batch()
-    if batch is None:
-        return
+    bound = batch_for_request(request)
+    if bound is not None:
+        if bound.ignored or bound.flushed:
+            return
+        batch = bound
+    else:
+        batch = ensure_batch()
+        if batch is None:
+            return
 
     exc_type = f"{type(exc).__module__}.{type(exc).__qualname__}"
     short_name = type(exc).__name__

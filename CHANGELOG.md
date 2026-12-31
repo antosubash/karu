@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **CSRF (`ValidateCSRFToken`):** added `origin_only=True` and `allow_same_site=True` options so stateless routes can validate `Sec-Fetch-Site` (with single-`Origin` header fallback when Fetch Metadata is omitted) without requiring `StartSession` or setting cookies.
 - **HTTP / Proxies:** `TRUSTED_HEADERS` (`ServerConfig.trusted_headers`) and `Proxies.with_headers(*headers)` to restrict which `X-Forwarded-*` / `Forwarded` headers are trusted (stripping unlisted forwarded headers before reading and failing fast on unknown header names at startup).
 - **Vite:** `ASSET_URL` (`AppConfig.asset_url`, `Vite(..., asset_url=...)`) to prefix built Vite scripts, stylesheets, and module preloads with a CDN base URL while keeping local HMR dev server precedence.
 - **API Tokens:** `RequireTokenScopes` now includes the RFC 6750 `scope="..."` parameter on `401 Unauthorized` `WWW-Authenticate` challenges (in addition to `403 insufficient_scope`).

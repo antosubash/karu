@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import http.cookiejar
+import time
 import warnings
 from collections.abc import AsyncGenerator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -48,6 +49,55 @@ class _NoCookies(http.cookiejar.DefaultCookiePolicy):
 
     def set_ok(self, cookie: Any, request: Any) -> bool:
         return False
+
+
+@dataclass(frozen=True, slots=True)
+class HttpRequestFinished:
+    """Dispatched when an outgoing ``karu.httpclient`` request finishes or fails."""
+
+    method: str
+    url: str
+    host: str
+    status: int | None
+    duration_ms: float
+    error: str | None = None
+
+
+async def _emit_http_finished(
+    method: str,
+    url: str,
+    status: int | None,
+    duration_ms: float,
+    error: str | None = None,
+    *,
+    hide_urls: bool = False,
+) -> None:
+    from urllib.parse import urlsplit
+
+    from karu._internal.scope import current_app
+
+    app = current_app()
+    events = getattr(app, "events", None)
+    if events is None or not events.has_listeners(HttpRequestFinished):
+        return
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    emitted_url = f"{parsed.scheme}://{host}/" if hide_urls and parsed.scheme and host else url
+    try:
+        await events.dispatch(
+            HttpRequestFinished(
+                method=method.upper(),
+                url=emitted_url,
+                host=host,
+                status=status,
+                duration_ms=round(duration_ms, 3),
+                error=error,
+            )
+        )
+    except Exception as exc:
+        reporter = getattr(app, "error_reporter", None)
+        if reporter is not None:
+            await reporter.report(exc, phase="httpclient.event")
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,10 +339,28 @@ class Client:
 
     async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
         self._warn_if_not_retried(method)
+        started = time.perf_counter()
         async with self._traced_call(method, url, req_kwargs) as (call, span):
-            resp = await send_with_retry(**call)
+            resolved_url = str(call.get("url", url))
+            try:
+                resp = await send_with_retry(**call)
+            except Exception as exc:
+                ms = (time.perf_counter() - started) * 1000.0
+                await _emit_http_finished(
+                    method,
+                    resolved_url,
+                    None,
+                    ms,
+                    f"{type(exc).__name__}: {exc}",
+                    hide_urls=self._hide_urls,
+                )
+                raise
             if span is not None:
                 span.set_attribute("http.response.status_code", resp.status)
+            ms = (time.perf_counter() - started) * 1000.0
+            await _emit_http_finished(
+                method, resolved_url, resp.status, ms, hide_urls=self._hide_urls
+            )
             return resp
 
     @contextlib.asynccontextmanager
@@ -303,13 +371,32 @@ class Client:
         **req_kwargs: Any,
     ) -> AsyncGenerator[HttpResponse]:
         self._warn_if_not_retried(method)
-        async with (
-            self._traced_call(method, url, req_kwargs) as (call, span),
-            stream_with_retry(**call) as resp,
-        ):
-            if span is not None:
-                span.set_attribute("http.response.status_code", resp.status)
-            yield resp
+        started = time.perf_counter()
+        async with self._traced_call(method, url, req_kwargs) as (call, span):
+            resolved_url = str(call.get("url", url))
+            emitted = False
+            try:
+                async with stream_with_retry(**call) as resp:
+                    if span is not None:
+                        span.set_attribute("http.response.status_code", resp.status)
+                    ms = (time.perf_counter() - started) * 1000.0
+                    emitted = True
+                    await _emit_http_finished(
+                        method, resolved_url, resp.status, ms, hide_urls=self._hide_urls
+                    )
+                    yield resp
+            except Exception as exc:
+                if not emitted:
+                    ms = (time.perf_counter() - started) * 1000.0
+                    await _emit_http_finished(
+                        method,
+                        resolved_url,
+                        None,
+                        ms,
+                        f"{type(exc).__name__}: {exc}",
+                        hide_urls=self._hide_urls,
+                    )
+                raise
 
     async def get(self, url: str, **kwargs: Any) -> HttpResponse:
         return await self.send("GET", url, **kwargs)

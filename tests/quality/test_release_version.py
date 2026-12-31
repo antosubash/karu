@@ -20,6 +20,7 @@ VERSIONED = (
     "packages/karu/pyproject.toml",
     "packages/karu-admin/pyproject.toml",
     "packages/karu-content/pyproject.toml",
+    "packages/karu-monitor/pyproject.toml",
     "packages/karu-pages/pyproject.toml",
     "packages/karu-teams/pyproject.toml",
     "starter/pyproject.toml",
@@ -85,7 +86,7 @@ def test_bump_skips_published_numbers(
     assert f"version={released}\n" in (tmp_path / "output").read_text("utf-8")
     for rel in VERSIONED:
         assert released in (tmp_path / rel).read_text("utf-8"), rel
-    for package in ("karu-admin", "karu-content", "karu-pages", "karu-teams"):
+    for package in ("karu-admin", "karu-content", "karu-monitor", "karu-pages", "karu-teams"):
         rel = f"packages/{package}/pyproject.toml"
         manifest = (tmp_path / rel).read_text("utf-8")
         assert f'"karu[db,i18n]=={released}"' in manifest, rel

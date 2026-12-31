@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -68,6 +69,29 @@ def _report_failure(command: Command, ctx: ConsoleContext, exc: Exception) -> bo
     return True
 
 
+async def _emit_command_finished(
+    ctx: ConsoleContext, command_name: str, exit_code: int, duration_ms: float
+) -> None:
+    from karu.console.command import CommandFinished
+
+    app = ctx.app
+    events = getattr(app, "events", None)
+    if events is None or not events.has_listeners(CommandFinished):
+        return
+    try:
+        await events.dispatch(
+            CommandFinished(
+                command=command_name,
+                exit_code=exit_code,
+                duration_ms=round(duration_ms, 3),
+            )
+        )
+    except Exception as exc:
+        reporter = getattr(app, "error_reporter", None)
+        if reporter is not None:
+            await reporter.report(exc, phase="console.event")
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
@@ -75,9 +99,13 @@ async def _run_command(
     *,
     show_traceback: bool,
 ) -> int:
+    started = time.perf_counter()
+    exit_code = 1
+    cancelled = False
     try:
         if isolated_code is None:
-            return int(await command.handle(ctx))
+            exit_code = int(await command.handle(ctx))
+            return exit_code
         cache = get_attr_without_masking(ctx.app, "cache") if ctx.app is not None else None
         if cache is None:
             ctx.error("--isolated requires a cache manager on the application.")
@@ -99,18 +127,29 @@ async def _run_command(
         lock = cache.lock(lock_name, seconds=ttl)
         if not await lock.acquire():
             ctx.warning(f"Command '{command.name}' is already running (lock '{lock_name}').")
-            return isolated_code
+            exit_code = isolated_code
+            return exit_code
         try:
-            return int(await command.handle(ctx))
+            exit_code = int(await command.handle(ctx))
+            return exit_code
         finally:
             await lock.release()
     except Exception as exc:
+        exit_code = 1
         if isinstance(exc, RuntimeError | ImportError) and _is_missing_extra_error(exc):
             ctx.error(str(exc))
             return 1
         if show_traceback or not _report_failure(command, ctx, exc):
             raise
         return 1
+    except BaseException:
+        cancelled = True
+        raise
+    finally:
+        if not cancelled:
+            await _emit_command_finished(
+                ctx, command.name, exit_code, (time.perf_counter() - started) * 1000.0
+            )
 
 
 class Console:

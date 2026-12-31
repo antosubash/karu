@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Monitor{% endblock %} — {{ monitor_brand.name if monitor_brand else "Karu" }}</title>
+  {% if monitor_theme_stylesheet %}
+  <link rel="stylesheet" href="{{ monitor_theme_stylesheet }}">
+  {% endif %}
+  <link rel="stylesheet" href="{{ vendor_asset('monitor', 'monitor.css') }}">
+</head>
+<body>
+  <div class="mon-shell">
+    <aside class="mon-sidebar">
+      <div class="mon-brand">
+        <span>Monitor</span>
+      </div>
+      <nav class="mon-nav">
+        <a href="{{ nav.overview }}" class="{% if section == 'overview' %}active{% endif %}">Overview</a>
+        <a href="{{ nav.requests }}" class="{% if section == 'requests' %}active{% endif %}">Requests</a>
+        <a href="{{ nav.queries }}" class="{% if section == 'queries' %}active{% endif %}">SQL Queries</a>
+        <a href="{{ nav.exceptions }}" class="{% if section == 'exceptions' %}active{% endif %}">Exceptions</a>
+        <a href="{{ nav.activity }}" class="{% if section == 'activity' %}active{% endif %}">Activity</a>
+        <a href="{{ nav.settings }}" class="{% if section == 'settings' %}active{% endif %}">Settings</a>
+      </nav>
+    </aside>
+
+    <main class="mon-main">
+      <header class="mon-topbar">
+        <h1>{% block heading %}Monitor{% endblock %}</h1>
+        <div class="mon-status-bar">
+          {% if recording %}
+            <span class="mon-badge mon-badge-ok">Recording</span>
+          {% else %}
+            <span class="mon-badge mon-badge-warn">Paused</span>
+          {% endif %}
+          {% if can_manage %}
+            <form method="post" action="{{ nav.toggle_recording }}" class="mon-inline-form">
+              <input type="hidden" name="_token" value="{{ csrf_token }}">
+              <button type="submit" class="mon-btn">{{ "Pause" if recording else "Resume" }}</button>
+            </form>
+          {% endif %}
+        </div>
+      </header>
+
+      {% if flash_status %}
+        <div class="mon-flash mon-flash-ok">{{ flash_status }}</div>
+      {% endif %}
+      {% if flash_problem %}
+        <div class="mon-flash mon-flash-err">{{ flash_problem }}</div>
+      {% endif %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

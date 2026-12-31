@@ -130,6 +130,7 @@ jobs:
               "packages/karu/pyproject.toml",
               "packages/karu-admin/pyproject.toml",
               "packages/karu-content/pyproject.toml",
+              "packages/karu-monitor/pyproject.toml",
               "packages/karu-pages/pyproject.toml",
               "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
@@ -150,6 +151,7 @@ jobs:
               for pkg_manifest in (
                   "packages/karu-admin/pyproject.toml",
                   "packages/karu-content/pyproject.toml",
+                  "packages/karu-monitor/pyproject.toml",
                   "packages/karu-pages/pyproject.toml",
                   "packages/karu-teams/pyproject.toml",
               ):
@@ -268,6 +270,7 @@ jobs:
               "packages/karu/pyproject.toml",
               "packages/karu-admin/pyproject.toml",
               "packages/karu-content/pyproject.toml",
+              "packages/karu-monitor/pyproject.toml",
               "packages/karu-pages/pyproject.toml",
               "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
@@ -278,6 +281,7 @@ jobs:
           for name, pinned in (
               ("karu-admin", ("karu[db,i18n]",)),
               ("karu-content", ("karu[db,i18n]", "karu-pages")),
+              ("karu-monitor", ("karu[db,i18n]",)),
               ("karu-pages", ("karu[db,i18n]",)),
               ("karu-teams", ("karu[db,i18n]",)),
           ):
@@ -290,7 +294,7 @@ jobs:
 
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages packages/karu-teams tests starter
+      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-monitor packages/karu-pages packages/karu-teams tests starter
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
@@ -321,6 +325,8 @@ jobs:
         run: uv run pytest packages/karu-pages/tests -n 4
       - name: Run the tests of the content package
         run: uv run pytest packages/karu-content/tests -n 4
+      - name: Run the tests of the monitor package
+        run: uv run pytest packages/karu-monitor/tests -n 4
       - name: Run the tests of the teams package
         run: uv run pytest packages/karu-teams/tests -n 4
 
@@ -402,6 +408,22 @@ jobs:
           assert built == source, built ^ source
           '
 
+      - name: Build the monitor package and check that its wheel is complete
+        run: |
+          uv build --require-hashes --package karu-monitor --out-dir dist-monitor
+          uv run --group release twine check --strict dist-monitor/*
+          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-monitor/*.whl
+          /tmp/karu-release-smoke/bin/python -c '
+          import karu_monitor
+          from pathlib import Path
+
+          def files(root):
+              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
+
+          built, source = files(Path(karu_monitor.__file__).parent), files(Path("packages/karu-monitor/src/karu_monitor"))
+          assert built == source, built ^ source
+          '
+
       - name: Build the teams package and check that its wheel is complete
         run: |
           uv build --require-hashes --package karu-teams --out-dir dist-teams
@@ -440,6 +462,12 @@ jobs:
         with:
           name: karu-content-dist
           path: dist-content/
+          overwrite: true # an earlier attempt of this job may have uploaded it
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: karu-monitor-dist
+          path: dist-monitor/
           overwrite: true # an earlier attempt of this job may have uploaded it
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -549,6 +577,23 @@ jobs:
         with:
           packages-dir: dist/
 
+  publish-monitor:
+    needs: commit
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: karu-monitor-dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+
   publish-teams:
     needs: commit
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
@@ -567,7 +612,7 @@ jobs:
           packages-dir: dist/
 
   publish-pypi:
-    needs: [commit, publish-admin, publish-pages, publish-content, publish-teams]
+    needs: [commit, publish-admin, publish-pages, publish-content, publish-monitor, publish-teams]
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -584,7 +629,7 @@ jobs:
           packages-dir: dist/
 
   github-release:
-    needs: [prepare, commit, publish-pypi, publish-admin, publish-pages, publish-content, publish-teams]
+    needs: [prepare, commit, publish-pypi, publish-admin, publish-pages, publish-content, publish-monitor, publish-teams]
     runs-on: ubuntu-latest
     permissions:
       contents: write

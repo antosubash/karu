@@ -23,7 +23,26 @@ type ChoicesFn = Callable[[str], Sequence[str]]
 type SearchFn = Callable[[str, ChoicesFn], str]
 type Cell = str | Text | RenderableType | object
 
-__all__ = ["Cell", "ChoicesFn", "Command", "ConsoleContext", "InputFn", "Isolation", "SearchFn"]
+__all__ = [
+    "Cell",
+    "ChoicesFn",
+    "Command",
+    "CommandFinished",
+    "ConsoleContext",
+    "InputFn",
+    "Isolation",
+    "SearchFn",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CommandFinished:
+    """Dispatched when a console command finishes executing."""
+
+    command: str
+    exit_code: int
+    duration_ms: float
+
 
 _TRUE_ANSWERS = frozenset({"y", "yes", "true", "1"})
 _FALSE_ANSWERS = frozenset({"n", "no", "false", "0"})

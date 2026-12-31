@@ -117,11 +117,12 @@ async def _read_connection(
     db: Any, *, enforce_readonly: bool = True
 ) -> AsyncGenerator[TransactionScope]:
     engine, is_replica = db._select_engine(is_write=False, force_writer=False)
-    conn = await open_connection(engine, db.dialect.name, read_only=enforce_readonly)
+    is_pg = db.dialect.name == "postgresql"
+    conn = await open_connection(
+        engine, db.dialect.name, read_only=enforce_readonly, autocommit=is_pg
+    )
     try:
-        if db.dialect.name == "postgresql" and hasattr(conn, "execution_options"):
-            tx_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
-        elif db.dialect.name == "sqlite":
+        if db.dialect.name == "sqlite":
             tx_conn = await skip_sqlite_begin(conn)
         else:
             tx_conn = conn

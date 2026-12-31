@@ -40,12 +40,18 @@ def query_has_raw_expr(query: Any) -> bool:
     return any(query_has_raw_expr(other) for other, _ in query.unions)
 
 
-async def _read(query: Any, stmt: Any, fn: Callable[[Any], Awaitable[Any]]) -> Any:
+async def _read(
+    query: Any,
+    stmt: Any,
+    fn: Callable[[Any], Awaitable[Any]],
+    *,
+    retry_safe: bool | None = None,
+) -> Any:
     return await query.db._run_read(
         fn,
         sql_hint=stmt,
         force_writer=query._force_writer,
-        retry_safe=not query_has_raw_expr(query),
+        retry_safe=(not query_has_raw_expr(query)) if retry_safe is None else retry_safe,
     )
 
 
@@ -58,7 +64,7 @@ async def exec_get(query: Any) -> list[dict[str, Any]]:
             rows = await normalize_sqlite_rows(conn, query, rows)
         return rows
 
-    return await _read(query, stmt, _run)
+    return await _read(query, stmt, _run, retry_safe=True if values is not None else None)
 
 
 async def exec_aggregate(query: Any, stmt: Any) -> Any:

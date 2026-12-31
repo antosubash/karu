@@ -122,7 +122,8 @@ async def test_same_sql_values_and_rows(
     events: list[QueryEvent] = []
     shop.on_query(events.append)
     reused = [await _run(shop, build, n) for n in (1, 2, 1)]
-    assert len(shop.registry.selects) == (name in REUSED)
+    expected_cached = name in REUSED or (name == "in" and shop.dialect.name == "postgresql")
+    assert len(shop.registry.selects) == expected_cached
 
     monkeypatch.setattr(known_selects, "_shape", lambda query: None)
     assert reused == [await _run(shop, build, n) for n in (1, 2, 1)]

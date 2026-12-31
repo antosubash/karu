@@ -255,6 +255,29 @@ For RAG indexing of edited documents, split long content into chunks in your app
 
 Pass `model=...` or `settings=...` (`EmbeddingSettings`, e.g. `{"dimensions": 512}`) to `ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`, or `ai.batch_embedder()` to override the app's default for one call.
 
+## Durable workflows
+
+Run multi-turn agents with human-in-the-loop tool approvals inside `karu.workflow` using `ai.run_in_workflow()` so turns, approvals, and signed resume links survive worker restarts:
+
+```python
+from karu import ai, workflow
+
+
+class SupportWorkflow(workflow.Workflow):
+    async def run(self, ctx: workflow.WorkflowContext, payload: dict[str, object]) -> object:
+        result = await ai.run_in_workflow(
+            ctx,
+            support,
+            str(payload["prompt"]),
+            scope=str(payload["scope"]),
+            include_resume_urls=True,
+            on_approval_required=notify_approver,
+        )
+        return result.output
+```
+
+Each turn runs in its own `ctx.step()` with sequential tool execution and JSON-serialized message history. When a `requires_approval=True` tool pauses the run (`DeferredToolRequests`), `run_in_workflow()` exits the step, notifies once, and awaits `ctx.wait_for_signal()`, requiring a matching `scope` on every approval payload and verifying `run_id`, `step_id`, and `tool_call_id` when present (such as from signed resume URLs). In tests, use `client.fake_workflows()` to assert dispatch from handlers, and the real `WorkflowManager` + `MemoryWorkflowStore` + `client.fake_ai()` for end-to-end replay tests.
+
 ## Testing
 
 `client.fake_ai()` answers every agent that carries `ai.Karu()` and every embedding call (`ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`), including calls that name their own model:

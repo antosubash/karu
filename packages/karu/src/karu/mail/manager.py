@@ -42,10 +42,11 @@ async def _emit_mail_sent(message: Message, mailer: str) -> None:
     from karu._internal.scope import current_app
 
     app = current_app()
-    if app is None or not app.events.has_listeners(MailSent):
+    events = getattr(app, "events", None)
+    if events is None or not events.has_listeners(MailSent):
         return
     try:
-        await app.events.dispatch(
+        await events.dispatch(
             MailSent(
                 subject=message.subject,
                 to=tuple(a.email for a in message.to),
@@ -56,7 +57,9 @@ async def _emit_mail_sent(message: Message, mailer: str) -> None:
             )
         )
     except Exception as exc:
-        await app.error_reporter.report(exc, phase="mail.event")
+        reporter = getattr(app, "error_reporter", None)
+        if reporter is not None:
+            await reporter.report(exc, phase="mail.event")
 
 
 @dataclass(slots=True)

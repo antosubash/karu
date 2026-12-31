@@ -77,13 +77,14 @@ async def _emit_http_finished(
     from karu._internal.scope import current_app
 
     app = current_app()
-    if app is None or not app.events.has_listeners(HttpRequestFinished):
+    events = getattr(app, "events", None)
+    if events is None or not events.has_listeners(HttpRequestFinished):
         return
     parsed = urlsplit(url)
     host = parsed.hostname or ""
     emitted_url = f"{parsed.scheme}://{host}/" if hide_urls and parsed.scheme and host else url
     try:
-        await app.events.dispatch(
+        await events.dispatch(
             HttpRequestFinished(
                 method=method.upper(),
                 url=emitted_url,
@@ -94,7 +95,9 @@ async def _emit_http_finished(
             )
         )
     except Exception as exc:
-        await app.error_reporter.report(exc, phase="httpclient.event")
+        reporter = getattr(app, "error_reporter", None)
+        if reporter is not None:
+            await reporter.report(exc, phase="httpclient.event")
 
 
 @dataclass(frozen=True, slots=True)

@@ -75,10 +75,11 @@ async def _emit_command_finished(
     from karu.console.command import CommandFinished
 
     app = ctx.app
-    if app is None or not app.events.has_listeners(CommandFinished):
+    events = getattr(app, "events", None)
+    if events is None or not events.has_listeners(CommandFinished):
         return
     try:
-        await app.events.dispatch(
+        await events.dispatch(
             CommandFinished(
                 command=command_name,
                 exit_code=exit_code,
@@ -86,7 +87,9 @@ async def _emit_command_finished(
             )
         )
     except Exception as exc:
-        await app.error_reporter.report(exc, phase="console.event")
+        reporter = getattr(app, "error_reporter", None)
+        if reporter is not None:
+            await reporter.report(exc, phase="console.event")
 
 
 async def _run_command(

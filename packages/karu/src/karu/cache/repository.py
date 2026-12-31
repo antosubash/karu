@@ -46,13 +46,16 @@ async def _emit_cache_event(
     from karu._internal.scope import current_app
 
     app = current_app()
-    if app is None or not app.events.has_listeners(CacheEvent):
+    events = getattr(app, "events", None)
+    if events is None or not events.has_listeners(CacheEvent):
         return
     token = _in_cache_event.set(True)
     try:
-        await app.events.dispatch(CacheEvent(operation=operation, key=key, store=store, hit=hit))
+        await events.dispatch(CacheEvent(operation=operation, key=key, store=store, hit=hit))
     except Exception as exc:
-        await app.error_reporter.report(exc, phase="cache.event")
+        reporter = getattr(app, "error_reporter", None)
+        if reporter is not None:
+            await reporter.report(exc, phase="cache.event")
     finally:
         _in_cache_event.reset(token)
 

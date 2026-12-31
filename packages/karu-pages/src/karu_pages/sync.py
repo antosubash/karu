@@ -44,7 +44,7 @@ from karu_pages.chrome_sync import (
 from karu_pages.components import ComponentRegistry
 from karu_pages.events import ChromeSaved, MenuSaved, PagesImported, SyncedBlockSaved, emit
 from karu_pages.models import Page, PageMenu, SiteChrome, SyncedBlock
-from karu_pages.redirects import clear_redirect_for_slug
+from karu_pages.redirects import clear_redirects_for_slugs
 from karu_pages.settings import Settings
 from karu_pages.snapshots import new_batch_id, prune_snapshots_for_pages, record_snapshot
 from karu_pages.sync_plan import (
@@ -360,6 +360,7 @@ async def _write_site(
             batch_id = batch if planned.updated else None
             snapshots_created = 0
             snapshotted_page_ids: list[int] = []
+            cleared_redirects: list[tuple[str, str]] = []
 
             for entry, diff in zip(entries, planned.diffs, strict=True):
                 if diff.action not in ("create", "update"):
@@ -393,9 +394,7 @@ async def _write_site(
                 apply(page, entry, target_status, published_at)
                 if existing is None:
                     session.add(page)
-                    await clear_redirect_for_slug(
-                        session, locale=entry["locale"], slug=entry["slug"]
-                    )
+                    cleared_redirects.append((entry["locale"], entry["slug"]))
                 else:
                     page.version = (page.version or 1) + 1
                 if key in takeovers:
@@ -405,6 +404,9 @@ async def _write_site(
                         .where(Page.locale == page.locale, Page.id != page.id)
                         .values(is_homepage=False)
                     )
+
+            if cleared_redirects:
+                await clear_redirects_for_slugs(session, cleared_redirects)
 
             planned = await sync_sections(
                 session,

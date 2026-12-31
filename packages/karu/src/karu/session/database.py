@@ -93,8 +93,7 @@ class DatabaseSessionStore:
         ttl = max(0.0, float(lifetime))
         encoded = encode_json_str(data)
         now = clock_timestamp(self._clock)
-        record = {
-            "id": session_id,
+        updates = {
             "user_id": user_index_key(user_id),
             "ip_address": (ip_address or "")[:45] or None,
             "user_agent": user_agent or None,
@@ -105,9 +104,13 @@ class DatabaseSessionStore:
         with without_sticky():  # sessions are read from the primary anyway
             rows = self._db.table(self._table)
             if existing:
-                updated: int = await rows.where("id", session_id).update(record)
+                updated: int = await rows.where("id", session_id).update(updates)
                 return updated > 0
-            await rows.upsert([record], conflict_cols=["id"], update_cols=list(record))
+            await rows.upsert(
+                [{"id": session_id, **updates}],
+                conflict_cols=["id"],
+                update_cols=list(updates),
+            )
         return True
 
     async def destroy(self, session_id: str) -> bool:

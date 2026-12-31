@@ -16,7 +16,11 @@ from karu_pages.blocks import BlockValidationError, validate_blocks
 from karu_pages.chrome_cache import bump_chrome_cache_generation
 from karu_pages.events import SnapshotRestored, emit
 from karu_pages.models import Page, PageSnapshot
-from karu_pages.redirects import clear_redirect_for_slug, record_slug_redirect
+from karu_pages.redirects import (
+    clear_redirect_for_slug,
+    clear_redirects_for_slugs,
+    record_slug_redirect,
+)
 from karu_pages.restore_policy import has_live_copy, keeps_live_version, restored_address
 from karu_pages.settings import Settings
 from karu_pages.snapshots import new_batch_id, prune_snapshots_for_pages, record_snapshot
@@ -153,11 +157,12 @@ async def restore_batch(
 
             restored_slugs: list[str] = []
             unpublished: list[str] = []
+            cleared_redirects: list[tuple[str, str]] = []
             for snapshot, page in resolved:
                 validated = validated_by_id[snapshot.id]
                 if page is not None:
                     _apply_fields_from_snapshot(page, snapshot, validated)
-                    await clear_redirect_for_slug(session, locale=page.locale, slug=page.slug)
+                    cleared_redirects.append((page.locale, page.slug))
                     restored_slugs.append(page.slug)
                     if page.has_unpublished_changes:
                         unpublished.append(page.slug)
@@ -170,6 +175,8 @@ async def restore_batch(
                     )
                     restored_slugs.append(recreated.slug)
 
+            if cleared_redirects:
+                await clear_redirects_for_slugs(session, cleared_redirects)
             await session.flush()
             for page, locale, slug, was_live in moved:
                 if was_live and locale == page.locale and (locale, slug) not in target_keys:

@@ -413,9 +413,21 @@ def test_cookie_to_header_value_matches_simple_cookie() -> None:
     expires = datetime(2030, 5, 1, 12, 30, 0, tzinfo=UTC)
     cases = [
         cookie.new("karu_session", "v1.ArRkTa_tPdLoppHvQ9k90MDLdmXnxNcIjeNVIw6w7O1lysgETg"),
+        cookie.new(
+            "fast_all_attrs",
+            "abc123._-",
+            max_age=7200,
+            expires=expires,
+            domain="example.com",
+            path="/app",
+            secure=False,
+            httponly=False,
+            samesite="strict",
+        ),
+        cookie.new("fast_empty_domain", "tok", domain="", path="", samesite="none", secure=True),
         cookie.new("empty", "", max_age=0, expires=expires, domain="example.com", path="/app"),
         cookie.new("quoted_space", "hello world", secure=False, httponly=False, samesite="strict"),
-        cookie.new("quoted_eq", "abc=123;def", samesite="none", secure=True),
+        cookie.new("quoted_eq", "abc=123;def", samesite="none", secure=True, domain=""),
         cookie.new("quoted_esc", 'a"b\\c', path="", domain=None),
         cookie.new("quoted_unicode", "héllo", max_age=3600),
     ]
@@ -440,6 +452,8 @@ def test_cookie_to_header_value_matches_simple_cookie() -> None:
 
     with pytest.raises(ValueError, match="control"):
         cookie.new("ctrl", "abc", path="/\x07bad").to_header_value()
+    with pytest.raises(ValueError, match="control"):
+        cookie.new("ctrl", "a b", path="/\x07bad").to_header_value()
 
 
 def test_urls_raw_path_signing_duplicates_ignore_rotation_and_route_keys() -> None:

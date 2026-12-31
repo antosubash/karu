@@ -18,7 +18,7 @@ type SameSite = Literal["lax", "strict", "none"]
 FOREVER_MAX_AGE = 400 * 86400
 _VALID_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 # Exact character set http.cookies.SimpleCookie leaves unquoted (_LegalChars).
-_UNQUOTED_VALUE_RE = re.compile(r"^[!#$%&'*+\-.^_`|~:0-9A-Za-z]+$")
+_UNQUOTED_VALUE_RE = re.compile(r"^[!#$%&'*+\-.^_`|~:0-9A-Za-z]+\Z")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _VALID_SAMESITE = frozenset({"lax", "strict", "none"})
 _SAMESITE_CANONICAL = {"lax": "Lax", "strict": "Strict", "none": "None"}
@@ -77,12 +77,16 @@ class Cookie:
             raise ValueError("Cookie with samesite='none' requires secure=True.")
 
     def _to_header_value_quoted(self) -> str:
+        if (self.path and _CONTROL_RE.search(self.path) is not None) or (
+            self.domain and _CONTROL_RE.search(self.domain) is not None
+        ):
+            raise ValueError("Cookie header must not contain control characters.")
         jar = SimpleCookie()
         jar[self.name] = self.value
         morsel = jar[self.name]
         if self.path:
             morsel["path"] = self.path
-        if self.domain is not None:
+        if self.domain:
             morsel["domain"] = self.domain
         if self.max_age is not None:
             morsel["max-age"] = str(self.max_age)
@@ -102,7 +106,7 @@ class Cookie:
         if _UNQUOTED_VALUE_RE.match(self.value) is None:
             return self._to_header_value_quoted()
         parts = [f"{self.name}={self.value}"]
-        if self.domain is not None:
+        if self.domain:
             parts.append(f"Domain={self.domain}")
         if self.expires is not None:
             parts.append(f"expires={format_datetime(ensure_utc(self.expires), usegmt=True)}")

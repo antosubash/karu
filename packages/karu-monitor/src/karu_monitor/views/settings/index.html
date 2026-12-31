@@ -1,0 +1,79 @@
+{% extends "monitor::layout" %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Monitor Settings{% endblock %}
+
+{% block content %}
+{% if in_memory %}
+  <div class="mon-flash mon-flash-warn">
+    Using the in-memory settings store: changes apply immediately in this process but reset on restart.
+    Set <code>SETTINGS_STORE=database</code> and run <code>settings_migration()</code> to persist across restarts and workers.
+  </div>
+{% endif %}
+
+<section class="mon-panel">
+  <h2>Runtime Settings</h2>
+  <p class="mon-muted">All settings below take effect immediately without restarting the application.</p>
+
+  <table class="mon-table">
+    <thead>
+      <tr>
+        <th>Setting</th>
+        <th>Value</th>
+        <th>Default</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr>
+          <td>
+            <strong>{{ row.label }}</strong>
+            <div class="mon-mono mon-muted">{{ row.key }}</div>
+            {% if row.description %}<div class="mon-muted">{{ row.description }}</div>{% endif %}
+          </td>
+          <td>
+            {% if can_manage %}
+              <form method="post" action="{{ row.save_url }}" class="mon-filters">
+                <input type="hidden" name="_token" value="{{ csrf_token }}">
+                {% if row.kind == "bool" %}
+                  <select name="value" class="mon-input">
+                    <option value="true" {% if row.value %}selected{% endif %}>On</option>
+                    <option value="false" {% if not row.value %}selected{% endif %}>Off</option>
+                  </select>
+                {% else %}
+                  <input type="text" name="value" value="{{ row.value }}" class="mon-input">
+                {% endif %}
+                <button type="submit" class="mon-btn mon-btn-primary">Save</button>
+              </form>
+            {% else %}
+              <span class="mon-mono">{{ "On" if row.kind == "bool" and row.value else ("Off" if row.kind == "bool" else row.value) }}</span>
+            {% endif %}
+          </td>
+          <td class="mon-mono mon-muted">{{ row.default_text }}</td>
+          <td>
+            {% if can_manage and row.overridden %}
+              <form method="post" action="{{ row.reset_url }}" class="mon-inline-form">
+                <input type="hidden" name="_token" value="{{ csrf_token }}">
+                <button type="submit" class="mon-btn">Reset</button>
+              </form>
+            {% else %}
+              <span class="mon-muted">{{ "Overridden" if row.overridden else "Default" }}</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if can_manage %}
+<section class="mon-panel">
+  <h2>Maintenance</h2>
+  <p class="mon-muted">Remove all stored monitor entries and tags from the database.</p>
+  <form method="post" action="{{ clear_url }}">
+    <input type="hidden" name="_token" value="{{ csrf_token }}">
+    <button type="submit" class="mon-btn mon-btn-danger">Clear All Recorded Entries</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

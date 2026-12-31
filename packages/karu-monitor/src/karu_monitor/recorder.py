@@ -1,0 +1,244 @@
+"""Per-unit activity buffering, sampling, N+1 detection, and batch persistence."""
+
+from __future__ import annotations
+
+import secrets
+from collections import Counter
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from karu import current_app, db, log, on_finish_for
+from karu.dates import now
+from karu.strings import ulid
+
+from karu_monitor.models import MonitorEntry, MonitorEntryTag
+from karu_monitor.privacy import sanitize_text, scrub_content
+from karu_monitor.settings import RuntimeSettings, read_runtime_settings
+
+__all__ = [
+    "BatchBuffer",
+    "PendingEntry",
+    "current_batch",
+    "ensure_batch",
+    "flush_batch",
+    "is_recording_paused",
+    "recording_paused",
+    "start_batch",
+]
+
+_paused_var: ContextVar[bool] = ContextVar("karu_monitor_paused", default=False)
+_batch_var: ContextVar[BatchBuffer | None] = ContextVar("karu_monitor_batch", default=None)
+_FLUSH_KEY = object()
+_MAX_TAG_LENGTH = 255
+_MAX_SUMMARY_LENGTH = 500
+
+
+@dataclass(slots=True)
+class PendingEntry:
+    """An activity entry buffered in memory until the unit of work finishes."""
+
+    type: str
+    summary: str
+    content: dict[str, Any]
+    status: str | None = None
+    duration_ms: float | None = None
+    family_hash: str | None = None
+    user_id: str | None = None
+    tags: list[str] = field(default_factory=list)
+    occurred_at: datetime = field(default_factory=now)
+    is_error: bool = False
+    is_slow: bool = False
+
+
+@dataclass(slots=True)
+class BatchBuffer:
+    """All entries captured during a single HTTP request, job, command, or scope."""
+
+    batch_id: str = field(default_factory=ulid)
+    entries: list[PendingEntry] = field(default_factory=list)
+    ignored: bool = False
+    flushed: bool = False
+    has_error: bool = False
+    has_slow: bool = False
+    user_id: str | None = None
+    query_count: int = 0
+    query_duration_ms: float = 0.0
+
+    def add(self, entry: PendingEntry) -> None:
+        if self.ignored or self.flushed:
+            return
+        self.entries.append(entry)
+        if entry.is_error:
+            self.has_error = True
+        if entry.is_slow:
+            self.has_slow = True
+
+
+def is_recording_paused() -> bool:
+    """Return True while monitor's own DB reads/writes are executing."""
+    return _paused_var.get()
+
+
+@contextmanager
+def recording_paused() -> Generator[None]:
+    """Suppress monitor watchers inside this context to prevent feedback loops."""
+    token = _paused_var.set(True)
+    try:
+        yield
+    finally:
+        _paused_var.reset(token)
+
+
+def current_batch() -> BatchBuffer | None:
+    """Return the active ``BatchBuffer`` for the current unit of work, if any."""
+    return _batch_var.get()
+
+
+def start_batch(*, ignored: bool = False) -> tuple[BatchBuffer, Any]:
+    """Start a fresh ``BatchBuffer`` for the current unit of work and return ``(batch, token)``."""
+    batch = BatchBuffer(ignored=ignored)
+    token = _batch_var.set(batch)
+    return batch, token
+
+
+def end_batch(token: Any) -> None:  # noqa: ANN401 - ContextVar Token
+    """Reset the active ``BatchBuffer`` context variable."""
+    _batch_var.reset(token)
+
+
+def ensure_batch() -> BatchBuffer | None:
+    """Return the active batch, creating one with an ``on_finish`` flush if inside a UnitScope."""
+    if _paused_var.get():
+        return None
+    batch = _batch_var.get()
+    if batch is not None:
+        return None if batch.ignored else batch
+    if current_app() is None:
+        return None
+    batch = BatchBuffer()
+    _batch_var.set(batch)
+    with suppress(RuntimeError):
+        on_finish_for(_FLUSH_KEY, lambda: flush_batch(batch))
+    return batch
+
+
+def _should_keep_batch(batch: BatchBuffer, cfg: RuntimeSettings) -> bool:
+    if not cfg.recording:
+        return False
+    if cfg.record_errors and batch.has_error:
+        return True
+    if batch.has_slow:
+        return True
+    if cfg.sample_rate >= 1.0:
+        return True
+    if cfg.sample_rate <= 0.0:
+        return False
+    return (secrets.randbelow(10_000) / 10_000.0) < cfg.sample_rate
+
+
+def _apply_thresholds_and_filter(batch: BatchBuffer, cfg: RuntimeSettings) -> list[PendingEntry]:
+    """Filter disabled watchers, evaluate slow/N+1 flags, and backfill batch user_id."""
+    query_hashes: Counter[str] = Counter(
+        e.family_hash for e in batch.entries if e.type == "query" and e.family_hash
+    )
+    n_plus_one_hashes = {
+        h for h, count in query_hashes.items() if count >= cfg.n_plus_one_threshold
+    }
+
+    kept: list[PendingEntry] = []
+    for entry in batch.entries:
+        if entry.type == "request" and not cfg.watch_requests:
+            continue
+        if entry.type == "query" and not cfg.watch_queries:
+            continue
+        if entry.type == "exception" and not cfg.watch_exceptions:
+            continue
+
+        if entry.user_id is None and batch.user_id is not None:
+            entry.user_id = batch.user_id
+
+        if entry.type == "request" and entry.duration_ms is not None:
+            if entry.duration_ms >= cfg.slow_request_ms:
+                entry.is_slow = True
+                batch.has_slow = True
+                if "slow" not in entry.tags:
+                    entry.tags.append("slow")
+        elif entry.type == "query":
+            if entry.duration_ms is not None and entry.duration_ms >= cfg.slow_query_ms:
+                entry.is_slow = True
+                batch.has_slow = True
+                if "slow" not in entry.tags:
+                    entry.tags.append("slow")
+            if entry.family_hash and entry.family_hash in n_plus_one_hashes:
+                entry.is_slow = True
+                batch.has_slow = True
+                entry.content["n_plus_one"] = True
+                entry.content["duplicate_count"] = query_hashes[entry.family_hash]
+                if "n+1" not in entry.tags:
+                    entry.tags.append("n+1")
+
+        kept.append(entry)
+    return kept
+
+
+async def flush_batch(batch: BatchBuffer | None = None) -> int:
+    """Persist buffered entries for ``batch`` in a single transaction.
+
+    Never raises: storage errors are logged so monitoring never breaks user requests.
+    """
+    target = batch if batch is not None else _batch_var.get()
+    if target is None or target.ignored or target.flushed or not target.entries:
+        return 0
+    target.flushed = True
+    if current_app() is None:
+        return 0
+
+    with recording_paused():
+        try:
+            cfg = await read_runtime_settings()
+            entries = _apply_thresholds_and_filter(target, cfg)
+            if not entries or not _should_keep_batch(target, cfg):
+                return 0
+
+            entry_models: list[MonitorEntry] = []
+            tag_models: list[MonitorEntryTag] = []
+            for item in entries:
+                entry_id = ulid()
+                scrubbed = scrub_content(item.content, max_bytes=cfg.max_payload_bytes)
+                if not isinstance(scrubbed, dict):
+                    scrubbed = {"value": scrubbed}
+                entry_models.append(
+                    MonitorEntry(
+                        id=entry_id,
+                        batch_id=target.batch_id,
+                        family_hash=item.family_hash,
+                        type=item.type[:32],
+                        status=item.status[:32] if item.status else None,
+                        duration_ms=item.duration_ms,
+                        user_id=item.user_id[:255] if item.user_id else None,
+                        summary=sanitize_text(item.summary, max_bytes=_MAX_SUMMARY_LENGTH),
+                        content=scrubbed,
+                        occurred_at=item.occurred_at,
+                    )
+                )
+                seen_tags: set[str] = set()
+                if item.user_id:
+                    item.tags.append(f"user:{item.user_id}")
+                for raw_tag in item.tags:
+                    cleaned_tag = sanitize_text(raw_tag.strip(), max_bytes=_MAX_TAG_LENGTH)
+                    if cleaned_tag and cleaned_tag not in seen_tags:
+                        seen_tags.add(cleaned_tag)
+                        tag_models.append(MonitorEntryTag(entry_id=entry_id, tag=cleaned_tag))
+
+            async with db.session() as session:
+                session.add_all(entry_models)
+                if tag_models:
+                    session.add_all(tag_models)
+            return len(entry_models)
+        except Exception as exc:
+            log.warning("monitor.flush_failed", error=f"{type(exc).__name__}: {exc}")
+            return 0

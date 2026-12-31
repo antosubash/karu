@@ -1,0 +1,51 @@
+{% extends "monitor::layout" %}
+{% block title %}SQL Queries{% endblock %}
+{% block heading %}SQL Queries{% endblock %}
+
+{% block content %}
+<form method="get" action="{{ nav.queries }}" class="mon-filters">
+  <input type="text" name="q" value="{{ search }}" placeholder="Search SQL..." class="mon-input">
+  <select name="tag" class="mon-input">
+    <option value="">All queries</option>
+    <option value="slow" {% if active_tag == "slow" %}selected{% endif %}>Slow</option>
+    <option value="n+1" {% if active_tag == "n+1" %}selected{% endif %}>N+1 / Duplicate</option>
+    <option value="error" {% if active_tag == "error" %}selected{% endif %}>Failed</option>
+    <option value="write" {% if active_tag == "write" %}selected{% endif %}>Writes</option>
+  </select>
+  <button type="submit" class="mon-btn mon-btn-primary">Filter</button>
+  {% if search or active_tag %}
+    <a href="{{ nav.queries }}" class="mon-btn">Reset</a>
+  {% endif %}
+</form>
+
+<section class="mon-panel">
+  {% if entries %}
+    <table class="mon-table">
+      <thead>
+        <tr>
+          <th>Normalized SQL</th>
+          <th>Duration</th>
+          <th>Tags</th>
+          <th>Occurred</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in entries %}
+          <tr>
+            <td class="mon-mono"><a href="{{ route_url('queries.show', entry.id) }}">{{ entry.summary }}</a></td>
+            <td class="mon-mono">{{ "%.2f ms"|format(entry.duration_ms or 0) }}</td>
+            <td>
+              {% for t in tags_by_id.get(entry.id, []) %}
+                <span class="mon-badge {% if t in ('slow', 'n+1') %}mon-badge-warn{% elif t == 'error' %}mon-badge-err{% else %}mon-badge-muted{% endif %}">{{ t }}</span>
+              {% endfor %}
+            </td>
+            <td class="mon-muted">{{ entry.occurred_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="mon-muted">No matching SQL queries found.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "monitor::layout" %}
+{% block title %}Exceptions{% endblock %}
+{% block heading %}Exceptions{% endblock %}
+
+{% block content %}
+<section class="mon-panel">
+  {% if groups %}
+    <table class="mon-table">
+      <thead>
+        <tr>
+          <th>Exception</th>
+          <th>Occurrences</th>
+          <th>Location</th>
+          <th>Last Seen</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for group in groups %}
+          <tr>
+            <td class="mon-mono"><a href="{{ route_url('exceptions.show', group.latest_id) }}">{{ group.summary }}</a></td>
+            <td><span class="mon-badge mon-badge-err">{{ group.count }}</span></td>
+            <td class="mon-mono mon-muted">{{ group.location or "—" }}</td>
+            <td class="mon-muted">{{ group.last_seen }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="mon-muted">No exceptions recorded.</p>
+  {% endif %}
+</section>
+{% endblock %}

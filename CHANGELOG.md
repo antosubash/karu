@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Karu** are documented in this file. That includes the `karu-admin`, `karu-content`, `karu-pages` and `karu-teams` packages, which share the same version.
+All notable changes to **Karu** are documented in this file. That includes the `karu-admin`, `karu-content`, `karu-monitor`, `karu-pages` and `karu-teams` packages, which share the same version.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Monitor (`karu-monitor`):** a new optional first-party package (`MonitorPackage`) for in-app activity inspection and health monitoring. Phase 1 captures correlated HTTP requests, SQL queries (with slow query and N+1 duplicate-query detection), and grouped exceptions with scrubbed stack traces, served via a server-rendered UI at `/monitor` (fail-closed outside `APP_ENV=local` unless `can_view` is configured), live runtime settings on `karu.settings` at `/monitor/settings`, and CLI commands (`monitor:prune`, `monitor:clear`, `monitor:pause`, `monitor:resume`).
 - **CSRF (`ValidateCSRFToken`):** added `origin_only=True` and `allow_same_site=True` options so stateless routes can validate `Sec-Fetch-Site` (with single-`Origin` header fallback when Fetch Metadata is omitted) without requiring `StartSession` or setting cookies.
 - **HTTP / Proxies:** `TRUSTED_HEADERS` (`ServerConfig.trusted_headers`) and `Proxies.with_headers(*headers)` to restrict which `X-Forwarded-*` / `Forwarded` headers are trusted (stripping unlisted forwarded headers before reading and failing fast on unknown header names at startup).
 - **Vite:** `ASSET_URL` (`AppConfig.asset_url`, `Vite(..., asset_url=...)`) to prefix built Vite scripts, stylesheets, and module preloads with a CDN base URL while keeping local HMR dev server precedence.

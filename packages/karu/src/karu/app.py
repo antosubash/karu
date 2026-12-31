@@ -172,6 +172,7 @@ class App(
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations
         self.seeders: tuple[Any, ...] = seeders
+        self.verify_scenarios: tuple[Any, ...] = tuple(registrar.verify_scenario_items)
         self._query_listeners: tuple[Any, ...] = query_listeners
         self._db: Any = opts.db
         self._owns_db: bool = False

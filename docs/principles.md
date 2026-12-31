@@ -109,6 +109,7 @@ The rules for each kind of file are in the `building-modules` skill, and `contra
 | Rows of several tenants | The app filters each query | `orm.TenantOwned` limits the statements of a session, and refuses those it can't limit | A forgotten filter would show one customer the data of another |
 | Lost connections | Retries reads and writes once | Retries safe reads, and writes only when marked idempotent | A retried write can be applied twice |
 | File size | Split by responsibility, not line count | Split by responsibility, with a tested limit of about 600 lines | Keeps modules reviewable |
+| Application verification | Structural tests and manual checks | Built-in `karu.verify` (`python main.py verify`) probing migrations, route refs, CSRF/auth/verified guards, links, and edge-case boundaries | Gives developers and coding agents fast, independent runtime evidence beyond self-written tests |
 
 ## Credit
 

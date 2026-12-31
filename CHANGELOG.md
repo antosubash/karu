@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
 - **Runtime settings:** `karu.settings.get()`, `set()`, `reset()`, `SettingsManager`, and `SettingsFake` now accept `Setting[T]` objects in addition to string keys, preserving the setting's value type for static type checkers.
+- **Framework verification (`karu.verify`):** built-in `python main.py verify` command (`--manifest`, `--browser`, `--report`, `--no-report`, `--json`, `--no-structure`, `--strict`) and `verify_app()` / `assert_verified()` helpers that run fresh migrations, `contract_app_structure`, static `route(...)` reference checks, CSRF/auth/verified-email/guest-only guard probes, internal link/asset crawling across guest and authenticated actors, bad-parameter / empty-payload boundary checks, optional Playwright browser checks (console/JS/network errors, broken images, horizontal overflow, desktop/mobile screenshots) with self-contained HTML reports, `Options(verify=VerifyConfig(...))` opt-outs, and `VerifyScenario` hooks (both app-level and via `Registrar.verify_scenarios(...)`).
 
 ### Changed
 

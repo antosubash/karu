@@ -86,3 +86,7 @@ Verify parity across SQLite, PostgreSQL, Redis, storage, mail, queue, auth, and 
 - Storage, mail, notification, hash, auth, features, search, workflows & AI: `contract_disk_operations`, `contract_mail_transport`, `contract_notification_channel`, `contract_hasher`, `contract_users_provider`, `contract_feature_store`, `contract_search_engine`, `contract_workflow_store`, `contract_conversation_store`
 - Structure: `contract_app_structure` (used by `tests/test_standards.py`), `contract_package` (for `karu-*` packages)
 - Broadcast & multi-node: `contract_broadcast_driver`, `contract_broadcast_presence`, `contract_broadcast_history`, `contract_cross_node_shared_state`
+
+## Framework Verification (`karu.verify`)
+
+After implementing a feature, run `uv run python main.py verify --manifest` (add `--browser` for Playwright console/network/overflow checks and desktop/mobile screenshots in `storage/verify/index.html`, or call `await assert_verified(create_options())` in tests) to verify migrations, module structure, static `route(...)` references, CSRF/auth/verified-email guards, internal links/assets, and empty/malformed payload & bad-parameter boundaries in an isolated database. Fix any reported errors before finishing, and pass `--json` for machine-readable output or configure intentional opt-outs and `VerifyScenario` checks on `Options(verify=VerifyConfig(...))` (or `registrar.verify_scenarios(...)` in packages).

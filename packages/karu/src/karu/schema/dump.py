@@ -124,5 +124,5 @@ async def load_schema_dump(db: DB, sql: str) -> None:
             if stmt.strip():
                 await conn.exec_driver_sql(stmt, execution_options={"no_parameters": True})
 
-    await db._run_write(_run, sql_hint="LOAD SCHEMA DUMP")
+    await db._run_write(_run, sql_hint="LOAD SCHEMA DUMP", undo_on_error=True)
     db.forget_column_types()

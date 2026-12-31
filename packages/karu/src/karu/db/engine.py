@@ -99,17 +99,19 @@ def _configure_idle_pre_ping(
     dialect: Any = sync_engine.dialect
 
     @event.listens_for(sync_engine, "checkin")
-    def _on_checkin(dbapi_conn: Any, connection_record: Any) -> None:
+    def _on_checkin(_dbapi_conn: Any, connection_record: Any) -> None:
         connection_record.info["karu_checkin_at"] = clock()
+
+    @event.listens_for(sync_engine, "reset")
+    def _on_reset(dbapi_conn: Any, _connection_record: Any, reset_state: Any) -> None:
+        if not reset_state.asyncio_safe or reset_state.terminate_only:
+            return
         # With pool_reset_on_return=None on PostgreSQL, only roll back when a transaction
         # is actually open (psycopg TransactionStatus.IDLE == 0); avoids a no-op async switch.
         driver = getattr(dbapi_conn, "driver_connection", None)
         info = getattr(driver, "info", None)
         if info is not None and info.transaction_status != 0:
-            try:
-                dbapi_conn.rollback()
-            except Exception as exc:
-                connection_record.invalidate(exc)
+            dbapi_conn.rollback()
 
     @event.listens_for(sync_engine, "checkout")
     def _on_checkout(dbapi_conn: Any, connection_record: Any, _connection_proxy: Any) -> None:

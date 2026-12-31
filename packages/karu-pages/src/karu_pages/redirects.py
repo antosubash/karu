@@ -111,7 +111,9 @@ async def clear_redirects_for_slugs(
     session: AsyncSession,
     targets: list[tuple[str, str]],
 ) -> None:
-    """Delete redirects originating at any ``(locale, slug)`` pair in a single query."""
+    """Delete redirects originating at any ``(locale, slug)`` pair in batched queries."""
+    from itertools import batched
+
     pairs = sorted({(locale, slug) for locale, slug in targets if slug})
     if not pairs:
         return
@@ -122,11 +124,14 @@ async def clear_redirects_for_slugs(
     by_locale: dict[str, list[str]] = {}
     for locale, slug in pairs:
         by_locale.setdefault(locale, []).append(slug)
-    conditions = [
-        sa.and_(PageRedirect.locale == locale, PageRedirect.from_slug.in_(slugs))
-        for locale, slugs in by_locale.items()
-    ]
-    await session.execute(sa.delete(PageRedirect).where(sa.or_(*conditions)))
+    for locale, slugs in by_locale.items():
+        for chunk in batched(slugs, 500):
+            await session.execute(
+                sa.delete(PageRedirect).where(
+                    PageRedirect.locale == locale,
+                    PageRedirect.from_slug.in_(chunk),
+                )
+            )
 
 
 async def redirect_target(

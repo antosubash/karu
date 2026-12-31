@@ -85,6 +85,7 @@ class Registrar:
         self.feature_items: dict[str, Any] = {}
         self.setting_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
+        self.verify_scenario_items: list[Any] = []
         self.startup_hooks: list[Hook] = []
         self.shutdown_hooks: list[Hook] = []
         self._hook_owner: type[Any] | None = None
@@ -354,6 +355,21 @@ class Registrar:
             )
             return
         self.channel_items.append((pattern.strip(), fn))
+
+    def verify_scenarios(self, *scenarios: Any) -> None:
+        """Register ``VerifyScenario`` checks contributed by a package."""
+        for scenario in scenarios:
+            name = getattr(scenario, "name", None)
+            run_fn = getattr(scenario, "run", None)
+            if not isinstance(name, str) or not name.strip() or not callable(run_fn):
+                self.problems.append(
+                    TypeError(
+                        "verify_scenarios() expects objects with a non-empty 'name' and "
+                        f"callable 'run', got {scenario!r}."
+                    )
+                )
+                continue
+            self.verify_scenario_items.append(scenario)
 
     def on_startup(self, fn: Callable[[], Any]) -> None:
         """Register a sync or async hook run in registration order inside an app UnitScope.

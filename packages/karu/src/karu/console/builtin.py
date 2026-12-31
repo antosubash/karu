@@ -352,6 +352,7 @@ def default_commands() -> tuple[Command, ...]:
         SettingsResetCommand,
         SettingsSetCommand,
     )
+    from karu.verify.command import VerifyCommand
     from karu.view.commands import VendorPublishCommand
     from karu.workflow.commands import (
         WorkflowCancelCommand,
@@ -366,6 +367,7 @@ def default_commands() -> tuple[Command, ...]:
         *standalone_commands(),
         RouteListCommand(),
         OpenAPIExportCommand(),
+        VerifyCommand(),
         ServeCommand(),
         ReverbStartCommand(),
         VendorPublishCommand(),

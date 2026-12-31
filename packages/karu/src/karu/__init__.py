@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         testing,
         tracing,
         urls,
+        verify,
         web,
         workflow,
     )
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from karu.package import Package, Registrar, builder
     from karu.runner import run
     from karu.tracing import OTelConfig
+    from karu.verify import VerifyConfig
 
 from karu.background import background
 from karu.once import once, once_for
@@ -76,6 +78,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "testing",
         "tracing",
         "urls",
+        "verify",
         "web",
         "workflow",
     }
@@ -95,6 +98,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "SecretStr": ("karu._internal.json", "SecretStr"),
     "ShutdownError": ("karu._internal.errors", "ShutdownError"),
     "StartupError": ("karu._internal.errors", "StartupError"),
+    "VerifyConfig": ("karu.verify.types", "VerifyConfig"),
     "builder": ("karu.package", "builder"),
     "current_app": ("karu._internal.scope", "current_app"),
     "current_unit": ("karu._internal.scope", "current_unit"),
@@ -119,6 +123,7 @@ __all__ = [
     "SecretStr",
     "ShutdownError",
     "StartupError",
+    "VerifyConfig",
     "__version__",
     "ai",
     "background",
@@ -154,6 +159,7 @@ __all__ = [
     "testing",
     "tracing",
     "urls",
+    "verify",
     "web",
     "workflow",
 ]

@@ -36,6 +36,7 @@ Every command supports:
 | `reverb:start` | `[--host=<host>] [--port=<port>] [--path=/ws] [--reload]` | Run standalone Reverb WebSocket server (default port `8080`) |
 | `route:list` | `[--json] [-v\|--verbose]` | List compiled HTTP/WebSocket routes (`-v` prints middleware names) |
 | `openapi:export` | `[-o\|--output=<path>] [--title=<t>] [--version=<v>]` | Export OpenAPI 3.1 JSON spec offline |
+| `verify` | `[--manifest] [--browser] [--report=<path>] [--no-report] [--json] [--no-structure] [--strict]` | Verify migrations, structure, route refs, auth/CSRF guards, links, boundaries, and optional browser snapshots |
 | `event:list` | — | List registered event listeners |
 | `vendor:publish` | `[--namespace=<ns>] [--force]` | Publish package views and static assets into the app |
 | `cache:clear` | `[store]` | Flush a cache store (default store if omitted) |

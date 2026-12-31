@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from karu.search.types import SearchEngine
     from karu.settings.types import Setting, SettingStore
     from karu.tracing.otel import OTelConfig
+    from karu.verify.types import VerifyConfig
     from karu.view.engine import ViewEngine
     from karu.workflow.store import WorkflowStore
 
@@ -140,3 +141,4 @@ class Options:
     ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None
     settings: Sequence[Setting[Any]] = ()
     settings_store: SettingStore | Callable[[Any], SettingStore] | None = None
+    verify: VerifyConfig | None = None

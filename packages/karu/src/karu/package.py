@@ -88,6 +88,7 @@ class Registrar:
         self.verify_scenario_items: list[Any] = []
         self.startup_hooks: list[Hook] = []
         self.shutdown_hooks: list[Hook] = []
+        self.readiness_checks: dict[str, Callable[[], Any]] = {}
         self._hook_owner: type[Any] | None = None
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
@@ -394,6 +395,31 @@ class Registrar:
         owner = self._hook_owner
         follows_startup = any(h.owner is owner for h in self.startup_hooks)
         self.shutdown_hooks.append(Hook(fn, owner if follows_startup else None))
+
+    def readiness_check(self, name: str, fn: Callable[[], Any]) -> None:
+        """Register a named sync or async check included in the ``/ready`` probe.
+
+        ``fn`` runs inside an app ``UnitScope`` and returns ``True`` / ``"ok"`` when ready, or
+        ``False`` / another status string (e.g. ``"loading"``, ``"error"``) when not ready.
+        """
+        clean = name.strip() if isinstance(name, str) else ""
+        if not clean:
+            self.problems.append(ValueError("readiness_check name must be a non-empty string."))
+            return
+        if clean in ("db", "migrations", "redis"):
+            self.problems.append(
+                ValueError(f"readiness_check name {clean!r} is reserved for built-in probes.")
+            )
+            return
+        if clean in self.readiness_checks:
+            self.problems.append(ValueError(f"Duplicate readiness_check name {clean!r}."))
+            return
+        if not callable(fn):
+            self.problems.append(
+                TypeError(f"readiness_check {clean!r} hook must be callable, got {fn!r}.")
+            )
+            return
+        self.readiness_checks[clean] = fn
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

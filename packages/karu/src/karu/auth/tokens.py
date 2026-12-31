@@ -100,6 +100,83 @@ async def create_api_tokens_table(
     await schema.create(name, _columns)
 
 
+@dataclass(frozen=True, slots=True)
+class _TokenUserJoinSpec:
+    """Pre-built Core LEFT JOIN query fetching an API token and its ``ModelUsers`` row at once."""
+
+    model_spec: Any
+    stmt: Any
+    user_cols: tuple[tuple[str, str], ...]
+    pk_alias: str
+
+
+_TOKEN_COL_NAMES = ("id", "name", "scopes", "user_id", "created_at", "expires_at", "last_used_at")
+
+
+def _build_token_user_join(table_name: str, users: Any, db: DB) -> _TokenUserJoinSpec | None:
+    """Return a single-query Core join spec for simple ``ModelUsers`` models, or ``None``."""
+    from karu.auth.users import ModelUsers
+
+    if not isinstance(users, ModelUsers):
+        return None
+    try:
+        if users._resolve_db() is not db:
+            return None
+    except Exception:
+        return None
+
+    import sqlalchemy as sa
+
+    from karu.orm._records import single_table_spec
+
+    model_spec = single_table_spec(users.model)
+    if model_spec is None:
+        return None
+
+    tok_table = sa.table(
+        table_name,
+        *(sa.column(name) for name in _TOKEN_COL_NAMES),
+        sa.column("token_hash"),
+    )
+
+    select_cols: list[Any] = [
+        tok_table.c[name].label(f"__karu_t_{name}") for name in _TOKEN_COL_NAMES
+    ]
+    user_cols: list[tuple[str, str]] = []
+    pk_alias = ""
+    for attr_key, col in model_spec.columns:
+        alias = f"__karu_u_{attr_key}"
+        select_cols.append(col.label(alias))
+        user_cols.append((attr_key, alias))
+        if col is model_spec.pk_col:
+            pk_alias = alias
+
+    if not pk_alias:
+        return None
+
+    stmt = (
+        sa.select(*select_cols)
+        .select_from(
+            tok_table.outerjoin(model_spec.table, model_spec.pk_col == tok_table.c.user_id)
+        )
+        .where(tok_table.c.token_hash == sa.bindparam("token_hash"))
+        .limit(1)
+    )
+    return _TokenUserJoinSpec(
+        model_spec=model_spec,
+        stmt=stmt,
+        user_cols=tuple(user_cols),
+        pk_alias=pk_alias,
+    )
+
+
+def _hydrate_user(spec: _TokenUserJoinSpec, row: Mapping[str, Any]) -> Any:
+    """Hydrate a detached ORM user instance from a Core row mapping without an AsyncSession."""
+    from karu.orm._records import hydrate_detached
+
+    return hydrate_detached(spec.model_spec, row, spec.user_cols)
+
+
 class ApiTokens:
     """Creates, finds and revokes API tokens. ``app.api_tokens`` is the one for the app's users."""
 
@@ -109,6 +186,7 @@ class ApiTokens:
         self._db = db
         self._users = users
         self._table = validate_identifier(table)
+        self._join_spec: _TokenUserJoinSpec | object | None = _UNSET
 
     def _query(self) -> Query:
         # A revoked token must stop working at once, so never ask a replica.
@@ -190,16 +268,72 @@ class ApiTokens:
         token = _from_row(row)
         return token if token.expires_at is None or now() < token.expires_at else None
 
+    def _resolve_join_spec(self) -> _TokenUserJoinSpec | None:
+        if self._join_spec is _UNSET:
+            self._join_spec = _build_token_user_join(self._table, self._users, self._db)
+        return self._join_spec if isinstance(self._join_spec, _TokenUserJoinSpec) else None
+
+    async def _find_with_user(self, plain_text: str) -> tuple[ApiToken, Any] | None:
+        spec = self._resolve_join_spec()
+        if spec is None:
+            return None
+        params = {"token_hash": _hash(plain_text)}
+
+        async def _run(conn: Any) -> Mapping[str, Any] | None:
+            result = await conn.execute(spec.stmt, params)
+            return result.mappings().first()
+
+        try:
+            row = await self._db._run_read(
+                _run,
+                sql_hint=spec.stmt,
+                params_hint=params,
+                force_writer=True,
+                retry_safe=True,
+            )
+        except DBError:
+            # E.g. program-only api_tokens table without user_id, or missing table: disable the
+            # join fast path and let the standard path run (with its migration hint).
+            self._join_spec = None
+            return None
+
+        if row is None:
+            return None
+        token_row = {name: row[f"__karu_t_{name}"] for name in _TOKEN_COL_NAMES}
+        token = _from_row(token_row)
+        if token.expires_at is not None and now() >= token.expires_at:
+            return None
+        if token.user_id is None:
+            return token, token
+        if row[spec.pk_alias] is None:
+            return None
+        return token, _hydrate_user(spec, row)
+
     async def authenticate(self, request: Request) -> Any | None:
         """Return whom the request's bearer token acts for: its user, or the token itself.
 
         This is what ``via(app_tokens.authenticate)`` and ``via(api_token)`` sign in with.
         """
         plain_text = request.bearer_token()
-        token = None if plain_text is None else await self.find(plain_text)
+        if plain_text is None:
+            return None
+
+        spec = self._resolve_join_spec()
+        if spec is not None:
+            matched = await self._find_with_user(plain_text)
+            if self._join_spec is not None:
+                if matched is None:
+                    return None
+                token, principal = matched
+                await self._note_use(token)
+                if (unit := current_unit()) is not None:
+                    unit.set_extra(AUTH_TOKEN_SCOPE_KEY, token)
+                return principal
+
+        token = await self.find(plain_text)
         if token is None:
             return None
-        principal: Any = token
+        principal = token
         if token.user_id is not None:
             principal = await self._find_user(token.user_id)
             if principal is None:

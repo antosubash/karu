@@ -413,3 +413,14 @@ async def test_workflow_queue_default_and_subclass_override() -> None:
             assert await mem_queue.size("priority") == 1
     finally:
         await app.close()
+
+
+def test_db_pool_env_config_and_validation() -> None:
+    cfg = from_env(read_testing_env({"DB_POOL_SIZE": "25", "DB_MAX_OVERFLOW": "0"}))
+    assert cfg.database.pool_size == 25
+    assert cfg.database.max_overflow == 0
+
+    with pytest.raises(StartupError, match="DB_POOL_SIZE"):
+        App(Options(env=read_testing_env({"DB_POOL_SIZE": "0"})))
+    with pytest.raises(StartupError, match="DB_MAX_OVERFLOW"):
+        App(Options(env=read_testing_env({"DB_MAX_OVERFLOW": "-1"})))

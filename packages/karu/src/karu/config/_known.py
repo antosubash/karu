@@ -16,6 +16,8 @@ KNOWN_SETTINGS = frozenset(
         "CACHE_DRIVER",
         "CACHE_URL",
         "CORS_ALLOWED_ORIGINS",
+        "DB_MAX_OVERFLOW",
+        "DB_POOL_SIZE",
         "DB_READ_URLS",
         "DB_URL",
         "FEATURE_STORE",

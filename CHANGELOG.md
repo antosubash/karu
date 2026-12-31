@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Database:** `DB_POOL_SIZE` (minimum `1`, default `10`) and `DB_MAX_OVERFLOW` (minimum `0`, default `20`) environment variables to configure SQLAlchemy's connection pool in deployment without custom `Options(config=...)` wiring.
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.
 - **Runtime settings:** `karu.settings.get()`, `set()`, `reset()`, `SettingsManager`, and `SettingsFake` now accept `Setting[T]` objects in addition to string keys, preserving the setting's value type for static type checkers.
 
 ### Changed
 
+- **Database:** raised default `DatabaseConfig.pool_size` from `5` to `10` and `max_overflow` from `10` to `20`, and stopped internal `SELECT`-only ORM lookups (`find_by`, `find_by_key`, `read_in_batches`) from toggling `SET default_transaction_read_only` on shared primary PostgreSQL pools.
+- **Authentication:** `ApiTokens.authenticate()` now resolves standard single-table `ModelUsers` tokens and users in a single SQLAlchemy Core `LEFT JOIN` query instead of two pool checkouts and an ORM `AsyncSession`.
 - **OpenAPI:** `/openapi.json` now defaults `servers` to `APP_URL` when `OpenAPIConfig.servers` is omitted, so generated Scalar/Swagger examples include a runnable host URL; `karu new --api` also annotates its scaffolded `/api/ping` and `/api/current-token` handlers with `@openapi(response=...)`.
 
 ### Fixed

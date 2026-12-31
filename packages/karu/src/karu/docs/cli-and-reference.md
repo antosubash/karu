@@ -146,6 +146,8 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 | --- | --- | --- |
 | `DB_URL` | `"sqlite+aiosqlite:///storage/karu.db"` | Relative SQLite paths resolve against `base_path` |
 | `DB_READ_URLS` | `""` | Comma-separated read replica URLs |
+| `DB_POOL_SIZE` | `10` | Base connection pool size for PostgreSQL (minimum `1`) |
+| `DB_MAX_OVERFLOW` | `20` | Extra connections allowed above `DB_POOL_SIZE` (minimum `0`) |
 | `REDIS_URL` | `""` | Default Redis URL (`karu[redis]`) |
 | `CACHE_DRIVER` / `CACHE_URL` | `"memory"` / `""` | `memory`, `database`, `file`, `failover`, `discard`, `redis`; optional Redis URL override |
 | `SESSION_DRIVER` / `SESSION_SECURE_COOKIE` | `"cookie"` / `true` | `cookie`, `database`, `memory`, `file`, `redis`; set `false` for local HTTP |

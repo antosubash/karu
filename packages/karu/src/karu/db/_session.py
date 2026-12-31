@@ -85,7 +85,9 @@ def _on_end(session: _KaruSession, transaction: SessionTransaction) -> None:
 
 
 @contextlib.asynccontextmanager
-async def open_session(db: Any, *, read_only: bool) -> AsyncGenerator[AsyncSession]:
+async def open_session(
+    db: Any, *, read_only: bool, enforce_readonly: bool = True
+) -> AsyncGenerator[AsyncSession]:
     """Yield a session in the open transaction, or in one of its own."""
     # An in-memory SQLite database has one connection, so its sessions always share it.
     fresh_read = (
@@ -94,23 +96,28 @@ async def open_session(db: Any, *, read_only: bool) -> AsyncGenerator[AsyncSessi
         and not is_sqlite_memory(unquote(str(db.primary_engine.url)))
     )
     if fresh_read:
-        async with _read_connection(db) as tx, _bind_readonly(tx) as session:
+        async with (
+            _read_connection(db, enforce_readonly=enforce_readonly) as tx,
+            _bind_readonly(tx) as session,
+        ):
             yield session
         return
 
     with contextlib.suppress(_RolledBackError):
         async with (
             db.transaction() as tx,
-            _refuse_writes(tx) if read_only else contextlib.nullcontext(),
+            _refuse_writes(tx) if (read_only and enforce_readonly) else contextlib.nullcontext(),
             _bind(tx) as session,
         ):
             yield session
 
 
 @contextlib.asynccontextmanager
-async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
+async def _read_connection(
+    db: Any, *, enforce_readonly: bool = True
+) -> AsyncGenerator[TransactionScope]:
     engine, is_replica = db._select_engine(is_write=False, force_writer=False)
-    conn = await open_connection(engine, db.dialect.name, read_only=True)
+    conn = await open_connection(engine, db.dialect.name, read_only=enforce_readonly)
     try:
         if db.dialect.name == "postgresql" and hasattr(conn, "execution_options"):
             tx_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")

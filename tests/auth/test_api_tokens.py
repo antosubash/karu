@@ -558,3 +558,20 @@ async def test_commands_manage_tokens(client: TestClient, monkeypatch: pytest.Mo
     assert (await console.run("token:create", "t", "--scope=*", "--user=404")).exit_code == 1
     assert (await console.run("token:create", "t", "--scope=a b")).exit_code == 1
     assert (await console.run("token:create", "t")).exit_code == 2
+
+
+async def test_authenticate_joins_model_user_in_single_query(client: TestClient) -> None:
+    ada = await _add(client.app.db, Person(email="ada@join.test"))
+    created = await client.app.api_tokens.create("joined", user=ada, scopes=["*"])
+
+    # Warm up once so last_used_at is recorded within the 1-minute debounce window.
+    first = await client.get("/me", headers=_bearer(created.plain_text))
+    first.assert_ok().assert_json({"id": ada.id, "kind": "Person", "token": "joined"})
+
+    queries: list[str] = []
+    client.app.db.on_query(lambda event: queries.append(event.sql))
+
+    second = await client.get("/me", headers=_bearer(created.plain_text))
+    second.assert_ok().assert_json({"id": ada.id, "kind": "Person", "token": "joined"})
+    assert len(queries) == 1
+    assert "JOIN" in queries[0].upper()

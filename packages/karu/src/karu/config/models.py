@@ -153,8 +153,8 @@ class DatabaseConfig:
     url: SecretStr = field(default_factory=lambda: SecretStr("sqlite+aiosqlite:///storage/karu.db"))
     read_urls: tuple[SecretStr, ...] = ()
     sticky: bool = True
-    pool_size: int = 5
-    max_overflow: int = 10
+    pool_size: int = 10
+    max_overflow: int = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +270,22 @@ def _tracing_headers(env: Env) -> dict[str, str]:
     return headers
 
 
+def _positive_int(env: Env, key: str, default: int) -> int:
+    value = env.int_(key, default)
+    if value < 1:
+        env.report(f"{key} must be at least 1, got {value}.")
+        return default
+    return value
+
+
+def _non_negative_int(env: Env, key: str, default: int) -> int:
+    value = env.int_(key, default)
+    if value < 0:
+        env.report(f"{key} must be 0 or greater, got {value}.")
+        return default
+    return value
+
+
 def from_env(env: Env) -> Config:
     """Build a Config from deployment environment variables, collecting parse errors on env."""
     base = Config()
@@ -327,8 +343,8 @@ def from_env(env: Env) -> Config:
                 SecretStr(anchor_sqlite_url(u, env.root)) for u in env.list_("DB_READ_URLS")
             ),
             sticky=base.database.sticky,
-            pool_size=base.database.pool_size,
-            max_overflow=base.database.max_overflow,
+            pool_size=_positive_int(env, "DB_POOL_SIZE", base.database.pool_size),
+            max_overflow=_non_negative_int(env, "DB_MAX_OVERFLOW", base.database.max_overflow),
         ),
         cache=CacheConfig(
             driver=env.string("CACHE_DRIVER", base.cache.driver),

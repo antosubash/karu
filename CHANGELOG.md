@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Hybrid & batch vector search (`karu.search`, `karu.ai`):** added `BatchEmbedder` (`embed_documents=`) and `dimensions=` validation to `PgVectorSearchEngine` (plus `ai.batch_embedder()`), optional `index="hnsw" | "ivfflat"` and `metric=` support on `pgvector_documents_migration()` / `create_pgvector_documents_table()`, and pre-filtered Reciprocal Rank Fusion (`SearchQuery(mode="hybrid", rrf_k=60)` / `.hybrid()`) on `PgVectorSearchEngine` and `MemorySearchEngine`.
 - **AI embeddings (`karu.ai`):** scope-backed `ai.embed_documents()`, `ai.embed_query()`, and `ai.embedder()` helpers over Pydantic AI's `Embedder`, configured via `Options(ai_embedding_model=...)` or the `"ai.embedding_model"` runtime setting (with boot-time provider validation, `ai.timeout`, and per-`App` tracing), plus fail-closed deterministic fake embeddings and `assert_embedded()` / `assert_not_embedded()` / `assert_nothing_embedded()` assertions on `AIFake` (`client.fake_ai()`).
 - **Database:** `DB_POOL_SIZE` (minimum `1`, default `10`) and `DB_MAX_OVERFLOW` (minimum `0`, default `20`) environment variables to configure SQLAlchemy's connection pool in deployment without custom `Options(config=...)` wiring.
 - **Queues:** top-level `karu.queue.dispatch()` and `karu.queue.dispatch_sync()` helpers for the current application scope, matching `karu.event.dispatch()` and `karu.workflow.start()`.

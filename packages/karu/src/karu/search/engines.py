@@ -9,6 +9,7 @@ from karu.search.engines_db import (
 )
 from karu.search.engines_memory import MemorySearchEngine, NullSearchEngine
 from karu.search.engines_pgvector import (
+    BatchEmbedder,
     Embedder,
     PgVectorSearchEngine,
     create_pgvector_documents_table,
@@ -16,6 +17,7 @@ from karu.search.engines_pgvector import (
 )
 
 __all__ = [
+    "BatchEmbedder",
     "DatabaseSearchEngine",
     "Embedder",
     "MemorySearchEngine",

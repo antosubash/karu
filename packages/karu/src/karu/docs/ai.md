@@ -232,19 +232,28 @@ doc_result = await ai.embed_documents(["First document", "Second document"])
 query_result = await ai.embed_query("search phrase")
 ```
 
-Use `ai.embedder()` to pass a scope-backed `str -> Sequence[float]` callback directly to `PgVectorSearchEngine`:
+Use `ai.embedder()` and `ai.batch_embedder()` to pass scope-backed query and batched document embedding callbacks directly to `PgVectorSearchEngine` (with optional HNSW/IVFFlat indexes and pre-filtered `.hybrid()` Reciprocal Rank Fusion):
 
 ```python
 from karu import Options, ai
-from karu.search import PgVectorSearchEngine
+from karu.search import PgVectorSearchEngine, pgvector_documents_migration
+
+MIGRATIONS = (pgvector_documents_migration(dimensions=1536, index="hnsw", metric="cosine"),)
 
 Options(
     ai_embedding_model="openai:text-embedding-3-small",
-    search_engine=lambda app: PgVectorSearchEngine(app, embedder=ai.embedder()),
+    search_engine=lambda app: PgVectorSearchEngine(
+        app,
+        embedder=ai.embedder(),
+        embed_documents=ai.batch_embedder(),
+        dimensions=1536,
+    ),
 )
 ```
 
-Pass `model=...` or `settings=...` (`EmbeddingSettings`, e.g. `{"dimensions": 512}`) to `ai.embed_documents()`, `ai.embed_query()`, or `ai.embedder()` to override the app's default for one call.
+For RAG indexing of edited documents, split long content into chunks in your app action and queue a debounced re-index job (`debounce_for=5`) so rapid edits trigger a single batched embedding pass.
+
+Pass `model=...` or `settings=...` (`EmbeddingSettings`, e.g. `{"dimensions": 512}`) to `ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`, or `ai.batch_embedder()` to override the app's default for one call.
 
 ## Testing
 

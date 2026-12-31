@@ -20,6 +20,13 @@ if TYPE_CHECKING:
     from karu.ai.embeddings import batch_embedder, embed_documents, embed_query, embedder
     from karu.ai.store import DatabaseConversationStore
     from karu.ai.streaming import chat, messages, user_scope
+    from karu.ai.workflow import (
+        WorkflowAgentResult,
+        WorkflowApprovalRequest,
+        approval_signal_name,
+        approve_tool_payload,
+        run_in_workflow,
+    )
     from karu.orm._ai_models import AIConversation, AIMessage
 
 __all__ = [
@@ -30,6 +37,10 @@ __all__ = [
     "AIPruneCommand",
     "DatabaseConversationStore",
     "Karu",
+    "WorkflowAgentResult",
+    "WorkflowApprovalRequest",
+    "approval_signal_name",
+    "approve_tool_payload",
     "batch_embedder",
     "chat",
     "conversations_migration",
@@ -38,6 +49,7 @@ __all__ = [
     "embed_query",
     "embedder",
     "messages",
+    "run_in_workflow",
     "user_scope",
 ]
 
@@ -46,12 +58,17 @@ _LAZY_EXPORTS = MappingProxyType(
     {
         "DatabaseConversationStore": "karu.ai.store",
         "Karu": "karu.ai.capability",
+        "WorkflowAgentResult": "karu.ai.workflow",
+        "WorkflowApprovalRequest": "karu.ai.workflow",
+        "approval_signal_name": "karu.ai.workflow",
+        "approve_tool_payload": "karu.ai.workflow",
         "batch_embedder": "karu.ai.embeddings",
         "chat": "karu.ai.streaming",
         "embed_documents": "karu.ai.embeddings",
         "embed_query": "karu.ai.embeddings",
         "embedder": "karu.ai.embeddings",
         "messages": "karu.ai.streaming",
+        "run_in_workflow": "karu.ai.workflow",
         "user_scope": "karu.ai.streaming",
     }
 )

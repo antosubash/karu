@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database:** raised default `DatabaseConfig.pool_size` from `5` to `10` and `max_overflow` from `10` to `20`, and stopped internal `SELECT`-only ORM lookups (`find_by`, `find_by_key`, `read_in_batches`) from toggling `SET default_transaction_read_only` on shared primary PostgreSQL pools.
 - **Authentication:** `ApiTokens.authenticate()` now resolves standard single-table `ModelUsers` tokens and users in a single SQLAlchemy Core `LEFT JOIN` query instead of two pool checkouts and an ORM `AsyncSession`.
 - **OpenAPI:** `/openapi.json` now defaults `servers` to `APP_URL` when `OpenAPIConfig.servers` is omitted, so generated Scalar/Swagger examples include a runnable host URL; `karu new --api` also annotates its scaffolded `/api/ping` and `/api/current-token` handlers with `@openapi(response=...)`.
+- **Sessions & Cookies:** `Cookie.to_header_value()` now formats unquoted RFC-legal cookie values directly instead of building an `http.cookies.SimpleCookie` on every call (falling back to `SimpleCookie` for quoted values), `CookieSessionStore.encode_cookie()` encrypts JSON bytes into a single `Cookie` with precomputed AAD, and `StartSession` caches immutable `_CookieSettings`.
 
 ### Fixed
 

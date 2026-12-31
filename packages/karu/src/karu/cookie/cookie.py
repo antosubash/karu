@@ -17,7 +17,11 @@ type SameSite = Literal["lax", "strict", "none"]
 
 FOREVER_MAX_AGE = 400 * 86400
 _VALID_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+# Exact character set http.cookies.SimpleCookie leaves unquoted (_LegalChars).
+_UNQUOTED_VALUE_RE = re.compile(r"^[!#$%&'*+\-.^_`|~:0-9A-Za-z]+\Z")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _VALID_SAMESITE = frozenset({"lax", "strict", "none"})
+_SAMESITE_CANONICAL = {"lax": "Lax", "strict": "Strict", "none": "None"}
 
 __all__ = [
     "FOREVER_MAX_AGE",
@@ -72,14 +76,17 @@ class Cookie:
         if self.samesite.lower() == "none" and not self.secure:
             raise ValueError("Cookie with samesite='none' requires secure=True.")
 
-    def to_header_value(self) -> str:
-        """Format this cookie as a safe Set-Cookie header value."""
+    def _to_header_value_quoted(self) -> str:
+        if (self.path and _CONTROL_RE.search(self.path) is not None) or (
+            self.domain and _CONTROL_RE.search(self.domain) is not None
+        ):
+            raise ValueError("Cookie header must not contain control characters.")
         jar = SimpleCookie()
         jar[self.name] = self.value
         morsel = jar[self.name]
         if self.path:
             morsel["path"] = self.path
-        if self.domain is not None:
+        if self.domain:
             morsel["domain"] = self.domain
         if self.max_age is not None:
             morsel["max-age"] = str(self.max_age)
@@ -89,9 +96,32 @@ class Cookie:
             morsel["secure"] = True
         if self.httponly:
             morsel["httponly"] = True
-        morsel["samesite"] = self.samesite.capitalize()
+        morsel["samesite"] = _SAMESITE_CANONICAL[self.samesite.lower()]
         rendered = morsel.OutputString()
         _reject_control(rendered, "header")
+        return rendered
+
+    def to_header_value(self) -> str:
+        """Format this cookie as a safe Set-Cookie header value."""
+        if _UNQUOTED_VALUE_RE.match(self.value) is None:
+            return self._to_header_value_quoted()
+        parts = [f"{self.name}={self.value}"]
+        if self.domain:
+            parts.append(f"Domain={self.domain}")
+        if self.expires is not None:
+            parts.append(f"expires={format_datetime(ensure_utc(self.expires), usegmt=True)}")
+        if self.httponly:
+            parts.append("HttpOnly")
+        if self.max_age is not None:
+            parts.append(f"Max-Age={self.max_age}")
+        if self.path:
+            parts.append(f"Path={self.path}")
+        parts.append(f"SameSite={_SAMESITE_CANONICAL[self.samesite.lower()]}")
+        if self.secure:
+            parts.append("Secure")
+        rendered = "; ".join(parts)
+        if _CONTROL_RE.search(rendered) is not None:
+            raise ValueError("Cookie header must not contain control characters.")
         return rendered
 
 

@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from karu._internal.clock import clock_timestamp
-from karu._internal.json import decode_json, encode_json_str
+from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.cookie import Cookie
 from karu.cookie import decrypt as decrypt_cookie
-from karu.cookie import encrypt as encrypt_cookie
+from karu.cookie.cookie import _cookie_aad
 from karu.session.session import SessionTooLargeError, is_valid_session_id
 
 __all__ = ["MAX_COOKIE_HEADER_BYTES", "CookieSessionStore"]
@@ -33,6 +33,7 @@ class CookieSessionStore:
     ) -> None:
         self._encrypter = encrypter
         self.cookie_name = cookie_name
+        self._aad = _cookie_aad(cookie_name)
         self._max_cookie_bytes = max_cookie_bytes
         self._clock = clock
 
@@ -57,9 +58,14 @@ class CookieSessionStore:
             "e": clock_timestamp(self._clock) + max(0.0, float(lifetime)),
             "u": user_id,
         }
-        plain = Cookie(
+        sealed_value = self._encrypter.encrypt_bytes(
+            encode_json(envelope),
+            domain="cookie",
+            aad=self._aad,
+        )
+        sealed = Cookie(
             name=self.cookie_name,
-            value=encode_json_str(envelope),
+            value=sealed_value,
             max_age=max_age,
             path=path,
             domain=domain,
@@ -67,7 +73,6 @@ class CookieSessionStore:
             httponly=httponly,
             samesite=samesite,
         )
-        sealed = encrypt_cookie(plain, self._encrypter)
         rendered_len = len(sealed.to_header_value().encode("utf-8"))
         if rendered_len > self._max_cookie_bytes:
             raise SessionTooLargeError(

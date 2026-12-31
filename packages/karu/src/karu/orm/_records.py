@@ -14,15 +14,18 @@ from karu.orm.types import stored
 from karu.pagination.cursor import Cursor, InvalidCursorError
 
 __all__ = [
+    "SingleTableSpec",
     "database_of",
     "find_by",
     "find_by_key",
+    "hydrate_detached",
     "key_for",
     "key_of",
     "loaded_columns",
     "read_in_batches",
     "relation_loads",
     "save_changes",
+    "single_table_spec",
     "update_column",
 ]
 
@@ -46,20 +49,24 @@ def key_for(model_cls: Any, identity: Any) -> str:
 
 async def find_by_key(db: Any, model_cls: type[Any], key: Any, *, load: Any = ()) -> Any:
     """Return the current record for a ``key_of()``, or ``None``. Deleted ones are left out."""
+    from karu.db._session import open_session
+
     try:
         parts = Cursor.decode(key).values
     except InvalidCursorError:  # as a job queued by an earlier version holds it
         parts = (key["uuid"] if isinstance(key, dict) else key,)
     columns, values = _compared(model_cls, parts)
     same = [column == value for column, value in zip(columns, values, strict=True)]
-    async with db.session(read_only=True) as session:
+    async with open_session(db, read_only=True, enforce_readonly=False) as session:
         query = _whole(model_cls).options(*load).where(*same)
         return (await session.scalars(query)).unique().first()
 
 
 async def find_by(db: Any, model_cls: type[Any], column: Any, values: list[Any]) -> list[Any]:
     """Return the records with one of the values in a column. Deleted ones are left out."""
-    async with db.session(read_only=True) as session:
+    from karu.db._session import open_session
+
+    async with open_session(db, read_only=True, enforce_readonly=False) as session:
         found = await session.scalars(_whole(model_cls).where(column.in_(values)))
         return list(found.unique())
 
@@ -68,10 +75,12 @@ async def read_in_batches(
     db: Any, model_cls: Any, size: int, *, load: Any = ()
 ) -> AsyncIterator[list[Any]]:
     """Read all records that aren't deleted, ``size`` at a time in key order."""
+    from karu.db._session import open_session
+
     mapper = model_cls.__mapper__
     page = query = _whole(model_cls).options(*load).order_by(*mapper.primary_key).limit(size)
     while True:
-        async with db.session(read_only=True) as session:
+        async with open_session(db, read_only=True, enforce_readonly=False) as session:
             batch = list((await session.scalars(page)).unique())
         if batch:
             yield batch
@@ -176,3 +185,67 @@ async def save_changes(
     for name, value in changes.items():
         set_committed_value(record, name, value)
     return True
+
+
+class SingleTableSpec:
+    """Metadata for a single-table, non-polymorphic ORM model suitable for a Core JOIN."""
+
+    __slots__ = ("columns", "mapper", "pk_col", "table")
+
+    def __init__(
+        self,
+        mapper: Any,
+        table: Any,
+        pk_col: Any,
+        columns: tuple[tuple[str, Any], ...],
+    ) -> None:
+        self.mapper = mapper
+        self.table = table
+        self.pk_col = pk_col
+        self.columns = columns
+
+
+def single_table_spec(model_cls: type[Any]) -> SingleTableSpec | None:
+    """Return Core table metadata if ``model_cls`` is a simple single-table mapped model."""
+    from karu.orm.model import SoftDeletes
+    from karu.orm.tenants import TenantOwned
+
+    if issubclass(model_cls, (SoftDeletes, TenantOwned)):
+        return None
+    mapper = model_cls.__mapper__
+    if (
+        len(mapper.tables) != 1
+        or len(mapper.self_and_descendants) != 1
+        or len(mapper.primary_key) != 1
+        or mapper.inherits is not None
+        or mapper.polymorphic_on is not None
+        or mapper.polymorphic_identity is not None
+    ):
+        return None
+    if mapper.class_manager.dispatch.load:
+        return None
+    if any(
+        rel.lazy in ("joined", "subquery", "selectin", "immediate") for rel in mapper.relationships
+    ):
+        return None
+    columns = tuple((attr.key, attr.columns[0]) for attr in mapper.column_attrs)
+    return SingleTableSpec(
+        mapper=mapper,
+        table=mapper.tables[0],
+        pk_col=mapper.primary_key[0],
+        columns=columns,
+    )
+
+
+def hydrate_detached(
+    spec: SingleTableSpec,
+    row: Mapping[str, Any],
+    aliases: tuple[tuple[str, str], ...],
+) -> Any:
+    """Hydrate a detached ORM instance from a Core row mapping without opening an AsyncSession."""
+    instance = spec.mapper.class_manager.new_instance()
+    state = sa.inspect(instance)
+    for attr_key, alias in aliases:
+        set_committed_value(instance, attr_key, row[alias])
+    state.key = spec.mapper.identity_key_from_instance(instance)
+    return instance

@@ -119,8 +119,8 @@ def _configure_idle_pre_ping(
 def create_async_db_engine(
     url: str,
     *,
-    pool_size: int = 5,
-    max_overflow: int = 10,
+    pool_size: int = 10,
+    max_overflow: int = 20,
     password_provider: PasswordProvider | None = None,
 ) -> tuple[AsyncEngine, str]:
     """Create a configured async SQLAlchemy Core engine and normalized dialect name."""

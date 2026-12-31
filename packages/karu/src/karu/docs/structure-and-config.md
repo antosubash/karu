@@ -185,7 +185,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `cors` | `CORS_ALLOWED_ORIGINS` (other CORS policy options live on `CORSConfig` / `Options.cors`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_ENDPOINT`, `TRACING_HEADERS` (comma-separated `key=value` OTLP headers) |
-| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS` |
+| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS`, `DB_POOL_SIZE` (`10`), `DB_MAX_OVERFLOW` (`20`) |
 | `cache` | `CACHE_DRIVER` (`"memory"`), `CACHE_URL` |
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_SECURE_COOKIE` (`True`) |
 | `queue` | `QUEUE_DRIVER` (`"sync"`) |

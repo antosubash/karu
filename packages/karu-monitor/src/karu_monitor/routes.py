@@ -11,7 +11,15 @@ from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.web import Request, Response
 
-from karu_monitor.handlers import activity, exceptions, overview, queries, requests, settings
+from karu_monitor.handlers import (
+    activity,
+    exceptions,
+    overview,
+    queries,
+    requests,
+    settings,
+    stream,
+)
 from karu_monitor.middleware import (
     ApplyMonitorBrand,
     RequireMonitorManage,
@@ -78,6 +86,8 @@ def _monitor_routes(router: Router) -> None:
 
     router.get("/activity", activity.index).name("activity.index")
     router.get("/activity/{id}", activity.show).name("activity.show")
+
+    router.get("/stream", stream.stream).name("stream")
 
     router.get("/settings", settings.index).name("settings.index")
     router.middleware(RequireMonitorManage()).group(_manage_routes)

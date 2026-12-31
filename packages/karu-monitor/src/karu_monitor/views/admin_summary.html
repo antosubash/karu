@@ -1,0 +1,64 @@
+{% extends "admin::layout" %}
+
+{% block title %}Monitor{% endblock %}
+
+{% block content %}
+<section>
+  <header>
+    <h1>Monitor</h1>
+    <p>
+      Status: <strong>{{ "Recording" if recording else "Paused" }}</strong>
+      &middot;
+      <a href="{{ monitor_path }}">Open full Monitor dashboard &rarr;</a>
+    </p>
+  </header>
+
+  <div>
+    <h2>Last 24 hours</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Requests</th>
+          <th>Error rate</th>
+          <th>Avg / Max latency</th>
+          <th>Exceptions</th>
+          <th>Slow queries</th>
+          <th>N+1 alerts</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>{{ summary.total_requests }}</td>
+          <td>{{ "%.1f"|format(summary.error_rate_pct) }}%</td>
+          <td>{{ "%.1f"|format(summary.avg_request_ms) }} / {{ "%.1f"|format(summary.max_request_ms) }} ms</td>
+          <td>{{ stats.exception_count }}</td>
+          <td>{{ stats.slow_query_count }}</td>
+          <td>{{ stats.n_plus_one_count }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  {% if stats.recent_exceptions %}
+  <div>
+    <h2>Recent Exceptions</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Summary</th>
+          <th>Occurred</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in stats.recent_exceptions[:5] %}
+        <tr>
+          <td><a href="{{ monitor_path }}/exceptions/{{ entry.id }}">{{ entry.summary }}</a></td>
+          <td>{{ entry.occurred_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

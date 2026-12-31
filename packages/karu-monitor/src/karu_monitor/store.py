@@ -20,6 +20,7 @@ __all__ = [
     "get_entry",
     "list_activity",
     "list_entries",
+    "list_entries_after",
     "list_exception_groups",
     "overview_stats",
     "prune_before",
@@ -256,6 +257,29 @@ async def entries_in_batch(batch_id: str) -> list[MonitorEntry]:
                     .order_by(MonitorEntry.occurred_at, MonitorEntry.id)
                 )
             )
+
+
+async def list_entries_after(
+    *,
+    after_id: str | None = None,
+    entry_type: str | None = None,
+    limit: int = 50,
+) -> list[MonitorEntry]:
+    """Return entries ordered oldest-first after ``after_id`` (UUIDv7 cursor)."""
+    with recording_paused():
+        async with db.session(read_only=True) as session:
+            stmt = select(MonitorEntry)
+            if entry_type:
+                stmt = stmt.where(MonitorEntry.type == entry_type)
+            if after_id:
+                stmt = stmt.where(MonitorEntry.id > after_id)
+                stmt = stmt.order_by(MonitorEntry.id).limit(limit)
+                return list(await session.scalars(stmt))
+            # Initial poll without a cursor: return the most recent entries in chronological order.
+            stmt = stmt.order_by(desc(MonitorEntry.id)).limit(limit)
+            rows = list(await session.scalars(stmt))
+            rows.reverse()
+            return rows
 
 
 async def tags_for_entries(entry_ids: list[str]) -> dict[str, list[str]]:

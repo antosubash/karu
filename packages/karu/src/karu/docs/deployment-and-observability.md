@@ -298,3 +298,12 @@ def register(s: Schedule) -> None:
 
 - `admin:check --mail=...` deduplicates alerts through a shared cache (Redis or database) and mails new problems immediately, repeat reminders daily, and increasing failure counts at most hourly.
 - **External liveness check:** A stopped `schedule:work` cannot mail you about itself — also run `python main.py admin:check` (exits `1` when problems exist) or curl `/ready` from external cron or uptime monitoring.
+
+## In-App Activity & Health Monitoring (`karu-monitor`)
+
+Install the optional `karu-monitor` package and mount `MonitorPackage(can_view=...)` in `Options(packages=...)` to inspect correlated requests, SQL queries (slow and N+1), exceptions, jobs, schedules, workflows, auth, logs, outbound HTTP, mail metadata, cache, commands, and broadcasts at `/monitor`, alongside `1h`/`6h`/`24h`/`7d` production aggregates and leaderboards.
+
+- **Boot-time vs. runtime:** Only `MONITOR_ENABLED` and `MonitorPackage(...)` arguments are fixed at boot. Sampling (`monitor.sample_rate`, defaulting to `1.0` locally and `0.0` in production), error capture (`monitor.record_errors`), slow/N+1 thresholds, retention, and per-watcher toggles live on `karu.settings` and can be changed live at `/monitor/settings`.
+- **Fail-closed access:** Outside `APP_ENV=local`, `/monitor` returns `403` unless `can_view` is configured.
+- **Admin panel & testing:** Pass `pages=monitor_admin_pages()` from `karu_monitor.admin` to `AdminPackage(...)`, and use `karu_monitor.testing` (`assert_no_n_plus_one`, `assert_no_exceptions`, `assert_no_slow_queries`) in tests.
+

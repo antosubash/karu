@@ -81,7 +81,10 @@ async def test_flags_that_the_app_does_not_have() -> None:
 
 async def test_who_sees_flags_and_where_they_are_saved() -> None:
     async with _open(store="memory") as client:
-        (await client.get(PAGE)).assert_see("FEATURE_STORE=database")
+        page = (await client.get(PAGE)).assert_ok()
+        page.assert_see("FEATURE_STORE=database")
+        page.assert_see('<p class="notice" role="note">')
+        page.assert_see('<th scope="col">Change</th>')
     async with _open(can_operate=no_one) as client:
         (await client.get("/admin")).assert_ok().assert_dont_see(f'href="{PAGE}"')
         (await client.get(PAGE)).assert_forbidden()

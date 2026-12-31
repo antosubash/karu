@@ -808,7 +808,8 @@ label.kp-check { display: flex; align-items: center; gap: 0.5rem; font-weight: 4
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .kp-inline-form {
   display: flex;

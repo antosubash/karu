@@ -88,6 +88,7 @@ class AppConfig:
     env: str = "production"
     debug: bool = False
     url: str = "http://localhost"
+    asset_url: str = ""
     key: SecretStr = field(default_factory=lambda: SecretStr(""))
     previous_keys: tuple[SecretStr, ...] = ()
     timezone: str = "UTC"
@@ -101,6 +102,7 @@ class ServerConfig:
     body_timeout: float = 60.0
     shutdown_timeout: float = 30.0
     trusted_proxies: tuple[str, ...] = ()
+    trusted_headers: tuple[str, ...] = ()
     max_body_bytes: int = 10 * 1024 * 1024
     max_upload_bytes: int = 50 * 1024 * 1024
     workers: int = 1
@@ -295,6 +297,7 @@ def from_env(env: Env) -> Config:
             env=env.string("APP_ENV", base.app.env),
             debug=env.bool_("APP_DEBUG", base.app.debug),
             url=env.string("APP_URL", base.app.url),
+            asset_url=env.string("ASSET_URL", base.app.asset_url).strip().rstrip("/"),
             key=env.secret("APP_KEY", ""),
             previous_keys=tuple(SecretStr(k) for k in env.list_("APP_PREVIOUS_KEYS")),
             timezone=base.app.timezone,
@@ -306,6 +309,7 @@ def from_env(env: Env) -> Config:
             body_timeout=base.server.body_timeout,
             shutdown_timeout=base.server.shutdown_timeout,
             trusted_proxies=env.list_("TRUSTED_PROXIES", base.server.trusted_proxies),
+            trusted_headers=env.list_("TRUSTED_HEADERS", base.server.trusted_headers),
             max_body_bytes=base.server.max_body_bytes,
             max_upload_bytes=base.server.max_upload_bytes,
             workers=server_workers_from_env(env, base.server.workers),

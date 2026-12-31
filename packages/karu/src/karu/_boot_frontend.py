@@ -143,7 +143,7 @@ def _build_vendor_assets(app: Any) -> Any:
 def _build_vite(app: Any) -> Any:
     from karu.vite.vite import Vite
 
-    return Vite(_public_dir(app), app_env=app.config.app.env)
+    return Vite(_public_dir(app), app_env=app.config.app.env, asset_url=app.config.app.asset_url)
 
 
 def _build_views(app: Any) -> Any:

@@ -40,6 +40,24 @@ def _validate_asset_path(rel: str) -> str:
     return "/".join(parts)
 
 
+def _validate_asset_url(raw: str) -> str:
+    """Validate optional ASSET_URL base (empty or http(s) URL without query/fragment)."""
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    if _BAD_HOT_CHARS_RE.search(cleaned) is not None:
+        raise ValueError(f"Invalid ASSET_URL: {raw!r}.")
+    parsed = urlsplit(cleaned)
+    if (
+        parsed.scheme.lower() not in _ALLOWED_HOT_SCHEMES
+        or not parsed.netloc
+        or "?" in cleaned
+        or "#" in cleaned
+    ):
+        raise ValueError(f"ASSET_URL must be an http(s) URL without query/fragment, got {raw!r}.")
+    return cleaned
+
+
 @dataclass(frozen=True, slots=True)
 class _Manifest:
     entries: dict[str, Any]
@@ -59,6 +77,7 @@ class Vite:
         hot_file: str = "hot",
         app_env: str = "production",
         nonce_fn: Callable[[], str | None] | None = None,
+        asset_url: str = "",
     ) -> None:
         self._public_dir = Path(public_dir)
         self._build_dir = build_dir.strip("/")
@@ -66,6 +85,7 @@ class Vite:
         self._hot_file = hot_file
         self._app_env = app_env
         self._nonce_fn = nonce_fn
+        self._asset_base = _validate_asset_url(asset_url)
         self._loaded: _Manifest | None = None
 
     def is_hmr(self) -> bool:
@@ -162,9 +182,8 @@ class Vite:
 
     def _asset_url(self, file_rel: str) -> str:
         clean = _validate_asset_path(file_rel)
-        if self._build_dir:
-            return f"/{self._build_dir}/{clean}"
-        return f"/{clean}"
+        path = f"/{self._build_dir}/{clean}" if self._build_dir else f"/{clean}"
+        return f"{self._asset_base}{path}" if self._asset_base else path
 
     def react_refresh(self) -> Markup:
         """Emit the Vite React Refresh preamble in local HMR mode; empty Markup otherwise."""

@@ -13,7 +13,7 @@ uv run python starter/main.py serve
 
 ## Admin panel
 
-The starter has [`karu-admin`](../packages/karu-admin/README.md) turned on. Nobody can use it until you set up the first admin:
+The starter has [`karu-contrib[admin]`](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md) turned on. Nobody can use it until you set up the first admin:
 
 ```bash
 uv run python starter/main.py migrate
@@ -22,7 +22,7 @@ uv run python starter/main.py admin:setup
 
 Open the printed link in your browser to create the first admin account and sign in (or run `uv run python starter/main.py admin:grant ada@example.com` from the terminal). Then `/admin` lists the notes and the users, and can add, change and delete notes.
 
-The starter has no roles, so **everyone you let in** also gets the pages that [look after the running app](../packages/karu-admin/README.md#look-after-the-running-app). They can:
+The starter has no roles, so **everyone you let in** also gets the pages that [look after the running app](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md#look-after-the-running-app). They can:
 
 - see what needs attention on the first page;
 - read failed jobs' arguments and tracebacks, run those jobs again and delete them;
@@ -32,7 +32,7 @@ The starter has no roles, so **everyone you let in** also gets the pages that [l
 
 The schedule cleans up history older than a year, once `schedule:work` runs. Workflows and feature flags get pages too once the app has some. Change `can_operate` in `app/bootstrap.py` to narrow all of this. The failed jobs page stays empty with the default `sync` driver. `QUEUE_DRIVER=database` also needs a migration that calls `karu.queue.create_queue_tables`, and `redis` needs `karu[redis]` and a server.
 
-To run the starter without the panel, remove `_admin_panel()`, its use in `packages=` and the `karu_admin` import from `app/bootstrap.py`, remove `karu-admin` from `pyproject.toml`, and delete `tests/feature/test_admin.py`. `uv run ruff check --fix starter` then removes the imports that only the panel used.
+To run the starter without the panel, remove `_admin_panel()`, its use in `packages=` and the `karu_contrib.admin` import from `app/bootstrap.py`, remove `karu-contrib[admin]` from `pyproject.toml`, and delete `tests/feature/test_admin.py`. `uv run ruff check --fix starter` then removes the imports that only the panel used.
 
 ## Tests
 
@@ -78,7 +78,7 @@ uv run karu key:generate --show
 - `GET /api/notes`, `GET /api/notes/{note}`, `POST /api/notes` — Notes JSON API (`api.notes.*`)
 - `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — Session auth JSON API (`api.auth.*`)
 - `GET /admin` — Admin panel, with its own sign-in page (`admin.*`)
-- `GET /up` — Built-in liveness probe
+- `GET /up`, `GET /ready` — Built-in liveness and readiness probes
 
 ## Languages
 
@@ -101,4 +101,4 @@ The agent is in `app/agents/assistant.py` and the handlers are in `app/handlers/
 
 ## Authentication Wiring
 
-`app/bootstrap.py` wires `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))` as the single user-provider declaration used by `Authenticate()` (`request.app.session_guard`), WebSocket auth, and `karu-admin`. `StartSession()` in `app/routes/api.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/database/migrations/`).
+`app/bootstrap.py` wires `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))` as the single user-provider declaration used by `Authenticate()` (`request.app.session_guard`), WebSocket auth, and `karu-contrib[admin]`. `StartSession()` in `app/routes/api.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/database/migrations/`).

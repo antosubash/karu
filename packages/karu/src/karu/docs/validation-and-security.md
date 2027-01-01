@@ -444,11 +444,11 @@ For a second class of users, give them a table and a store of their own: `create
 
 ### Teams (`karu-teams`)
 
-`karu new --auth --teams` makes an app in which signed-in users make teams and invite each other. The roles of such an app are in `app/roles.py`. To add the package to an app that you have, see [its README](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md), which also has the pages, the functions and the rules for invitations.
+`karu new --auth --teams` makes an app in which signed-in users make teams and invite each other. The roles of such an app are in `app/roles.py`. To add the module (`karu-contrib[teams]`) to an existing app, see [the teams guide](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md), which also has the pages, the functions and the rules for invitations.
 
 It has two kinds of roles, which never mix. `can("app:operate")` asks for a role in the whole app, and `team_can("projects:edit")` for a role in the current team. Both are an `Ability`, so `authorize()` and `allows()` take them.
 
-A model with the mixin `TeamOwned` is limited to the current team by every `db.session()`, as [rows of separate tenants](models-and-factories.md#rows-of-separate-tenants). Put `InTeam()` after `Authenticate()` on routes below `/teams/{team}`, and use `async with as_team(team_id):` in a job or command. `contract_team_models(Base)` from `karu_teams.testing` fails for a model that looks like a team's but lacks the mixin.
+A model with the mixin `TeamOwned` is limited to the current team by every `db.session()`, as [rows of separate tenants](models-and-factories.md#rows-of-separate-tenants). Put `InTeam()` after `Authenticate()` on routes below `/teams/{team}`, and use `async with as_team(team_id):` in a job or command. `contract_team_models(Base)` from `karu_contrib.teams.testing` fails for a model that looks like a team's but lacks the mixin.
 
 **The row filter covers nothing else.** Name the team yourself in each of these:
 
@@ -463,7 +463,7 @@ A model with the mixin `TeamOwned` is limited to the current team by every `db.s
 
 ```python
 from karu import Registrar, auth
-from karu_teams import teams_of
+from karu_contrib.teams import teams_of
 
 
 async def _in_team(requester: object, team: str) -> bool:

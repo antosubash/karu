@@ -43,8 +43,9 @@ jobs:
               while IFS= read -r file; do
                 echo "$file" >&2
                 case "$file" in
-                  docs/*.md | packages/karu/src/karu/docs/*.md) ;;
-                  */.agents/skills/*.md | starter/README.md) ;;
+                  docs/*.md | docs/*/*.md | packages/karu/src/karu/docs/*.md) ;;
+                  */.agents/skills/*.md | starter/README.md | packages/karu/src/karu/_starter_template/AGENTS.md) ;;
+                  .github/ISSUE_TEMPLATE/*) ;;
                   tests/e2e/*) run=all; break ;;
                   tests/*/*.py) run=tests ;;
                   */*) run=all; break ;;

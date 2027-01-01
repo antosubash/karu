@@ -56,7 +56,7 @@ def read_doc(name: str) -> str:
     """Read a guide by plain filename.
 
     Takes a bundled guide, such as ``documentation.md``, or the guide of an installed
-    add-on package, such as ``karu-content.md``.
+    add-on package, such as ``karu-contrib.md``.
     """
     if (
         not name

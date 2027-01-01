@@ -30,7 +30,7 @@
 - Read the installed framework docs before using an API — do not guess from other frameworks:
   - Search by topic: `uv run python main.py docs:search "<topic>"`
   - Print docs path: `uv run python -c "from karu.docs import docs_dir; print(docs_dir())"`
-  - A hit in `karu-admin.md`, `karu-content.md`, `karu-pages.md` or `karu-teams.md` is an add-on's guide, not a file there: `uv run python -c "from karu.docs import read_doc; print(read_doc('karu-content.md'))"`
+  - A hit in `karu-contrib.md` is the installed `karu-contrib` guide, not a file there: `uv run python -c "from karu.docs import read_doc; print(read_doc('karu-contrib.md'))"`
 - Every model, handler, job and page has one standard shape. Read `.agents/skills/building-modules/SKILL.md` before you add or change a feature, start new files with `uv run python main.py make:<kind> <Name>`, and keep `tests/test_standards.py` passing.
 - Keep handlers thin: validate, authorize, act, respond. Use `index`, `create`, `store`, `show`, `edit`, `update` and `destroy`. When an operation does not fit, add a sub-resource module instead of a new verb.
 - Put reusable multi-step operations in plain async functions under `app/actions/`.

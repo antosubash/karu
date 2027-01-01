@@ -28,7 +28,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
 - `docs/design.md` — The design that every page Karu ships is built on, and which pages follow it.
 - `docs/principles.md` — Principles carried over from the reference framework, app structure, and deliberate differences.
-- `docs/implementation-plan.md` — Scope, remaining work, architecture, security invariants, and subsystem mapping. Check the scope before adding a feature; integrations with outside services are out.
+- `docs/architecture.md` — Scope, hybrid Python stack, security invariants, and database dialect capability matrix. Check the scope before adding a feature; integrations with outside services are out.
 
 ## Commands
 
@@ -69,7 +69,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Ship corresponding fakes in `karu.testing` and reusable contract tests in `karu.testing.contracts` alongside every subsystem.
 - Keep application wiring explicit in `bootstrap.py`; avoid hidden global registries.
 - **Page design:** [`docs/design.md`](docs/design.md) is the foundation for every page Karu ships: layout, navigation per screen size, parts and the kolam. Build new pages on it, and move an old page onto it when you change its layout.
-- **Mobile-first UI:** Every UI we build — Jinja views, Inertia/React pages, companion packages (`karu-admin`, `karu-content`, `karu-monitor`, `karu-pages`, `karu-teams`), error/verify pages, and sample apps — must be designed mobile-first. Write base styles for the phone layout and scale up with `min-width` media queries (never desktop-only layouts or `max-width`-only retrofits). Include `<meta name="viewport" content="width=device-width, initial-scale=1">` (plus `viewport-fit=cover` for app shells), guarantee zero horizontal overflow at `390×844` and `320×640` (`document.documentElement.scrollWidth <= window.innerWidth`), keep phone edge margins (`>= 16px`), `>= 44px` primary touch targets, and `>= 16px` form inputs on phones, and adapt wide tables/toolbars/code blocks so they wrap or scroll within their container. Ship Playwright mobile-viewport E2E tests (using `assert_mobile_first` in `tests/browser_helpers.py` or `karu.verify --browser`) alongside every UI feature or package.
+- **Mobile-first UI:** Every UI we build — Jinja views, Inertia/React pages, `karu-contrib` modules (`admin`, `content`, `monitor`, `pages`, `teams`), error/verify pages, and sample apps — must be designed mobile-first. Write base styles for the phone layout and scale up with `min-width` media queries (never desktop-only layouts or `max-width`-only retrofits). Include `<meta name="viewport" content="width=device-width, initial-scale=1">` (plus `viewport-fit=cover` for app shells), guarantee zero horizontal overflow at `390×844` and `320×640` (`document.documentElement.scrollWidth <= window.innerWidth`), keep phone edge margins (`>= 16px`), `>= 44px` primary touch targets, and `>= 16px` form inputs on phones, and adapt wide tables/toolbars/code blocks so they wrap or scroll within their container. Ship Playwright mobile-viewport E2E tests (using `assert_mobile_first` in `tests/browser_helpers.py` or `karu.verify --browser`) alongside every UI feature or package.
 
 ## Pull Requests
 

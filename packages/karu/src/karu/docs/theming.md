@@ -159,7 +159,7 @@ tokens = ThemeTokens(
 
 - **`karu new` (React):** `resources/css/app.css` belongs to your app. Change its rules, or add classes to your components.
 - **`karu new --jinja`:** the same goes for `public/css/app.css`.
-- **Published pages (`karu-pages`):** the styles of the blocks are in the CSS layer `karu-pages`, so a plain rule in your own style sheet wins over them.
+- **Published pages (`karu-contrib[pages]`):** the styles of the blocks are in the CSS layer `karu-pages`, so a plain rule in your own style sheet wins over them.
 - **Error pages:** in a React app, change `resources/js/pages/Error.tsx`. In other apps, add a view such as `errors/404.html`.
 - **Mails:** pass `template=` to `make_password_reset_sender()` or `make_verification_sender()`.
 
@@ -170,8 +170,8 @@ tokens = ThemeTokens(
 - **Kolam (`/_karu/kolam.svg`):** drawn once at startup and served like the stylesheet, with a content-hashed URL. A Content-Security-Policy needs `img-src 'self'` for it. `kolam_svg(name)` from `karu.brand` returns the drawing of any name.
 - **One token contract across surfaces:**
   - `karu.view` exposes `brand`, `theme_stylesheet()`, and `theme_mode()` as template globals.
-  - `karu.head` inherits `site_name`, favicon / `apple-touch-icon`, and light/dark `<meta name="theme-color">` via `app.head_config` (used by `head()` in templates and Inertia pages without a custom `head=`) when `Options(brand=...)` is set; per-page `Head` calls always win.
+  - `karu.head` inherits `site_name`, favicon / `apple_touch_icon`, and light/dark `<meta name="theme-color">` via `app.head_config` (used by `head()` in templates and Inertia pages without a custom `head=`) when `Options(brand=...)` is set; per-page `Head` calls always win.
   - Tailwind v4 apps (`starter/` and `karu new`) bridge `--karu-*` via `@theme inline` in `resources/css/app.css` (`bg-bg`, `bg-surface`, `text-ink`, `text-ink-muted`, `border-border`, `border-field-border`, `bg-accent`, `hover:bg-accent-hover`, `text-on-accent`, `bg-accent-surface`, `text-danger`, `bg-danger-surface`, and the same for `success` and `warning`). The same file styles plain elements that have no `class`: `<main>`, `<h1>`, links, labels, fields and buttons, plus messages with `role="alert"` or `role="status"`. Headings, paragraphs, lists and file inputs are styled too. A `<button>` is the main action; give it `class="secondary"` or `class="danger"` for one that isn't. So a form looks right before you style it, and an element with a class of its own starts from Tailwind's reset, apart from the focus outline and the placeholder color. The file belongs to your app: change or remove these rules as you like.
-  - `karu new --jinja`, `karu-admin`, pages published with `karu-pages`, and Karu's own error pages use the same `--karu-*` tokens. The password reset and verification mails use the light colors, if they are written as `#rgb` or `#rrggbb`.
+  - `karu new --jinja`, `karu-contrib[admin]`, pages published with `karu-contrib[pages]`, and Karu's own error pages use the same `--karu-*` tokens. The password reset and verification mails use the light colors, if they are written as `#rgb` or `#rrggbb`.
 - **Zero-FOUC light/dark toggle (`ThemePreference`):** Register `ThemePreference()` on `stacks.web` (after `EncryptCookies()`, or exclude `THEME_COOKIE_NAME` via `EncryptCookies(except_=(THEME_COOKIE_NAME,))` if client code reads the cookie) and set `theme_cookie("light" | "dark" | "system")` on a response. Templates emit `data-theme="{{ theme_mode() }}"` on `<html>` with no inline script and proper `Vary: Cookie` caching.
 - **Validation:** URLs (`logo`, `logo_dark`, `favicon`, `apple_touch_icon`) are checked with `guard_url()`, and all CSS colors, radii, and font stacks are validated against a strict safe-value grammar at startup.

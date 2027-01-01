@@ -1,8 +1,8 @@
 # Karu Principles
 
-Karu is a learning experiment: how far can the design of the framework that inspired it be carried into Python, and how good can the result be? That framework, linked in the [README](../README.md) and called "the reference" here, is the model for how Karu is organized and how it should feel to use. Karu carries over the design, not every feature: the [scope](implementation-plan.md#scope) says what is in and what is out. This document records the principles Karu takes from it, how each one reads in Python, and where Karu deliberately differs.
+Karu is a learning experiment: how far can the design of the framework that inspired it be carried into Python, and how good can the result be? That framework, linked in the [README](../README.md) and called "the reference" here, is the model for how Karu is organized and how it should feel to use. Karu carries over the design, not every feature: the [scope](architecture.md#scope) says what is in and what is out. This document records the principles Karu takes from it, how each one reads in Python, and where Karu deliberately differs.
 
-Use it to settle design questions. `AGENTS.md` holds the binding engineering rules, and [`implementation-plan.md`](implementation-plan.md) holds the scope, the remaining work, and the original subsystem mapping.
+Use it to settle design questions. `AGENTS.md` holds the binding engineering rules, and [`architecture.md`](architecture.md) holds the scope, hybrid stack, security invariants, and dialect capability matrix.
 
 Reference baseline: `v0.5.0` (2026-12-22). The implementation plan was written against `v0.4.0`.
 
@@ -87,7 +87,7 @@ Add the general-purpose primitive or hook to `karu` first, then build the featur
 ### What belongs in neither repository
 
 - **Product-specific business logic or custom UIs** belong in the application (`app/`).
-- **Outside SaaS or vendor integrations** stay out of both repositories (see [Scope](implementation-plan.md#scope)); apps or third-party packages integrate them directly using Karu's primitives.
+- **Outside SaaS or vendor integrations** stay out of both repositories (see [Scope](architecture.md#scope)); apps or third-party packages integrate them directly using Karu's primitives.
 
 ## Application conventions
 
@@ -100,8 +100,8 @@ Add the general-purpose primitive or hook to `karu` first, then build the featur
 - **Code reads top-down.** High-level operations come first, then the helpers they call. Comments explain a non-obvious why.
 - **Follow the neighbors.** Match existing patterns before adding a second way to do the same thing.
 - **Organize by domain.** Middleware lives with its feature, and a model's policy lives with the model.
-- **Authentication standard.** Declare the user provider once on `Options(users=ModelUsers(User, ...))` so web auth, WebSockets, and packages (`karu-admin`, `karu-pages`) share it. Build auth with resource handlers (`registrations`, `sessions`, `email_verifications`, `password_resets`), lowercase emails in forms and models, verify logins with `attempt_throttled()`, throttle every auth endpoint, queue verification and reset mails, and call `broadcast.disconnect_user(user)` after manual session or password changes. `karu new --auth` writes this code, and `authentication.md` explains it.
-- **Monitoring standard.** Expose `/up` (liveness) and opt-in `/ready` (readiness), emit structured logs through `karu.log` with `Options(log_secret_keys=...)`, compose error reporters with `Errors(report=...)`, opt into `/metrics` (with `METRICS_AUTH_TOKEN`) and per-`App` OpenTelemetry tracing (`karu[otel]`), and use `karu-admin` (`can_operate`, `admin:check --mail=...`, `admin:prune-history`) alongside scheduled upkeep (`workflow:recover`, `workflow:prune`, `ai:prune`).
+- **Authentication standard.** Declare the user provider once on `Options(users=ModelUsers(User, ...))` so web auth, WebSockets, and `karu-contrib` modules (`admin`, `pages`) share it. Build auth with resource handlers (`registrations`, `sessions`, `email_verifications`, `password_resets`), lowercase emails in forms and models, verify logins with `attempt_throttled()`, throttle every auth endpoint, queue verification and reset mails, and call `broadcast.disconnect_user(user)` after manual session or password changes. `karu new --auth` writes this code, and `authentication.md` explains it.
+- **Monitoring standard.** Expose `/up` (liveness) and opt-in `/ready` (readiness), emit structured logs through `karu.log` with `Options(log_secret_keys=...)`, compose error reporters with `Errors(report=...)`, opt into `/metrics` (with `METRICS_AUTH_TOKEN`) and per-`App` OpenTelemetry tracing (`karu[otel]`), and use `karu-contrib[admin]` (`can_operate`, `admin:check --mail=...`, `admin:prune-history`) alongside scheduled upkeep (`workflow:recover`, `workflow:prune`, `ai:prune`).
 - **One page design.** Every page Karu ships builds on [`design.md`](design.md): its layout, its navigation for each screen size, its parts and the kolam.
 - **Mobile-first UI.** Design every page and package UI for phones first, then enhance for wider screens with `min-width` breakpoints. Keep zero horizontal overflow at `390×844` and `320×640`, `>= 44px` primary touch targets, and `16px` phone inputs, and verify UI changes at mobile viewports with Playwright E2E tests or `python main.py verify --browser`.
 
@@ -124,11 +124,11 @@ The reference keeps one kind of code in each package at the root of the applicat
 | `tests/tests.go`, `tests/feature/` | `tests/conftest.py`, `tests/feature/` | Shared test setup and feature tests |
 | `AGENTS.md`, `.agents/skills/` | `AGENTS.md`, `.agents/skills/` | Guidance for coding agents |
 
-Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, and `rules/`, `roles.py` for the roles of an app with `karu-teams`, and `theme.py` for its own theme.
+Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, and `rules/`, `roles.py` for the roles of an app with `karu-contrib[teams]`, and `theme.py` for its own theme.
 
 `starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` and `.agents/skills/`, and `tests/test_standards.py` checks this layout in every app; `starter/` relies on the one at the root of this repository.
 
-The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. First-party packages (`karu-admin`, `karu-pages`, `karu-teams`) follow `building-packages` and are checked with `contract_package`.
+The rules for each kind of file are in the `building-modules` skill, and `contract_app_structure` enforces them with zero exemptions in `starter/` and every scaffold. Official contrib modules in `karu-contrib` follow `building-packages` and are checked with `contract_package`.
 
 ## Deliberate differences
 
@@ -139,7 +139,7 @@ The rules for each kind of file are in the `building-modules` skill, and `contra
 | Errors | Returned values | Typed exceptions | Idiomatic Python |
 | Databases | PostgreSQL, MySQL, MariaDB, SQLite | PostgreSQL and SQLite | Smaller scope for an experiment |
 | Localization | JSON files in `lang/` | gettext `.po` files in `locales/`, read with Babel | The standard format and tools in Python, which translators already use |
-| Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](implementation-plan.md#scope) |
+| Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](architecture.md#scope) |
 | AI agents | An SDK of its own | Pydantic AI agents, connected to the app by `ai.Karu()` | An established Python library already does the model side well |
 | API tokens | A guard that the app gives its own lookup | A table of hashed tokens with scopes, and `via(api_token)` | Every API needs one, and it is easy to get wrong. *Scopes* is the usual word in Python, and `Ability` already names a policy |
 | Rows of several tenants | The app filters each query | `orm.TenantOwned` limits the statements of a session, and refuses those it can't limit | A forgotten filter would show one customer the data of another |

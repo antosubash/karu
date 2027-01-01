@@ -32,8 +32,8 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | `--jinja` | Server-rendered Jinja2 HTML app (formerly `--ssr`, which still works) with sessions, CSRF, `karu.head`, and `public_asset_handler` (no Node required) |
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
 | `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--jinja` app (see [Build Login](authentication.md)) |
-| `--admin` | Adds the [`karu-admin`](https://github.com/antosubash/karu/blob/main/packages/karu-admin/README.md) panel at `/admin`, in any kind of app. Let someone in with `uv run python main.py admin:grant <email>` |
-| `--teams` | With `--auth`: teams, invitations and roles from [`karu-teams`](validation-and-security.md#teams-karu-teams), with pages at `/teams`. Not for `--api`, because an invitation opens a page. The roles are in `app/roles.py` |
+| `--admin` | Adds the [`karu-contrib[admin]`](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md) panel at `/admin`, in any kind of app. Let someone in with `uv run python main.py admin:grant <email>` |
+| `--teams` | With `--auth`: teams, invitations and roles from [`karu-contrib[teams]`](validation-and-security.md#teams-karu-teams), with pages at `/teams`. Not for `--api`, because an invitation opens a page. The roles are in `app/roles.py` |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
 | `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |
@@ -66,23 +66,21 @@ uv add "karu[bcrypt]"       # bcrypt password hashing (Argon2id is built in)
 uv add "karu[testing]"      # Faker helpers for factories (usually in dev dependencies)
 ```
 
-For optional companion packages, add [`karu-admin`](cli-and-reference.md#admin-panel-karu-admin) (server-rendered admin panel), [`karu-pages`](cli-and-reference.md#page-builder-karu-pages) (drag-and-drop visual page builder), [`karu-content`](cli-and-reference.md#content-and-newsletter-karu-content) (articles, news and other collections, feeds and a newsletter) or [`karu-teams`](validation-and-security.md#teams-karu-teams) (teams, invitations and roles):
+For official feature- and domain-specific modules, install [`karu-contrib`](https://github.com/antosubash/karu-contrib) with the extras you need — [`admin`](cli-and-reference.md#admin-panel-karu-admin), [`pages`](cli-and-reference.md#page-builder-karu-pages), [`content`](cli-and-reference.md#content-and-newsletter-karu-content), [`teams`](validation-and-security.md#teams-karu-teams), `monitor`, or `ml`:
 
 ```bash
-uv add karu-admin
-uv add karu-content   # brings karu-pages with it
-uv add karu-pages
-uv add karu-teams
+uv add "karu-contrib[admin]"
+uv add "karu-contrib[content]"   # includes pages
+uv add "karu-contrib[pages]"
+uv add "karu-contrib[teams]"
 ```
 
-They have the same version as Karu and require exactly that version. Upgrade them together with Karu, such as with `uv lock --upgrade-package karu --upgrade-package karu-admin`.
-
-Each package's full guide is its README, and it comes with the package. Once one is installed, `docs:search` searches it too, and `read_doc("karu-content.md")` (or `karu-admin.md`, `karu-pages.md`, `karu-teams.md`) prints it.
+Once `karu-contrib` is installed, `docs:search` searches its overview too, and `read_doc("karu-contrib.md")` prints it.
 
 ### Upgrading
 
 ```bash
-uv lock --upgrade-package karu   # add --upgrade-package for karu-admin, karu-content, karu-pages and karu-teams
+uv lock --upgrade-package karu --upgrade-package karu-contrib
 uv sync
 uv run karu agents:update        # AGENTS.md and the agent skills
 uv run pytest
@@ -311,7 +309,7 @@ Every Karu installation bundles these guides inside the package so they always m
 uv run python main.py docs:search "signed urls" --limit=10
 
 # Print the directory containing all bundled .md guides (an add-on's guide, such as
-# karu-content.md, isn't there: print it with karu.docs.read_doc("karu-content.md"))
+# karu-contrib.md, isn't there: print it with karu.docs.read_doc("karu-contrib.md"))
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 
 # List all guides or read one directly from Python

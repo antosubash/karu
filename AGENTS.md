@@ -2,7 +2,7 @@
 
 Karu *(கரு)* is a full-stack, async-first Python web framework.
 
-These are the rules for every coding agent, and for people. Keep them here and in [`REVIEW.md`](REVIEW.md). A file for one tool (`CLAUDE.md`, `GEMINI.md`) only imports this one.
+These are the rules for every coding agent, and for people. Keep them in [`RULES.md`](RULES.md), here, and in [`REVIEW.md`](REVIEW.md). A file for one tool (`CLAUDE.md`, `GEMINI.md`) only imports this one.
 
 Karu follows a reference framework, linked in [`README.md`](README.md), for features, structure, vocabulary, and defaults. Do not name it anywhere else in this repository. Read [`docs/principles.md`](docs/principles.md) before designing or changing a feature, and record any deliberate difference there.
 

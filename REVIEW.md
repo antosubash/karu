@@ -1,6 +1,6 @@
 # Review instructions
 
-Review each pull request once in full, for bugs, maintainability and code reuse. The rules of the code are in [`AGENTS.md`](AGENTS.md); this file says how to judge a change against them.
+Review each pull request once in full, for bugs, maintainability and code reuse. The rules of the project are in [`RULES.md`](RULES.md) and [`AGENTS.md`](AGENTS.md); this file says how to judge a change against them.
 
 ## What Important means here
 
@@ -10,7 +10,7 @@ Apps are built on Karu, so a mistake here reaches every one of them. Mark a find
 - weakens security: leaks a secret, a hidden field or another user's data, or lets a failed check pass;
 - can lose stored data, or breaks a database an app already has;
 - breaks a public API or default without a `CHANGELOG.md` entry;
-- breaks a binding rule in `AGENTS.md`, such as adding global state or a wrapper that only renames a package;
+- breaks a binding rule in [`RULES.md`](RULES.md) or [`AGENTS.md`](AGENTS.md), such as adding global state or a wrapper that only renames a package;
 - ships a UI that is not mobile-first: lacks `<meta name="viewport">`, uses a desktop-only layout, overflows horizontally at `390×844` or `320×640`, clips or hides primary controls on phones, or adds/changes a UI without mobile-viewport browser test coverage;
 - copies logic that Karu or an installed package already provides, where the copies can drift apart.
 

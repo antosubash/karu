@@ -7,6 +7,7 @@ __all__ = ["KNOWN_SETTINGS"]
 KNOWN_SETTINGS = frozenset(
     {
         "AI_CONVERSATION_STORE",
+        "APP_CLUSTER",
         "APP_DEBUG",
         "APP_ENV",
         "APP_KEY",

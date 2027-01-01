@@ -430,7 +430,14 @@ def build_settings_manager(app: Any) -> Any:
         store = DatabaseSettingsStore(app, clock=clock)
     else:
         store = MemorySettingsStore()
-    return SettingsManager(store=store, definitions=app._setting_defs, clock=clock)
+    from karu.cache.stores_extra import has_local_locks
+
+    version_cache = (
+        None if isinstance(store, MemorySettingsStore) or has_local_locks(app.cache) else app.cache
+    )
+    return SettingsManager(
+        store=store, definitions=app._setting_defs, clock=clock, version_cache=version_cache
+    )
 
 
 async def shutdown_services(app: Any) -> None:

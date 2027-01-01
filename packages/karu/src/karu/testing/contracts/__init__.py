@@ -35,7 +35,13 @@ from karu.testing.contracts.session import contract_session_store
 from karu.testing.contracts.settings import contract_settings_store
 from karu.testing.contracts.storage import contract_disk_operations
 from karu.testing.contracts.tenants import contract_tenant_owned
-from karu.testing.contracts.two_node import contract_cross_node_shared_state
+from karu.testing.contracts.two_node import (
+    contract_cross_node_queue,
+    contract_cross_node_schedule,
+    contract_cross_node_sessions,
+    contract_cross_node_settings,
+    contract_cross_node_shared_state,
+)
 from karu.testing.contracts.workflow import contract_workflow_store
 
 __all__ = [
@@ -49,6 +55,10 @@ __all__ = [
     "contract_cache_lock",
     "contract_cache_store",
     "contract_conversation_store",
+    "contract_cross_node_queue",
+    "contract_cross_node_schedule",
+    "contract_cross_node_sessions",
+    "contract_cross_node_settings",
     "contract_cross_node_shared_state",
     "contract_crud_and_query_builder",
     "contract_db_session_replicas",

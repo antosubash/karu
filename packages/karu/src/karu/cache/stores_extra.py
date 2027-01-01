@@ -177,6 +177,11 @@ class DiscardStore:
         return None
 
 
-def has_local_locks(cache: Any) -> bool:
-    """Whether another process can hold the same lock of ``cache`` (a ``CacheManager``)."""
-    return isinstance(cache.use().store, (MemoryStore, DiscardStore))
+def has_local_locks(cache: Any, *, cluster: bool = False) -> bool:
+    """Whether another process (or node when ``cluster=True``) can hold the same lock."""
+    store = cache.use().store
+    if cluster:
+        from karu.cache.file_store import FileStore
+
+        return isinstance(store, (MemoryStore, DiscardStore, FileStore))
+    return isinstance(store, (MemoryStore, DiscardStore))

@@ -93,6 +93,7 @@ class AppConfig:
     previous_keys: tuple[SecretStr, ...] = ()
     timezone: str = "UTC"
     locale: str = "en"
+    cluster: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,6 +303,7 @@ def from_env(env: Env) -> Config:
             previous_keys=tuple(SecretStr(k) for k in env.list_("APP_PREVIOUS_KEYS")),
             timezone=base.app.timezone,
             locale=base.app.locale,
+            cluster=env.bool_("APP_CLUSTER", base.app.cluster),
         ),
         server=ServerConfig(
             host=env.string("SERVER_HOST", base.server.host),

@@ -106,6 +106,7 @@ class App(
         errors.extend(self.env.errors)
 
         stacks = _boot.build_middleware_stacks(opts, self.config, registrar, errors)
+        asgi_middleware = _boot.validate_asgi_middleware(opts, registrar, errors)
         compiled_router, pwa = _boot.register_and_validate_routes(
             opts, self.config, registrar, errors, stacks
         )
@@ -141,6 +142,7 @@ class App(
             errors.append(exc)
 
         errors.extend(_boot_checks.missing_extras(opts, self.config, self.env, registrar, pwa))
+        errors.extend(_boot_checks.multi_node_problems(opts, self.config, self.env, registrar))
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
@@ -231,6 +233,7 @@ class App(
             lifespan_startup=self._serve_startup,
             lifespan_shutdown=self._shutdown,
         )
+        self._asgi_app = _boot.wrap_asgi_middleware(self._kernel, asgi_middleware)
 
     @property
     def urls(self) -> Generator:
@@ -368,7 +371,7 @@ class App(
         send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
     ) -> None:
         self.serving = True
-        await self._kernel(
+        await self._asgi_app(
             cast(dict[str, Any], scope), cast(ASGIReceive, receive), cast(ASGISend, send)
         )
 

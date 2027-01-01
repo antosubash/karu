@@ -36,12 +36,14 @@ __all__ = [
     "register_and_validate_routes",
     "resolve_metrics_config",
     "resolve_openapi_config",
+    "validate_asgi_middleware",
     "validate_commands_and_services",
     "validate_features",
     "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
     "validate_seeders",
     "validate_settings",
+    "wrap_asgi_middleware",
 ]
 
 
@@ -128,6 +130,61 @@ def build_middleware_stacks(
     for stack in (stacks.global_, stacks.web, stacks.api, stacks.bare, stacks.reverb):
         _validate_cors_items(stack.items(), errors)
     return stacks
+
+
+def _is_base_http_middleware(cls: Any) -> bool:
+    if not isinstance(cls, type):
+        return False
+    return any(
+        base.__name__ == "BaseHTTPMiddleware" and base.__module__.startswith("starlette.middleware")
+        for base in cls.__mro__
+    )
+
+
+def validate_asgi_middleware(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> tuple[Any, ...]:
+    """Normalize and validate pure-ASGI middleware descriptors (rejecting BaseHTTPMiddleware)."""
+    import inspect
+
+    from starlette.middleware import Middleware as StarletteMiddleware
+
+    entries = (*registrar.asgi_middleware_items, *options.asgi_middleware)
+    normalized: list[Any] = []
+    for entry in entries:
+        spec = entry if isinstance(entry, StarletteMiddleware) else StarletteMiddleware(entry)
+        cls = spec.cls
+        if _is_base_http_middleware(cls):
+            name = getattr(cls, "__qualname__", cls)
+            errors.append(
+                TypeError(
+                    f"ASGI middleware {name} inherits from BaseHTTPMiddleware, "
+                    "which breaks streaming and ContextVar isolation. Use a Karu Middleware or a "
+                    "pure-ASGI middleware instead."
+                )
+            )
+            continue
+        if not callable(cls):
+            errors.append(
+                TypeError(f"Expected callable ASGI middleware, got {type(cls).__name__}.")
+            )
+            continue
+        try:
+            inspect.signature(cls).bind(None, *spec.args, **spec.kwargs)
+        except (TypeError, ValueError) as exc:
+            name = getattr(cls, "__qualname__", cls)
+            errors.append(TypeError(f"Invalid arguments for ASGI middleware {name!r}: {exc}"))
+            continue
+        normalized.append(spec)
+    return tuple(normalized)
+
+
+def wrap_asgi_middleware(kernel: Any, specs: Sequence[Any]) -> Any:
+    """Wrap an ASGI kernel with validated pure-ASGI middleware (first entry runs outermost)."""
+    asgi_app = kernel
+    for spec in reversed(specs):
+        asgi_app = spec.cls(asgi_app, *spec.args, **spec.kwargs)
+    return asgi_app
 
 
 def resolve_metrics_config(opts: Any, cfg: Any) -> Any:

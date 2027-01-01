@@ -84,6 +84,7 @@ class Options:
     packages: Sequence[Package] = ()
     routes: Routes = field(default_factory=Routes)
     middleware: MiddlewareHook | None = None
+    asgi_middleware: Sequence[Any] = ()
     commands: Sequence[Any] = ()
     logger: Any = None
     log_handler: LogHandler | Sequence[LogHandler] | None = None

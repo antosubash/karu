@@ -112,10 +112,13 @@ async def _run_command(
             return 1
         from karu.cache.stores_extra import has_local_locks
 
-        if ctx.env_name.strip().lower() != "testing" and has_local_locks(cache):
+        cfg = getattr(ctx.app, "config", None)
+        cluster = bool(getattr(getattr(cfg, "app", None), "cluster", False))
+        if ctx.env_name.strip().lower() != "testing" and has_local_locks(cache, cluster=cluster):
+            drivers = "database or redis" if cluster else "database, file or redis"
             ctx.error(
-                "--isolated needs a cache that all processes share: set CACHE_DRIVER to "
-                "database, file or redis."
+                f"--isolated needs a cache that all {'nodes' if cluster else 'processes'} share: "
+                f"set CACHE_DRIVER to {drivers}."
             )
             return 1
         if isinstance(command, Isolation):

@@ -53,12 +53,20 @@ def validate_broadcast_config(
             )
         )
     chosen = opts.config is not None or bool(env.string("BROADCAST_DRIVER").strip())
-    if driver == "local" and workers > 1 and (chosen or registrar.channel_items):
+    if (
+        driver == "local"
+        and (workers > 1 or cfg.app.cluster)
+        and (chosen or registrar.channel_items)
+    ):
+        reason = (
+            "APP_CLUSTER=true (multi-node mode)"
+            if cfg.app.cluster and workers <= 1
+            else f"the server runs {workers} workers (SERVER_WORKERS/WEB_CONCURRENCY)"
+        )
         errors.append(
             ValueError(
-                f"BROADCAST_DRIVER='local' only reaches sockets in its own process, but the server "
-                f"runs {workers} workers (SERVER_WORKERS/WEB_CONCURRENCY); set "
-                "BROADCAST_DRIVER=redis so every worker receives every broadcast."
+                f"BROADCAST_DRIVER='local' only reaches sockets in its own process, but {reason}; "
+                "set BROADCAST_DRIVER=redis so every worker and node receives every broadcast."
             )
         )
     if driver == "redis":
@@ -97,7 +105,9 @@ def _build_driver(app: Any, hub: ChannelHub) -> Any:
         return LogDriver(app.logger)
     if bcfg.driver == "null":
         return NullDriver()
-    local = UnsharedDriver if app.config.server.workers > 1 else LocalDriver
+    local = (
+        UnsharedDriver if (app.config.server.workers > 1 or app.config.app.cluster) else LocalDriver
+    )
     return local(hub, history=bcfg.history, history_ttl=bcfg.history_ttl)
 
 

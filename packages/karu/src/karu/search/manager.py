@@ -115,6 +115,10 @@ class SearchQueryBuilder:
         """Rank hits by similarity to a dense query vector; any search text must match too."""
         return self._with(vector=tuple(values))
 
+    def hybrid(self, *, rrf_k: int = 60) -> SearchQueryBuilder:
+        """Fuse full-text and vector rankings via Reciprocal Rank Fusion (RRF)."""
+        return self._with(mode="hybrid", rrf_k=rrf_k)
+
     def facets(self, *fields: str) -> SearchQueryBuilder:
         """Request facet distributions for one or more fields."""
         return self._with(facets=(*self._query.facets, *fields))

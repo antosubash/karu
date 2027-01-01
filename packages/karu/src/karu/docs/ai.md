@@ -219,9 +219,74 @@ await store.save(result, scope="user:1")
 - Deleting a conversation also deletes its messages, except those that a fork still uses.
 - `karu.ai` also exports read-friendly SQLAlchemy `orm.Model` classes `AIConversation` and `AIMessage` (matching `ai_conversations` and `ai_messages`) for querying with `db.session()` or inspecting in `karu-admin` via `Resource(AIConversation)` and `Resource(AIMessage)`.
 
+## Embeddings
+
+`karu.ai` connects [Pydantic AI embeddings](https://ai.pydantic.dev/embeddings/) to the running app's model configuration, `.env` keys, timeout, tracer, and test fake.
+
+Configure the default embedding model via `Options(ai_embedding_model="openai:text-embedding-3-small")` or the `"ai.embedding_model"` runtime setting (for example in `/admin/settings`). Like chat models, the app refuses to start when the configured provider is unknown, not installed, or does not support embeddings.
+
+```python
+from karu import ai
+
+doc_result = await ai.embed_documents(["First document", "Second document"])
+query_result = await ai.embed_query("search phrase")
+```
+
+Use `ai.embedder()` and `ai.batch_embedder()` to pass scope-backed query and batched document embedding callbacks directly to `PgVectorSearchEngine` (with optional HNSW/IVFFlat indexes and pre-filtered `.hybrid()` Reciprocal Rank Fusion):
+
+```python
+from karu import Options, ai
+from karu.search import PgVectorSearchEngine, pgvector_documents_migration
+
+MIGRATIONS = (pgvector_documents_migration(dimensions=1536, index="hnsw", metric="cosine"),)
+
+Options(
+    ai_embedding_model="openai:text-embedding-3-small",
+    search_engine=lambda app: PgVectorSearchEngine(
+        app,
+        embedder=ai.embedder(),
+        embed_documents=ai.batch_embedder(),
+        dimensions=1536,
+    ),
+)
+```
+
+For RAG indexing of edited documents, split long content into chunks in your app action and queue a debounced re-index job (`debounce_for=5`) so rapid edits trigger a single batched embedding pass.
+
+Pass `model=...` or `settings=...` (`EmbeddingSettings`, e.g. `{"dimensions": 512}`) to `ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`, or `ai.batch_embedder()` to override the app's default for one call.
+
+## Durable workflows
+
+Run multi-turn agents with human-in-the-loop tool approvals inside `karu.workflow` using `ai.run_in_workflow()` so turns, approvals, and signed resume links survive worker restarts:
+
+```python
+from karu import ai, workflow
+
+
+class SupportWorkflow(workflow.Workflow):
+    async def run(self, ctx: workflow.WorkflowContext, payload: dict[str, object]) -> object:
+        result = await ai.run_in_workflow(
+            ctx,
+            support,
+            str(payload["prompt"]),
+            scope=str(payload["scope"]),
+            include_resume_urls=True,
+            on_approval_required=notify_approver,
+        )
+        return result.output
+```
+
+Each turn runs in its own `ctx.step()` with sequential tool execution and JSON-serialized message history. When a `requires_approval=True` tool pauses the run (`DeferredToolRequests`), `run_in_workflow()` exits the step, notifies once, and awaits `ctx.wait_for_signal()`, requiring a matching `scope` on every approval payload and verifying `run_id`, `step_id`, and `tool_call_id` when present (such as from signed resume URLs). In tests, use `client.fake_workflows()` to assert dispatch from handlers, and the real `WorkflowManager` + `MemoryWorkflowStore` + `client.fake_ai()` for end-to-end replay tests.
+
+## Token budgets, attachments & recipes
+
+- **Per-scope token budgets:** attach `ai.TokenBudget(limit=100_000, window=timedelta(days=1), scope=lambda: f"tenant:{tenant_id}", reserve=2_000)` to an agent's `capabilities` alongside `ai.Karu()`. Exceeding the budget raises `ai.TokenBudgetExceededError` (HTTP `429`), and completed runs dispatch `ai.AIUsageRecorded` (no prompts or secrets).
+- **Safe storage attachments:** load user uploads from `karu.storage` as `BinaryContent` with `await ai.storage_attachment("uploads", path, allowed_disks=("uploads",), owner_check=...)`. It enforces a disk allowlist, path normalization, `stat().size` + streaming byte caps, magic-byte media-type sniffing (blocking HTML/SVG by default), and `max_text_chars`.
+- **Caching & evals:** cache deterministic LLM/embedding calls with `app.cache.remember()` using a key that includes your tenant/user `scope`, model, prompt hash, and schema version; run `pydantic-evals` datasets against `TestClient` + `RefreshDatabase` under `@pytest.mark.eval`.
+
 ## Testing
 
-`client.fake_ai()` answers every agent that carries `ai.Karu()`, including agents that name their own model:
+`client.fake_ai()` answers every agent that carries `ai.Karu()` and every embedding call (`ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`), including calls that name their own model:
 
 ```python
 async def test_support_answers(client: TestClient) -> None:
@@ -232,4 +297,4 @@ async def test_support_answers(client: TestClient) -> None:
         fake.assert_prompted("support", "order 7")
 ```
 
-Pass a list to give one answer for each model request in order, or a Pydantic AI model: `TestModel()` calls every tool once, and `FunctionModel(...)` lets a function decide. Pydantic AI has its own HTTP client, so `fake_http()` doesn't see model requests.
+Pass a list to give one answer for each model request in order, or a Pydantic AI model: `TestModel()` calls every tool once, and `FunctionModel(...)` lets a function decide. For embeddings, `fake_ai()` returns deterministic unit-length vectors by default (`embedding_dimensions=8`), or accepts `embeddings=` (a list of vectors, a `(inputs, input_type) -> vectors` callable, or any Pydantic AI `EmbeddingModel` such as `TestEmbeddingModel()`), with `fake.assert_embedded(...)` / `fake.assert_not_embedded(...)` / `fake.assert_nothing_embedded()`. Pydantic AI has its own HTTP client, so `fake_http()` doesn't see model requests.

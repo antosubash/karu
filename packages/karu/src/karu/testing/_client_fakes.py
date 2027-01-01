@@ -10,7 +10,7 @@ from karu.audit.types import AuditConfig
 from karu.testing._disk import DiskFake
 from karu.testing._fakes import track
 from karu.testing._lottery import LotteryFake
-from karu.testing.ai import AIFake, AIResponses
+from karu.testing.ai import AIEmbeddings, AIFake, AIResponses
 from karu.testing.audit import AuditFake
 from karu.testing.broadcast import BroadcastFake
 from karu.testing.event import EventFake
@@ -114,9 +114,24 @@ class ClientFakesMixin:
         """Swap this App's WorkflowManager for a recording fake (``with``/``async with``)."""
         return track(self, WorkflowFake(self._app), "fake_workflows")
 
-    def fake_ai(self, responses: AIResponses = "Fake answer.") -> AIFake:
-        """Answer this App's agents without a real model (``with``/``async with``)."""
-        return track(self, AIFake(self._app, responses), "fake_ai")
+    def fake_ai(
+        self,
+        responses: AIResponses = "Fake answer.",
+        *,
+        embeddings: AIEmbeddings | None = None,
+        embedding_dimensions: int = 8,
+    ) -> AIFake:
+        """Answer this App's agents and embeddings without a real model (sync/async context)."""
+        return track(
+            self,
+            AIFake(
+                self._app,
+                responses,
+                embeddings=embeddings,
+                embedding_dimensions=embedding_dimensions,
+            ),
+            "fake_ai",
+        )
 
     def lottery(self, sequence: Sequence[bool]) -> LotteryFake:
         """Fix the outcome of lottery draws (``with``)."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 from karu._internal.redis_config import configured_urls
@@ -87,6 +88,30 @@ async def _check_redis(app: Any, timeout: float) -> str:
         return "error"
 
 
+async def _run_custom_check(app: Any, fn: Any, timeout: float) -> str:
+    """Run one registered readiness check with a timeout; never leak exception details."""
+
+    async def _invoke() -> Any:
+        result = fn()
+        return await result if inspect.isawaitable(result) else result
+
+    try:
+        scope_cm = app.scope(with_finish=False) if hasattr(app, "scope") else None
+        if scope_cm is not None:
+            async with scope_cm:
+                raw = await asyncio.wait_for(_invoke(), timeout=timeout)
+        else:
+            raw = await asyncio.wait_for(_invoke(), timeout=timeout)
+    except Exception:
+        return "error"
+    if isinstance(raw, bool):
+        return "ok" if raw else "error"
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        return cleaned if cleaned else "error"
+    return "ok" if raw else "error"
+
+
 async def build_readiness_response(
     app: Any,
     *,
@@ -107,6 +132,8 @@ async def build_readiness_response(
         checks["migrations"] = await _check_migrations(app, timeout)
     if _has_configured_redis(app):
         checks["redis"] = await _check_redis(app, timeout)
+    for name, fn in getattr(app, "_readiness_checks", {}).items():
+        checks[name] = await _run_custom_check(app, fn, timeout)
 
     if all(state == "ok" for state in checks.values()):
         return json_response({"status": "ok", "checks": checks}, status=200)

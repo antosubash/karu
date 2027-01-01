@@ -140,28 +140,30 @@ class MemorySearchEngine:
         bucket = self._indexes.get(query.index, {})
         raw_text = query.query.strip()
         tokens = _TOKEN_RE.findall(lower_text(raw_text)) if raw_text else []
-        if raw_text and not tokens:
+        if query.mode == "hybrid" and query.vector is not None:
+            matched = self._hybrid_match(bucket, query, tokens, query.vector)
+        elif raw_text and not tokens:
             return SearchResult(hits=(), total=0, page=query.page, per_page=query.limit)
-        matched: list[tuple[str, dict[str, Any], float | None]] = []
-
-        for doc_id, (doc, text) in bucket.items():
-            if not _matches_filters(doc, query.filters):
-                continue
-            score: float | None = None
-            if tokens:
-                text_s = _text_score(text, tokens)
-                if text_s is None:
+        else:
+            matched = []
+            for doc_id, (doc, text) in bucket.items():
+                if not _matches_filters(doc, query.filters):
                     continue
-                score = text_s
-            if query.vector is not None:
-                raw_vec = doc.get(self._vector_field)
-                if not isinstance(raw_vec, list):
-                    continue
-                cos = _cosine_similarity(query.vector, raw_vec)
-                if cos is None:
-                    continue
-                score = cos if score is None else score + cos
-            matched.append((doc_id, doc, score))
+                score: float | None = None
+                if tokens:
+                    text_s = _text_score(text, tokens)
+                    if text_s is None:
+                        continue
+                    score = text_s
+                if query.vector is not None:
+                    raw_vec = doc.get(self._vector_field)
+                    if not isinstance(raw_vec, list):
+                        continue
+                    cos = _cosine_similarity(query.vector, raw_vec)
+                    if cos is None:
+                        continue
+                    score = cos if score is None else score + cos
+                matched.append((doc_id, doc, score))
 
         facets = {
             name: count_facet((doc.get(name), 1) for _, doc, _ in matched) for name in query.facets
@@ -180,6 +182,47 @@ class MemorySearchEngine:
             per_page=query.limit,
             facets=facets,
         )
+
+    def _hybrid_match(
+        self,
+        bucket: Mapping[str, tuple[dict[str, Any], str]],
+        query: SearchQuery,
+        tokens: list[str],
+        vector: tuple[float, ...],
+    ) -> list[tuple[str, dict[str, Any], float | None]]:
+        """Pre-filter by ``query.filters``, then fuse lexical and vector ranks with RRF."""
+        fts_scored: list[tuple[str, float]] = []
+        vec_scored: list[tuple[str, float]] = []
+        docs: dict[str, dict[str, Any]] = {}
+        for doc_id, (doc, text) in bucket.items():
+            if not _matches_filters(doc, query.filters):
+                continue
+            if tokens:
+                text_s = _text_score(text, tokens)
+                if text_s is not None:
+                    fts_scored.append((doc_id, text_s))
+                    docs[doc_id] = doc
+            raw_vec = doc.get(self._vector_field)
+            if isinstance(raw_vec, list):
+                cos = _cosine_similarity(vector, raw_vec)
+                if cos is not None:
+                    vec_scored.append((doc_id, cos))
+                    docs[doc_id] = doc
+
+        fts_scored.sort(key=lambda item: (-item[1], item[0]))
+        vec_scored.sort(key=lambda item: (-item[1], item[0]))
+        fts_rank = {doc_id: rank for rank, (doc_id, _) in enumerate(fts_scored, start=1)}
+        vec_rank = {doc_id: rank for rank, (doc_id, _) in enumerate(vec_scored, start=1)}
+        k = float(query.rrf_k)
+        fused: list[tuple[str, dict[str, Any], float | None]] = []
+        for doc_id, doc in docs.items():
+            score = 0.0
+            if doc_id in fts_rank:
+                score += 1.0 / (k + fts_rank[doc_id])
+            if doc_id in vec_rank:
+                score += 1.0 / (k + vec_rank[doc_id])
+            fused.append((doc_id, doc, score))
+        return fused
 
     async def status(self) -> dict[str, Any]:
         return {

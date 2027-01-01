@@ -34,7 +34,6 @@ _BUILTIN_FILESYSTEM_DISKS = frozenset({"local", "public", "memory", "s3"})
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
 _BUILTIN_SETTINGS_STORES = frozenset({"memory", "database"})
 _BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
-_BUILTIN_AI_STORES = frozenset({"memory", "database"})
 
 __all__ = [
     "ServicesAppMixin",
@@ -105,35 +104,6 @@ def _validate_search_config(opts: Any, cfg: Any, registrar: Any, errors: list[Ex
             manager.register_model(model_cls)
         except Exception as exc:  # searchable_as() is the app's code
             errors.append(exc)
-
-
-def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
-    if opts.ai_conversation_store is None:
-        store = cfg.ai.conversation_store
-        if store not in _BUILTIN_AI_STORES:
-            errors.append(
-                ValueError(
-                    f"Unsupported AI_CONVERSATION_STORE: {store!r}. "
-                    f"Use one of: {one_of(_BUILTIN_AI_STORES)}."
-                )
-            )
-    if not 0 <= cfg.ai.timeout < float("inf"):
-        errors.append(ValueError(f"AI_TIMEOUT must be 0 or more seconds, got {cfg.ai.timeout}."))
-    if isinstance(opts.ai_model, str):
-        setting, model = "Options.ai_model", opts.ai_model.strip()
-    else:
-        setting, model = "AI_MODEL", str(cfg.ai.model).strip() if opts.ai_model is None else ""
-    if not model:
-        return
-    import importlib.util
-
-    if importlib.util.find_spec("pydantic_ai") is None:
-        errors.append(ValueError(f"{setting} is set, but `karu[ai]` is not installed."))
-    elif model != "test":
-        from karu.ai.providers import check_model_name
-
-        if problem := check_model_name(model):
-            errors.append(ValueError(f"{setting} {problem}"))
 
 
 def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
@@ -219,7 +189,9 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
                 )
             )
     _validate_search_config(opts, cfg, registrar, errors)
-    _validate_ai_config(opts, cfg, errors)
+    from karu._boot_checks import validate_ai_config
+
+    validate_ai_config(opts, cfg, errors)
 
 
 def init_services_state(app: Any, registrar: Any) -> None:

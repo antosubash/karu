@@ -15,6 +15,7 @@ members = [
     "karu",
     "karu-admin",
     "karu-content",
+    "karu-ml",
     "karu-monitor",
     "karu-pages",
     "karu-starter",
@@ -1283,6 +1284,35 @@ dev = [
 ]
 
 [[package]]
+name = "karu-ml"
+version = "0.0.11"
+source = { editable = "packages/karu-ml" }
+dependencies = [
+    { name = "karu" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "karu", extra = ["testing"] },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "karu", editable = "packages/karu" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "karu", extras = ["testing"], editable = "packages/karu" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "ruff", specifier = ">=0.8" },
+    { name = "ty", specifier = ">=0.0.29" },
+]
+
+[[package]]
 name = "karu-monitor"
 version = "0.0.11"
 source = { editable = "packages/karu-monitor" }
@@ -1398,6 +1428,7 @@ dev = [
     { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "push", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
     { name = "karu-admin" },
     { name = "karu-content" },
+    { name = "karu-ml" },
     { name = "karu-monitor" },
     { name = "karu-pages" },
     { name = "karu-teams" },
@@ -1424,6 +1455,7 @@ dev = [
     { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "push", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
     { name = "karu-admin", editable = "packages/karu-admin" },
     { name = "karu-content", editable = "packages/karu-content" },
+    { name = "karu-ml", editable = "packages/karu-ml" },
     { name = "karu-monitor", editable = "packages/karu-monitor" },
     { name = "karu-pages", editable = "packages/karu-pages" },
     { name = "karu-teams", editable = "packages/karu-teams" },

@@ -84,6 +84,8 @@ class SearchQuery:
     order_by: tuple[tuple[str, Literal["asc", "desc"]], ...] = field(default=(), kw_only=True)
     vector: tuple[float, ...] | None = field(default=None, kw_only=True)
     facets: tuple[str, ...] = field(default=(), kw_only=True)
+    mode: Literal["default", "hybrid"] = field(default="default", kw_only=True)
+    rrf_k: int = field(default=60, kw_only=True)
 
     def __post_init__(self) -> None:
         cleaned_index = self.index.strip() if isinstance(self.index, str) else ""
@@ -93,6 +95,12 @@ class SearchQuery:
             raise ValueError(f"SearchQuery.limit must be >= 1, got {self.limit}.")
         if self.page < 1:
             raise ValueError(f"SearchQuery.page must be >= 1, got {self.page}.")
+        if self.mode not in ("default", "hybrid"):
+            raise ValueError(
+                f"Invalid SearchQuery.mode {self.mode!r}; expected 'default' or 'hybrid'."
+            )
+        if self.rrf_k < 1:
+            raise ValueError(f"SearchQuery.rrf_k must be >= 1, got {self.rrf_k}.")
         normalized_orders: list[tuple[str, Literal["asc", "desc"]]] = []
         for field_name, direction in self.order_by:
             norm_dir = direction.strip().lower()

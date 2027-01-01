@@ -18,6 +18,7 @@ from karu.web.errors import Errors
 
 if TYPE_CHECKING:
     from pydantic_ai.conversation_store import ConversationStore
+    from pydantic_ai.embeddings import EmbeddingModel
     from pydantic_ai.models import Model
 
     from karu.audit.types import AuditConfig, AuditStore
@@ -146,3 +147,4 @@ class Options:
     verify: VerifyConfig | None = None
     audit: AuditConfig | bool | None = None
     audit_store: AuditStore | Callable[[Any], AuditStore] | None = None
+    ai_embedding_model: EmbeddingModel | str | Callable[[Any], EmbeddingModel | str] | None = None

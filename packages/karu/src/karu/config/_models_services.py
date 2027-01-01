@@ -65,9 +65,10 @@ class WorkflowConfig:
 
 @dataclass(frozen=True, slots=True)
 class AIConfig:
-    """Default model, conversation storage and tracing detail for ``karu.ai``."""
+    """Default models, conversation storage and tracing detail for ``karu.ai``."""
 
     model: str = ""
+    embedding_model: str = ""
     conversation_store: str = "database"
     trace_content: bool = False
     #: Seconds one request to a model may take, streaming included; ``0`` sets no limit.
@@ -81,6 +82,7 @@ def ai_from_env(env: Env, base: AIConfig) -> AIConfig:
     """Load AIConfig from AI_CONVERSATION_STORE (other AI options are runtime settings)."""
     return AIConfig(
         model=base.model,
+        embedding_model=base.embedding_model,
         conversation_store=env.string("AI_CONVERSATION_STORE", base.conversation_store),
         trace_content=base.trace_content,
         timeout=base.timeout,

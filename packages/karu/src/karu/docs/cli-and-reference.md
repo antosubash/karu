@@ -171,7 +171,7 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 | `FEATURE_STORE` | `"memory"` | `memory` or `database` (requires `features_migration()`) |
 | `SEARCH_DRIVER` | `"null"` | `null`, `memory`, `database`, `pgvector` |
 | `WORKFLOW_STORE` | `"database"` | `database` (`workflows_migration()`) or `memory` |
-| `AI_CONVERSATION_STORE` | `"database"` | `database` (`conversations_migration()`) or `memory` (`ai.model`, `ai.timeout`, `ai.trace_content` are runtime settings) |
+| `AI_CONVERSATION_STORE` | `"database"` | `database` (`conversations_migration()`) or `memory` (`ai.model`, `ai.embedding_model`, `ai.timeout`, `ai.trace_content` are runtime settings) |
 
 ### Inertia SSR, CORS, Logging, Metrics, Tracing & OpenAPI
 

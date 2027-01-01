@@ -75,11 +75,16 @@ async def store(request: web.Request) -> web.Response:
 - Load saved history for initial page renders with `messages = await ai.messages(chat_id)`.
 - On React frontends (`@ai-sdk/react`), configure `DefaultChatTransport` to send `"X-XSRF-TOKEN"` (from the `XSRF-TOKEN` cookie), `"Accept": "text/event-stream, application/json"`, and `messages.slice(-1)` (see `ai.md#usechat`). `chat.error.message` is the raw JSON body of a refused message, such as a `429`: show `errorText(chat.error)` from that section, never the message itself.
 
+## Embeddings (`ai.embed_documents()`, `ai.embed_query()`, `ai.embedder()`)
+
+- Configure via `Options(ai_embedding_model="openai:text-embedding-3-small")` or the `"ai.embedding_model"` runtime setting.
+- Embed batches with `await ai.embed_documents(["doc 1", "doc 2"])` and search queries with `await ai.embed_query("phrase")`, or wire `PgVectorSearchEngine(app, embedder=ai.embedder())`.
+
 ## Saved Conversations, Pruning & Testing
 
 - Access the Pydantic AI `ConversationStore` via `require_app().ai.conversations` (`read_records`, `load`, `save`, `update`, `delete`).
 - Schedule cleanup of old conversations: `s.command("ai:prune", "--days=90").daily()`.
-- Test agents and chat endpoints with `client.fake_ai(...)` (accepts a string, a list of replies, `TestModel()`, or `FunctionModel(...)`):
+- Test agents, chat endpoints, and embeddings with `client.fake_ai(...)` (accepts a string, a list of replies, `TestModel()`, or `FunctionModel(...)`; embeddings default to deterministic unit vectors and support `embeddings=`, `embedding_dimensions=`, and `fake.assert_embedded(...)`):
 
 ```python
 async def test_chat_streams_reply(client: TestClient) -> None:

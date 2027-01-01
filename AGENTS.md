@@ -18,6 +18,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
   - **Views / HTTP / Crypto / Hash / Logs / Storage / CLI:** Sync Jinja2 (`enable_async=False`), `httpx2`, `cryptography` (HKDF-SHA256 + AES-256-GCM AAD), bounded-pool `argon2-cffi`, per-`App` `structlog.wrap_logger()`, `obstore`, `click`, `rich`.
 
 - **Own code or a package:** own the spine. For everything else, look in this order: the standard library, a package Karu already installs, a new package that passes the checks in [`docs/principles.md`](docs/principles.md#own-code-or-a-package), and only then our own code. Don't wrap a package only to rename it.
+- **Core vs. Contrib:** `karu` is the framework (spine, foundational primitives, and general-purpose hooks). Everything feature-specific or domain-specific belongs in [`antosubash/karu-contrib`](https://github.com/antosubash/karu-contrib). See [`docs/principles.md`](docs/principles.md#core-vs-contrib); when a contrib module or app needs a missing framework hook, open a Framework Feature / Hook Request issue explaining why it belongs in core.
 
 ## Workspace Layout
 

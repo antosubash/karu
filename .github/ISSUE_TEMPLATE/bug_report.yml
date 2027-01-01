@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a bug in the Karu core framework with clear reproduction steps
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in **Karu**. If the bug is in a contrib module (`admin`, `content`, `ml`, `monitor`, `pages`, `teams`), please report it in [antosubash/karu-contrib](https://github.com/antosubash/karu-contrib/issues/new/choose) instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What is the bug?
+      description: Give a clear and concise description of what goes wrong.
+      placeholder: Describe the unexpected behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How to reproduce
+      description: Provide minimal steps and a self-contained code snippet (or test case) that reproduces the bug.
+      placeholder: |
+        1. Create an `App` with ...
+        2. Run ...
+        3. Observe ...
+
+        ```python
+        # Minimal reproduction snippet
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Describe what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior / traceback
+      description: Paste the actual output, HTTP response, or full stack trace (scrub any secrets).
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include relevant versions and backend drivers.
+      value: |
+        - Karu version:
+        - Python version:
+        - OS:
+        - Database / driver (if applicable):
+    validations:
+      required: true

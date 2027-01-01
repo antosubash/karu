@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature- or domain-specific module request (karu-contrib)
+    url: https://github.com/antosubash/karu-contrib/issues/new/choose
+    about: Request or report issues for feature-specific or domain-specific modules (admin, content, ml, monitor, pages, teams, etc.) in karu-contrib.

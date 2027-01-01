@@ -101,8 +101,10 @@ class CookieSessionStore:
         if not isinstance(payload, dict) or not isinstance(payload.get("d"), dict):
             return None
         expires_at = payload.get("e")
-        if isinstance(expires_at, (int, float)) and float(expires_at) <= clock_timestamp(
-            self._clock
+        if (
+            isinstance(expires_at, bool)
+            or not isinstance(expires_at, (int, float))
+            or float(expires_at) <= clock_timestamp(self._clock)
         ):
             return None
         sid = payload.get("id")

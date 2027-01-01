@@ -42,4 +42,6 @@ def _inertia_routes(router: Router) -> None:
     router.post("/locale", locale.update).name("locale.update")
     router.get("/chat", chat.index).name("chat.index")
     router.post("/chat", chat.store).name("chat.store").middleware(Throttle(20, prefix="chat"))
-    router.post("/conversations", conversations.store).name("conversations.store")
+    router.post("/conversations", conversations.store).name("conversations.store").middleware(
+        Throttle(20, prefix="conversations")
+    )

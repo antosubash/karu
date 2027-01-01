@@ -33,4 +33,5 @@ async def show(request: Request) -> Response:
         preview_label=_("Shared draft preview"),
     )
     resp.headers["Cache-Control"] = "private, no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
     return resp

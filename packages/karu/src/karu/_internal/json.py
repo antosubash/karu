@@ -57,7 +57,9 @@ def is_secret_type(tp: Any) -> bool:
 
 
 def _is_secret_refusal(obj: Any) -> bool:
-    return bool(getattr(type(obj), "__karu_refuse_json__", False))
+    return bool(
+        getattr(type(obj), "__karu_refuse_json__", False) or isinstance(obj, pydantic.SecretStr)
+    )
 
 
 def _format_decimal(obj: Decimal) -> str | float:

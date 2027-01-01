@@ -80,11 +80,18 @@ def comes_from_this_site(request: Request) -> bool:
     if origin is None:
         return True
     try:
-        netloc = urlsplit(origin).netloc.lower()
-        app_netloc = urlsplit(require_app("karu_pages").config.app.url).netloc.lower()
+        parsed = urlsplit(origin)
+        app_parsed = urlsplit(require_app("karu_pages").config.app.url)
     except ValueError:
         return False
-    return bool(netloc) and netloc in (request.host.lower(), app_netloc)
+    origin_pair = (parsed.scheme.lower(), parsed.netloc.lower())
+    if not origin_pair[0] or not origin_pair[1]:
+        return False
+    req_scheme = "https" if request.is_secure else "http"
+    allowed = {(req_scheme, request.host.lower())}
+    if app_parsed.scheme and app_parsed.netloc:
+        allowed.add((app_parsed.scheme.lower(), app_parsed.netloc.lower()))
+    return origin_pair in allowed
 
 
 def notify(slug: str, fields: list[tuple[str, str]]) -> None:

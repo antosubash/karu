@@ -39,25 +39,29 @@ def routes_at(session: StartSession, *, joins: bool) -> Callable[[Router], None]
         _signed_in(pages, session).group(_team_pages)
         if joins:
             # Its address holds the token of the link, which no other site and no log may get.
-            private = pages.middleware(
-                SecurityHeaders(
-                    frame_options="DENY",
-                    content_security_policy=None,
-                    referrer_policy="no-referrer",
-                    permissions_policy=None,
-                )
-            )
-            _anyone(private, session).group(_guest_pages)
-            _signed_in(private, session).group(_join_pages)
+            _anyone(pages, session, referrer_policy="no-referrer").group(_guest_pages)
+            _signed_in(pages, session, referrer_policy="no-referrer").group(_join_pages)
         for route in router.routes[before:]:
             route.openapi(include_in_schema=False)
 
     return register
 
 
-def _anyone(group: RouteGroup, session: StartSession) -> RouteGroup:
+def _anyone(
+    group: RouteGroup,
+    session: StartSession,
+    *,
+    referrer_policy: str = "strict-origin-when-cross-origin",
+) -> RouteGroup:
     """Return the group with what a page needs whether someone is signed in or not."""
     return group.middleware(
+        SecurityHeaders(
+            frame_options="DENY",
+            content_security_policy=(
+                "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+            ),
+            referrer_policy=referrer_policy,
+        ),
         CacheHeaders(cache_control="no-store"),
         EncryptCookies(),
         session,
@@ -68,8 +72,15 @@ def _anyone(group: RouteGroup, session: StartSession) -> RouteGroup:
     )
 
 
-def _signed_in(group: RouteGroup, session: StartSession) -> RouteGroup:
-    return _anyone(group, session).middleware(Authenticate(redirect_to=login_address), LoadInFull())
+def _signed_in(
+    group: RouteGroup,
+    session: StartSession,
+    *,
+    referrer_policy: str = "strict-origin-when-cross-origin",
+) -> RouteGroup:
+    return _anyone(group, session, referrer_policy=referrer_policy).middleware(
+        Authenticate(redirect_to=login_address), LoadInFull()
+    )
 
 
 def _team_pages(router: Router) -> None:

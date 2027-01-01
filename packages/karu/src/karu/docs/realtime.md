@@ -198,7 +198,7 @@ Call these from an effect or an event handler, not while rendering, or [server-s
 WebSocket routes (`router.websocket(uri, handler)`) receive a `KaruWebSocket` inside a `UnitScope` with `ws.app`, `ws.path_params`, `ws.path_value(name)`, `ws.ip`, `ws.is_secure`, and `ws.host`:
 
 - `TrustHosts` validation runs before the handler (untrusted `Host` closes with `1008`), untrusted `X-Forwarded-*` headers are stripped, and `route.timeout` closes with `1001`.
-- Browser handshakes are checked against `Origin` to prevent cross-site WebSocket hijacking: same-origin, `APP_URL`, `CORS_ALLOWED_ORIGINS`, and `BROADCAST_ALLOWED_ORIGINS` (`*` allows any) are accepted; disallowed origins are closed with `1008` (`websocket-origin-not-allowed` in debug/testing). Non-browser clients without an `Origin` header are allowed.
+- Browser handshakes are checked against `Origin` to prevent cross-site WebSocket hijacking: same-origin, `APP_URL`, `BROADCAST_ALLOWED_ORIGINS` (`*` allows any), and `CORS_ALLOWED_ORIGINS` (only when `CORSConfig.allow_credentials=True`) are accepted; disallowed or duplicate `Origin` headers are closed with `1008` (`websocket-origin-not-allowed` in debug/testing). Non-browser clients without an `Origin` header are allowed.
 - `reverb.serve(ws)` calls `authenticate_websocket(ws)` by default (`authenticate=True`), running the route's web/route middleware as a synthetic `GET` over the handshake headers and resolving the session user via `Options.users`.
 
 ## Reverb Wire Protocol (`karu.reverb.serve`)

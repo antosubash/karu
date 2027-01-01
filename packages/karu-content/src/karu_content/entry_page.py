@@ -145,6 +145,12 @@ def visible_fields(
         val = values.get(spec.name)
         if val in (None, "", False):
             continue
+        if spec.kind == "url":
+            from karu_pages.richtext import safe_url
+
+            val = safe_url(str(val))
+            if not val:
+                continue
         display = val
         if spec.kind == "select":
             option_map = dict(spec.options)

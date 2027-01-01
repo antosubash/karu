@@ -12,14 +12,19 @@ WS_ORIGIN_REASON = "websocket-origin-not-allowed"
 
 
 def allowed_ws_origins(app: Any) -> tuple[str, ...]:
-    """Configured origins: BROADCAST_ALLOWED_ORIGINS, APP_URL, and explicit CORS_ALLOWED_ORIGINS."""
+    """Configured origins: BROADCAST_ALLOWED_ORIGINS, APP_URL, and credentialed CORS origins."""
     cfg = getattr(app, "config", None)
     if cfg is None:
         return ()
+    cors = getattr(cfg, "cors", None)
     cors_origins = (
-        stripped
-        for item in getattr(getattr(cfg, "cors", None), "allowed_origins", ())
-        if item and (stripped := item.strip()) and stripped != "*"
+        (
+            stripped
+            for item in getattr(cors, "allowed_origins", ())
+            if item and (stripped := item.strip()) and stripped != "*"
+        )
+        if getattr(cors, "allow_credentials", False)
+        else ()
     )
     raw = [
         *getattr(getattr(cfg, "broadcast", None), "allowed_origins", ()),

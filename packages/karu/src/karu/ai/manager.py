@@ -156,7 +156,9 @@ class AIManager:
 
     def instrumentation_for(self, include_content: bool) -> InstrumentationSettings | None:
         """Build Pydantic AI tracing settings for ``include_content`` when OTel is enabled."""
-        provider = getattr(self._app.tracer, "provider", None)
+        tracer = self._app.tracer
+        scrubbed_fn = getattr(tracer, "scrubbed_provider", None)
+        provider = scrubbed_fn() if callable(scrubbed_fn) else getattr(tracer, "provider", None)
         if provider is None:
             return None
         from pydantic_ai.models.instrumented import InstrumentationSettings

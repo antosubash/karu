@@ -122,8 +122,9 @@ def _auth_user(cls: type[Any] | None = None) -> Any | None:
 
 def _json_filter(value: Any) -> Markup:
     """``{{ data|json }}``: Karu JSON (datetimes, Decimals, models) safe in ``<script>`` and in
-    single-quoted attributes; returned as Markup so autoescape does not mangle the quotes."""
-    # Safe: every HTML-significant character (<, >, &, ') is \u-escaped in the JSON.
+    single-quoted attributes (``data-props='{{ data|json }}'``); returned as Markup so autoescape
+    does not mangle the quotes. Never use inside double-quoted HTML attributes."""
+    # Safe in <script> and single-quoted attributes: <, >, &, ' are \u-escaped in the JSON.
     return Markup(html_safe_json_dumps(value).replace("'", "\\u0027"))  # noqa: S704
 
 

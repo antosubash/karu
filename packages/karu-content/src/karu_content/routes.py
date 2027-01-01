@@ -8,7 +8,7 @@ from operator import attrgetter
 
 from karu.auth import Authenticate, via
 from karu.i18n import SetLocale
-from karu.middleware import CacheHeaders, PreventStaleDatabaseReads
+from karu.middleware import CacheHeaders, PreventStaleDatabaseReads, SecurityHeaders
 from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
@@ -194,7 +194,16 @@ def _newsletter_routes(router: Router, subscribe_throttle: Throttle | None) -> N
     else:
         router.post("/subscribe", public_newsletter.store).name("subscribe")
 
-    router.middleware(SignedNewsletterLink()).group(_signed_newsletter_routes)
+    router.middleware(
+        CacheHeaders(cache_control="no-store"),
+        SecurityHeaders(
+            content_security_policy=None,
+            frame_options=None,
+            referrer_policy="no-referrer",
+            permissions_policy=None,
+        ),
+        SignedNewsletterLink(),
+    ).group(_signed_newsletter_routes)
 
 
 def _signed_newsletter_routes(router: Router) -> None:

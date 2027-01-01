@@ -705,7 +705,7 @@ async def test_a_react_app_keeps_the_keyboard_focus(
 
 
 def _follow_the_theme_guide(target: Path, style_sheet: str) -> None:
-    """Steps 1 and 2 of `custom-theme.md`, with the panel in another color and no drawing."""
+    """Steps 1 and 2 of `custom-theme.md`, with another panel and a drawing of your own."""
     guide = read_doc("custom-theme.md")
     theme, brand, *_ = re.findall(r"^```python\n(.*?)^```", guide, re.DOTALL | re.MULTILINE)
     (target / "app" / "theme.py").write_text(theme, encoding="utf-8")
@@ -714,9 +714,16 @@ def _follow_the_theme_guide(target: Path, style_sheet: str) -> None:
     source = source.replace("\ndef create_options(", f"\n{brand}\n\ndef create_options(")
     source = source.replace("        env=env,\n", "        env=env,\n        brand=_brand,\n")
     bootstrap.write_text(source, encoding="utf-8")
-    panel, drawing = re.findall(r"^```css\n(:root.*?)^```", guide, re.DOTALL | re.MULTILINE)[:2]
+    panel, _none, drawing = re.findall(r"^```css\n(:root.*?)^```", guide, re.DOTALL | re.MULTILINE)
+    picture = target / "public/images/pattern.svg"
+    if style_sheet.startswith("resources/"):  # Vite takes the picture from there
+        picture = target / "resources/images/pattern.svg"
+        drawing = drawing.replace("/static/", "../")
+    picture.parent.mkdir(exist_ok=True)
+    picture.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>', "utf-8")
     with (target / style_sheet).open("a", encoding="utf-8") as sheet:
         sheet.write(f"\n{panel}\n{drawing}")
+    _run(target, sys.executable, "-m", "pytest", "-q", "tests/test_standards.py")
 
 
 @pytest.mark.e2e
@@ -741,6 +748,15 @@ async def test_a_theme_of_your_own_as_in_the_guide(
             await page.goto(url)
             assert await button.evaluate(HEX_COLORS, ["backgroundColor"]) == [accent]
             assert await banner.evaluate(HEX_COLORS, ["backgroundColor", "color"]) == [panel, text]
-        drawing = "e => getComputedStyle(e).getPropertyValue('--karu-kolam')"
-        assert "linear-gradient" in await banner.evaluate(drawing)
+        drawing = await banner.evaluate(
+            """async e => {
+                const value = getComputedStyle(e).getPropertyValue('--karu-kolam');
+                const sheet = [...document.styleSheets].find(s => s.href?.includes('app')).href;
+                const address = value.match(/url\\(["']?(.*?)["']?\\)$/)[1];
+                const found = await fetch(new URL(address, sheet));
+                return [value, found.status];
+            }"""
+        )
+        assert "kolam.svg" not in drawing[0]
+        assert drawing[1] == 200
     assert not page_errors

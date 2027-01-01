@@ -23,7 +23,7 @@ They say why. When a rule below doesn't cover a case, decide by these, in this o
 
 ## Rules
 
-Every page that Karu ships follows these. A review names the number of a rule that is broken. A page may leave a rule only for a good reason, which its pull request says.
+Every new page that Karu ships follows these, and an older page does once it is moved here. A review names the number of a rule that is broken. A page may leave a rule only for a good reason, which its pull request says.
 
 **Color**
 
@@ -52,7 +52,7 @@ Every page that Karu ships follows these. A review names the number of a rule th
 **Access**
 
 16. Everything works with the keyboard alone, in the order that people see, with a focus outline at least 2px wide.
-17. Each page has one `h1`, a `main`, and a link that skips to it. An icon without words has a name for screen readers, and decoration is hidden from them.
+17. Each page has one `h1` and a `main`. A page with a menu before its `main` starts with a link that skips it. An icon without words has a name for screen readers, and decoration is hidden from them.
 18. Nothing moves when `prefers-reduced-motion` is set.
 
 **Words**

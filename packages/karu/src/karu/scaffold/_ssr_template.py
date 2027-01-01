@@ -105,6 +105,7 @@ img { max-width: 100%; height: auto; }
 .intro p { margin: 0; font-size: 1.125rem; }
 .start { display: grid; gap: 1.5rem 3rem; }
 .start > * { min-width: 0; }
+.start form :is(input, button) { min-height: 3rem; }
 .start h2 { margin-block: 0 .5rem; font-size: 1.125rem; }
 .steps { margin: .75rem 0 0; padding: 0; list-style: none; border-block-start: 1px solid; }
 .steps, .steps li { border-color: var(--karu-border); }

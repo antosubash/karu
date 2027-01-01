@@ -4,7 +4,7 @@ You don't have to like how Karu looks. This guide takes you from a new accent to
 
 | Step | What changes | Where it shows |
 | --- | --- | --- |
-| [1. Tokens](#1-choose-your-tokens) | Colors, corners, fonts, light or dark | Every page, also the admin panel, the other packages and error pages |
+| [1. Tokens](#1-choose-your-tokens) | Colors, corners, fonts of the device, light or dark | Every page, also the admin panel, the other packages and error pages |
 | [2. Panel](#2-change-the-panel-and-the-drawing) | The dark panel and the drawing on it | The pages of your app |
 | [3. Layout](#3-change-the-layout) | Where things are | The pages that you change |
 
@@ -12,7 +12,7 @@ The tables of tokens, the do's and don'ts and the reference are in [Brand and Th
 
 ## 1. Choose Your Tokens
 
-Put the theme in a file of its own, such as `app/theme.py`. This one is soft and warm, with a plum accent and round corners:
+Put the theme in `app/theme.py`. This one is soft and warm, with a plum accent and round corners:
 
 ```python
 """The look of the app."""
@@ -70,9 +70,11 @@ Hover, focus, field borders and the dark panel follow by themselves. For one mod
 }
 ```
 
+The admin panel, the other packages and error pages don't load your style sheet, so they show the next font in the list.
+
 ## 2. Change the Panel and the Drawing
 
-The welcome, login and home pages have a dark panel with a drawing. Three variables make it. Set them in your style sheet, which is `resources/css/app.css` in a React app and `public/css/app.css` with `--jinja`. Write them at the end of the file, outside of any `@layer`.
+The welcome page, and with `--auth` the login and home pages, have a dark panel with a drawing. Three variables make it. Set them in your style sheet, which is `resources/css/app.css` in a React app and `public/css/app.css` with `--jinja`. Write them at the end of the file, outside of any `@layer`.
 
 **Another color for the panel.** Take the colors from your tokens, so that they follow light and dark mode. This makes a quiet panel with normal text:
 
@@ -85,7 +87,7 @@ The welcome, login and home pages have a dark panel with a drawing. Three variab
 
 To mix a color of your own, use `color-mix(in oklab, var(--karu-accent) 20%, var(--karu-surface))`, and check that the text has a contrast of 4.5:1. Don't use `light-dark()` in the style sheet of a React app: Vite rewrites it for old browsers in a way that needs `color-scheme` in the same file, and the color disappears.
 
-On a light panel a logo without `logo_dark` stands on a small box in the text color. In that case, change that part in `BrandLogo.tsx`, or the rule `.on-white` with `--jinja`.
+The panel is made for a dark color, so the logo on it is the one for dark mode. On a light panel, change that: show `logo` in light mode too, in `components/BrandLogo.tsx` (`onDeep`), or in `layouts/base.html` (`deep`) with `--jinja`. Look at both modes afterwards.
 
 **No drawing.** Don't write `none`: a mask that is `none` shows the whole box.
 
@@ -95,11 +97,11 @@ On a light panel a logo without `logo_dark` stands on a small box in the text co
 }
 ```
 
-**Your own drawing.** Any picture with a transparent background works, because only its shape is used. With `--jinja` put it in `public/`. In a React app put it in `resources/images/`, and write `url("../images/pattern.svg")`:
+**Your own drawing.** Any picture with a transparent background works, because only its shape is used. With `--jinja` put it in `public/images/`. In a React app put it in `resources/images/`, and write `url("../images/pattern.svg")`:
 
 ```css
 :root {
-  --karu-kolam: url("/static/pattern.svg");
+  --karu-kolam: url("/static/images/pattern.svg");
 }
 ```
 
@@ -107,7 +109,7 @@ The admin panel and the other packages don't load your style sheet, so this step
 
 ## 3. Change the Layout
 
-The files of a new app are yours. Nothing in Karu overwrites them.
+The files of a new app are yours. Nothing in Karu overwrites them. The login, navigation and home pages are there only if you made the app with `--auth`.
 
 | To change | React, in `resources/js/` | `--jinja`, in `resources/views/` |
 | --- | --- | --- |
@@ -136,7 +138,7 @@ Keep the names of the tokens. A page that takes its colors from them follows you
 
    It checks the tokens, not what you set in a style sheet.
 
-2. Open the welcome, login and home pages on a phone and on a wide screen, in light and dark mode.
+2. Open your pages on a phone and on a wide screen, in light and dark mode.
 3. Run `uv run python main.py verify --browser`. It opens your pages in a browser and reports errors and pages that are wider than a phone.
 
 ## Use One Theme in Several Apps

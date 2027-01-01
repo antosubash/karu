@@ -1216,7 +1216,7 @@ provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webh
 [[package]]
 name = "karu-contrib"
 version = "0.0.1"
-source = { git = "https://github.com/antosubash/karu-contrib.git#29e1a969868c792326070b52b0741eb3700b6b5f" }
+source = { git = "https://github.com/antosubash/karu-contrib.git#c81255d71606e9c692ca6c51b9e354cc73447aaa" }
 dependencies = [
     { name = "karu" },
 ]

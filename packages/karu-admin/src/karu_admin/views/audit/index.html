@@ -6,8 +6,8 @@
 <p class="empty">{{ _("Audit logging is not enabled for this application.") }}</p>
 {% else %}
 <form method="get" action="{{ route_path('admin.audit.index') }}" class="filters">
-  <label>{{ _("Entity") }} <input type="text" name="entity_type" value="{{ filters.entity_type }}" placeholder="User"></label>
-  <label>{{ _("ID") }} <input type="text" name="entity_id" value="{{ filters.entity_id }}"></label>
+  <label>{{ _("Entity") }}<input type="text" name="entity_type" value="{{ filters.entity_type }}" placeholder="Article"></label>
+  <label>{{ _("ID") }}<input type="text" name="entity_id" value="{{ filters.entity_id }}"></label>
   <label>{{ _("Action") }}
     <select name="action">
       <option value="">{{ _("All actions") }}</option>
@@ -16,14 +16,16 @@
       {% endfor %}
     </select>
   </label>
-  <label>{{ _("User ID") }} <input type="text" name="user_id" value="{{ filters.user_id }}"></label>
-  <label>{{ _("Request ID") }} <input type="text" name="request_id" value="{{ filters.request_id }}"></label>
-  <button type="submit">{{ _("Filter") }}</button>
-  {% if has_filters %}<a href="{{ route_path('admin.audit.index') }}">{{ _("Clear filters") }}</a>{% endif %}
+  <label>{{ _("User ID") }}<input type="text" name="user_id" value="{{ filters.user_id }}"></label>
+  <label>{{ _("Request ID") }}<input type="text" name="request_id" value="{{ filters.request_id }}"></label>
+  <div class="filters-actions">
+    <button type="submit">{{ _("Filter") }}</button>
+    {% if has_filters %}<a class="filters-clear" href="{{ route_path('admin.audit.index') }}">{{ _("Clear filters") }}</a>{% endif %}
+  </div>
 </form>
 {% if rows %}
 <div class="scroll" role="region" aria-label="{{ _('Audit log') }}" tabindex="0">
-  <table>
+  <table class="audit-table">
     <thead>
       <tr>
         <th scope="col">{{ _("When") }}</th>
@@ -37,13 +39,15 @@
       {% for row in rows %}
       <tr>
         <td class="when" data-label="{{ _('When') }}">{{ row.when }}</td>
-        <td data-label="{{ _('Who') }}">{{ row.who }}{% if row.request_id %}<div class="count">{{ row.request_id }}</div>{% endif %}</td>
-        <td data-label="{{ _('Action') }}">{{ row.action }}</td>
-        <td class="text" data-label="{{ _('Entity') }}">{{ row.entity_type }} #{{ row.entity_id }}</td>
-        <td class="text" data-label="{{ _('Changes') }}">
-          {% for diff in row.diffs %}
-          <div><strong>{{ diff.field }}</strong>: {{ diff.old }} → {{ diff.new }}</div>
-          {% endfor %}
+        <td class="audit-who" data-label="{{ _('Who') }}"><div class="audit-who-value"><span>{{ row.who }}</span>{% if row.request_id %}<div class="count code">{{ row.request_id }}</div>{% endif %}</div></td>
+        <td data-label="{{ _('Action') }}"><span class="audit-badge">{{ row.action }}</span></td>
+        <td class="audit-entity" data-label="{{ _('Entity') }}"><span class="code">{{ row.entity_type }}</span> #{{ row.entity_id }}</td>
+        <td class="text audit-changes" data-label="{{ _('Changes') }}">
+          <div class="audit-diffs">
+            {% for diff in row.diffs %}
+            <div class="audit-diff"><strong class="code">{{ diff.field }}</strong>: <span class="audit-old">{{ diff.old }}</span> <span aria-hidden="true">→</span> <span class="audit-new">{{ diff.new }}</span></div>
+            {% endfor %}
+          </div>
         </td>
       </tr>
       {% endfor %}

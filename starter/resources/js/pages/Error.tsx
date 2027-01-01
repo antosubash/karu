@@ -19,7 +19,7 @@ export default function ErrorPage({ status, message, retry_url }: ErrorProps) {
   return (
     <div className="flex min-h-dvh flex-col sm:grid sm:grid-cols-[42fr_58fr]">
       <Head title={`${status} — ${heading}`} />
-      <header className="flex h-[clamp(7rem,30svh,15rem)] flex-col items-center gap-3 overflow-hidden bg-accent-deep pt-[max(1rem,env(safe-area-inset-top))] ps-[max(1.25rem,var(--safe-start))] pe-5 text-on-accent-deep sm:h-0 sm:min-h-full sm:pt-7">
+      <header className="flex h-[clamp(7rem,30svh,15rem)] flex-col items-center gap-3 overflow-hidden bg-accent-deep pt-[max(1rem,env(safe-area-inset-top))] ps-[max(1.25rem,var(--safe-start))] pe-5 text-on-accent-deep sm:h-0 sm:min-h-full sm:pt-[max(1.75rem,env(safe-area-inset-top))]">
         <strong className="self-start text-lg wrap-anywhere">{brand?.name}</strong>
         <div aria-hidden="true" className="kolam w-88 flex-none sm:my-auto lg:w-112" />
       </header>

@@ -30,7 +30,8 @@ h1{margin:0;font-size:1.5rem;line-height:1.3;overflow-wrap:anywhere}
 .notice{display:flex;flex-direction:column}
 .notice header{display:flex;flex-direction:column;align-items:center;gap:.75rem;overflow:hidden;
 height:clamp(7rem,30svh,15rem);
-padding:max(1rem,env(safe-area-inset-top,0px)) max(1.25rem,env(safe-area-inset-left,0px));
+padding:max(1rem,env(safe-area-inset-top,0px))
+max(1.25rem,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
 color:var(--karu-on-accent-deep,CanvasText);background:var(--karu-accent-deep,Canvas)}
 .notice header::after{content:"";flex:none;width:22rem;aspect-ratio:1;
 background:color-mix(in oklab,var(--karu-accent-deep,Canvas) 40%,var(--karu-on-accent-deep,Canvas));
@@ -46,7 +47,8 @@ background:var(--karu-bg,Canvas);border-radius:1.75rem 1.75rem 0 0}
 .notice .code{margin-block:1.75rem 0;text-align:center}
 @media (min-width:40rem){
 .notice{display:grid;grid-template-columns:42fr 58fr}
-.notice header{height:0;min-height:100%;padding-block-start:1.75rem}
+.notice header{height:0;min-height:100%;
+padding-block-start:max(1.75rem,env(safe-area-inset-top,0px))}
 .notice header::after{margin-block:auto}
 .notice main{justify-content:center;margin-top:0;border-radius:0}
 .notice .code{text-align:start}

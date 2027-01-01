@@ -25,7 +25,7 @@
 | Build multi-step durable replayable workflows with retries, signals, and resume links | [Durable Workflows](workflows.md) |
 | Store files (Local/S3), call HTTP APIs, sign webhooks, run subprocesses, send mail/notifications, or add feature flags and search | [Integrations and I/O](integrations-and-io.md) |
 | Add Pydantic AI agents, streamed chat (`useChat`), and saved conversations | [AI Agents](ai.md) |
-| Deploy multi-worker Uvicorn, configure probes, logging, Prometheus metrics, or OpenTelemetry tracing | [Deployment and Observability](deployment-and-observability.md) |
+| Deploy multi-worker Uvicorn or multi-node clusters (`APP_CLUSTER=true`), configure probes, logging, Prometheus metrics, or OpenTelemetry tracing | [Deployment and Observability](deployment-and-observability.md) |
 | Look up every CLI command, `make:*` generator or `.env` variable, or add an admin panel, page builder, articles and newsletter, or teams | [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) |
 | Test HTTP/Inertia/WebSockets, isolate DB tests, use all 13 fakes, or run driver contract suites | [Testing](testing.md) |
 
@@ -61,7 +61,7 @@
 17. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
 
 ### Operations, Reference & Testing
-18. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
+18. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, multi-node deployments (`APP_CLUSTER=true`), process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
 19. [CLI, Generators, Environment & Contrib Reference](cli-and-reference.md) — every standalone/app CLI command, all 15 `make:*` generators, full `.env` variable tables, and the `karu-contrib` modules (`admin`, `pages`, `content`, `teams`).
 20. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 13 fakes, and `karu.testing.contracts`.
 

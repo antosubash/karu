@@ -87,6 +87,176 @@ docker run --env-file production.env -p 8000:8000 my-app
 - The image has no Node, so it can't run React server-side rendering. Leave `INERTIA_SSR_ENABLED` off, or run the renderer in a container of its own.
 - Run `queue:work` and `schedule:work` from the same image, as `docker run ... my-app python main.py queue:work`.
 
+## Multi-Node Deployments (`APP_CLUSTER=true`)
+
+Every Karu feature runs locally on one machine with zero external services and scales across multiple hosts without rewriting application code. Enable `APP_CLUSTER=true` in every process of a multi-node deployment so Karu validates your shared backing services at boot.
+
+### Cluster Process Topology
+
+Run stateless application containers from the same image alongside shared stateful services:
+
+| Role | Process / Service | Scaling & Notes |
+| --- | --- | --- |
+| **Web nodes** | `python main.py serve` (or multi-worker Uvicorn) | Stateless; scale horizontally behind a load balancer without sticky sessions |
+| **Queue workers** | `python main.py queue:work --queue=high,default` | Scale horizontally; workers claim jobs atomically from Redis or PostgreSQL |
+| **Scheduler** | `python main.py schedule:work` | Run one instance, or two+ redundant instances with `.on_one_server()` on scheduled tasks |
+| **Reverb WebSockets** | `python main.py reverb:start --host=0.0.0.0 --port=8080` | Scale horizontally with `BROADCAST_DRIVER=redis` so broadcasts and presence fan out across nodes |
+| **PostgreSQL** | Primary (`DB_URL`) + optional read replicas (`DB_READ_URLS`) | Install `karu[postgres]`; reads route round-robin to replicas with sticky write pinning enabled by default (`DatabaseConfig(sticky=True)`), automatic 30 s cooldown (`replica_cooldown=30.0`), and primary fallback when a replica is unreachable |
+| **Redis** | Shared Redis (`REDIS_URL`) | Install `karu[redis]` for shared cache, locks, rate limits, sessions, queues, and broadcast pub/sub |
+| **Object storage** | S3-compatible bucket (`FILESYSTEM_DISK=s3`, `STORAGE_PUBLIC_DRIVER=s3`) | Install `karu[storage]` (`obstore`) and set `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `STORAGE_PUBLIC_URL` |
+
+### Required Cluster Environment Variables & Boot Validation
+
+Setting `APP_CLUSTER=true` turns on strict multi-node startup validation so misconfigured nodes fail fast with `StartupError` before accepting traffic:
+
+| Env Var | Recommended Cluster Value | Rejected by `APP_CLUSTER=true` |
+| --- | --- | --- |
+| `APP_CLUSTER` | `true` | Enables strict multi-node checks across all processes |
+| `DB_URL` | `postgresql+psycopg://...` | SQLite URLs when the app uses a database |
+| `REDIS_URL` | `redis://...` | Required by Redis-backed cache, session, queue, or broadcast drivers |
+| `CACHE_DRIVER` | `redis` or `database` (or `failover`) | `memory`, `file`, `discard` |
+| `SESSION_DRIVER` | `redis`, `database`, or `cookie` | `memory`, `file` |
+| `QUEUE_DRIVER` | `redis` or `database` | `memory` |
+| `BROADCAST_DRIVER` | `redis` (or `null` if unused) | `local` (when set or when `registrar.channel()` is registered) |
+| `SETTINGS_STORE` | `database` (with `settings_migration()`) | `memory` (when runtime settings are registered) |
+| `FEATURE_STORE` | `database` (with `features_migration()`) | `memory` (when feature flags are registered) |
+| `WORKFLOW_STORE` | `database` (with `workflows_migration()`) | Default outside tests; shared across web and worker nodes |
+| `TRUSTED_PROXIES` | Load balancer IPs/CIDRs (e.g. `10.0.0.0/8`) | Empty default is fail-closed; avoid `*` in production |
+| `TRUSTED_HEADERS` | Optional allowlist (e.g. `x-forwarded-for,x-forwarded-proto,x-forwarded-host`) | Restricts which forwarded headers are honored from trusted proxies |
+
+When `APP_CLUSTER=true` is enabled while `FILESYSTEM_DISK=local` or `STORAGE_PUBLIC_DRIVER=local` is still active, Karu logs a `cluster.local_storage` startup warning so you remember to switch to S3 (`FILESYSTEM_DISK=s3` / `STORAGE_PUBLIC_DRIVER=s3`) or mount a shared volume.
+
+### Shared-Nothing Runtime Behaviour
+
+- **Cross-node `SettingsManager` invalidation:** `SettingsManager` caches a short per-process TTL snapshot (5 s default) for fast reads and bumps a shared cache version key on `set()` and `reset()`. Peer nodes check that version key and refresh immediately instead of serving stale values until TTL expiry.
+- **Scheduled task locking (`on_one_server()`):** Redundant `schedule:work` processes coordinate through shared cache locks (Redis or database) so each due task runs once per slot, and `without_overlapping()` prevents concurrent runs across nodes.
+- **Advisory migration locking & zero-downtime rollouts:** On PostgreSQL, `python main.py migrate` acquires a session advisory lock (`pg_try_advisory_lock`) so simultaneous deploy hooks or init containers do not race. Run `migrate` before starting new web/worker containers, then replace nodes one at a time.
+- **Liveness (`/up`) vs. readiness (`/ready`):** Point orchestrator liveness probes at `/up` (fast `200 "ok"` before middleware) and traffic readiness probes at `/ready` (opt-in via `Routes(ready="/ready")`, enabled by default in `karu new`; checks PostgreSQL, Redis, and pending migrations, returning `503` on failure or once `app.stop_event` is set).
+- **Graceful shutdown:** Remove a web node from the load balancer before sending `SIGTERM` (see [Replacing Instances Without Lost Requests](#replacing-instances-without-lost-requests)). `serve` and `reverb:start` drain within `ServerConfig.shutdown_timeout` (default `30.0` s, or `--timeout-graceful-shutdown` for multi-worker Uvicorn), `queue:work` honours `--shutdown-timeout`, and `schedule:work` stops scheduling new ticks and waits for in-flight runs to finish before running `on_shutdown` hooks in LIFO order and exiting `0`.
+
+### Testing Multi-Node Behaviour (`two_apps`)
+
+Boot two isolated `App`/`TestClient` instances in the same test process with `karu.testing.two_apps` and run the built-in cross-node contracts from `karu.testing.contracts`:
+
+```python
+from karu.testing import two_apps
+from karu.testing.contracts import (
+    contract_cross_node_queue,
+    contract_cross_node_schedule,
+    contract_cross_node_sessions,
+    contract_cross_node_settings,
+    contract_cross_node_shared_state,
+)
+
+
+async def test_cluster_contracts(redis_url: str, pg_url: str) -> None:
+    env = {
+        "APP_CLUSTER": "true",
+        "SESSION_DRIVER": "redis",
+        "QUEUE_DRIVER": "redis",
+        "SETTINGS_STORE": "database",
+    }
+    async with two_apps(build_options, redis_url=redis_url, db_url=pg_url, env=env) as (a, b):
+        await contract_cross_node_shared_state(a, b)
+        await contract_cross_node_sessions(a, b)
+        await contract_cross_node_settings(a, b, my_setting, "alpha", "beta")
+        await contract_cross_node_schedule(a, b)
+        await contract_cross_node_queue(a, b)
+```
+
+### Reference `docker-compose.yml`
+
+A production-like multi-node stack running stateless web nodes, queue workers, a scheduler, and a Reverb WebSocket server against PostgreSQL and Redis (put `APP_KEY`, `APP_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and a full `http(s)` `STORAGE_PUBLIC_URL` in `production.env`, and enable `Routes(ready="/ready")` on the app):
+
+```yaml
+x-app: &app
+  image: my-app:latest
+  restart: unless-stopped
+  env_file:
+    - production.env
+  environment:
+    APP_ENV: production
+    APP_CLUSTER: "true"
+    DB_URL: postgresql+psycopg://karu:${POSTGRES_PASSWORD}@postgres:5432/karu
+    REDIS_URL: redis://redis:6379/0
+    CACHE_DRIVER: redis
+    SESSION_DRIVER: redis
+    QUEUE_DRIVER: redis
+    BROADCAST_DRIVER: redis
+    SETTINGS_STORE: database
+    FEATURE_STORE: database
+    WORKFLOW_STORE: database
+    FILESYSTEM_DISK: s3
+    STORAGE_PUBLIC_DRIVER: s3
+    TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  web:
+    <<: *app
+    command: ["python", "main.py", "serve", "--host=0.0.0.0", "--port=8000"]
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: ["python", "main.py", "queue:work", "--queue=high,default"]
+    deploy:
+      replicas: 2
+
+  scheduler:
+    <<: *app
+    command: ["python", "main.py", "schedule:work"]
+
+  reverb:
+    <<: *app
+    command: ["python", "main.py", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    ports:
+      - "8080:8080"
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: karu
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: karu
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U karu -d karu"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pg_data:
+  redis_data:
+```
+
+Run `docker compose run --rm web python main.py migrate` before starting or rolling out new containers.
+
 ## Production Security Checklist
 
 1. **Environment and key:**

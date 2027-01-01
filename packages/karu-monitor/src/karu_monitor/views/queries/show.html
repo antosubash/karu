@@ -12,17 +12,19 @@
 
 <section class="mon-panel">
   <h2>Metadata</h2>
-  <table class="mon-table">
-    <tbody>
-      <tr><th>Duration</th><td class="mon-mono">{{ "%.3f ms"|format(entry.duration_ms or 0) }}</td></tr>
-      <tr><th>Dialect</th><td class="mon-mono">{{ entry.content.get("dialect", "") }}</td></tr>
-      <tr><th>Write</th><td class="mon-mono">{{ entry.content.get("is_write", False) }}</td></tr>
-      <tr><th>Replica</th><td class="mon-mono">{{ entry.content.get("is_replica", False) }}</td></tr>
-      <tr><th>Status</th><td class="mon-mono">{{ entry.status }}</td></tr>
-      <tr><th>Family Hash</th><td class="mon-mono">{{ entry.family_hash }}</td></tr>
-      <tr><th>Tags</th><td>{% for t in entry_tags %}<span class="mon-badge mon-badge-muted">{{ t }}</span> {% endfor %}</td></tr>
-    </tbody>
-  </table>
+  <div class="mon-table-wrap">
+    <table class="mon-table">
+      <tbody>
+        <tr><th>Duration</th><td class="mon-mono mon-num">{{ "%.3f ms"|format(entry.duration_ms or 0) }}</td></tr>
+        <tr><th>Dialect</th><td class="mon-mono">{{ entry.content.get("dialect", "") }}</td></tr>
+        <tr><th>Write</th><td class="mon-mono">{{ entry.content.get("is_write", False) }}</td></tr>
+        <tr><th>Replica</th><td class="mon-mono">{{ entry.content.get("is_replica", False) }}</td></tr>
+        <tr><th>Status</th><td class="mon-mono">{{ entry.status }}</td></tr>
+        <tr><th>Family Hash</th><td class="mon-mono">{{ entry.family_hash }}</td></tr>
+        <tr><th>Tags</th><td>{% for t in entry_tags %}<span class="mon-badge mon-badge-muted">{{ t }}</span> {% endfor %}</td></tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section class="mon-panel">

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Monitor{% endblock %} — {{ monitor_brand.name if monitor_brand else "Karu" }}</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%232563eb'/><path d='M6 18h5l3-8 4 12 3-6h5' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/></svg>">
   {% if monitor_theme_stylesheet %}
   <link rel="stylesheet" href="{{ monitor_theme_stylesheet }}">
   {% endif %}

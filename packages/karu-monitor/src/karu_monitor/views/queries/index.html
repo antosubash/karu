@@ -20,30 +20,32 @@
 
 <section class="mon-panel">
   {% if entries %}
-    <table class="mon-table">
-      <thead>
-        <tr>
-          <th>Normalized SQL</th>
-          <th>Duration</th>
-          <th>Tags</th>
-          <th>Occurred</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for entry in entries %}
+    <div class="mon-table-wrap">
+      <table class="mon-table">
+        <thead>
           <tr>
-            <td class="mon-mono"><a href="{{ route_url('queries.show', entry.id) }}">{{ entry.summary }}</a></td>
-            <td class="mon-mono">{{ "%.2f ms"|format(entry.duration_ms or 0) }}</td>
-            <td>
-              {% for t in tags_by_id.get(entry.id, []) %}
-                <span class="mon-badge {% if t in ('slow', 'n+1') %}mon-badge-warn{% elif t == 'error' %}mon-badge-err{% else %}mon-badge-muted{% endif %}">{{ t }}</span>
-              {% endfor %}
-            </td>
-            <td class="mon-muted">{{ entry.occurred_at }}</td>
+            <th>Normalized SQL</th>
+            <th>Duration</th>
+            <th>Tags</th>
+            <th>Occurred</th>
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for entry in entries %}
+            <tr>
+              <td class="mon-mono"><a href="{{ route_url('queries.show', entry.id) }}">{{ entry.summary }}</a></td>
+              <td class="mon-mono mon-num">{{ "%.2f ms"|format(entry.duration_ms or 0) }}</td>
+              <td>
+                {% for t in tags_by_id.get(entry.id, []) %}
+                  <span class="mon-badge {% if t in ('slow', 'n+1') %}mon-badge-warn{% elif t == 'error' %}mon-badge-err{% else %}mon-badge-muted{% endif %}">{{ t }}</span>
+                {% endfor %}
+              </td>
+              <td class="mon-muted mon-nowrap">{{ entry.occurred_at }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   {% else %}
     <p class="mon-muted">No matching SQL queries found.</p>
   {% endif %}

@@ -12,7 +12,7 @@ uv run python main.py docs:search "inertia"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `frontend-and-inertia.md` and `theming.md` inside `docs_dir()` (`karu.docs`). For Jinja2 templates, SEO head tags, and `karu.i18n` translations see the `views-and-localization` skill; for Reverb channels and broadcasting see `realtime-and-broadcasting`.
+Read `frontend-and-inertia.md` and `theming.md` (`custom-theme.md` for a look of your own) inside `docs_dir()` (`karu.docs`). For Jinja2 templates, SEO head tags, and `karu.i18n` translations see the `views-and-localization` skill; for Reverb channels and broadcasting see `realtime-and-broadcasting`.
 
 ## Sync Jinja2 Views (`karu.view`)
 

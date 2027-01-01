@@ -56,6 +56,7 @@ Key `Options` fields (`karu.options.Options`):
 | `app/handlers/` | One module per resource, with `index`, `create`, `store`, `show`, `edit`, `update` and `destroy` |
 | `app/models/` | Models, with their policies |
 | `app/roles.py` | In an app with [teams](validation-and-security.md#teams-karu-teams): its roles and what they allow |
+| `app/theme.py` | In an app with [its own theme](custom-theme.md): its colors, corners and fonts |
 | `app/services.py` | The app's own clients, built once at startup by `Services.build(env)` and read with `services()` |
 | `app/commands/` | Console commands, listed in `COMMANDS`, and the schedule in `schedule.py` |
 | `app/jobs/`, `app/events/`, `app/listeners/` | Queued jobs (`JOBS`), events, and listeners (`LISTENERS`) |

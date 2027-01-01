@@ -175,6 +175,15 @@ def test_the_example_brands_in_the_guide_are_easy_to_read() -> None:
 
 
 @pytest.mark.docs
+def test_the_theme_in_the_guide_for_a_theme_is_easy_to_read() -> None:
+    first = re.search(r"```python\n(.*?)```", read_doc("custom-theme.md"), re.DOTALL)
+    assert first is not None
+    names: dict[str, Any] = {}
+    exec(first[1], names)  # noqa: S102
+    assert contrast_problems(names["THEME"]) == []
+
+
+@pytest.mark.docs
 def test_the_guide_names_every_color_token() -> None:
     guide = read_doc("theming.md")
     colors = [f.name for f in fields(ThemeTokens) if f.name not in _NOT_COLORS]

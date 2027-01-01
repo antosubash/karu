@@ -12,7 +12,7 @@ uv run python main.py docs:search "SetLocale"
 uv run python -c "from karu.docs import read_doc; print(read_doc('localization.md'))"
 ```
 
-Read `frontend-and-inertia.md`, `theming.md` and `localization.md` in `karu.docs`.
+Read `frontend-and-inertia.md`, `theming.md` (`custom-theme.md` for a look of your own) and `localization.md` in `karu.docs`.
 
 ## Sync Jinja2 Views (`karu.view`)
 

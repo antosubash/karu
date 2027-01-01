@@ -1,6 +1,6 @@
 # Brand and Theme
 
-A new Karu app looks finished before you design anything: calm grays, a blue-green accent, and light and dark mode. The colors pass WCAG level AA. This guide shows how to make the look your own and keep it easy to read and use.
+A new Karu app looks finished before you design anything: calm grays, a blue-green accent, and light and dark mode. The colors pass WCAG level AA. This guide shows how to make the look your own and keep it easy to read and use. If you want a different look altogether, follow [Make Your Own Theme](custom-theme.md).
 
 ## Set Your Brand
 

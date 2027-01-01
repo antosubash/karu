@@ -45,7 +45,11 @@ async def store(request: Request) -> Response:
             {"email": [_("These credentials don't match an account.")]},
             old_input={"email": form.email},
         )
-    return redirect_intended(request, address("index"))
+    home = address("index")
+    session = request.session
+    if session is not None and not _within_prefix(session.get("url.intended"), home):
+        session.pull("url.intended")
+    return redirect_intended(request, home)
 
 
 async def show(request: Request) -> Response:
@@ -63,3 +67,28 @@ async def destroy(request: Request) -> Response:
 def _can_stay(request: Request) -> bool:
     users = request.app.users
     return not isinstance(users, ModelUsers) or users.remember_token_field is not None
+
+
+def _within_prefix(target: object, base: str) -> bool:
+    from urllib.parse import unquote, urlsplit
+
+    if not isinstance(target, str):
+        return False
+    stripped = target.strip()
+    if stripped.startswith(("//", "\\\\", "/\\", "\\/")):
+        return False
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        return False
+    if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if not parsed.scheme and parsed.netloc:
+        return False
+    path = unquote(parsed.path)
+    if "\\" in path or ".." in path.split("/"):
+        return False
+    prefix = base.rstrip("/")
+    if not prefix:
+        return path.startswith("/")
+    return path == prefix or path.startswith(f"{prefix}/")

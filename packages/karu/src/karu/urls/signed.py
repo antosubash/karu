@@ -56,7 +56,8 @@ def canonical_message(
     """Build canonical wire-byte message for HMAC signing (un-decoded path & query).
 
     ``domain`` is the fixed domain of the route, so its links don't work on another one.
-    ``expires`` is always signed, even when listed in ``ignore``.
+    ``expires`` is always signed, even when listed in ``ignore``. Signatures do not bind the
+    HTTP method, so do not share one signed URL across safe and state-changing methods.
     """
     path = raw_path if raw_path else b"/"
     if domain:

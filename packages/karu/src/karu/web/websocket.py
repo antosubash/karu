@@ -131,10 +131,17 @@ async def check_websocket_origin(
     env: str | None = None,
 ) -> bool:
     """Enforce WebSocket origin policy, closing with 1008 and returning False when refused."""
-    if ws_origin_allowed(app, headers.get("origin"), host, is_secure=is_secure):
+    origins = headers.getlist("origin") if hasattr(headers, "getlist") else []
+    if len(origins) > 1:
+        origin_value: str | None = ""
+        allowed = False
+    else:
+        origin_value = origins[0] if origins else headers.get("origin")
+        allowed = ws_origin_allowed(app, origin_value, host, is_secure=is_secure)
+    if allowed:
         return True
     if (left_out := limit.take()) is not None:
-        origin = headers.get("origin") or ""
+        origin = origin_value or ""
         log_warning(
             app.logger,
             "websocket.untrusted_origin",

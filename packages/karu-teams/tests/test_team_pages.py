@@ -328,3 +328,13 @@ async def test_who_deletes_a_team_reads_what_can_stop_it(client: Browser) -> Non
     with client.acting_as(users["olga"]):
         page = await client.get(f"/teams/{team.slug}/settings/delete")
     page.assert_see_text("keep it from being deleted")
+
+
+async def test_team_pages_emit_clickjacking_and_csp_headers(client: Browser) -> None:
+    _, users = await filled_team()
+    with client.acting_as(users["olga"]):
+        page = (await client.get("/teams")).assert_ok()
+    assert page.headers.get("x-frame-options") == "DENY"
+    csp = page.headers.get("content-security-policy") or ""
+    assert "frame-ancestors 'none'" in csp
+    assert "default-src 'self'" in csp

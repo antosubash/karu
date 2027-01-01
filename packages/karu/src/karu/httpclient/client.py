@@ -265,7 +265,8 @@ class Client:
                 else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
             )
             async with span_cm as span:
-                self._inject_traceparent(kwargs)
+                if self._public_only is None:
+                    self._inject_traceparent(kwargs)
                 try:
                     yield call, span
                 except BaseException as exc:

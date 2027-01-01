@@ -45,7 +45,13 @@ async def store(request: Request) -> Response:
             {"email": [_("These credentials don't match an account.")]},
             old_input={"email": form.email},
         )
-    return redirect_intended(request, address("index"))
+    from karu_pages.handlers.sessions import _within_prefix
+
+    home = address("index")
+    session = request.session
+    if session is not None and not _within_prefix(session.get("url.intended"), home):
+        session.pull("url.intended")
+    return redirect_intended(request, home)
 
 
 async def show(request: Request) -> Response:

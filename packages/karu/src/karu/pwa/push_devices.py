@@ -14,6 +14,7 @@ from typing import Any
 from karu._internal.auth_cookies import queue_auth_cookie
 from karu._internal.callables import await_if_needed
 from karu._internal.scope import after_commit, current_app, current_unit
+from karu._internal.signing import sign_message, verify_message
 from karu.cookie import FOREVER_MAX_AGE, Cookie
 from karu.cookie import forget as forget_cookie
 from karu.finish import on_finish_for
@@ -32,6 +33,7 @@ __all__ = [
 ]
 
 COOKIE_NAME = "karu_push"
+_PUSH_SIGN_DOMAIN = "push-device"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,18 +45,30 @@ class PushDevice:
 
 
 def read_device(request: Request) -> PushDevice | None:
-    match request.cookies.get(COOKIE_NAME, "").split("."):
-        case [device_id, user_key, _] if device_id and user_key:
-            return PushDevice(device_id, user_key)
+    encrypter = request.app.encrypter
+    if encrypter is None:
+        return None
+    parts = request.cookies.get(COOKIE_NAME, "").split(".")
+    match parts:
+        case [device_id, user_key, nonce, sig] if device_id and user_key and nonce and sig:
+            payload = f"{device_id}.{user_key}.{nonce}".encode()
+            keys = encrypter.sign_keys(domain=_PUSH_SIGN_DOMAIN)
+            if verify_message(keys, payload, sig):
+                return PushDevice(device_id, user_key)
     return None
 
 
 def device_cookie(app: Any, device: PushDevice) -> Cookie:
     """Remember the device. The last part is new each time, for the script to see the change."""
+    encrypter = app.encrypter
+    if encrypter is None:
+        raise RuntimeError("Push device cookies require APP_KEY to be configured.")
     session = app.config.session
+    payload = f"{device.id}.{device.user_key}.{ulid()}"
+    sig = sign_message(encrypter.sign_keys(domain=_PUSH_SIGN_DOMAIN), payload.encode())
     return Cookie(
         name=COOKIE_NAME,
-        value=f"{device.id}.{device.user_key}.{ulid()}",
+        value=f"{payload}.{sig}",
         max_age=FOREVER_MAX_AGE,
         path=str(session.path),
         domain=session.domain,

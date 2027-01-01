@@ -174,6 +174,169 @@ def _build_otel_parent_context(incoming: TraceContext) -> Any | None:
     return trace_api.set_span_in_context(trace_api.NonRecordingSpan(remote_ctx))
 
 
+def _scrub_mapping(
+    attributes: Mapping[str, Any] | None, secret_keys: Collection[str]
+) -> dict[str, Any] | None:
+    if attributes is None:
+        return None
+    return dict(
+        _scrub_attribute(str(k), v, secret_keys) for k, v in attributes.items() if v is not None
+    )
+
+
+class _ScrubbingSpan:
+    """Wraps an OpenTelemetry Span so every attribute, event, status, and exception is scrubbed."""
+
+    __slots__ = ("_secret_keys", "_span")
+
+    def __init__(self, span: Any, secret_keys: Collection[str]) -> None:
+        self._span = span
+        self._secret_keys = secret_keys
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._span, name)
+
+    def __enter__(self) -> Self:
+        self._span.__enter__()
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Any:
+        return self._span.__exit__(exc_type, exc_val, exc_tb)
+
+    def set_attribute(self, key: str, value: Any) -> None:
+        if value is None:
+            return
+        self._span.set_attribute(*_scrub_attribute(str(key), value, self._secret_keys))
+
+    def set_attributes(self, attributes: Mapping[str, Any]) -> None:
+        scrubbed = _scrub_mapping(attributes, self._secret_keys)
+        if scrubbed is not None:
+            self._span.set_attributes(scrubbed)
+
+    def add_event(
+        self,
+        name: str,
+        attributes: Mapping[str, Any] | None = None,
+        timestamp: int | None = None,
+    ) -> None:
+        scrubbed_name = _scrub_text(name, self._secret_keys)
+        scrubbed_attrs = _scrub_mapping(attributes, self._secret_keys)
+        if timestamp is None:
+            self._span.add_event(scrubbed_name, attributes=scrubbed_attrs)
+        else:
+            self._span.add_event(scrubbed_name, attributes=scrubbed_attrs, timestamp=timestamp)
+
+    def record_exception(
+        self,
+        exception: BaseException,
+        attributes: Mapping[str, Any] | None = None,
+        timestamp: int | None = None,
+        escaped: bool = False,
+    ) -> None:
+        is_recording = getattr(self._span, "is_recording", None)
+        if callable(is_recording) and not is_recording():
+            return
+        message = _scrub_text(str(exception), self._secret_keys)
+        stacktrace = "".join(traceback.format_exception(exception))
+        event_attrs: dict[str, Any] = {
+            "exception.type": _exception_type(exception),
+            "exception.message": message,
+            "exception.stacktrace": _scrub_text(stacktrace, self._secret_keys),
+            "exception.escaped": str(escaped),
+        }
+        if attributes:
+            event_attrs.update(_scrub_mapping(attributes, self._secret_keys) or {})
+        self.add_event("exception", attributes=event_attrs, timestamp=timestamp)
+
+    def set_status(self, status: Any, description: str | None = None) -> None:
+        if description is not None:
+            self._span.set_status(status, _scrub_text(description, self._secret_keys))
+            return
+        status_desc = getattr(status, "description", None)
+        status_code = getattr(status, "status_code", None)
+        if isinstance(status_desc, str) and status_code is not None:
+            self._span.set_status(status_code, _scrub_text(status_desc, self._secret_keys))
+            return
+        self._span.set_status(status)
+
+    def update_name(self, name: str) -> None:
+        self._span.update_name(_scrub_text(name, self._secret_keys))
+
+
+class _ScrubbingTracer:
+    """Wraps an OpenTelemetry Tracer so spans started by third-party libraries scrub secrets."""
+
+    __slots__ = ("_secret_keys", "_tracer")
+
+    def __init__(self, tracer: Any, secret_keys: Collection[str]) -> None:
+        self._tracer = tracer
+        self._secret_keys = secret_keys
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._tracer, name)
+
+    def start_span(
+        self,
+        name: str,
+        *args: Any,
+        attributes: Mapping[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> _ScrubbingSpan:
+        scrubbed_name = _scrub_text(name, self._secret_keys)
+        scrubbed_attrs = _scrub_mapping(attributes, self._secret_keys)
+        raw_span = self._tracer.start_span(
+            scrubbed_name, *args, attributes=scrubbed_attrs, **kwargs
+        )
+        return _ScrubbingSpan(raw_span, self._secret_keys)
+
+    @contextlib.contextmanager
+    def start_as_current_span(
+        self,
+        name: str,
+        *args: Any,
+        attributes: Mapping[str, Any] | None = None,
+        record_exception: bool = True,
+        set_status_on_exception: bool = True,
+        **kwargs: Any,
+    ) -> Any:
+        scrubbed_name = _scrub_text(name, self._secret_keys)
+        scrubbed_attrs = _scrub_mapping(attributes, self._secret_keys)
+        cm = self._tracer.start_as_current_span(
+            scrubbed_name,
+            *args,
+            attributes=scrubbed_attrs,
+            record_exception=False,
+            set_status_on_exception=False,
+            **kwargs,
+        )
+        with cm as raw_span:
+            wrapped = _ScrubbingSpan(raw_span, self._secret_keys)
+            try:
+                yield wrapped
+            except BaseException as exc:
+                if record_exception:
+                    wrapped.record_exception(exc, escaped=True)
+                if set_status_on_exception:
+                    _set_otel_error_status(raw_span, _scrub_text(str(exc), self._secret_keys))
+                raise
+
+
+class _ScrubbingTracerProvider:
+    """Wraps an OpenTelemetry TracerProvider so every returned Tracer scrubs secrets."""
+
+    __slots__ = ("_provider", "_secret_keys")
+
+    def __init__(self, provider: Any, secret_keys: Collection[str]) -> None:
+        self._provider = provider
+        self._secret_keys = secret_keys
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    def get_tracer(self, *args: Any, **kwargs: Any) -> _ScrubbingTracer:
+        return _ScrubbingTracer(self._provider.get_tracer(*args, **kwargs), self._secret_keys)
+
+
 class OTelTracer:
     """Per-App OpenTelemetry TelemetryTracer adapter with graceful flush and shutdown.
 
@@ -224,6 +387,10 @@ class OTelTracer:
     @property
     def provider(self) -> Any:
         return self._provider
+
+    def scrubbed_provider(self) -> Any:
+        """Return a TracerProvider wrapper that scrubs span names, attributes, and exceptions."""
+        return _ScrubbingTracerProvider(self._provider, self._secret_keys)
 
     @contextlib.asynccontextmanager
     async def start_span(

@@ -15,11 +15,13 @@ from karu.middleware.cors import HandleCORS
 from karu.middleware.input import DEFAULT_TRIM_EXCEPT, ConvertEmptyStrings, TrimStrings
 from karu.middleware.security import SecurityHeaders, TrustHosts
 from karu.middleware.signature import ValidateSignature
+from karu.middleware.site_lock import DEFAULT_SITE_LOCK_EXEMPT, SiteLock
 from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS, PEEK_LIMIT, SpoofMethods
 from karu.middleware.stale_reads import PreventStaleDatabaseReads
 
 __all__ = [
     "ALLOWED_SPOOF_METHODS",
+    "DEFAULT_SITE_LOCK_EXEMPT",
     "DEFAULT_TRIM_EXCEPT",
     "PEEK_LIMIT",
     "CacheHeaders",
@@ -33,6 +35,7 @@ __all__ = [
     "PreventStaleDatabaseReads",
     "RequireFeature",
     "SecurityHeaders",
+    "SiteLock",
     "SpoofMethods",
     "TrimStrings",
     "TrustHosts",

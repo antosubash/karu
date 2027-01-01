@@ -356,6 +356,25 @@ Other exports in `karu.middleware`:
 >
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 
+### Site-wide password gate (`SiteLock`)
+
+For staging, preview, or pre-launch deployments, prepend `SiteLock` to `stacks.global_` so visitors must enter a shared password before any route, login redirect, or API endpoint is reachable:
+
+```python
+from karu.middleware import SiteLock
+
+
+def middleware(stacks, cfg):
+    stacks.global_.prepend(
+        SiteLock(
+            password=cfg.env.secret("SITE_LOCK_PASSWORD"),  # off when empty
+            message="Private staging preview.",
+        )
+    )
+```
+
+`SiteLock` is off by default when `password`, `password_hash`, or `setting_key` resolves to an empty value (pass `enabled=True` to fail closed if the secret is missing). It supports Argon2id/bcrypt hashes via `app.hasher`, constant-time plaintext secrets, and live runtime `karu.settings` via `setting_key=`. Unlocked visitors receive an AES-256-GCM encrypted `HttpOnly` + `SameSite=Lax` cookie bound to the active credential fingerprint (so rotating the password immediately invalidates existing cookies) and server-side expiry via `karu.dates.now()`. Locked browser requests receive a self-contained mobile-first unlock page themed with `/_karu/theme.css` (`Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `noindex`), JSON/API requests receive `403 {"error": "Site is locked."}`, and Inertia requests receive `409` with `X-Inertia-Location`. Unlock `POST` requests enforce same-origin checks (`Sec-Fetch-Site` / `Origin` / `Referer`), per-IP rate limiting via `app.rate_limiter`, and `is_safe_redirect()` on the `next` target. Default exempt paths are `DEFAULT_SITE_LOCK_EXEMPT` (`("/up", "/ready", "/_karu/")`). In tests, call `await client.unlock_site("...")` on `TestClient`.
+
 ### Pages that caches can share
 
 Every response of a stack with `StartSession()` sets the session and `XSRF-TOKEN` cookies, so Karu marks it `private`. Mark a page that is the same for every visitor `shareable()`, and a CDN or proxy can keep it:

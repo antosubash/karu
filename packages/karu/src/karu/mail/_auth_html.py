@@ -9,6 +9,7 @@ from markupsafe import Markup
 from markupsafe import escape as markup_escape
 
 from karu._internal.scope import current_app
+from karu.brand.contrast import contrast_ratio
 from karu.brand.models import Brand, ColorValue, ThemeTokens
 from karu.i18n._translate import current_locale, text_direction, tr
 
@@ -16,6 +17,8 @@ __all__ = ["branded_html", "notice_html"]
 
 _HEX_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 _DEFAULTS = ThemeTokens()
+_ON_DEEP = "#ffffff"
+_DEEP_CONTRAST = 9.0
 _PAGE_COLORS = ("bg", "surface", "border", "ink", "ink_muted")  # read together
 
 
@@ -32,6 +35,20 @@ def _colors(tokens: ThemeTokens, *names: str) -> list[str]:
     if all(_HEX_RE.fullmatch(color) for color in colors):
         return colors
     return [_light(getattr(_DEFAULTS, name)) for name in names]
+
+
+def _deep(color: str) -> str:
+    """Return ``color``, darkened until white text on it is easy to read.
+
+    The pages calculate ``--karu-accent-deep`` in the browser, which a mail app can't do.
+    """
+    digits = color[1:] if len(color) == 7 else "".join(digit * 2 for digit in color[1:])
+    channels = [int(digits[at : at + 2], 16) for at in (0, 2, 4)]
+    shades = (
+        "#" + "".join(f"{channel * percent // 100:02x}" for channel in channels)
+        for percent in range(100, -1, -5)
+    )
+    return next(shade for shade in shades if contrast_ratio(shade, _ON_DEEP) >= _DEEP_CONTRAST)
 
 
 def notice_html(
@@ -57,7 +74,7 @@ def notice_html(
     accent, on_accent = _colors(brand.tokens, "accent", "on_accent")
     small = f"margin:24px 0 0;font-size:14px;line-height:1.5;color:{muted};"
     parts = [
-        f'<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:{ink};">'
+        f'<h1 style="margin:0 0 12px;font-size:24px;line-height:1.25;color:{ink};">'
         f"{escape(title)}</h1>",
         f'<p style="margin:0;font-size:16px;line-height:1.5;color:{ink};">{escape(intro)}</p>',
     ]
@@ -65,8 +82,8 @@ def notice_html(
         link = escape(url)
         parts.append(
             '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 0;">'
-            f'<tr><td bgcolor="{accent}" style="border-radius:8px;">'
-            f'<a href="{link}" style="display:inline-block;padding:12px 22px;font-size:16px;'
+            f'<tr><td bgcolor="{accent}" style="border-radius:12px;">'
+            f'<a href="{link}" style="display:inline-block;padding:15px 24px;font-size:16px;'
             f'font-weight:600;text-decoration:none;color:{on_accent};">{escape(button)}</a>'
             "</td></tr></table>"
         )
@@ -86,7 +103,7 @@ def notice_html(
 
 
 def branded_html(title: str, content: str, *, brand: Brand | None = None) -> Markup:
-    """Return an HTML mail with ``content`` in a card, under the name of the app's brand.
+    """Return an HTML mail with ``content`` in a card, whose top has the name of the app's brand.
 
     It is in the current language and direction, in the light colors of the brand. ``content``
     is escaped unless it is ``Markup``. ``brand`` takes the place of the app's.
@@ -96,9 +113,11 @@ def branded_html(title: str, content: str, *, brand: Brand | None = None) -> Mar
     font = f"font-family:{escape(brand.tokens.font_sans)};"
     direction = text_direction()
     side = "right" if direction == "rtl" else "left"
-    name = (
-        f'<p style="margin:0 0 16px;font-size:16px;font-weight:700;color:{ink};">'
-        f"{escape(brand.name)}</p>"
+    deep = _deep(*_colors(brand.tokens, "accent"))
+    band = (
+        f'<tr><td bgcolor="{deep}" align="{side}" style="padding:20px 24px;'
+        f"border-radius:16px 16px 0 0;font-size:18px;font-weight:700;color:{_ON_DEEP};"
+        f'overflow-wrap:anywhere;word-break:break-word;">{escape(brand.name)}</td></tr>'
         if brand.name
         else ""
     )
@@ -112,9 +131,12 @@ def branded_html(title: str, content: str, *, brand: Brand | None = None) -> Mar
         f'cellspacing="0" bgcolor="{bg}"><tr><td align="center" style="padding:32px 16px;{font}">'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         f'style="max-width:560px;"><tr><td align="{side}">'
-        f'{name}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        f'bgcolor="{surface}" style="border:1px solid {border};border-radius:12px;">'
-        f'<tr><td style="padding:28px 24px;color:{ink};">{markup_escape(content)}</td></tr></table>'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'bgcolor="{surface}" style="border:1px solid {border};border-radius:16px;">'
+        # A long name or address breaks in place of making the mail wider than a phone.
+        f'{band}<tr><td style="padding:28px 24px;color:{ink};overflow-wrap:anywhere;'
+        f'word-break:break-word;">{markup_escape(content)}</td></tr>'
+        "</table>"
         "</td></tr></table></td></tr></table></body></html>"
     )
 

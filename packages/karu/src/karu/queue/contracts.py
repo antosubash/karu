@@ -285,6 +285,7 @@ class JobProcessed:
     envelope: JobEnvelope
     job: Any
     err: BaseException | None = None
+    duration_ms: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +294,7 @@ class JobFailed:
 
     envelope: JobEnvelope
     err: BaseException
+    duration_ms: float | None = None
 
 
 @runtime_checkable

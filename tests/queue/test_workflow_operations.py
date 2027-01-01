@@ -265,13 +265,28 @@ async def test_one_event_each_time_a_run_ends(tmp_path: Path, store_kind: str) -
 
         await karu.workflow.cancel(stopped)
         await karu.workflow.cancel(stopped)
-        assert seen == [RunCancelled(stopped, "ops.napper")]
+        assert len(seen) == 1
+        assert isinstance(seen[0], RunCancelled)
+        assert (seen[0].run_id, seen[0].workflow_name, seen[0].reason) == (
+            stopped,
+            "ops.napper",
+            None,
+        )
+        assert seen[0].duration_ms is not None and seen[0].duration_ms >= 0.0
+
         client.travel(timedelta(seconds=60))
         await _drain(client)
-        assert sorted(seen[1:], key=lambda e: type(e).__name__) == [
-            RunCompleted(done, "ops.napper"),
-            RunFailed(failed, "ops.napper", "RuntimeError: no luck"),
-        ]
+        completed, errored = sorted(seen[1:], key=lambda e: type(e).__name__)
+        assert isinstance(completed, RunCompleted)
+        assert (completed.run_id, completed.workflow_name) == (done, "ops.napper")
+        assert completed.duration_ms is not None and completed.duration_ms >= 60000.0
+        assert isinstance(errored, RunFailed)
+        assert (errored.run_id, errored.workflow_name, errored.error) == (
+            failed,
+            "ops.napper",
+            "RuntimeError: no luck",
+        )
+        assert errored.duration_ms is not None and errored.duration_ms >= 60000.0
 
         await karu.workflow.retry(failed)
         await _drain(client)
@@ -295,7 +310,14 @@ async def test_event_is_sent_when_the_parent_cannot_be_woken(
             patch.setattr(queue, "push", refuse)
             with pytest.raises(ConnectionError):
                 await karu.workflow.cancel(child.id)
-        assert seen == [RunCancelled(child.id, "ops.napper")]
+        assert len(seen) == 1
+        assert isinstance(seen[0], RunCancelled)
+        assert (seen[0].run_id, seen[0].workflow_name, seen[0].reason) == (
+            child.id,
+            "ops.napper",
+            None,
+        )
+        assert seen[0].duration_ms is not None and seen[0].duration_ms >= 0.0
 
 
 async def test_a_failing_listener_does_not_undo_the_run(tmp_path: Path) -> None:
@@ -322,7 +344,36 @@ async def test_event_waits_for_the_transaction(tmp_path: Path) -> None:
         async with client.app.db.transaction():
             await karu.workflow.cancel(rid)
             assert seen == []
-        assert seen == [RunCancelled(rid, "ops.napper")]
+        assert len(seen) == 1
+        assert isinstance(seen[0], RunCancelled)
+        assert (seen[0].run_id, seen[0].workflow_name, seen[0].reason) == (
+            rid,
+            "ops.napper",
+            None,
+        )
+        assert seen[0].duration_ms is not None and seen[0].duration_ms >= 0.0
+
+
+def test_workflow_event_duration_handles_missing_and_skewed_timestamps() -> None:
+    from datetime import UTC, datetime
+
+    from karu.workflow.events import _event_for
+    from karu.workflow.types import WorkflowRun
+
+    t0 = datetime(2027, 1, 1, 12, 0, 0, tzinfo=UTC)
+    no_end = WorkflowRun(id="r1", name="ops.a", status="completed", payload={}, created_at=t0)
+    assert _event_for(no_end) == RunCompleted("r1", "ops.a", duration_ms=None)
+
+    skewed = WorkflowRun(
+        id="r2",
+        name="ops.a",
+        status="failed",
+        payload={},
+        error="boom",
+        created_at=t0,
+        completed_at=t0 - timedelta(seconds=5),
+    )
+    assert _event_for(skewed) == RunFailed("r2", "ops.a", "boom", duration_ms=0.0)
 
 
 # --- workflow:recover and workflow:prune ---

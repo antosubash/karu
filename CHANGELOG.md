@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Lifecycle events (`karu.queue`, `karu.workflow`, `karu.ai`):** added optional `duration_ms: float | None = None` to `JobProcessed`, `JobFailed`, `RunCompleted`, `RunFailed`, and `RunCancelled`, and exported `karu.ai.AIUsageRecorded` eagerly without requiring the `karu[ai]` extra so apps and contrib packages can listen to AI usage events unconditionally.
+
 ## [0.0.12] - 2027-01-01
 
 ### Changed

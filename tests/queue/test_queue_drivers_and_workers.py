@@ -390,7 +390,14 @@ async def test_retries_backoff_timeout_unknown_fail_closed_and_events() -> None:
     assert await worker.run() == 1
     failed = await drv.failed_jobs()
     assert len(failed) == 1
-    assert any(isinstance(ev, JobFailed) for ev in seen_events)
+    failed_events = [ev for ev in seen_events if isinstance(ev, JobFailed)]
+    processed_events = [ev for ev in seen_events if isinstance(ev, JobProcessed)]
+    assert failed_events
+    assert processed_events
+    assert all(isinstance(ev.duration_ms, float) and ev.duration_ms >= 0.0 for ev in failed_events)
+    assert all(
+        isinstance(ev.duration_ms, float) and ev.duration_ms >= 0.0 for ev in processed_events
+    )
 
     await mgr.retry_failed(failed[0]["uuid"])
     assert await drv.failed_jobs() == []
@@ -413,9 +420,14 @@ async def test_retries_backoff_timeout_unknown_fail_closed_and_events() -> None:
     timeout_failed = await drv.failed_jobs()
     assert len(timeout_failed) == 1
     assert "JobTimeoutError" in timeout_failed[0]["exception"]
-    assert any(
-        isinstance(ev, JobFailed) and isinstance(ev.err, JobTimeoutError) for ev in seen_events
-    )
+    timeout_events = [
+        ev
+        for ev in seen_events
+        if isinstance(ev, JobFailed) and isinstance(ev.err, JobTimeoutError)
+    ]
+    assert timeout_events
+    assert timeout_events[-1].duration_ms is not None
+    assert timeout_events[-1].duration_ms >= 40.0
 
     # A job that no worker knows never runs, and ends up in the failed jobs
     await drv.flush_failed()
@@ -809,3 +821,57 @@ async def test_cli_commands_and_make_job(tmp_path: Path) -> None:
     content = generated.read_text(encoding="utf-8")
     assert "class SendWelcomeEmail:" in content
     assert "@job" in content
+
+
+async def test_job_processed_duration_excludes_post_settlement_work() -> None:
+    events = Dispatcher()
+    processed: list[JobProcessed] = []
+    failed: list[JobFailed] = []
+
+    async def _on_processed(ev: JobProcessed) -> None:
+        processed.append(ev)
+
+    async def _on_failed(ev: JobFailed) -> None:
+        await asyncio.sleep(0.03)
+        failed.append(ev)
+
+    events.listen(JobProcessed, _on_processed)
+    events.listen(JobFailed, _on_failed)
+
+    mgr = QueueManager(default="sync", events=events)
+    mgr.register_driver("sync", SyncDriver(mgr))
+
+    @mgr.register_job
+    @dataclass
+    class FastStep:
+        async def handle(self) -> None:
+            return None
+
+    @mgr.register_job
+    @dataclass
+    class SlowStep:
+        async def handle(self) -> None:
+            await asyncio.sleep(0.06)
+
+    @mgr.register_job
+    @dataclass
+    class FailingStep:
+        tries: int = 1
+
+        async def handle(self) -> None:
+            raise RuntimeError("boom")
+
+    await mgr.chain([FastStep(), SlowStep()]).dispatch()
+    by_cls = {type(ev.job): ev for ev in processed}
+    fast_ev = by_cls[FastStep]
+    slow_ev = by_cls[SlowStep]
+    assert fast_ev.duration_ms is not None and fast_ev.duration_ms < 40.0
+    assert slow_ev.duration_ms is not None and slow_ev.duration_ms >= 50.0
+
+    processed.clear()
+    with pytest.raises(RuntimeError, match="boom"):
+        await mgr.dispatch(FailingStep())
+    assert len(failed) == 1
+    assert len(processed) == 1
+    assert failed[0].duration_ms is not None
+    assert processed[0].duration_ms == failed[0].duration_ms

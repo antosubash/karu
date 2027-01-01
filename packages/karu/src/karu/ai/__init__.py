@@ -10,7 +10,7 @@ import importlib
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from karu.ai._support import AIError, require_ai_extra
+from karu.ai._support import AIError, AIUsageRecorded, require_ai_extra
 from karu.ai.commands import AIPruneCommand
 from karu.ai.manager import AIManager
 from karu.ai.store_schema import conversations_migration, create_conversation_tables
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
         DEFAULT_MAX_TEXT_CHARS,
         storage_attachment,
     )
-    from karu.ai.budget import AIUsageRecorded, TokenBudget, TokenBudgetExceededError
+    from karu.ai.budget import TokenBudget, TokenBudgetExceededError
     from karu.ai.capability import Karu
     from karu.ai.embeddings import batch_embedder, embed_documents, embed_query, embedder
     from karu.ai.store import DatabaseConversationStore
@@ -68,7 +68,6 @@ __all__ = [
 # These import Pydantic AI, which the base install does not have.
 _LAZY_EXPORTS = MappingProxyType(
     {
-        "AIUsageRecorded": "karu.ai.budget",
         "DEFAULT_MAX_ATTACHMENT_BYTES": "karu.ai.attachments",
         "DEFAULT_MAX_TEXT_CHARS": "karu.ai.attachments",
         "DatabaseConversationStore": "karu.ai.store",

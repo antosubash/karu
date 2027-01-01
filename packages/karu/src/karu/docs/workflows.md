@@ -168,7 +168,7 @@ How resume links work:
 
 - `await workflow.runs(RunFilter(workflow_name="orders.fulfill", status="failed", limit=50))` returns `RunSummary` items.
 - `await workflow.list_runs(...)`, `await workflow.count_runs(workflow_name=..., status=..., updated_since=...)`, and `await workflow.history(run_id)` (returns `list[WorkflowEvent]` with `seq`, `run_id`, `kind`, `key`, `payload_json`, `decode_payload()`, and `created_at`).
-- Terminal lifecycle events: `RunCompleted`, `RunFailed` (with `.error`), and `RunCancelled` (with `.reason`), each carrying `.run_id` and `.workflow_name`. Listen with `r.listen(RunFailed, notify_ops)`.
+- Terminal lifecycle events: `RunCompleted`, `RunFailed` (with `.error`), and `RunCancelled` (with `.reason`), each carrying `.run_id`, `.workflow_name`, and `.duration_ms`. Listen with `r.listen(RunFailed, notify_ops)`.
 
 ### Worker Leases, Recovery, and Scheduled Upkeep
 

@@ -74,6 +74,7 @@ class JobRun:
     result: Any = None
     _thread_left_running: bool = False
     _started: float = field(default_factory=time.perf_counter)
+    _duration_ms: float | None = None
     _held_until: float = 0.0  # in time.monotonic()
     _stopping: bool = False
     _unanswered: list[BaseException] = field(default_factory=list)  # see report_end
@@ -143,6 +144,7 @@ class JobRun:
             if isinstance(exc, UnknownJobError) and self._may_be_deployed_soon():
                 await self._end(self._leave_to_newer_worker, exc)
                 return exc
+            self._freeze_duration()
             await self._end(self._fail, exc)
             await self._emit_processed(None, exc)
             return exc
@@ -155,6 +157,7 @@ class JobRun:
                 f"Job {envelope.job_name!r} was started {envelope.max_tries} time(s) without "
                 "finishing; its worker may have been killed."
             )
+            self._freeze_duration()
             await self._end(self._fail, exhausted)
             await self._emit_processed(job_obj, exhausted)
             return exhausted
@@ -163,6 +166,7 @@ class JobRun:
             log_job_event(self.manager, "info", "queue.job.processing", envelope)
         self._started = time.perf_counter()
         error = await self._run_body(job_obj, unit)
+        self._freeze_duration()
         if error is None:
             await self._end(self._succeed)
         elif isinstance(error, JobReleasedError):
@@ -381,7 +385,7 @@ class JobRun:
         await self._after_failure(error)
         await self._contained(
             "event.job_failed", self.manager.emit_event,
-            JobFailed(envelope=self.envelope, err=error),
+            JobFailed(envelope=self.envelope, err=error, duration_ms=failure["duration_ms"]),
         )  # fmt: skip
 
     def _note_settled(self, held: bool) -> bool:
@@ -493,7 +497,12 @@ class JobRun:
         await self.manager.handle_chain_failure(next_env, refused, connection=self.connection)
 
     async def _emit_processed(self, job_obj: Any, error: BaseException | None) -> None:
-        event = JobProcessed(envelope=self.envelope, job=job_obj, err=error)
+        event = JobProcessed(
+            envelope=self.envelope,
+            job=job_obj,
+            err=error,
+            duration_ms=self._elapsed_ms(),
+        )
         await self._contained("event.job_processed", self.manager.emit_event, event)
 
     async def _contained(
@@ -504,7 +513,14 @@ class JobRun:
     def _log(self, level: str, event: str, **fields: Any) -> None:
         log_job_event(self.manager, level, event, self.envelope, **fields)
 
+    def _freeze_duration(self) -> float:
+        if self._duration_ms is None:
+            self._duration_ms = round((time.perf_counter() - self._started) * 1000.0, 2)
+        return self._duration_ms
+
     def _elapsed_ms(self) -> float:
+        if self._duration_ms is not None:
+            return self._duration_ms
         return round((time.perf_counter() - self._started) * 1000.0, 2)
 
 

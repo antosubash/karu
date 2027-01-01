@@ -191,10 +191,20 @@ class OAuthProvider:
         scopes: Sequence[str] = (),
     ) -> Response:
         """Initiate OAuth2 redirect using dynamic cfg and bind pendingLogin in session."""
+        return self._redirect_to(request, cfg, self.authorize_url, scopes=scopes)
+
+    def _redirect_to(
+        self,
+        request: Request,
+        cfg: OAuthConfig,
+        authorize_url: str,
+        *,
+        scopes: Sequence[str] = (),
+    ) -> Response:
         sess = request.session
         if sess is None:
             raise OAuthError("OAuth redirect requires an active session.")
-        validate_oauth_url(self.authorize_url, allow_http_for_testing=self._allow_http)
+        validate_oauth_url(authorize_url, allow_http_for_testing=self._allow_http)
         validate_oauth_url(cfg.redirect_uri, allow_http_for_testing=self._allow_http)
 
         state = secrets.token_urlsafe(32)
@@ -212,7 +222,7 @@ class OAuthProvider:
         sess.put(PENDING_LOGIN_SESSION_KEY, pending)
 
         location = self._authlib.authorization_url(
-            self.authorize_url,
+            authorize_url,
             client_id=cfg.client_id,
             redirect_uri=cfg.redirect_uri,
             scopes=tuple(scopes) or cfg.scopes or self.default_scopes,
@@ -271,12 +281,7 @@ class OAuthProvider:
         """Complete the OAuth2 callback using this provider's default config."""
         return await self.user_with(request, self._require_config())
 
-    async def user_with(self, request: Request, cfg: OAuthConfig) -> SocialUser:
-        """Verify and pop pendingLogin, exchange code with PKCE, and fetch SocialUser."""
-        validate_oauth_url(self.token_url, allow_http_for_testing=self._allow_http)
-        validate_oauth_url(self.userinfo_url, allow_http_for_testing=self._allow_http)
-        pending = await self._consume_pending(request, cfg)
-
+    def _extract_callback_code(self, request: Request) -> str:
         denied = request.query_params.get("error", "")
         if denied:
             # Such as "access_denied" when the person presses Cancel.
@@ -287,6 +292,14 @@ class OAuthProvider:
         code = request.query_params.get("code", "")
         if not code:
             raise OAuthError("Missing OAuth authorization code.")
+        return code
+
+    async def user_with(self, request: Request, cfg: OAuthConfig) -> SocialUser:
+        """Verify and pop pendingLogin, exchange code with PKCE, and fetch SocialUser."""
+        validate_oauth_url(self.token_url, allow_http_for_testing=self._allow_http)
+        validate_oauth_url(self.userinfo_url, allow_http_for_testing=self._allow_http)
+        pending = await self._consume_pending(request, cfg)
+        code = self._extract_callback_code(request)
 
         try:
             async with self._client(cfg) as client:
@@ -319,14 +332,20 @@ class OAuthProvider:
         return replace(user, claims=claims) if claims is not None else user
 
     async def _fetch_token(
-        self, client: AsyncOAuth2Client, code: str, cfg: OAuthConfig, pending: Mapping[str, Any]
+        self,
+        client: AsyncOAuth2Client,
+        code: str,
+        cfg: OAuthConfig,
+        pending: Mapping[str, Any],
+        *,
+        token_url: str | None = None,
     ) -> Mapping[str, Any]:
         params: dict[str, Any] = {}
         if self.use_pkce:
             params["code_verifier"] = str(pending.get("pkce_verifier", ""))
         try:
             token = await client.fetch_token(
-                self.token_url,
+                token_url or self.token_url,
                 grant_type="authorization_code",
                 code=code,
                 redirect_uri=cfg.redirect_uri,
@@ -390,7 +409,10 @@ class OAuthProvider:
 
     async def _fetch_userinfo(self, client: AsyncOAuth2Client) -> dict[str, Any]:
         """Fetch the profile; the client adds the access token to its requests."""
-        resp = await client.get(self.userinfo_url, headers={"Accept": "application/json"})
+        return await self._fetch_userinfo_from(client, self.userinfo_url)
+
+    async def _fetch_userinfo_from(self, client: AsyncOAuth2Client, url: str) -> dict[str, Any]:
+        resp = await client.get(url, headers={"Accept": "application/json"})
         if resp.status_code != 200:
             raise OAuthError(
                 "OAuth userinfo request failed with status {status}.",

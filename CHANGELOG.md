@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Generic OIDC provider (`karu.auth.social`):** added `OIDCProvider` and `OIDCDiscovery` with per-instance OpenID Connect Discovery 1.0 (`.well-known/openid-configuration`) and JWKS caching, strict issuer/HTTPS validation, ID token signature and claim verification (`iss`, `aud`, `exp`, `nonce`, `at_hash`), optional userinfo enrichment, configurable `claim_map` (including nested dot-paths for `groups`/`roles`), RP-initiated `logout_url()`, and seamless `client.fake_http()` support.
+
 ## [0.0.13] - 2027-01-01
 
 ### Added

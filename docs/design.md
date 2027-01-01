@@ -68,8 +68,8 @@ Check each page at `320×640`, `390×844`, a tablet and a desktop, with touch, a
 | --- | --- |
 | Tokens and kolam | Done |
 | Welcome, login, sign-up and password pages of a new app | Done |
-| Home of a new app, with the navigation | Next |
-| Admin panel | Planned |
+| Home of a new app, with the navigation | Done |
+| Admin panel | Next |
 | Teams, monitor, content studio, page builder | Planned |
 | Error pages, mails, published pages | Planned |
 

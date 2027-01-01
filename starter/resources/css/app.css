@@ -250,3 +250,13 @@
     mask: var(--karu-kolam, linear-gradient(#0000, #0000)) center / contain no-repeat;
   }
 }
+
+/* Room for the bar that AppShell shows at the bottom of a phone. */
+body:has([data-app-bar]) {
+  --app-bar: calc(3.875rem + max(0.5rem, env(safe-area-inset-bottom, 0px)));
+}
+@media (width >= 40rem) {
+  body:has([data-app-bar]) {
+    --app-bar: 0px;
+  }
+}

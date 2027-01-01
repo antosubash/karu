@@ -5,7 +5,7 @@ import { LogoutButton } from "./LogoutButton";
 const LINK = "inline-flex min-h-11 min-w-11 items-center font-medium hover:underline";
 const BUTTON = `${LINK} rounded-lg border border-current px-3.5`;
 
-/** "Log in" and "Sign up" for a guest, the dashboard and "Log out" for a user. */
+/** "Log in" and "Sign up" for a guest, the home page and "Log out" for a user. */
 export function AccountMenu() {
   const { _ } = useI18n();
   const { auth } = usePage<{ auth: { user: { name: string } | null } }>().props;
@@ -15,7 +15,7 @@ export function AccountMenu() {
       {auth.user ? (
         <>
           <Link href="/dashboard" className={LINK}>
-            {_("Dashboard")}
+            {_("Home")}
           </Link>
           <LogoutButton className={`${LINK} cursor-pointer`} />
         </>

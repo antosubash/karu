@@ -1,6 +1,19 @@
-{% extends "layouts/base.html" %}
-{% block head %}{{ head().title(_("Dashboard")).render() }}{% endblock %}
+{% extends "layouts/app.html" %}
+{% set here = "dashboard" %}
+{% block head %}{{ head().title(_("Home")).render() }}{% endblock %}
 {% block content %}
-  <h1>{{ _("Dashboard") }}</h1>
-  <p class="muted">{{ _("You are logged in as {name}.", name=auth_user().name) }}</p>
+  <div class="greeting">
+    <div>
+      <h1>{{ _("Hello, {name}", name=auth_user().name) }}</h1>
+      <p>{{ auth_user().email }}</p>
+    </div>
+  </div>
+  <div class="cards">
+    {# Your cards go here. #}
+    <section class="card">
+      <h2>{{ _("Make it yours") }}</h2>
+      <p class="muted">{{ _("This page is yours to replace. The links of the navigation are in layouts/app.html.") }}</p>
+      <code>resources/views/pages/dashboard/index.html</code>
+    </section>
+  </div>
 {% endblock %}

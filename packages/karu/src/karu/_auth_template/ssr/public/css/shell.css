@@ -1,0 +1,112 @@
+/* The pages for users, on top of app.css: layouts/app.html and the parts of the home page. */
+.shell .top { flex-wrap: nowrap; background: none; border: 0; }
+.shell main { max-width: 72rem; width: 100%; margin: 0 auto; padding-block: .5rem 1.75rem; }
+.main-nav { display: none; }
+.with-bar { --bar: calc(3.875rem + max(.5rem, env(safe-area-inset-bottom, 0px))); }
+.with-bar .main-nav {
+  display: block; position: fixed; z-index: 1; inset-inline: 0;
+  inset-block-end: var(--karu-pwa-notice, 0px);
+  padding: .375rem .5rem max(.5rem, env(safe-area-inset-bottom, 0px));
+  background: var(--karu-surface); border-block-start: 1px solid var(--karu-border);
+}
+.with-bar main { padding-block-end: calc(1.75rem + var(--bar)); }
+.with-bar .offline { inset-block-end: calc(1rem + var(--bar) + var(--karu-pwa-notice, 0px)); }
+.main-nav ul { display: flex; gap: .25rem; margin: 0; padding: 0; list-style: none; }
+.main-nav li { flex: 1; min-width: 0; }
+.main-nav a {
+  display: grid; align-content: center; justify-items: center; gap: .125rem;
+  min-height: 3rem; padding-inline: .25rem; text-align: center; text-decoration: none;
+  font-size: .75rem; font-weight: 600; line-height: 1.35; color: var(--karu-ink-muted);
+  border-radius: var(--karu-radius);
+}
+.main-nav a:hover { background: var(--karu-surface-subtle); }
+.main-nav a[aria-current] { color: var(--karu-accent); background: var(--karu-accent-surface); }
+.main-nav span { max-width: 100%; overflow-wrap: anywhere; }
+.main-nav svg {
+  width: 1.5rem; height: 1.5rem; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.me { display: flex; align-items: center; }
+.me span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.me button {
+  min-width: 2.75rem; margin: 0; padding: 0; color: inherit; background: none;
+  font-size: .875rem; font-weight: 500;
+}
+.me button:hover { background: none; text-decoration: underline; }
+
+/* The home page */
+.greeting {
+  position: relative; display: flex; align-items: end; overflow: hidden;
+  min-height: 10.5rem; padding: 1.25rem; color: var(--karu-on-accent-deep);
+  background: var(--karu-accent-deep); border-radius: calc(var(--karu-radius) * 2.5);
+}
+.greeting::before {
+  content: ""; position: absolute; aspect-ratio: 1; width: min(12.5rem, 44vw);
+  inset-inline-end: -3.5rem; inset-block-start: -1rem;
+  background: color-mix(in oklab, var(--karu-accent-deep) 40%, var(--karu-on-accent-deep));
+  mask: var(--karu-kolam, linear-gradient(#0000, #0000)) center / contain no-repeat;
+}
+.greeting div { position: relative; max-width: 60%; overflow-wrap: anywhere; }
+.greeting h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; }
+.greeting p { margin: .25rem 0 0; }
+.cards { display: grid; align-items: start; gap: 1rem; margin-block-start: 1rem; }
+.cards .card { min-width: 0; margin: 0; }
+.cards h2 { margin: 0 0 .25rem; font-size: 1.125rem; }
+.cards code {
+  display: inline-block; padding: .5rem .75rem; font: .875rem/1.5 var(--karu-font-mono);
+  overflow-wrap: anywhere; background: var(--karu-surface-subtle);
+  border-radius: calc(var(--karu-radius) * .8);
+}
+.rows { padding: 0; list-style: none; }
+.rows a { display: flex; align-items: center; min-height: 2.75rem; overflow-wrap: anywhere; }
+.rows li + li { border-block-start: 1px solid var(--karu-border); }
+
+@media (min-width: 40rem) {
+  .shell { display: grid; grid-template: 1fr auto / 5.75rem minmax(0, 1fr); }
+  .shell .top {
+    grid-row: 1 / 3; position: sticky; inset-block-start: 0; height: 100dvh;
+    flex-direction: column; align-items: stretch; justify-content: start; gap: 1rem;
+    padding: 1.25rem .5rem; overflow-y: auto;
+    background: var(--karu-surface); border-inline-end: 1px solid var(--karu-border);
+  }
+  .shell .brand {
+    flex-direction: column; gap: .25rem; font-size: .75rem; text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .shell main { padding: 1.75rem; }
+  .shell .offline { grid-column: 2; inset-block-end: calc(1rem + var(--karu-pwa-notice, 0px)); }
+  .main-nav, .with-bar .main-nav {
+    display: block; position: static; padding: 0; background: none; border: 0;
+  }
+  .main-nav ul { flex-direction: column; }
+  .me { flex-direction: column; margin-block-start: auto; }
+  .me button { font-size: .75rem; }
+  .greeting { min-height: 11.25rem; padding: 1.75rem; }
+  .greeting::before {
+    width: 16rem; inset-inline-end: 1rem; inset-block-start: 50%; translate: 0 -50%;
+  }
+  .cards { gap: 1.25rem; margin-block-start: 1.25rem; }
+}
+@media (min-width: 64rem) {
+  .shell { grid-template-columns: 15.5rem minmax(0, 1fr); }
+  .shell .top { padding-inline: .875rem; }
+  .shell .brand {
+    flex-direction: row; gap: .6rem; padding-inline: .6rem; font-size: 1rem; text-align: start;
+  }
+  .shell main { padding: 2.5rem; }
+  .main-nav a {
+    display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; padding-inline: .75rem;
+    font-size: 1rem; font-weight: 500; text-align: start;
+  }
+  .main-nav a:not([aria-current]) { color: var(--karu-ink); }
+  .main-nav svg { width: 1.25rem; height: 1.25rem; }
+  .me { flex-direction: row; gap: .75rem; padding-inline: .6rem; }
+  .me span {
+    position: static; flex: 1; width: auto; min-width: 0; height: auto; clip-path: none;
+    overflow-wrap: anywhere; font-size: .875rem; font-weight: 600;
+  }
+  .me button { font-size: .875rem; }
+  .greeting h1 { font-size: 2.25rem; }
+  .greeting::before { width: 20rem; inset-inline-end: 2rem; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

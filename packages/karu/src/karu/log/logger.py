@@ -168,7 +168,7 @@ def shows_errors_on_stderr(config: LogConfig) -> bool:
 
 
 def _writes_json(config: LogConfig, env: str) -> bool:
-    """``LOG_FORMAT``, or without one JSON everywhere but in ``local``."""
+    """``LogConfig.format``, or without one JSON everywhere but in ``local``."""
     fmt = config.format.strip().lower()
     if fmt in ("json", "console"):
         return fmt == "json"

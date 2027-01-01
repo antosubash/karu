@@ -174,8 +174,8 @@ def scaffold_app(
 
     ``karu_source`` picks where the app installs karu from (see
     :func:`karu.scaffold.source.resolve_karu_source`); ``auth`` adds sign-up, login, email
-    verification and password reset; ``admin`` the panel of ``karu-admin``; ``teams`` the teams,
-    invitations and roles of ``karu-teams`` (it needs ``auth``);
+    verification and password reset; ``admin`` the panel of ``karu-contrib[admin]``; ``teams`` the
+    teams, invitations and roles of ``karu-contrib[teams]`` (it needs ``auth``);
     ``db`` (``sqlite``/``postgres``) and ``redis`` choose the ``karu[...]`` extras and seed
     ``.env``. ``ssr`` is the old name of ``jinja``.
     """

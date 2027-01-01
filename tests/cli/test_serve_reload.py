@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from queue import Empty, Queue
 
@@ -19,8 +20,11 @@ from watchfiles import Change
 from karu import App, Options
 from karu.config.env import read_testing_env
 from karu.console import Console
-from karu.console._reload import _SourceFilter
+from karu.console._reload import _CHILD_ENV, _SERVER_DRAIN, _SourceFilter, reload_wanted
 from karu.console._serve import shown_host
+from karu.console.builtin import ServeCommand
+from karu.console.command import ConsoleContext
+from karu.queue.commands import QueueWorkCommand
 
 _APP = """
 import karu
@@ -132,3 +136,51 @@ def test_printed_host_matches_app_url_when_it_reaches_the_server(
     host: str, app_url: str, shown: str
 ) -> None:
     assert shown_host(host, app_url) == shown
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [(30.0, _SERVER_DRAIN), (1.0, 1.0)],
+)
+def test_reload_child_caps_server_shutdown_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: float, expected: float
+) -> None:
+    app = App(
+        Options(
+            base_path=tmp_path,
+            env=read_testing_env(),
+            configure=lambda cfg, _: replace(
+                cfg, server=replace(cfg.server, shutdown_timeout=configured)
+            ),
+        )
+    )
+    ctx = ConsoleContext(
+        app=app,
+        console=RichConsole(file=io.StringIO(), force_terminal=False),
+        params={"reload": True},
+    )
+    monkeypatch.setenv(_CHILD_ENV, "1")
+    assert reload_wanted(ServeCommand(), ctx) is False
+    assert app.config.server.shutdown_timeout == expected
+
+
+def test_reload_child_keeps_worker_shutdown_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = App(
+        Options(
+            base_path=tmp_path,
+            env=read_testing_env(),
+            configure=lambda cfg, _: replace(
+                cfg, server=replace(cfg.server, shutdown_timeout=30.0)
+            ),
+        )
+    )
+    ctx = ConsoleContext(
+        app=app,
+        console=RichConsole(file=io.StringIO(), force_terminal=False),
+        params={"reload": True},
+    )
+    monkeypatch.setenv(_CHILD_ENV, "1")
+    assert reload_wanted(QueueWorkCommand(), ctx) is False
+    assert app.config.server.shutdown_timeout == 30.0

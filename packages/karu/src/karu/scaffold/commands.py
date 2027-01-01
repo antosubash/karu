@@ -84,12 +84,14 @@ class NewCommand:
             help="Add sign-up, login, email verification and password reset pages.",
         ),
         click.Option(
-            ["--admin"], is_flag=True, help="Add the admin panel of karu-admin, at /admin."
+            ["--admin"],
+            is_flag=True,
+            help="Add the admin panel of karu-contrib[admin], at /admin.",
         ),
         click.Option(
             ["--teams"],
             is_flag=True,
-            help="Add teams, invitations and roles of karu-teams. Needs --auth.",
+            help="Add teams, invitations and roles of karu-contrib[teams]. Needs --auth.",
         ),
         ValueOption(
             ["--db"],

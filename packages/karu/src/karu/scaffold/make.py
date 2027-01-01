@@ -208,7 +208,9 @@ class MakeModelCommand:
         click.Option(["-m", "--migration"], is_flag=True, help="Also create its migration."),
         click.Option(["-f", "--factory"], is_flag=True, help="Also create its factory."),
         ValueOption(["--table"], help="Table name, instead of the plural of the model's."),
-        click.Option(["--team"], is_flag=True, help="Each team has its own rows (karu-teams)."),
+        click.Option(
+            ["--team"], is_flag=True, help="Each team has its own rows (karu-contrib[teams])."
+        ),
     )
 
     async def handle(self, c: ConsoleContext) -> int:

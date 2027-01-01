@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import click
@@ -52,24 +53,29 @@ class _SourceFilter(DefaultFilter):
 def reload_wanted(command: Command, c: ConsoleContext) -> bool:
     """Whether to watch and restart, which the child process itself never does."""
     in_child = os.environ.pop(_CHILD_ENV, None) is not None
+    if in_child and getattr(command, "manages_lifespan", False):
+        drain = min(c.app.config.server.shutdown_timeout, _SERVER_DRAIN)
+        c.app.config = replace(
+            c.app.config, server=replace(c.app.config.server, shutdown_timeout=drain)
+        )
     declared = RELOAD_OPTION in getattr(command, "params", ())
     return declared and not in_child and bool(c.params.get("reload"))
 
 
-def _child_settings(command: Command, c: ConsoleContext) -> tuple[dict[str, str], float]:
-    """The child's extra environment, and how long it has to stop before it is killed."""
+def _child_grace(command: Command, c: ConsoleContext) -> float:
+    """How long the child has to stop before it is killed."""
     configured = c.app.config.server.shutdown_timeout
     if getattr(command, "manages_lifespan", False):
         drain = min(configured, _SERVER_DRAIN)
         # Twice: open requests may take that long, and then background tasks again.
-        return {"SERVER_SHUTDOWN_TIMEOUT": str(drain)}, 2 * drain + _HOOK_GRACE
+        return 2 * drain + _HOOK_GRACE
     # A worker gets the time it would get on any other stop, to finish its jobs.
     timeout = c.params.get("shutdown_timeout")
-    return {}, (configured if timeout is None else timeout) + _HOOK_GRACE
+    return (configured if timeout is None else timeout) + _HOOK_GRACE
 
 
-async def _start(extra: dict[str, str]) -> asyncio.subprocess.Process:
-    env = {**os.environ, **extra, _CHILD_ENV: "1"}
+async def _start() -> asyncio.subprocess.Process:
+    env = {**os.environ, _CHILD_ENV: "1"}
     return await asyncio.create_subprocess_exec(sys.executable, *sys.orig_argv[1:], env=env)
 
 
@@ -100,11 +106,11 @@ async def run_reloading(command: Command, c: ConsoleContext) -> int:
         c.error("--reload works from the command line, not from arguments given in code.")
         return 1
     root = resolve_app_root(c.app)
-    extra, grace = _child_settings(command, c)
+    grace = _child_grace(command, c)
     stop = asyncio.Event()
     with stop_on_signals(stop):
         c.info(f"Watching {root} for changes.")
-        process = await _start(extra)
+        process = await _start()
         report = asyncio.create_task(_report_exit(process, c))
         try:
             watcher = awatch(
@@ -118,7 +124,7 @@ async def run_reloading(command: Command, c: ConsoleContext) -> int:
                 report.cancel()
                 c.info(f"Reloading: {', '.join(names[:3])} changed.")
                 await _stop(process, grace)
-                process = await _start(extra)
+                process = await _start()
                 report = asyncio.create_task(_report_exit(process, c))
         finally:
             report.cancel()

@@ -1,7 +1,7 @@
 """Adds the teams of ``karu new --teams`` to an app that has the login of ``--auth``.
 
-Teams, invitations and roles are the ``karu-teams`` package, which brings its own pages, mail and
-tables. An app only defines the roles, turns the package on and links to its pages.
+Teams, invitations and roles are the ``karu-contrib[teams]`` package, which brings its own pages,
+mail and tables. An app only defines the roles, turns the package on and links to its pages.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from karu_contrib.teams import Role
 
 # Permissions.
 OPERATE_APP = "app:operate"
-MANAGE_MEMBERS = "members:manage"  # karu-teams asks for it from those who invite and remove
+MANAGE_MEMBERS = "members:manage"  # karu-contrib[teams] checks this for inviting and removing
 
 # Roles in the whole app. Give one with: python main.py teams:grant <email> <role>
 OPERATOR = "operator"
@@ -182,7 +182,7 @@ _LINKS = {
             "resources/js/components/AccountMenu.tsx",
             '            {_("Home")}\n          </Link>\n',
             '            {_("Home")}\n          </Link>\n'
-            "          {/* A page of karu-teams, not of React, so it loads in full. */}\n"
+            "          {/* A page of karu-contrib[teams], not of React, so it loads in full. */}\n"
             '          <a href="/teams" className={LINK}>\n'
             '            {_("Teams")}\n'
             "          </a>\n",

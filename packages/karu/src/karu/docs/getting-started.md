@@ -33,7 +33,7 @@ Open `http://127.0.0.1:8000` in your browser, and run the test suite with `uv ru
 | `--api` | Headless JSON API with OpenAPI 3.1 enabled (`OPENAPI_ENABLED=true`) and `/ready` probe (no Node required) |
 | `--auth` | Adds sign-up, login, email verification, and password reset pages to the default or `--jinja` app (see [Build Login](authentication.md)) |
 | `--admin` | Adds the [`karu-contrib[admin]`](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md) panel at `/admin`, in any kind of app. Let someone in with `uv run python main.py admin:grant <email>` |
-| `--teams` | With `--auth`: teams, invitations and roles from [`karu-contrib[teams]`](validation-and-security.md#teams-karu-teams), with pages at `/teams`. Not for `--api`, because an invitation opens a page. The roles are in `app/roles.py` |
+| `--teams` | With `--auth`: teams, invitations and roles from [`karu-contrib[teams]`](validation-and-security.md#teams-karu-contribteams), with pages at `/teams`. Not for `--api`, because an invitation opens a page. The roles are in `app/roles.py` |
 | `--db=postgres` | Installs `karu[postgres]` and seeds PostgreSQL `DB_URL` in `.env` (default is `--db=sqlite`) |
 | `--redis` | Installs `karu[redis]` and sets up Redis in `.env` for the queue, the cache and broadcasts. Jobs wait for a worker: `uv run python main.py queue:work` |
 | `--dir=<path>` | Creates the app folder under `<path>` |
@@ -57,7 +57,7 @@ uv add "karu[redis]"        # Redis cache, sessions, queues, and broadcast pub/s
 uv add "karu[storage]"      # S3 / R2 / MinIO object storage via obstore
 uv add "karu[mail]"         # SMTP email transport via aiosmtplib
 uv add "karu[push]"         # Push notifications in browsers and installed apps
-uv add "karu[social]"       # OAuth2 / OIDC social login (GitHub, Google, Microsoft)
+uv add "karu[social]"       # OAuth2 / OIDC social login (GitHub, Google, Microsoft, OIDCProvider)
 uv add "karu[i18n]"         # Gettext .po translations and Babel locale formatting
 uv add "karu[ai]"           # Pydantic AI agent integration + streaming chat
 uv add "karu[webhooks]"     # Standard Webhooks signing & verification
@@ -66,7 +66,7 @@ uv add "karu[bcrypt]"       # bcrypt password hashing (Argon2id is built in)
 uv add "karu[testing]"      # Faker helpers for factories (usually in dev dependencies)
 ```
 
-For official feature- and domain-specific modules, install [`karu-contrib`](https://github.com/antosubash/karu-contrib) with the extras you need — [`admin`](cli-and-reference.md#admin-panel-karu-admin), [`pages`](cli-and-reference.md#page-builder-karu-pages), [`content`](cli-and-reference.md#content-and-newsletter-karu-content), [`teams`](validation-and-security.md#teams-karu-teams), `monitor`, or `ml`:
+For official feature- and domain-specific modules, install [`karu-contrib`](https://github.com/antosubash/karu-contrib) with the extras you need — [`admin`](cli-and-reference.md#admin-panel-karu-contribadmin), [`pages`](cli-and-reference.md#page-builder-karu-contribpages), [`content`](cli-and-reference.md#content-and-newsletter-karu-contribcontent), [`teams`](validation-and-security.md#teams-karu-contribteams), `monitor`, or `ml`:
 
 ```bash
 uv add "karu-contrib[admin]"
@@ -184,7 +184,7 @@ my-app/
 └── .agents/skills/              # Task-oriented Karu skills shipped with the app
 ```
 
-Add `app/mails/`, `app/notifications/`, `app/workflows/`, `app/agents/`, `app/features/`, and `app/rules/` as your application needs them. An app with [teams](validation-and-security.md#teams-karu-teams) has `app/roles.py` for its roles.
+Add `app/mails/`, `app/notifications/`, `app/workflows/`, `app/agents/`, `app/features/`, and `app/rules/` as your application needs them. An app with [teams](validation-and-security.md#teams-karu-contribteams) has `app/roles.py` for its roles.
 
 ## Building Your First Feature
 

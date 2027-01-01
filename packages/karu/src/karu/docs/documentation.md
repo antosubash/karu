@@ -99,10 +99,10 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `wa
 
 Official contrib modules live in the companion package [`karu-contrib`](https://github.com/antosubash/karu-contrib) (`karu_contrib.*`):
 
-- `karu-contrib[admin]` adds a server-rendered `/admin` panel for models, operational monitoring ("needs attention", `admin:check`), failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
-- `karu-contrib[pages]` adds a drag-and-drop visual page builder and CMS at `/builder` with automatic snapshots and environment sync (see [CLI and Reference](cli-and-reference.md#page-builder-karu-pages)).
-- `karu-contrib[content]` adds collections such as articles and news, written in Markdown or in the page builder, with translations, feeds and a newsletter, at `/content-studio`. It includes `pages` (see [CLI and Reference](cli-and-reference.md#content-and-newsletter-karu-content)).
-- `karu-contrib[teams]` adds roles, teams whose records stay apart, invitations by mail and pages for members at `/teams` (see [Teams](validation-and-security.md#teams-karu-teams)).
+- `karu-contrib[admin]` adds a server-rendered `/admin` panel for models, operational monitoring ("needs attention", `admin:check`), failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-contribadmin)).
+- `karu-contrib[pages]` adds a drag-and-drop visual page builder and CMS at `/builder` with automatic snapshots and environment sync (see [CLI and Reference](cli-and-reference.md#page-builder-karu-contribpages)).
+- `karu-contrib[content]` adds collections such as articles and news, written in Markdown or in the page builder, with translations, feeds and a newsletter, at `/content-studio`. It includes `pages` (see [CLI and Reference](cli-and-reference.md#content-and-newsletter-karu-contribcontent)).
+- `karu-contrib[teams]` adds roles, teams whose records stay apart, invitations by mail and pages for members at `/teams` (see [Teams](validation-and-security.md#teams-karu-contribteams)).
 - `karu-contrib[monitor]` adds an in-app activity inspector and health monitor at `/monitor` (see [Deployment and Observability](deployment-and-observability.md)).
 - `karu-contrib[ml]` adds a zero-ML-dependency model serving spine (`ModelRegistry`, `InferencePool`, `MicroBatcher`, safe artifact staging).
 

@@ -55,7 +55,7 @@ Key `Options` fields (`karu.options.Options`):
 | `app/routes/` | `web.py`, `api.py` and `channels.py`, each with a `register` function |
 | `app/handlers/` | One module per resource, with `index`, `create`, `store`, `show`, `edit`, `update` and `destroy` |
 | `app/models/` | Models, with their policies |
-| `app/roles.py` | In an app with [teams](validation-and-security.md#teams-karu-teams): its roles and what they allow |
+| `app/roles.py` | In an app with [teams](validation-and-security.md#teams-karu-contribteams): its roles and what they allow |
 | `app/theme.py` | In an app with [its own theme](custom-theme.md): its colors, corners and fonts |
 | `app/services.py` | The app's own clients, built once at startup by `Services.build(env)` and read with `services()` |
 | `app/commands/` | Console commands, listed in `COMMANDS`, and the schedule in `schedule.py` |
@@ -138,7 +138,7 @@ WEB_CONCURRENCY=4 uv run uvicorn app.bootstrap:create_app --factory --no-proxy-h
 
 If the app broadcasts, set `BROADCAST_DRIVER=redis` and `REDIS_URL` too: the default `local` driver only reaches sockets in its own process. With more than one worker, startup stops when you chose `local` or registered a channel, and otherwise a broadcast or a web socket raises until a driver is named. Set `CACHE_DRIVER=redis` or `database` as well: rate limits, login throttling included, are counted in the cache, and with the default `memory` driver each worker counts on its own, so the real limit is multiplied by the number of workers.
 
-uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-access-log` keeps tokens in URLs out of the logs; Karu has its own access log (`LOG_ACCESS_LEVEL`). `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
+uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `ServerConfig.shutdown_timeout`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-access-log` keeps tokens in URLs out of the logs; Karu has its own access log (`LogConfig.access_level`). `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
 
 ## Standard library logging
 

@@ -1,7 +1,7 @@
 """Adds the admin panel of ``karu new --admin`` to an app that was just written.
 
-The panel is the ``karu-admin`` package, which brings its own pages, sign-in and tables. An app
-only needs users for it, so an app without a login gets the ``User`` model of the React app.
+The panel is the ``karu-contrib[admin]`` package, which brings its own pages, sign-in and tables.
+An app only needs users for it, so an app without a login gets the ``User`` model of the React app.
 """
 
 from __future__ import annotations

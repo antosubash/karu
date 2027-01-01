@@ -11,6 +11,15 @@ _APP_CSS = """\
    The colors, fonts and corners (--karu-*) come from Brand in app/bootstrap.py.
    Rules in :where() are defaults that any class of your own overrides. */
 * { box-sizing: border-box; }
+/* What a notch or the corners of the screen take at the start and the end of a line. */
+:root {
+  --safe-start: env(safe-area-inset-left, 0px);
+  --safe-end: env(safe-area-inset-right, 0px);
+}
+[dir="rtl"] {
+  --safe-start: env(safe-area-inset-right, 0px);
+  --safe-end: env(safe-area-inset-left, 0px);
+}
 :root {
   font: 1rem/1.55 var(--karu-font-sans);
   background: var(--karu-bg);
@@ -52,7 +61,7 @@ img { max-width: 100%; height: auto; }
   display: inline-flex; align-items: center; gap: .6rem; min-height: 2.75rem;
   color: inherit; font-weight: 700; text-decoration: none;
 }
-.brand img { display: block; height: 1.75rem; width: auto; }
+.brand img { display: block; height: 1.75rem; width: auto; object-fit: contain; }
 .brand-mark {
   width: 1.875rem; height: 1.875rem; flex: none;
   fill: none; stroke: var(--karu-accent); stroke-width: 3.6;
@@ -111,7 +120,9 @@ img { max-width: 100%; height: auto; }
 }
 .start .card { align-self: start; }
 @media (min-width: 40rem) {
-  .arrive .top, .welcome main { padding-inline: 2rem; }
+  .arrive .top, .welcome main {
+    padding-inline: max(2rem, var(--safe-start)) max(2rem, var(--safe-end));
+  }
   .welcome .top { min-height: 30rem; padding-block-end: 2.5rem; }
   .welcome .top::before { width: 28rem; inset-inline-end: -6rem; }
   .intro > * { max-width: 28rem; }

@@ -33,7 +33,7 @@ export function BrandLogo({ onDeep = false }: { onDeep?: boolean }) {
       <img
         src={dark ?? brand.logo}
         alt={brand.name}
-        className={dark ? "block h-7 w-auto" : "block h-9 w-auto rounded-md bg-on-accent-deep p-1"}
+        className={dark ? "block h-7 w-auto object-contain" : "block h-9 w-auto rounded-md object-contain bg-on-accent-deep p-1"}
       />
     );
   }
@@ -45,7 +45,7 @@ export function BrandLogo({ onDeep = false }: { onDeep?: boolean }) {
           media={brand.mode ? undefined : "(prefers-color-scheme: dark)"}
         />
       ) : null}
-      <img src={brand.logo} alt={brand.name} className="block h-7 w-auto" />
+      <img src={brand.logo} alt={brand.name} className="block h-7 w-auto object-contain" />
     </picture>
   );
 }

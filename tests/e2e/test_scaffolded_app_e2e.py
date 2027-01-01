@@ -141,6 +141,12 @@ async def _fits_every_screen(page: Any, url: str) -> None:
                 panel = await page.get_by_role("banner").bounding_box()
                 beside = heading["x"] >= panel["x"] + panel["width"]
                 assert beside is (width >= 640), (path, width)
+        await page.set_viewport_size({"width": 844, "height": 390})
+        await under_a_notch(page, left=47, right=47)
+        assert (await page.get_by_role("banner").locator("a").first.bounding_box())["x"] >= 47
+        button = await page.get_by_role("main").locator("form button").last.bounding_box()
+        assert button["x"] + button["width"] <= 844 - 47
+        await under_a_notch(page)
     await page.set_viewport_size({"width": 390, "height": 844})
 
 
@@ -331,7 +337,8 @@ async def _installable(page: Any) -> None:
 async def test_the_navigation_of_a_user_fits_the_screen(
     tmp_path: Path, browser_page: BrowserPage, ssr: bool
 ) -> None:
-    target = scaffold_app("clinic", dest_dir=tmp_path, ssr=ssr, auth=True, teams=True)
+    name = "internationaloperationsportal"  # longer than a small phone has room for
+    target = scaffold_app(name, dest_dir=tmp_path, ssr=ssr, auth=True, teams=True)
     if not ssr:
         await asyncio.to_thread(_build_react, target)
     await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
@@ -352,6 +359,18 @@ async def test_the_navigation_of_a_user_fits_the_screen(
             await page.evaluate("scrollTo(0, document.body.scrollHeight)")
             last = await main.locator("code").last.bounding_box()
             assert last["y"] + last["height"] <= box["y"]
+        await page.set_viewport_size({"width": 320, "height": 480})
+        make_team = main.get_by_role("link", name="Make a team")
+        await page.evaluate("scrollTo(0, 0)")
+        await bar.get_by_role("link").last.focus()
+        for _ in range(3):  # past "Log out", which is after the links
+            if await make_team.evaluate("e => e === document.activeElement"):
+                break
+            await page.keyboard.press("Tab")
+        focused, low = await make_team.bounding_box(), await bar.bounding_box()
+        assert await make_team.evaluate("e => e === document.activeElement")
+        assert focused["y"] + focused["height"] <= low["y"]
+        await page.set_viewport_size({"width": 390, "height": 844})
         await page.evaluate("navigator.serviceWorker.ready")
         await page.context.set_offline(True)
         offline = page.get_by_text("You are offline.", exact=True)
@@ -364,6 +383,13 @@ async def test_the_navigation_of_a_user_fits_the_screen(
             box = await bar.bounding_box()
             assert box["x"] + box["width"] <= side
             assert (await main.bounding_box())["x"] >= side
+        await page.set_viewport_size({"width": 844, "height": 390})
+        await under_a_notch(page, left=47, right=47)
+        for part in (current, page.get_by_role("button", name="Log out"), bar):
+            assert (await part.bounding_box())["x"] >= 47
+        cards = await main.locator("code").last.bounding_box()
+        assert cards["x"] + cards["width"] <= 844 - 47
+        await under_a_notch(page)
         await bar.get_by_role("link", name="Teams").click()
         await page.wait_for_url("**/teams")
     assert not page_errors

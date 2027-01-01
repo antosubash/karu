@@ -31,9 +31,9 @@ export function AppShell({ title, children }: { title: string; children: ReactNo
   ];
 
   return (
-    <div className="sm:grid sm:grid-cols-[5.75rem_minmax(0,1fr)] lg:grid-cols-[15.5rem_minmax(0,1fr)]">
+    <div className="sm:grid sm:grid-cols-[calc(5.75rem+var(--safe-start))_minmax(0,1fr)] lg:grid-cols-[calc(15.5rem+var(--safe-start))_minmax(0,1fr)]">
       <Head title={title} />
-      <header className="flex min-h-15 flex-wrap items-center justify-between gap-x-4 border-border pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] text-ink sm:sticky sm:top-0 sm:h-dvh sm:flex-col sm:flex-nowrap sm:items-stretch sm:justify-start sm:gap-y-4 sm:overflow-y-auto sm:border-e sm:bg-surface sm:px-2 sm:py-5 lg:px-3.5">
+      <header className="flex min-h-15 flex-wrap items-center justify-between gap-x-4 border-border pt-[max(0.5rem,env(safe-area-inset-top))] ps-[max(1rem,var(--safe-start))] pe-[max(1rem,var(--safe-end))] text-ink sm:sticky sm:top-0 sm:h-dvh sm:flex-col sm:flex-nowrap sm:items-stretch sm:justify-start sm:gap-y-4 sm:overflow-y-auto sm:border-e sm:bg-surface sm:ps-[calc(0.5rem+var(--safe-start))] sm:pe-2 sm:pt-[max(1.25rem,env(safe-area-inset-top))] sm:pb-[calc(1.25rem+var(--karu-pwa-notice,0px))] lg:ps-[calc(0.875rem+var(--safe-start))] lg:pe-3.5">
         <SkipLink />
         <Link
           href="/"
@@ -87,7 +87,7 @@ export function AppShell({ title, children }: { title: string; children: ReactNo
           <LogoutButton className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center text-sm font-medium hover:underline sm:text-xs lg:text-sm" />
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl px-4 pt-2 pb-[calc(1.75rem+var(--app-bar,0px))] sm:p-7 lg:p-10">
+      <main className="mx-auto w-full max-w-6xl ps-[max(1rem,var(--safe-start))] pe-[max(1rem,var(--safe-end))] pt-2 pb-[calc(1.75rem+var(--app-bar,0px))] sm:ps-7 sm:pe-[max(1.75rem,var(--safe-end))] sm:pt-[max(1.75rem,env(safe-area-inset-top))] sm:pb-7 lg:ps-10 lg:pe-10 lg:pt-10 lg:pb-10">
         {children}
       </main>
     </div>

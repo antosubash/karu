@@ -251,12 +251,23 @@
   }
 }
 
-/* Room for the bar that AppShell shows at the bottom of a phone. */
-body:has([data-app-bar]) {
+/* What a notch or the corners of the screen take at the start and the end of a line. */
+:root {
+  --safe-start: env(safe-area-inset-left, 0px);
+  --safe-end: env(safe-area-inset-right, 0px);
+}
+[dir="rtl"] {
+  --safe-start: env(safe-area-inset-right, 0px);
+  --safe-end: env(safe-area-inset-left, 0px);
+}
+
+/* Room for the bar that AppShell shows at the bottom of a phone, also for what has the focus. */
+:root:has([data-app-bar]) {
   --app-bar: calc(3.875rem + max(0.5rem, env(safe-area-inset-bottom, 0px)));
+  scroll-padding-block-end: calc(1rem + var(--app-bar) + var(--karu-pwa-notice, 0px));
 }
 @media (width >= 40rem) {
-  body:has([data-app-bar]) {
+  :root:has([data-app-bar]) {
     --app-bar: 0px;
   }
 }

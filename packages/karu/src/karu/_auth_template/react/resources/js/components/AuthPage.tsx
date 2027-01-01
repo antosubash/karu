@@ -19,7 +19,7 @@ export function AuthPage({ title, heading = title, intro, links, children }: Aut
   return (
     <div className="grid min-h-dvh grid-cols-1 grid-rows-[auto_1fr] sm:grid-cols-[42fr_58fr] sm:grid-rows-1 lg:grid-cols-2">
       <Head title={title} />
-      <header className="relative h-[clamp(9rem,30svh,16rem)] overflow-hidden bg-accent-deep pt-[max(0.75rem,env(safe-area-inset-top))] pr-5 pl-[max(1.25rem,env(safe-area-inset-left))] text-on-accent-deep [--karu-focus:var(--karu-on-accent-deep)] sm:h-auto sm:pt-7 lg:px-10">
+      <header className="relative h-[clamp(9rem,30svh,16rem)] overflow-hidden bg-accent-deep pt-[max(0.75rem,env(safe-area-inset-top))] ps-[max(1.25rem,var(--safe-start))] pe-5 text-on-accent-deep [--karu-focus:var(--karu-on-accent-deep)] sm:h-auto sm:pt-7 lg:ps-10">
         <div
           aria-hidden="true"
           className="kolam absolute start-1/2 top-17 w-90 -translate-x-1/2 sm:top-1/2 sm:w-[min(130%,42rem)] sm:-translate-y-1/2 rtl:translate-x-1/2"
@@ -31,7 +31,7 @@ export function AuthPage({ title, heading = title, intro, links, children }: Aut
           </Link>
         </div>
       </header>
-      <main className="relative -mt-7 rounded-t-[1.75rem] bg-bg pt-7 pr-[max(1.25rem,env(safe-area-inset-right))] pb-8 pl-[max(1.25rem,env(safe-area-inset-left))] sm:mt-0 sm:grid sm:content-center sm:rounded-none sm:px-10 sm:py-12">
+      <main className="relative -mt-7 rounded-t-[1.75rem] bg-bg pt-7 ps-5 pe-[max(1.25rem,var(--safe-end))] pb-8 sm:mt-0 sm:grid sm:content-center sm:rounded-none sm:ps-10 sm:pe-[max(2.5rem,var(--safe-end))] sm:py-12">
         <div className="mx-auto w-full max-w-100">
           <h1 className="text-[1.75rem] leading-tight font-bold tracking-tight text-balance text-ink sm:text-3xl">
             {heading}

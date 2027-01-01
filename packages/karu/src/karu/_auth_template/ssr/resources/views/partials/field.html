@@ -1,14 +1,25 @@
 {# An input with its label and error: {% from "partials/field.html" import field %}
    Every field with an error has "autofocus", and the browser goes to the first of them. #}
-{% macro field(name, label, type="text", autocomplete="", value="", readonly=False, required=False, step="") %}
+{% macro field(name, label, type="text", autocomplete="", value="", readonly=False, required=False, step="", hint="") %}
   {% set problem = error(name) %}
+  {% set described = ((name ~ "-hint ") if hint else "") ~ ((name ~ "-error") if problem else "") %}
   <label for="{{ name }}">{{ label }}</label>
+  {% if type == "password" %}<div class="password">{% endif %}
   <input id="{{ name }}" name="{{ name }}" type="{{ type }}"
     {%- if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}
+    {#- A password that is shown is text, which a phone would correct and check for spelling. #}
+    {%- if type == "password" %} autocapitalize="off" autocorrect="off" spellcheck="false"{% endif %}
     {%- if type != "password" %} value="{{ old(name, value) }}"{% endif %}
     {%- if readonly %} readonly{% endif %}
     {%- if required %} required{% endif %}
     {%- if step %} step="{{ step }}"{% endif %}
-    {%- if problem %} aria-invalid="true" aria-describedby="{{ name }}-error" autofocus{% endif %}>
+    {%- if described %} aria-describedby="{{ described|trim }}"{% endif %}
+    {%- if problem %} aria-invalid="true" autofocus{% endif %}>
+  {% if type == "password" %}
+    <button type="button" data-show-password hidden aria-controls="{{ name }}" aria-pressed="false" aria-label="{{ _('Show password') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="hide" d="M4 4l16 16"/></svg>
+    </button>
+  </div>{% endif %}
+  {% if hint %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
   {% if problem %}<p class="field-error" id="{{ name }}-error" role="alert">{{ problem }}</p>{% endif %}
 {% endmacro %}

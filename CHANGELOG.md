@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **New apps (`karu new`):** the welcome, login, sign-up and password pages have a new look for phones, tablets and desktops, built on `docs/design.md`: the kolam of the app on top on a phone, and next to the form from 640px. Passwords have a button that shows them, errors have an icon, and an app without a logo gets a small kolam in place of its first letter. Existing apps keep their pages. In a React app `AuthPage` takes `heading` and `intro`, and `TextField` takes `hint`. With `--jinja`, `layouts/base.html` has the blocks `look`, `styles` and `intro`.
 - **Database:** raised default `DatabaseConfig.pool_size` from `5` to `10` and `max_overflow` from `10` to `20`, and stopped internal `SELECT`-only ORM lookups (`find_by`, `find_by_key`, `read_in_batches`) from toggling `SET default_transaction_read_only` on shared primary PostgreSQL pools.
 - **Authentication:** `ApiTokens.authenticate()` now resolves standard single-table `ModelUsers` tokens and users in a single SQLAlchemy Core `LEFT JOIN` query instead of two pool checkouts and an ORM `AsyncSession`.
 - **OpenAPI:** `/openapi.json` now defaults `servers` to `APP_URL` when `OpenAPIConfig.servers` is omitted, so generated Scalar/Swagger examples include a runnable host URL; `karu new --api` also annotates its scaffolded `/api/ping` and `/api/current-token` handlers with `@openapi(response=...)`.

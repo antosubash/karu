@@ -89,10 +89,44 @@ _REACT_EDITS = (
     ),
     Edit(
         "resources/js/pages/Welcome.tsx",
-        "          <BrandLogo />\n        </span>\n",
-        "          <BrandLogo />\n        </span>\n        <AccountMenu />\n",
+        "            <BrandLogo onDeep />\n          </span>\n",
+        "            <BrandLogo onDeep />\n          </span>\n          <AccountMenu />\n",
     ),
 )
+
+_ACCOUNT_CSS = """\
+.account { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; }
+.account a {
+  display: inline-flex; align-items: center; min-height: 2.75rem; color: inherit; font-weight: 500;
+  text-decoration: none;
+}
+.account a:hover { text-decoration: underline; }
+.account .sign-up {
+  padding-inline: .9rem;
+  border: 1px solid; border-radius: var(--karu-radius);
+}
+.account button { margin: 0; }
+.arrive .account button { color: inherit; background: none; border-color: currentColor; }
+
+"""
+_FIELD_CSS = """\
+.hint { margin-block: .4rem 0; font-size: .875rem; color: var(--karu-ink-muted); }
+.password { position: relative; }
+.password input { padding-inline-end: 3.25rem; }
+.password input::-ms-reveal { display: none; }
+.password button {
+  position: absolute; inset-inline-end: 2px; inset-block: 0; width: 2.75rem; margin: auto;
+  padding: 0; color: var(--karu-ink-muted); background: none;
+}
+.password button:hover { color: var(--karu-ink); background: none; }
+.password button[aria-pressed="true"] { color: var(--karu-accent); }
+.password button[hidden] { display: none; }
+.password svg {
+  width: 1.25rem; height: 1.25rem;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+}
+.password [aria-pressed="false"] .hide { display: none; }
+"""
 
 _SSR_EDITS = (
     Edit(
@@ -133,20 +167,15 @@ _SSR_EDITS = (
     ),
     Edit(
         "resources/views/layouts/base.html",
-        "    </a>\n  </header>\n",
-        '    </a>\n    {% include "partials/account_menu.html" %}\n  </header>\n',
+        "    </a>\n    {% block intro %}",
+        "    </a>\n    {% block account %}\n"
+        '    {% include "partials/account_menu.html" %}\n    {% endblock %}\n'
+        "    {% block intro %}",
     ),
     Edit(
         "public/css/app.css",
         "/* Forms */\n",
-        ".account { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem; }\n"
-        ".account a { display: inline-flex; align-items: center; min-height: 2.75rem; }\n"
-        ".account button { margin: 0; }\n\n"
-        "/* Login pages */\n"
-        ".auth { max-width: 26rem; margin-inline: auto; }\n"
-        ".links { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin-block-start: 1rem; }\n"
-        ".links a { display: inline-flex; align-items: center; min-height: 2.75rem; }\n\n"
-        "/* Forms */\n",
+        _ACCOUNT_CSS + "/* Forms */\n" + _FIELD_CSS,
     ),
 )
 

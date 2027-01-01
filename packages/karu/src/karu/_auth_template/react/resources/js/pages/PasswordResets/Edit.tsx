@@ -34,6 +34,7 @@ export default function Edit({ token, email }: Props) {
         <TextField
           name="password"
           label={_("Password")}
+          hint={_("At least 8 characters. A short sentence works well.")}
           type="password"
           autoComplete="new-password"
           value={form.data.password}

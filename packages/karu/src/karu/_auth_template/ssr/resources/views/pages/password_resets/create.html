@@ -1,7 +1,8 @@
 {% extends "layouts/auth.html" %}
 {% from "partials/field.html" import field %}
-{% block heading %}{{ _("Forgot your password?") }}{% endblock %}
-{% block card %}
+{% block title %}{{ _("Forgot your password?") }}{% endblock %}
+{% block lead %}{{ _("Tell us your address, and we send you a link to choose a new one.") }}{% endblock %}
+{% block form %}
   <form method="post" action="{{ route_path('password.request') }}">
     {{ csrf_field() }}
     {{ field("email", _("Email"), type="email", autocomplete="username") }}

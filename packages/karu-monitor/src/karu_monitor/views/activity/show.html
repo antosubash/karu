@@ -12,17 +12,19 @@
 
 <section class="mon-panel">
   <h2>Metadata</h2>
-  <table class="mon-table">
-    <tbody>
-      <tr><th>Type</th><td class="mon-mono">{{ entry.type }}</td></tr>
-      <tr><th>Status</th><td class="mon-mono">{{ entry.status or "ok" }}</td></tr>
-      <tr><th>Duration</th><td class="mon-mono">{% if entry.duration_ms is not none %}{{ "%.3f ms"|format(entry.duration_ms) }}{% else %}—{% endif %}</td></tr>
-      <tr><th>User ID</th><td class="mon-mono">{{ entry.user_id or "—" }}</td></tr>
-      <tr><th>Batch ID</th><td class="mon-mono">{{ entry.batch_id }}</td></tr>
-      <tr><th>Occurred</th><td class="mon-muted">{{ entry.occurred_at }}</td></tr>
-      <tr><th>Tags</th><td>{% for t in entry_tags %}<span class="mon-badge mon-badge-muted">{{ t }}</span> {% endfor %}</td></tr>
-    </tbody>
-  </table>
+  <div class="mon-table-wrap">
+    <table class="mon-table">
+      <tbody>
+        <tr><th>Type</th><td class="mon-mono">{{ entry.type }}</td></tr>
+        <tr><th>Status</th><td class="mon-mono">{{ entry.status or "ok" }}</td></tr>
+        <tr><th>Duration</th><td class="mon-mono mon-num">{% if entry.duration_ms is not none %}{{ "%.3f ms"|format(entry.duration_ms) }}{% else %}—{% endif %}</td></tr>
+        <tr><th>User ID</th><td class="mon-mono">{{ entry.user_id or "—" }}</td></tr>
+        <tr><th>Batch ID</th><td class="mon-mono">{{ entry.batch_id }}</td></tr>
+        <tr><th>Occurred</th><td class="mon-muted mon-nowrap">{{ entry.occurred_at }}</td></tr>
+        <tr><th>Tags</th><td>{% for t in entry_tags %}<span class="mon-badge mon-badge-muted">{{ t }}</span> {% endfor %}</td></tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section class="mon-panel">

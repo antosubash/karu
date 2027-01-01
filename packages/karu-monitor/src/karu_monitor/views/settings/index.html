@@ -14,7 +14,7 @@
   <h2>Runtime Settings</h2>
   <p class="mon-muted">All settings below take effect immediately without restarting the application.</p>
 
-  <table class="mon-table">
+  <table class="mon-table mon-settings-table">
     <thead>
       <tr>
         <th>Setting</th>
@@ -33,7 +33,7 @@
           </td>
           <td>
             {% if can_manage %}
-              <form method="post" action="{{ row.save_url }}" class="mon-filters">
+              <form method="post" action="{{ row.save_url }}" class="mon-setting-form">
                 <input type="hidden" name="_token" value="{{ csrf_token }}">
                 {% if row.kind == "bool" %}
                   <select name="value" class="mon-input">
@@ -49,7 +49,7 @@
               <span class="mon-mono">{{ "On" if row.kind == "bool" and row.value else ("Off" if row.kind == "bool" else row.value) }}</span>
             {% endif %}
           </td>
-          <td class="mon-mono mon-muted">{{ row.default_text }}</td>
+          <td class="mon-mono mon-muted mon-nowrap" data-label="Default: ">{{ row.default_text }}</td>
           <td>
             {% if can_manage and row.overridden %}
               <form method="post" action="{{ row.reset_url }}" class="mon-inline-form">

@@ -19,31 +19,33 @@
 
 <section class="mon-panel">
   {% if entries %}
-    <table class="mon-table">
-      <thead>
-        <tr>
-          <th>Type</th>
-          <th>Summary</th>
-          <th>Status</th>
-          <th>Duration</th>
-          <th>Occurred</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for entry in entries %}
+    <div class="mon-table-wrap">
+      <table class="mon-table">
+        <thead>
           <tr>
-            <td><span class="mon-badge mon-badge-muted">{{ entry.type }}</span></td>
-            <td class="mon-mono"><a href="{{ route_url('activity.show', entry.id) }}">{{ entry.summary }}</a></td>
-            <td>
-              {% set st = entry.status or "" %}
-              <span class="mon-badge {% if st in ('failed', 'error', 'exception', 'critical') %}mon-badge-err{% elif st in ('warning', 'skipped', 'cancelled') %}mon-badge-warn{% else %}mon-badge-ok{% endif %}">{{ st or "ok" }}</span>
-            </td>
-            <td class="mon-mono">{% if entry.duration_ms is not none %}{{ "%.1f ms"|format(entry.duration_ms) }}{% else %}—{% endif %}</td>
-            <td class="mon-muted">{{ entry.occurred_at }}</td>
+            <th>Type</th>
+            <th>Summary</th>
+            <th>Status</th>
+            <th>Duration</th>
+            <th>Occurred</th>
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for entry in entries %}
+            <tr>
+              <td><span class="mon-badge mon-badge-muted">{{ entry.type }}</span></td>
+              <td class="mon-mono"><a href="{{ route_url('activity.show', entry.id) }}">{{ entry.summary }}</a></td>
+              <td>
+                {% set st = entry.status or "" %}
+                <span class="mon-badge {% if st in ('failed', 'error', 'exception', 'critical') %}mon-badge-err{% elif st in ('warning', 'skipped', 'cancelled') %}mon-badge-warn{% else %}mon-badge-ok{% endif %}">{{ st or "ok" }}</span>
+              </td>
+              <td class="mon-mono mon-num">{% if entry.duration_ms is not none %}{{ "%.1f ms"|format(entry.duration_ms) }}{% else %}—{% endif %}</td>
+              <td class="mon-muted mon-nowrap">{{ entry.occurred_at }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   {% else %}
     <p class="mon-muted">No activity recorded for this filter yet.</p>
   {% endif %}

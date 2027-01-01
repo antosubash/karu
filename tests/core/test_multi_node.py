@@ -307,3 +307,102 @@ async def test_db_replica_fallback_for_readonly_session_and_cursor(
         assert seen_cursor_replica == [True, False]
     finally:
         await db.close()
+
+
+async def test_settings_overrides_skips_shared_version_lookup_inside_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'settings_overrides_tx.db'}"
+    opts = Options(settings=(SITE_NAME,))
+    env = {"CACHE_DRIVER": "database", "SETTINGS_STORE": "database"}
+    async with two_apps(opts, env=env, db_url=db_url) as pair:
+        schema = Schema(pair.a.app.db)
+        await create_cache_tables(schema)
+        await create_settings_table(schema)
+
+        calls = 0
+        real_read = pair.a.app.settings._read_shared_version
+
+        async def _counted_read() -> Any:
+            nonlocal calls
+            calls += 1
+            return await real_read()
+
+        monkeypatch.setattr(pair.a.app.settings, "_read_shared_version", _counted_read)
+
+        async with pair.a.app.scope():
+            async with pair.a.app.db.transaction():
+                await pair.a.app.settings.set(SITE_NAME, "InsideTx")
+                overrides = await pair.a.app.settings.overrides()
+                assert overrides == {"site.name": "InsideTx"}
+                assert calls == 0
+
+            overrides_outside = await pair.a.app.settings.overrides()
+            assert overrides_outside == {"site.name": "InsideTx"}
+            assert calls == 1
+
+
+def test_app_cluster_rejects_sqlite_configured_via_options_config(tmp_path: Path) -> None:
+    from karu import SecretStr
+    from karu.config import (
+        AppConfig,
+        BroadcastConfig,
+        CacheConfig,
+        Config,
+        QueueConfig,
+        RedisConfig,
+        SessionConfig,
+    )
+
+    with pytest.raises(StartupError) as exc_info:
+        App(
+            Options(
+                config=Config(
+                    app=AppConfig(env="testing", cluster=True),
+                    database=DatabaseConfig(
+                        url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'cfg.db'}")
+                    ),
+                ),
+            )
+        )
+    msgs = [str(e) for e in exc_info.value.exceptions]
+    assert any("SQLite DB_URL" in m for m in msgs)
+
+    # A stateless/Redis-only app leaving DatabaseConfig at its default must boot cleanly.
+    stateless_app = App(
+        Options(
+            config=Config(
+                app=AppConfig(env="testing", cluster=True),
+                cache=CacheConfig(driver="redis"),
+                session=SessionConfig(driver="cookie"),
+                queue=QueueConfig(driver="redis"),
+                broadcast=BroadcastConfig(driver="redis"),
+                redis=RedisConfig(url=SecretStr("redis://localhost:6379/0")),
+            ),
+        )
+    )
+    assert stateless_app.config.app.cluster is True
+
+
+def test_settings_manager_disables_version_cache_for_file_store_in_cluster(
+    tmp_path: Path,
+) -> None:
+    from karu.cache import FileStore
+
+    app = App(
+        Options(
+            env=Env(
+                {
+                    "APP_ENV": "testing",
+                    "APP_CLUSTER": "true",
+                    "CACHE_DRIVER": "database",
+                    "SESSION_DRIVER": "cookie",
+                    "QUEUE_DRIVER": "database",
+                    "SETTINGS_STORE": "database",
+                    "DB_URL": "postgresql+psycopg://user:pass@localhost/app",
+                }
+            ),
+            cache_stores={"default": FileStore(tmp_path / "cache")},
+        )
+    )
+    assert app.settings._version_cache is None

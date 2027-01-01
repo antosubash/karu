@@ -14,6 +14,7 @@ from typing import Any
 from karu._boot_lifecycle import log_app_warning
 from karu._internal.redis_config import configured_urls
 from karu.config._known import KNOWN_SETTINGS
+from karu.config._paths import anchor_sqlite_url
 from karu.config.env import is_production_env
 from karu.config.models import DatabaseConfig
 from karu.web._readiness import database_url_chosen
@@ -325,10 +326,14 @@ def multi_node_problems(opts: Any, cfg: Any, env: Any, registrar: Any) -> list[E
             )
         )
     if cluster and opts.db is None:
-        url = cfg.database.url.get_secret_value().strip().lower()
+        raw_url = cfg.database.url.get_secret_value().strip()
+        url = raw_url.lower()
+        default_db_url = DatabaseConfig().url.get_secret_value()
+        anchored_default = anchor_sqlite_url(default_db_url, getattr(env, "root", None))
+        explicit_db_url = env.has("DB_URL") or raw_url not in ("", default_db_url, anchored_default)
         uses_db = (
             bool(opts.migrations or registrar.migration_items)
-            or env.has("DB_URL")
+            or explicit_db_url
             or any(
                 database_tables(
                     opts,

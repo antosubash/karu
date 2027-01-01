@@ -344,9 +344,17 @@ async def test_settings_overrides_skips_shared_version_lookup_inside_transaction
 
 def test_app_cluster_rejects_sqlite_configured_via_options_config(tmp_path: Path) -> None:
     from karu import SecretStr
-    from karu.config import AppConfig, Config
+    from karu.config import (
+        AppConfig,
+        BroadcastConfig,
+        CacheConfig,
+        Config,
+        QueueConfig,
+        RedisConfig,
+        SessionConfig,
+    )
 
-    with pytest.raises(ExceptionGroup) as exc_info:
+    with pytest.raises(StartupError) as exc_info:
         App(
             Options(
                 config=Config(
@@ -359,3 +367,42 @@ def test_app_cluster_rejects_sqlite_configured_via_options_config(tmp_path: Path
         )
     msgs = [str(e) for e in exc_info.value.exceptions]
     assert any("SQLite DB_URL" in m for m in msgs)
+
+    # A stateless/Redis-only app leaving DatabaseConfig at its default must boot cleanly.
+    stateless_app = App(
+        Options(
+            config=Config(
+                app=AppConfig(env="testing", cluster=True),
+                cache=CacheConfig(driver="redis"),
+                session=SessionConfig(driver="cookie"),
+                queue=QueueConfig(driver="redis"),
+                broadcast=BroadcastConfig(driver="redis"),
+                redis=RedisConfig(url=SecretStr("redis://localhost:6379/0")),
+            ),
+        )
+    )
+    assert stateless_app.config.app.cluster is True
+
+
+def test_settings_manager_disables_version_cache_for_file_store_in_cluster(
+    tmp_path: Path,
+) -> None:
+    from karu.cache import FileStore
+
+    app = App(
+        Options(
+            env=Env(
+                {
+                    "APP_ENV": "testing",
+                    "APP_CLUSTER": "true",
+                    "CACHE_DRIVER": "database",
+                    "SESSION_DRIVER": "cookie",
+                    "QUEUE_DRIVER": "database",
+                    "SETTINGS_STORE": "database",
+                    "DB_URL": "postgresql+psycopg://user:pass@localhost/app",
+                }
+            ),
+            cache_stores={"default": FileStore(tmp_path / "cache")},
+        )
+    )
+    assert app.settings._version_cache is None

@@ -361,10 +361,10 @@ Other exports in `karu.middleware`:
 For staging, preview, or pre-launch deployments, prepend `SiteLock` to `stacks.global_` so visitors must enter a shared password before any route, login redirect, or API endpoint is reachable:
 
 ```python
-from karu.config import Env
+from karu.config import read_env
 from karu.middleware import SiteLock
 
-env = Env.load()
+env = read_env()
 
 
 def middleware(stacks):

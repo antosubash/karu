@@ -101,13 +101,13 @@ Run stateless application containers from the same image alongside shared statef
 | **Queue workers** | `python main.py queue:work --queue=high,default` | Scale horizontally; workers claim jobs atomically from Redis or PostgreSQL |
 | **Scheduler** | `python main.py schedule:work` | Run one instance, or two+ redundant instances with `.on_one_server()` on scheduled tasks |
 | **Reverb WebSockets** | `python main.py reverb:start --host=0.0.0.0 --port=8080` | Scale horizontally with `BROADCAST_DRIVER=redis` so broadcasts and presence fan out across nodes |
-| **PostgreSQL** | Primary (`DB_URL`) + optional read replicas (`DB_READ_URLS`) | Install `karu[postgres]`; reads route round-robin to replicas with sticky write pinning (`DB_STICKY=true`), automatic 30 s cooldown (`replica_cooldown=30.0`), and primary fallback when a replica is unreachable |
+| **PostgreSQL** | Primary (`DB_URL`) + optional read replicas (`DB_READ_URLS`) | Install `karu[postgres]`; reads route round-robin to replicas with sticky write pinning enabled by default (`DatabaseConfig(sticky=True)`), automatic 30 s cooldown (`replica_cooldown=30.0`), and primary fallback when a replica is unreachable |
 | **Redis** | Shared Redis (`REDIS_URL`) | Install `karu[redis]` for shared cache, locks, rate limits, sessions, queues, and broadcast pub/sub |
 | **Object storage** | S3-compatible bucket (`FILESYSTEM_DISK=s3`, `STORAGE_PUBLIC_DRIVER=s3`) | Install `karu[storage]` (`obstore`) and set `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `STORAGE_PUBLIC_URL` |
 
 ### Required Cluster Environment Variables & Boot Validation
 
-Setting `APP_CLUSTER=true` turns on strict multi-node validation (`multi_node_problems()`) so misconfigured nodes fail fast with `StartupError` before accepting traffic:
+Setting `APP_CLUSTER=true` turns on strict multi-node startup validation so misconfigured nodes fail fast with `StartupError` before accepting traffic:
 
 | Env Var | Recommended Cluster Value | Rejected by `APP_CLUSTER=true` |
 | --- | --- | --- |
@@ -131,8 +131,8 @@ When `APP_CLUSTER=true` is enabled while `FILESYSTEM_DISK=local` or `STORAGE_PUB
 - **Cross-node `SettingsManager` invalidation:** `SettingsManager` caches a short per-process TTL snapshot (5 s default) for fast reads and bumps a shared cache version key on `set()` and `reset()`. Peer nodes check that version key and refresh immediately instead of serving stale values until TTL expiry.
 - **Scheduled task locking (`on_one_server()`):** Redundant `schedule:work` processes coordinate through shared cache locks (Redis or database) so each due task runs once per slot, and `without_overlapping()` prevents concurrent runs across nodes.
 - **Advisory migration locking & zero-downtime rollouts:** On PostgreSQL, `python main.py migrate` acquires a session advisory lock (`pg_try_advisory_lock`) so simultaneous deploy hooks or init containers do not race. Run `migrate` before starting new web/worker containers, then replace nodes one at a time.
-- **Liveness (`/up`) vs. readiness (`/ready`):** Point orchestrator liveness probes at `/up` (fast `200 "ok"` before middleware) and traffic readiness probes at `/ready` (checks PostgreSQL, Redis, and pending migrations, returning `503` on failure or once `app.stop_event` is set).
-- **Graceful shutdown:** Remove a web node from the load balancer before sending `SIGTERM` (see [Replacing Instances Without Lost Requests](#replacing-instances-without-lost-requests)). `serve`, `queue:work`, `schedule:work`, and `reverb:start` finish in-flight work within `SERVER_SHUTDOWN_TIMEOUT` (or `--timeout-graceful-shutdown` for multi-worker Uvicorn / `--shutdown-timeout` for `queue:work`), run `on_shutdown` hooks in LIFO order, and exit `0`.
+- **Liveness (`/up`) vs. readiness (`/ready`):** Point orchestrator liveness probes at `/up` (fast `200 "ok"` before middleware) and traffic readiness probes at `/ready` (opt-in via `Routes(ready="/ready")`, enabled by default in `karu new`; checks PostgreSQL, Redis, and pending migrations, returning `503` on failure or once `app.stop_event` is set).
+- **Graceful shutdown:** Remove a web node from the load balancer before sending `SIGTERM` (see [Replacing Instances Without Lost Requests](#replacing-instances-without-lost-requests)). `serve` and `reverb:start` drain within `ServerConfig.shutdown_timeout` (default `30.0` s, or `--timeout-graceful-shutdown` for multi-worker Uvicorn), `queue:work` honours `--shutdown-timeout`, and `schedule:work` stops scheduling new ticks and waits for in-flight runs to finish before running `on_shutdown` hooks in LIFO order and exiting `0`.
 
 ### Testing Multi-Node Behaviour (`two_apps`)
 
@@ -166,7 +166,7 @@ async def test_cluster_contracts(redis_url: str, pg_url: str) -> None:
 
 ### Reference `docker-compose.yml`
 
-A production-like multi-node stack running stateless web nodes, queue workers, a scheduler, and a Reverb WebSocket server against PostgreSQL and Redis:
+A production-like multi-node stack running stateless web nodes, queue workers, a scheduler, and a Reverb WebSocket server against PostgreSQL and Redis (put `APP_KEY`, `APP_URL`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and a full `http(s)` `STORAGE_PUBLIC_URL` in `production.env`, and enable `Routes(ready="/ready")` on the app):
 
 ```yaml
 x-app: &app

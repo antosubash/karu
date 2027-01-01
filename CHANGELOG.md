@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Principles & architecture:** updated `docs/principles.md`, `docs/architecture.md`, `AGENTS.md`, and scaffold lint rules to encourage reusing installed packages (including Starlette's pure-ASGI middleware, keeping only `BaseHTTPMiddleware` banned) and to treat multi-node scaling (PostgreSQL, Redis, S3-compatible storage) as a first-class capability.
+- **Error pages:** the page for an error, the offline page and the page of a workflow's link have the design of the login pages: a panel with the app's name and kolam, and the text with its buttons on a sheet below it, or beside it from a tablet on. The code of the error is below the buttons, as "Error 404". `Error.tsx` of a new app looks the same. A Content-Security-Policy that names `BUILT_IN_STYLE_SOURCE` needs no change; one with the hash written out needs the new one.
 
 ## [0.0.12] - 2027-01-01
 

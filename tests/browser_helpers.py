@@ -144,3 +144,27 @@ async def assert_mobile_first(
         assert box["height"] >= 44, (
             f"Touch target {selector!r} height {box['height']}px is below 44px minimum"
         )
+
+
+async def assert_error_page(page: Any, address: str) -> None:
+    """Open ``address``, which doesn't exist, on each size of screen.
+
+    The kolam is on the panel, and the way home is on the first screen.
+    """
+    await page.goto(address)
+    for width, height in ((320, 640), (390, 844), (844, 390), (820, 1180), (1280, 800)):
+        await assert_mobile_first(page, width=width, height=height)
+        masks, home, end = await page.evaluate(
+            """() => {
+                const panel = document.querySelector("header");
+                const drawings = [getComputedStyle(panel, "::after"),
+                    ...[...panel.children].map(part => getComputedStyle(part))];
+                const home = [...document.querySelectorAll("main a")]
+                    .find(link => link.getAttribute("href") === "/");
+                return [drawings.map(drawing => drawing.maskImage).join(),
+                    home.getBoundingClientRect().bottom, document.documentElement.scrollHeight];
+            }"""
+        )
+        assert "kolam" in masks
+        assert home <= height, f"The way home is below the first screen at {width}x{height}"
+        assert end <= height, f"The error page scrolls at {width}x{height}"

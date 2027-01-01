@@ -19,6 +19,7 @@ import pytest
 from browser_helpers import (
     BUTTON_WITH_ANOTHER_ACCENT,
     HEX_COLORS,
+    assert_error_page,
     assert_mobile_first,
     is_ci,
     under_a_notch,
@@ -399,6 +400,8 @@ async def test_the_navigation_of_a_user_fits_the_screen(
         await under_a_notch(page)
         await bar.get_by_role("link", name="Teams").click()
         await page.wait_for_url("**/teams")
+        await assert_error_page(page, f"{url}/missing")
+        assert name in await page.locator("header").inner_text()
     assert not page_errors
 
 

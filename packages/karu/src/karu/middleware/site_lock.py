@@ -66,9 +66,9 @@ color:var(--karu-ink,FieldText);background:var(--karu-surface,Field);
 border:1px solid var(--karu-field-border,ButtonBorder);
 border-radius:calc(var(--karu-radius,.625rem)*1.2)}
 .lock-field input[aria-invalid="true"]{border-color:var(--karu-danger,CanvasText)}
-.lock-error{display:flex;align-items:flex-start;gap:.5rem;margin:.25rem 0 0;font-size:.875rem;
-line-height:1.4;color:var(--karu-danger,CanvasText)}
-.lock-error svg{flex:none;width:1.125rem;height:1.125rem;margin-top:.125rem}
+.notice p.lock-error{display:flex;align-items:flex-start;gap:.5rem;margin:.25rem 0 0;
+font-size:.875rem;line-height:1.4;color:var(--karu-danger,CanvasText)}
+.notice p.lock-error svg{flex:none;width:1.125rem;height:1.125rem;margin-top:.125rem}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 """
 
@@ -103,18 +103,33 @@ def _is_hash_value(value: str) -> bool:
 
 
 def _is_exempt(path: str, exempt_paths: tuple[str, ...]) -> bool:
+    if ".." in path.split("/"):
+        return False
     for entry in exempt_paths:
-        if not entry:
+        cleaned = entry.strip()
+        if not cleaned:
             continue
-        if "*" in entry:
-            if match_path_patterns(path, (entry,)):
+        if not cleaned.startswith("/"):
+            cleaned = f"/{cleaned}"
+        if "*" in cleaned:
+            if match_path_patterns(path, (cleaned,)):
                 return True
-        elif entry.endswith("/"):
-            if path.startswith(entry):
+        elif cleaned == "/":
+            if path == "/":
                 return True
-        elif path == normalize_path(entry):
+        elif cleaned.endswith("/"):
+            if path.startswith(cleaned):
+                return True
+        elif path == normalize_path(cleaned):
             return True
     return False
+
+
+def _matches_origin(raw_origin: str, expected: tuple[str, str, int]) -> bool:
+    if parse_origin(raw_origin) != expected:
+        return False
+    parts = urlsplit(raw_origin)
+    return not (parts.path or parts.query or parts.fragment)
 
 
 def _is_same_origin(request: Request) -> bool:
@@ -140,30 +155,15 @@ def _is_same_origin(request: Request) -> bool:
             raw_origin = origins[0].strip()
             # Referrer-Policy: no-referrer causes browsers to send Origin: null on same-origin
             # form POSTs while still sending the forbidden Sec-Fetch-Site: same-origin header.
-            if raw_origin.lower() != "null":
-                parts = urlsplit(raw_origin)
-                if (
-                    parse_origin(raw_origin) != expected
-                    or parts.path
-                    or parts.query
-                    or parts.fragment
-                ):
-                    return False
+            if raw_origin.lower() != "null" and not _matches_origin(raw_origin, expected):
+                return False
         return True
 
     if origins:
-        if len(origins) != 1:
-            return False
-        raw_origin = origins[0].strip()
-        parts = urlsplit(raw_origin)
-        return parse_origin(raw_origin) == expected and not (
-            parts.path or parts.query or parts.fragment
-        )
+        return len(origins) == 1 and _matches_origin(origins[0].strip(), expected)
 
     if referers:
-        if len(referers) != 1:
-            return False
-        return parse_origin(referers[0].strip()) == expected
+        return len(referers) == 1 and parse_origin(referers[0].strip()) == expected
 
     return False
 
@@ -287,13 +287,12 @@ class SiteLock:
         return None, ""
 
     def _safe_next(self, raw: str | None) -> str:
-        if not raw:
+        cleaned = raw.strip() if raw else ""
+        if not cleaned or not is_safe_redirect(cleaned):
             return "/"
-        if not is_safe_redirect(raw):
+        if normalize_path(urlsplit(cleaned).path) == self._unlock_path:
             return "/"
-        if normalize_path(urlsplit(raw).path) == self._unlock_path:
-            return "/"
-        return raw
+        return cleaned
 
     def _has_valid_cookie(
         self, request: Request, encrypter: EncrypterProtocol, fingerprint: str
@@ -438,6 +437,8 @@ class SiteLock:
         kind: _CredentialKind | None,
         secret: str,
     ) -> bool:
+        from karu.hash.hasher import MAX_PASSWORD_BYTES
+
         if not submitted or kind is None or not secret:
             return False
         if kind == "hash":
@@ -445,7 +446,10 @@ class SiteLock:
             if hasher is None:
                 return False
             return bool(await hasher.check(submitted, secret))
-        return hmac.compare_digest(submitted.encode("utf-8"), secret.encode("utf-8"))
+        pw_bytes = submitted.encode("utf-8")
+        if len(pw_bytes) > MAX_PASSWORD_BYTES:
+            return False
+        return hmac.compare_digest(pw_bytes, secret.encode("utf-8"))
 
     async def _handle_unlock_post(
         self,

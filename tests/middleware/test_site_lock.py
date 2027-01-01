@@ -362,3 +362,79 @@ async def test_setting_key_runtime_toggle_and_rotation() -> None:
         async with client.scope():
             await client.app.settings.set("site_lock.password", "")
         assert (await client.get("/")).status_code == 200
+
+
+async def test_exempt_paths_exact_root_and_rejects_dotdot_traversal() -> None:
+    from karu.middleware.site_lock import _is_exempt
+
+    # "/" is an exact match, never a prefix match that unlocks the whole site.
+    assert _is_exempt("/", ("/",))
+    assert not _is_exempt("/admin", ("/",))
+    assert not _is_exempt("/dashboard", ("/",))
+
+    # Any ".." segment is rejected even when starting with an exempt prefix or glob.
+    assert not _is_exempt("/_karu/../admin", ("/_karu/",))
+    assert not _is_exempt("/public/../admin", ("/public/*",))
+    assert not _is_exempt("/public/../secret", ("/public/",))
+
+    # Entries without leading slash or with surrounding whitespace are normalized.
+    assert _is_exempt("/health", (" health ",))
+
+    async def landing(req: Request) -> Response:
+        return text("Public landing")
+
+    async def admin(req: Request) -> Response:
+        return text("Admin panel")
+
+    lock = SiteLock(password="secret", exempt_paths=("/", "/_karu/", "/public/*"))
+    options = Options(
+        routes=Routes(web=lambda r: (r.get("/", landing), r.get("/admin", admin))),
+        middleware=lambda s: s.global_.prepend(lock),
+    )
+    async with TestClient(options) as client:
+        assert (await client.get("/")).status_code == 200
+        assert (await client.get("/admin")).status_code == 403
+
+
+async def test_malformed_origin_and_origin_null_handling() -> None:
+    lock = SiteLock(password="let-me-in", max_attempts=10)
+    async with TestClient(_options_with_lock(lock)) as client:
+        with client.as_browser():
+            # Malformed Origin header must fail closed with 403, never crash with 500.
+            bad_origin = await client.post(
+                "/_site_lock",
+                data={"password": "let-me-in"},
+                headers={"Origin": "http://[invalid"},
+            )
+            assert bad_origin.status_code == 403
+
+            bad_origin_with_fetch = await client.post(
+                "/_site_lock",
+                data={"password": "let-me-in"},
+                headers={"Sec-Fetch-Site": "same-origin", "Origin": "http://[invalid"},
+            )
+            assert bad_origin_with_fetch.status_code == 403
+
+            # Origin: null without Sec-Fetch-Site: same-origin is rejected (403).
+            null_only = await client.post(
+                "/_site_lock",
+                data={"password": "let-me-in"},
+                headers={"Origin": "null"},
+            )
+            assert null_only.status_code == 403
+
+            # Sec-Fetch-Site: same-origin + Origin: null (no-referrer browser POST) passes.
+            null_same_origin = await client.post(
+                "/_site_lock",
+                data={"password": "let-me-in", "next": " /_site_lock "},
+                headers={"Sec-Fetch-Site": "same-origin", "Origin": "null"},
+            )
+            assert null_same_origin.status_code == 303
+            assert null_same_origin.headers["location"] == "/"
+
+
+async def test_oversized_plaintext_password_rejected() -> None:
+    lock = SiteLock(password="short-secret")
+    async with TestClient(_options_with_lock(lock)) as client:
+        res = await client.unlock_site("a" * 2048)
+        assert res.status_code == 422

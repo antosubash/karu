@@ -115,7 +115,7 @@ The fallback hides the box where there is no kolam, such as on a page that doesn
 | Tokens and kolam | Done |
 | Welcome, login, sign-up and password pages of a new app | Done |
 | Home of a new app, with the navigation | Done |
-| Admin panel (`karu-contrib`): navigation, overview, lists and forms | Done, except for details beside a form on a desktop, how long a problem has lasted, and how to add the first record in an empty list |
+| Admin panel (`karu-contrib`): navigation, overview, lists and forms | Done |
 | Teams, monitor, analytics, content studio, page builder (`karu-contrib`) | Done |
 | Error pages, the offline page and the page of a workflow's link | Done |
 | Mails | Done. Mail apps know no kolam, so the name of the app is on a band in a deep shade of the accent |

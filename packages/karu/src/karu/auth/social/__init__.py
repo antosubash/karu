@@ -13,6 +13,8 @@ from karu.auth.social.providers import (
     GitHubProvider,
     GoogleProvider,
     MicrosoftProvider,
+    OIDCDiscovery,
+    OIDCProvider,
     SocialManager,
 )
 
@@ -24,6 +26,8 @@ __all__ = [
     "OAuthConfig",
     "OAuthError",
     "OAuthProvider",
+    "OIDCDiscovery",
+    "OIDCProvider",
     "SecretStr",
     "SocialManager",
     "SocialUser",

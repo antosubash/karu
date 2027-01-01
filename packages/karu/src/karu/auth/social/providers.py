@@ -13,11 +13,19 @@ from karu.auth.social.oauth import (
     SocialUser,
     decode_provider_json,
 )
+from karu.auth.social.oidc import OIDCDiscovery, OIDCProvider
 
 if TYPE_CHECKING:
     from karu.auth.social._authlib import AsyncOAuth2Client
 
-__all__ = ["GitHubProvider", "GoogleProvider", "MicrosoftProvider", "SocialManager"]
+__all__ = [
+    "GitHubProvider",
+    "GoogleProvider",
+    "MicrosoftProvider",
+    "OIDCDiscovery",
+    "OIDCProvider",
+    "SocialManager",
+]
 
 
 class GoogleProvider(OAuthProvider):

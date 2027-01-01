@@ -41,6 +41,7 @@ Everything else is a Nit at most, including naming, wording, style and optional 
 - Blocking work stays off the event loop, and a cancelled task releases what it holds.
 - The current time comes from `karu.dates.now()`.
 - Any UI change (Jinja templates, CSS, React/Inertia pages, or package UIs) is mobile-first (phone-first base styles scaled up with `min-width` breakpoints, `<meta name="viewport">`, zero horizontal overflow at `390×844`, `>= 44px` primary touch targets, `>= 16px` phone inputs, responsive tables/toolbars) and includes mobile-viewport Playwright E2E coverage (or `karu.verify --browser`).
+- A new page, or a new layout of a page, follows [`docs/design.md`](docs/design.md), and its table of pages is up to date.
 - The bundled guides in `packages/karu/src/karu/docs/` and `CHANGELOG.md` match a change that users can see.
 
 ## Rounds

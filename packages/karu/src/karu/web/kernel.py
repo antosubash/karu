@@ -17,6 +17,7 @@ from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_path, normal
 from karu._internal.scope import enter_unit, set_log_attrs
 from karu._internal.security_log import LogLimit
 from karu.brand.css import THEME_CSS_PATH
+from karu.brand.kolam import KOLAM_PATH
 from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import Middleware, MiddlewareStacks, Next, as_middleware, chain
 from karu.routing.matcher import CompiledRoute, CompiledRouter, Fallback
@@ -42,6 +43,10 @@ from karu.web.send import ASGISend, send_buffered
 from karu.web.websocket import handle_websocket
 
 __all__ = ["Kernel"]
+
+
+# What the app serves for its brand, and the attribute of ``App`` that holds each file.
+_BRAND_FILES = {THEME_CSS_PATH: "theme_stylesheet", KOLAM_PATH: "kolam"}
 
 
 class Kernel:
@@ -165,18 +170,19 @@ class Kernel:
             # would reach their handlers without the checks of a WebSocket.
             raise NotFoundError()
         match = self._router.match(request.method, request.path, request.hostname)
-        if request.path == THEME_CSS_PATH and request.method in ("GET", "HEAD"):
+        brand_file = _BRAND_FILES.get(request.path)
+        if brand_file is not None and request.method in ("GET", "HEAD"):
             exact = (
                 match.kind == "match"
                 and match.route is not None
-                and match.route.pattern.raw == THEME_CSS_PATH
+                and match.route.pattern.raw == request.path
             )
             if not exact:
-                sheet = getattr(self._app, "theme_stylesheet", None)
-                if sheet is not None:
-                    request.set_route_info(name="", pattern=THEME_CSS_PATH, path_params={})
+                served = getattr(self._app, brand_file, None)
+                if served is not None:
+                    request.set_route_info(name="", pattern=request.path, path_params={})
                     request.same_for_everyone()
-                    return sheet.serve_response(version=request.query_params.get("v", ""))
+                    return served.serve_response(version=request.query_params.get("v", ""))
         if match.kind == "options":
             return no_content(headers={"Allow": ", ".join(match.allow)}).with_status(200)
         if match.kind == "method_not_allowed":

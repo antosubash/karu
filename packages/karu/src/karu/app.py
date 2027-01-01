@@ -146,6 +146,7 @@ class App(
             raise StartupError(errors)
 
         from karu.brand.css import ThemeStylesheet
+        from karu.brand.kolam import Kolam
 
         self.logger: Any = app_logger
         self._production_problems = _boot_checks.production_problems(
@@ -153,7 +154,10 @@ class App(
         )
         self.translations: Translations = translations
         self.brand: Brand = resolved_brand
-        self.theme_stylesheet: ThemeStylesheet = ThemeStylesheet.from_tokens(resolved_brand.tokens)
+        self.kolam: Kolam = Kolam.for_name(resolved_brand.name)
+        self.theme_stylesheet: ThemeStylesheet = ThemeStylesheet.from_tokens(
+            resolved_brand.tokens, kolam_url=self.kolam.url
+        )
         self.pwa: PwaRuntime | None = _boot_frontend.build_pwa(self, pwa)
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()

@@ -328,7 +328,7 @@ def multi_node_problems(opts: Any, cfg: Any, env: Any, registrar: Any) -> list[E
         url = cfg.database.url.get_secret_value().strip().lower()
         uses_db = (
             bool(opts.migrations or registrar.migration_items)
-            or env.has("DB_URL")
+            or database_url_chosen(opts, cfg, env)
             or any(
                 database_tables(
                     opts,

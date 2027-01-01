@@ -433,7 +433,10 @@ def build_settings_manager(app: Any) -> Any:
     from karu.cache.stores_extra import has_local_locks
 
     version_cache = (
-        None if isinstance(store, MemorySettingsStore) or has_local_locks(app.cache) else app.cache
+        None
+        if isinstance(store, MemorySettingsStore)
+        or has_local_locks(app.cache, cluster=app.config.app.cluster)
+        else app.cache
     )
     return SettingsManager(
         store=store, definitions=app._setting_defs, clock=clock, version_cache=version_cache

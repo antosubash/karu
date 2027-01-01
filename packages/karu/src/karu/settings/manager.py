@@ -310,10 +310,11 @@ class SettingsManager:
 
     async def overrides(self) -> dict[str, Any]:
         """Return ``{key: stored_value}`` for defined settings that currently have an override."""
-        remote_version = await self._read_shared_version()
+        should_cache = current_tx() is None and self._cache_ttl > 0
+        remote_version = await self._read_shared_version() if should_cache else None
         gen = self._snapshot_gen
         stored = await self._store.get_all()
-        if current_tx() is None and self._cache_ttl > 0 and self._snapshot_gen == gen:
+        if should_cache and self._snapshot_gen == gen:
             self._snapshot = stored
             self._snapshot_at = self._now()
             self._snapshot_version = remote_version

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from karu_contrib.content import ContentPackage, anyone
 
 from app.database.migrations import MIGRATIONS
 from app.models import User
@@ -16,7 +17,6 @@ from karu.auth import ModelUsers
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import live_server
-from karu_content import ContentPackage, anyone
 
 pytestmark = pytest.mark.e2e
 

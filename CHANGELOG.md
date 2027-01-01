@@ -1,11 +1,15 @@
 # Changelog
 
-All notable changes to **Karu** are documented in this file. That includes the `karu-admin`, `karu-content`, `karu-monitor`, `karu-pages` and `karu-teams` packages, which share the same version.
+All notable changes to **Karu** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- **Contrib packages extracted to `karu-contrib`:** moved `karu-admin`, `karu-content`, `karu-ml`, `karu-monitor`, `karu-pages`, and `karu-teams` out of this repository into [`antosubash/karu-contrib`](https://github.com/antosubash/karu-contrib) (a single `karu-contrib` distribution with per-module extras `karu-contrib[admin]`, `karu-contrib[content]`, `karu-contrib[ml]`, `karu-contrib[monitor]`, `karu-contrib[pages]`, `karu-contrib[teams]` under the `karu_contrib.*` namespace). Updated `karu new --admin` / `--teams`, `starter`, `contract_package()`, and the release workflow to publish only `karu`.
 
 ### Added
 

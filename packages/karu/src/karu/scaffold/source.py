@@ -90,8 +90,17 @@ def _relative_if_shared_tree(path: Path, target: Path) -> str:
     return path.as_posix()
 
 
+_CONTRIB_GIT_URL = "https://github.com/antosubash/karu-contrib.git"
+
+
 def _beside(source: KaruSource, package: str) -> KaruSource:
-    """Where ``package`` is in the same checkout or repository as karu."""
+    """Where ``package`` is in the same checkout or companion repo as karu."""
+    if package == "karu-contrib":
+        if "path" in source:
+            sibling = Path(str(source["path"])).parent.parent.parent / "karu-contrib"
+            if (sibling / "pyproject.toml").is_file():
+                return {"path": str(sibling), "editable": True}
+        return {"git": _CONTRIB_GIT_URL}
     if "git" in source:
         return source | {"subdirectory": f"packages/{package}"}
     path = Path(str(source["path"])).parent / package

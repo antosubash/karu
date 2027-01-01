@@ -6,10 +6,11 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+import karu_contrib.teams
 import pytest
 from browser_helpers import HEX_COLORS, under_a_notch
+from karu_contrib.admin.access import add_member
 
-import karu_teams
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note, User
 from karu import App, db
@@ -17,7 +18,6 @@ from karu.brand import contrast_ratio
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import live_server
-from karu_admin.access import add_member
 
 pytestmark = pytest.mark.e2e
 
@@ -107,7 +107,7 @@ async def test_the_edit_form_shows_its_fields(panel: tuple[str, Any]) -> None:
 async def test_setup_wizard_creates_first_admin_and_signs_in(
     tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
 ) -> None:
-    from karu_admin.setup import setup_url
+    from karu_contrib.admin.setup import setup_url
 
     page, _console_errors, _page_errors = browser_page
     env = read_testing_env(
@@ -158,7 +158,8 @@ async def test_the_header_of_the_teams_pages_clears_the_status_bar(
     browser_page: tuple[Any, list[str], list[str]],
 ) -> None:
     page, _console_errors, _page_errors = browser_page
-    css = (Path(karu_teams.__file__).parent / "assets" / "teams.css").read_text(encoding="utf-8")
+    css_path = Path(karu_contrib.teams.__file__).parent / "assets" / "teams.css"
+    css = css_path.read_text(encoding="utf-8")
     await page.set_content(
         f"<style>{css}</style><body class='teams-body'>"
         "<header class='teams-top'><a class='teams-brand' href='/'>ab</a></header>"

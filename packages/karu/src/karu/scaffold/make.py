@@ -111,7 +111,7 @@ def _model_source(
     methods = ""
     mixins = "orm.Timestamps"
     if team:
-        python.append("from karu_teams import TeamOwned")
+        python.append("from karu_contrib.teams import TeamOwned")
         mixins = f"TeamOwned, {mixins}"
     if name == "User":
         python.append("from karu.dates import now")
@@ -218,8 +218,10 @@ class MakeModelCommand:
         snake = snake_case(name)
         table = c.params["table"] or plural(snake)
         team = c.params["team"]
-        if team and find_spec("karu_teams") is None:
-            c.error("--team needs karu-teams, with TeamsPackage turned on in app/bootstrap.py.")
+        if team and find_spec("karu_contrib.teams") is None:
+            c.error(
+                "--team needs karu-contrib[teams], with TeamsPackage turned on in app/bootstrap.py."
+            )
             return 1
         if team and name == "User":
             c.error("An account belongs to no single team: leave out --team.")

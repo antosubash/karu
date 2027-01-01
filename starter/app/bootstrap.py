@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from karu_contrib.admin import AdminPackage, Resource, anyone
+
 from app.commands import COMMANDS, schedule
 from app.database.migrations import MIGRATIONS
 from app.database.seeders import SEEDERS
@@ -20,7 +22,6 @@ from karu.i18n import SetLocale, gettext_noop
 from karu.middleware import MiddlewareStacks
 from karu.pwa import PWA
 from karu.validation import MaxLen, field
-from karu_admin import AdminPackage, Resource, anyone
 
 STARTER_ROOT = Path(__file__).resolve().parent.parent
 

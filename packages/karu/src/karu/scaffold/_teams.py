@@ -21,7 +21,7 @@ Ask with ``can(permission)`` for the whole app, and ``team_can(permission)`` for
 
 from __future__ import annotations
 
-from karu_teams import Role
+from karu_contrib.teams import Role
 
 # Permissions.
 OPERATE_APP = "app:operate"
@@ -98,7 +98,7 @@ _STANDARDS_COMMENT = """    contract_app_structure(client.app, exempt=())
 # a model that looks like a team's but lacks the mixin, so that no team sees another's records.
 # Without any TeamOwned model it has nothing to check and fails, so it isn't here yet.
 #
-#     from karu_teams.testing import contract_team_models
+#     from karu_contrib.teams.testing import contract_team_models
 #
 #     from app.models import Base
 #
@@ -203,7 +203,7 @@ def _dashboard_edits(*, react: bool) -> tuple[Edit, ...]:
             Edit(
                 _DASHBOARD,
                 "from karu.web import Request, Response\n",
-                "from karu.web import Request, Response\nfrom karu_teams import teams_of\n",
+                "from karu.web import Request, Response\nfrom karu_contrib.teams import teams_of\n",
             ),
             Edit(
                 _DASHBOARD,
@@ -229,7 +229,7 @@ def _dashboard_edits(*, react: bool) -> tuple[Edit, ...]:
         Edit(
             _DASHBOARD,
             "from karu.web import Request, Response\n",
-            "from karu.web import Request, Response\nfrom karu_teams import teams_of\n",
+            "from karu.web import Request, Response\nfrom karu_contrib.teams import teams_of\n",
         ),
         Edit(
             _DASHBOARD,
@@ -247,14 +247,15 @@ def _dashboard_edits(*, react: bool) -> tuple[Edit, ...]:
 
 def _bootstrap_edits(*, admin: bool) -> tuple[Edit, ...]:
     package = "TeamsPackage(roles=APP_ROLES, team_roles=TEAM_ROLES)"
-    imports = "from karu_teams import TeamsPackage\n"
+    imports = "from karu_contrib.teams import TeamsPackage\n"
     roles = "APP_ROLES, TEAM_ROLES"
     packages = Edit(
         _BOOTSTRAP, "        env=env,\n", f"        env=env,\n        packages=({package},),\n"
     )
     if admin:
         imports = (
-            "from karu_teams import TeamsPackage, can\nfrom karu_teams.admin import teams_pages\n"
+            "from karu_contrib.teams import TeamsPackage, can\n"
+            "from karu_contrib.teams.admin import teams_pages\n"
         )
         roles = "APP_ROLES, OPERATE_APP, TEAM_ROLES"
         packages = Edit(
@@ -299,10 +300,10 @@ def add_teams(target: Path, *, react: bool, admin: bool) -> None:
         ),
     )
     (target / "app" / "roles.py").write_text(_ROLES, encoding="utf-8")
-    imports = "from karu_teams import grant_role, team_role, teams_of\n"
+    imports = "from karu_contrib.teams import grant_role, team_role, teams_of\n"
     roles = "OPERATOR, TEAM_MEMBER"
     if not admin:
-        imports = "from karu_teams import team_role, teams_of\n"
+        imports = "from karu_contrib.teams import team_role, teams_of\n"
         roles = "TEAM_MEMBER"
     test = _TEST.replace("%IMPORTS%", imports).replace("%ROLES%", roles)
     (target / "tests" / "feature" / "test_teams.py").write_text(
@@ -335,6 +336,6 @@ def readme_teams(*, admin: bool) -> str:
         "3. Add the test that `tests/test_standards.py` shows in a comment.\n\n"
         "Only the database queries of a session are limited to the team. The guide\n"
         "`validation-and-security.md` says what else to do, and the guide of\n"
-        "[karu-teams](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md)\n"
+        "[karu-contrib[teams]](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md)\n"
         "says the rest.\n"
     )

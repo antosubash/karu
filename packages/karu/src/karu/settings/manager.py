@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, overload
 
 from karu import dates as karu_dates
+from karu._internal.callables import await_if_needed
 from karu._internal.json import copy_value
 from karu._internal.protocols import Clock
 from karu._internal.scope import current_tx, current_unit
@@ -72,14 +73,19 @@ class SettingsManager:
         on_read: ReadObserver | None = None,
         cache_ttl: float = 5.0,
         clock: Clock | None = None,
+        version_cache: Any = None,
+        version_key: str = "karu:settings:version",
     ) -> None:
         self._store: SettingStore = store if store is not None else MemorySettingsStore()
         self._definitions: dict[str, Setting[Any]] = {}
         self._on_read: ReadObserver | None = on_read
         self._cache_ttl: float = max(0.0, float(cache_ttl))
         self._clock: Clock | None = clock
+        self._version_cache: Any = version_cache
+        self._version_key: str = version_key
         self._snapshot: dict[str, Any] | None = None
         self._snapshot_at: datetime | None = None
+        self._snapshot_version: Any = None
         self._snapshot_gen: int = 0
         self._tx_observer = _TxCacheObserver(self)
         if definitions is not None:
@@ -98,6 +104,23 @@ class SettingsManager:
         self._snapshot_gen += 1
         self._snapshot = None
         self._snapshot_at = None
+        self._snapshot_version = None
+
+    async def _read_shared_version(self) -> Any:
+        if self._version_cache is None:
+            return None
+        try:
+            return await self._version_cache.get(self._version_key)
+        except Exception:
+            return None
+
+    async def _bump_shared_version(self) -> None:
+        if self._version_cache is None:
+            return
+        try:
+            await self._version_cache.increment(self._version_key)
+        except Exception:
+            return
 
     def _fresh_snapshot(self) -> dict[str, Any] | None:
         if self._cache_ttl <= 0 or self._snapshot is None or self._snapshot_at is None:
@@ -109,14 +132,18 @@ class SettingsManager:
         return None
 
     async def _load_snapshot(self) -> dict[str, Any]:
+        remote_version = await self._read_shared_version()
         snap = self._fresh_snapshot()
-        if snap is not None:
+        if snap is not None and (
+            self._version_cache is None or remote_version == self._snapshot_version
+        ):
             return snap
         gen = self._snapshot_gen
         loaded = await self._store.get_all()
         if self._cache_ttl > 0 and self._snapshot_gen == gen:
             self._snapshot = loaded
             self._snapshot_at = self._now()
+            self._snapshot_version = remote_version
         return loaded
 
     def defined_keys(self) -> list[str]:
@@ -283,12 +310,23 @@ class SettingsManager:
 
     async def overrides(self) -> dict[str, Any]:
         """Return ``{key: stored_value}`` for defined settings that currently have an override."""
+        remote_version = await self._read_shared_version()
         gen = self._snapshot_gen
         stored = await self._store.get_all()
         if current_tx() is None and self._cache_ttl > 0 and self._snapshot_gen == gen:
             self._snapshot = stored
             self._snapshot_at = self._now()
+            self._snapshot_version = remote_version
         return {key: _maybe_copy(stored[key]) for key in sorted(self._definitions) if key in stored}
+
+    async def _on_write(self) -> None:
+        tx = current_tx()
+        if tx is not None:
+            self._watch_tx()
+            await await_if_needed(tx.after_commit(self._bump_shared_version))
+        else:
+            self._invalidate_snapshot()
+            await self._bump_shared_version()
 
     @overload
     async def set[T](self, key: Setting[T], value: T) -> T: ...
@@ -304,10 +342,7 @@ class SettingsManager:
             raise KeyError(f"Can't set {cleaned!r}: the app defines no such setting.")
         normalized = validate_setting_value(defn, value)
         await self._store.set(cleaned, normalized)
-        if current_tx() is not None:
-            self._watch_tx()
-        else:
-            self._invalidate_snapshot()
+        await self._on_write()
         memo = self._memo(create=False)
         if memo is not None:
             memo[cleaned] = _maybe_copy(normalized)
@@ -319,8 +354,5 @@ class SettingsManager:
         if cleaned not in self._definitions:
             raise KeyError(f"Can't reset {cleaned!r}: the app defines no such setting.")
         await self._store.delete(cleaned)
-        if current_tx() is not None:
-            self._watch_tx()
-        else:
-            self._invalidate_snapshot()
+        await self._on_write()
         self.drop_memo(cleaned)

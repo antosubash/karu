@@ -21,6 +21,7 @@ from karu.web._readiness import database_url_chosen
 __all__ = [
     "missing_extras",
     "misspelled_settings",
+    "multi_node_problems",
     "production_problems",
     "warn_risky_settings",
     "warn_setting_names",
@@ -254,6 +255,100 @@ def missing_extras(
     return list(missing.values())
 
 
+def multi_node_problems(opts: Any, cfg: Any, env: Any, registrar: Any) -> list[Exception]:
+    """Fail fast on process-local or host-local drivers in multi-worker / APP_CLUSTER mode."""
+    cluster = bool(cfg.app.cluster)
+    workers = int(cfg.server.workers)
+    env_name = str(cfg.app.env).strip().lower()
+    enforce_workers = workers > 1 and env_name not in _LOCAL_ENVS
+    if not cluster and not enforce_workers:
+        return []
+    problems: list[Exception] = []
+    mode = "APP_CLUSTER=true" if cluster else f"SERVER_WORKERS={workers}"
+    if not opts.cache_stores:
+        cache_driver = cfg.cache.driver
+        if cluster and cache_driver in ("memory", "file", "discard"):
+            problems.append(
+                ValueError(
+                    f"CACHE_DRIVER={cache_driver!r} is not shared across nodes ({mode}); "
+                    "set CACHE_DRIVER=redis or CACHE_DRIVER=database."
+                )
+            )
+        elif not cluster and cache_driver == "memory":
+            problems.append(
+                ValueError(
+                    f"CACHE_DRIVER='memory' is process-local ({mode}); "
+                    "set CACHE_DRIVER=redis, database, or file."
+                )
+            )
+    if opts.session_store is None:
+        session_driver = cfg.session.driver
+        if cluster and session_driver in ("memory", "file"):
+            problems.append(
+                ValueError(
+                    f"SESSION_DRIVER={session_driver!r} is not shared across nodes ({mode}); "
+                    "set SESSION_DRIVER=cookie, redis, or database."
+                )
+            )
+        elif not cluster and session_driver == "memory":
+            problems.append(
+                ValueError(
+                    f"SESSION_DRIVER='memory' is process-local ({mode}); "
+                    "set SESSION_DRIVER=cookie, redis, database, or file."
+                )
+            )
+    if cfg.queue.driver == "memory" and "memory" not in _queue_names(opts, registrar):
+        problems.append(
+            ValueError(
+                f"QUEUE_DRIVER='memory' is process-local ({mode}); "
+                "set QUEUE_DRIVER=database or QUEUE_DRIVER=redis."
+            )
+        )
+    if (
+        opts.feature_store is None
+        and cfg.features.store == "memory"
+        and (opts.features or registrar.feature_items)
+    ):
+        problems.append(
+            ValueError(
+                f"FEATURE_STORE='memory' is process-local ({mode}); set FEATURE_STORE=database."
+            )
+        )
+    if (
+        opts.settings_store is None
+        and cfg.settings.store == "memory"
+        and (opts.settings or registrar.setting_items)
+    ):
+        problems.append(
+            ValueError(
+                f"SETTINGS_STORE='memory' is process-local ({mode}); set SETTINGS_STORE=database."
+            )
+        )
+    if cluster and opts.db is None:
+        url = cfg.database.url.get_secret_value().strip().lower()
+        uses_db = (
+            bool(opts.migrations or registrar.migration_items)
+            or env.has("DB_URL")
+            or any(
+                database_tables(
+                    opts,
+                    cfg,
+                    env,
+                    queue_names=_queue_names(opts, registrar),
+                    workflows=bool(registrar.workflow_items or opts.workflows),
+                )
+            )
+        )
+        if uses_db and url.startswith("sqlite"):
+            problems.append(
+                ValueError(
+                    "SQLite DB_URL is local to one node (APP_CLUSTER=true); "
+                    "use PostgreSQL (postgresql+psycopg://...) for multi-node deployments."
+                )
+            )
+    return problems
+
+
 def _risks(app: Any) -> Iterator[tuple[str, str]]:
     from karu._boot import resolve_metrics_config, resolve_openapi_config
 
@@ -266,6 +361,16 @@ def _risks(app: Any) -> Iterator[tuple[str, str]]:
             f"{metrics.path} counts one process only. With SERVER_WORKERS={cfg.server.workers} "
             "behind one address, each scrape may reach another: run one worker per scraped "
             "address.",
+        )
+    if cfg.app.cluster and (
+        (cfg.filesystems.default.strip().lower() == "local" and "local" not in app._disks)
+        or (cfg.filesystems.public_driver == "local" and "public" not in app._disks)
+    ):
+        yield (
+            "cluster.local_storage",
+            "APP_CLUSTER=true with local filesystem storage: files written on one node will not "
+            "be visible on other nodes. Set FILESYSTEM_DISK=s3 (and STORAGE_PUBLIC_DRIVER=s3) "
+            "or mount a shared filesystem.",
         )
     if not cfg.app.key.get_secret_value().strip():
         yield (

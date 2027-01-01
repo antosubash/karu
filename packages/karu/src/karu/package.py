@@ -61,6 +61,7 @@ class Registrar:
         self.api_hooks: list[Callable[..., Any]] = []
         self.bare_hooks: list[Callable[..., Any]] = []
         self.middleware_hooks: list[Callable[..., Any]] = []
+        self.asgi_middleware_items: list[Any] = []
         self.command_items: list[Any] = []
         self.service_items: list[Any] = []
         self.migration_items: list[Any] = []
@@ -166,6 +167,15 @@ class Registrar:
 
     def middleware(self, fn: Callable[..., Any]) -> None:
         self.middleware_hooks.append(fn)
+
+    def asgi_middleware(self, cls: Any, *args: Any, **kwargs: Any) -> None:
+        """Register a pure-ASGI middleware (e.g. Starlette's GZipMiddleware)."""
+        from starlette.middleware import Middleware as StarletteMiddleware
+
+        if isinstance(cls, StarletteMiddleware) and not args and not kwargs:
+            self.asgi_middleware_items.append(cls)
+        else:
+            self.asgi_middleware_items.append(StarletteMiddleware(cls, *args, **kwargs))
 
     def commands(self, *cmds: Any) -> None:
         self.command_items.extend(cmds)

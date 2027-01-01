@@ -313,6 +313,8 @@ JSON vs redirect is decided by `request.expects_json()` (`Accept: application/js
 
 Middleware follows `async def handle(request: Request, next: Next) -> Response` (classes with `handle` or callables wrapped with `middleware_func`).
 
+For standard pure-ASGI middleware from Starlette or third-party packages (such as `starlette.middleware.gzip.GZipMiddleware` or `HTTPSRedirectMiddleware`), pass `Options(asgi_middleware=(starlette.middleware.Middleware(GZipMiddleware, minimum_size=500),))` or call `registrar.asgi_middleware(GZipMiddleware, minimum_size=500)`. `BaseHTTPMiddleware` subclasses are rejected at boot because they break streaming and `ContextVar` isolation.
+
 Default global stack configured during `App` boot:
 
 1. `TrustHosts(app_url=cfg.app.url, env=cfg.app.env)`

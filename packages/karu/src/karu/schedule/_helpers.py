@@ -113,6 +113,22 @@ async def acquire_schedule_guards(
     the same on every server.
     """
     if task._on_one_server and current is not None:
+        cfg = getattr(app, "config", None)
+        env_name = str(getattr(getattr(cfg, "app", None), "env", "")).strip().lower()
+        cluster = bool(getattr(getattr(cfg, "app", None), "cluster", False))
+        if env_name != "testing":
+            from karu.cache.stores_extra import has_local_locks
+
+            if has_local_locks(app.cache, cluster=cluster):
+                from karu._boot_lifecycle import log_app_warning
+
+                log_app_warning(
+                    getattr(app, "logger", None),
+                    "schedule.on_one_server_local_cache",
+                    f"Scheduled task {task_key!r} uses on_one_server() with a non-shared cache; "
+                    "set CACHE_DRIVER=redis or CACHE_DRIVER=database so multiple nodes do not "
+                    "run it twice.",
+                )
         slot = current.strftime("%Y%m%d%H%M")
         ttl = max(60.0, float(task._overlap_ttl))
         key = f"{_guard_key('schedule:once', task_key)}:{slot}"

@@ -26,16 +26,17 @@ Reference baseline: `v0.5.0` (2026-12-22). The implementation plan was written a
 10. **Secure defaults.** Validation is not authorization, and authentication is not authorization. Proxies are untrusted until configured, and raw SQL is always parameterized.
 11. **Documentation ships with the code.** Guides are bundled and match the installed version, so people and coding agents read the right API instead of guessing.
 
-12. **Rely on what is already well built.** Karu is built to last and to be easy to maintain, so it owns only what makes it Karu. See [Own code or a package](#own-code-or-a-package).
+12. **Rely on what is already well built.** Karu is built to last and to be easy to maintain, so it owns only what makes it Karu. Use everything already available in installed packages — including pure-ASGI Starlette middleware and utilities — instead of reimplementing it. See [Own code or a package](#own-code-or-a-package).
+13. **Starts on one node, scales cleanly across many.** Every feature works locally on one machine with SQLite or PostgreSQL and zero external services, and scales horizontally across multiple nodes with PostgreSQL, Redis, and S3-compatible object storage without rewriting app code.
 
 ## Own code or a package
 
 Own what makes Karu Karu: the app, its scope, routing, wiring, and how the parts fit together. For everything else, look for help in this order:
 
 1. The Python standard library.
-2. A package Karu already installs, used more fully.
+2. A package Karu already installs, used as fully as possible (including Starlette's pure-ASGI middleware such as `GZipMiddleware`, `HTTPSRedirectMiddleware`, and utilities, avoiding only `BaseHTTPMiddleware` because it breaks streaming and context propagation).
 3. A new package, if it passes every check below.
-4. Our own code, if it is small and stable, or if no package fits.
+4. Our own code, only when no installed package fits or when Karu must enforce a security or fail-fast invariant that the package does not provide (keeping any wrapper as thin as possible).
 
 A new package must:
 
@@ -139,7 +140,7 @@ The rules for each kind of file are in the `building-modules` skill, and `contra
 | Errors | Returned values | Typed exceptions | Idiomatic Python |
 | Databases | PostgreSQL, MySQL, MariaDB, SQLite | PostgreSQL and SQLite | Smaller scope for an experiment |
 | Localization | JSON files in `lang/` | gettext `.po` files in `locales/`, read with Babel | The standard format and tools in Python, which translators already use |
-| Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](architecture.md#scope) |
+| Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | First-class PostgreSQL, Redis, and S3-compatible object storage for multi-node scaling; proprietary SaaS integrations stay out of core | Runs locally on one machine with zero external services, scales cleanly across nodes without proprietary lock-in. See [Scope](architecture.md#scope) |
 | AI agents | An SDK of its own | Pydantic AI agents, connected to the app by `ai.Karu()` | An established Python library already does the model side well |
 | API tokens | A guard that the app gives its own lookup | A table of hashed tokens with scopes, and `via(api_token)` | Every API needs one, and it is easy to get wrong. *Scopes* is the usual word in Python, and `Ability` already names a policy |
 | Rows of several tenants | The app filters each query | `orm.TenantOwned` limits the statements of a session, and refuses those it can't limit | A forgotten filter would show one customer the data of another |

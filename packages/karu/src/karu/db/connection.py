@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
@@ -23,7 +24,13 @@ from karu.db.engine import (
     is_db_exc,
     open_connection,
 )
-from karu.db.errors import DBError, MultipleRowsError, NotFoundError, translate_db_error
+from karu.db.errors import (
+    DBError,
+    MultipleRowsError,
+    NotFoundError,
+    is_database_away,
+    translate_db_error,
+)
 from karu.db.registry import TableRegistry
 from karu.db.tx import (
     TransactionScope,
@@ -58,6 +65,7 @@ class DB:
         sticky: bool = True,
         listeners: Sequence[QueryListener] = (),
         observers: Sequence[TransactionObserver] = (),
+        replica_cooldown: float = 30.0,
     ) -> None:
         self.primary_engine = primary_engine
         self._all_read_engines: tuple[AsyncEngine, ...] = tuple(read_engines)
@@ -67,6 +75,8 @@ class DB:
         self.identity: str = uuid.uuid4().hex
         self.registry = TableRegistry()
         self._replica_idx = itertools.count()
+        self._replica_cooldown: float = max(0.0, float(replica_cooldown))
+        self._replica_unhealthy_until: dict[int, float] = {}
         self._listeners: list[QueryListener] = list(listeners)
         self._observers: list[TransactionObserver] = list(observers)
         self._karu_migrated: bool = False
@@ -76,6 +86,7 @@ class DB:
     def strip_replicas(self) -> DB:
         """Drop read replicas so all reads route to the primary connection."""
         self.read_engines = ()
+        self._replica_unhealthy_until.clear()
         return self
 
     def forget_column_types(self) -> None:
@@ -104,10 +115,29 @@ class DB:
     def in_transaction(self) -> bool:
         return self.active_tx() is not None
 
+    def _mark_replica_unhealthy(self, engine: AsyncEngine) -> None:
+        if self._replica_cooldown <= 0:
+            return
+        for idx, candidate in enumerate(self.read_engines):
+            if candidate is engine:
+                self._replica_unhealthy_until[idx] = time.monotonic() + self._replica_cooldown
+                break
+
     def _select_engine(self, *, is_write: bool, force_writer: bool) -> tuple[AsyncEngine, bool]:
         if is_write or force_writer or not self.read_engines or is_writer_forced(self.identity):
             return self.primary_engine, False
-        return self.read_engines[next(self._replica_idx) % len(self.read_engines)], True
+        n = len(self.read_engines)
+        start = next(self._replica_idx) % n
+        if not self._replica_unhealthy_until:
+            return self.read_engines[start], True
+        now = time.monotonic()
+        for offset in range(n):
+            idx = (start + offset) % n
+            until = self._replica_unhealthy_until.get(idx)
+            if until is None or now >= until:
+                self._replica_unhealthy_until.pop(idx, None)
+                return self.read_engines[idx], True
+        return self.primary_engine, False
 
     def _emit(self, sql: Any, params: Any, start: float, **kw: Any) -> None:
         emit_query_event(self._listeners, sql, params, start, self.dialect.name, **kw)
@@ -183,6 +213,62 @@ class DB:
         async with open_root_tx(self, await begin_as_writer(conn), release) as tx:
             yield tx
 
+    async def _open_with_replica_fallback[T](
+        self,
+        opener: Callable[[AsyncEngine], Awaitable[T]],
+        *,
+        force_writer: bool = False,
+    ) -> tuple[T, bool]:
+        """Open a read resource on a replica, falling back to primary on connection loss."""
+        engine, is_replica = self._select_engine(is_write=False, force_writer=force_writer)
+        try:
+            return await opener(engine), is_replica
+        except Exception as exc:
+            if not is_replica or not is_database_away(exc):
+                raise
+            self._mark_replica_unhealthy(engine)
+            return await opener(self.primary_engine), False
+
+    async def _execute_standalone[T](
+        self,
+        fn: Callable[[AsyncConnection], Awaitable[T]],
+        *,
+        sql_hint: Any,
+        params_hint: Any,
+        is_write: bool,
+        force_writer: bool,
+        retry: bool,
+        undo_on_error: bool,
+    ) -> T:
+        engine, is_replica = self._select_engine(is_write=is_write, force_writer=force_writer)
+        try:
+            return await execute_standalone(
+                self,
+                engine,
+                fn,
+                sql_hint=sql_hint,
+                params_hint=params_hint,
+                is_write=is_write,
+                is_replica=is_replica,
+                retry=retry,
+                undo_on_error=undo_on_error,
+            )
+        except Exception as exc:
+            if not is_replica or not is_database_away(exc):
+                raise
+            self._mark_replica_unhealthy(engine)
+            return await execute_standalone(
+                self,
+                self.primary_engine,
+                fn,
+                sql_hint=sql_hint,
+                params_hint=params_hint,
+                is_write=is_write,
+                is_replica=False,
+                retry=retry,
+                undo_on_error=undo_on_error,
+            )
+
     async def _execute[T](
         self,
         fn: Callable[[AsyncConnection], Awaitable[T]],
@@ -209,15 +295,12 @@ class DB:
                     is_write=is_write,
                     undo_on_error=undo_on_error,
                 )
-            engine, is_replica = self._select_engine(is_write=is_write, force_writer=force_writer)
-            return await execute_standalone(
-                self,
-                engine,
+            return await self._execute_standalone(
                 fn,
                 sql_hint=sql_hint,
                 params_hint=params_hint,
                 is_write=is_write,
-                is_replica=is_replica,
+                force_writer=force_writer,
                 retry=retry,
                 undo_on_error=undo_on_error,
             )
@@ -239,17 +322,12 @@ class DB:
                         is_write=is_write,
                         undo_on_error=undo_on_error,
                     )
-                engine, is_replica = self._select_engine(
-                    is_write=is_write, force_writer=force_writer
-                )
-                return await execute_standalone(
-                    self,
-                    engine,
+                return await self._execute_standalone(
                     fn,
                     sql_hint=sql_hint,
                     params_hint=params_hint,
                     is_write=is_write,
-                    is_replica=is_replica,
+                    force_writer=force_writer,
                     retry=retry,
                     undo_on_error=undo_on_error,
                 )

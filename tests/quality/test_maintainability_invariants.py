@@ -18,9 +18,6 @@ ORM_MODULES = ("db/_session.py", "orm/", "testing/contracts/", "_starter_templat
 BANNED_IMPORT_NAMES = frozenset(
     {
         "BaseHTTPMiddleware",
-        "CORSMiddleware",
-        "StaticFiles",
-        "TrustedHostMiddleware",
     }
 )
 BANNED_FROM_IMPORTS: dict[str, frozenset[str]] = {

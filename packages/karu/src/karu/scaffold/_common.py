@@ -79,7 +79,7 @@ select = [
 "alembic.op".msg = "Change tables with karu.schema in a migration."
 "sqlalchemy.ext.asyncio.create_async_engine".msg = "Open sessions with karu.db.session()."
 "sqlalchemy.ext.asyncio.async_sessionmaker".msg = "Open sessions with karu.db.session()."
-"starlette.middleware".msg = "Write middleware as a class with handle(request, next)."
+"starlette.middleware.base.BaseHTTPMiddleware".msg = "Use Karu Middleware or asgi_middleware()."
 """
 
 GITIGNORE = (

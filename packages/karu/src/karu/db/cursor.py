@@ -45,9 +45,9 @@ async def open_db_cursor(
         finally:
             db._emit(stmt, bound, start, is_write=False, is_replica=False, error=err)
         return
-    engine, is_replica = db._select_engine(is_write=False, force_writer=force_writer)
-    conn, result = await open_cursor_stream(
-        engine, db.dialect.name, stmt, bound, retry_safe=retry_safe
+    (conn, result), is_replica = await db._open_with_replica_fallback(
+        lambda eng: open_cursor_stream(eng, db.dialect.name, stmt, bound, retry_safe=retry_safe),
+        force_writer=force_writer,
     )
     try:
         yield stream_mappings(result)

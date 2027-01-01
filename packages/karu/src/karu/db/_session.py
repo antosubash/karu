@@ -116,10 +116,11 @@ async def open_session(
 async def _read_connection(
     db: Any, *, enforce_readonly: bool = True
 ) -> AsyncGenerator[TransactionScope]:
-    engine, is_replica = db._select_engine(is_write=False, force_writer=False)
     is_pg = db.dialect.name == "postgresql"
-    conn = await open_connection(
-        engine, db.dialect.name, read_only=enforce_readonly, autocommit=is_pg
+    conn, is_replica = await db._open_with_replica_fallback(
+        lambda eng: open_connection(
+            eng, db.dialect.name, read_only=enforce_readonly, autocommit=is_pg
+        )
     )
     try:
         if db.dialect.name == "sqlite":

@@ -133,6 +133,7 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `APP_ENV` | `"production"` | `"local"`, `"testing"`, `"staging"`, `"production"` |
+| `APP_CLUSTER` | `false` | Enables strict multi-node boot validation (rejects local `memory`/`file`/SQLite drivers) |
 | `APP_DEBUG` | `false` | Enables debug error pages and `X-Karu-Reason` headers |
 | `APP_URL` | `"http://localhost"` | Base URL for `TrustHosts`, signed URLs, and email links |
 | `APP_KEY` | `""` | 256-bit base64 key (`karu key:generate`) |

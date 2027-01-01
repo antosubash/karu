@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Lifecycle events (`karu.queue`, `karu.workflow`, `karu.ai`):** added optional `duration_ms: float | None = None` to `JobProcessed`, `JobFailed`, `RunCompleted`, `RunFailed`, and `RunCancelled`, and exported `karu.ai.AIUsageRecorded` eagerly without requiring the `karu[ai]` extra so apps and contrib packages can listen to AI usage events unconditionally.
+- **Pure-ASGI middleware (`Options.asgi_middleware`, `Registrar.asgi_middleware()`):** mount standard pure-ASGI middleware (such as Starlette's `GZipMiddleware`, `HTTPSRedirectMiddleware`, or custom ASGI 3.0 middleware) directly on `App` with fail-fast boot validation (rejecting `BaseHTTPMiddleware` subclasses and invalid arguments) while preserving ASGI lifespan.
+- **Multi-node cluster mode (`APP_CLUSTER`):** fail-fast boot validation (`multi_node_problems()`) catching process-local and host-local drivers (`memory`/`file` cache or sessions, `memory` queues/features/settings, `local` broadcast, and SQLite `DB_URL`) in `APP_CLUSTER=true` or deployed multi-worker (`SERVER_WORKERS > 1`) environments, plus `cluster.local_storage` warnings and `has_local_locks(..., cluster=True)`.
+- **Cross-node `SettingsManager` invalidation:** when a shared cache is active, `settings.set()` and `settings.reset()` bump a shared version key so other nodes invalidate their TTL snapshot immediately.
+- **Database read-replica resilience:** automatic unhealthy-replica cooldown (`replica_cooldown=30.0`) and fallback to `primary_engine` on `ConnectionLostError` / `is_database_away()`.
+- **Multi-node contract tests (`karu.testing.contracts`):** added `contract_cross_node_sessions`, `contract_cross_node_settings`, `contract_cross_node_schedule`, and `contract_cross_node_queue`.
+
+### Changed
+
+- **Principles & architecture:** updated `docs/principles.md`, `docs/architecture.md`, `AGENTS.md`, and scaffold lint rules to encourage reusing installed packages (including Starlette's pure-ASGI middleware, keeping only `BaseHTTPMiddleware` banned) and to treat multi-node scaling (PostgreSQL, Redis, S3-compatible storage) as a first-class capability.
 
 ## [0.0.12] - 2027-01-01
 

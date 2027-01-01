@@ -87,7 +87,7 @@ The welcome page, and with `--auth` the login and home pages, have a dark panel 
 
 To mix a color of your own, use `color-mix(in oklab, var(--karu-accent) 20%, var(--karu-surface))`, and check that the text has a contrast of 4.5:1. Don't use `light-dark()` in the style sheet of a React app: Vite rewrites it for old browsers in a way that needs `color-scheme` in the same file, and the color disappears.
 
-The panel is made for a dark color, so the logo on it is the one for dark mode. On a light panel, change that: show `logo` in light mode too, in `components/BrandLogo.tsx` (`onDeep`), or in `layouts/base.html` (`deep`) with `--jinja`. Look at both modes afterwards.
+The panel is made for a dark color, so it shows `logo_dark`, or without one, `logo` on a small box in the text color. On a light panel, change that: show `logo` in light mode too, in `components/BrandLogo.tsx` (`onDeep`), or in `layouts/base.html` (`deep`) with `--jinja`. Look at both modes afterwards.
 
 **No drawing.** Don't write `none`: a mask that is `none` shows the whole box.
 

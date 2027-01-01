@@ -282,7 +282,7 @@ Each turn runs in its own `ctx.step()` with sequential tool execution and JSON-s
 
 - **Per-scope token budgets:** attach `ai.TokenBudget(limit=100_000, window=timedelta(days=1), scope=lambda: f"tenant:{tenant_id}", reserve=2_000)` to an agent's `capabilities` alongside `ai.Karu()`. Exceeding the budget raises `ai.TokenBudgetExceededError` (HTTP `429`), and completed runs dispatch `ai.AIUsageRecorded` (no prompts or secrets).
 - **Safe storage attachments:** load user uploads from `karu.storage` as `BinaryContent` with `await ai.storage_attachment("uploads", path, allowed_disks=("uploads",), owner_check=...)`. It enforces a disk allowlist, path normalization, `stat().size` + streaming byte caps, magic-byte media-type sniffing (blocking HTML/SVG by default), and `max_text_chars`.
-- **Caching & evals:** cache deterministic LLM/embedding calls with `karu.cache.remember()` using a key that includes your tenant/user `scope`, model, prompt hash, and schema version; run `pydantic-evals` datasets against `TestClient` + `RefreshDatabase` under `@pytest.mark.eval`.
+- **Caching & evals:** cache deterministic LLM/embedding calls with `app.cache.remember()` using a key that includes your tenant/user `scope`, model, prompt hash, and schema version; run `pydantic-evals` datasets against `TestClient` + `RefreshDatabase` under `@pytest.mark.eval`.
 
 ## Testing
 

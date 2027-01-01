@@ -141,10 +141,10 @@ class Options:
     workflows: Sequence[type[Any]] | None = None
     workflow_store: WorkflowStore | Callable[[Any], WorkflowStore] | None = None
     ai_model: Model | str | Callable[[Any], Model | str] | None = None
-    ai_embedding_model: EmbeddingModel | str | Callable[[Any], EmbeddingModel | str] | None = None
     ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None
     settings: Sequence[Setting[Any]] = ()
     settings_store: SettingStore | Callable[[Any], SettingStore] | None = None
     verify: VerifyConfig | None = None
     audit: AuditConfig | bool | None = None
     audit_store: AuditStore | Callable[[Any], AuditStore] | None = None
+    ai_embedding_model: EmbeddingModel | str | Callable[[Any], EmbeddingModel | str] | None = None

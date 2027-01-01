@@ -115,7 +115,7 @@ The fallback hides the box where there is no kolam, such as on a page that doesn
 | Tokens and kolam | Done |
 | Welcome, login, sign-up and password pages of a new app | Done |
 | Home of a new app, with the navigation | Done |
-| Admin panel: navigation, overview, lists and forms | Done |
+| Admin panel: navigation, overview, lists and forms | Done, except for details beside a form on a desktop, since when a problem lasts, and a button in an empty list |
 | Teams, monitor, content studio, page builder | Planned |
 | Error pages, mails, published pages | Planned |
 

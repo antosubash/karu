@@ -78,6 +78,8 @@ async def test_a_phone_gets_margins_and_short_rows(panel: tuple[str, Any]) -> No
 
     width = await page.evaluate("document.documentElement.scrollWidth")
     assert width == 390
+    more = await page.locator(".bar").get_by_role("button", name="More").bounding_box()
+    assert more["height"] >= 44
     for selector in ("h1", ".rows"):
         box = await page.locator(selector).first.bounding_box()
         assert box["x"] >= 16

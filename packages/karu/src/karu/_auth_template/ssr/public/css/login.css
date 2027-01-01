@@ -32,7 +32,8 @@
   }
   [dir="rtl"] .door .top::before { translate: 50% -50%; }
   .door main {
-    display: grid; align-content: center; margin: 0; padding: 3rem 2.5rem; border-radius: 0;
+    display: grid; align-content: center; margin: 0; padding-block: 3rem;
+    padding-inline: 2.5rem max(2.5rem, var(--safe-end)); border-radius: 0;
   }
   .door main > * { width: 100%; }
   .door .offline { grid-column: 2; }

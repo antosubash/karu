@@ -107,45 +107,55 @@ _STANDARDS_COMMENT = """    contract_app_structure(client.app, exempt=())
 """
 
 # The team pages are not of React, so their links load in full.
-_DASHBOARD_TSX = """        </p>
-        <h2 className="mt-8 text-xl font-bold text-ink">{_("Your teams")}</h2>
-        {teams.length > 0 ? (
-          <ul className="mt-2">
-            {teams.map((team) => (
-              <li key={team.slug}>
-                <a
-                  href={`/teams/${team.slug}/members`}
-                  className="inline-flex min-h-11 items-center font-medium wrap-anywhere text-accent hover:underline"
-                >
-                  {team.name}
-                </a>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-2 text-ink-muted">{_("Make a team, and invite people to it.")}</p>
-        )}
-        <a
-          href="/teams/new"
-          className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-accent px-5 font-semibold text-on-accent hover:bg-accent-hover"
-        >
-          {_("Make a team")}
-        </a>
+_DASHBOARD_TSX = """        <section className={CARD}>
+          <h2 className="text-lg font-semibold text-ink">{_("Your teams")}</h2>
+          {teams.length > 0 ? (
+            <ul className="mt-2 divide-y divide-border">
+              {teams.map((team) => (
+                <li key={team.slug}>
+                  <a
+                    href={`/teams/${team.slug}/members`}
+                    className="flex min-h-11 items-center font-medium wrap-anywhere text-accent hover:underline"
+                  >
+                    {team.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-ink-muted">{_("Make a team, and invite people to it.")}</p>
+          )}
+          <a
+            href="/teams/new"
+            className="mt-4 inline-flex min-h-11 items-center rounded-lg border border-field-border px-4 font-semibold text-ink hover:bg-surface-subtle"
+          >
+            {_("Make a team")}
+          </a>
+        </section>
 """  # noqa: E501 - TSX
 
 _DASHBOARD_HTML = """\
-  <h2>{{ _("Your teams") }}</h2>
-  {% if teams %}
-  <ul>
-    {% for team in teams %}
-    <li><a href="{{ route_path('teams.members.index', team.slug) }}">{{ team.name }}</a></li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="muted">{{ _("Make a team, and invite people to it.") }}</p>
-  {% endif %}
-  <p><a class="button" href="{{ route_path('teams.create') }}">{{ _("Make a team") }}</a></p>
+    <section class="card">
+      <h2>{{ _("Your teams") }}</h2>
+      {% if teams %}
+      <ul class="rows">
+        {% for team in teams %}
+        <li><a href="{{ route_path('teams.members.index', team.slug) }}">{{ team.name }}</a></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">{{ _("Make a team, and invite people to it.") }}</p>
+      {% endif %}
+      <a class="button quiet" href="{{ route_path('teams.create') }}">{{ _("Make a team") }}</a>
+    </section>
 """
+
+# Two people.
+_ICON = (
+    "M9 11.5A3.2 3.2 0 1 0 9 5.1A3.2 3.2 0 0 0 9 11.5"
+    "M3 19C3 15.8 5.5 14 9 14S15 15.8 15 19"
+    "M15.5 5.4A3.2 3.2 0 0 1 15.5 11.2M17.5 14.4C19.7 15 21 16.7 21 19"
+)
 
 _PANEL_RULES = (
     Edit(
@@ -167,20 +177,40 @@ _PANEL_RULES = (
 )
 
 _LINKS = {
-    True: Edit(
-        "resources/js/components/AccountMenu.tsx",
-        '            {_("Dashboard")}\n          </Link>\n',
-        '            {_("Dashboard")}\n          </Link>\n'
-        "          {/* A page of karu-teams, not of React, so it loads in full. */}\n"
-        '          <a href="/teams" className={LINK}>\n'
-        '            {_("Teams")}\n'
-        "          </a>\n",
+    True: (
+        Edit(
+            "resources/js/components/AccountMenu.tsx",
+            '            {_("Home")}\n          </Link>\n',
+            '            {_("Home")}\n          </Link>\n'
+            "          {/* A page of karu-teams, not of React, so it loads in full. */}\n"
+            '          <a href="/teams" className={LINK}>\n'
+            '            {_("Teams")}\n'
+            "          </a>\n",
+        ),
+        Edit(
+            "resources/js/components/AppShell.tsx",
+            "  ];\n\n  return (\n",
+            "    {\n"
+            '      href: "/teams",\n'
+            '      label: _("Teams"),\n'
+            f'      icon: "{_ICON}",\n'
+            "      external: true,\n"
+            "    },\n"
+            "  ];\n\n  return (\n",
+        ),
     ),
-    False: Edit(
-        "resources/views/partials/account_menu.html",
-        '{{ _("Dashboard") }}</a>\n',
-        '{{ _("Dashboard") }}</a>\n'
-        '  <a href="{{ route_path(\'teams.index\') }}">{{ _("Teams") }}</a>\n',
+    False: (
+        Edit(
+            "resources/views/partials/account_menu.html",
+            '{{ _("Home") }}</a>\n',
+            '{{ _("Home") }}</a>\n'
+            '  <a href="{{ route_path(\'teams.index\') }}">{{ _("Teams") }}</a>\n',
+        ),
+        Edit(
+            "resources/views/layouts/app.html",
+            "\n] %}\n",
+            f'\n  ("teams.index", _("Teams"), "{_ICON}"),\n] %}}\n',
+        ),
     ),
 }
 
@@ -218,7 +248,11 @@ def _dashboard_edits(*, react: bool) -> tuple[Edit, ...]:
                 "type Team = { name: string; slug: string };\n\n"
                 "export default function Index({ teams }: { teams: Team[] }) {\n",
             ),
-            Edit("resources/js/pages/Dashboard/Index.tsx", "        </p>\n", _DASHBOARD_TSX),
+            Edit(
+                "resources/js/pages/Dashboard/Index.tsx",
+                "        {/* Your cards go here. */}\n",
+                "        {/* Your cards go here. */}\n" + _DASHBOARD_TSX,
+            ),
         )
     return (
         Edit(
@@ -239,8 +273,8 @@ def _dashboard_edits(*, react: bool) -> tuple[Edit, ...]:
         ),
         Edit(
             "resources/views/pages/dashboard/index.html",
-            "</p>\n{% endblock %}\n",
-            "</p>\n" + _DASHBOARD_HTML + "{% endblock %}\n",
+            "    {# Your cards go here. #}\n",
+            "    {# Your cards go here. #}\n" + _DASHBOARD_HTML,
         ),
     )
 
@@ -288,7 +322,7 @@ def add_teams(target: Path, *, react: bool, admin: bool) -> None:
         target,
         (
             *_bootstrap_edits(admin=admin),
-            _LINKS[react],
+            *_LINKS[react],
             *_dashboard_edits(react=react),
             Edit(
                 "tests/test_standards.py",

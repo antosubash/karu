@@ -32,7 +32,7 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
   return (
     <>
       <Head title={app_name} />
-      <header className="relative flex min-h-[min(36rem,75svh)] flex-col overflow-hidden bg-accent-deep pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-8 pl-[max(1.25rem,env(safe-area-inset-left))] text-on-accent-deep [--karu-focus:var(--karu-on-accent-deep)] sm:min-h-120 sm:px-8 sm:pb-10 lg:min-h-130 lg:px-14 lg:pb-14">
+      <header className="relative flex min-h-[min(36rem,75svh)] flex-col overflow-hidden bg-accent-deep pt-[max(0.75rem,env(safe-area-inset-top))] ps-[max(1.25rem,var(--safe-start))] pe-[max(1.25rem,var(--safe-end))] pb-8 text-on-accent-deep [--karu-focus:var(--karu-on-accent-deep)] sm:min-h-120 sm:ps-[max(2rem,var(--safe-start))] sm:pe-[max(2rem,var(--safe-end))] sm:pb-10 lg:min-h-130 lg:ps-14 lg:pe-14 lg:pb-14">
         <div
           aria-hidden="true"
           className="kolam absolute -end-11 top-16 w-[min(19rem,36svh)] sm:-end-24 sm:top-20 sm:w-112 lg:end-12 lg:w-140"
@@ -51,7 +51,7 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
           </p>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8 lg:px-14 lg:py-11">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:ps-[max(2rem,var(--safe-start))] sm:pe-[max(2rem,var(--safe-end))] lg:ps-14 lg:pe-14 lg:py-11">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.55fr_1fr] lg:gap-12">
           <section>
             <h2 className="text-lg font-semibold text-ink">{_("Make it yours")}</h2>

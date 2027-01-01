@@ -141,6 +141,12 @@ async def _fits_every_screen(page: Any, url: str) -> None:
                 panel = await page.get_by_role("banner").bounding_box()
                 beside = heading["x"] >= panel["x"] + panel["width"]
                 assert beside is (width >= 640), (path, width)
+        await page.set_viewport_size({"width": 844, "height": 390})
+        await under_a_notch(page, left=47, right=47)
+        assert (await page.get_by_role("banner").locator("a").first.bounding_box())["x"] >= 47
+        button = await page.get_by_role("main").locator("form button").last.bounding_box()
+        assert button["x"] + button["width"] <= 844 - 47
+        await under_a_notch(page)
     await page.set_viewport_size({"width": 390, "height": 844})
 
 
@@ -174,7 +180,7 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await page.get_by_role("heading", name="Check your mail").wait_for()
 
         await page.goto(await _mailed_link(output, "/verify-email/"))
-        await page.get_by_text("You are logged in as Ada.").wait_for()
+        await page.get_by_role("heading", name="Hello, Ada").wait_for()
         assert await page.evaluate("document.documentElement.scrollWidth") == 390
         await under_a_notch(page, top=47)
         home = page.get_by_role("banner").get_by_role("link").first
@@ -219,7 +225,7 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await fill(Password="another horse")
         await page.get_by_label("Remember me").check()
         await press("Log in")
-        await page.get_by_text("You are logged in as Ada.").wait_for()
+        await page.get_by_role("heading", name="Hello, Ada").wait_for()
         cookies = {cookie["name"] for cookie in await page.context.cookies()}
         assert "karu_remember" in cookies
     assert not page_errors
@@ -328,6 +334,69 @@ async def _installable(page: Any) -> None:
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
+async def test_the_navigation_of_a_user_fits_the_screen(
+    tmp_path: Path, browser_page: BrowserPage, ssr: bool
+) -> None:
+    name = "internationaloperationsportal"  # longer than a small phone has room for
+    target = scaffold_app(name, dest_dir=tmp_path, ssr=ssr, auth=True, teams=True)
+    if not ssr:
+        await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    bar = page.get_by_role("navigation", name="Main")
+    main = page.get_by_role("main")
+
+    async with _served(target) as (url, output):
+        await _signed_up(page, url, output)
+        current = bar.locator("[aria-current=page]")
+        assert (await current.inner_text()).strip() == "Home"
+        for width, height in ((320, 640), (390, 844)):  # a bar at the end of the screen
+            touch = ("nav a", 'header button:has-text("Log out")')
+            await assert_mobile_first(page, width=width, height=height, touch_selectors=touch)
+            box = await bar.bounding_box()
+            assert (box["x"], box["width"]) == (0, width)
+            assert box["y"] + box["height"] == height
+            await page.evaluate("scrollTo(0, document.body.scrollHeight)")
+            last = await main.locator("code").last.bounding_box()
+            assert last["y"] + last["height"] <= box["y"]
+        await page.set_viewport_size({"width": 320, "height": 480})
+        make_team = main.get_by_role("link", name="Make a team")
+        await page.evaluate("scrollTo(0, 0)")
+        await bar.get_by_role("link").last.focus()
+        for _ in range(3):  # past "Log out", which is after the links
+            if await make_team.evaluate("e => e === document.activeElement"):
+                break
+            await page.keyboard.press("Tab")
+        focused, low = await make_team.bounding_box(), await bar.bounding_box()
+        assert await make_team.evaluate("e => e === document.activeElement")
+        assert focused["y"] + focused["height"] <= low["y"]
+        await page.set_viewport_size({"width": 390, "height": 844})
+        await page.evaluate("navigator.serviceWorker.ready")
+        await page.context.set_offline(True)
+        offline = page.get_by_text("You are offline.", exact=True)
+        await offline.wait_for()
+        message = await offline.bounding_box()
+        assert message["y"] + message["height"] <= box["y"]
+        await page.context.set_offline(False)
+        for width, height, side in ((820, 1180, 92), (1280, 800, 248)):  # a rail, a sidebar
+            await assert_mobile_first(page, width=width, height=height)
+            box = await bar.bounding_box()
+            assert box["x"] + box["width"] <= side
+            assert (await main.bounding_box())["x"] >= side
+        await page.set_viewport_size({"width": 844, "height": 390})
+        await under_a_notch(page, left=47, right=47)
+        for part in (current, page.get_by_role("button", name="Log out"), bar):
+            assert (await part.bounding_box())["x"] >= 47
+        cards = await main.locator("code").last.bounding_box()
+        assert cards["x"] + cards["width"] <= 844 - 47
+        await under_a_notch(page)
+        await bar.get_by_role("link", name="Teams").click()
+        await page.wait_for_url("**/teams")
+    assert not page_errors
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
 async def test_a_new_app_is_installable_and_keeps_no_signed_in_page(
     tmp_path: Path, browser_page: BrowserPage, ssr: bool
 ) -> None:
@@ -380,7 +449,7 @@ async def test_a_new_app_is_installable_and_keeps_no_signed_in_page(
         await press("Sign up")
         await page.get_by_role("heading", name="Check your mail").wait_for()
         await page.goto(await _mailed_link(output, "/verify-email/"))
-        await page.get_by_text("You are logged in as Ada.").wait_for()
+        await page.get_by_role("heading", name="Hello, Ada").wait_for()
         await page.goto(f"{url}/dashboard")
         assert "/dashboard" not in await page.evaluate(_STORED)
         assert await offline.is_hidden()
@@ -396,13 +465,13 @@ async def test_a_new_app_is_installable_and_keeps_no_signed_in_page(
             await offline.wait_for()
             await page.get_by_role("banner").get_by_role("link").first.click()
             await page.get_by_text("The server could not be reached.").wait_for()
-            assert await page.get_by_text("You are logged in as Ada.").is_visible()
+            assert await page.get_by_role("heading", name="Hello, Ada").is_visible()
             await page.context.set_offline(False)
             await offline.wait_for(state="hidden")
             only_the_network_failed()  # Inertia also throws what it could not send
 
         await without_a_connection("/dashboard")
-        await page.get_by_text("You are logged in as Ada.").wait_for()
+        await page.get_by_role("heading", name="Hello, Ada").wait_for()
         await page.get_by_role("button", name="Log out").click()
         await page.get_by_role("link", name="Log in").click()
         await page.get_by_role("button", name="Log in", exact=True).wait_for()

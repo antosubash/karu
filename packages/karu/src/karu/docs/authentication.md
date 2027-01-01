@@ -44,6 +44,8 @@ def _member_routes(router: Router) -> None:
     router.resource("notes", notes)
 ```
 
+Put the page in the frame for users, and add its link there: `AppShell` in `resources/js/components/AppShell.tsx`, or `layouts/app.html` with `--jinja`. The links are a bar at the bottom of a phone, a rail of icons on a tablet and a sidebar on a desktop. A phone shows the bar from two links on, and it has room for four.
+
 The group has two middleware. `Authenticate()` sends a guest to `/login`, and `RequireVerifiedEmail()` sends a user who hasn't verified yet to `/verify-email`. Leave the second one out if a page doesn't need a verified address. In a handler, `require_user(User)` from `karu.auth` is the signed-in user.
 
 ## How it behaves

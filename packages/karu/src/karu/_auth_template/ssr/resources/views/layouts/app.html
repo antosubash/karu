@@ -1,0 +1,28 @@
+{# The frame of the pages for users. The navigation is a bar at the bottom of a phone, a rail of
+   icons on a tablet, and a sidebar on a desktop. With one link only, a phone doesn't need the bar.
+   A page says which link it belongs to: {% set here = "dashboard" %} #}
+{% extends "layouts/base.html" %}
+{# Add your pages here: the name of the route, the label and the path of an icon that is 24 by 24.
+   More than four don't fit the bar of a phone. #}
+{% set links = [
+  ("dashboard", _("Home"), "M4 11 12 4.5 20 11M6 9.5V19.5H18V9.5M10 19.5V14H14V19.5"),
+] %}
+{% block look %}shell{% if links|length > 1 %} with-bar{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ asset('css/shell.css') }}">{% endblock %}
+{% block account %}
+    <nav class="main-nav" aria-label="{{ _('Main') }}">
+      <ul>
+        {% for route, label, icon in links %}
+        <li><a href="{{ route_path(route) }}"{% if here == route %} aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>
+          <span>{{ label }}</span></a></li>
+        {% endfor %}
+      </ul>
+    </nav>
+    <form class="me" method="post" data-pwa-logout action="{{ route_path('logout') }}">
+      {{ csrf_field() }}
+      {{ method_field("DELETE") }}
+      <span>{{ auth_user().name }}</span>
+      <button>{{ _("Log out") }}</button>
+    </form>
+{% endblock %}

@@ -58,7 +58,7 @@ export function FlashBanner({ children }: FlashBannerProps) {
   return (
     <>
       {/* At the end of the screen, above Karu's own notice, so it never covers the header. */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+var(--karu-pwa-notice,0px))] z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+var(--app-bar,0px)+var(--karu-pwa-notice,0px))] z-50 mx-auto flex max-w-xl flex-col gap-2 px-4">
         {/* Always in the page, because a screen reader only reads what changes inside it. */}
         <p
           aria-live="polite"

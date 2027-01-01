@@ -106,6 +106,7 @@ _ACCOUNT_CSS = """\
   border: 1px solid; border-radius: var(--karu-radius);
 }
 .account button { margin: 0; }
+.arrive .account button { color: inherit; background: none; border-color: currentColor; }
 
 """
 _FIELD_CSS = """\

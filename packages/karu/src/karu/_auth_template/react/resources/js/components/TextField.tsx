@@ -11,6 +11,9 @@ type TextFieldProps = ComponentProps<"input"> & {
   errors?: string[];
 };
 
+// A password that is shown is text, which a phone would correct and check for spelling.
+const AS_TYPED = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false };
+
 /** An input with its label, and its errors where screen readers find them. A password can be shown. */
 export function TextField({ label, hint, errors, type, ...input }: TextFieldProps) {
   const id = useId();
@@ -35,6 +38,7 @@ export function TextField({ label, hint, errors, type, ...input }: TextFieldProp
         }
       >
         <input
+          {...(type === "password" && AS_TYPED)}
           {...input}
           id={inputId}
           type={shown ? "text" : type}

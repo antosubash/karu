@@ -209,6 +209,7 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await show.click()
         assert await password.get_attribute("type") == "text"
         assert await show.get_attribute("aria-pressed") == "true"
+        assert await password.evaluate("e => [e.autocapitalize, e.spellcheck]") == ["none", False]
         await show.click()
         assert await password.get_attribute("type") == "password"
         await press("Log in")

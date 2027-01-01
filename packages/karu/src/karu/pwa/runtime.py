@@ -260,6 +260,7 @@ class PwaRuntime:
             "session": self._session.path if self._session is not None else SESSION_PATH,
             "shell": [
                 self._app.theme_stylesheet.url,
+                self._app.kolam.url,
                 *(self.asset_url(name) for name in self._client_files()),
                 *(self.asset_url(name) for name in NOTICE_FILES if self.pwa.form_notice),
                 self.icon_url(f"icon-{ICON_SIZES[0]}"),

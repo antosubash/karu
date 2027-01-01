@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from karu.brand.contrast import contrast_problems, contrast_ratio
 from karu.brand.css import THEME_CSS_PATH, ThemeStylesheet, render_theme_css
+from karu.brand.kolam import KOLAM_PATH, Kolam, kolam_svg
 from karu.brand.middleware import (
     THEME_COOKIE_NAME,
     ThemeMode,
@@ -16,12 +17,14 @@ from karu.brand.middleware import (
 from karu.brand.models import Brand, ColorPair, ColorScheme, ColorValue, ThemeTokens
 
 __all__ = [
+    "KOLAM_PATH",
     "THEME_COOKIE_NAME",
     "THEME_CSS_PATH",
     "Brand",
     "ColorPair",
     "ColorScheme",
     "ColorValue",
+    "Kolam",
     "ThemeMode",
     "ThemePreference",
     "ThemeStylesheet",
@@ -29,6 +32,7 @@ __all__ = [
     "contrast_problems",
     "contrast_ratio",
     "current_brand",
+    "kolam_svg",
     "render_theme_css",
     "set_theme_mode",
     "theme_cookie",

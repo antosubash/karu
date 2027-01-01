@@ -42,7 +42,28 @@ A token is named after what it is for, not after how it looks. That is why one c
 | `danger`, `on_danger`, `danger_surface` | errors and deleting, text on a red button, and the box behind an error |
 | `success`, `success_surface`, `warning`, `warning_surface` | messages |
 
-`field_border` and `accent_surface` follow your other colors unless you set them. The colors for hover and focus always do.
+`field_border` and `accent_surface` follow your other colors unless you set them. The colors for hover and focus always do, and so does `--karu-accent-deep`.
+
+## Welcome People
+
+Two parts give an app a face. Both follow your brand, so there is nothing to design.
+
+- **`--karu-accent-deep`** is a dark shade of your accent, for large areas such as the top of a login page. White text, `--karu-on-accent-deep`, is easy to read on it with any accent, in light and dark mode.
+- **`--karu-kolam`** is a drawing of loops around dots, like the ones at the door of many Tamil homes. Karu chooses it from the name of your app. Use it as a mask, so that it takes any color:
+
+```css
+.kolam {
+  aspect-ratio: 1;
+  background: color-mix(in oklab, var(--karu-accent-deep) 40%, var(--karu-on-accent-deep));
+  mask: var(--karu-kolam, linear-gradient(#0000, #0000)) center / contain no-repeat;
+}
+```
+
+```html
+<div class="kolam" aria-hidden="true"></div>
+```
+
+Keep it where people arrive, such as a welcome, login or home page, and don't put text on top of it. Two names can share a drawing, but most don't. The name is `Brand(name=...)`, or `config.app.name` without one.
 
 ## Do and Don't
 
@@ -144,8 +165,9 @@ tokens = ThemeTokens(
 
 ## Reference
 
-- **CSP-safe stylesheet (`/_karu/theme.css`):** Karu pre-renders your tokens once at startup into `--karu-*` CSS custom properties (`--karu-bg`, `--karu-surface`, `--karu-surface-subtle`, `--karu-border`, `--karu-ink`, `--karu-ink-muted`, `--karu-accent`, `--karu-on-accent`, `--karu-danger`, `--karu-on-danger`, `--karu-danger-surface`, `--karu-success`, `--karu-success-surface`, `--karu-warning`, `--karu-warning-surface`, `--karu-field-border`, `--karu-accent-surface`, `--karu-accent-hover`, `--karu-focus`, `--karu-radius`, `--karu-font-sans`, `--karu-font-mono`) using CSS `light-dark()`. Link it in templates with `<link rel="stylesheet" href="{{ theme_stylesheet() }}">` (content-hashed `?v=...` URL with immutable caching and `X-Content-Type-Options: nosniff`; zero inline `<style>` tags required).
+- **CSP-safe stylesheet (`/_karu/theme.css`):** Karu pre-renders your tokens once at startup into `--karu-*` CSS custom properties (`--karu-bg`, `--karu-surface`, `--karu-surface-subtle`, `--karu-border`, `--karu-ink`, `--karu-ink-muted`, `--karu-accent`, `--karu-on-accent`, `--karu-danger`, `--karu-on-danger`, `--karu-danger-surface`, `--karu-success`, `--karu-success-surface`, `--karu-warning`, `--karu-warning-surface`, `--karu-field-border`, `--karu-accent-surface`, `--karu-accent-hover`, `--karu-accent-deep`, `--karu-on-accent-deep`, `--karu-focus`, `--karu-radius`, `--karu-font-sans`, `--karu-font-mono`, `--karu-kolam`) using CSS `light-dark()`. Link it in templates with `<link rel="stylesheet" href="{{ theme_stylesheet() }}">` (content-hashed `?v=...` URL with immutable caching and `X-Content-Type-Options: nosniff`; zero inline `<style>` tags required).
 - **Calculated colors:** `--karu-field-border` (the edge of inputs), `--karu-accent-surface` (a tint, such as for the selected menu item), `--karu-accent-hover` and `--karu-focus` follow your other tokens. Set `field_border` or `accent_surface` in `ThemeTokens` to choose those two yourself.
+- **Kolam (`/_karu/kolam.svg`):** drawn once at startup and served like the stylesheet, with a content-hashed URL. A Content-Security-Policy needs `img-src 'self'` for it. `kolam_svg(name)` from `karu.brand` returns the drawing of any name.
 - **One token contract across surfaces:**
   - `karu.view` exposes `brand`, `theme_stylesheet()`, and `theme_mode()` as template globals.
   - `karu.head` inherits `site_name`, favicon / `apple-touch-icon`, and light/dark `<meta name="theme-color">` via `app.head_config` (used by `head()` in templates and Inertia pages without a custom `head=`) when `Options(brand=...)` is set; per-page `Head` calls always win.

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 __all__ = [
     "THEME_CSS_PATH",
     "ThemeStylesheet",
+    "hashed_response",
     "render_theme_css",
     "validate_color",
     "validate_color_scheme",
@@ -132,6 +133,11 @@ def validate_color_scheme(value: str) -> str:
 _FIELD_BORDER = "color-mix(in oklab, var(--karu-ink-muted) 72%, var(--karu-surface))"
 _ACCENT_SURFACE = "color-mix(in oklab, var(--karu-accent) 11%, var(--karu-surface))"
 _ACCENT_HOVER = "color-mix(in oklab, var(--karu-accent) 88%, var(--karu-ink))"
+# The hue of the accent at a fixed lightness, so white text is readable on it for every brand.
+_ACCENT_DEEP = (
+    "light-dark(oklch(from var(--karu-accent) 0.35 min(c, 0.16) h / 1), "
+    "oklch(from var(--karu-accent) 0.28 calc(min(c, 0.16) * 0.5) h / 1))"
+)
 
 
 def _css_color(value: ColorValue | None, calculated: str = "") -> str:
@@ -142,7 +148,7 @@ def _css_color(value: ColorValue | None, calculated: str = "") -> str:
     return f"light-dark({value.light}, {value.dark})"
 
 
-def render_theme_css(tokens: ThemeTokens) -> bytes:
+def render_theme_css(tokens: ThemeTokens, *, kolam_url: str = "") -> bytes:
     """Render semantic ``--karu-*`` CSS custom properties for ``tokens``."""
     lines = [
         ":root {",
@@ -166,16 +172,35 @@ def render_theme_css(tokens: ThemeTokens) -> bytes:
         f"  --karu-field-border: {_css_color(tokens.field_border, _FIELD_BORDER)};",
         f"  --karu-accent-surface: {_css_color(tokens.accent_surface, _ACCENT_SURFACE)};",
         f"  --karu-accent-hover: {_ACCENT_HOVER};",
+        f"  --karu-accent-deep: {_ACCENT_DEEP};",
+        "  --karu-on-accent-deep: #ffffff;",
         "  --karu-focus: var(--karu-accent);",
         f"  --karu-radius: {tokens.radius};",
         f"  --karu-font-sans: {tokens.font_sans};",
         f"  --karu-font-mono: {tokens.font_mono};",
+        *([f'  --karu-kolam: url("{kolam_url}");'] if kolam_url else []),
         "}",
         ':root[data-theme="light"] { --karu-color-scheme: light; color-scheme: light; }',
         ':root[data-theme="dark"] { --karu-color-scheme: dark; color-scheme: dark; }',
         "",
     ]
     return "\n".join(lines).encode("utf-8")
+
+
+def hashed_response(body: bytes, media_type: str, *, is_current: bool) -> Response:
+    """Serve a file whose address holds its digest. Browsers keep it if that is the current one."""
+    from starlette.datastructures import MutableHeaders
+
+    from karu.web.response import Response
+
+    cache_control = "public, max-age=31536000, immutable" if is_current else "no-cache"
+    return Response(
+        body=body,
+        media_type=media_type,
+        headers=MutableHeaders(
+            {"Cache-Control": cache_control, "X-Content-Type-Options": "nosniff"}
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,27 +216,15 @@ class ThemeStylesheet:
         object.__setattr__(self, "url", f"{self.path}?v={self.digest}")
 
     @classmethod
-    def from_tokens(cls, tokens: ThemeTokens, *, path: str = THEME_CSS_PATH) -> ThemeStylesheet:
-        body = render_theme_css(tokens)
+    def from_tokens(
+        cls, tokens: ThemeTokens, *, path: str = THEME_CSS_PATH, kolam_url: str = ""
+    ) -> ThemeStylesheet:
+        body = render_theme_css(tokens, kolam_url=kolam_url)
         digest = hashlib.sha256(body).hexdigest()[:12]
         return cls(body=body, digest=digest, path=path)
 
     def serve_response(self, *, version: str = "") -> Response:
         """Return an immutable CSS response when ``version`` matches the digest."""
-        from starlette.datastructures import MutableHeaders
-
-        from karu.web.response import Response
-
-        cache_control = (
-            "public, max-age=31536000, immutable" if version == self.digest else "no-cache"
-        )
-        return Response(
-            body=self.body,
-            media_type="text/css; charset=utf-8",
-            headers=MutableHeaders(
-                {
-                    "Cache-Control": cache_control,
-                    "X-Content-Type-Options": "nosniff",
-                }
-            ),
+        return hashed_response(
+            self.body, "text/css; charset=utf-8", is_current=version == self.digest
         )

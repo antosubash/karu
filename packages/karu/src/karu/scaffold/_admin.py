@@ -38,7 +38,7 @@ _EDITS = (
     Edit(
         _BOOTSTRAP,
         "\n\nfrom app.commands import",
-        "\nfrom karu_admin import AdminPackage, Resource\n\nfrom app.commands import",
+        "\nfrom karu_contrib.admin import AdminPackage, Resource\n\nfrom app.commands import",
     ),
     Edit(_BOOTSTRAP, "def create_options(", _PANEL),
     Edit(
@@ -137,6 +137,6 @@ def readme_admin() -> str:
         "With no account for that address, the command asks for a name and a password and "
         "creates one.\nThen open `/admin`. List your models in `_admin_panel()` in "
         "`app/bootstrap.py`; the guide of\n"
-        "[karu-admin](https://github.com/antosubash/karu/blob/main/packages/karu-admin/README.md)"
+        "[karu-contrib[admin]](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md)"
         " says what it can do.\n"
     )

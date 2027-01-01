@@ -8,24 +8,13 @@ dependencies = []
 [tool.uv.workspace]
 members = [
     "packages/karu",
-    "packages/karu-admin",
-    "packages/karu-content",
-    "packages/karu-ml",
-    "packages/karu-monitor",
-    "packages/karu-pages",
-    "packages/karu-teams",
     "starter",
 ]
 
 [dependency-groups]
 dev = [
     "karu[postgres,sqlite,redis,bcrypt,schedule,storage,mail,otel,social,push,ai,i18n,testing,webhooks]",
-    "karu-admin",
-    "karu-content",
-    "karu-ml",
-    "karu-monitor",
-    "karu-pages",
-    "karu-teams",
+    "karu-contrib[all]",
     "playwright>=1.49",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
@@ -42,12 +31,7 @@ release = ["hatchling", "twine"]
 
 [tool.uv.sources]
 karu = { workspace = true }
-karu-admin = { workspace = true }
-karu-content = { workspace = true }
-karu-ml = { workspace = true }
-karu-monitor = { workspace = true }
-karu-pages = { workspace = true }
-karu-teams = { workspace = true }
+karu-contrib = { git = "https://github.com/antosubash/karu-contrib.git" }
 
 [tool.ruff]
 line-length = 100
@@ -76,11 +60,11 @@ select = [
 "starter/tests/**/*.py" = ["S101", "S105", "S106", "S107"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["karu", "karu_admin", "karu_content", "karu_ml", "karu_monitor", "karu_pages", "karu_teams", "app"]
+known-first-party = ["karu", "app"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/karu-admin/tests", "packages/karu-content/tests", "packages/karu-ml/tests", "packages/karu-monitor/tests", "packages/karu-pages/tests", "packages/karu-teams/tests"]
-pythonpath = ["starter", "tests", "packages/karu-content/tests", "packages/karu-pages/tests"]
+testpaths = ["tests"]
+pythonpath = ["starter", "tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
@@ -98,7 +82,7 @@ markers = [
 ]
 
 [tool.ty.environment]
-extra-paths = ["packages/karu/src", "packages/karu-admin/src", "packages/karu-admin/tests", "packages/karu-content/src", "packages/karu-content/tests", "packages/karu-ml/src", "packages/karu-ml/tests", "packages/karu-monitor/src", "packages/karu-monitor/tests", "packages/karu-pages/src", "packages/karu-pages/tests", "packages/karu-teams/src", "packages/karu-teams/tests", "starter", "tests"]
+extra-paths = ["packages/karu/src", "starter", "tests"]
 
 [tool.ty.src]
 # The bundled app templates are projects of their own (their `app` package would resolve to

@@ -33,8 +33,12 @@ async def contract_package(package: Package, *, env: Mapping[str, str] | None = 
     ``env`` holds the settings that the package needs to start. Its migrations run on an
     in-memory SQLite database, unless ``env`` has another ``DB_URL``.
     """
-    module = type(package).__module__.split(".")[0]
-    name = module.removeprefix("karu_")
+    parts = type(package).__module__.split(".")
+    if parts[0] == "karu_contrib" and len(parts) >= 2:
+        module, name = f"{parts[0]}.{parts[1]}", parts[1]
+    else:
+        module = parts[0]
+        name = module.removeprefix("karu_")
     problems = list(_class_problems(package, module, name))
     settings = _RecordedEnv(read_testing_env(env)._values)
     app = App(Options(env=read_testing_env(env), packages=(package,)))

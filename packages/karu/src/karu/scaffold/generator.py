@@ -191,14 +191,15 @@ def scaffold_app(
     valid_name = _validate_name(name)
     extras = karu_extras(db, redis=redis)
     source = resolve_karu_source(karu_source)
-    chosen = {"karu-admin": admin, "karu-teams": teams}
-    packages = tuple(name for name, wanted in chosen.items() if wanted)
+    contrib_extras = [extra for extra, wanted in (("admin", admin), ("teams", teams)) if wanted]
+    packages = (f"karu-contrib[{','.join(contrib_extras)}]",) if contrib_extras else ()
+    source_packages = ("karu-contrib",) if contrib_extras else ()
     parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
     target = (parent / valid_name).resolve()
     if target.parent != parent:
         raise ValueError(f"Target path escapes destination directory: {name!r}.")
 
-    sources = source_toml(source, target, packages=packages)
+    sources = source_toml(source, target, packages=source_packages)
 
     if target.exists():
         if not target.is_dir():

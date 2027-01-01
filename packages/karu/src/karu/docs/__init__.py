@@ -12,7 +12,7 @@ __all__ = ["ADDON_PACKAGES", "DocSearchHit", "docs_dir", "list_docs", "read_doc"
 
 # The optional packages that come with Karu. The guide of each is its README, which an
 # installed package carries in its metadata.
-ADDON_PACKAGES = ("karu-admin", "karu-content", "karu-monitor", "karu-pages", "karu-teams")
+ADDON_PACKAGES = ("karu-contrib",)
 
 _ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s|$)")
 _FENCE_RE = re.compile(r"^(?:```|~~~)")

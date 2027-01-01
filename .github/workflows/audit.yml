@@ -24,7 +24,7 @@ jobs:
           python-version: "3.13"
 
       # The lockfile covers the starter app, every extra and the tools of the release too.
-      - run: uv export --frozen --all-packages --all-extras --all-groups --no-emit-workspace --quiet --output-file "$RUNNER_TEMP/locked.txt"
+      - run: uv export --frozen --all-packages --all-extras --all-groups --no-emit-workspace --no-emit-package karu-contrib --quiet --output-file "$RUNNER_TEMP/locked.txt"
       - run: uvx pip-audit@2.10.1 --require-hashes --disable-pip --desc on -r "$RUNNER_TEMP/locked.txt"
 
   # New apps start with the same packages as the starter app.

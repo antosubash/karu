@@ -265,7 +265,7 @@ class MakePolicyCommand(SimpleMake):
         if self._is_team_owned(c, model):
             # A team's row has no owner: what a member may do is what their role says.
             use = f'``team_can("{module}.update")``'
-            return f".\n\n    For what a role in the team allows, use {use} of karu_teams.\n    "
+            return f".\n\n    For team permissions, use {use} from karu_contrib.teams.\n    "
         return f", e.g. ``{module}.user_id == user.id``."
 
     def _is_team_owned(self, c: ConsoleContext, model: str) -> bool:

@@ -9,6 +9,9 @@ import zlib
 from typing import Any
 
 import pytest
+from karu_contrib.admin import AdminPackage
+from karu_contrib.content import Collection, ContentPackage
+from karu_contrib.pages import PagesPackage
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, Brand, Options, Routes, StartupError, orm
@@ -29,9 +32,6 @@ from karu.routing import Router
 from karu.testing import TestClient
 from karu.view import view
 from karu.web import Request, Response, html
-from karu_admin import AdminPackage
-from karu_content import Collection, ContentPackage
-from karu_pages import PagesPackage
 
 
 class _Base(orm.Model, DeclarativeBase):

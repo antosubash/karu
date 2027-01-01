@@ -9,6 +9,9 @@ from typing import Any
 
 import pytest
 from browser_helpers import COLORS_BEHIND_TEXT, under_a_notch
+from karu_contrib.content import ContentPackage, anyone
+from karu_contrib.pages import PagesPackage
+from karu_contrib.pages.models import Page, PageMenu
 
 from app.database.migrations import MIGRATIONS
 from app.models import User
@@ -19,9 +22,6 @@ from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.dates import now
 from karu.testing import live_server
-from karu_content import ContentPackage, anyone
-from karu_pages import PagesPackage
-from karu_pages.models import Page, PageMenu
 
 pytestmark = pytest.mark.e2e
 
@@ -185,7 +185,7 @@ async def test_a_message_is_sent_and_a_refused_one_keeps_what_was_typed(
 async def test_header_and_footer_menus_work_on_desktop_and_phone_with_accessible_contrast(
     tmp_path: Path, browser_page: tuple[Any, list[str], list[str]]
 ) -> None:
-    from karu_pages import PageMenu, SiteChrome
+    from karu_contrib.pages import PageMenu, SiteChrome
 
     env = read_testing_env(
         {"APP_KEY": generate_key(), "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'chrome.db'}"}

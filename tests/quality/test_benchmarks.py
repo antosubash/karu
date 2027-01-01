@@ -322,28 +322,6 @@ async def test_the_request_benchmark_survives_a_coarse_clock(
     assert all(value > 0 for value in results.values())
 
 
-async def test_the_admin_benchmark_runs(tmp_path: Path) -> None:
-    path = Path(__file__).parents[2] / "benchmarks" / "admin_cpu.py"
-    benchmark = runpy.run_path(str(path))
-    results = await benchmark["measure"](
-        f"sqlite:///{tmp_path / 'admin.db'}", rows=20, categories=5, iterations=2
-    )
-    assert len(results) == 5
-    assert all(value > 0 for value in results.values())
-    assert benchmark["report"](results, results).count("+0.0%") == len(results)
-
-
-async def test_the_teams_benchmark_runs(tmp_path: Path) -> None:
-    path = Path(__file__).parents[2] / "benchmarks" / "teams_cpu.py"
-    benchmark = runpy.run_path(str(path))
-    results = await benchmark["measure"](
-        f"sqlite:///{tmp_path / 'teams.db'}", teams=5, members_in_team=5, iterations=2
-    )
-    assert len(results) == 7
-    assert all(value > 0 for value in results.values())
-    assert benchmark["report"](results, results).count("+0.0%") == len(results)
-
-
 async def test_the_scaling_benchmark_runs(tmp_path: Path) -> None:
     path = Path(__file__).parents[2] / "benchmarks" / "scaling_cpu.py"
     benchmark = runpy.run_path(str(path))

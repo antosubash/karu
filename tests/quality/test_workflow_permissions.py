@@ -44,7 +44,7 @@ def test_jobs_that_can_write_run_no_code_of_dependencies() -> None:
     ]
     actions = ("actions/checkout@", "actions/download-artifact@", "pypa/gh-action-pypi-publish@")
 
-    assert len(writers) == 8
+    assert len(writers) == 3
     for name, job in writers:
         for step in job["steps"]:
             assert step.get("uses", actions[0]).startswith(actions), name

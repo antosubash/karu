@@ -3,7 +3,7 @@ name = "karu-starter"
 version = "0.0.11"
 description = "Full-stack starter application skeleton for Karu"
 requires-python = ">=3.12"
-dependencies = ["karu[sqlite,i18n,ai,schedule]", "karu-admin"]
+dependencies = ["karu[sqlite,i18n,ai,schedule]", "karu-contrib[admin]"]
 
 [tool.uv]
 package = false
@@ -17,4 +17,4 @@ filterwarnings = ["error"]
 
 [tool.uv.sources]
 karu = { workspace = true }
-karu-admin = { workspace = true }
+karu-contrib = { git = "https://github.com/antosubash/karu-contrib.git" }

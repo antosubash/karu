@@ -13,13 +13,7 @@ resolution-markers = [
 [manifest]
 members = [
     "karu",
-    "karu-admin",
-    "karu-content",
-    "karu-ml",
-    "karu-monitor",
-    "karu-pages",
     "karu-starter",
-    "karu-teams",
     "karu-workspace",
 ]
 
@@ -1220,154 +1214,20 @@ requires-dist = [
 provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webhooks", "bcrypt", "push", "social", "schedule", "i18n", "testing", "ai", "otel"]
 
 [[package]]
-name = "karu-admin"
-version = "0.0.11"
-source = { editable = "packages/karu-admin" }
-dependencies = [
-    { name = "karu", extra = ["db", "i18n"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "karu", extra = ["schedule", "sqlite", "testing"] },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/karu" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "karu", extras = ["schedule", "sqlite", "testing"], editable = "packages/karu" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-    { name = "ty", specifier = ">=0.0.29" },
-]
-
-[[package]]
-name = "karu-content"
-version = "0.0.11"
-source = { editable = "packages/karu-content" }
-dependencies = [
-    { name = "karu", extra = ["db", "i18n"] },
-    { name = "karu-pages" },
-    { name = "markdown-it-py" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "karu", extra = ["schedule", "sqlite", "testing"] },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "karu", extras = ["db", "i18n"], editable = "packages/karu" },
-    { name = "karu-pages", editable = "packages/karu-pages" },
-    { name = "markdown-it-py", specifier = ">=4,<5" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "karu", extras = ["schedule", "sqlite", "testing"], editable = "packages/karu" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-    { name = "ty", specifier = ">=0.0.29" },
-]
-
-[[package]]
-name = "karu-ml"
-version = "0.0.11"
-source = { editable = "packages/karu-ml" }
+name = "karu-contrib"
+version = "0.0.1"
+source = { git = "https://github.com/antosubash/karu-contrib.git#29e1a969868c792326070b52b0741eb3700b6b5f" }
 dependencies = [
     { name = "karu" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "karu", extra = ["testing"] },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "karu", editable = "packages/karu" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "karu", extras = ["testing"], editable = "packages/karu" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-    { name = "ty", specifier = ">=0.0.29" },
-]
-
-[[package]]
-name = "karu-monitor"
-version = "0.0.11"
-source = { editable = "packages/karu-monitor" }
-dependencies = [
+[package.optional-dependencies]
+admin = [
     { name = "karu", extra = ["db", "i18n"] },
 ]
-
-[package.dev-dependencies]
-dev = [
-    { name = "karu", extra = ["postgres", "sqlite", "testing"] },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/karu" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "karu", extras = ["postgres", "sqlite", "testing"], editable = "packages/karu" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-    { name = "ty", specifier = ">=0.0.29" },
-]
-
-[[package]]
-name = "karu-pages"
-version = "0.0.11"
-source = { editable = "packages/karu-pages" }
-dependencies = [
+all = [
     { name = "karu", extra = ["db", "i18n"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "karu", extra = ["schedule", "sqlite", "testing"] },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/karu" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "karu", extras = ["schedule", "sqlite", "testing"], editable = "packages/karu" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-    { name = "ty", specifier = ">=0.0.29" },
+    { name = "markdown-it-py" },
 ]
 
 [[package]]
@@ -1376,46 +1236,13 @@ version = "0.0.11"
 source = { virtual = "starter" }
 dependencies = [
     { name = "karu", extra = ["ai", "i18n", "schedule", "sqlite"] },
-    { name = "karu-admin" },
+    { name = "karu-contrib", extra = ["admin"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "karu", extras = ["sqlite", "i18n", "ai", "schedule"], editable = "packages/karu" },
-    { name = "karu-admin", editable = "packages/karu-admin" },
-]
-
-[[package]]
-name = "karu-teams"
-version = "0.0.11"
-source = { editable = "packages/karu-teams" }
-dependencies = [
-    { name = "karu", extra = ["db", "i18n"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "karu", extra = ["postgres", "sqlite", "testing"] },
-    { name = "karu-admin" },
-    { name = "karu-pages" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "karu", extras = ["db", "i18n"], editable = "packages/karu" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "karu", extras = ["postgres", "sqlite", "testing"], editable = "packages/karu" },
-    { name = "karu-admin", editable = "packages/karu-admin" },
-    { name = "karu-pages", editable = "packages/karu-pages" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
-    { name = "ty", specifier = ">=0.0.29" },
+    { name = "karu-contrib", extras = ["admin"], git = "https://github.com/antosubash/karu-contrib.git" },
 ]
 
 [[package]]
@@ -1426,12 +1253,7 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "push", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
-    { name = "karu-admin" },
-    { name = "karu-content" },
-    { name = "karu-ml" },
-    { name = "karu-monitor" },
-    { name = "karu-pages" },
-    { name = "karu-teams" },
+    { name = "karu-contrib", extra = ["all"] },
     { name = "mypy" },
     { name = "playwright" },
     { name = "pytest" },
@@ -1453,12 +1275,7 @@ release = [
 [package.metadata.requires-dev]
 dev = [
     { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "push", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
-    { name = "karu-admin", editable = "packages/karu-admin" },
-    { name = "karu-content", editable = "packages/karu-content" },
-    { name = "karu-ml", editable = "packages/karu-ml" },
-    { name = "karu-monitor", editable = "packages/karu-monitor" },
-    { name = "karu-pages", editable = "packages/karu-pages" },
-    { name = "karu-teams", editable = "packages/karu-teams" },
+    { name = "karu-contrib", extras = ["all"], git = "https://github.com/antosubash/karu-contrib.git" },
     { name = "mypy", specifier = ">=2.0" },
     { name = "playwright", specifier = ">=1.49" },
     { name = "pytest", specifier = ">=8.3" },

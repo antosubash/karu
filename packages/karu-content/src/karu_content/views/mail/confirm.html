@@ -1,9 +1,0 @@
-{# notice() is karu.mail.notice_html in the app's brand, language and direction. #}
-{{ notice(
-    _("Confirm your subscription to {site}").format(site=site_name),
-    _("Thanks for signing up. Click the link below to confirm your email address:"),
-    _("If you did not request this, you can safely ignore this email."),
-    button=_("Confirm subscription"),
-    url=confirm_url,
-    link_hint=_("If the button doesn't work, open this address:"),
-) }}

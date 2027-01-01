@@ -55,7 +55,8 @@ def test_an_app_with_teams_passes_its_checks_and_migrates(
         redis=redis,
     )
 
-    assert "karu-teams" in _pyproject(target)["project"]["dependencies"]
+    deps = _pyproject(target)["project"]["dependencies"]
+    assert any(dep.startswith("karu-contrib[") and "teams" in dep for dep in deps)
     bootstrap = _read(target, "app/bootstrap.py")
     assert "TeamsPackage(roles=APP_ROLES, team_roles=TEAM_ROLES)" in bootstrap
     assert ("pages=teams_pages()" in bootstrap) is admin
@@ -170,9 +171,7 @@ def test_an_app_without_teams_has_no_trace_of_them(tmp_path: Path) -> None:
         (
             "git+https://example.com/karu@main",
             {
-                "git": "https://example.com/karu",
-                "rev": "main",
-                "subdirectory": "packages/karu-teams",
+                "git": "https://github.com/antosubash/karu-contrib.git",
             },
         ),
     ],
@@ -183,4 +182,4 @@ def test_the_teams_package_comes_from_where_karu_does(
     target = scaffold_app("demo", dest_dir=tmp_path, auth=True, teams=True, karu_source=source)
 
     sources = _pyproject(target).get("tool", {}).get("uv", {}).get("sources", {})
-    assert sources.get("karu-teams") == expected
+    assert sources.get("karu-contrib") == expected

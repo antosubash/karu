@@ -128,11 +128,6 @@ jobs:
           manifests = (
               "pyproject.toml",
               "packages/karu/pyproject.toml",
-              "packages/karu-admin/pyproject.toml",
-              "packages/karu-content/pyproject.toml",
-              "packages/karu-monitor/pyproject.toml",
-              "packages/karu-pages/pyproject.toml",
-              "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
           )
           bumped = False
@@ -147,21 +142,6 @@ jobs:
                       count=1,
                   )
                   assert count == 1, f"Failed to update version in {rel}"
-                  p.write_text(updated, encoding="utf-8")
-              for pkg_manifest in (
-                  "packages/karu-admin/pyproject.toml",
-                  "packages/karu-content/pyproject.toml",
-                  "packages/karu-monitor/pyproject.toml",
-                  "packages/karu-pages/pyproject.toml",
-                  "packages/karu-teams/pyproject.toml",
-              ):
-                  p = Path(pkg_manifest)
-                  updated, count = re.subn(
-                      r"(karu(?:-pages)?(?:\[[^\]]*\])?==)[^\"]+",
-                      rf"\g<1>{expected}",
-                      p.read_text("utf-8"),
-                  )
-                  assert count >= 1, f"Failed to update the Karu dependency in {pkg_manifest}"
                   p.write_text(updated, encoding="utf-8")
               init_py = Path("packages/karu/src/karu/__init__.py")
               updated, count = re.subn(
@@ -268,33 +248,16 @@ jobs:
           for rel in (
               "pyproject.toml",
               "packages/karu/pyproject.toml",
-              "packages/karu-admin/pyproject.toml",
-              "packages/karu-content/pyproject.toml",
-              "packages/karu-monitor/pyproject.toml",
-              "packages/karu-pages/pyproject.toml",
-              "packages/karu-teams/pyproject.toml",
               "starter/pyproject.toml",
           ):
               ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
               assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
-          # The Karu packages that each add-on requires. Other dependencies are not checked here.
-          for name, pinned in (
-              ("karu-admin", ("karu[db,i18n]",)),
-              ("karu-content", ("karu[db,i18n]", "karu-pages")),
-              ("karu-monitor", ("karu[db,i18n]",)),
-              ("karu-pages", ("karu[db,i18n]",)),
-              ("karu-teams", ("karu[db,i18n]",)),
-          ):
-              rel = f"packages/{name}/pyproject.toml"
-              requires = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["dependencies"]
-              ours = [r for r in requires if r.startswith("karu")]
-              assert ours == [f"{pin}=={expected}" for pin in pinned], f"{rel} dependencies={requires!r}"
           print(f"Verified all manifests and karu.__version__ == {expected}")
           '
 
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-monitor packages/karu-pages packages/karu-teams tests starter
+      - run: uv run ty check packages/karu/src tests starter
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
@@ -319,16 +282,6 @@ jobs:
           pnpm --dir "$tmpd/tpl" run build
       - name: Run test suite
         run: uv run pytest tests -m "not e2e" -n 4
-      - name: Run the tests of the admin panel
-        run: uv run pytest packages/karu-admin/tests -n 4
-      - name: Run the tests of the page builder
-        run: uv run pytest packages/karu-pages/tests -n 4
-      - name: Run the tests of the content package
-        run: uv run pytest packages/karu-content/tests -n 4
-      - name: Run the tests of the monitor package
-        run: uv run pytest packages/karu-monitor/tests -n 4
-      - name: Run the tests of the teams package
-        run: uv run pytest packages/karu-teams/tests -n 4
 
       - name: Pin the build backend to the lockfile
         run: |
@@ -360,120 +313,10 @@ jobs:
           (cd /tmp/karu-release-smoke && /tmp/karu-release-smoke/bin/karu new smoke_api --api)
           test -f /tmp/karu-release-smoke/smoke_api/main.py
 
-      - name: Build the admin panel and check that its wheel is complete
-        run: |
-          uv build --require-hashes --package karu-admin --out-dir dist-admin
-          uv run --group release twine check --strict dist-admin/*
-          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-admin/*.whl
-          /tmp/karu-release-smoke/bin/python -c '
-          import karu_admin
-          from pathlib import Path
-
-          def files(root):
-              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
-
-          built, source = files(Path(karu_admin.__file__).parent), files(Path("packages/karu-admin/src/karu_admin"))
-          assert built == source, built ^ source
-          '
-
-      - name: Build the page builder and check that its wheel is complete
-        run: |
-          uv build --require-hashes --package karu-pages --out-dir dist-pages
-          uv run --group release twine check --strict dist-pages/*
-          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-pages/*.whl
-          /tmp/karu-release-smoke/bin/python -c '
-          import karu_pages
-          from pathlib import Path
-
-          def files(root):
-              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
-
-          built, source = files(Path(karu_pages.__file__).parent), files(Path("packages/karu-pages/src/karu_pages"))
-          assert built == source, built ^ source
-          '
-
-      - name: Build the content package and check that its wheel is complete
-        run: |
-          uv build --require-hashes --package karu-content --out-dir dist-content
-          uv run --group release twine check --strict dist-content/*
-          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-pages/*.whl dist-content/*.whl
-          /tmp/karu-release-smoke/bin/python -c '
-          import karu_content
-          from pathlib import Path
-
-          def files(root):
-              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
-
-          built, source = files(Path(karu_content.__file__).parent), files(Path("packages/karu-content/src/karu_content"))
-          assert built == source, built ^ source
-          '
-
-      - name: Build the monitor package and check that its wheel is complete
-        run: |
-          uv build --require-hashes --package karu-monitor --out-dir dist-monitor
-          uv run --group release twine check --strict dist-monitor/*
-          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-monitor/*.whl
-          /tmp/karu-release-smoke/bin/python -c '
-          import karu_monitor
-          from pathlib import Path
-
-          def files(root):
-              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
-
-          built, source = files(Path(karu_monitor.__file__).parent), files(Path("packages/karu-monitor/src/karu_monitor"))
-          assert built == source, built ^ source
-          '
-
-      - name: Build the teams package and check that its wheel is complete
-        run: |
-          uv build --require-hashes --package karu-teams --out-dir dist-teams
-          uv run --group release twine check --strict dist-teams/*
-          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl dist-teams/*.whl
-          /tmp/karu-release-smoke/bin/python -c '
-          import karu_teams
-          from pathlib import Path
-
-          def files(root):
-              return {p.relative_to(root) for p in root.rglob("*") if p.is_file() and p.suffix != ".pyc"}
-
-          built, source = files(Path(karu_teams.__file__).parent), files(Path("packages/karu-teams/src/karu_teams"))
-          assert built == source, built ^ source
-          '
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: karu-dist
           path: dist/
-          overwrite: true # an earlier attempt of this job may have uploaded it
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: karu-admin-dist
-          path: dist-admin/
-          overwrite: true # an earlier attempt of this job may have uploaded it
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: karu-pages-dist
-          path: dist-pages/
-          overwrite: true # an earlier attempt of this job may have uploaded it
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: karu-content-dist
-          path: dist-content/
-          overwrite: true # an earlier attempt of this job may have uploaded it
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: karu-monitor-dist
-          path: dist-monitor/
-          overwrite: true # an earlier attempt of this job may have uploaded it
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: karu-teams-dist
-          path: dist-teams/
           overwrite: true # an earlier attempt of this job may have uploaded it
 
   # The only job that pushes. It runs nothing but git. An earlier attempt may have pushed and still
@@ -521,98 +364,8 @@ jobs:
           fi
           echo "release_sha=${release_sha}" >> "$GITHUB_OUTPUT"
 
-  # The add-ons go first. Each requires the Karu of this release, so nobody can install it until
-  # Karu is there, and Karu never appears without its add-ons, which would let an upgrade take an
-  # older add-on. If a job fails, "Re-run failed jobs" finishes the release: PyPI accepts a file
-  # again if it is byte for byte the same, and every attempt publishes the artifacts of `build`.
-  # "Re-run all jobs" builds new files, so don't use it once anything was pushed or published.
-  publish-admin:
-    needs: commit
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: karu-admin-dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: dist/
-
-  publish-pages:
-    needs: commit
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: karu-pages-dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: dist/
-
-  publish-content:
-    needs: [commit, publish-pages]
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: karu-content-dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: dist/
-
-  publish-monitor:
-    needs: commit
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: karu-monitor-dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: dist/
-
-  publish-teams:
-    needs: commit
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: karu-teams-dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: dist/
-
   publish-pypi:
-    needs: [commit, publish-admin, publish-pages, publish-content, publish-monitor, publish-teams]
+    needs: commit
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: pypi
@@ -629,7 +382,7 @@ jobs:
           packages-dir: dist/
 
   github-release:
-    needs: [prepare, commit, publish-pypi, publish-admin, publish-pages, publish-content, publish-monitor, publish-teams]
+    needs: [prepare, commit, publish-pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -641,8 +394,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: karu*-dist
-          merge-multiple: true
+          name: karu-dist
           path: dist/
 
       - name: Extract release notes from CHANGELOG.md

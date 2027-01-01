@@ -138,8 +138,8 @@ def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> N
 
 @pytest.mark.docs
 def test_installed_add_on_guides_are_searched_and_read() -> None:
-    assert read_doc("karu-content.md").startswith("# karu-content")
-    assert any(hit.doc == "karu-content.md" for hit in search_docs("content:sync", limit=50))
+    assert read_doc("karu-contrib.md").startswith("# karu-contrib")
+    assert any(hit.doc == "karu-contrib.md" for hit in search_docs("karu-contrib", limit=50))
 
 
 @pytest.mark.docs
@@ -148,6 +148,6 @@ def test_add_on_guide_of_a_missing_package(monkeypatch: pytest.MonkeyPatch) -> N
         raise PackageNotFoundError(name)
 
     monkeypatch.setattr("karu.docs.metadata", missing)
-    with pytest.raises(FileNotFoundError, match="uv add karu-teams"):
-        read_doc("karu-teams.md")
-    assert all(not hit.doc.startswith("karu-") for hit in search_docs("teams", limit=50))
+    with pytest.raises(FileNotFoundError, match="uv add karu-contrib"):
+        read_doc("karu-contrib.md")
+    assert all(not hit.doc.startswith("karu-") for hit in search_docs("contrib", limit=50))

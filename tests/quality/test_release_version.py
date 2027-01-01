@@ -18,11 +18,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSIONED = (
     "pyproject.toml",
     "packages/karu/pyproject.toml",
-    "packages/karu-admin/pyproject.toml",
-    "packages/karu-content/pyproject.toml",
-    "packages/karu-monitor/pyproject.toml",
-    "packages/karu-pages/pyproject.toml",
-    "packages/karu-teams/pyproject.toml",
     "starter/pyproject.toml",
     "packages/karu/src/karu/__init__.py",
 )
@@ -47,7 +42,7 @@ def _release(
         repo = tomllib.loads((REPO_ROOT / "packages/karu/pyproject.toml").read_text("utf-8"))
         now = repo["project"]["version"]
         text = target.read_text("utf-8")
-        for before in (f'version = "{now}"', f'__version__ = "{now}"', f"=={now}"):
+        for before in (f'version = "{now}"', f'__version__ = "{now}"'):
             text = text.replace(before, before.replace(now, current))
         target.write_text(text, encoding="utf-8")
     env = os.environ | {
@@ -86,12 +81,6 @@ def test_bump_skips_published_numbers(
     assert f"version={released}\n" in (tmp_path / "output").read_text("utf-8")
     for rel in VERSIONED:
         assert released in (tmp_path / rel).read_text("utf-8"), rel
-    for package in ("karu-admin", "karu-content", "karu-monitor", "karu-pages", "karu-teams"):
-        rel = f"packages/{package}/pyproject.toml"
-        manifest = (tmp_path / rel).read_text("utf-8")
-        assert f'"karu[db,i18n]=={released}"' in manifest, rel
-    content_manifest = (tmp_path / "packages/karu-content/pyproject.toml").read_text("utf-8")
-    assert f'"karu-pages=={released}"' in content_manifest
 
 
 @pytest.mark.parametrize(
@@ -106,7 +95,7 @@ def test_a_version_that_cannot_be_published_stops_the_release(
     assert not (tmp_path / "output").exists()
 
 
-def test_the_release_build_accepts_the_versions_and_pins_of_this_tree() -> None:
+def test_the_release_build_accepts_the_versions_of_this_tree() -> None:
     """A release stops on this check after the version bump, so every change has to pass it."""
     version = tomllib.loads((REPO_ROOT / "packages/karu/pyproject.toml").read_text("utf-8"))
     done = subprocess.run(  # noqa: S603 - the workflow's own program
@@ -121,14 +110,11 @@ def test_the_release_build_accepts_the_versions_and_pins_of_this_tree() -> None:
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-def test_karu_is_published_after_its_add_ons_and_a_dry_run_publishes_nothing() -> None:
+def test_a_dry_run_publishes_nothing() -> None:
     workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     jobs = yaml.safe_load(workflow)["jobs"]
-    add_ons = {"publish-admin", "publish-content", "publish-pages", "publish-teams"}
 
-    assert add_ons < set(jobs["publish-pypi"]["needs"])
-    for name in (*add_ons, "publish-pypi"):
-        assert "!inputs.dry_run" in jobs[name]["if"], name
+    assert "!inputs.dry_run" in jobs["publish-pypi"]["if"]
 
 
 LINK = "[0.0.3]: https://github.com/antosubash/karu/compare/v0.0.1...v0.0.3\n"

@@ -229,12 +229,13 @@ class _AIAdminUser(_AIAdminBase):
 async def test_ai_orm_models_read_saved_conversations_and_work_in_karu_admin(
     db_url: str,
 ) -> None:
+    from karu_contrib.admin import AdminPackage, Resource, anyone
+
     from karu.ai import AIConversation, AIMessage, conversations_migration
     from karu.auth import ModelUsers
     from karu.migrate import Migration
     from karu.schema import Blueprint, Schema
     from karu.testing import TestClient
-    from karu_admin import AdminPackage, Resource, anyone
 
     async def _create_users(s: Schema) -> None:
         def _define(t: Blueprint) -> None:

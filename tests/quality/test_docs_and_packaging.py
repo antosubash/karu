@@ -75,7 +75,7 @@ EXPECTED_SKILLS = (
 )
 
 
-@pytest.mark.parametrize("package", ["karu", "karu-admin", "karu-pages", "karu-teams"])
+@pytest.mark.parametrize("package", ["karu"])
 def test_package_license_and_pypi_metadata(package: str) -> None:
     root_license = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
     pkg_license = (REPO_ROOT / "packages" / package / "LICENSE").read_text(encoding="utf-8")
@@ -383,9 +383,7 @@ def test_docs_python_fenced_blocks_compile() -> None:
 
 
 @pytest.mark.docs
-@pytest.mark.parametrize(
-    "page", ["packages/karu-pages/README.md", "packages/karu/src/karu/docs/cli-and-reference.md"]
-)
+@pytest.mark.parametrize("page", ["packages/karu/src/karu/docs/cli-and-reference.md"])
 def test_page_builder_samples_do_not_open_it_to_every_account(page: str) -> None:
     text = (REPO_ROOT / page).read_text(encoding="utf-8")
     samples = [m[2] for m in _PYTHON_FENCE_RE.finditer(text) if "PagesPackage(" in m[2]]

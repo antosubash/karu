@@ -105,9 +105,7 @@ def test_source_resolution_modes(tmp_path: Path) -> None:
         resolve_karu_source(str(tmp_path))
 
 
-@pytest.mark.parametrize(
-    "name", ["karu", "Karu_Admin", "karu-content", "karu-pages", "karu--teams"]
-)
+@pytest.mark.parametrize("name", ["karu", "Karu_Contrib", "karu-contrib", "karu--contrib"])
 def test_an_app_can_not_have_the_name_of_what_it_installs(tmp_path: Path, name: str) -> None:
     with pytest.raises(ValueError, match="like a package that it may install"):
         scaffold_app(name, dest_dir=tmp_path)
@@ -463,7 +461,7 @@ def test_every_kind_of_app_passes_its_checks_with_the_admin_panel(
         jinja=options.get("jinja", False),
         auth=options.get("auth", False),
     )
-    assert "karu-admin" in _pyproject(target)["project"]["dependencies"]
+    assert "karu-contrib[admin]" in _pyproject(target)["project"]["dependencies"]
     assert "## Admin panel" in (target / "README.md").read_text(encoding="utf-8")
     assert_checks_pass(target)
 
@@ -482,9 +480,7 @@ def test_an_app_without_the_admin_panel_has_no_trace_of_it(tmp_path: Path) -> No
         (
             "git+https://example.com/karu@main",
             {
-                "git": "https://example.com/karu",
-                "rev": "main",
-                "subdirectory": "packages/karu-admin",
+                "git": "https://github.com/antosubash/karu-contrib.git",
             },
         ),
     ],
@@ -494,16 +490,16 @@ def test_the_admin_panel_comes_from_where_karu_does(
 ) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, admin=True, karu_source=source)
     sources = _pyproject(target).get("tool", {}).get("uv", {}).get("sources", {})
-    assert sources.get("karu-admin") == expected
+    assert sources.get("karu-contrib") == expected
 
 
-def test_a_checkout_without_the_admin_panel_writes_nothing(tmp_path: Path) -> None:
+def test_a_checkout_without_sibling_contrib_uses_contrib_git_source(tmp_path: Path) -> None:
     checkout = tmp_path / "karu"
     checkout.mkdir()
     (checkout / "pyproject.toml").write_text('[project]\nname = "karu"\n', encoding="utf-8")
-    with pytest.raises(ValueError, match="no karu-admin beside it"):
-        scaffold_app("demo", dest_dir=tmp_path, admin=True, karu_source=str(checkout))
-    assert not (tmp_path / "demo").exists()
+    target = scaffold_app("demo", dest_dir=tmp_path, admin=True, karu_source=str(checkout))
+    sources = _pyproject(target).get("tool", {}).get("uv", {}).get("sources", {})
+    assert sources.get("karu-contrib") == {"git": "https://github.com/antosubash/karu-contrib.git"}
 
 
 async def test_new_says_how_to_let_the_first_admin_in(tmp_path: Path) -> None:

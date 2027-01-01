@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.0.12"
+__version__ = "0.0.13"
 
 if TYPE_CHECKING:
     from karu import (

@@ -1093,7 +1093,7 @@ wheels = [
 
 [[package]]
 name = "karu"
-version = "0.0.12"
+version = "0.0.13"
 source = { editable = "packages/karu" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -1232,7 +1232,7 @@ all = [
 
 [[package]]
 name = "karu-starter"
-version = "0.0.12"
+version = "0.0.13"
 source = { virtual = "starter" }
 dependencies = [
     { name = "karu", extra = ["ai", "i18n", "schedule", "sqlite"] },
@@ -1247,7 +1247,7 @@ requires-dist = [
 
 [[package]]
 name = "karu-workspace"
-version = "0.0.12"
+version = "0.0.13"
 source = { virtual = "." }
 
 [package.dev-dependencies]

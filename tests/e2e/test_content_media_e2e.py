@@ -72,6 +72,6 @@ async def test_a_picture_is_uploaded_and_put_into_the_body(
 
         # The library shows it, and choosing it puts it in once more.
         await page.click("[data-kc-media-open]")
-        await page.click(".kc-media-grid button")
+        await page.click(".media-grid button")
         assert (await page.input_value("#body_markdown")).count("![A river]") == 2
         assert console_errors == [] and page_errors == []

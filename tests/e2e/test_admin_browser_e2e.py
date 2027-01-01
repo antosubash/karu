@@ -162,11 +162,12 @@ async def test_the_header_of_the_teams_pages_clears_the_status_bar(
     browser_page: tuple[Any, list[str], list[str]],
 ) -> None:
     page, _console_errors, _page_errors = browser_page
-    css_path = Path(karu_contrib.teams.__file__).parent / "assets" / "teams.css"
-    css = css_path.read_text(encoding="utf-8")
+    package = Path(karu_contrib.teams.__file__).parent
+    sheets = (package.parent / "_frame/assets/frame.css", package / "assets/teams.css")
+    css = "".join(sheet.read_text(encoding="utf-8") for sheet in sheets)
     await page.set_content(
         f"<style>{css}</style><body class='teams-body'>"
-        "<header class='teams-top'><a class='teams-brand' href='/'>ab</a></header>"
+        "<header class='top teams-top'><a class='brand teams-brand' href='/'>ab</a></header>"
     )
     await under_a_notch(page, top=47)
     brand = await page.locator(".teams-brand").bounding_box()

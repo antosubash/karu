@@ -37,7 +37,7 @@ def register(router: Router, cfg: Config) -> None:
 def _auth_routes(router: Router) -> None:
     router.get("/csrf", api_csrf_tokens.show).name("api.auth.csrf")
     router.post("/register", api_registrations.store).name("api.auth.register").middleware(
-        Throttle(10, 60, prefix="register", key_fn=attrgetter("ip_network"))
+        Throttle(20, 60, prefix="register", key_fn=attrgetter("ip_network"))
     )
     router.post("/login", api_sessions.store).name("api.auth.login").middleware(
         Throttle(20, 60, prefix="login", key_fn=attrgetter("ip_network"))

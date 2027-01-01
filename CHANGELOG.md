@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Site-wide password gate (`karu.middleware.SiteLock`):** optional outermost middleware for staging, preview, and pre-launch deployments supporting hashed (`password_hash`) or plaintext (`password`) secrets and live `karu.settings` (`setting_key`), encrypted credential-bound unlock cookies, per-IP rate limiting, same-origin POST validation, safe `next` redirects, Inertia `409`/`X-Inertia-Location` and JSON `403` responses, a self-contained mobile-first branded unlock page, and `TestClient.unlock_site()`.
 - **Generic OIDC provider (`karu.auth.social`):** added `OIDCProvider` and `OIDCDiscovery` with per-instance OpenID Connect Discovery 1.0 (`.well-known/openid-configuration`) and JWKS caching, strict issuer/HTTPS validation, ID token signature and claim verification (`iss`, `aud`, `exp`, `nonce`, `at_hash`), optional userinfo enrichment, configurable `claim_map` (including nested dot-paths for `groups`/`roles`), RP-initiated `logout_url()`, and seamless `client.fake_http()` support.
 
 ## [0.0.13] - 2027-01-01

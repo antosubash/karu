@@ -14,6 +14,7 @@ from karu.testing._streaming import StreamingTestResponse, open_stream
 
 if TYPE_CHECKING:
     from karu.testing.client import TestClient
+    from karu.testing.web import TestResponse
 
 __all__ = ["ClientExtrasMixin"]
 
@@ -90,3 +91,26 @@ class ClientExtrasMixin:
             client.cookies.extract_cookies(raw)
             self._record_cookie_expiries(raw)
             yield StreamingTestResponse(raw)
+
+    async def unlock_site(
+        self,
+        password: str,
+        *,
+        path: str = "/_site_lock",
+        next_url: str = "/",
+    ) -> TestResponse:
+        """Submit the ``SiteLock`` password with same-origin headers and keep the unlock cookie."""
+        client = cast("TestClient", self)
+        origin = client._base_url.rstrip("/")
+        data: dict[str, str] = {"password": password}
+        if next_url != "/":
+            data["next"] = next_url
+        return await client.post(
+            path,
+            data=data,
+            headers={
+                "Accept": "text/html",
+                "Origin": origin,
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )

@@ -43,7 +43,7 @@ FIELDS = [{"name": "email", "label": "Email", "kind": "email", "required": True}
 CTA = _block("cta", heading="Order", body="By eight.", button_label="Go", button_url="/go")
 QUOTE = _block("richtext", body="> Fresh [daily](/x) at `8:00`")
 BLOCKS = [
-    _block("hero", heading="Bread", primary_label="Menu", primary_url="/menu"),
+    _block("hero", heading="Bread", primary_label="Menu", primary_url="/menu", theme="default"),
     _block(
         "section", {"children": [_block("cards", columns="2", items=[CARD]), CTA]}, theme="dark"
     ),

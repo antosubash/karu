@@ -58,6 +58,10 @@ msgstr "Crea y consulta notas con formularios de Inertia, protección CSRF y men
 msgid "Dismiss"
 msgstr "Cerrar"
 
+#: resources/js/pages/Error.tsx
+msgid "Error {status}"
+msgstr "Error {status}"
+
 #: resources/js/components/InstallApp.tsx
 msgid "Install app"
 msgstr "Instalar la aplicación"
@@ -191,4 +195,3 @@ msgstr[2] "{n} notas"
 #, python-brace-format
 msgid "{status} — Error"
 msgstr "{status} — Error"
-

@@ -8,6 +8,6 @@
   </form>
   {% else %}
   <a href="{{ route_path('login') }}">{{ _("Log in") }}</a>
-  <a href="{{ route_path('register') }}">{{ _("Sign up") }}</a>
+  <a class="sign-up" href="{{ route_path('register') }}">{{ _("Sign up") }}</a>
   {% endif %}
 </nav>

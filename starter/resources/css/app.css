@@ -13,6 +13,8 @@
   --color-accent-hover: var(--karu-accent-hover);
   --color-accent-surface: var(--karu-accent-surface);
   --color-on-accent: var(--karu-on-accent);
+  --color-accent-deep: var(--karu-accent-deep);
+  --color-on-accent-deep: var(--karu-on-accent-deep);
   --color-danger: var(--karu-danger);
   --color-danger-surface: var(--karu-danger-surface);
   --color-on-danger: var(--karu-on-danger);
@@ -212,9 +214,21 @@
     cursor: not-allowed;
   }
   [role="alert"]:not([class]) {
+    position: relative;
     margin-block-start: 0.375rem;
+    padding-inline-start: 1.75rem;
     font-weight: 500;
     color: var(--karu-danger);
+  }
+  [role="alert"]:not([class])::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0.15rem;
+    inset-inline-start: 0;
+    width: 1.25rem;
+    height: 1.25rem;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4 2.8 19.5h18.4zM12 10v4.5M12 17.2v.1'/%3E%3C/svg%3E") center / contain no-repeat;
   }
   [role="status"]:not([class]) {
     margin-block: 1rem;
@@ -224,5 +238,15 @@
     background: var(--karu-success-surface);
     border: 1px solid;
     border-radius: var(--karu-radius);
+  }
+}
+
+/* The kolam of the app, for a page where people arrive. Put it on `bg-accent-deep`. */
+@layer components {
+  .kolam {
+    aspect-ratio: 1;
+    pointer-events: none;
+    background: color-mix(in oklab, var(--karu-accent-deep) 40%, var(--karu-on-accent-deep));
+    mask: var(--karu-kolam, linear-gradient(#0000, #0000)) center / contain no-repeat;
   }
 }

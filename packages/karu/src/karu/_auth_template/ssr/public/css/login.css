@@ -1,0 +1,41 @@
+/* The login pages, on top of app.css: the panel with the kolam, and the form on a sheet below it
+   or beside it. */
+.door .top { height: clamp(9rem, 30svh, 16rem); align-content: start; }
+.door .top::before {
+  width: 22.5rem; inset-inline-start: calc(50% - 11.25rem); inset-block-start: 4.25rem;
+}
+.door main {
+  position: relative; width: 100%; max-width: none; margin-block-start: -1.75rem;
+  padding-block: 1.75rem 2rem; background: var(--karu-bg); border-radius: 1.75rem 1.75rem 0 0;
+}
+.door main > * { max-width: 25rem; margin-inline: auto; }
+.door h1 { font-size: 1.75rem; }
+.door form { margin-block-start: 1.5rem; }
+.door form > button { width: 100%; }
+.door form > button, .door input:not([type="checkbox"]) { min-height: 3rem; }
+.links {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 .5rem;
+  margin-block: 1rem 0;
+}
+.links a, .split a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.links a { font-weight: 600; }
+.split {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 1rem; margin-block-start: .25rem;
+}
+@media (min-width: 40rem) {
+  .door { display: grid; grid-template: 1fr / 42fr 58fr; }
+  .door .top { height: auto; padding-block-start: 1.75rem; }
+  .door .top::before {
+    width: min(130%, 42rem); inset-block-start: 50%; inset-inline-start: 50%;
+    translate: -50% -50%;
+  }
+  [dir="rtl"] .door .top::before { translate: 50% -50%; }
+  .door main {
+    display: grid; align-content: center; margin: 0; padding: 3rem 2.5rem; border-radius: 0;
+  }
+  .door main > * { width: 100%; }
+  .door .offline { grid-column: 1 / -1; }
+  .links { justify-content: start; }
+}
+@media (min-width: 64rem) { .door { grid-template-columns: 1fr 1fr; } }

@@ -1,25 +1,13 @@
 import { Link } from "@inertiajs/react";
-import { useI18n } from "../hooks/useI18n";
-import { focusOn } from "../lib/focus";
 import { AccountMenu } from "./AccountMenu";
 import { BrandLogo } from "./BrandLogo";
+import { SkipLink } from "./SkipLink";
 
-/** The bar on top of the login pages and the pages for users. */
+/** The bar on top of the pages for users. */
 export function AppHeader() {
-  const { _ } = useI18n();
-
   return (
-    <header className="flex min-h-15 flex-wrap items-center justify-between gap-x-5 border-b border-border bg-surface pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]">
-      <button
-        type="button"
-        onClick={() => {
-          const main = document.querySelector("main");
-          if (main) focusOn(main);
-        }}
-        className="sr-only focus:not-sr-only focus:w-full focus:py-2 focus:text-start focus:font-medium focus:text-accent"
-      >
-        {_("Skip to the content")}
-      </button>
+    <header className="flex min-h-15 flex-wrap items-center justify-between gap-x-5 border-b border-border bg-surface text-ink pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]">
+      <SkipLink />
       <Link href="/" className="inline-flex min-h-11 min-w-11 items-center gap-2.5 font-bold text-ink">
         <BrandLogo />
       </Link>

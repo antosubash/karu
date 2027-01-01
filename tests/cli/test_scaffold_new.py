@@ -312,6 +312,29 @@ async def test_ssr_layout_shows_the_brand_logo_for_its_color_scheme(
     assert (f'data-theme="{scheme}"' in page) == (scheme != "light dark")
 
 
+@pytest.mark.parametrize(
+    ("dark", "expected"),
+    [
+        ("/dark.svg", '<source srcset="/dark.svg">'),
+        (None, '<img src="/logo.svg" alt="Acme" class="on-white">'),
+    ],
+)
+async def test_a_page_with_a_panel_shows_a_logo_that_is_visible_on_it(
+    tmp_path: Path, dark: str | None, expected: str
+) -> None:
+    views = _scaffold("ssr", tmp_path) / "resources" / "views"
+    (views / "arrive.html").write_text(
+        '{% extends "layouts/base.html" %}{% block look %}arrive{% endblock %}', encoding="utf-8"
+    )
+    tokens = ThemeTokens(color_scheme="light")
+    brand = Brand(name="Acme", logo="/logo.svg", logo_dark=dark, tokens=tokens)
+    app = App(Options(env=Env({"APP_ENV": "testing"}), views_path=str(views), brand=brand))
+    async with app.scope():
+        page = app.views.render("arrive", {})
+    assert '<body class="arrive">' in page
+    assert expected in page
+
+
 @pytest.mark.parametrize(("scheme", "mode"), [("light dark", ""), ("dark", "dark")])
 def test_inertia_apps_share_the_brands_logo_and_look(
     tmp_path: Path, scheme: str, mode: str

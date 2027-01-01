@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, is_ci, under_a_notch
+from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, assert_mobile_first, is_ci, under_a_notch
 
 from karu.scaffold import scaffold_app
 
@@ -125,6 +125,25 @@ async def _mailed_link(output: Path, path: str) -> str:
     return html.unescape(found[-1])
 
 
+async def _fits_every_screen(page: Any, url: str) -> None:
+    """The pages where people arrive, from a small phone to a desktop."""
+    for path in ("/", "/login", "/register"):
+        await page.goto(url + path)
+        for width, height in ((320, 640), (390, 844), (844, 390), (820, 1180), (1280, 800)):
+            await assert_mobile_first(
+                page, width=width, height=height, touch_selectors=("header a", "main form button")
+            )
+            heading = await page.get_by_role("heading", level=1).bounding_box()
+            assert heading["x"] >= 16
+            if (
+                path != "/"
+            ):  # the form is below the panel on a phone, and beside it from a tablet up
+                panel = await page.get_by_role("banner").bounding_box()
+                beside = heading["x"] >= panel["x"] + panel["width"]
+                assert beside is (width >= 640), (path, width)
+    await page.set_viewport_size({"width": 390, "height": 844})
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
 async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, ssr: bool) -> None:
@@ -143,6 +162,7 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await page.get_by_role("main").get_by_role("button", name=button, exact=True).click()
 
     async with _served(target) as (url, output):
+        await _fits_every_screen(page, url)
         await page.goto(url)
         await page.get_by_role("link", name="Sign up").click()
         await fill(Name="Ada", Email="Ada@example.com", Password="short", Password_again="short")
@@ -184,6 +204,13 @@ async def test_the_ready_made_login(tmp_path: Path, browser_page: BrowserPage, s
         await page.get_by_role("status").get_by_text("Your password is changed.").wait_for()
 
         await fill(Email="ada@example.com", Password="correct horse")
+        show = page.get_by_role("button", name="Show password")
+        password = page.get_by_label("Password", exact=True)
+        await show.click()
+        assert await password.get_attribute("type") == "text"
+        assert await show.get_attribute("aria-pressed") == "true"
+        await show.click()
+        assert await password.get_attribute("type") == "password"
         await press("Log in")
         await page.get_by_role("alert").get_by_text("These credentials").wait_for()
         assert await page.get_by_label("Email", exact=True).input_value() == "ada@example.com"
@@ -535,7 +562,7 @@ async def test_a_react_form_keeps_its_text_over_an_expired_session(
         await page.get_by_label("Secret word").fill("hunter2")
         await page.context.clear_cookies()
         await page.get_by_role("button", name="Send").click()
-        await page.get_by_role("heading", name="Log in").wait_for()
+        await page.get_by_role("heading", name="Welcome back").wait_for()
         stored = await page.evaluate("JSON.stringify(sessionStorage)")
         assert "Yoga at nine" in stored
         assert "hunter2" not in stored and "hidden-code" not in stored

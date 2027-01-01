@@ -8,7 +8,17 @@ export default function Create({ email }: { email: string }) {
   const form = useForm({ name: "", email, password: "", password_confirmation: "" });
 
   return (
-    <AuthPage title={_("Sign up")} links={<Link href="/login">{_("Log in instead")}</Link>}>
+    <AuthPage
+      title={_("Sign up")}
+      heading={_("Create your account")}
+      intro={_("It takes a minute. We send one email to confirm the address.")}
+      links={
+        <>
+          {_("Have an account?")}
+          <Link href="/login">{_("Log in")}</Link>
+        </>
+      }
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -37,6 +47,7 @@ export default function Create({ email }: { email: string }) {
         <TextField
           name="password"
           label={_("Password")}
+          hint={_("At least 8 characters. A short sentence works well.")}
           type="password"
           autoComplete="new-password"
           value={form.data.password}

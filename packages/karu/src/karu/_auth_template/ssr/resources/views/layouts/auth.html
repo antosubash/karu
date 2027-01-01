@@ -1,10 +1,18 @@
-{# The frame of the login pages: a card with block "card". #}
+{# The frame of the login pages: the app's kolam, and block "form" on a sheet below or beside it.
+   Block "title" is for the browser's tab, and "heading" for the page if it says something else. #}
 {% extends "layouts/base.html" %}
-{% block head %}{{ head().title(self.heading()|striptags).render() }}{% endblock %}
+{% block look %}arrive door{% endblock %}
+{% block head %}{{ head().title(self.title()|striptags).render() }}{% endblock %}
+{% block styles %}
+  <link rel="stylesheet" href="{{ asset('css/login.css') }}">
+  <script src="{{ asset('js/show-password.js') }}" defer></script>
+{% endblock %}
+{% block account %}{% endblock %}
 {% block content %}
-  <div class="auth">
-    <h1>{% block heading %}{% endblock %}</h1>
-    <div class="card">{% block card %}{% endblock %}</div>
-    <p class="links">{% block links %}{% endblock %}</p>
+  <div>
+    <h1>{% block heading %}{% block title %}{% endblock %}{% endblock %}</h1>
+    <p class="muted">{% block lead %}{% endblock %}</p>
+    {% block form %}{% endblock %}
+    <div class="links">{% block links %}{% endblock %}</div>
   </div>
 {% endblock %}

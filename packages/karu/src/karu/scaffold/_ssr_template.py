@@ -54,14 +54,75 @@ img { max-width: 100%; height: auto; }
 }
 .brand img { display: block; height: 1.75rem; width: auto; }
 .brand-mark {
-  display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
-  color: var(--karu-on-accent); background: var(--karu-accent);
-  border-radius: calc(var(--karu-radius) * .7);
+  width: 1.875rem; height: 1.875rem; flex: none;
+  fill: none; stroke: var(--karu-accent); stroke-width: 3.6;
 }
 .skip { position: absolute; inset-block-start: -4rem; inset-inline-start: 1rem; }
 .skip:focus {
   inset-block-start: .5rem; padding: .6rem 1rem;
   background: var(--karu-surface); border-radius: var(--karu-radius);
+}
+
+/* A page where people arrive: its header is a panel with the kolam of the app. A page asks for it
+   with {% block look %}arrive{% endblock %}. */
+.arrive .top {
+  --karu-focus: var(--karu-on-accent-deep);
+  position: relative; overflow: hidden; align-content: space-between; border: 0;
+  padding-block-start: calc(.5rem + env(safe-area-inset-top, 0px));
+  color: var(--karu-on-accent-deep); background: var(--karu-accent-deep);
+}
+.arrive .top > * { position: relative; }
+.arrive .top :where(a) { color: inherit; }
+.arrive .brand-mark { stroke: currentColor; }
+.arrive .brand .on-white {
+  height: 2.25rem; padding: .25rem; background: var(--karu-on-accent-deep);
+  border-radius: calc(var(--karu-radius) * .7);
+}
+.arrive .top::before {
+  content: ""; position: absolute; aspect-ratio: 1; pointer-events: none;
+  width: min(19rem, 36svh); inset-block-start: 4rem; inset-inline-end: -2.75rem;
+  background: color-mix(in oklab, var(--karu-accent-deep) 40%, var(--karu-on-accent-deep));
+  mask: var(--karu-kolam, linear-gradient(#0000, #0000)) center / contain no-repeat;
+}
+
+/* The home page */
+.welcome .top { min-height: min(36rem, 75svh); padding-block-end: 2rem; }
+.welcome main { max-width: 80rem; }
+.intro { flex: 1 0 100%; padding-block-start: 10rem; }
+.intro > * { max-width: 36rem; }
+.intro h1 {
+  font-size: clamp(2.25rem, 1.6rem + 3vw, 3.75rem); line-height: 1.05; text-wrap: balance;
+}
+.intro p { margin: 0; font-size: 1.125rem; }
+.start { display: grid; gap: 1.5rem 3rem; }
+.start > * { min-width: 0; }
+.start h2 { margin-block: 0 .5rem; font-size: 1.125rem; }
+.steps { margin: .75rem 0 0; padding: 0; list-style: none; border-block-start: 1px solid; }
+.steps, .steps li { border-color: var(--karu-border); }
+.steps li {
+  display: grid; align-items: center; gap: .6rem 1.5rem;
+  padding-block: 1.1rem; border-block-end: 1px solid var(--karu-border);
+}
+.steps h3, .steps p { margin: 0; font-size: 1rem; }
+.steps code {
+  justify-self: start; padding: .5rem .75rem; font: .875rem/1.5 var(--karu-font-mono);
+  overflow-wrap: anywhere; background: var(--karu-surface-subtle);
+  border-radius: calc(var(--karu-radius) * .8);
+}
+.start .card { align-self: start; }
+@media (min-width: 40rem) {
+  .arrive .top, .welcome main { padding-inline: 2rem; }
+  .welcome .top { min-height: 30rem; padding-block-end: 2.5rem; }
+  .welcome .top::before { width: 28rem; inset-inline-end: -6rem; }
+  .intro > * { max-width: 28rem; }
+  .steps li { grid-template-columns: 1fr 1.15fr; }
+}
+@media (min-width: 64rem) {
+  .welcome .top, .welcome main { padding-inline: 3.5rem; }
+  .welcome .top { min-height: 32.5rem; padding-block-end: 3.5rem; }
+  .welcome .top::before { width: 35rem; inset-inline-end: 3rem; }
+  .intro > * { max-width: 36rem; }
+  .start { grid-template-columns: 1.55fr 1fr; }
 }
 
 /* Forms */
@@ -96,7 +157,18 @@ img { max-width: 100%; height: auto; }
   border: 1px solid var(--karu-field-border); border-radius: var(--karu-radius); cursor: pointer;
 }
 [aria-invalid="true"] { border-color: var(--karu-danger); }
-.field-error { margin-block: .35rem 0; color: var(--karu-danger); font-weight: 500; }
+.field-error {
+  position: relative; margin-block: .35rem 0; padding-inline-start: 1.75rem;
+  color: var(--karu-danger); font-weight: 500;
+}
+.field-error::before {
+  content: ""; position: absolute; inset-block-start: .15rem; inset-inline-start: 0;
+  width: 1.25rem; height: 1.25rem; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' \
+fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' \
+stroke-linejoin='round'%3E%3Cpath d='M12 4 2.8 19.5h18.4zM12 10v4.5M12 \
+17.2v.1'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 
 /* Buttons, and links that look like one */
 :where(button, [type="submit"], .button) {
@@ -159,6 +231,8 @@ form > :where(button, [type="submit"]) { margin-block-start: 1.25rem; }
 _BASE_HTML = """\
 {% set scheme = brand.tokens.color_scheme %}
 {% set mode = theme_mode() or (scheme if scheme != "light dark" else "") %}
+{% set look = self.look() | trim %}
+{% set deep = "arrive" in look.split() %}
 <!doctype html>
 <html lang="{{ locale() }}" dir="{{ text_direction() }}"\
 {% if mode %} data-theme="{{ mode }}"{% endif %}>
@@ -169,25 +243,32 @@ _BASE_HTML = """\
 {% endblock %}
   <link rel="stylesheet" href="{{ theme_stylesheet() }}">
   <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+  {% block styles %}{% endblock %}
   {{ pwa_head() }}
 </head>
-<body>
+<body class="{% block look %}{% endblock %}">
   <a class="skip" href="#content">{{ _("Skip to the content") }}</a>
   <header class="top">
     <a class="brand" href="/">
       {% if brand.logo %}
       <picture>
-        {% if brand.logo_dark and mode != "light" %}
+        {% if brand.logo_dark and (deep or mode != "light") %}
         <source srcset="{{ brand.logo_dark | replace(' ', '%20') }}"\
-{% if not mode %} media="(prefers-color-scheme: dark)"{% endif %}>
+{% if not (mode or deep) %} media="(prefers-color-scheme: dark)"{% endif %}>
         {% endif %}
-        <img src="{{ brand.logo }}" alt="{{ brand.name }}">
+        <img src="{{ brand.logo }}" alt="{{ brand.name }}"\
+{% if deep and not brand.logo_dark %} class="on-white"{% endif %}>
       </picture>
       {% else %}
-      <span class="brand-mark" aria-hidden="true">{{ brand.name[:1] | upper }}</span>
+      <svg class="brand-mark" viewBox="-31 -31 62 62" aria-hidden="true"><path d="\
+M-10 0C-13 3 -16 6 -20 6C-23 6 -26 3 -26 0C-26 -3 -23 -6 -20 -6C-16 -6 -13 -3 -10 0C-8 2 \
+-2 8 0 10C3 13 6 16 6 20C6 23 3 26 0 26C-3 26 -6 23 -6 20C-6 16 -3 13 0 10C2 8 8 2 10 \
+0C13 -3 16 -6 20 -6C23 -6 26 -3 26 0C26 3 23 6 20 6C16 6 13 3 10 0C8 -2 2 -8 0 -10C-3 -13 \
+-6 -16 -6 -20C-6 -23 -3 -26 0 -26C3 -26 6 -23 6 -20C6 -16 3 -13 0 -10C-2 -8 -8 -2 -10 0Z"/></svg>
       {{ brand.name }}
       {% endif %}
     </a>
+    {% block intro %}{% endblock %}
   </header>
   <main id="content">
     {% if flash("error") %}<p class="problem" role="alert">{{ flash("error") }}</p>{% endif %}
@@ -208,19 +289,54 @@ _BASE_HTML = """\
 
 _HOME_HTML = """\
 {% extends "layouts/base.html" %}
+{% block look %}arrive welcome{% endblock %}
+{% block intro %}
+    <div class="intro">
+      <h1>{{ _("{name} is up and running.", name=brand.name) }}</h1>
+      <p>{{ _("This page is yours to replace. Here is where to begin.") }}</p>
+    </div>
+{% endblock %}
 {% block content %}
-  <h1>{{ _("Welcome to {name}", name=brand.name) }}</h1>
-  <p class="muted">{{ _("Pages rendered with Jinja2, powered by Karu.") }}</p>
-  <div class="card">
-    <form method="post" action="/">
-      {{ csrf_field() }}
-      {% set problem = error("name") %}
-      <label for="name">{{ _("Your name") }}</label>
-      <input id="name" name="name" value="{{ old('name') }}" autocomplete="name"\
+  <div class="start">
+    <section>
+      <h2>{{ _("Make it yours") }}</h2>
+      <ol class="steps">
+        <li>
+          <div>
+            <h3>{{ _("Change this page") }}</h3>
+            <p class="muted">{{ _("Save the file and load the page again.") }}</p>
+          </div>
+          <code>resources/views/pages/home.html</code>
+        </li>
+        <li>
+          <div>
+            <h3>{{ _("Add your first model") }}</h3>
+            <p class="muted">{{ _("With a migration, ready to run.") }}</p>
+          </div>
+          <code>uv run python main.py make:model -m Post</code>
+        </li>
+        <li>
+          <div>
+            <h3>{{ _("Run the tests") }}</h3>
+            <p class="muted">{{ _("They already pass. Keep it that way.") }}</p>
+          </div>
+          <code>uv run pytest</code>
+        </li>
+      </ol>
+    </section>
+    <section class="card">
+      <h2>{{ _("Try a form") }}</h2>
+      <p class="muted">{{ _("It posts to your server, which greets you on the next page.") }}</p>
+      <form method="post" action="/">
+        {{ csrf_field() }}
+        {% set problem = error("name") %}
+        <label for="name">{{ _("Your name") }}</label>
+        <input id="name" name="name" value="{{ old('name') }}" autocomplete="name"\
 {% if problem %} aria-invalid="true" aria-describedby="name-error" autofocus{% endif %}>
-      {% if problem %}<p class="field-error" id="name-error">{{ problem }}</p>{% endif %}
-      <button>{{ _("Say hello") }}</button>
-    </form>
+        {% if problem %}<p class="field-error" id="name-error">{{ problem }}</p>{% endif %}
+        <button>{{ _("Say hello") }}</button>
+      </form>
+    </section>
   </div>
 {% endblock %}
 """
@@ -383,7 +499,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    (await client.get("/ready")).assert_ok()\n'
         '    home = await client.as_browser().get("/")\n'
         "    home.assert_ok()\n"
-        '    home.assert_see("Welcome to")  # followed by APP_NAME\n'
+        '    home.assert_see("is up and running.")\n'
         "    home.assert_see('name=\"_token\"')\n"
         '    home.assert_dont_see(\'name="_token" value=""\')\n\n\n'
         "async def test_the_form_greets_a_visitor(client: TestClient) -> None:\n"

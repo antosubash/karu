@@ -10,6 +10,7 @@ export default function Create() {
   return (
     <AuthPage
       title={_("Forgot your password?")}
+      intro={_("Tell us your address, and we send you a link to choose a new one.")}
       links={<Link href="/login">{_("Back to the login")}</Link>}
     >
       <form

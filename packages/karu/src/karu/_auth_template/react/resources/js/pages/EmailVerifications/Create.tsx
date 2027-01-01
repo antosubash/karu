@@ -10,13 +10,11 @@ export default function Create({ email }: { email: string }) {
   return (
     <AuthPage
       title={_("Check your mail")}
+      intro={_("We sent a link to {email}. Open it to verify your address.", { email })}
       links={
         <LogoutButton className="inline-flex min-h-11 cursor-pointer items-center text-accent underline" />
       }
     >
-      <p className="m-0 wrap-anywhere text-ink-muted">
-        {_("We sent a link to {email}. Open it to verify your address.", { email })}
-      </p>
       <form
         onSubmit={(event) => {
           event.preventDefault();

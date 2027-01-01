@@ -1,9 +1,16 @@
 {% extends "layouts/auth.html" %}
-{% block heading %}{{ _("Check your mail") }}{% endblock %}
-{% block card %}
-  <p>{{ _("We sent a link to {email}. Open it to verify your address.", email=auth_user().email) }}</p>
+{% block title %}{{ _("Check your mail") }}{% endblock %}
+{% block lead %}{{ _("We sent a link to {email}. Open it to verify your address.", email=auth_user().email) }}{% endblock %}
+{% block form %}
   <form method="post" action="{{ route_path('verification.notice') }}">
     {{ csrf_field() }}
     <button>{{ _("Send it again") }}</button>
+  </form>
+{% endblock %}
+{% block links %}
+  <form method="post" data-pwa-logout action="{{ route_path('logout') }}">
+    {{ csrf_field() }}
+    {{ method_field("DELETE") }}
+    <button class="quiet">{{ _("Log out") }}</button>
   </form>
 {% endblock %}

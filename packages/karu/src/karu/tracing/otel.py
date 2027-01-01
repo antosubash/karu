@@ -263,6 +263,17 @@ class _ScrubbingSpan:
         self._span.update_name(_scrub_text(name, self._secret_keys))
 
 
+def _register_scrubbing_span_with_otel() -> Any | None:
+    """Register ``_ScrubbingSpan`` as a virtual ``opentelemetry.trace.Span`` subclass."""
+    try:
+        from opentelemetry import trace as otel_trace
+    except ImportError:
+        return None
+    if not issubclass(_ScrubbingSpan, otel_trace.Span):
+        otel_trace.Span.register(_ScrubbingSpan)
+    return otel_trace
+
+
 class _ScrubbingTracer:
     """Wraps an OpenTelemetry Tracer so spans started by third-party libraries scrub secrets."""
 
@@ -282,6 +293,7 @@ class _ScrubbingTracer:
         attributes: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> _ScrubbingSpan:
+        _register_scrubbing_span_with_otel()
         scrubbed_name = _scrub_text(name, self._secret_keys)
         scrubbed_attrs = _scrub_mapping(attributes, self._secret_keys)
         raw_span = self._tracer.start_span(
@@ -299,6 +311,7 @@ class _ScrubbingTracer:
         set_status_on_exception: bool = True,
         **kwargs: Any,
     ) -> Any:
+        otel_trace = _register_scrubbing_span_with_otel()
         scrubbed_name = _scrub_text(name, self._secret_keys)
         scrubbed_attrs = _scrub_mapping(attributes, self._secret_keys)
         cm = self._tracer.start_as_current_span(
@@ -311,14 +324,26 @@ class _ScrubbingTracer:
         )
         with cm as raw_span:
             wrapped = _ScrubbingSpan(raw_span, self._secret_keys)
+            otel_context: Any = None
+            token: Any = None
+            if otel_trace is not None:
+                try:
+                    from opentelemetry import context as otel_context
+
+                    token = otel_context.attach(otel_trace.set_span_in_context(wrapped))
+                except ImportError:
+                    otel_context = None
             try:
                 yield wrapped
-            except BaseException as exc:
+            except Exception as exc:
                 if record_exception:
                     wrapped.record_exception(exc, escaped=True)
                 if set_status_on_exception:
                     _set_otel_error_status(raw_span, _scrub_text(str(exc), self._secret_keys))
                 raise
+            finally:
+                if otel_context is not None and token is not None:
+                    otel_context.detach(token)
 
 
 class _ScrubbingTracerProvider:

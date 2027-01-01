@@ -291,3 +291,55 @@ def test_push_device_cookie_requires_valid_hmac() -> None:
 def test_pydantic_secret_str_refused_in_json() -> None:
     with pytest.raises(TypeError, match="Refusing to serialize secret"):
         karu_json_dumps({"token": pydantic.SecretStr("top-secret")})
+
+
+def test_scrubbed_provider_attaches_wrapped_span_and_works_with_use_span() -> None:
+    import asyncio
+
+    otel_trace = pytest.importorskip("opentelemetry.trace")
+    sdk_trace = pytest.importorskip("opentelemetry.sdk.trace")
+    sdk_export = pytest.importorskip("opentelemetry.sdk.trace.export")
+    in_mem = pytest.importorskip("opentelemetry.sdk.trace.export.in_memory_span_exporter")
+
+    exporter = in_mem.InMemorySpanExporter()
+    raw_provider = sdk_trace.TracerProvider()
+    raw_provider.add_span_processor(sdk_export.SimpleSpanProcessor(exporter))
+    tracer = OTelTracer(provider=raw_provider, secret_keys=("api_key",))
+    scrubbed_tracer = tracer.scrubbed_provider().get_tracer("pydantic_ai")
+
+    # 1. get_current_span() inside start_as_current_span() must return the scrubbing wrapper
+    with scrubbed_tracer.start_as_current_span("agent.run"):
+        current = otel_trace.get_current_span()
+        current.set_attribute("api_key", "super-secret-value")
+        current.set_attribute("safe", "visible")
+        current.record_exception(RuntimeError("api_key=leak-via-current-span"))
+
+    # 2. opentelemetry.trace.use_span(start_span(...)) must recognize _ScrubbingSpan as a Span
+    manual_span = scrubbed_tracer.start_span("agent.durable")
+    assert isinstance(manual_span, otel_trace.Span)
+    with pytest.raises(RuntimeError), otel_trace.use_span(manual_span, end_on_exit=True):
+        raise RuntimeError("api_key=leak-via-use-span")
+
+    # 3. CancelledError (BaseException, not Exception) must not record an error status/event
+    with (
+        pytest.raises(asyncio.CancelledError),
+        scrubbed_tracer.start_as_current_span("agent.cancel"),
+    ):
+        raise asyncio.CancelledError
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 3
+
+    current_span_rec, durable_span_rec, cancel_span_rec = spans
+    assert current_span_rec.attributes is not None
+    assert current_span_rec.attributes["api_key"] == "[REDACTED]"
+    assert current_span_rec.attributes["safe"] == "visible"
+    assert current_span_rec.events
+    assert "leak-via-current-span" not in str(current_span_rec.events[0].attributes)
+
+    assert durable_span_rec.events
+    assert "leak-via-use-span" not in str(durable_span_rec.events[0].attributes)
+    assert "leak-via-use-span" not in (durable_span_rec.status.description or "")
+
+    assert not cancel_span_rec.events
+    assert cancel_span_rec.status.status_code != otel_trace.StatusCode.ERROR

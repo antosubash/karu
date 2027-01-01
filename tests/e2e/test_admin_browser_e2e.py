@@ -71,25 +71,29 @@ async def test_a_table_lines_up_with_its_headings(panel: tuple[str, Any]) -> Non
     assert await page.locator("tbody tr:first-child td").evaluate_all(starts) == headings
 
 
-async def test_a_phone_gets_margins_and_short_cards(panel: tuple[str, Any]) -> None:
+async def test_a_phone_gets_margins_and_short_rows(panel: tuple[str, Any]) -> None:
     url, page = panel
     await page.set_viewport_size({"width": 390, "height": 844})
     await page.goto(f"{url}/data/notes")
 
     width = await page.evaluate("document.documentElement.scrollWidth")
     assert width == 390
-    assert (await page.locator(".menu-toggle").bounding_box())["x"] >= 16
-    for selector in ("h1", "tbody tr"):
+    more = await page.locator(".bar").get_by_role("button", name="More").bounding_box()
+    assert more["height"] >= 44
+    for selector in ("h1", ".rows"):
         box = await page.locator(selector).first.bounding_box()
         assert box["x"] >= 16
         assert box["x"] + box["width"] <= 390 - 16
 
-    card = page.locator("tbody tr").filter(has_text="Second")
-    assert await card.get_by_role("link").first.is_visible()
-    link = await card.get_by_role("link").first.bounding_box()
-    assert link["height"] >= 44
-    assert await card.locator(".empty").count() == 1
-    assert not await card.locator(".empty").is_visible()
+    row = page.locator("tbody tr").filter(has_text="Second")
+    assert await row.get_by_role("link").first.is_visible()
+    box = await row.bounding_box()
+    assert box["height"] >= 44
+    assert await row.locator(".empty").count() == 1
+    assert not await row.locator(".empty").is_visible()
+    # The whole row opens the record.
+    await page.mouse.click(box["x"] + box["width"] - 8, box["y"] + box["height"] - 8)
+    await page.wait_for_url(f"{url}/data/notes/show/*")
 
 
 async def test_the_edit_form_shows_its_fields(panel: tuple[str, Any]) -> None:

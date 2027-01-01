@@ -1,0 +1,55 @@
+name: Framework feature or hook request
+description: Propose a missing core framework primitive or extension hook in Karu
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Core vs. Contrib:** `karu` is the core framework (spine, foundational primitives, and general-purpose extension hooks). Everything feature-specific or domain-specific belongs in [antosubash/karu-contrib](https://github.com/antosubash/karu-contrib).
+
+        Use this template when something is genuinely missing in the framework itself.
+
+  - type: textarea
+    id: missing
+    attributes:
+      label: What is missing in the framework?
+      description: Describe the core primitive, lifecycle event, or extension hook that Karu currently lacks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: why_core
+    attributes:
+      label: Why does this belong in karu core (and not karu-contrib or app code)?
+      description: Explain why this cannot live in karu-contrib or an application (e.g., it needs UnitScope/ASGI/ORM lifecycle access, or it is a general-purpose primitive/hook needed across multiple apps or contrib modules).
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_api
+    attributes:
+      label: Proposed public API or hook
+      description: Sketch the desired API, method signature, event, or configuration option.
+      placeholder: |
+        ```python
+        # Example usage from an app or karu-contrib module
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What workarounds or contrib/app-level approaches did you consider, and why were they insufficient?
+    validations:
+      required: true
+
+  - type: input
+    id: context
+    attributes:
+      label: Related karu-contrib module or app use case (optional)
+      placeholder: e.g. karu_contrib.monitor, karu_contrib.ml, or my app
+    validations:
+      required: false

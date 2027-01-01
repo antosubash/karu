@@ -55,6 +55,40 @@ Let apps use the package's own API. Do not wrap it only to rename it. Record eac
 | `http-ece` | Extra `karu[push]` | The encryption of push messages (RFC 8188 and 8291), by the author of the RFCs. It needs only `cryptography`. `pywebpush`, which builds on it, brings `aiohttp` and `requests`, and Karu has an HTTP client |
 | `standardwebhooks` | Extra `karu[webhooks]` | Signing and checking webhooks as [Standard Webhooks](https://www.standardwebhooks.com/) describes, which receivers can check with any such library. It brings no packages of its own. Apps call it directly, so Karu has no code for it |
 
+## Core vs. Contrib
+
+Karu is split across two repositories with a strict boundary: **`karu` is the framework; `karu-contrib` holds everything feature-specific or domain-specific.**
+
+### What belongs in `karu` (core framework)
+
+- **The spine:** `App`, `Options`, `Package`, `Registrar`, `UnitScope`, fail-fast startup validation, CLI, and `karu.testing` fakes and contracts.
+- **Foundational web and infrastructure primitives:** HTTP/ASGI/WebSockets, routing, middleware, sessions, auth, validation, views, Inertia, i18n, DB/ORM/migrations, cache, queues, schedule, storage, mail, broadcast, search, workflows, feature flags, runtime settings, audit trail, PWA, metrics/OTel, `karu[ai]`, and `karu.verify`.
+- **General-purpose extension hooks:** lifecycle events (`CacheEvent`, `MailSent`, `HttpRequestFinished`, etc.), `Registrar.readiness_check()`, and `contract_package()`.
+- **Framework repo fixtures and scaffolding:** `starter/`, `karu new` templates and `make:*` generators (which may wire optional flags to `karu-contrib[...]`), core benchmarks, and bundled framework docs.
+
+Core never ships opinionated domain UIs or domain-specific tables (such as admin panels, CMS collections, page builders, team management, or activity inspector UIs), and never imports `karu_contrib` at runtime.
+
+### What belongs in `karu-contrib` (feature- and domain-specific modules)
+
+- Everything **feature-specific or domain-specific** shipped as an opt-in `Package` (`admin`, `content`, `ml`, `monitor`, `pages`, `teams`, and future vertical modules).
+- Anything that ships its own **opinionated UI pages, routes, templates, CSS, or domain tables**, or can be added/removed via `Options(packages=(...,))` and a `karu-contrib[<extra>]` dependency.
+- Every contrib module uses **only `karu`'s public API** (never `karu._*`), lives isolated under `src/karu_contrib/<module>/`, is never eagerly imported by `karu_contrib/__init__.py`, passes `contract_package()`, and depends on a compatible `karu>=X.Y.Z` range.
+
+### When something is missing in the framework
+
+If building a contrib module or an app reveals a missing capability in `karu`, **do not** work around it with private `karu._*` imports or duplicate framework plumbing inside `karu-contrib`. Instead, open a **Framework Feature / Hook Request** issue on `antosubash/karu` explaining:
+
+1. What is missing in the framework;
+2. Why it belongs in `karu` core rather than `karu-contrib` or app code (for example, it needs `UnitScope`, ASGI, or ORM lifecycle access, or is a general-purpose hook/primitive needed across apps and packages);
+3. The proposed public API or hook shape.
+
+Add the general-purpose primitive or hook to `karu` first, then build the feature- or domain-specific module on top of it in `karu-contrib`.
+
+### What belongs in neither repository
+
+- **Product-specific business logic or custom UIs** belong in the application (`app/`).
+- **Outside SaaS or vendor integrations** stay out of both repositories (see [Scope](implementation-plan.md#scope)); apps or third-party packages integrate them directly using Karu's primitives.
+
 ## Application conventions
 
 - **Resource handlers.** One module per resource, with `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy`. When an operation does not fit, add a sub-resource, not a new verb: publishing a post is `published_posts.store`.

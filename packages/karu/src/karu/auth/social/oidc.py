@@ -88,6 +88,27 @@ def _lookup_claim(data: Mapping[str, Any], path: str) -> Any:
     return current
 
 
+def _unset_claim(data: dict[str, Any], path: str) -> None:
+    if path in data:
+        data.pop(path, None)
+        return
+    if "." not in path:
+        return
+    parts = path.split(".")
+    current: Any = data
+    for part in parts[:-1]:
+        if not isinstance(current, Mapping) or part not in current:
+            return
+        if not isinstance(current[part], Mapping):
+            return
+        copied = dict(current[part])
+        if isinstance(current, dict):
+            current[part] = copied
+        current = copied
+    if isinstance(current, dict):
+        current.pop(parts[-1], None)
+
+
 def _validate_discovered_url(
     payload: Mapping[str, Any],
     field: str,
@@ -151,6 +172,8 @@ class OIDCProvider(OAuthProvider):
             or discovery_ttl <= 0
         ):
             raise ValueError("OIDC discovery_ttl must be a positive finite number.")
+        if isinstance(scopes, (str, bytes)):
+            raise TypeError("OIDC scopes must be a sequence of scope names, not a bare string.")
 
         resolved_scopes = tuple(scopes)
         resolved_config = self._resolve_init_config(
@@ -360,9 +383,18 @@ class OIDCProvider(OAuthProvider):
                 userinfo = await self._fetch_userinfo_from(client, doc.userinfo_endpoint)
             except self._authlib.OAuthError as exc:
                 raise OAuthError("OAuth client can't use the access token it was given.") from exc
-            if userinfo.get("sub", claims["sub"]) != claims["sub"]:
+            if userinfo.get("sub") != claims["sub"]:
                 raise OAuthError("OAuth userinfo response is about a different user.")
             profile = {**claims, **userinfo, "sub": claims["sub"]}
+            email_claim = self._claim_map.get("email", "email")
+            email_verified_claim = self._claim_map.get("email_verified", "email_verified")
+            userinfo_email = _lookup_claim(userinfo, email_claim)
+            if (
+                userinfo_email is not None
+                and userinfo_email != _lookup_claim(claims, email_claim)
+                and _lookup_claim(userinfo, email_verified_claim) is None
+            ):
+                _unset_claim(profile, email_verified_claim)
 
         user = self._parse_user(profile, token)
         if not user.id:

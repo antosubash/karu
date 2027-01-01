@@ -534,6 +534,96 @@ async def test_oidc_rejects_userinfo_sub_mismatch() -> None:
             assert "different user" in cb.text
 
 
+async def test_oidc_rejects_userinfo_missing_sub() -> None:
+    provider = OIDCProvider(
+        issuer=ISSUER,
+        client_id="my-client",
+        client_secret="sec",
+        redirect_uri=REDIRECT_URI,
+    )
+    nonces: list[str] = []
+
+    async with _make_client(provider) as client:
+        with client.fake_http() as fake:
+            fake.prevent_stray_requests()
+            fake.fake(DISCOVERY_URL, HttpFake.response(json=_discovery()))
+            fake.fake(JWKS_URL, HttpFake.response(json=_jwks(SIGNING_KEY)))
+            fake.fake(
+                TOKEN_URL,
+                lambda _req: HttpFake.response(
+                    json={"access_token": "acc", "id_token": _sign_id_token(nonces[-1])}
+                ),
+            )
+            fake.fake(USERINFO_URL, HttpFake.response(json={"email": "ada@example.test"}))
+
+            start = await client.get("/start")
+            query = parse_qs(urlsplit(start.headers["location"]).query)
+            nonces.append(query["nonce"][0])
+            cb = await client.get("/callback", params={"code": "c1", "state": query["state"][0]})
+            cb.assert_status(400)
+            assert "different user" in cb.text
+
+
+@pytest.mark.parametrize(
+    ("claim_map", "id_claims", "userinfo"),
+    [
+        (
+            None,
+            {"email": "verified@example.test", "email_verified": True},
+            {"sub": "user-123", "email": "unverified@example.test"},
+        ),
+        (
+            {"email": "mail", "email_verified": "mail_verified"},
+            {"mail": "verified@example.test", "mail_verified": True},
+            {"sub": "user-123", "mail": "unverified@example.test"},
+        ),
+        (
+            {"email": "contact.email", "email_verified": "contact.verified"},
+            {"contact": {"email": "verified@example.test", "verified": True}},
+            {"sub": "user-123", "contact": {"email": "unverified@example.test"}},
+        ),
+    ],
+)
+async def test_oidc_drops_stale_email_verified_when_userinfo_overrides_email(
+    claim_map: dict[str, str] | None,
+    id_claims: dict[str, Any],
+    userinfo: dict[str, Any],
+) -> None:
+    provider = OIDCProvider(
+        issuer=ISSUER,
+        client_id="my-client",
+        client_secret="sec",
+        redirect_uri=REDIRECT_URI,
+        claim_map=claim_map,
+    )
+    nonces: list[str] = []
+
+    async with _make_client(provider) as client:
+        with client.fake_http() as fake:
+            fake.prevent_stray_requests()
+            fake.fake(DISCOVERY_URL, HttpFake.response(json=_discovery()))
+            fake.fake(JWKS_URL, HttpFake.response(json=_jwks(SIGNING_KEY)))
+            fake.fake(
+                TOKEN_URL,
+                lambda _req: HttpFake.response(
+                    json={
+                        "access_token": "acc",
+                        "id_token": _sign_id_token(nonces[-1], **id_claims),
+                    }
+                ),
+            )
+            fake.fake(USERINFO_URL, HttpFake.response(json=userinfo))
+
+            start = await client.get("/start")
+            query = parse_qs(urlsplit(start.headers["location"]).query)
+            nonces.append(query["nonce"][0])
+            cb = await client.get("/callback", params={"code": "c1", "state": query["state"][0]})
+            cb.assert_ok()
+            body = cb.json()
+            assert body["email"] == "unverified@example.test"
+            assert body["email_verified"] is None
+
+
 # ---------------------------------------------------------------------------
 # Configurable claim mapping (flat, namespaced URL, and nested dot-paths)
 # ---------------------------------------------------------------------------
@@ -682,6 +772,12 @@ async def test_oidc_logout_url_without_end_session_endpoint_raises() -> None:
 def test_oidc_init_rejects_invalid_arguments(kwargs: Mapping[str, Any]) -> None:
     with pytest.raises(ValueError):
         OIDCProvider(**kwargs)
+
+
+@pytest.mark.parametrize("bad_scopes", ["openid email", b"openid"])
+def test_oidc_rejects_bare_string_scopes(bad_scopes: Any) -> None:
+    with pytest.raises(TypeError, match="not a bare string"):
+        OIDCProvider(ISSUER, "cid", "sec", scopes=bad_scopes)
 
 
 def test_oidc_allow_http_for_testing_and_config_object() -> None:

@@ -314,3 +314,51 @@ def warn_risky_settings(app: Any) -> None:
         return
     for event, detail in _risks(app):
         log_app_warning(app.logger, event, detail)
+
+
+_BUILTIN_AI_STORES = frozenset({"memory", "database"})
+
+
+def validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
+    """Validate AI conversation store, timeout, model, and embedding model settings at boot."""
+    if opts.ai_conversation_store is None:
+        store = cfg.ai.conversation_store
+        if store not in _BUILTIN_AI_STORES:
+            errors.append(
+                ValueError(
+                    f"Unsupported AI_CONVERSATION_STORE: {store!r}. "
+                    f"Use one of: {', '.join(sorted(_BUILTIN_AI_STORES))}."
+                )
+            )
+    if not 0 <= cfg.ai.timeout < float("inf"):
+        errors.append(ValueError(f"AI_TIMEOUT must be 0 or more seconds, got {cfg.ai.timeout}."))
+    if isinstance(opts.ai_model, str):
+        setting, model = "Options.ai_model", opts.ai_model.strip()
+    else:
+        setting, model = "AI_MODEL", str(cfg.ai.model).strip() if opts.ai_model is None else ""
+    if isinstance(opts.ai_embedding_model, str):
+        emb_setting, emb_model = "Options.ai_embedding_model", opts.ai_embedding_model.strip()
+    else:
+        emb_setting = "AI_EMBEDDING_MODEL"
+        emb_model = str(cfg.ai.embedding_model).strip() if opts.ai_embedding_model is None else ""
+    if not model and not emb_model:
+        return
+    import importlib.util
+
+    has_pydantic_ai = importlib.util.find_spec("pydantic_ai") is not None
+    if model:
+        if not has_pydantic_ai:
+            errors.append(ValueError(f"{setting} is set, but `karu[ai]` is not installed."))
+        elif model != "test":
+            from karu.ai.providers import check_model_name
+
+            if problem := check_model_name(model):
+                errors.append(ValueError(f"{setting} {problem}"))
+    if emb_model:
+        if not has_pydantic_ai:
+            errors.append(ValueError(f"{emb_setting} is set, but `karu[ai]` is not installed."))
+        elif emb_model != "test":
+            from karu.ai.providers import check_embedding_model_name
+
+            if problem := check_embedding_model_name(emb_model):
+                errors.append(ValueError(f"{emb_setting} {problem}"))

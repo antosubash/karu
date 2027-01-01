@@ -12,7 +12,7 @@ uv run python main.py docs:search "workflow"
 uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 ```
 
-Read `async-and-operations.md`, `workflows.md`, and `integrations-and-io.md` inside `docs_dir()` (`karu.docs`). For AI agents see `ai-agents`; for WebSockets/broadcasting see `realtime-and-broadcasting`; for `karu-admin` setup see `cli-and-reference.md`.
+Read `async-and-operations.md`, `workflows.md`, and `integrations-and-io.md` inside `docs_dir()` (`karu.docs`). For AI agents see `ai-agents`; for WebSockets/broadcasting see `realtime-and-broadcasting`; for `karu-contrib[admin]` setup see `cli-and-reference.md`.
 
 ## Events (`karu.event`) & Tasks/Ticks (`karu.task`)
 
@@ -50,9 +50,9 @@ class SendWelcomeEmail:
 
 Requires `karu[schedule]` (`croniter`) for cron expressions. Register via `Options(schedule=fn)` or `registrar.schedule(fn)`:
 
-- `s.command(...)`, `s.job(...)`, `s.call(...)` with `timezone("Europe/London")` (default `APP_TIMEZONE`), `cron`, `every_minute`, `every_five_minutes`, `hourly`, `daily`, `daily_at`, `weekly`, `monthly`, `weekdays`, `weekends`, `between`, `when`, `skip` (sync or async), `without_overlapping`, `on_one_server`. Give a function that is scheduled twice a `name(...)` each. A task may overlap itself unless it has `without_overlapping`.
+- `s.command(...)`, `s.job(...)`, `s.call(...)` with `timezone("Europe/London")` (default `AppConfig.timezone`), `cron`, `every_minute`, `every_five_minutes`, `hourly`, `daily`, `daily_at`, `weekly`, `monthly`, `weekdays`, `weekends`, `between`, `when`, `skip` (sync or async), `without_overlapping`, `on_one_server`. Give a function that is scheduled twice a `name(...)` each. A task may overlap itself unless it has `without_overlapping`.
 - Commands: `schedule:list`, `schedule:run` (prints DONE/FAIL/skip reason per task; exits 1 if a task failed), `schedule:work [--interval=<sec>] [--quiet]`.
-- Dates: `karu.dates.now()` is UTC; `today()`, `local()`, `is_today()`, `start_of_day()`/`end_of_day()` use `APP_TIMEZONE` (pass `tz=` to override).
+- Dates: `karu.dates.now()` is UTC; `today()`, `local()`, `is_today()`, `start_of_day()`/`end_of_day()` use `AppConfig.timezone` (pass `tz=` to override).
 
 ## Storage (`karu.storage`)
 

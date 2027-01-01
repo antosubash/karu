@@ -45,6 +45,9 @@ async def test_white_text_is_readable_on_the_deep_shade_of_any_accent(
     await page.set_content(_PAGE.format(css=css))
     text, behind = await page.locator("#deep").evaluate(HEX_COLORS, ["color", "backgroundColor"])
     assert contrast_ratio(text, behind) >= 7
+    # An accent with transparency gives an opaque shade: "/" comes before the alpha of a color.
+    shade = await page.locator("#deep").evaluate("el => getComputedStyle(el).backgroundColor")
+    assert "/" not in shade
 
 
 @pytest.mark.parametrize("with_kolam", [True, False])

@@ -16,8 +16,15 @@ from typing import Any
 
 import httpx2
 import pytest
-from browser_helpers import BUTTON_WITH_ANOTHER_ACCENT, assert_mobile_first, is_ci, under_a_notch
+from browser_helpers import (
+    BUTTON_WITH_ANOTHER_ACCENT,
+    HEX_COLORS,
+    assert_mobile_first,
+    is_ci,
+    under_a_notch,
+)
 
+from karu.docs import read_doc
 from karu.scaffold import scaffold_app
 
 STARTER = Path(__file__).resolve().parents[2] / "starter"
@@ -694,4 +701,46 @@ async def test_a_react_app_keeps_the_keyboard_focus(
         await page.get_by_role("link", name="Forgot your password?").focus()
         await page.keyboard.press("Enter")
         await focused("H1 Forgot your password?")
+    assert not page_errors
+
+
+def _follow_the_theme_guide(target: Path, style_sheet: str) -> None:
+    """Steps 1 and 2 of `custom-theme.md`, with the panel in another color and no drawing."""
+    guide = read_doc("custom-theme.md")
+    theme, brand, *_ = re.findall(r"^```python\n(.*?)^```", guide, re.DOTALL | re.MULTILINE)
+    (target / "app" / "theme.py").write_text(theme, encoding="utf-8")
+    bootstrap = target / "app" / "bootstrap.py"
+    source = bootstrap.read_text(encoding="utf-8")
+    source = source.replace("\ndef create_options(", f"\n{brand}\n\ndef create_options(")
+    source = source.replace("        env=env,\n", "        env=env,\n        brand=_brand,\n")
+    bootstrap.write_text(source, encoding="utf-8")
+    panel, drawing = re.findall(r"^```css\n(:root.*?)^```", guide, re.DOTALL | re.MULTILINE)[:2]
+    with (target / style_sheet).open("a", encoding="utf-8") as sheet:
+        sheet.write(f"\n{panel}\n{drawing}")
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("ssr", [False, True], ids=["react", "ssr"])
+async def test_a_theme_of_your_own_as_in_the_guide(
+    tmp_path: Path, browser_page: BrowserPage, ssr: bool
+) -> None:
+    target = scaffold_app("clinic", dest_dir=tmp_path, ssr=ssr)
+    _follow_the_theme_guide(target, "public/css/app.css" if ssr else "resources/css/app.css")
+    if not ssr:
+        await asyncio.to_thread(_build_react, target)
+    await asyncio.to_thread(_run, target, sys.executable, "main.py", "migrate")
+    page, _, page_errors = browser_page
+    button = page.get_by_role("button", name="Say hello")
+    banner = page.get_by_role("banner")
+    async with _served(target) as (url, _output):
+        for mode, accent, panel, text in (
+            ("light", "#7a2e8a", "#f2ebf4", "#23162a"),
+            ("dark", "#dba6e8", "#2a212e", "#f3ecf5"),
+        ):
+            await page.emulate_media(color_scheme=mode)
+            await page.goto(url)
+            assert await button.evaluate(HEX_COLORS, ["backgroundColor"]) == [accent]
+            assert await banner.evaluate(HEX_COLORS, ["backgroundColor", "color"]) == [panel, text]
+        drawing = "e => getComputedStyle(e).getPropertyValue('--karu-kolam')"
+        assert "linear-gradient" in await banner.evaluate(drawing)
     assert not page_errors

@@ -42,6 +42,7 @@ EXPECTED_DOCS = (
     "async-and-operations.md",
     "authentication.md",
     "cli-and-reference.md",
+    "custom-theme.md",
     "database-and-migrations.md",
     "deployment-and-observability.md",
     "documentation.md",

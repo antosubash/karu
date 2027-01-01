@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -11,7 +10,7 @@ from pydantic_ai.capabilities import AbstractCapability
 
 from karu import dates
 from karu._internal.scope import require_app
-from karu.ai._support import AIError
+from karu.ai._support import AIError, AIUsageRecorded
 from karu.event import dispatch
 
 if TYPE_CHECKING:
@@ -19,19 +18,6 @@ if TYPE_CHECKING:
     from pydantic_ai.agent import AgentRunResult
 
 __all__ = ["AIUsageRecorded", "TokenBudget", "TokenBudgetExceededError"]
-
-
-@dataclass(frozen=True, slots=True)
-class AIUsageRecorded:
-    """Dispatched after an agent run completes under ``TokenBudget`` (no prompts or secrets)."""
-
-    agent: str
-    model: str
-    scope: str
-    input_tokens: int
-    output_tokens: int
-    total_tokens: int
-    recorded_at: datetime
 
 
 class TokenBudgetExceededError(AIError):

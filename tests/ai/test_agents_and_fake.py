@@ -363,8 +363,11 @@ def test_missing_extra_says_what_to_install() -> None:
 import sys
 sys.modules["pydantic_ai"] = None
 from karu import App, Options, ai
+from karu.ai import AIUsageRecorded
 from karu.config.env import read_testing_env
+assert AIUsageRecorded.__name__ == "AIUsageRecorded"
 app = App(Options(env=read_testing_env()))
+app.events.listen(AIUsageRecorded, lambda _: None)
 import asyncio, datetime
 for use in (
     lambda: ai.Karu,

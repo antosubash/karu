@@ -22,6 +22,7 @@ class RunCompleted:
 
     run_id: str
     workflow_name: str
+    duration_ms: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +32,7 @@ class RunFailed:
     run_id: str
     workflow_name: str
     error: str
+    duration_ms: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,14 +42,23 @@ class RunCancelled:
     run_id: str
     workflow_name: str
     reason: str | None = None
+    duration_ms: float | None = None
+
+
+def _duration_ms(run: WorkflowRun) -> float | None:
+    if run.completed_at is None:
+        return None
+    elapsed = (run.completed_at - run.created_at).total_seconds() * 1000.0
+    return round(max(0.0, elapsed), 2)
 
 
 def _event_for(run: WorkflowRun) -> RunCompleted | RunFailed | RunCancelled:
+    duration_ms = _duration_ms(run)
     if run.status == "completed":
-        return RunCompleted(run.id, run.name)
+        return RunCompleted(run.id, run.name, duration_ms=duration_ms)
     if run.status == "failed":
-        return RunFailed(run.id, run.name, run.error or "")
-    return RunCancelled(run.id, run.name, run.error)
+        return RunFailed(run.id, run.name, run.error or "", duration_ms=duration_ms)
+    return RunCancelled(run.id, run.name, run.error, duration_ms=duration_ms)
 
 
 async def once_committed(fn: Callable[[], Awaitable[None]]) -> None:

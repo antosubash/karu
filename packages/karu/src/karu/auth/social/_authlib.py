@@ -55,17 +55,22 @@ def authorization_url(
 
 
 class SigningKeys:
-    """The keys a provider signs id_tokens with, kept for an hour or until none of them fits."""
+    """The keys a provider signs id_tokens with, kept for max_age or until none of them fits."""
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, *, max_age: float = _KEYS_MAX_AGE) -> None:
         self._url = url
+        self._max_age = float(max_age)
         self._keys: list[Key] = []
         self._fetched_at = 0.0
+
+    @property
+    def url(self) -> str:
+        return self._url
 
     async def decode(self, client: httpx2.AsyncClient, id_token: str, now: float) -> jwt.Token:
         """Return the token if one of the provider's keys signed it."""
         # The age limit drops a key that the provider has withdrawn.
-        if self._keys and now - self._fetched_at < _KEYS_MAX_AGE:
+        if self._keys and now - self._fetched_at < self._max_age:
             # Providers replace their keys every few weeks, not all under a new id.
             with contextlib.suppress(JoseError):
                 return self._decode(id_token)

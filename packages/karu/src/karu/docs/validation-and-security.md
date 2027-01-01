@@ -480,10 +480,15 @@ def register(r: Registrar) -> None:
 
 Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` and access via `app.social`:
 
-- Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`.
-- Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.
-- `OAuthProvider` automatically routes outbound token/userinfo requests through an active `HttpFake` when `transport=None`.
+- Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`, `OIDCProvider`.
+- Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `OIDCDiscovery`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.
+- `OAuthProvider` automatically routes outbound discovery, JWKS, token, and userinfo requests through an active `HttpFake` (`client.fake_http()`) when `transport=None`.
 - `OAuthError` uses HTTP `400` by contract (including state/replay/binding mismatches); catch `OAuthError` and re-raise `karu.web.ForbiddenError` if you want `403`.
 - Link accounts by provider name and `SocialUser.id`, not by email. If you do match by email, require `email_verified`: it is `True` only when the provider confirmed the address. The account in your app must have a verified address too (`has_verified_email()`), because anyone can sign up with an address that isn't theirs. For an account without one, ask the person to log in with its password first, or to reset it. It is always `False` for Microsoft, where an organization's administrator can enter any address. `SocialUser.claims["tid"]` tells you which organization the person comes from.
-- A provider's `id_token` is checked every time: its signature against the provider's published keys, then its issuer, audience, expiry and nonce. `GoogleProvider` and `MicrosoftProvider` need no setup for this.
+- A provider's `id_token` is checked every time: its signature against the provider's published keys, then its issuer, audience, expiry and nonce. `GoogleProvider`, `MicrosoftProvider`, and `OIDCProvider` need no extra setup for this.
+- **`OIDCProvider`** connects to any standards-compliant OpenID Connect provider (Keycloak, Auth0, Okta, Authentik, Microsoft Entra single-tenant, self-hosted IdPs) from its HTTPS `issuer` URL:
+  - Fetches and caches `{issuer}/.well-known/openid-configuration` (verifying exact `issuer` match per OIDC Discovery 1.0 §4.3) and JWKS per provider instance for `discovery_ttl` seconds (default `3600.0`).
+  - `await provider.redirect(request)` and `await provider.user(request)` are async; pass `claim_map=` to remap `id`/`sub`, `email`, `email_verified`, `name`, `avatar`/`picture`, or custom attributes (including nested dot-paths such as `{"roles": "realm_access.roles"}`) into `SocialUser` / `SocialUser.raw`.
+  - Set `fetch_userinfo=False` (or omit `userinfo_endpoint` in discovery) to build `SocialUser` from verified ID token claims alone.
+  - Call `await provider.logout_url(id_token_hint=..., post_logout_redirect_uri=..., state=...)` for RP-initiated logout when the provider advertises `end_session_endpoint`.
 - Your own `OAuthProvider` subclass sets `authorize_url`, `token_url` and `userinfo_url`. If the provider returns an `id_token`, also set `jwks_url` and `issuers`, or the login is refused. `RS256` and `ES256` signatures are accepted.

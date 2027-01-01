@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.12] - 2027-01-01
+
 ### Changed
 
 - **Contrib packages extracted to `karu-contrib`:** moved `karu-admin`, `karu-content`, `karu-ml`, `karu-monitor`, `karu-pages`, and `karu-teams` out of this repository into [`antosubash/karu-contrib`](https://github.com/antosubash/karu-contrib) (a single `karu-contrib` distribution with per-module extras `karu-contrib[admin]`, `karu-contrib[content]`, `karu-contrib[ml]`, `karu-contrib[monitor]`, `karu-contrib[pages]`, `karu-contrib[teams]` under the `karu_contrib.*` namespace). Updated `karu new --admin` / `--teams`, `starter`, `contract_package()`, and the release workflow to publish only `karu`.
@@ -566,6 +568,7 @@ Earlier releases, up to 0.2.2, were removed. An app that requires one of them, s
 
 - The new package `karu-admin` adds a panel at `/admin` with its own sign-in for the app's users. Admins look through the app's models and add, change, delete and restore records. Those who run the app see what needs attention, act on failed jobs, scheduled tasks, caches, workflows and feature flags, and see who changed what. See its [README](https://github.com/antosubash/karu/blob/v0.0.1/packages/karu-admin/README.md).
 
+[0.0.12]: https://github.com/antosubash/karu/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/antosubash/karu/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/antosubash/karu/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/antosubash/karu/compare/v0.0.8...v0.0.9

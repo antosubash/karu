@@ -225,7 +225,7 @@ await settings.set(TRIAL_DAYS, 30)
 await settings.reset(TRIAL_DAYS)
 ```
 
-Passing the `Setting[T]` object preserves the value type for static type checkers; string keys (`await settings.get("billing.trial_days")`) are also accepted for dynamic lookups, the CLI, and admin panels. Set `SETTINGS_STORE=database` and include `settings_migration()` in `Options.migrations` to persist overrides across restarts and worker processes. Reading an unset setting returns its default without writing to the database. Use `settings:list`, `settings:set <key> <value>`, and `settings:reset <key>` from the CLI, or edit them in `karu-admin` at `/admin/settings`. In tests, use `with client.settings() as fake:`.
+Passing the `Setting[T]` object preserves the value type for static type checkers; string keys (`await settings.get("billing.trial_days")`) are also accepted for dynamic lookups, the CLI, and admin panels. Set `SETTINGS_STORE=database` and include `settings_migration()` in `Options.migrations` to persist overrides across restarts and worker processes. Reading an unset setting returns its default without writing to the database. Use `settings:list`, `settings:set <key> <value>`, and `settings:reset <key>` from the CLI, or edit them in `karu-contrib[admin]` at `/admin/settings`. In tests, use `with client.settings() as fake:`.
 
 ## Startup checks
 

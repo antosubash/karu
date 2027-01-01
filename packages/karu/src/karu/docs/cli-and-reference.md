@@ -119,7 +119,7 @@ uv run python main.py make:model Post author:User title body:text 'published_at?
 - Supported scalar types: `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date`, `time`, `datetime`, `enum`. A `string` column holds 255 characters.
 - `status:enum:draft,paid` writes a `StrEnum` class above the model, such as `OrderStatus`, and a text column for its values. `make:migration` writes only the column.
 - Model relation syntax: `author:User` creates `author_id` (indexed FK to `users`) and `author` relationship. Deleting a user with posts is refused (`on_delete="restrict"`); with `author:User?` their `author_id` becomes empty. Change the rule in the migration if the rows should go too.
-- `make:model --team` makes a model whose rows belong to a team of [karu-teams](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md): it gets `TeamOwned`, and its migration (with `-m`) a `team_id`.
+- `make:model --team` makes a model whose rows belong to a team of [karu-contrib[teams]](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md): it gets `TeamOwned`, and its migration (with `-m`) a `team_id`.
 - A length, precision and `unique` can't be given on the command line: set them in the migration.
 - Suffix `?` marks a nullable field (quote in shells that expand `?`).
 - Omitted types infer from suffix (`*_id` -> a relation to that model, with its foreign key, if the app has it, such as `user_id`, and else `string`, so that a `national_id` keeps its leading zeros, except `parent_id`, `owner_id` and `*_by_id`, which are `bigint`; `*_at` -> `datetime`, `*_on` -> `date`, `is_*` -> `bool`, `*_count` -> `int`, otherwise `string`).
@@ -186,19 +186,19 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 
 ## Admin Panel (`karu-admin`)
 
-`karu-admin` is a companion package (versioned alongside Karu) that adds a server-rendered admin panel at `/admin` with zero frontend build required — it works in React, SSR, and `--api` apps alike.
+`karu-contrib[admin]` (`karu_contrib.admin`) adds a server-rendered admin panel at `/admin` with zero frontend build required — it works in React, SSR, and `--api` apps alike.
 
 ### Installing and Wiring
 
 ```bash
-uv add karu-admin
+uv add "karu-contrib[admin]"
 ```
 
 ```python
 from karu import Options
 from karu.auth import ModelUsers
 from karu.validation import MaxLen, field
-from karu_admin import AdminPackage, Resource, anyone
+from karu_contrib.admin import AdminPackage, Resource, anyone
 
 options = Options(
     users=ModelUsers(User, remember_token_col="remember_token_hash"),
@@ -244,22 +244,22 @@ Your app, or another package, can add pages of its own with `AdminPackage(pages=
 
 The panel shows the records of all tenants of a model with `orm.TenantOwned`, so its `Resource` needs a `can_view` that only lets in the people who run the app.
 
-See `packages/karu-admin/README.md` for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
+See [the admin guide](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md) for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
 
 ## Page Builder (`karu-pages`)
 
-`karu-pages` is a companion package (versioned alongside Karu) that adds a drag-and-drop visual page builder and CMS at `/builder` and serves published pages at `/pages/{slug}` with zero frontend build required.
+`karu-contrib[pages]` (`karu_contrib.pages`) adds a drag-and-drop visual page builder and CMS at `/builder` and serves published pages at `/pages/{slug}` with zero frontend build required.
 
 ### Installing and Wiring
 
 ```bash
-uv add karu-pages
+uv add "karu-contrib[pages]"
 ```
 
 ```python
 from karu import Options
 from karu.auth import ModelUsers
-from karu_pages import PagesPackage
+from karu_contrib.pages import PagesPackage
 
 options = Options(
     users=ModelUsers(User, remember_token_col="remember_token_hash"),
@@ -271,7 +271,7 @@ options = Options(
 )
 ```
 
-`can_edit` gets the signed-in user. `is_staff` stands for a column of your own that no form can set. Whoever may edit can publish pages on your domain, add redirects and read what visitors sent through forms. `anyone` means every account, also one that just signed up, so use it only when nobody but your team can get an account. With karu-admin, `can_edit=karu_admin.is_member` lets in whoever `admin:grant` let in, so you need no column.
+`can_edit` gets the signed-in user. `is_staff` stands for a column of your own that no form can set. Whoever may edit can publish pages on your domain, add redirects and read what visitors sent through forms. `anyone` means every account, also one that just signed up, so use it only when nobody but your team can get an account. With `karu-contrib[admin]`, `can_edit=karu_contrib.admin.is_member` lets in whoever `admin:grant` let in, so you need no column.
 
 Create its tables (`pages`, `pages_snapshots`, `pages_redirects`, `pages_synced_blocks`, `pages_menus`, `pages_chrome`, `pages_media`, `pages_form_submissions`):
 
@@ -282,23 +282,23 @@ uv run python main.py migrate
 ### Key Features and Commands
 
 - **Visual builder & zero-JS public pages:** 22 built-in components (including responsive `navbar`, `footer`, and `site-menu`), reusable 2-level navigation menus, named site headers & footers with per-page overrides and multi-layer caching, strict CSP, automatic point-in-time snapshots, draft/publish lifecycle, redirects, synced sections, forms, media library, and sitemaps.
-- **Cross-package extensibility:** Other packages contribute custom components, vendor stylesheets, SVG icons, and presets via `karu_pages.extend(r)` (backed by `karu.builder(r, PageBuilder)`).
+- **Cross-package extensibility:** Other packages contribute custom components, vendor stylesheets, SVG icons, and presets via `karu_contrib.pages.extend(r)` (backed by `karu.builder(r, PageBuilder)`).
 - **Page Builder CLI commands:** `pages:list`, `pages:create`, `pages:publish`, `pages:unpublish`, `pages:export`, `pages:import [--dry-run] [--as-draft]`, `pages:snapshots`, `pages:snapshot`, `pages:rollback <id>`, `pages:schedule-run`.
 
-See `packages/karu-pages/README.md` for full options, custom components, client-rendered widgets, and lifecycle events.
+See [the pages guide](https://github.com/antosubash/karu-contrib/blob/main/docs/pages.md) for full options, custom components, client-rendered widgets, and lifecycle events.
 
 ## Content and Newsletter (`karu-content`)
 
-`karu-content` is a companion package (versioned alongside Karu) for articles, news and other collections of your own, with feeds and a self-hosted newsletter. Entries are written in Markdown or in the page builder, and can have translations. The studio is at `/content-studio`, and it needs no frontend build.
+`karu-contrib[content]` (`karu_contrib.content`) adds articles, news and other collections of your own, with feeds and a self-hosted newsletter. Entries are written in Markdown or in the page builder, and can have translations. The studio is at `/content-studio`, and it needs no frontend build.
 
 ```bash
-uv add karu-content
+uv add "karu-contrib[content]"
 ```
 
 ```python
 from karu import Options
 from karu.auth import ModelUsers
-from karu_content import Collection, ContentPackage
+from karu_contrib.content import Collection, ContentPackage
 
 options = Options(
     users=ModelUsers(User, remember_token_col="remember_token_hash"),
@@ -321,10 +321,10 @@ Names of collections and fields are translated where they are shown: mark them w
 
 Commands: `content:sync [path] [--prune]`, `content:entries`, `content:publish <collection> <slug>`, `content:schedule-run`, `content:snapshots`, `content:snapshot`, `content:rollback <id>`, `content:subscribers`, `content:send-issue <issue_id>`.
 
-See [its README](https://github.com/antosubash/karu/blob/main/packages/karu-content/README.md) (`docs:search` and `read_doc("karu-content.md")` once it is installed) for custom fields, Markdown files, languages, caching and the newsletter.
+See [the content guide](https://github.com/antosubash/karu-contrib/blob/main/docs/content.md) for custom fields, Markdown files, languages, caching and the newsletter.
 
 ## Teams and Roles (`karu-teams`)
 
-`karu-teams` is a companion package (versioned alongside Karu) that adds roles for the whole app, teams whose records other teams don't see, invitations by mail, and pages for members at `/teams`. `karu new --auth --teams` makes an app that has it. [Teams](validation-and-security.md#teams-karu-teams) says how to use it, and [its README](https://github.com/antosubash/karu/blob/main/packages/karu-teams/README.md) has every option.
+`karu-contrib[teams]` (`karu_contrib.teams`) adds roles for the whole app, teams whose records other teams don't see, invitations by mail, and pages for members at `/teams`. `karu new --auth --teams` makes an app that has it. [Teams](validation-and-security.md#teams-karu-teams) says how to use it, and [the teams guide](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md) has every option.
 
 Commands: `teams:grant <email> <role>`, `teams:revoke <email> <role>`, `teams:roles`, and `teams:prune-invitations [--days=<n>]`, which belongs on the schedule.

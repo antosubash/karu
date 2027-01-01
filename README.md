@@ -71,8 +71,8 @@ Options for `karu new`:
 
 - `--api` creates a JSON API and `--jinja` creates an app with Jinja2 pages. Neither needs Node.
 - `--auth` adds sign-up, login, email verification and password reset pages. It works with React and with `--jinja`.
-- `--admin` adds the admin panel of [`karu-admin`](packages/karu-admin/README.md) at `/admin`, in every kind of app. Let someone in with `python main.py admin:grant <email>`.
-- `--teams` adds teams, invitations and roles from [`karu-teams`](packages/karu-teams/README.md), with pages at `/teams`. It needs `--auth`, and doesn't work with `--api`, because an invitation opens a page.
+- `--admin` adds the admin panel of [`karu-contrib[admin]`](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md) at `/admin`, in every kind of app. Let someone in with `python main.py admin:grant <email>`.
+- `--teams` adds teams, invitations and roles from [`karu-contrib[teams]`](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md), with pages at `/teams`. It needs `--auth`, and doesn't work with `--api`, because an invitation opens a page.
 - `--db=postgres` uses PostgreSQL instead of SQLite, and `--redis` adds Redis.
 - `--no-git` skips `git init`, which otherwise runs unless the app is inside a repository already.
 - `--karu-source` sets where the app installs Karu from: `pypi`, a path to a Karu checkout, or `git+<url>[@<rev>]`.
@@ -100,12 +100,9 @@ The guides ship inside the package, so they match the version you have installed
 - [Storage, HTTP, webhooks, mail, notifications, feature flags and search](packages/karu/src/karu/docs/integrations-and-io.md)
 - [AI agents](packages/karu/src/karu/docs/ai.md)
 - [Deployment and observability](packages/karu/src/karu/docs/deployment-and-observability.md)
-- [CLI, generators, environment and admin reference](packages/karu/src/karu/docs/cli-and-reference.md)
+- [CLI, generators, environment and contrib reference](packages/karu/src/karu/docs/cli-and-reference.md)
 - [Testing](packages/karu/src/karu/docs/testing.md)
-- [Admin panel](packages/karu-admin/README.md), a separate package
-- [Content & newsletter](packages/karu-content/README.md), a separate package
-- [Page builder](packages/karu-pages/README.md), a separate package
-- [Teams, roles and permissions](packages/karu-teams/README.md), a separate package
+- [Official contrib modules (`karu-contrib`)](https://github.com/antosubash/karu-contrib) — `admin`, `content`, `ml`, `monitor`, `pages`, and `teams`
 
 ## Design
 
@@ -114,7 +111,7 @@ The guides ship inside the package, so they match the version you have installed
 - **All startup problems at once.** Wrong settings and conflicting routes stop the app before it takes a request, in one combined error.
 - **Testing is part of each feature.** Tests send requests through the real middleware and routes, and can control the clock.
 
-[`docs/principles.md`](docs/principles.md) explains the principles and where Karu differs from its inspiration. [`docs/implementation-plan.md`](docs/implementation-plan.md) says what is in scope and what isn't.
+[`docs/principles.md`](docs/principles.md) explains the principles, Core vs. Contrib boundaries, and where Karu differs from its inspiration. [`docs/architecture.md`](docs/architecture.md) records the scope, hybrid stack, and security invariants.
 
 ## Working on Karu
 
@@ -125,7 +122,7 @@ uv sync --frozen --dev
 pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build
 uv run ruff check .
 uv run ruff format --check .
-uv run ty check packages/karu/src packages/karu-admin packages/karu-content packages/karu-pages packages/karu-teams tests starter
+uv run ty check packages/karu/src tests starter
 uv run pytest
 ```
 

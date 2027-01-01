@@ -2,7 +2,7 @@
 
 **Karu** is a full-stack, async-first Python web framework (`requires-python >= 3.12`). It pairs a zero-global-state ASGI 3.0 application spine with bounded, battle-tested Python ecosystem engines.
 
-> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. Search them from the terminal with `karu docs:search <query>`, or inspect them from Python with `karu.docs.list_docs()`, `karu.docs.read_doc("documentation.md")`, and `karu.docs.search_docs("workflow")`. The search and `read_doc` also take the guides of the installed [companion packages](#installation-extras), such as `karu-content.md`.
+> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. Search them from the terminal with `karu docs:search <query>`, or inspect them from Python with `karu.docs.list_docs()`, `karu.docs.read_doc("documentation.md")`, and `karu.docs.search_docs("workflow")`. The search and `read_doc` also take the guide of the installed [`karu-contrib`](#installation-extras) package (`karu-contrib.md`).
 
 ## Find What You Need
 
@@ -62,7 +62,7 @@
 
 ### Operations, Reference & Testing
 18. [Deployment and Observability](deployment-and-observability.md) — multi-worker Uvicorn, process signals, production security checklist, `/up` & `/ready`, structured logging (`karu.log`), Prometheus metrics (`karu.metrics`), and OpenTelemetry tracing (`karu.tracing`).
-19. [CLI, Generators, Environment & Admin Reference](cli-and-reference.md) — every standalone/app CLI command, all 14 `make:*` generators, full `.env` variable tables, and the `karu-admin`, `karu-pages`, `karu-content` and `karu-teams` packages.
+19. [CLI, Generators, Environment & Contrib Reference](cli-and-reference.md) — every standalone/app CLI command, all 15 `make:*` generators, full `.env` variable tables, and the `karu-contrib` modules (`admin`, `pages`, `content`, `teams`).
 20. [Testing](testing.md) — `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `assert_query_count`, `TestResponse.assert_inertia()`, all 13 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
@@ -97,12 +97,14 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `wa
 | `karu[ai]` | `pydantic-ai-slim>=2.84,<3` | `karu.ai` agents and chat (add your provider, e.g. `pydantic-ai-slim[anthropic]`) |
 | `karu[otel]` | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` | Per-`App` OpenTelemetry `OTelTracer` and OTLP HTTP exporter |
 
-Companion packages:
+Official contrib modules live in the companion package [`karu-contrib`](https://github.com/antosubash/karu-contrib) (`karu_contrib.*`):
 
-- `karu-admin` adds a server-rendered `/admin` panel for models, operational monitoring ("needs attention", `admin:check`), failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
-- `karu-pages` adds a drag-and-drop visual page builder and CMS at `/builder` with automatic snapshots and environment sync (see [CLI and Reference](cli-and-reference.md#page-builder-karu-pages)).
-- `karu-content` adds collections such as articles and news, written in Markdown or in the page builder, with translations, feeds and a newsletter, at `/content-studio`. It brings `karu-pages` (see [CLI and Reference](cli-and-reference.md#content-and-newsletter-karu-content)).
-- `karu-teams` adds roles, teams whose records stay apart, invitations by mail and pages for members at `/teams` (see [Teams](validation-and-security.md#teams-karu-teams)).
+- `karu-contrib[admin]` adds a server-rendered `/admin` panel for models, operational monitoring ("needs attention", `admin:check`), failed jobs, schedules, workflows, cache, feature flags, and audit history (see [CLI and Reference](cli-and-reference.md#admin-panel-karu-admin)).
+- `karu-contrib[pages]` adds a drag-and-drop visual page builder and CMS at `/builder` with automatic snapshots and environment sync (see [CLI and Reference](cli-and-reference.md#page-builder-karu-pages)).
+- `karu-contrib[content]` adds collections such as articles and news, written in Markdown or in the page builder, with translations, feeds and a newsletter, at `/content-studio`. It includes `pages` (see [CLI and Reference](cli-and-reference.md#content-and-newsletter-karu-content)).
+- `karu-contrib[teams]` adds roles, teams whose records stay apart, invitations by mail and pages for members at `/teams` (see [Teams](validation-and-security.md#teams-karu-teams)).
+- `karu-contrib[monitor]` adds an in-app activity inspector and health monitor at `/monitor` (see [Deployment and Observability](deployment-and-observability.md)).
+- `karu-contrib[ml]` adds a zero-ML-dependency model serving spine (`ModelRegistry`, `InferencePool`, `MicroBatcher`, safe artifact staging).
 
 ## Quickstart
 
@@ -157,12 +159,12 @@ karu docs:search workflow
 
 ## Scope
 
-| Area | Included in Core | Companion / Optional |
+| Area | Included in Core | Optional Extra / `karu-contrib` |
 | --- | --- | --- |
-| Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `openapi`, `Routes` (`/up`, `/ready`), `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `metrics`, `tracing`, `crypt`, utilities | `karu[otel]`, `karu-admin` |
-| Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events), `pagination`, `factory`, `seed` | `karu[sqlite]`, `karu[postgres]`, `karu[db]` |
-| Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | `karu[redis]`, `karu[bcrypt]`, `karu[social]`, `karu-teams` |
-| Frontend & i18n | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), `i18n`, ASGI WebSockets, `karu.reverb` hub (`reverb:start`) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | `karu[i18n]`, `karu-pages`, `karu-content` |
+| Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `openapi`, `Routes` (`/up`, `/ready`), `middleware`, `urls`, `cookie`, `console`, `config`, `settings`, `log`, `metrics`, `tracing`, `verify`, `crypt`, utilities | `karu[otel]`, `karu-contrib[admin]`, `karu-contrib[monitor]` |
+| Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events), `audit`, `pagination`, `factory`, `seed` | `karu[sqlite]`, `karu[postgres]`, `karu[db]` |
+| Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | `karu[redis]`, `karu[bcrypt]`, `karu[social]`, `karu-contrib[teams]` |
+| Frontend & i18n | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `brand`, `pwa`, `inertia` v3 (+ SSR + `karu.inertia.live()`), `i18n`, ASGI WebSockets, `karu.reverb` hub (`reverb:start`) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | `karu[i18n]`, `karu-contrib[pages]`, `karu-contrib[content]` |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | `karu[schedule]`, `karu[redis]` |
-| Integrations & AI | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, rollouts, overrides), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | `karu[storage]`, `karu[mail]`, `karu[webhooks]`, `karu[push]`, `karu[ai]` |
+| Integrations & AI | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`), `notification`, `feature` (scoped feature flags, rollouts, overrides), `search` (`Null`, `Memory`, `Database`, `PgVector`, `search:*`), `ai` (Pydantic AI agents, chat, saved conversations) | `karu[storage]`, `karu[mail]`, `karu[webhooks]`, `karu[push]`, `karu[ai]`, `karu-contrib[ml]` |
 | Testing | `TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, `TestResponse.assert_inertia()`, 13 fakes (`AIFake`, `BroadcastFake`, `EventFake`, `FeatureFake`, `HttpFake`, `MailFake`, `NotificationFake`, `ProcessFake`, `PushFake`, `QueueFake`, `SearchFake`, `StorageFake`, `WorkflowFake`), `RecordingTracer`, `karu.testing.contracts` | `karu[testing]` |

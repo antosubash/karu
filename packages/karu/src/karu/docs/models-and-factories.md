@@ -278,7 +278,7 @@ options = Options(
 
 Changes are captured in two phases per session (`before_flush` snapshots diffs while attribute history is intact; `after_flush_postexec` resolves DB-assigned primary keys and writes entries in the same transaction) and record `entity_type`, `entity_id`, `action` (`create`, `update`, `soft_delete`, `restore`, `delete`), field diffs, `user_id`, `request_id`, and `created_at` from `karu.dates.now()`. Columns marked `info=orm.HIDDEN`, `EncryptedText`, `SecretStr`, `__audit_redact__`, `AuditConfig.redact_fields`, and `log_secret_keys` are recorded as `[REDACTED]`.
 
-Query history with `await karu.audit.list(...)` or `await karu.audit.for_entity(Article, article.id)`, prune old entries with `await karu.audit.prune_before(moment)`, temporarily suppress capture in the current async context with `with karu.audit.paused():`, and test with `with client.fake_audit() as fake:` (`AuditFake`) and `contract_audit_store`. When `karu-admin` is installed and auditing is enabled, operators can browse and filter entries at `/admin/audit`.
+Query history with `await karu.audit.list(...)` or `await karu.audit.for_entity(Article, article.id)`, prune old entries with `await karu.audit.prune_before(moment)`, temporarily suppress capture in the current async context with `with karu.audit.paused():`, and test with `with client.fake_audit() as fake:` (`AuditFake`) and `contract_audit_store`. When `karu-contrib[admin]` is installed and auditing is enabled, operators can browse and filter entries at `/admin/audit`.
 
 ## Testing with `RefreshDatabase`
 

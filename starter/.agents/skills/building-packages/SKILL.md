@@ -55,6 +55,7 @@ karu-announcements/
 - Let other packages extend yours cleanly with `karu.builder(r, ...)` (order-independent, conflict-safe at boot).
 - `r.errors(Errors(report=..., render=...))` composes across packages and the app: every `report` hook runs isolated, and `render` hooks run app-first then packages in registration order until one returns a `Response`.
 - Put text that a person reads through `gettext`, ship `locales/`, and add it with `r.translations(...)`. An app can translate it again.
+- If the package ships a UI (`views/` or CSS/JS assets), build it mobile-first (phone-first base CSS scaled up with `min-width` breakpoints, `<meta name="viewport">`, zero horizontal overflow at `390×844` and `320×640`, `>= 44px` primary touch targets, responsive tables/toolbars) and cover it with mobile-viewport Playwright E2E tests (and `r.verify_scenarios(...)` where applicable).
 - Need `karu>=` the version you test with, and nothing else unless the package can't work without it. Guard optional extras (such as `croniter` for `schedule`) before registering optional hooks.
 - Say what changed in a `CHANGELOG.md`, with a new major version for a changed option, setting, table or route name.
 

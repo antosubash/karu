@@ -534,3 +534,139 @@ async def test_browser_checks_isolate_per_page_errors(
     assert any(f.category == "browser-error" and f.target == "GET /" for f in report.errors)
     assert [s.path for s in report.snapshots] == ["/about"]
     assert out_file.is_file()
+
+
+@pytest.mark.asyncio
+async def test_browser_capture_enforces_mobile_first_invariants() -> None:
+    from karu.verify.browser import DESKTOP_VIEWPORT, MOBILE_VIEWPORT, _capture_page
+
+    class _FakeResponse:
+        status = 200
+
+    class _FakePage:
+        def __init__(
+            self,
+            *,
+            is_mobile: bool,
+            overflow: int,
+            has_viewport: bool,
+            mobile_console_err: str | None = None,
+            mobile_broken_images: list[str] | None = None,
+        ) -> None:
+            self._is_mobile = is_mobile
+            self._overflow = overflow
+            self._has_viewport = has_viewport
+            self._mobile_console_err = mobile_console_err
+            self._mobile_broken_images = mobile_broken_images or []
+            self._listeners: dict[str, list[Any]] = {}
+
+        def on(self, event: str, fn: Any) -> None:
+            self._listeners.setdefault(event, []).append(fn)
+
+        async def goto(self, _url: str, **_kwargs: Any) -> _FakeResponse:
+            if self._is_mobile and self._mobile_console_err is not None:
+
+                class _Msg:
+                    type = "error"
+                    text = self._mobile_console_err
+
+                for fn in self._listeners.get("console", ()):
+                    fn(_Msg())
+            return _FakeResponse()
+
+        async def wait_for_load_state(self, _state: str, **_kwargs: Any) -> None:
+            return None
+
+        async def title(self) -> str:
+            return "Demo"
+
+        async def evaluate(self, script: str) -> Any:
+            if "document.images" in script:
+                return self._mobile_broken_images if self._is_mobile else []
+            if 'meta[name="viewport"' in script:
+                return self._has_viewport
+            if "scrollWidth" in script:
+                return self._overflow
+            raise AssertionError(f"Unexpected evaluate script: {script}")
+
+        async def screenshot(self, **_kwargs: Any) -> bytes:
+            return b"png"
+
+    class _FakeContext:
+        def __init__(self, page: _FakePage) -> None:
+            self._page = page
+
+        async def new_page(self) -> _FakePage:
+            return self._page
+
+        async def close(self) -> None:
+            return None
+
+    class _FakeBrowser:
+        def __init__(
+            self,
+            *,
+            desktop_overflow: int = 0,
+            mobile_overflow: int = 0,
+            has_viewport: bool = True,
+            mobile_console_err: str | None = None,
+            mobile_broken_images: list[str] | None = None,
+        ) -> None:
+            self._desktop_overflow = desktop_overflow
+            self._mobile_overflow = mobile_overflow
+            self._has_viewport = has_viewport
+            self._mobile_console_err = mobile_console_err
+            self._mobile_broken_images = mobile_broken_images or []
+
+        async def new_context(self, *, viewport: dict[str, int]) -> _FakeContext:
+            if viewport == DESKTOP_VIEWPORT:
+                return _FakeContext(
+                    _FakePage(
+                        is_mobile=False,
+                        overflow=self._desktop_overflow,
+                        has_viewport=self._has_viewport,
+                    )
+                )
+            assert viewport == MOBILE_VIEWPORT
+            return _FakeContext(
+                _FakePage(
+                    is_mobile=True,
+                    overflow=self._mobile_overflow,
+                    has_viewport=self._has_viewport,
+                    mobile_console_err=self._mobile_console_err,
+                    mobile_broken_images=self._mobile_broken_images,
+                )
+            )
+
+    # Failing case: missing viewport meta, mobile horizontal overflow, mobile console + image error
+    bad_report = VerifyReport()
+    await _capture_page(
+        _FakeBrowser(
+            desktop_overflow=0,
+            mobile_overflow=48,
+            has_viewport=False,
+            mobile_console_err="mobile boom",
+            mobile_broken_images=["/img/mobile-hero.png"],
+        ),
+        "http://127.0.0.1:8000",
+        "/dashboard",
+        bad_report,
+    )
+    assert not bad_report.ok
+    error_categories = {f.category for f in bad_report.errors}
+    assert "browser-missing-viewport" in error_categories
+    assert "browser-horizontal-overflow" in error_categories
+    assert "browser-console-error" in error_categories
+    assert "browser-broken-image" in error_categories
+
+    # Passing case: responsive viewport, zero mobile overflow, no errors
+    good_report = VerifyReport()
+    await _capture_page(
+        _FakeBrowser(desktop_overflow=0, mobile_overflow=0, has_viewport=True),
+        "http://127.0.0.1:8000",
+        "/dashboard",
+        good_report,
+    )
+    assert good_report.ok
+    assert not good_report.errors
+    assert not good_report.warnings

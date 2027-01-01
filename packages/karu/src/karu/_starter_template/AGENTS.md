@@ -36,6 +36,7 @@
 - Put reusable multi-step operations in plain async functions under `app/actions/`.
 - List each new command, job, listener, seeder and migration in its package's tuple. The app never scans folders.
 - Read the time with `karu.dates.now()` so tests can control it, and read settings in `Services.build` or configuration rather than in handlers.
+- Build every UI mobile-first: start CSS from the phone layout and scale up with `min-width` breakpoints, keep zero horizontal overflow at `390×844` and `320×640`, use `>= 44px` primary touch targets and `16px` inputs on phones, and verify UI changes with `uv run python main.py verify --browser` or mobile-viewport Playwright tests.
 - Test behavior through HTTP requests with the built-in fakes, and test jobs and listeners directly.
 
 ## Skills & Docs Finder

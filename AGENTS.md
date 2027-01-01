@@ -57,6 +57,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 
 - **Only documentation changed** (guides, READMEs, skills): the documentation tests. CI runs only these too.
 - **Code changed:** while you work, the test files of the part you change. Run all tests once, before you open the pull request, and after that only what a fix touches.
+- **UI changed** (templates, CSS, React/Inertia pages, or package UIs): run the matching `tests/e2e/` browser tests (and `python main.py verify --browser` where applicable) at mobile (`390×844` / `320×640`) and desktop viewports.
 - CI runs everything for a code change, everything but the browser tests when only tests changed, and always everything on `main` and for a pull request based on another one. The rules are in the `scope` job of `.github/workflows/ci.yml`.
 - Mark a test that reads a guide, README or skill with `@pytest.mark.docs`, or CI skips it for a documentation change.
 
@@ -70,6 +71,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Keep source modules focused and under ~600 lines; split cleanly by responsibility.
 - Ship corresponding fakes in `karu.testing` and reusable contract tests in `karu.testing.contracts` alongside every subsystem.
 - Keep application wiring explicit in `bootstrap.py`; avoid hidden global registries.
+- **Mobile-first UI:** Every UI we build — Jinja views, Inertia/React pages, companion packages (`karu-admin`, `karu-content`, `karu-monitor`, `karu-pages`, `karu-teams`), error/verify pages, and sample apps — must be designed mobile-first. Write base styles for the phone layout and scale up with `min-width` media queries (never desktop-only layouts or `max-width`-only retrofits). Include `<meta name="viewport" content="width=device-width, initial-scale=1">` (plus `viewport-fit=cover` for app shells), guarantee zero horizontal overflow at `390×844` and `320×640` (`document.documentElement.scrollWidth <= window.innerWidth`), keep phone edge margins (`>= 16px`), `>= 44px` primary touch targets, and `>= 16px` form inputs on phones, and adapt wide tables/toolbars/code blocks so they wrap or scroll within their container. Ship Playwright mobile-viewport E2E tests (using `assert_mobile_first` in `tests/browser_helpers.py` or `karu.verify --browser`) alongside every UI feature or package.
 
 ## Pull Requests
 

@@ -31,12 +31,13 @@ Set the brand once with `Options(brand=Brand(name=..., tokens=ThemeTokens(...)))
 
 ### Rules for Every Page You Design
 
+- **Mobile-first layout:** write base styles for phones and scale up with `min-width` media queries (never desktop-only layouts or `max-width`-only retrofits). Include `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">` (or `initial-scale=1`), keep zero horizontal overflow at `390×844` and `320×640`, and wrap or scroll wide tables, toolbars, and code blocks within their container.
 - Take colors from the tokens, by their job: `accent` for links and the one main button, `danger` for errors and deleting, `ink-muted` for less important text. Never write color values in a template or component. In a `--jinja` app, a button that isn't the main one takes `class="quiet"` (or `secondary`), and one that deletes `class="danger"`.
 - In a `--jinja` app, link a file of `public/` with `{{ asset('css/app.css') }}`, never by its plain address, so a deploy shows at once.
 - Give `accent` a `ColorPair` and set `on_accent` with it. Test that `karu.brand.contrast_problems(tokens)` is empty. Text needs 4.5:1, field borders and focus outlines 3:1. Colors Karu calculates, such as an unset `field_border`, aren't checked.
 - Give every field a visible `<label>`, 16px text on phones, and the `field-border` color. Show its error next to it with `aria-invalid` and `aria-describedby`, and keep what was typed.
 - Never show a state by color alone, and never remove the focus outline without a new one of at least 2px.
-- Main controls are at least 44px high, phones get a margin at the edges, and spacing uses logical sides (`margin-inline-start`, `ms-4`) for right-to-left languages.
+- Main controls are at least 44px high, phones get a margin at the edges (`>= 16px`), and spacing uses logical sides (`margin-inline-start`, `ms-4`) for right-to-left languages.
 
 ## Installable App (`karu.pwa`)
 

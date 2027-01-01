@@ -19,11 +19,12 @@ _STYLES = """
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-  background: var(--bg); color: var(--text); line-height: 1.5; padding: 2rem; }
-.wrap { max-width: 1280px; margin: 0 auto; display: grid; gap: 1.5rem; }
+  background: var(--bg); color: var(--text); line-height: 1.5; padding: 1rem; }
+.wrap { max-width: 1280px; margin: 0 auto; display: grid;
+  grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 .header { display: flex; justify-content: space-between; align-items: center;
-  flex-wrap: wrap; gap: 1rem; padding: 1.25rem 1.5rem; background: var(--card);
-  border: 1px solid var(--border); border-radius: 12px; }
+  flex-wrap: wrap; gap: 1rem; padding: 1rem 1.25rem; background: var(--card);
+  border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
 .pill { padding: 0.25rem 0.75rem; border-radius: 999px; font-weight: 700; font-size: 0.85rem; }
 .pill.pass { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 .pill.fail { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
@@ -34,7 +35,7 @@ body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-ser
   letter-spacing: .04em; }
 .stat .v { font-size: 1.4rem; font-weight: 700; margin-top: 0.15rem; }
 section { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-  padding: 1.25rem 1.5rem; }
+  padding: 1rem 1.25rem; overflow-x: auto; }
 h1 { margin: 0; font-size: 1.25rem; }
 h2 { margin: 0 0 0.75rem; font-size: 1.05rem; }
 table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
@@ -50,8 +51,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   margin-top: 1rem; }
 .snap-head { display: flex; justify-content: space-between; align-items: center;
   flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
-.snap-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; align-items: start; }
-@media (max-width: 820px) { .snap-grid { grid-template-columns: 1fr; } }
+.snap-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; align-items: start; }
+@media (min-width: 820px) {
+  body { padding: 2rem; }
+  .header, section { padding: 1.25rem 1.5rem; }
+  .snap-grid { grid-template-columns: 2fr 1fr; }
+}
 figure { margin: 0; }
 figcaption { color: var(--muted); font-size: 0.8rem; margin-bottom: 0.4rem; }
 img.shot { width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px;

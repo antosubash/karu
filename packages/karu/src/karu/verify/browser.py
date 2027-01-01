@@ -28,6 +28,45 @@ _OVERFLOW_JS = """() => Math.max(0, Math.round(
   document.documentElement.scrollWidth - window.innerWidth
 ))"""
 
+_HAS_RESPONSIVE_VIEWPORT_JS = """() => {
+  const meta = document.querySelector('meta[name="viewport" i]');
+  if (!meta) return false;
+  const content = (meta.getAttribute("content") || "").toLowerCase();
+  return /(?:^|[\\s,;])width\\s*=\\s*device-width(?=$|[\\s,;])/.test(content);
+}"""
+
+
+def _attach_page_listeners(
+    page: Any,
+    base_origin: str,
+    console_errors: list[str],
+    page_errors: list[str],
+    network_errors: list[str],
+) -> None:
+    page.on(
+        "console",
+        lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+    )
+    page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+    page.on(
+        "requestfailed",
+        lambda req: (
+            network_errors.append(
+                f"{req.method} {urlparse(req.url).path} ({req.failure or 'failed'})"
+            )
+            if urlparse(req.url).netloc == base_origin
+            else None
+        ),
+    )
+    page.on(
+        "response",
+        lambda res: (
+            network_errors.append(f"{res.status} {urlparse(res.url).path}")
+            if res.status >= 400 and urlparse(res.url).netloc == base_origin
+            else None
+        ),
+    )
+
 
 async def _launch_chromium(pw: Any) -> Any:
     """Launch Playwright's headless Chromium, falling back to system Chrome if needed."""
@@ -54,33 +93,12 @@ async def _capture_page(
     broken_images: list[str] = []
     status = 0
     title = ""
+    has_responsive_viewport = True
 
     desktop_ctx = await browser.new_context(viewport=DESKTOP_VIEWPORT)
     try:
         page = await desktop_ctx.new_page()
-        page.on(
-            "console",
-            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-        )
-        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
-        page.on(
-            "requestfailed",
-            lambda req: (
-                network_errors.append(
-                    f"{req.method} {urlparse(req.url).path} ({req.failure or 'failed'})"
-                )
-                if urlparse(req.url).netloc == base_origin
-                else None
-            ),
-        )
-        page.on(
-            "response",
-            lambda res: (
-                network_errors.append(f"{res.status} {urlparse(res.url).path}")
-                if res.status >= 400 and urlparse(res.url).netloc == base_origin
-                else None
-            ),
-        )
+        _attach_page_listeners(page, base_origin, console_errors, page_errors, network_errors)
 
         url = f"{base_url.rstrip('/')}{path}"
         resp = await page.goto(url, wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
@@ -100,10 +118,15 @@ async def _capture_page(
     mobile_ctx = await browser.new_context(viewport=MOBILE_VIEWPORT)
     try:
         mpage = await mobile_ctx.new_page()
+        _attach_page_listeners(mpage, base_origin, console_errors, page_errors, network_errors)
         url = f"{base_url.rstrip('/')}{path}"
         await mpage.goto(url, wait_until="domcontentloaded", timeout=_NAV_TIMEOUT_MS)
         with contextlib.suppress(Exception):
             await mpage.wait_for_load_state("networkidle", timeout=_IDLE_TIMEOUT_MS)
+        found_mobile_broken = await mpage.evaluate(_BROKEN_IMAGES_JS)
+        if isinstance(found_mobile_broken, list):
+            broken_images.extend(str(src) for src in found_mobile_broken)
+        has_responsive_viewport = bool(await mpage.evaluate(_HAS_RESPONSIVE_VIEWPORT_JS))
         mobile_overflow = int(await mpage.evaluate(_OVERFLOW_JS) or 0)
         mobile_bytes = await mpage.screenshot(full_page=True, type="png")
         mobile_b64 = base64.b64encode(mobile_bytes).decode("ascii")
@@ -133,6 +156,14 @@ async def _capture_page(
         report.add("error", "browser-network-error", f"GET {path}", err)
     for src in snapshot.broken_images:
         report.add("error", "browser-broken-image", f"GET {path}", f"Broken image: {src}")
+    if not has_responsive_viewport:
+        report.add(
+            "error",
+            "browser-missing-viewport",
+            f"GET {path} (mobile)",
+            'Missing responsive <meta name="viewport" '
+            'content="width=device-width, initial-scale=1"> tag.',
+        )
     if desktop_overflow > 1:
         report.add(
             "warn",
@@ -142,7 +173,7 @@ async def _capture_page(
         )
     if mobile_overflow > 1:
         report.add(
-            "warn",
+            "error",
             "browser-horizontal-overflow",
             f"GET {path} (mobile)",
             f"Horizontal overflow of {mobile_overflow}px at 390px viewport.",

@@ -11,6 +11,7 @@ Apps are built on Karu, so a mistake here reaches every one of them. Mark a find
 - can lose stored data, or breaks a database an app already has;
 - breaks a public API or default without a `CHANGELOG.md` entry;
 - breaks a binding rule in `AGENTS.md`, such as adding global state or a wrapper that only renames a package;
+- ships a UI that is not mobile-first: lacks `<meta name="viewport">`, uses a desktop-only layout, overflows horizontally at `390×844` or `320×640`, clips or hides primary controls on phones, or adds/changes a UI without mobile-viewport browser test coverage;
 - copies logic that Karu or an installed package already provides, where the copies can drift apart.
 
 In documentation, Important means that it tells the reader something untrue.
@@ -39,6 +40,7 @@ Everything else is a Nit at most, including naming, wording, style and optional 
 - Database code works on both SQLite and PostgreSQL.
 - Blocking work stays off the event loop, and a cancelled task releases what it holds.
 - The current time comes from `karu.dates.now()`.
+- Any UI change (Jinja templates, CSS, React/Inertia pages, or package UIs) is mobile-first (phone-first base styles scaled up with `min-width` breakpoints, `<meta name="viewport">`, zero horizontal overflow at `390×844`, `>= 44px` primary touch targets, `>= 16px` phone inputs, responsive tables/toolbars) and includes mobile-viewport Playwright E2E coverage (or `karu.verify --browser`).
 - The bundled guides in `packages/karu/src/karu/docs/` and `CHANGELOG.md` match a change that users can see.
 
 ## Rounds

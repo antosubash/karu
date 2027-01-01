@@ -12,6 +12,7 @@ import pytest
 __all__ = [
     "COLORS_BEHIND_TEXT",
     "HEX_COLORS",
+    "assert_mobile_first",
     "import_playwright_async",
     "is_ci",
     "launch_chromium",
@@ -105,3 +106,41 @@ async def until(page: Any, expression: str) -> None:
     async with asyncio.timeout(10):
         while not await page.evaluate(expression):
             await asyncio.sleep(0.05)
+
+
+async def assert_mobile_first(
+    page: Any,
+    *,
+    width: int = 390,
+    height: int = 844,
+    touch_selectors: tuple[str, ...] = (),
+) -> None:
+    """Assert mobile-first layout invariants on the current Playwright ``page``.
+
+    Resizes to a phone viewport (default ``390x844``), verifies a responsive
+    ``<meta name="viewport" content="...width=device-width...">`` tag and zero horizontal
+    overflow, and optionally verifies that primary interactive controls meet the ``44px``
+    minimum touch-target height.
+    """
+    await page.set_viewport_size({"width": width, "height": height})
+    has_viewport = await page.evaluate(
+        """() => {
+            const meta = document.querySelector('meta[name="viewport" i]');
+            if (!meta) return false;
+            const content = (meta.getAttribute("content") || "").toLowerCase();
+            return /(?:^|[\\s,;])width\\s*=\\s*device-width(?=$|[\\s,;])/.test(content);
+        }"""
+    )
+    assert has_viewport, (
+        'Missing responsive <meta name="viewport" content="width=device-width, ...">'
+    )
+    scroll_width = int(await page.evaluate("document.documentElement.scrollWidth"))
+    assert scroll_width <= width, (
+        f"Horizontal overflow at {width}x{height}: scrollWidth={scroll_width}px"
+    )
+    for selector in touch_selectors:
+        box = await page.locator(selector).first.bounding_box()
+        assert box is not None, f"Touch target not visible: {selector}"
+        assert box["height"] >= 44, (
+            f"Touch target {selector!r} height {box['height']}px is below 44px minimum"
+        )

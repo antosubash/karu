@@ -1,6 +1,6 @@
 # CLI, Generators, Environment & Admin Reference
 
-Quick lookup for every Karu CLI command, code generator, environment variable, and the companion packages `karu-admin`, `karu-pages`, `karu-content` and `karu-teams`.
+Quick lookup for every Karu CLI command, code generator, environment variable, and the companion modules `karu-contrib[admin]`, `karu-contrib[pages]`, `karu-contrib[content]` and `karu-contrib[teams]`.
 
 ## Standalone vs App CLI Commands
 
@@ -136,11 +136,13 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 | `APP_CLUSTER` | `false` | Enables strict multi-node boot validation (rejects local `memory`/`file`/SQLite drivers) |
 | `APP_DEBUG` | `false` | Enables debug error pages and `X-Karu-Reason` headers |
 | `APP_URL` | `"http://localhost"` | Base URL for `TrustHosts`, signed URLs, and email links |
+| `ASSET_URL` | `""` | Optional CDN / base URL prefix for Vite assets |
 | `APP_KEY` | `""` | 256-bit base64 key (`karu key:generate`) |
 | `APP_PREVIOUS_KEYS` | `""` | Comma-separated older keys for decryption rotation |
 | `SERVER_HOST` / `SERVER_PORT` | `"127.0.0.1"` / `8000` | Bind address for `serve` |
 | `SERVER_WORKERS` / `WEB_CONCURRENCY` | `1` | Worker count checked by startup validation |
 | `TRUSTED_PROXIES` | `""` *(empty, fail-closed)* | Comma-separated proxy IPs/CIDRs (or `*` with warning) |
+| `TRUSTED_HEADERS` | `""` *(all forwarded headers)* | Comma-separated allowlist of forwarded headers honored from `TRUSTED_PROXIES` |
 
 ### Database, Cache, Redis & Session
 
@@ -159,6 +161,7 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `QUEUE_DRIVER` | `"sync"` | `sync`, `memory`, `database`, `redis`, `discard` |
+| `QUEUE_CACHE_STORE` | `""` *(default cache store)* | Named cache store for unique, debounced, and rate-limited job locks |
 | `BROADCAST_DRIVER` | `"local"` | `local`, `redis`, `log`, `null` |
 | `FILESYSTEM_DISK` | `"local"` | Default disk (`local`, `public`, `s3`) |
 | `STORAGE_PUBLIC_DRIVER` / `STORAGE_PUBLIC_URL` | `"local"` / `"/storage"` | Public disk backend (`local` or `s3`) and public/CDN base URL |
@@ -185,7 +188,7 @@ Karu keeps `.env` focused on deployment and boot-time essentials (secrets, URLs,
 | `TRACING_ENABLED` / `TRACING_ENDPOINT` / `TRACING_HEADERS` | `false` / `""` / `""` | OpenTelemetry tracing (`karu[otel]`) |
 | `OPENAPI_ENABLED` | `false` | Opt-in OpenAPI 3.1 spec and interactive UIs |
 
-## Admin Panel (`karu-admin`)
+## Admin Panel (`karu-contrib[admin]`)
 
 `karu-contrib[admin]` (`karu_contrib.admin`) adds a server-rendered admin panel at `/admin` with zero frontend build required — it works in React, SSR, and `--api` apps alike.
 
@@ -247,7 +250,7 @@ The panel shows the records of all tenants of a model with `orm.TenantOwned`, so
 
 See [the admin guide](https://github.com/antosubash/karu-contrib/blob/main/docs/admin.md) for full configuration options (`path`, `can_enter`, `session`, translations, and caveats).
 
-## Page Builder (`karu-pages`)
+## Page Builder (`karu-contrib[pages]`)
 
 `karu-contrib[pages]` (`karu_contrib.pages`) adds a drag-and-drop visual page builder and CMS at `/builder` and serves published pages at `/pages/{slug}` with zero frontend build required.
 
@@ -288,7 +291,7 @@ uv run python main.py migrate
 
 See [the pages guide](https://github.com/antosubash/karu-contrib/blob/main/docs/pages.md) for full options, custom components, client-rendered widgets, and lifecycle events.
 
-## Content and Newsletter (`karu-content`)
+## Content and Newsletter (`karu-contrib[content]`)
 
 `karu-contrib[content]` (`karu_contrib.content`) adds articles, news and other collections of your own, with feeds and a self-hosted newsletter. Entries are written in Markdown or in the page builder, and can have translations. The studio is at `/content-studio`, and it needs no frontend build.
 
@@ -316,7 +319,7 @@ options = Options(
 uv run python main.py migrate
 ```
 
-`can_edit` works as for the page builder above. The package registers `PagesPackage` itself, with the same `can_edit`, unless your app already did. So to give the page builder its own options or its own `can_edit`, list your `PagesPackage` **before** `ContentPackage`: listed after it, the app doesn't start. The newsletter needs `MAIL_TRANSPORT` and, for more than a few readers, a queue (`QUEUE_DRIVER=database` or `redis` with `queue:work`). Scheduled entries need `schedule:work` with `karu[schedule]`.
+`can_edit` works as for the page builder above. The package registers `PagesPackage` itself, with the same `can_edit`, unless your app already did. So to give the page builder its own options or its own `can_edit`, list your `PagesPackage` **before** `ContentPackage`: listed after it, the app doesn't start. The newsletter needs `MAIL_MAILER` and, for more than a few readers, a queue (`QUEUE_DRIVER=database` or `redis` with `queue:work`). Scheduled entries need `schedule:work` with `karu[schedule]`.
 
 Names of collections and fields are translated where they are shown: mark them with `gettext_noop()`, then run `i18n:extract`.
 
@@ -324,8 +327,8 @@ Commands: `content:sync [path] [--prune]`, `content:entries`, `content:publish <
 
 See [the content guide](https://github.com/antosubash/karu-contrib/blob/main/docs/content.md) for custom fields, Markdown files, languages, caching and the newsletter.
 
-## Teams and Roles (`karu-teams`)
+## Teams and Roles (`karu-contrib[teams]`)
 
-`karu-contrib[teams]` (`karu_contrib.teams`) adds roles for the whole app, teams whose records other teams don't see, invitations by mail, and pages for members at `/teams`. `karu new --auth --teams` makes an app that has it. [Teams](validation-and-security.md#teams-karu-teams) says how to use it, and [the teams guide](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md) has every option.
+`karu-contrib[teams]` (`karu_contrib.teams`) adds roles for the whole app, teams whose records other teams don't see, invitations by mail, and pages for members at `/teams`. `karu new --auth --teams` makes an app that has it. [Teams](validation-and-security.md#teams-karu-contribteams) says how to use it, and [the teams guide](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md) has every option.
 
 Commands: `teams:grant <email> <role>`, `teams:revoke <email> <role>`, `teams:roles`, and `teams:prune-invitations [--days=<n>]`, which belongs on the schedule.

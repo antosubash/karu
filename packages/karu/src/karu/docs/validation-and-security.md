@@ -442,7 +442,7 @@ Tokens keep working when the user changes their password. Call `revoke_all(owner
 
 For a second class of users, give them a table and a store of their own: `create_api_tokens_table(schema, users_table="admins", table="admin_tokens")` and `via(lambda request: ApiTokens(request.app.db, admins, table="admin_tokens").authenticate(request))`. Pass the user as `owner=` there, not a token of the other store.
 
-### Teams (`karu-teams`)
+### Teams (`karu-contrib[teams]`)
 
 `karu new --auth --teams` makes an app in which signed-in users make teams and invite each other. The roles of such an app are in `app/roles.py`. To add the module (`karu-contrib[teams]`) to an existing app, see [the teams guide](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md), which also has the pages, the functions and the rules for invitations.
 

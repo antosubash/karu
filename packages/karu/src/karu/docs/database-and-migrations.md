@@ -4,7 +4,7 @@ Database features require `karu[sqlite]` or `karu[postgres]` (both include `sqla
 
 ## Opening a Database (`karu.db`)
 
-Configure `DatabaseConfig` via `DB_URL` / `DB_READ_URLS` / `DB_STICKY` or construct a `DB` explicitly:
+Configure `DatabaseConfig` via `DB_URL` / `DB_READ_URLS` (and `DatabaseConfig(sticky=True)` in code for read-after-write stickiness) or construct a `DB` explicitly:
 
 ```python
 from karu.config import DatabaseConfig

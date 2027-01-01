@@ -80,7 +80,10 @@ class QueueWorkCommand:
             ["--shutdown-timeout"],
             type=parse_duration,
             metavar="DURATION",
-            help="How long to wait for running jobs, such as 30 or 1m (SERVER_SHUTDOWN_TIMEOUT).",
+            help=(
+                "How long to wait for running jobs, such as 30 or 1m "
+                "(ServerConfig.shutdown_timeout)."
+            ),
         ),
         ValueOption(
             ["--sleep"],

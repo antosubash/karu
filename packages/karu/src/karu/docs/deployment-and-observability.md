@@ -28,8 +28,8 @@ WEB_CONCURRENCY=4 exec .venv/bin/uvicorn app.bootstrap:create_app --factory \
 Why each flag matters:
 
 - `--no-proxy-headers` — prevents Uvicorn from trusting arbitrary `X-Forwarded-*` headers; Karu enforces `TRUSTED_PROXIES` fail-closed.
-- `--no-access-log` — keeps query-string tokens out of Uvicorn's raw log; Karu writes structured access logs (`LOG_ACCESS_LEVEL`).
-- `--timeout-graceful-shutdown 30` — Uvicorn does not read `SERVER_SHUTDOWN_TIMEOUT`; without this flag an open SSE stream can stall shutdown.
+- `--no-access-log` — keeps query-string tokens out of Uvicorn's raw log; Karu writes structured access logs (`LogConfig.access_level`).
+- `--timeout-graceful-shutdown 30` — Uvicorn does not read `ServerConfig.shutdown_timeout`; without this flag an open SSE stream can stall shutdown.
 - `exec` — replaces the wrapper shell so `SIGTERM`/`SIGINT` reaches Python directly (never wrap long-running workers in `uv run` under a supervisor without `exec`, because `uv` intercepts the signal).
 
 ### Required Shared Drivers for Multi-Worker Deployments
@@ -62,13 +62,13 @@ Uvicorn starts a worker again when it fails to start, without end. If the log re
 
 ### Replacing Instances Without Lost Requests
 
-On `SIGTERM`, Uvicorn stops listening at once. Requests that a proxy sends or has queued for that instance at that moment fail with `502`, and some that were on their way can too, however long `SERVER_SHUTDOWN_TIMEOUT` is. So take an instance out of the load balancer before you stop it:
+On `SIGTERM`, Uvicorn stops listening at once. Requests that a proxy sends or has queued for that instance at that moment fail with `502`, and some that were on their way can too, however long `ServerConfig.shutdown_timeout` is. So take an instance out of the load balancer before you stop it:
 
 1. Stop new requests to it, such as with `set server <backend>/<server> state drain` in HAProxy, or a `preStop` hook that sleeps a few seconds in Kubernetes.
 2. Wait until the balancer has noticed and the requests in flight have finished.
 3. Send `SIGTERM`, start the new version, and put it back once `/ready` answers `200`.
 
-Run `migrate` before the first new instance starts, and replace one instance at a time. Queue workers and the scheduler need no balancer. The scheduler finishes what it runs and exits. A queue worker waits for its jobs for `SERVER_SHUTDOWN_TIMEOUT` (30 seconds, or its `--shutdown-timeout`), then cancels those still running and gives them back to the queue, so allow for your longest job.
+Run `migrate` before the first new instance starts, and replace one instance at a time. Queue workers and the scheduler need no balancer. The scheduler finishes what it runs and exits. A queue worker waits for its jobs for `ServerConfig.shutdown_timeout` (30 seconds, or its `--shutdown-timeout`), then cancels those still running and gives them back to the queue, so allow for your longest job.
 
 ## Containers
 
@@ -288,7 +288,7 @@ options = Options(
 ```
 
 - **Liveness (`/up`, enabled by default):** Returns `200 "ok"` before middleware. Set `health=None` to disable.
-- **Readiness (`/ready`, opt-in):** Checks DB reachability (`SELECT 1`), Redis (`PING` when configured), and that no migrations are pending. Returns `200 {"status": "ok", "checks": {...}}` when ready, or `503 {"status": "degraded", "checks": {...}}` during failures, without leaking raw internal error messages. On shutdown Uvicorn closes its port first, so the probe then gets no answer. A server that keeps listening while it drains answers `503 {"status": "shutting_down"}` once `app.stop_event` is set. A request still running after `SERVER_SHUTDOWN_TIMEOUT` is cancelled, and `serve` gives it a few seconds to clean up and answers 503. Under the `uvicorn` command, which does not wait, such a request can end in a 500 instead.
+- **Readiness (`/ready`, opt-in):** Checks DB reachability (`SELECT 1`), Redis (`PING` when configured), and that no migrations are pending. Returns `200 {"status": "ok", "checks": {...}}` when ready, or `503 {"status": "degraded", "checks": {...}}` during failures, without leaking raw internal error messages. On shutdown Uvicorn closes its port first, so the probe then gets no answer. A server that keeps listening while it drains answers `503 {"status": "shutting_down"}` once `app.stop_event` is set. A request still running after `ServerConfig.shutdown_timeout` is cancelled, and `serve` gives it a few seconds to clean up and answers 503. Under the `uvicorn` command, which does not wait, such a request can end in a 500 instead.
 
 ## Structured Logging (`karu.log`)
 
@@ -303,14 +303,16 @@ log.info("invoice.sent", invoice_id=99, amount_cents=4900)
 
 ### Configuration
 
-| Env Var | Default | Values / Notes |
+Only `LOG_CHANNEL` and `LOG_LEVEL` are read from the environment; configure `path`, `days`, `format`, and `access_level` on `LogConfig` in `Options.configure(cfg, env)`.
+
+| Setting | Default | Values / Notes |
 | --- | --- | --- |
-| `LOG_CHANNEL` | `"stderr"` | `"stderr"`, `"daily"`, `"discard"`, `"null"` |
-| `LOG_LEVEL` | `"INFO"` | `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"` |
-| `LOG_PATH` | `"storage/logs/karu.log"` | Used by `"daily"`, which writes `karu-YYYY-MM-DD.log` (UTC date) |
-| `LOG_DAYS` | `14` | Daily log files to retain (`0` keeps all) |
-| `LOG_FORMAT` | `""` | `"json"` (default everywhere but `local`) or `"console"` (default locally) |
-| `LOG_ACCESS_LEVEL` | `""` | Per-request access log level: `"info"` (default), `"debug"`, or `"off"` |
+| `LOG_CHANNEL` (`LogConfig.channel`) | `"stderr"` | `"stderr"`, `"daily"`, `"discard"`, `"null"` |
+| `LOG_LEVEL` (`LogConfig.level`) | `"INFO"` | `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"` |
+| `LogConfig.path` | `"storage/logs/karu.log"` | Used by `"daily"`, which writes `karu-YYYY-MM-DD.log` (UTC date) |
+| `LogConfig.days` | `14` | Daily log files to retain (`0` keeps all) |
+| `LogConfig.format` | `""` | `"json"` (default everywhere but `local`) or `"console"` (default locally) |
+| `LogConfig.access_level` | `""` | Per-request access log level: `"info"` (default), `"debug"`, or `"off"` |
 
 A log that can't be written, for example because the disk is full, never fails the request or job that logs. With `daily` the lines go to stderr then; what can't be written there is lost, so watch the free space of the disk that holds the logs.
 
@@ -449,7 +451,7 @@ options = Options(errors=Errors(report=report_to_tracker))
 Karu separates monitoring into three layers that work together without external SaaS lock-in:
 
 1. **Probes:** Keep `Routes(health="/up", ready="/ready")` enabled so orchestrators detect dead processes (`/up`) and unhealthy DB/Redis or pending migrations (`/ready` -> `503`).
-2. **Telemetry:** Ship JSON logs (`LOG_CHANNEL=stderr` or `daily`, `LOG_FORMAT=json`) with `Options(log_secret_keys=...)`, enable Prometheus `/metrics` with `METRICS_AUTH_TOKEN`, attach OpenTelemetry (`karu[otel]`, `TRACING_IGNORE_INCOMING_HEADERS=true`), and forward unexpected exceptions via `Errors(report=...)`.
+2. **Telemetry:** Ship JSON logs (`LOG_CHANNEL=stderr` or `daily`, `LogConfig(format="json")`) with `Options(log_secret_keys=...)`, enable Prometheus `/metrics` with `METRICS_AUTH_TOKEN`, attach OpenTelemetry (`karu[otel]`, `TracingConfig(ignore_incoming_headers=True)`), and forward unexpected exceptions via `Errors(report=...)`.
 3. **Operational health (`karu-contrib[admin]`) & scheduled upkeep:**
    - Enable `AdminPackage(can_operate=...)` to inspect what **needs attention**: pending migrations, unreachable caches, queues with jobs waiting > 5 minutes (`app.queue.waiting_since()`), failed jobs, late/failed/unknown scheduled tasks, and failed or abandoned workflows (last 7 days).
    - Schedule proactive alerts and standard upkeep in `app/commands/schedule.py`:

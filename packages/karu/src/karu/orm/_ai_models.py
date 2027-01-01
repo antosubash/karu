@@ -1,7 +1,7 @@
 """SQLAlchemy ``orm.Model`` definitions for ``DatabaseConversationStore`` tables.
 
 These models map directly onto ``ai_conversations`` and ``ai_messages`` so apps can query
-saved conversations with ``db.session()`` or list them in ``karu-admin`` via
+saved conversations with ``db.session()`` or list them in ``karu-contrib[admin]`` via
 ``Resource(AIConversation)`` and ``Resource(AIMessage)``.
 """
 

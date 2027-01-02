@@ -12,17 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Site-wide password gate (`karu.middleware.SiteLock`):** optional outermost middleware for staging, preview, and pre-launch deployments supporting hashed (`password_hash`) or plaintext (`password`) secrets and live `karu.settings` (`setting_key`), encrypted credential-bound unlock cookies, per-IP rate limiting, same-origin POST validation, safe `next` redirects, Inertia `409`/`X-Inertia-Location` and JSON `403` responses, a self-contained mobile-first branded unlock page, and `TestClient.unlock_site()`.
 - **Generic OIDC provider (`karu.auth.social`):** added `OIDCProvider` and `OIDCDiscovery` with per-instance OpenID Connect Discovery 1.0 (`.well-known/openid-configuration`) and JWKS caching, strict issuer/HTTPS validation, ID token signature and claim verification (`iss`, `aud`, `exp`, `nonce`, `at_hash`), optional userinfo enrichment, configurable `claim_map` (including nested dot-paths for `groups`/`roles`), RP-initiated `logout_url()`, and seamless `client.fake_http()` support.
 - **Verification URI opt-out (`VerifyConfig.skip_uris`):** exclude specific route URIs or wildcard patterns from live ASGI probe requests in `karu.verify`.
+- **Scaffolding (`make:model`, `make:handler`):** added `json` (`orm.Json`) and `encrypted` (`orm.EncryptedText(Encrypted)`) field types to `make:model` and `make:migration`, emitted explicit `orm.Numeric(10, 2)` for `decimal` fields, noted `as_team(team.id)` / `team_id=...` in `make:model --team -f` factory docstrings, and added `--auth` to `make:handler` to wrap generated Jinja/React pages in `layouts/app.html` or `AppShell`.
+
+### Changed
+
+- **i18n extraction (`i18n:extract`):** `i18n:extract` now only extracts application catalogs (`messages.po` and `frontend.po`) by default; pass `--with-framework` to generate or update `karu.po` with Karu's built-in framework strings.
 
 ### Fixed
 
 - **Verification SSE probes (`karu.verify`):** GET probes now use bounded streaming (`client.stream()`) so open `text/event-stream` (`event_stream`) routes are verified and closed cleanly without hanging to EOF, and timed-out probes report a `probe-timeout` finding.
 - **Standalone CLI commands (`karu.run`):** `docs:search`, `key:generate`, `new`, `agents:update`, and `--version` invoked via `python main.py` now execute without booting `App`, so they remain usable even when the application has a startup error.
-
-### Fixed
-
 - **Testing (`TestClient.inertia()`):** state-changing Inertia requests (`POST`, `PUT`, `PATCH`, `DELETE`) now automatically mirror the `XSRF-TOKEN` cookie (URL-decoded) into `X-XSRF-TOKEN` unless an `X-XSRF-TOKEN` header is explicitly provided or `csrf=False` is passed.
 - **Cryptography (`karu.crypt.Encrypted[T]`):** added Pydantic v2 core and JSON schema hooks so `Encrypted[T]` works directly inside `BaseModel` schemas without `arbitrary_types_allowed=True`, validates inner values, stays fail-closed on JSON serialization, and emits `format: "password"` and `writeOnly: true` in JSON Schema / OpenAPI.
 - **Database (`db.session()`):** calling `await session.commit()` followed by further operations (such as `await session.refresh()`) inside `async with db.session()` now raises a `DBError` advising `await session.flush()` instead of `await session.commit()`.
+- **Scaffolding (`make:model`, `make:seeder`, `karu new`):** sorted `app.models.*` imports alphabetically alongside `Base` (avoiding Ruff `I001` for foreign keys sorting before `base`), wrapped the `make:seeder` module docstring to avoid `E501` for long seeder names, and normalized `[tool.uv.sources]` paths in `karu new` so `karu` and sibling `karu-contrib` use the same relative/absolute format.
 
 ## [0.0.13] - 2027-01-01
 

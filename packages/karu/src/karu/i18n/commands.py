@@ -28,7 +28,15 @@ class I18nExtractCommand:
     name = "i18n:extract"
     with_startup_hooks = False
     description = "Find text to translate and update the .po files."
-    params = (click.Argument(["locales"], nargs=-1),)
+    params = (
+        click.Argument(["locales"], nargs=-1),
+        click.Option(
+            ["--with-framework"],
+            is_flag=True,
+            default=False,
+            help="Also generate or update karu.po with Karu's own framework messages.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         try:
@@ -37,7 +45,11 @@ class I18nExtractCommand:
             if not locales:
                 c.error("Name a language to add, such as: i18n:extract es")
                 return 1
-            domains, scan = collect(resolve_app_root(c.app), c.app.views)
+            domains, scan = collect(
+                resolve_app_root(c.app),
+                c.app.views,
+                with_framework=bool(c.params["with_framework"]),
+            )
             if scan.unreadable:
                 # The text in these files would look unused, and lose its translations.
                 for problem in scan.unreadable:

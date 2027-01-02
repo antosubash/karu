@@ -19,12 +19,15 @@ __all__ = [
     "MODELS_INIT",
     "MODEL_BASE",
     "PAGE",
+    "PAGE_AUTH",
+    "PAGE_AUTH_UNTRANSLATED",
     "PAGE_UNTRANSLATED",
     "SEEDER",
     "TEST",
     "TEST_GUARDED",
     "TEST_WITH_CLIENT",
     "VIEW",
+    "VIEW_AUTH",
     "WORKFLOWS_INIT",
     "json_handler",
 ]
@@ -54,7 +57,6 @@ from __future__ import annotations
 
 {python_imports}from karu import orm
 {dates_import}{sqlalchemy_imports}
-from app.models.base import Base
 {model_imports}
 
 {enums}class {name}({mixins}, Base):
@@ -244,7 +246,40 @@ export default function Index() {{
 }}
 """
 
+PAGE_AUTH = """import {{ AppShell }} from "../../components/AppShell";
+import {{ useI18n }} from "../../hooks/useI18n";
+
+export default function Index() {{
+  const {{ _ }} = useI18n();
+
+  return (
+    <AppShell title={{_("{title}")}}>
+      <h1>{{_("{title}")}}</h1>
+    </AppShell>
+  );
+}}
+"""
+
+PAGE_AUTH_UNTRANSLATED = """import {{ AppShell }} from "../../components/AppShell";
+
+export default function Index() {{
+  return (
+    <AppShell title="{title}">
+      <h1>{title}</h1>
+    </AppShell>
+  );
+}}
+"""
+
 VIEW = """{{% extends "layouts/base.html" %}}
+{{% block head %}}{{{{ head().title(_("{title}")).render() }}}}{{% endblock %}}
+{{% block content %}}
+  <h1>{{{{ _("{title}") }}}}</h1>
+{{% endblock %}}
+"""
+
+VIEW_AUTH = """{{% extends "layouts/app.html" %}}
+{{% set here = "{here}" %}}
 {{% block head %}}{{{{ head().title(_("{title}")).render() }}}}{{% endblock %}}
 {{% block content %}}
   <h1>{{{{ _("{title}") }}}}</h1>
@@ -335,7 +370,10 @@ class {name}:
         return 0
 '''
 
-SEEDER = '''"""The `{snake}` database seeder (``python main.py db:seed --seeder={snake}``)."""
+SEEDER = '''"""The `{snake}` database seeder.
+
+Run with ``python main.py db:seed --seeder={snake}``.
+"""
 
 from __future__ import annotations
 

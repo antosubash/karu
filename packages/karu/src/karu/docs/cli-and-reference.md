@@ -44,7 +44,7 @@ Every command supports:
 | `feature:purge` | `[names...]` | Purge stored feature flag values and overrides |
 | `feature:override` | `<name> <on\|off>` | Give every check of a flag one answer (needs `FEATURE_STORE=database`) |
 | `feature:reset` | `<name>` | Remove the override of a flag |
-| `i18n:extract` | `[locales...]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` |
+| `i18n:extract` | `[locales...] [--with-framework]` | Extract translatable strings into `locales/<locale>/LC_MESSAGES/*.po` (`--with-framework` also writes `LC_MESSAGES/karu.po`) |
 | `i18n:check` | `[locales...]` | Fail if any translation is missing or has mismatched placeholders |
 | `search:import` | `[index] [--chunk=<n>]` | Bulk-index registered searchable models |
 | `search:flush` | `[index]` | Remove all documents from one or all search indexes |
@@ -96,7 +96,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 | --- | --- |
 | `make:model <Name> [field:type ...] [-m] [-f] [--table=<t>]` | `app/models/<snake>.py` (exported in `app/models/__init__.py`); `-m` adds migration, `-f` adds factory |
 | `make:migration <name> [field:type ...]` | `app/database/migrations/m<ts>_<name>.py` (appended to `MIGRATIONS`); infers `create_<table>` / `add_<col>_to_<table>` |
-| `make:handler <Name>` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps; JSON for `Api*` or `--api`, with `--actions=index,show,...`) |
+| `make:handler <Name> [--auth]` | `app/handlers/<snake>.py` (+ React page or Jinja template for web apps, wrapped in `AppShell`/`layouts/app.html` with `--auth`; JSON for `Api*` or `--api`, with `--actions=index,show,...`) |
 | `make:policy <Model>` | `app/models/<model>_policy.py` with fail-closed `auth.Ability` stubs |
 | `make:seeder <Name>` | `app/database/seeders/<snake>_seeder.py` with `<Name>Seeder` (appended to `SEEDERS`) |
 | `make:test <Name>` | `tests/feature/test_<snake>.py`, requesting the GET route of the handler of that name; behind a sign-in it checks that a guest is refused, and signs in with a token or a factory's user |
@@ -116,7 +116,7 @@ All generators write relative to the app root (`--dir=<path>` overrides, `--forc
 uv run python main.py make:model Post author:User title body:text 'published_at?' -m -f
 ```
 
-- Supported scalar types: `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date`, `time`, `datetime`, `enum`. A `string` column holds 255 characters.
+- Supported scalar types: `string`, `text`, `int`, `bigint`, `float`, `bool`, `decimal`, `date`, `time`, `datetime`, `enum`, `json`, `encrypted`. A `string` column holds 255 characters.
 - `status:enum:draft,paid` writes a `StrEnum` class above the model, such as `OrderStatus`, and a text column for its values. `make:migration` writes only the column.
 - Model relation syntax: `author:User` creates `author_id` (indexed FK to `users`) and `author` relationship. Deleting a user with posts is refused (`on_delete="restrict"`); with `author:User?` their `author_id` becomes empty. Change the rule in the migration if the rows should go too.
 - `make:model --team` makes a model whose rows belong to a team of [karu-contrib[teams]](https://github.com/antosubash/karu-contrib/blob/main/docs/teams.md): it gets `TeamOwned`, and its migration (with `-m`) a `team_id`.

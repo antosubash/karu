@@ -30,15 +30,16 @@ options = Options(locales_path="locales")
 Then mark text, add a language, and translate the files:
 
 ```bash
-uv run python main.py i18n:extract es   # finds the text and writes locales/es/
-uv run python main.py i18n:extract      # later: update every language
-uv run python main.py i18n:check        # fails when something is missing; use it in CI
+uv run python main.py i18n:extract es                   # writes messages.po (and frontend.po)
+uv run python main.py i18n:extract --with-framework es  # also writes karu.po for framework strings
+uv run python main.py i18n:extract                      # later: update every language
+uv run python main.py i18n:check                        # fails when something is missing; use it in CI
 ```
 
 ```text
 locales/es/LC_MESSAGES/messages.po   text in Python code and Jinja templates
 locales/es/LC_MESSAGES/frontend.po   text in JavaScript and TypeScript
-locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Karu
+locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Karu (--with-framework)
 ```
 
 Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. For a language that an installed package doesn't translate, such as Arabic, `messages.po` also lists the texts of that package, so you can translate them there. `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.

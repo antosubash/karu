@@ -142,7 +142,9 @@ def package_gaps(translations: Translations, locale: str) -> list[Message]:
     return [message for key, message in sorted(found.items(), key=str) if key not in translated]
 
 
-def collect(root: Path, views: object) -> tuple[Domains, Extraction]:
+def collect(
+    root: Path, views: object, *, with_framework: bool = True
+) -> tuple[Domains, Extraction]:
     """Return the messages of each domain, and what the scan reported."""
     found = extract_app(root, views)
     domains: Domains = {}
@@ -150,7 +152,8 @@ def collect(root: Path, views: object) -> tuple[Domains, Extraction]:
     for name in (FRONTEND_DOMAIN, MESSAGES_DOMAIN):
         messages = found.messages.get(name, {}).values()
         domains[name] = sorted(messages, key=lambda m: (m.msgid, m.context or ""))
-    domains[FRAMEWORK_DOMAIN] = framework_messages()
+    if with_framework:
+        domains[FRAMEWORK_DOMAIN] = framework_messages()
     return domains, found
 
 

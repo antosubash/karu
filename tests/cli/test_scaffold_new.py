@@ -797,3 +797,35 @@ def test_scaffolded_apps_configure_app_name(tmp_path: Path) -> None:
         bootstrap = (target / "app" / "bootstrap.py").read_text(encoding="utf-8")
         assert f'name="{name}"' in bootstrap
         assert "configure=_configure" in bootstrap
+
+
+def test_uv_sources_use_consistent_path_format_for_karu_and_contrib(tmp_path: Path) -> None:
+    org = tmp_path / "org"
+    karu_pkg = org / "karu" / "packages" / "karu"
+    karu_pkg.mkdir(parents=True)
+    (karu_pkg / "pyproject.toml").write_text('[project]\nname = "karu"\n', encoding="utf-8")
+    contrib = org / "karu-contrib"
+    contrib.mkdir(parents=True)
+    (contrib / "pyproject.toml").write_text('[project]\nname = "karu-contrib"\n', encoding="utf-8")
+
+    # Outside the karu checkout (even under the same parent dir): both paths are absolute.
+    outside = scaffold_app(
+        "outside-app", dest_dir=tmp_path, admin=True, karu_source=str(org / "karu")
+    )
+    outside_sources = _pyproject(outside)["tool"]["uv"]["sources"]
+    assert Path(outside_sources["karu"]["path"]).is_absolute()
+    assert Path(outside_sources["karu-contrib"]["path"]).is_absolute()
+    assert Path(outside_sources["karu"]["path"]) == karu_pkg.resolve()
+    assert Path(outside_sources["karu-contrib"]["path"]) == contrib.resolve()
+
+    # Inside the karu checkout: both paths are relative.
+    inside_dir = org / "karu" / "examples"
+    inside_dir.mkdir()
+    inside = scaffold_app(
+        "inside-app", dest_dir=inside_dir, admin=True, karu_source=str(org / "karu")
+    )
+    inside_sources = _pyproject(inside)["tool"]["uv"]["sources"]
+    assert not Path(inside_sources["karu"]["path"]).is_absolute()
+    assert not Path(inside_sources["karu-contrib"]["path"]).is_absolute()
+    assert (inside / inside_sources["karu"]["path"]).resolve() == karu_pkg.resolve()
+    assert (inside / inside_sources["karu-contrib"]["path"]).resolve() == contrib.resolve()

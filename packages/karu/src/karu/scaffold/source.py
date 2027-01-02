@@ -82,12 +82,18 @@ def resolve_karu_source(spec: str | None) -> KaruSource | None:
     return {"path": str(_project_at(Path(value).expanduser())), "editable": True}
 
 
-def _relative_if_shared_tree(path: Path, target: Path) -> str:
+def _repo_root(karu_path: Path) -> Path:
+    """The karu checkout root: ``<repo>`` for ``<repo>/packages/karu``, else ``karu_path``."""
+    resolved = karu_path.resolve()
+    return resolved.parent.parent if resolved.parent.name == "packages" else resolved
+
+
+def _relative_if_shared_tree(path: Path, target: Path, repo_root: Path | None) -> str:
     """Relative path when the app lives inside the karu checkout (portable), else absolute."""
-    repo_root = path.parent.parent
-    if target.resolve().is_relative_to(repo_root):
-        return Path(os.path.relpath(path, target.resolve())).as_posix()
-    return path.as_posix()
+    resolved = path.resolve()
+    if repo_root is not None and target.resolve().is_relative_to(repo_root):
+        return Path(os.path.relpath(resolved, target.resolve())).as_posix()
+    return resolved.as_posix()
 
 
 _CONTRIB_GIT_URL = "https://github.com/antosubash/karu-contrib.git"
@@ -97,7 +103,7 @@ def _beside(source: KaruSource, package: str) -> KaruSource:
     """Where ``package`` is in the same checkout or companion repo as karu."""
     if package == "karu-contrib":
         if "path" in source:
-            sibling = Path(str(source["path"])).parent.parent.parent / "karu-contrib"
+            sibling = _repo_root(Path(str(source["path"]))).parent / "karu-contrib"
             if (sibling / "pyproject.toml").is_file():
                 return {"path": str(sibling), "editable": True}
         return {"git": _CONTRIB_GIT_URL}
@@ -116,16 +122,17 @@ def source_toml(source: KaruSource | None, target: Path, *, packages: tuple[str,
     """
     if source is None:
         return ""
+    repo_root = _repo_root(Path(str(source["path"]))) if "path" in source else None
     sources = {"karu": source} | {name: _beside(source, name) for name in packages}
-    lines = [_source_line(name, table, target) for name, table in sources.items()]
+    lines = [_source_line(name, table, target, repo_root) for name, table in sources.items()]
     return "[tool.uv.sources]\n" + "".join(lines) + "\n"
 
 
-def _source_line(name: str, source: KaruSource, target: Path) -> str:
+def _source_line(name: str, source: KaruSource, target: Path, repo_root: Path | None) -> str:
     fields: list[str] = []
     for key, value in source.items():
         if key == "path":
-            value = _relative_if_shared_tree(Path(str(value)), target)
+            value = _relative_if_shared_tree(Path(str(value)), target, repo_root)
         rendered = "true" if value is True else "false" if value is False else json.dumps(value)
         fields.append(f"{key} = {rendered}")
     return f"{name} = {{ " + ", ".join(fields) + " }\n"

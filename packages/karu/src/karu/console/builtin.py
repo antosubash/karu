@@ -158,7 +158,8 @@ class KeyGenerateCommand:
         if c.params["show"]:
             c.echo(key)
             return 0
-        env_path = c.params["env_file"] or resolve_app_root(c.app) / ".env"
+        root = c.base_path if c.base_path is not None else resolve_app_root(c.app)
+        env_path = c.params["env_file"] or root / ".env"
         current = dotenv_values(env_path) if env_path.is_file() else {}
         # The key belongs to the file's environment, which may not be the one of this process.
         known = [current.get("APP_ENV"), os.environ.get("APP_ENV")]

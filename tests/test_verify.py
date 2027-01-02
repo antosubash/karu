@@ -670,3 +670,102 @@ async def test_browser_capture_enforces_mobile_first_invariants() -> None:
     assert good_report.ok
     assert not good_report.errors
     assert not good_report.warnings
+
+
+@pytest.mark.asyncio
+async def test_verify_probes_infinite_sse_routes_without_hanging() -> None:
+    import asyncio
+    from collections.abc import AsyncIterator
+
+    from karu.web import event_stream
+
+    async def active_sse(request: Request) -> Response:
+        del request
+
+        async def gen() -> AsyncIterator[str]:
+            yield "hello"
+            while True:
+                await asyncio.sleep(60)
+                yield "tick"
+
+        return event_stream(gen())
+
+    async def idle_sse(request: Request) -> Response:
+        del request
+
+        async def gen() -> AsyncIterator[str]:
+            await asyncio.sleep(60)
+            yield "never"
+
+        return event_stream(gen())
+
+    def web_routes(router: Router, cfg: Config) -> None:
+        del cfg
+        mw = (EncryptCookies(), StartSession(), ValidateCSRFToken())
+        router.middleware(*mw).group(
+            lambda r: (
+                r.get("/", _ok_page).name("home"),
+                r.get("/about", _about_page).name("about"),
+                r.get("/events", active_sse).name("events"),
+                r.get("/events/idle", idle_sse).name("events.idle"),
+                r.middleware(Authenticate())
+                .get("/events/authed", active_sse)
+                .name("events.authed"),
+            )
+        )
+
+    opts = Options(
+        routes=Routes(web=web_routes),
+        users=ModelUsers(_VerifyUser),
+        migrations=_USER_MIGRATIONS,
+    )
+    async with asyncio.timeout(30.0):
+        report = await assert_verified(opts, check_structure=False, strict=True)
+    assert report.ok
+    assert not report.errors
+
+
+@pytest.mark.asyncio
+async def test_probe_stream_request_reports_timeout() -> None:
+    import asyncio
+
+    from karu.verify.probes import _probe_stream_request
+
+    async def hanging_route(request: Request) -> Response:
+        del request
+        await asyncio.sleep(30)
+        return Response(status=200, body=b"late")
+
+    def web_routes(router: Router, cfg: Config) -> None:
+        del cfg
+        router.get("/hang", hanging_route).name("hang")
+
+    opts = Options(routes=Routes(web=web_routes))
+    async with TestClient(opts) as client:
+        resp = await _probe_stream_request(client, "GET", "/hang", timeout=0.1)
+    assert resp.timed_out is True
+    assert resp.status_code == 0
+
+
+@pytest.mark.asyncio
+async def test_verify_config_skip_uris_skips_matching_routes() -> None:
+    hits: list[str] = []
+
+    async def custom_route(request: Request) -> Response:
+        hits.append(request.path)
+        return Response(status=500, body=b"boom")
+
+    def web_routes(router: Router, cfg: Config) -> None:
+        del cfg
+        router.get("/", _ok_page).name("home")
+        router.get("/about", _about_page).name("about")
+        router.get("/slow-or-custom", custom_route).name("custom.exact")
+        router.get("/custom/stream", custom_route).name("custom.wildcard")
+
+    opts = Options(
+        routes=Routes(web=web_routes),
+        verify=VerifyConfig(skip_uris=("/slow-or-custom", "/custom/*")),
+    )
+    report = await assert_verified(opts, check_structure=False, strict=True)
+    assert report.ok
+    assert hits == []

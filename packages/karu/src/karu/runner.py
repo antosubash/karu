@@ -14,6 +14,7 @@ from pathlib import Path
 from karu._internal.errors import StartupError
 from karu.app import App
 from karu.config.env import find_root
+from karu.console.builtin import standalone_commands
 from karu.console.runner import Console
 from karu.log.scrubber import scrub_value
 from karu.log.stdlib import forward_stdlib_logs
@@ -22,6 +23,9 @@ from karu.options import Options
 __all__ = ["run"]
 
 _TRACE_FLAGS = ("--traceback", "--trace")
+_STANDALONE_WITHOUT_APP: frozenset[str] = frozenset(
+    {"docs:search", "key:generate", "new", "agents:update", "--version", "-V"}
+)
 
 
 def _entry_root() -> Path | None:
@@ -74,6 +78,15 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
         if root is not None:
             options = dataclasses.replace(options, base_path=root)
     try:
+        if args and args[0] in _STANDALONE_WITHOUT_APP:
+            raw_root = getattr(options.env, "root", None) or options.base_path
+            base_path = Path(raw_root) if raw_root is not None else None
+            console = Console(
+                defaults=standalone_commands(),
+                show_traceback=show_trace,
+                base_path=base_path,
+            )
+            return console.run(args)
         app = App(options)
         undo_log_forwarding = forward_stdlib_logs(app)
         try:

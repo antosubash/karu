@@ -8,6 +8,7 @@ import os
 import sys
 import time
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import click
@@ -169,12 +170,14 @@ class Console:
         env_name: str | None = None,
         defaults: Sequence[Command] | None = None,
         show_traceback: bool = False,
+        base_path: Path | None = None,
     ) -> None:
         self._app = app
         self._console = console if console is not None else RichConsole()
         self._input_fn = input_fn
         self._search_fn = search_fn
         self._show_traceback = show_traceback or os.environ.get("KARU_TRACEBACK") in ("1", "true")
+        self._base_path = base_path
         if env_name is not None:
             self._env_name = env_name
         elif app is not None:
@@ -253,6 +256,7 @@ class Console:
             search_fn=self._search_fn,
             env_name=self._env_name,
             force=force,
+            base_path=self._base_path,
         )
 
         if self._app is None:

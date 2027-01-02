@@ -6,6 +6,7 @@ import getpass
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
 
 import click
@@ -115,6 +116,7 @@ class ConsoleContext:
     env_name: str = "production"
     force: bool = False
     non_interactive: bool = False
+    base_path: Path | None = None
 
     def require_app(self) -> Any:
         """Return the app. Without one, the command ends with an error and exit code 1."""
